@@ -37,7 +37,6 @@ try:
         conflict_detail,
         github_behind,
         open_pr,
-        target_name,
     )
     from ship_gates import *
     from ship_links import after_merge
@@ -283,12 +282,11 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             detail = f"checks failed: {check_names(failed)}"
             return gate("ci", "fail", detail, hints=log_hints(failed))
         merge_state = pr.get("mergeStateStatus") or "UNKNOWN"
-        target = target_name(repo, base)
         if merge_state == "DIRTY" or pr.get("mergeable") == "CONFLICTING":
-            detail = conflict_detail(target, open_pr(number))
+            detail = conflict_detail(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         if merge_state == "BEHIND":
-            detail = github_behind(repo, target, open_pr(number))
+            detail = github_behind(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         draft = bool(pr.get("isDraft")) or merge_state == "DRAFT"
         if draft and not marked:
@@ -411,6 +409,14 @@ def finish(args, repo, pr):
             return EXIT_STOP
         print(f"Not merged: {problem['detail']}.{undrafted}")
         return EXIT_FAIL
+    if draft:
+        # The base may have moved while the ready pull request settled.
+        again = base_gate(repo, pr)
+        if again["state"] != "pass":
+            for hint in again["hints"]:
+                print(f"  {hint}")
+            print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
+            return verdict([again])
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
         why = said(err or out, rc).rstrip(".")

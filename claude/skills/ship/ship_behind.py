@@ -19,7 +19,15 @@ import json
 import re
 
 from ship_base import *
-from ship_judged import COMMIT, MAX_STATE, clean, linked, read_plain, show_branch
+from ship_judged import (
+    COMMIT,
+    MAX_STATE,
+    PLAIN_BRANCH,
+    clean,
+    linked,
+    read_plain,
+    show_branch,
+)
 
 NAME = "up-to-date"
 # What git refuses in a branch name (git check-ref-format), and a leading "-".
@@ -27,7 +35,18 @@ BAD_NAME = re.compile(
     r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//|^[-/.]|[/.]$|/\.|\.lock$|\.lock/"
 )
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-ANOTHER = "another base: ship.py status --base BRANCH"
+NOT_PLAIN = (
+    "(a name here holds characters ship.py does not print in a command: "
+    "letters, digits and . _ / + @ - only, at most 80)"
+)
+
+
+def another(cmd):
+    return f"another base: ship.py {cmd} --base BRANCH"
+
+
+def plain(*names):
+    return all(PLAIN_BRANCH.fullmatch(name or "") for name in names)
 
 
 def is_branch_name(text):
@@ -55,8 +74,8 @@ def why(err, rc):
 
 
 def target_name(repo, base):
-    """`remote/base` as it may be printed in a command."""
-    return f"{show_branch(repo.remote)}/{show_branch(base)}"
+    """`remote/base` as it may be printed in a command, else "the base"."""
+    return f"{repo.remote}/{base}" if plain(repo.remote, base) else "the base"
 
 
 def default_base(repo):
@@ -73,7 +92,7 @@ def default_base(repo):
     return base, ("" if base else failed)
 
 
-def pick_base(repo, pr, asked):
+def pick_base(repo, pr, asked, cmd="status"):
     """(base, hints, error): the pull request's base first, then --base, then
     the base `gh pr create` would take, then the default branch."""
     if pr:
@@ -106,7 +125,7 @@ def pick_base(repo, pr, asked):
     if rc == 0 and is_branch_name(out):
         hint = (
             f"no pull request yet: compared with {show_branch(out)}, from {say}; "
-            f"{ANOTHER}"
+            f"{another(cmd)}"
         )
         return out, [hint], ""
     if rc == 0:
@@ -117,11 +136,11 @@ def pick_base(repo, pr, asked):
             "",
             hints,
             f"could not tell the base branch ({failed}): "
-            "name it with ship.py status --base BRANCH",
+            f"name it with ship.py {cmd} --base BRANCH",
         )
     hints.append(
         f"no pull request yet: compared with {show_branch(base)}, the default "
-        f"branch; {ANOTHER}"
+        f"branch; {another(cmd)}"
     )
     return base, hints, ""
 
@@ -167,8 +186,10 @@ def open_pr(number):
 def on_remote(repo, branch, base):
     """(why the branch is on a remote, '' when it is not; error), from what this
     clone knows: a remote branch of the same name on any remote, an upstream of
-    the same name, or an upstream of another name, not the base, that one of
-    the remotes here has (`git push -u origin feat:other`)."""
+    the same name, or an upstream of another name, not the base, on a real
+    remote (not ".") whose ref holds a commit of the branch not in the base
+    (`git push -u origin feat:other`). A stacked branch that only tracks its
+    parent does not count once the parent is in the base."""
     rc, out, err = repo.try_git(
         "for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/*/{branch}"
     )
@@ -185,13 +206,28 @@ def on_remote(repo, branch, base):
         return f"pushed to {show_branch(repo.remote)}", ""
     if not upstream or upstream == base:
         return "", ""
-    ref = f"refs/remotes/{repo.remote}/{upstream}"
+    rc, remote, err = repo.try_git("config", "--get", f"branch.{branch}.remote")
+    if rc not in (0, 1):
+        return "", why(err, rc)
+    if rc or remote in ("", "."):
+        return "", ""
+    ref = f"refs/remotes/{remote}/{upstream}"
     rc, _, err = repo.try_git("rev-parse", "--verify", "-q", ref)
     if rc not in (0, 1):
         return "", why(err, rc)
-    if rc == 0:
-        where = f"{show_branch(repo.remote)} as {show_branch(upstream)}"
-        return f"pushed to {where}", ""
+    if rc:
+        return "", ""
+    rc, fork, err = repo.try_git("merge-base", ref, "HEAD")
+    if rc not in (0, 1):
+        return "", why(err, rc)
+    if rc:
+        return "", ""
+    base_ref = f"refs/remotes/{repo.remote}/{base}"
+    rc, n, err = repo.try_git("rev-list", "--count", fork, f"^{base_ref}")
+    if rc or not n.isdigit():
+        return "", why(err, rc)
+    if int(n):
+        return f"pushed to {show_branch(remote)} as {show_branch(upstream)}", ""
     return "", ""
 
 
@@ -219,38 +255,55 @@ def shared(repo, pr, base=""):
     return (f"pushed to {show_branch(repo.remote)}" if found else ""), ""
 
 
-def next_step(repo, target, reason):
+def next_step(repo, base, reason):
     """The command that brings the branch up to date; never a force push.
+    When a name in it is not plain, the step in words: no command.
 
     `reason`: why the branch is shared, or '' when it is not."""
+    target = target_name(repo, base)
     if reason:
+        if not plain(repo.remote, base):
+            return (
+                f"the branch is shared ({reason}): merge the base into it (no "
+                f"rebase, no force push), run the tests again, then push {NOT_PLAIN}"
+            )
         return (
             f"the branch is shared ({reason}): git merge {target} (no rebase, "
             "no force push), run the tests again, then push"
         )
+    if not plain(repo.remote, base, repo.branch):
+        return (
+            "the branch is not shared: rebase onto the base, run the tests again, "
+            f"then push {NOT_PLAIN}"
+        )
     return (
         f"the branch is not shared: git rebase {target}, run the tests again, "
-        f"then git push -u {show_branch(repo.remote)} {show_branch(repo.branch)}"
+        f"then git push -u {repo.remote} {repo.branch}"
     )
 
 
-def conflict_detail(target, reason):
+def conflict_detail(repo, base, reason):
     """A conflict GitHub reports: merge, with why the branch is shared."""
+    target = target_name(repo, base)
     because = f"the branch is shared ({reason}): " if reason else ""
+    merge, words = f"git merge {target}", ""
+    if not plain(repo.remote, base):
+        merge, words = "merge the base into the branch", f" {NOT_PLAIN}"
     return (
-        f"conflicts with {target}: {because}git merge {target}, resolve the "
-        "conflicts and say so in the pull request, run the tests again, then push"
+        f"conflicts with {target}: {because}{merge}, resolve the conflicts and "
+        f"say so in the pull request, run the tests again, then push{words}"
     )
 
 
-def github_behind(repo, target, reason):
-    return f"behind {target}, GitHub says: {next_step(repo, target, reason)}"
+def github_behind(repo, base, reason):
+    target = target_name(repo, base)
+    return f"behind {target}, GitHub says: {next_step(repo, base, reason)}"
 
 
-def check_base(repo, pr, asked=""):
+def check_base(repo, pr, asked="", cmd="status"):
     """(the up-to-date gate, True when it failed because the branch is behind
     or in conflict; False when it passed or the base could not be checked)."""
-    base, hints, error = pick_base(repo, pr, asked)
+    base, hints, error = pick_base(repo, pr, asked, cmd)
     if error:
         return gate(NAME, "fail", error, hints=hints), False
     if base == repo.branch:
@@ -275,7 +328,7 @@ def check_base(repo, pr, asked=""):
         return failed(f"could not tell whether {name} is shared: {error}")
     state = (pr or {}).get("mergeStateStatus") or ""
     if pr and (pr.get("mergeable") == "CONFLICTING" or state == "DIRTY"):
-        return failed(conflict_detail(target, reason), True)
+        return failed(conflict_detail(repo, base, reason), True)
     rc, _, err = repo.try_git("merge-base", "--is-ancestor", ref, "HEAD")
     if rc == 1:
         rc, n, err = repo.try_git("rev-list", "--count", f"HEAD..{ref}")
@@ -283,12 +336,12 @@ def check_base(repo, pr, asked=""):
             detail = f"behind {target}, could not count the commits: {why(err, rc)}"
             return failed(detail, True)
         behind = count(int(n), "commit")
-        step = next_step(repo, target, reason)
+        step = next_step(repo, base, reason)
         return failed(f"{behind} behind {target}: {step}", True)
     if rc:
         return failed(f"could not compare with {target}: {why(err, rc)}")
     if state == "BEHIND":
-        return failed(github_behind(repo, target, reason), True)
+        return failed(github_behind(repo, base, reason), True)
     return gate(NAME, "pass", f"contains the tip of {target}", hints=hints), False
 
 
@@ -300,12 +353,13 @@ def behind_refusal(repo, asked=""):
     """Why a pass cannot be recorded, or ''. Behind or in conflict: the test
     runs again after the update. The base could not be checked: the test still
     counts, and record runs again once the base can be checked."""
-    found, behind = check_base(repo, repo.pr(), asked)
+    found, behind = check_base(repo, repo.pr(), asked, "record")
     if found["state"] != "fail":
         return ""
+    hints = "".join(f"; {hint}" for hint in found["hints"])
     if behind:
-        return f"{found['detail']}; after that, run the acceptance test again"
+        return f"{found['detail']}; after that, run the acceptance test again{hints}"
     return (
         f"the base could not be checked: {found['detail']}; once it can, "
-        "run record again (the test still counts)"
+        f"run record again (the test still counts){hints}"
     )
