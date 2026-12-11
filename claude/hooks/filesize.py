@@ -333,7 +333,7 @@ def compile_patterns(lines, where: str | None = None) -> list[tuple]:
         if why and where:
             head = line.strip()
             head = head[:60] + "..." if len(head) > 60 else head
-            warn(f"{where} line {n}: `{shown(head)}` is skipped: {why}.")
+            warn(f"{where} line {n}: `{shown(head)}` is skipped: {shown(why)}.")
     return out
 
 
