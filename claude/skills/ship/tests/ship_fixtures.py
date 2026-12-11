@@ -44,6 +44,16 @@ if kind == ["pr", "view"] and "body,closingIssuesReferences" in args:
     pr = state.get("links") or (seq[-1] if seq else state.get("pr")) or {}
     keys = ("body", "closingIssuesReferences")
     print(json.dumps({k: pr.get(k) for k in keys if k in pr}))
+elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
+    if "reread" in state:
+        print(json.dumps({"body": state["reread"]}))
+        sys.exit()
+    bodies = [{"body": "none"}]
+    log = os.path.join(d, "edits.jsonl")
+    if os.path.exists(log):
+        rows = [json.loads(x) for x in open(log)]
+        bodies += [row for row in rows if row["number"] == args[2]]
+    print(json.dumps({"body": bodies[-1]["body"]}))
 elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
@@ -138,7 +148,7 @@ class Sandbox:
         self.fake = tmp / "fake"
         self.work = tmp / "work"
         bindir = tmp / "bin"
-        for d in (self.fake, bindir, tmp / "home"):
+        for d in (self.fake, bindir, tmp / "home", tmp / "tmpdir"):
             d.mkdir()
         gh = bindir / "gh"
         gh.write_text(FAKE_GH)
@@ -156,6 +166,7 @@ class Sandbox:
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "FAKE_GH": str(self.fake),
             "SHIP_POLL_SECONDS": "0.05",
+            "TMPDIR": str(tmp / "tmpdir"),
         }
         self.env.pop("PIPELINEKIT_MERGE", None)
         origin = tmp / "origin.git"
