@@ -1032,8 +1032,10 @@ SLUGS = [
 
 
 def ship_module():
-    if not SHIP_PY.is_file():
-        pytest.skip("ship.py is not next to this skill")
+    # One marker says the tests run from the repository; there ship.py must be.
+    if not (SHIP_PY.parents[3] / "scripts" / "install.sh").is_file():
+        pytest.skip("not running from the repository")
+    assert SHIP_PY.is_file(), SHIP_PY
     return load(SHIP_PY, "ship_for_slug")
 
 

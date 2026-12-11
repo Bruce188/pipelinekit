@@ -417,12 +417,15 @@ def finish(args, repo, pr):
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
         return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
+    # Said at once: the follow-up below can take a while, and the merge stands
+    # whatever it finds. The outcome is still the last line.
+    print(done, flush=True)
     notes = after_merge(repo, pr)
-    if not args.stay:
-        done = f"{done} {update_base(repo, base)}"
     for line in notes:
         print(line)
-    print(done)
+    final = done if args.stay else f"{done} {update_base(repo, base)}"
+    if notes or final != done:
+        print(final)
     return 0
 
 

@@ -61,6 +61,8 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         assert "`Closes #1, #2` closes only #1" in text
         assert "a branch other than the default one does not close its issue" in text
         assert "carries the `Closes` lines" in text
+    part = "A PR that does only part of its issue says `Part of #N` instead."
+    assert part in template
     issue_links = skill.split("\n## Issue links\n", 1)[1].split("\n## ", 1)[0]
     assert "the number in its branch name (`<type>/<issue#>-<slug>`)" in issue_links
     assert "(`Closes`, `Fixes`, `Resolves` and their other forms)" in issue_links
@@ -110,3 +112,13 @@ def test_one_meaning_of_shared_and_of_a_skip_after_an_update():
     for path in (SKILL, INSTALLATION):
         assert SKIP_AGAIN in flat(path) and REASONS in flat(path), path.name
     assert "`git push -u <remote> <branch>`" in flat(SKILL)
+
+
+def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+    head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    assert line == (
+        "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
+        f"Bash({loop} status*), Bash({loop} skip *)"
+    )
