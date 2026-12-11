@@ -290,8 +290,8 @@ def release_note(repo, base, default, issues):
         )
     if other is None:
         return "pass", (
-            f"{lead}; no release pull request {pair(base, default)} is open: "
-            "give it one `Closes #N` line per issue when you open it"
+            f"{lead}; no pull request from {clean(base)} is open: "
+            "give the one you open one `Closes #N` line per issue"
         )
     them, release = target(other, base, default)
     if set(issues) <= closed_by(other.get("body")):
@@ -305,6 +305,7 @@ def release_note(repo, base, default, issues):
         f"{lead}; {them} {how}: it was opened by {author or 'someone else'}, so "
         f"ship prints {lines} to add after the merge"
     )
+
 
 def linked_gate(repo, pr):
     """The pull request closes its issues when it merges, or says what will."""
@@ -434,8 +435,9 @@ def carry(repo, base, default, issues):
         lines = [f"Closes #{n}" for n in issues]
         return [
             f"GitHub does not close {numbers(issues)} on a merge into "
-            f"{clean(base)}, and no release pull request {where} is open. "
-            "When you open it, put these lines in its body:",
+            f"{clean(base)}, and no pull request from {clean(base)} is open. "
+            f"When you open the pull request from {clean(base)}, put these lines "
+            "in its body:",
             *(f"  {x}" for x in lines),
         ]
     number, body = other["number"], other.get("body")

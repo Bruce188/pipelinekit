@@ -863,16 +863,42 @@ def test_an_unstaged_gitattributes_does_not_exempt(repo):
     assert lines[-1].endswith("[pre-commit.file-size]")
 
 
+TAIL = " that are not staged exempt nothing; if they mark a file above, "
+FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
+
+
 @pytest.mark.parametrize(
-    "dirs, named",
+    "dirs, expected",
     [
-        (["x$(touch pwned)"], "x$(touch pwned)/.gitattributes"),
-        (["a b"], "a b/.gitattributes"),
-        ([f"d{i:02}" for i in range(50)], "d00/.gitattributes"),
+        (
+            ["x$(touch pwned)"],
+            "Changes to x$(touch pwned)/.gitattributes" + TAIL
+            + "stage them with git add.",
+        ),
+        (
+            ["a b"],
+            "Changes to a b/.gitattributes" + TAIL + "stage them with git add.",
+        ),
+        (
+            [f"d{i:02}" for i in range(5)],
+            f"Changes to {' '.join(FIVE)}" + TAIL
+            + f"stage them (`git add {' '.join(FIVE)}`).",
+        ),
+        (
+            [f"d{i:02}" for i in range(6)],
+            f"Changes to {', '.join(FIVE)} and 1 more" + TAIL
+            + "stage them with git add.",
+        ),
+        (
+            [f"d{i:02}" for i in range(50)],
+            f"Changes to {', '.join(FIVE)} and 45 more" + TAIL
+            + "stage them with git add.",
+        ),
     ],
+    ids=["command", "space", "five", "six", "fifty"],
 )
 def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
-    repo, dirs, named
+    repo, dirs, expected
 ):
     for d in dirs:
         (repo.root / d).mkdir()
@@ -882,11 +908,7 @@ def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
     assert p.returncode != 0
     lines = p.stderr.splitlines()
     (hint,) = [x for x in lines if "that are not staged" in x]
-    assert named in hint and "`" not in hint
-    assert "stage them with `git add`" not in hint
-    if len(dirs) > 5:
-        assert "d04/.gitattributes and 45 more" in hint
-        assert "d05/" not in hint
+    assert hint == expected
     assert not (repo.root / "pwned").exists()
     assert lines[-1].endswith("[pre-commit.file-size]")
 
@@ -1014,6 +1036,15 @@ def test_bad_lines_in_the_exempt_list_are_skipped_with_a_warning(repo):
     assert "  big.py: 2,000 lines, 20,012 bytes (new file)" in lines
     assert "docs/page.md" not in p.stderr
     assert "file size check failed" not in p.stderr
+
+
+def test_a_reversed_range_warning_shows_no_control_characters(capsys):
+    assert filesize.compile_patterns(["[z-\x1b]", "[\u4e2d-\u202e]"], "list") == []
+    err = capsys.readouterr().err
+    one, two = err.splitlines()
+    assert "list line 1:" in one and "is reversed" in one
+    assert "list line 2:" in two and "is reversed" in two
+    assert "\x1b" not in err and "\u202e" not in err
 
 
 def test_a_reversed_range_does_not_stop_the_other_patterns():

@@ -86,8 +86,10 @@ kit used to ship, so those parts are gone.
   default branch `ship.py` names the issues still open after 15 seconds;
   after a merge into another branch it adds one `Closes #N` line per issue to
   the release pull request when the same account opened it, and prints the
-  lines otherwise. The ship skill and the `CLAUDE.md` template state the
-  rules.
+  lines otherwise. In a stack the next pull request up carries the `Closes`
+  lines, one hop per merge, and `merge` prints `Merged ...; checking its
+  issues...` before the follow-up, with the outcome still on the last line.
+  The ship skill and the `CLAUDE.md` template state the rules.
 - Up to date with the base: before a pull request is written up or updated,
   the branch takes in the base it targets (`origin/<base>`, not always
   `main`): a rebase while it is not shared, a merge once it is shared, never a
