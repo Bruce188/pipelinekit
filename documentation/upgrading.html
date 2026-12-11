@@ -777,7 +777,7 @@ runs the same check through the new global <code>pre-merge-commit</code> hook be
 records a merge it made without conflicts. Git runs neither hook for
 <code>git rebase</code>, <code>git cherry-pick</code>, <code>git revert</code>, <code>git am</code> or <code>git stash</code>, so
 what those commands record is not checked.</p>
-<p>To exempt more paths, commit a <code>.file-size-exempt</code> at the repository root,
+<p>To exempt more paths, commit a <code>.file-size-exempt</code> at the top of the repository,
 one pattern per line. Only the staged list counts.</p>
 <p><a href="file-size.html">File size limit</a> lists the default exemptions
 and how the patterns match.</p>
