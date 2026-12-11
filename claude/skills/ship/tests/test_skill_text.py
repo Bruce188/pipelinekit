@@ -45,3 +45,13 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         in (issue_links)
     )
     assert "says `Part of #N` (or `Refs #N`) instead of `Closes #N`" in issue_links
+
+
+def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+    head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    assert line == (
+        "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
+        f"Bash({loop} status*), Bash({loop} skip *)"
+    )
