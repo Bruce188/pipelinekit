@@ -425,13 +425,10 @@ def finish(args, repo, pr):
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
-    print(done, flush=True)
-    notes = after_merge(repo, pr)
-    for line in notes:
+    print(f"{done[:-1]}; checking its issues...", flush=True)
+    for line in after_merge(repo, pr):
         print(line)
-    final = done if args.stay else f"{done} {update_base(repo, base)}"
-    if notes or final != done:
-        print(final)
+    print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0
 
 

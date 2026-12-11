@@ -28,7 +28,7 @@ chain() {
   for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$top/.githooks/$name"; do
     [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
     if [ "$h" = "$top/.githooks/$name" ] && ! committed ".githooks/$name" "$h"; then
-      echo "$name: warning: .githooks/$name is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git update-index --chmod=+x .githooks/$name\`, then \`git commit\`)." >&2
+      echo "$name: warning: .githooks/$name is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/$name\`, then \`git commit\`)." >&2
       continue
     fi
     "$h" "$@" || return $?
