@@ -5,7 +5,9 @@ It names the base, how many commits the branch lacks and the next command: a
 rebase for a branch that is not shared, a merge for a shared one, with the
 reason it is shared, and never a force push. A branch is shared once it is on
 the remote, has an open pull request, or has a judge result on one of its
-commits; an upstream on another branch does not count.
+commits; an upstream on the base does not count. Names reach a printed
+command only when they are plain (show_branch): a branch name may hold "$(",
+";" or a backtick, which a pasted command would run.
 """
 
 # ruff: noqa: F403, F405
@@ -17,7 +19,7 @@ import json
 import re
 
 from ship_base import *
-from ship_judged import COMMIT, MAX_STATE, linked, read_plain
+from ship_judged import COMMIT, MAX_STATE, clean, linked, read_plain, show_branch
 
 NAME = "up-to-date"
 # What git refuses in a branch name (git check-ref-format), and a leading "-".
@@ -48,8 +50,13 @@ def branch_name(text):
 
 
 def why(err, rc):
-    """A git error on one line, without control characters."""
-    return CONTROL.sub("?", git_said(err, rc))
+    """A git error on one line of characters that show."""
+    return clean(git_said(err, rc))
+
+
+def target_name(repo, base):
+    """`remote/base` as it may be printed in a command."""
+    return f"{show_branch(repo.remote)}/{show_branch(base)}"
 
 
 def default_base(repo):
@@ -60,7 +67,7 @@ def default_base(repo):
         ref = info.get("defaultBranchRef") if isinstance(info, dict) else None
         base = ref.get("name") if isinstance(ref, dict) else ""
     except ToolError as exc:
-        base, failed = "", CONTROL.sub("?", str(exc))
+        base, failed = "", clean(exc)
     if not isinstance(base, str) or not is_branch_name(base):
         base = repo.default_branch()
     return base, ("" if base else failed)
@@ -71,25 +78,39 @@ def pick_base(repo, pr, asked):
     the base `gh pr create` would take, then the default branch."""
     if pr:
         base = pr.get("baseRefName") or ""
-        if asked and asked != base:
+        if not isinstance(base, str) or not is_branch_name(base):
             return (
-                base,
-                [f"the pull request targets {base}; --base {asked} is not used"],
                 "",
+                [],
+                (
+                    f"the pull request's base {shown(str(base))} is not a branch name: "
+                    "look at it on GitHub"
+                ),
             )
+        if asked and asked != base:
+            hint = (
+                f"the pull request targets {show_branch(base)}; "
+                f"--base {show_branch(asked)} is not used"
+            )
+            return base, [hint], ""
         return base, [], ""
     if asked:
-        return asked, [f"no pull request yet: compared with {asked}, from --base"], ""
+        hint = f"no pull request yet: compared with {show_branch(asked)}, from --base"
+        return asked, [hint], ""
     key = f"branch.{repo.branch}.gh-merge-base"
+    say = f"branch.{show_branch(repo.branch)}.gh-merge-base"
     rc, out, err = repo.try_git("config", "--get", key)
     if rc not in (0, 1):
-        return "", [], f"could not read {key}: {why(err, rc)}"
+        return "", [], f"could not read {say}: {why(err, rc)}"
     hints = []
     if rc == 0 and is_branch_name(out):
-        hint = f"no pull request yet: compared with {out}, from {key}; {ANOTHER}"
+        hint = (
+            f"no pull request yet: compared with {show_branch(out)}, from {say}; "
+            f"{ANOTHER}"
+        )
         return out, [hint], ""
     if rc == 0:
-        hints.append(f"{key} holds {shown(out)}, not a branch name: ignored")
+        hints.append(f"{say} holds {shown(out)}, not a branch name: ignored")
     base, failed = default_base(repo)
     if not base:
         return (
@@ -99,7 +120,8 @@ def pick_base(repo, pr, asked):
             "name it with ship.py status --base BRANCH",
         )
     hints.append(
-        f"no pull request yet: compared with {base}, the default branch; {ANOTHER}"
+        f"no pull request yet: compared with {show_branch(base)}, the default "
+        f"branch; {ANOTHER}"
     )
     return base, hints, ""
 
@@ -142,38 +164,59 @@ def open_pr(number):
     return f"open pull request #{number}"
 
 
-def shared(repo, pr):
-    """(why the branch is shared, '' when it is not; error).
-
-    A branch is shared once it is on the remote, has an open pull request, or
-    has a judge result on one of its commits; an upstream on another branch
-    does not count: `git switch -c feat origin/main` sets origin/main as the
-    upstream. On the remote: a remote branch of the same name, fetched here or
-    only on the remote, or an upstream of the same name."""
-    if pr and (pr.get("state") or "OPEN") == "OPEN":
-        return open_pr(pr.get("number")), ""
-    on_remote = f"pushed to {repo.remote}"
-    rc, _, err = repo.try_git(
-        "rev-parse", "--verify", "-q", f"refs/remotes/{repo.remote}/{repo.branch}"
+def on_remote(repo, branch, base):
+    """(why the branch is on a remote, '' when it is not; error), from what this
+    clone knows: a remote branch of the same name on any remote, an upstream of
+    the same name, or an upstream of another name, not the base, that one of
+    the remotes here has (`git push -u origin feat:other`)."""
+    rc, out, err = repo.try_git(
+        "for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/*/{branch}"
     )
-    if rc == 0:
-        return on_remote, ""
-    if rc != 1:
+    if rc:
         return "", why(err, rc)
-    rc, out, err = repo.try_git("config", "--get", f"branch.{repo.branch}.merge")
+    if out:
+        remote = out.removeprefix("refs/remotes/").removesuffix(f"/{branch}")
+        return f"pushed to {show_branch(remote)}", ""
+    rc, out, err = repo.try_git("config", "--get", f"branch.{branch}.merge")
     if rc not in (0, 1):
         return "", why(err, rc)
-    if rc == 0 and out == f"refs/heads/{repo.branch}":
-        return on_remote, ""
+    upstream = out.removeprefix("refs/heads/") if rc == 0 else ""
+    if upstream == branch:
+        return f"pushed to {show_branch(repo.remote)}", ""
+    if not upstream or upstream == base:
+        return "", ""
+    ref = f"refs/remotes/{repo.remote}/{upstream}"
+    rc, _, err = repo.try_git("rev-parse", "--verify", "-q", ref)
+    if rc not in (0, 1):
+        return "", why(err, rc)
+    if rc == 0:
+        where = f"{show_branch(repo.remote)} as {show_branch(upstream)}"
+        return f"pushed to {where}", ""
+    return "", ""
+
+
+def shared(repo, pr, base=""):
+    """(why the branch is shared, '' when it is not; error).
+
+    A branch is shared once it is on a remote, has an open pull request, or
+    has a judge result on one of its commits. An upstream on the base does not
+    count: `git switch -c feat origin/main` sets origin/main as the upstream.
+    On a remote: what on_remote() finds, or a branch of the same name only on
+    the remote."""
+    if pr and (pr.get("state") or "OPEN") == "OPEN":
+        return open_pr(pr.get("number")), ""
+    reason, error = on_remote(repo, repo.branch, base)
+    if reason or error:
+        return reason, error
     sha = judged_at(repo)
     if sha:
         return f"judged at {sha}", ""
     ref = f"refs/heads/{repo.branch}"
     rc, out, err = repo.try_git("ls-remote", "--heads", repo.remote, ref)
     if rc:
-        return "", f"git ls-remote {repo.remote}: {why(err, rc)}"
+        return "", f"git ls-remote {show_branch(repo.remote)}: {why(err, rc)}"
     found = any(row.split("\t", 1)[-1] == ref for row in out.splitlines())
-    return (on_remote if found else ""), ""
+    return (f"pushed to {show_branch(repo.remote)}" if found else ""), ""
 
 
 def next_step(repo, target, reason):
@@ -187,7 +230,7 @@ def next_step(repo, target, reason):
         )
     return (
         f"the branch is not shared: git rebase {target}, run the tests again, "
-        f"then git push -u {repo.remote} {repo.branch}"
+        f"then git push -u {show_branch(repo.remote)} {show_branch(repo.branch)}"
     )
 
 
@@ -211,9 +254,10 @@ def check_base(repo, pr, asked=""):
     if error:
         return gate(NAME, "fail", error, hints=hints), False
     if base == repo.branch:
-        return gate(NAME, "skip", f"{base} is the base branch itself"), False
-    target = f"{repo.remote}/{base}"
-    ref = f"refs/remotes/{target}"
+        itself = f"{show_branch(base)} is the base branch itself"
+        return gate(NAME, "skip", itself), False
+    target = target_name(repo, base)
+    ref = f"refs/remotes/{repo.remote}/{base}"
 
     def failed(detail, behind=False):
         return gate(NAME, "fail", detail, hints=hints), behind
@@ -221,12 +265,14 @@ def check_base(repo, pr, asked=""):
     rc, _, err = repo.try_git("fetch", "-q", repo.remote, f"+refs/heads/{base}:{ref}")
     if rc:
         return failed(
-            f"could not fetch {base} from {repo.remote}: {why(err, rc)}; check the "
+            f"could not fetch {show_branch(base)} from {show_branch(repo.remote)}: "
+            f"{why(err, rc)}; check the "
             "base and the remote, then run ship.py status again"
         )
-    reason, error = shared(repo, pr)
+    reason, error = shared(repo, pr, base)
     if error:
-        return failed(f"could not tell whether {repo.branch} is shared: {error}")
+        name = show_branch(repo.branch)
+        return failed(f"could not tell whether {name} is shared: {error}")
     state = (pr or {}).get("mergeStateStatus") or ""
     if pr and (pr.get("mergeable") == "CONFLICTING" or state == "DIRTY"):
         return failed(conflict_detail(target, reason), True)

@@ -31,11 +31,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from ship_behind import (
+        base_gate,
         behind_refusal,
         branch_name,
         conflict_detail,
         github_behind,
         open_pr,
+        target_name,
     )
     from ship_gates import *
     from ship_links import after_merge
@@ -281,7 +283,7 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             detail = f"checks failed: {check_names(failed)}"
             return gate("ci", "fail", detail, hints=log_hints(failed))
         merge_state = pr.get("mergeStateStatus") or "UNKNOWN"
-        target = f"{repo.remote}/{base}"
+        target = target_name(repo, base)
         if merge_state == "DIRTY" or pr.get("mergeable") == "CONFLICTING":
             detail = conflict_detail(target, open_pr(number))
             return gate("up-to-date", "fail", detail)
@@ -432,6 +434,10 @@ def cmd_merge(args, repo):
         grace = grace_seconds(args, repo)
         ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
         pr = seen or pr
+        if ci["state"] == "pass":
+            # The base may have moved while the checks ran: check it again.
+            again = base_gate(repo, pr)
+            before_ci = [again if g["gate"] == again["gate"] else g for g in before_ci]
         gates = [*before_ci, ci]
     print(render(repo, pr, gates))
     code = verdict(gates)
