@@ -396,6 +396,7 @@ def check_drift(c: Check) -> None:
 # A file the pre-commit probe stages: over the limit by lines and by bytes.
 PROBE_BIG = "kit-probe-big.txt"
 PROBE_BIG_TEXT = "x = 1  # a line of the kit's file size probe\n" * 2000
+SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
 
 
 SIZE_CHECK = "hooks/filesize.py"
@@ -713,7 +714,7 @@ def probe(c: Check) -> None:
                     errors="replace",
                     env=env,
                     cwd=repo,
-                    timeout=10,
+                    timeout=SIZE_PROBE_TIMEOUT,
                 )
             except subprocess.TimeoutExpired:
                 return "timed out"
