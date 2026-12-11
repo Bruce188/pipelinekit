@@ -12,7 +12,7 @@ RULE = (
     "with the base branch the PR targets (`origin/<base>`, not always `main`). "
     "Rebase onto it while the branch is not shared; once it is shared, merge it in. "
     "A branch is shared once it is on the remote, has an open pull request, or has a "
-    "judge result on one of its commits; an upstream on another branch does not "
+    "judge result on one of its commits; an upstream on the base does not "
     "count. Never force push. Then run the tests again."
 )
 FIX_PASSES = (
@@ -22,7 +22,7 @@ FIX_PASSES = (
 )
 SHARED = (
     "A branch is shared once it is on the remote, has an open pull request, or has a "
-    "judge result on one of its commits; an upstream on another branch does not count."
+    "judge result on one of its commits; an upstream on the base does not count."
 )
 REASONS = "(`pushed to origin`, `open pull request #N` or `judged at <commit>`)"
 SKIP_AGAIN = (

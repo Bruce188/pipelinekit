@@ -620,6 +620,7 @@ footer {
       <li class="lvl-2"><a href="#what-was-removed">What was removed</a></li>
       <li class="lvl-2"><a href="#upgrade-steps">Upgrade steps</a></li>
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
+      <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
       <li class="lvl-2"><a href="#rolling-back">Rolling back</a></li>
     </ul>
   </aside>
@@ -781,6 +782,23 @@ what those commands record is not checked.</p>
 one pattern per line. Only the staged list counts.</p>
 <p><a href="file-size.html">File size limit</a> lists the default exemptions
 and how the patterns match.</p>
+<h2 id="new-merge-gates">New merge gates</h2>
+<p><code>ship.py merge</code> checks three more gates. A pull request that was open before
+the update can fail them once:</p>
+<ul>
+<li><strong><code>judged</code></strong>: the branch needs a judge loop record. Judge the build with
+  <code>/judge-loop</code>, or, for work built before the update and after asking the
+  user, record a skip:
+  <code>loop.py skip --reason "built before the judge loop" --user-ok</code>.</li>
+<li><strong><code>linked</code></strong>: GitHub must close every issue the pull request names. Add one
+  line per issue, such as <code>Closes #12</code>, to the body of the open pull request
+  (<code>gh pr edit &lt;number&gt; --body-file &lt;file&gt;</code>).</li>
+<li><strong><code>up-to-date</code></strong>: the branch must hold the tip of its base. Bring it up to
+  date as the line says: <code>git rebase origin/&lt;base&gt;</code> while the branch is not
+  shared, <code>git merge origin/&lt;base&gt;</code> once it is; never a force push.
+  <code>ship.py record --result pass</code> refuses a pass while the branch is behind;
+  without a pull request it compares with <code>--base BRANCH</code>, like <code>status</code>.</li>
+</ul>
 <h2 id="rolling-back">Rolling back</h2>
 <p>Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:</p>
 <div class="codehilite"><pre><span></span><code>mv<span class="w"> </span>~/.claude<span class="w"> </span>~/.claude.0.1.0

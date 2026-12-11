@@ -93,7 +93,7 @@ kit used to ship, so those parts are gone.
   `main`): a rebase while it is not shared, a merge once it is shared, never a
   force push, and then the tests run again. A branch is shared once it is on the
   remote, has an open pull request, or has a judge result on one of its commits;
-  an upstream on another branch does not count. The `up-to-date` gate names the
+  an upstream on the base does not count. The `up-to-date` gate names the
   base, the commits the branch lacks and that next command, with the reason a
   shared branch is shared (`pushed to origin`, `open pull request #N` or
   `judged at <commit>`); `ship.py status`
@@ -106,7 +106,11 @@ kit used to ship, so those parts are gone.
 - Upgrading: after the update an open branch without a record shows
   `judged FAIL no judge record ...`. Work built before the update is recorded
   with `loop.py skip --reason "built before the judge loop" --user-ok`, after
-  asking the user.
+  asking the user. An open pull request that fails `linked` gets one
+  `Closes #N` line per issue in its body. A branch behind its base fails
+  `up-to-date`, and `ship.py record` (which takes `--base BRANCH` like
+  `status`) refuses a pass until it is brought up to date: a rebase while it
+  is not shared, a merge once it is.
 - Release pull requests, tags, publishing, other people's pull requests and
   anything behind branch protection stay with the user. A project opts out
   with the line `Merges: ask first` in its `CLAUDE.md`.
