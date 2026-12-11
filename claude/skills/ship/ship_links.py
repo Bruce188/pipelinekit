@@ -264,6 +264,21 @@ def with_part(detail, part):
     return "; ".join(x for x in (detail, note) if x) or NONE_NAMED
 
 
+CARRIES = "carries the `Closes` lines on"
+
+
+def target(other, base, default):
+    """(words for `other`, True when it goes into the default branch).
+
+    Only a pull request into the default branch closes issues; in a stack the
+    next one only carries the `Closes` lines a hop further.
+    """
+    into = pair(base, other["baseRefName"])
+    if other["baseRefName"] == default:
+        return f"the release pull request #{other['number']} {into}", True
+    return f"the next pull request #{other['number']} {into}", False
+
+
 def release_note(repo, base, default, issues):
     """(state, detail): the release pull request that will close `issues`."""
     lead = f"GitHub does not close {numbers(issues)} on a merge into {clean(base)}"
@@ -278,20 +293,18 @@ def release_note(repo, base, default, issues):
             f"{lead}; no release pull request {pair(base, default)} is open: "
             "give it one `Closes #N` line per issue when you open it"
         )
-    into = pair(base, other["baseRefName"])
-    them = f"the release pull request #{other['number']} {into}"
+    them, release = target(other, base, default)
     if set(issues) <= closed_by(other.get("body")):
-        return "pass", f"{lead}; {them} already closes {numbers(issues)}"
+        word = "closes" if release else "carries"
+        return "pass", f"{lead}; {them} already {word} {numbers(issues)}"
+    how, lines = ("will", "the `Closes` lines") if release else (CARRIES, "them")
     author = login_of(other)
     if author and author.lower() == repo.user().lower():
-        return "pass", (
-            f"{lead}; {them} will: ship adds the `Closes` lines to it after the merge"
-        )
+        return "pass", f"{lead}; {them} {how}: ship adds {lines} to it after the merge"
     return "pass", (
-        f"{lead}; {them} will: it was opened by {author or 'someone else'}, so "
-        "ship prints the `Closes` lines to add after the merge"
+        f"{lead}; {them} {how}: it was opened by {author or 'someone else'}, so "
+        f"ship prints {lines} to add after the merge"
     )
-
 
 def linked_gate(repo, pr):
     """The pull request closes its issues when it merges, or says what will."""
@@ -430,9 +443,10 @@ def carry(repo, base, default, issues):
     there = closed_by(body)
     missing = [n for n in issues if n not in there]
     lines = [f"Closes #{n}" for n in missing]
-    them = f"the release pull request #{number} {pair(base, other['baseRefName'])}"
+    them, release = target(other, base, default)
     if not lines:
-        return [f"{them[0].upper()}{them[1:]} already closes {numbers(issues)}."]
+        word = "closes" if release else "carries"
+        return [f"{them[0].upper()}{them[1:]} already {word} {numbers(issues)}."]
     author = login_of(other)
     if not author or author.lower() != repo.user().lower():
         return [

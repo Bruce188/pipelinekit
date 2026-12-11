@@ -35,7 +35,7 @@ Stop and ask, with an interactive question, when any of these is true. The helpe
 6. **Fix.** Fix every blocker and should-fix. A bug gets a regression test. Something outside the issue's scope becomes a new issue, not a fix here. Commit and push.
 7. **Test again.** Same brief, all criteria, plus the findings that were open. A fix can break something that passed before.
 8. **Record.** `record --result pass --release no`, or `record --result fail --open F1 F3`. Say `--release yes` when the change is a release in a way the helper may not see: it sets a new version, publishes, deploys or promotes a stage. Exit 3 means stop and ask.
-9. **Merge.** `merge` waits for CI, marks the pull request ready, watches it for the settle time (30 seconds, 90 where a check is still to come) so that checks and reviews that only start then are seen, merges the commit that was tested and switches to the updated base branch. This takes a minute or more: let it finish. The last line it prints is the outcome: `Merged ...`, `Not merged: ...` or `STOP: ...`.
+9. **Merge.** `merge` waits for CI, marks the pull request ready, watches it for the settle time (30 seconds, 90 where a check is still to come) so that checks and reviews that only start then are seen, merges the commit that was tested and switches to the updated base branch. This takes a minute or more: let it finish. The last line it prints is the outcome: `Merged ...`, `Not merged: ...` or `STOP: ...`. Right after the merge it prints `Merged ...; checking its issues...` before following up the issues; that line is not the outcome.
 10. **After the merge.** Run the tests or start the app once on the base branch. Tell the user in one line what merged and how it was tested, and pass on what the helper printed about the issues, then go on with the next piece of work.
 
 A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything.
@@ -91,7 +91,7 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 | `own` | you opened it, and it is not from a fork |
 | `policy` | the project has not opted out |
 | `release` | it is not a release (see "What stays with the user") |
-| `linked` | into the default branch: GitHub lists every issue the pull request names among those it closes; into another branch: no misspelt keyword, and names the release pull request that will close them; fails when `gh` cannot answer |
+| `linked` | into the default branch: GitHub lists every issue the pull request names among those it closes; into another branch: no misspelt keyword, and names the release pull request that will close them, or in a stack the next pull request that carries the `Closes` lines on; fails when `gh` cannot answer |
 | `review` | no review is required, requested or asking for changes |
 | `current` | the local commit is the pull request's head and nothing tracked is uncommitted |
 | `up-to-date` | the branch contains its base branch and does not conflict with it |
@@ -106,6 +106,7 @@ The issues of a pull request are the number in its branch name (`<type>/<issue#>
 - One keyword per issue, each on its own line: `Closes #1, #2` closes only #1.
 - A pull request into a branch other than the default one does not close its issue when it merges. GitHub closes issues only on a merge into the default branch.
 - The release pull request, from that branch into the default one, carries the `Closes` lines.
+- In a stack (`feat/5-b -> feat/4-a -> release/1 -> main`), when no pull request from the base into the default branch is open, the next pull request up the stack carries the `Closes` lines on, one hop per merge; only the last one, into the default branch, closes the issues.
 - A pull request that does only part of its branch's issue says `Part of #N` (or `Refs #N`) instead of `Closes #N`. The `linked` gate passes and says the merge does not close it, and the helper carries no `Closes` line for it.
 
 Into the default branch, the `linked` gate fails until GitHub lists every issue named, and says why for each one; after the merge the helper reads each one again for up to 15 seconds and names those still open. Into another branch, a misspelt keyword fails the gate too; after the merge the helper adds the missing `Closes` lines to the open release pull request when you opened it, and prints them for the user to add when someone else did or when none is open. It never merges, approves or marks that pull request ready.

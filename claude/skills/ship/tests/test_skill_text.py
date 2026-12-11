@@ -45,6 +45,13 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         in (issue_links)
     )
     assert "says `Part of #N` (or `Refs #N`) instead of `Closes #N`" in issue_links
+    assert (
+        "the next pull request up the stack carries the `Closes` lines on, one hop "
+        "per merge; only the last one, into the default branch, closes the issues"
+    ) in issue_links
+    assert "or in a stack the next pull request that carries the `Closes` lines on" in (
+        skill
+    )
 
 
 def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():

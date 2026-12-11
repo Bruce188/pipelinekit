@@ -61,9 +61,10 @@ def merged(sb, pr=None, base=None, **state):
     assert sb.calls("pr ready") == [] and sb.calls("pr review") == []
     assert list((sb.tmp / "tmpdir").glob("ship-body-*")) == []
     lines = done.stdout.strip().splitlines()
-    # The merge is said at once, before the follow-up, and again at the end.
+    # The merge is said at once, before the follow-up; the outcome comes last.
     first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
-    assert lines[first] == lines[-1] and "Traceback" not in done.stderr
+    assert lines[first].endswith("; checking its issues...")
+    assert lines.count(lines[-1]) == 1 and "Traceback" not in done.stderr
     return lines
 
 
@@ -674,7 +675,8 @@ def test_merge_survives_odd_types_in_the_answer(sb):
     assert last_line(done).startswith("Merged #7 ")
     lines = done.stdout.strip().splitlines()
     first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
-    assert lines[first + 1 :] == ["Closed: #4.", lines[first]]
+    assert lines[first].endswith("; checking its issues...")
+    assert lines[first + 1 :] == ["Closed: #4.", last_line(done)]
 
 
 @pytest.mark.parametrize(
@@ -699,20 +701,47 @@ def test_github_closes_reads_only_what_it_can(item, want):
 STACKED = {"headRefName": "feat/5-b", "body": "Closes #5"}
 
 
+def not_a_release(text):
+    assert "release pull request" not in text and "will:" not in text
+
+
 def test_linked_names_the_next_pull_request_of_a_stack(sb):
     up = [release(14, into="release/1")]
-    assert linked(sb, STACKED, base="feat/4-a", release_prs=up) == (
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found == (
         "pass",
-        "GitHub does not close #5 on a merge into feat/4-a; the release pull "
-        "request #14 (feat/4-a -> release/1) will: ship adds the `Closes` lines to "
-        "it after the merge",
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) carries the `Closes` lines on: ship adds them "
+        "to it after the merge",
     )
+    not_a_release(found[1])
+
+
+def test_linked_in_a_stack_when_someone_else_opened_the_next(sb):
+    up = [release(14, login="them", into="release/1")]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found[1] == (
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) carries the `Closes` lines on: it was opened "
+        "by them, so ship prints them to add after the merge"
+    )
+    not_a_release(found[1])
+
+
+def test_linked_in_a_stack_when_the_next_already_carries_the_issue(sb):
+    up = [release(14, body="Closes #5", into="release/1")]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found[1] == (
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) already carries #5"
+    )
+    not_a_release(found[1])
 
 
 def test_linked_prefers_the_pull_request_into_the_default_branch(sb):
     up = [release(14, into="release/1"), release(20)]
     found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
-    assert "#20 (feat/4-a -> main)" in found[1]
+    assert "the release pull request #20 (feat/4-a -> main) will:" in found[1]
 
 
 def test_merge_carries_the_lines_to_the_next_pull_request_of_a_stack(sb):
@@ -720,8 +749,19 @@ def test_merge_carries_the_lines_to_the_next_pull_request_of_a_stack(sb):
     out = merged(sb, STACKED, base="feat/4-a", release_prs=up)
     assert sb.edits() == [{"number": "14", "body": "Release notes\n\nCloses #5\n"}]
     assert out[-2] == (
-        "Added to the release pull request #14 (feat/4-a -> release/1): Closes #5."
+        "Added to the next pull request #14 (feat/4-a -> release/1): Closes #5."
     )
+    not_a_release("\n".join(out))
+
+
+def test_merge_in_a_stack_leaves_a_next_that_already_carries_the_issue(sb):
+    up = [release(14, body="Closes #5", into="release/1")]
+    out = merged(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert out[-2] == (
+        "The next pull request #14 (feat/4-a -> release/1) already carries #5."
+    )
+    assert sb.calls("pr edit") == []
+    not_a_release("\n".join(out))
 
 
 # ---------------------------------------------------------------- a deleted account
@@ -769,3 +809,24 @@ def test_check_closed_reads_an_unreadable_issue_again(monkeypatch):
     monkeypatch.setattr(ship_links.time, "sleep", lambda wait: None)
     repo = answering((1, "", "HTTP 502"), (0, '{"state": "CLOSED"}', ""))
     assert ship_links.check_closed(repo, [4]) == ["Closed: #4."]
+
+
+@pytest.mark.parametrize(
+    ("reply", "why"),
+    [
+        ((1, "", "HTTP 502"), "HTTP 502"),
+        ((0, "not json", ""), "unreadable answer from gh pr view"),
+        ((0, '{"body": null}', ""), "unreadable answer from gh pr view"),
+    ],
+    ids=["read_back_fails", "read_back_not_json", "read_back_null_body"],
+)
+def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
+    monkeypatch.setattr(ship_links, "edit_body", lambda repo, number, body: "")
+    listed = (0, json.dumps([release()]), "")
+    repo = answering(listed, reply)
+    assert ship_links.carry(repo, TEAM, "main", [1]) == [
+        "Added lines to the release pull request #12 (feat/2-base -> main), but "
+        f"cannot read it back: {why}. Check its body with gh pr view 12, and add "
+        "any of these that are missing:",
+        "  Closes #1",
+    ]
