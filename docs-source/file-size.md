@@ -43,7 +43,7 @@ Git runs neither hook for `git rebase`, `git cherry-pick`, `git revert`, `git am
 | Project and designer files an IDE writes | `*.pbxproj`, `*.xcstrings`, `*.storyboard`, `*.xib`, `*.resx` |
 | Data files | `*.json`, `*.jsonl`, `*.ndjson`, `*.geojson`, `*.csv`, `*.tsv`, `*.ipynb`, `*.svg` |
 
-Only what the commit carries exempts a file. `$GIT_DIR/info/attributes`, `core.attributesFile` and the system attributes file are not read, and an unstaged edit to `.gitattributes` or to `.file-size-exempt` exempts nothing. A refusal names the `.gitattributes` files with unstaged changes, so you can stage them.
+Only what the commit carries exempts a file. `$GIT_DIR/info/attributes`, `core.attributesFile` and the system attributes file are not read, and an unstaged edit to `.gitattributes` or to `.file-size-exempt` exempts nothing. A refusal names the `.gitattributes` files that are untracked or have unstaged changes, so you can stage them; when every name is plain and there are at most five, it gives the `git add` command.
 
 ## Exempting more paths
 
@@ -83,4 +83,4 @@ A line that is not a valid pattern, such as one with the reversed range `[z-a]` 
 
 ## Merges and the repository's own hook
 
-After the size check, `pre-merge-commit` runs the repository's own `.git/hooks/pre-merge-commit`, and `.githooks/pre-merge-commit` only when it is the executable file the current commit has. The merge has already written the incoming branch's files to the working tree, so a merge never runs a hook it brings in; a hook skipped this way gets a one-line warning that says how to commit it as executable (`git update-index --chmod=+x .githooks/pre-merge-commit`, then `git commit`).
+After the size check, `pre-merge-commit` runs the repository's own `.git/hooks/pre-merge-commit`, and `.githooks/pre-merge-commit` only when it is the executable file the current commit has. The merge has already written the incoming branch's files to the working tree, so a merge never runs a hook it brings in; a hook skipped this way gets a one-line warning that says how to commit it as executable (`git add --chmod=+x .githooks/pre-merge-commit`, then `git commit`).
