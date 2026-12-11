@@ -129,3 +129,14 @@ def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
         "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
         f"Bash({loop} status*), Bash({loop} skip *)"
     )
+
+
+def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
+    skill = flat(SKILL)
+    assert "whose copy holds a commit of the branch that is not in the base" in skill
+    assert (
+        "A stacked branch that only tracks its parent's remote branch is not shared "
+        "by that alone."
+    ) in skill
+    assert "no command" in skill
+    assert "that the remote has" not in skill

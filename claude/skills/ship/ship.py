@@ -409,14 +409,13 @@ def finish(args, repo, pr):
             return EXIT_STOP
         print(f"Not merged: {problem['detail']}.{undrafted}")
         return EXIT_FAIL
-    if draft:
-        # The base may have moved while the ready pull request settled.
-        again = base_gate(repo, pr)
-        if again["state"] != "pass":
-            for hint in again["hints"]:
-                print(f"  {hint}")
-            print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
-            return verdict([again])
+    # The base may have moved while the pull request was watched.
+    again = base_gate(repo, pr)
+    if again["state"] != "pass":
+        for hint in again["hints"]:
+            print(f"  {hint}")
+        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
+        return verdict([again])
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
         why = said(err or out, rc).rstrip(".")

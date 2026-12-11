@@ -476,6 +476,12 @@ def stub(pr=None, info=None, default="", **answers):
 
 FATAL = (128, "", "hint: try again\nfatal: bad object\n")
 DOWN = ship.ToolError("gh repo view: HTTP 502")
+# An upstream of another name on origin, whose ref exists.
+UPSTREAM = {
+    "merge": (0, "refs/heads/other", ""),
+    "remote": (0, "origin", ""),
+    "rev-parse": (0, "abc", ""),
+}
 
 
 @pytest.mark.parametrize(
@@ -496,6 +502,18 @@ DOWN = ship.ToolError("gh repo view: HTTP 502")
         ),
         (
             stub(**{"merge": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{"merge": (0, "refs/heads/other", ""), "remote": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{**UPSTREAM, "merge-base": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{**UPSTREAM, "merge-base": (0, "abc", ""), "rev-list": FATAL}),
             "could not tell whether feat/x is shared: fatal: bad object",
         ),
         (
@@ -599,7 +617,8 @@ def test_merge_checks_the_base_again_after_marking_ready(sb):
     other = other_clone(sb)
     sb.git("commit", "-q", "--allow-empty", "-m", "fix: elsewhere", cwd=other)
     push = ["git", "-C", str(other), "push", "-q", "origin", "main"]
-    sb.state(on_view={"4": push})
+    # The second look after ready: a marked pull request always gets two.
+    sb.state(on_ready_view={"1": push})
     done = sb.ship("merge", "--settle", "0.2")
     assert done.returncode == 1, done.stdout + done.stderr
     assert sb.calls("pr merge") == []
@@ -608,6 +627,22 @@ def test_merge_checks_the_base_again_after_marking_ready(sb):
         f"Not merged: 1 commit behind origin/main: {PR_MERGE}. "
         "#7 is no longer a draft."
     )
+
+
+def test_merge_checks_the_base_again_after_watching_a_ready_pull_request(sb):
+    """Not a draft: the base gets a commit while the pull request is watched."""
+    sb.passed()
+    other = other_clone(sb)
+    sb.git("commit", "-q", "--allow-empty", "-m", "fix: elsewhere", cwd=other)
+    push = ["git", "-C", str(other), "push", "-q", "origin", "main"]
+    ready = sb.pr(isDraft=False, mergeStateStatus="CLEAN")
+    # Views 0 and 1 are the gates and the CI wait; view 2 is the first look of the
+    # watch, which always happens.
+    sb.state(pr=ready, on_view={"2": push})
+    done = sb.ship("merge", "--settle", "0.2")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert sb.calls("pr merge") == []
+    assert last_line(done) == f"Not merged: 1 commit behind origin/main: {PR_MERGE}."
 
 
 # ---------------------------------------------------------------- hostile names

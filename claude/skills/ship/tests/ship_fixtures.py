@@ -74,6 +74,10 @@ elif kind == ["pr", "view"]:
         k = int(open(counter).read()) if os.path.exists(counter) else 0
         with open(counter, "w") as f:
             f.write(str(k + 1))
+        hook = state.get("on_ready_view", {}).get(str(k))
+        if hook:
+            import subprocess
+            subprocess.run(hook, check=True)
         if pr.get("isDraft"):
             now = state.get("after_ready", "CLEAN")
             pr = dict(pr, isDraft=False, mergeStateStatus=now)
