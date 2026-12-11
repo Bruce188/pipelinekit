@@ -253,9 +253,9 @@ def test_linked_says_what_to_do_when_no_release_pull_request_is_open(sb):
     for prs in ([], [other_repo]):
         assert linked(sb, base=TEAM, release_prs=prs) == (
             "pass",
-            "GitHub does not close #1 on a merge into feat/2-base; no release pull "
-            "request (feat/2-base -> main) is open: give it one `Closes #N` line per "
-            "issue when you open it",
+            "GitHub does not close #1 on a merge into feat/2-base; no pull request "
+            "from feat/2-base is open: give the one you open one `Closes #N` line "
+            "per issue",
         )
 
 
@@ -365,9 +365,9 @@ def test_merge_prints_the_lines_when_someone_else_opened_the_release(sb):
 def test_merge_prints_the_lines_when_no_release_pull_request_is_open(sb):
     out = merged(sb, base=TEAM)
     assert out[-3:-1] == [
-        "GitHub does not close #1 on a merge into feat/2-base, and no release pull "
-        "request (feat/2-base -> main) is open. When you open it, put these lines in "
-        "its body:",
+        "GitHub does not close #1 on a merge into feat/2-base, and no pull request "
+        "from feat/2-base is open. When you open the pull request from feat/2-base, "
+        "put these lines in its body:",
         "  Closes #1",
     ]
 
@@ -762,6 +762,21 @@ def test_merge_in_a_stack_leaves_a_next_that_already_carries_the_issue(sb):
     )
     assert sb.calls("pr edit") == []
     not_a_release("\n".join(out))
+
+
+def test_a_stack_with_no_next_pull_request_names_no_release(sb):
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=[])
+    out = merged(sb, STACKED, base="feat/4-a", release_prs=[])
+    for text in (found[1], "\n".join(out)):
+        assert "(feat/4-a -> main)" not in text
+        not_a_release(text)
+    assert "no pull request from feat/4-a is open" in found[1]
+    assert out[-3:-1] == [
+        "GitHub does not close #5 on a merge into feat/4-a, and no pull request "
+        "from feat/4-a is open. When you open the pull request from feat/4-a, "
+        "put these lines in its body:",
+        "  Closes #5",
+    ]
 
 
 # ---------------------------------------------------------------- a deleted account

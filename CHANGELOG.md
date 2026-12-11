@@ -86,8 +86,10 @@ kit used to ship, so those parts are gone.
   default branch `ship.py` names the issues still open after 15 seconds;
   after a merge into another branch it adds one `Closes #N` line per issue to
   the release pull request when the same account opened it, and prints the
-  lines otherwise. The ship skill and the `CLAUDE.md` template state the
-  rules.
+  lines otherwise. In a stack the next pull request up carries the `Closes`
+  lines, one hop per merge, and `merge` prints `Merged ...; checking its
+  issues...` before the follow-up, with the outcome still on the last line.
+  The ship skill and the `CLAUDE.md` template state the rules.
 - Upgrading: after the update an open branch without a record shows
   `judged FAIL no judge record ...`. Work built before the update is recorded
   with `loop.py skip --reason "built before the judge loop" --user-ok`, after
