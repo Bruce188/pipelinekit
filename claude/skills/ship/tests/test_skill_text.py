@@ -24,3 +24,13 @@ def test_the_tester_brief_gives_the_rules_for_every_agent():
     brief = read_tester_brief()
     for words in EVERY_AGENT:
         assert words in brief, words
+
+
+def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+    head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    line = next(l for l in head.splitlines() if l.startswith("allowed-tools:"))
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    assert line == (
+        "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
+        f"Bash({loop} status*), Bash({loop} skip *)"
+    )

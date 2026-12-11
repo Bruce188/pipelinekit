@@ -2,7 +2,7 @@
 name: ship
 description: Finishes a pull request you opened instead of asking the user to merge it - acceptance-tests the change against the issue's criteria, fixes what the test finds, repeats until it passes, then merges once CI is green. Use right after opening a pull request, when a change is ready to land, or when the user asks to test, ship or merge your own work. Stops and asks for releases, other people's pull requests, required reviews and projects that opted out.
 argument-hint: "[status | test | merge]"
-allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py *)
+allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)
 ---
 
 # ship: test, fix, merge
