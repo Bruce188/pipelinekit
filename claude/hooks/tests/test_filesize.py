@@ -546,9 +546,34 @@ def add_own_hook(repo, marker: Path) -> None:
 NOT_RUN = (
     "pre-merge-commit: warning: .githooks/pre-merge-commit is not run: it is "
     "not the executable file the current commit has. To run it, check it and "
-    "commit it as executable (`git update-index --chmod=+x "
+    "commit it as executable (`git add --chmod=+x "
     ".githooks/pre-merge-commit`, then `git commit`)."
 )
+
+
+def test_the_printed_command_makes_an_untracked_hook_run(repo, tmp_path):
+    marker = tmp_path / "hook-ran"
+    grow_on_both_sides(repo, 50, 50)
+    hook = repo.root / ".githooks" / "pre-merge-commit"
+    hook.parent.mkdir()
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    hook.chmod(0o755)
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert NOT_RUN in p.stderr.splitlines()
+    assert repo.git("add", "--chmod=+x", ".githooks/pre-merge-commit").returncode == 0
+    assert repo.commit().returncode == 0
+    branch = repo.git("checkout", "-q", "-B", "other").returncode
+    assert branch == 0
+    repo.write("theirs.py", text(10))
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("ours.py", text(10))
+    repo.commit_unchecked()
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert marker.exists()
 
 
 def test_a_clean_merge_does_not_run_a_pre_merge_commit_it_brings_in(repo, tmp_path):
@@ -832,9 +857,37 @@ def test_an_unstaged_gitattributes_does_not_exempt(repo):
     lines = p.stderr.splitlines()
     assert "  big.py: 2,000 lines, 20,012 bytes (new file)" in lines
     assert (
-        "Unstaged changes to .gitattributes exempt nothing; if they mark a file "
-        "above, stage them (`git add .gitattributes`)."
+        "Changes to .gitattributes that are not staged exempt nothing; if they "
+        "mark a file above, stage them (`git add .gitattributes`)."
     ) in lines
+    assert lines[-1].endswith("[pre-commit.file-size]")
+
+
+@pytest.mark.parametrize(
+    "dirs, named",
+    [
+        (["x$(touch pwned)"], "x$(touch pwned)/.gitattributes"),
+        (["a b"], "a b/.gitattributes"),
+        ([f"d{i:02}" for i in range(50)], "d00/.gitattributes"),
+    ],
+)
+def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
+    repo, dirs, named
+):
+    for d in dirs:
+        (repo.root / d).mkdir()
+        (repo.root / d / ".gitattributes").write_text("big.py binary\n")
+    repo.write("big.py", text(2000))
+    p = repo.commit()
+    assert p.returncode != 0
+    lines = p.stderr.splitlines()
+    (hint,) = [x for x in lines if "that are not staged" in x]
+    assert named in hint and "`" not in hint
+    assert "stage them with `git add`" not in hint
+    if len(dirs) > 5:
+        assert "d04/.gitattributes and 45 more" in hint
+        assert "d05/" not in hint
+    assert not (repo.root / "pwned").exists()
     assert lines[-1].endswith("[pre-commit.file-size]")
 
 
@@ -1062,6 +1115,12 @@ def test_a_pattern_too_long_is_skipped_with_a_warning(capsys):
     assert len(filesize.compile_patterns(["a" * 1001])) == 0
     assert filesize.compile_patterns(["a" * 1000]) != []
     assert "it is longer than 1,000 characters" in capsys.readouterr().err
+    rx = filesize.compile_patterns(["c.py", "a" * 5000, "b.py"], "list")
+    (warning,) = capsys.readouterr().err.splitlines()
+    assert len(warning) < 200
+    assert "list line 2: `" + "a" * 60 + "...` is skipped" in warning
+    assert "longer than 1,000 characters" in warning
+    assert filesize.exempt("b.py", rx) and not filesize.exempt("d.py", rx)
 
 
 def test_only_the_head_of_a_large_exempt_list_is_read(repo, tmp_path, monkeypatch):

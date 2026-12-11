@@ -49,6 +49,7 @@ WARN_RULE = "pre-commit.file-size-over"
 EXEMPT_FILE = ".file-size-exempt"
 LIST_LINES = 1000  # an exempt list is read up to this many lines
 LIST_BYTES = 64_000  # and this many bytes; the rest is not used
+PLAIN = re.compile(r"[A-Za-z0-9._/+@-]+")  # a path safe to paste into a command
 PATTERN_CHARS = 1000  # a longer line of an exempt list is skipped
 HOOK_NAMES = ("pre-commit", "pre-merge-commit")
 HOOK = HOOK_NAMES[0]  # the hook that runs the check; main() sets it
@@ -330,7 +331,9 @@ def compile_patterns(lines, where: str | None = None) -> list[tuple]:
                 if rx is not None:
                     out.append(rx)
         if why and where:
-            warn(f"{where} line {n}: `{shown(line.strip())}` is skipped: {why}.")
+            head = line.strip()
+            head = head[:60] + "..." if len(head) > 60 else head
+            warn(f"{where} line {n}: `{shown(head)}` is skipped: {why}.")
     return out
 
 
@@ -837,10 +840,17 @@ def report(refused: list[tuple], warned: list[tuple], hints: list[str]) -> None:
         )
     attrs = unstaged_attributes()
     if attrs:
-        names = " ".join(shown(a) for a in attrs)
+        if len(attrs) <= 5 and all(PLAIN.fullmatch(a) and a[0] != "-" for a in attrs):
+            names = " ".join(attrs)
+            how = f"stage them (`git add {names}`)"
+        else:
+            names = ", ".join(shown(a) for a in attrs[:5])
+            if len(attrs) > 5:
+                names += f" and {len(attrs) - 5:,} more"
+            how = "stage them with git add"
         print(
-            f"Unstaged changes to {names} exempt nothing; if they mark a file "
-            f"above, stage them (`git add {names}`).",
+            f"Changes to {names} that are not staged exempt nothing; if they "
+            f"mark a file above, {how}.",
             file=sys.stderr,
         )
     print(
