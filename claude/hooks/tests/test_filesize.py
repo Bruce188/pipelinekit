@@ -139,6 +139,8 @@ def test_the_whole_refusal(repo):
         "a new file. A generated, vendored or data file can be listed in "
         ".file-size-exempt at the top of the repository, one pattern per line. "
         "[pre-commit.file-size]",
+        "Next: split the file so each part is under the limit, stage the parts, "
+        "then commit again.",
     ]
 
 
@@ -251,7 +253,8 @@ def test_a_file_that_grows_past_only_the_byte_limit_is_refused(repo):
     assert p.returncode != 0
     lines = p.stderr.splitlines()
     assert "  notes.md: 14 lines, 52,035 bytes (was 10 lines, 36,031 bytes)" in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: split the file ")
 
 
 def test_a_file_at_the_limit_passes(repo):
@@ -876,7 +879,8 @@ def test_an_unstaged_gitattributes_does_not_exempt(repo):
         "Changes to .gitattributes that are not staged exempt nothing; if they "
         "mark a file above, stage them (`git add .gitattributes`)."
     ) in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 TAIL = " that are not staged exempt nothing; if they mark a file above, "
@@ -926,7 +930,8 @@ def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
     (hint,) = [x for x in lines if "that are not staged" in x]
     assert hint == expected
     assert not (repo.root / "pwned").exists()
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 def test_a_staged_gitattributes_gives_no_hint(repo):
@@ -1026,7 +1031,11 @@ def test_unstaged_changes_to_a_tracked_exempt_list_are_named(repo):
         "The unstaged changes of .file-size-exempt list big.py; stage the list "
         "(`git add .file-size-exempt`)."
     ) in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1] == (
+        "Next: git add .file-size-exempt, split the other file so each part is "
+        "under the limit, stage the parts, then commit again."
+    )
     assert repo.git("add", ".file-size-exempt").returncode == 0
     p = repo.commit()
     assert p.returncode != 0
