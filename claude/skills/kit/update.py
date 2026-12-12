@@ -60,6 +60,11 @@ INSTALL_TIMEOUT = 900
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # A branch name a By hand line may carry without check.py to vet it.
 BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
+# What the installer is told when installer_options.py is what did not load.
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
 
 
 class Stop(Exception):
@@ -114,10 +119,8 @@ def remote_git(kit: dict, args: list[str], timeout: int, late: str) -> str:
     if rc is None and time.monotonic() - started >= timeout:
         raise Stop(f"{late} within {check.plural(timeout, 'second')}; try again later")
     if rc != 0:
-        raise Stop(
-            "origin could not be fetched (offline, no access or no branch "
-            f"{kit['branch']})"
-        )
+        # A branch origin lacks is told apart before this, by ls-remote.
+        raise Stop("origin could not be reached (offline or no access)")
     return out
 
 
@@ -344,6 +347,22 @@ def hooks_path_now() -> str:
     return p.stdout.strip()
 
 
+def branch_now(checkout: str) -> str | None:
+    """The branch the checkout is on, "" for none, None when git cannot say."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", checkout, "symbolic-ref", "--short", "-q", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode == 1:
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
 def unloaded(home: str, word: str) -> int:
     """This install's own code does not load: say so and how to update by hand.
 
@@ -376,12 +395,27 @@ def unloaded(home: str, word: str) -> int:
         else []
     )
     # The branch by name: the checkout may track no upstream.
-    pull = ["git", "-C", checkout, "pull", "--ff-only", "origin", branch]
-    install = ["bash", os.path.join(checkout, "scripts", "install.sh"), *options]
-    print(f"By hand: {shlex.join(pull)} && {shlex.join(install)}")
+    steps = [
+        ["git", "-C", checkout, "pull", "--ff-only", "origin", branch],
+        ["bash", os.path.join(checkout, "scripts", "install.sh"), *options],
+    ]
+    how = "git pull --ff-only in the checkout, then the installer"
+    where = ""
+    now = branch_now(checkout)
+    # A pull on another branch would fast-forward that one and install it.
+    if now is not None and now != branch:
+        steps.insert(0, ["git", "-C", checkout, "switch", branch])
+        if not now:
+            named = "no branch"
+        else:
+            named = now if BRANCH.fullmatch(now) else "another branch"
+        where = f"the checkout is on {named}, not {branch}; "
+        how = f"git switch {branch}, {how}"
+    unknown = "" if installer_options else UNKNOWN_OPTIONS
+    print("By hand: " + " && ".join(shlex.join(step) for step in steps))
     print(
-        f"{word}: this install's {plain(UNLOADED)}; run the By hand line: git "
-        "pull --ff-only in the checkout, then the installer."
+        f"{word}: this install's {plain(UNLOADED)}; {where}run the By hand "
+        f"line: {how}{unknown}."
     )
     return 1
 

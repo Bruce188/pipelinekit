@@ -320,7 +320,9 @@ kit used to ship, so those parts are gone.
   installer ended and what the self-check said, always below a `By hand:`
   line. A `check.py` that does not load no longer leaves `plan` and `apply`
   silent: they name the error and give a `By hand:` line that pulls the
-  branch and runs the installer. A `--to` value the kit cannot use is
+  branch and runs the installer, after switching a checkout that is on
+  another branch back to it. Without `installer_options.py` the last line
+  names the installer options to give. A `--to` value the kit cannot use is
   refused in one line that names the format, and `plan` gives up on a
   remote that does not answer within 15 seconds and says so.
 

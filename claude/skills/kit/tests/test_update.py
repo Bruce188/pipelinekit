@@ -339,7 +339,11 @@ def test_refuses_without_a_manifest(kit):
 def test_origin_out_of_reach(kit):
     kit.git(kit.work, "remote", "set-url", "origin", str(kit.live / "gone.git"))
     rc, out, last = kit.update("plan")
-    assert rc == 1 and last.startswith("Cannot update: origin could not be"), out
+    assert rc == 1, out
+    # A branch origin lacks has a reason of its own; this one is not it.
+    assert (
+        last == "Cannot update: origin could not be reached (offline or no access)."
+    ), out
 
 
 def test_subjects_are_single_cleaned_lines_and_capped(kit):
@@ -549,6 +553,62 @@ def test_a_check_py_that_does_not_load_says_how_to_recover(kit):
     rc, out, last = kit.update("plan")
     assert rc == 0 and last.startswith("Up to date: "), out
     assert kit.head() == fixed
+
+
+@pytest.mark.parametrize(
+    "move, where",
+    [
+        (("switch", "-q", "-c", "side"), "side"),
+        (("switch", "-q", "--detach"), "no branch"),
+    ],
+)
+def test_a_checkout_off_its_branch_is_switched_back_by_hand(kit, move, where):
+    (kit.home / "skills" / "kit" / "check.py").write_text("raise SystemExit(2)\n")
+    kit.git(kit.work, *move)
+    rc, out, last = kit.update("plan")
+    assert rc == 1, out
+    by_hand = (
+        f"By hand: git -C {kit.work} switch main && "
+        f"git -C {kit.work} pull --ff-only origin main && "
+        f"bash {kit.work}/scripts/install.sh --git-hooks --no-serena"
+    )
+    assert by_hand in out.splitlines(), out
+    assert last == (
+        "Cannot update: this install's check.py could not be loaded (SystemExit: 2); "
+        f"the checkout is on {where}, not main; run the By hand line: git switch "
+        "main, git pull --ff-only in the checkout, then the installer."
+    )
+    if where != "side":
+        return
+    # The line does what it says.
+    p = subprocess.run(
+        ["bash", "-c", by_hand.removeprefix("By hand: ")],
+        capture_output=True,
+        text=True,
+        env=kit.env,
+        stdin=subprocess.DEVNULL,
+    )
+    assert p.returncode == 0, p.stdout + p.stderr
+    rc, out, last = kit.update("plan")
+    assert rc == 0 and last.startswith("Up to date: "), out
+
+
+def test_without_installer_options_the_last_line_names_the_choices(kit):
+    (kit.home / "skills" / "kit" / "installer_options.py").unlink()
+    rc, out, last = kit.update("plan")
+    assert rc == 1, out
+    install = f"bash {kit.work}/scripts/install.sh"
+    assert f"By hand: git -C {kit.work} pull --ff-only origin main && {install}" in (
+        out.splitlines()
+    ), out
+    assert last.startswith(
+        "Cannot update: this install's installer_options.py could not be loaded "
+    ), last
+    assert last.endswith(
+        "; run the By hand line: git pull --ff-only in the checkout, then the "
+        "installer, with --git-hooks or --no-git-hooks and, if serena was left "
+        "out, --no-serena, as at install time."
+    ), last
 
 
 def test_a_check_py_that_does_not_load_without_a_manifest(kit):
