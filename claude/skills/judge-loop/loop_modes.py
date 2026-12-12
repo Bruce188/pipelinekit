@@ -421,6 +421,15 @@ def low_gain(now, before, panel_size):
     return (now - before) * 5 < 2 * panel_size
 
 
+def stall_base(st, kind, build):
+    """The doubled sum a new round of this panel is held against for the stall
+    count: in a build loop the best earlier round of the same panel, so scores
+    that swing up and down still stall; in a plan loop the round before."""
+    if not build:
+        return doubled(st["rounds"][-1])
+    return max(doubled(r) for r in st["rounds"] if panel_of(st, r) == kind)
+
+
 def gain_text(now, before, panel_size):
     diff = now - before
     hundredths = abs(diff) * 50 // panel_size

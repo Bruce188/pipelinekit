@@ -276,6 +276,25 @@ def test_the_stall_count_compares_rounds_of_one_panel(sb):
     assert card[2].startswith("r3 (combined panel): average 9.0 (gain +0.00)")
 
 
+def test_the_best_average_of_another_panel_is_left_out(sb):
+    sb.start_build("--panel", "full")
+    first = {role: result(9.5, improvements=["I1"]) for role in loop.FULL_PANEL}
+    assert sb.judge(first).code == 1
+    for n, score in enumerate((8, 9, 9), 2):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        answers = {
+            judge: result(score, improvements=[f"{judge.split('+')[1]}:I1"])
+            for judge in COMBINED
+        }
+        run = sb.judge(answers)
+        assert run.code == 1, run
+    st = sb.state()
+    assert [r["panel"] for r in st["rounds"]] == ["full"] + ["combined"] * 3
+    # Round 3 rose over the combined best (8); the full round's 9.5 is not counted,
+    # so only round 4 is flat.
+    assert (st["outcome"], st["streak"]) == ("open", 1)
+
+
 def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (

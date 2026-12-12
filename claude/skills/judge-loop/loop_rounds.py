@@ -809,7 +809,8 @@ def count_round(loop, results):
     if st["rounds"] and panel_of(st, st["rounds"][-1]) != kind:
         st["streak"] = 0
     elif st["rounds"]:
-        flat = low_gain(doubled(rnd), doubled(st["rounds"][-1]), len(panel))
+        base = stall_base(st, kind, loop.kind == "build")
+        flat = low_gain(doubled(rnd), base, len(panel))
         st["streak"] = (
             0 if st.get("final") and below else st["streak"] + 1 if flat else 0
         )
