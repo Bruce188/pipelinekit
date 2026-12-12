@@ -32,7 +32,11 @@ def test_a_report_that_fails_keeps_the_decision(repo, monkeypatch, capsys, refus
 
     monkeypatch.setattr(filesize, "report", broken)
     assert filesize.main(["pre-commit"]) == (3 if refused else 0)
-    fallback = "pre-commit: refused, over the file size limit [pre-commit.file-size]\n"
+    fallback = (
+        "pre-commit: refused, over the file size limit [pre-commit.file-size]\n"
+        "Next: split the file so each part is under the limit, stage the parts, "
+        "then commit again.\n"
+    )
     assert capsys.readouterr().err == (fallback if refused else "")
 
 
