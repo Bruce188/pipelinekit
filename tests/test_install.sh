@@ -283,11 +283,11 @@ mkdir -p "$DW/docs-source" "$DW/documentation"
 printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
-dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 ${CLAUDE_SKILL_DIR}/render.py *), Bash(python3 ${CLAUDE_SKILL_DIR}/verify_toc.py *), Bash(python3 ${CLAUDE_SKILL_DIR}/richness_check.py *), Bash(bash ${CLAUDE_SKILL_DIR}/tests/test_render.sh), Bash(bash ${CLAUDE_SKILL_DIR}/tests/test_richness_threshold.sh)'
-for h in "$CLAUDE_HOME" "$KH"; do
+dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *), Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_render.sh"), Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_richness_threshold.sh")'
+dw_commands() { # dw_commands <CLAUDE_HOME>
+  local h=$1 n=0 cmd rc out
   grep -qxF "$dw_rules" "$h/skills/docs-writer/SKILL.md" ||
     { echo "test_install: the docs-writer skill's rules changed in $h" >&2; exit 1; }
-  n=0
   while IFS= read -r cmd; do
     # shellcheck disable=SC2016
     cmd="${cmd//'${CLAUDE_SKILL_DIR}'/$h/skills/docs-writer}"
@@ -301,13 +301,17 @@ for h in "$CLAUDE_HOME" "$KH"; do
       exit 1
     fi
     n=$((n + 1))
-  done < <(sed -n 's/^ *\(python3 ${CLAUDE_SKILL_DIR}\/.*\)$/\1/p' "$h/skills/docs-writer/SKILL.md")
+  done < <(sed -n 's/^ *\(python3 "${CLAUDE_SKILL_DIR}\/.*\)$/\1/p' "$h/skills/docs-writer/SKILL.md")
   [[ $n -ge 6 ]] ||
     { echo "test_install: the docs-writer skill gives $n helper commands in $h" >&2; exit 1; }
+}
+for h in "$CLAUDE_HOME" "$KH"; do
+  dw_commands "$h"
 done
 
 # A home a permission pattern cannot hold (a space), or a relative one: a
-# warning, and the installed skill is the kit's own, naming ~/.claude.
+# warning, and the installed skill is the kit's own, naming ~/.claude. The
+# docs-writer helpers run from there all the same: the skill quotes its folder.
 # Neither home passes verify (the hooks do not start from it), so the install
 # is checked to run to its end instead.
 odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
@@ -320,6 +324,7 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/ship/SKILL.md" "$2/skills/ship/SKILL.md" ||
     { echo "test_install: the ship skill was rewritten for the $3 home" >&2; exit 1; }
+  dw_commands "$2"
 }
 odd_home "$HOME/kit home" "$HOME/kit home" space
 odd_home rel-home "$T/rel-home" relative

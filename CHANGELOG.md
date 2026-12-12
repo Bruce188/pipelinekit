@@ -19,8 +19,8 @@
   skill runs without asking.
 - docs-writer: the skill pre-approves its own helpers only (`render.py`,
   `verify_toc.py`, `richness_check.py` and its two test scripts, named by
-  `${CLAUDE_SKILL_DIR}`), no longer every Bash command; any other command
-  asks while the skill is active.
+  `"${CLAUDE_SKILL_DIR}"` in double quotes, so a home with a space works), no
+  longer every Bash command; any other command asks while the skill is active.
 
 ## 0.1.0 — 2026-11-03
 
