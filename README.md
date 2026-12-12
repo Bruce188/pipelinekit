@@ -4,7 +4,7 @@
 [![CI](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml/badge.svg)](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml)
 
 A small Claude Code config kit. It contains guard hooks, permission rules,
-global git hooks, a few skills, three agents, a short `CLAUDE.md` template, and
+global git hooks, a few skills, four agents, a short `CLAUDE.md` template, and
 an installer that copies them into `~/.claude` while leaving everything else in that
 directory alone.
 
@@ -111,7 +111,7 @@ without one sets `Judge loop: off`. See
 
 ### Agents
 
-The installer puts three agents into `~/.claude/agents/`, and the `judge-loop`
+The installer puts four agents into `~/.claude/agents/`, and the `judge-loop`
 skill starts them:
 
 | Agent | Model | What it does |
@@ -119,6 +119,7 @@ skill starts them:
 | `kit-planner` | Opus | Writes the plan of a change and fixes the judges' items in it; it reads and writes files and runs nothing |
 | `kit-builder` | Opus | Builds the judged plan on the work branch, failing test first, runs the checks, commits, and fixes the judges' items |
 | `kit-judge` | Fable | Scores a plan or a build from one angle; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-sweeper` | Opus | Lists the slips in the work for the builder to fix before the first judge round; its tools are `Read`, `Grep` and `Glob` only |
 
 ### MCP servers
 
@@ -144,11 +145,11 @@ bash scripts/install.sh            # add --no-serena to skip serena, --git-hooks
 You can safely run the installer again to update. It:
 
 1. copies the hooks, git hooks, skills, the agents `kit-planner` (Opus),
-   `kit-builder` (Opus) and `kit-judge` (Fable, read-only) and
-   `config/never-stage.txt` into `~/.claude`, overwriting them in place without
+   `kit-builder` (Opus), `kit-judge` (Fable, read-only), `kit-sweeper` (Opus,
+   read-only) and `config/never-stage.txt` into `~/.claude`, overwriting them in place without
    moving the directory. A copy of your own under
    `~/.claude/skills/frontend-design`, or an agent file of your own with one of
-   the three names, that differs from the kit's is moved to
+   the four names, that differs from the kit's is moved to
    `~/.claude/pipelinekit/backup/` once; other files in `~/.claude/agents/` are
    left alone;
 2. removes skills, hooks and the agent that earlier 0.1.0 builds installed
@@ -205,7 +206,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, three agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, four agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](CHANGELOG.md) lists every removed file.
 

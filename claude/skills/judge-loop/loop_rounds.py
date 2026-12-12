@@ -351,7 +351,7 @@ def cmd_brief(args):
     else:
         work = {"round": n, "sha256": sha256(plan)}
     if not st["pending"]:
-        sweep_gate(loop, work)
+        sweep_gate(loop, work, agents)
     areas = read_areas(loop)
     rows = change_rows(loop)
     waiting = False

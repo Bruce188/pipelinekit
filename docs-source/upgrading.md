@@ -25,7 +25,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, three agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, four agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md) lists every removed file.
 
@@ -82,8 +82,8 @@ Old `skills/simplify` and `skills/review` folders can shadow the built-in
 you just deleted, removes the old guard hooks and skills it replaced (only
 unmodified copies), and asks whether to enable the global git hooks.
 
-It installs the judge loop's three agents, `kit-planner`, `kit-builder` and
-`kit-judge`, into `~/.claude/agents/`; other files in that folder are left
+It installs the judge loop's four agents, `kit-planner`, `kit-builder`,
+`kit-judge` and `kit-sweeper`, into `~/.claude/agents/`; other files in that folder are left
 alone. It replaces `~/.claude/CLAUDE.md` with the kit's own, so a
 `Judge loop:`, `Judge rounds:`, `Judges:` or `Stacks:` line you kept there is dropped:
 the installer warns and names the backup that holds it. Keep such a line in

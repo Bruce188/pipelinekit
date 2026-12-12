@@ -34,8 +34,10 @@ OUTCOME_WORDS = {
     "skip": "skipped without a judge",
     "spent": "stopped at its token budget",
 }
-AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
-FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge", "kit-sweeper")
+FALLBACK_SENTENCE = (
+    "fallback: the judge and the sweeper are not limited to reading by their tools"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5

@@ -20,7 +20,9 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
-FALLBACK = "fallback: the judge is not limited to reading by its tools"
+FALLBACK = (
+    "fallback: the judge and the sweeper are not limited to reading by their tools"
+)
 ORDER = (
     "Blocking items always come first, in the printed order; among the rest "
     "the printed order is the default, and you may fix first what gains the "

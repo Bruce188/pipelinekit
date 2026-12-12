@@ -59,7 +59,7 @@ KIT_SKILLS = (
     "ship",
 )
 # A test keeps it equal to claude/agents/ and to the installer's list.
-KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md")
+KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md", "kit-sweeper.md")
 # Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
 NO_TESTS_SKILLS = ("judge-loop",)
 # The judge reads and never writes or runs anything.
@@ -67,6 +67,8 @@ JUDGE_TOOLS = ("Read", "Grep", "Glob")
 # The keys kit-judge.md may have; any other (hooks, mcpServers,
 # permissionMode, ...) can give the judge more than its tools line says.
 JUDGE_KEYS = ("name", "description", "model", "tools")
+# The agents that may only read: JUDGE_KEYS, and the tools line JUDGE_TOOLS.
+READ_ONLY_AGENTS = ("kit-judge.md", "kit-sweeper.md")
 PLACEHOLDERS = ("${USER_NAME}", "${USER_EMAIL}", "${CLAUDE_HOME}")
 SECTIONS = (
     ("install", "Install"),
@@ -613,8 +615,14 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md may only read: the kit's keys only, and one tools line."""
-    path = c.path("agents/kit-judge.md")
+    """kit-judge.md and kit-sweeper.md may only read."""
+    for name in READ_ONLY_AGENTS:
+        check_reads_only(c, name)
+
+
+def check_reads_only(c: Check, name: str) -> None:
+    """An agent that may only read: the kit's keys only, and one tools line."""
+    path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing
     try:
@@ -627,7 +635,7 @@ def check_judge_tools(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            "kit-judge.md has frontmatter keys other than name, description, "
+            f"{name} has frontmatter keys other than name, description, "
             "model and tools: run the installer",
         )
     if (
@@ -638,11 +646,11 @@ def check_judge_tools(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            "kit-judge.md does not have the kit's tools line "
+            f"{name} does not have the kit's tools line "
             f"({', '.join(JUDGE_TOOLS)}): run the installer",
         )
     elif not odd_keys:
-        c.add("install", "pass", "kit-judge.md only reads")
+        c.add("install", "pass", f"{name} only reads")
 
 
 def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:

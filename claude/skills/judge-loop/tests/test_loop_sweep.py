@@ -56,8 +56,8 @@ def test_start_waits_for_the_sweep(sb):
     run = sb.run("brief")
     ends(run, 0, "Sweep: ", "then loop.py sweep save --tokens <tokens of the run>.")
     above, prompt = sweep_brief(run)
-    assert "Start: general-purpose, model opus" in above
-    assert f"List file: {REL}/sweep.md" in above
+    assert "Start: kit-sweeper" in above
+    assert f"Answer file: {REL}/sweep.md" in above
     assert not any(line.startswith("----- brief general") for line in run.lines)
     assert sb.pending() == 0 and sb.rounds() == 0
     text = " ".join(prompt)
@@ -71,7 +71,8 @@ def test_start_waits_for_the_sweep(sb):
         "gaps against the acceptance criteria",
         "bugs you see on the way",
         "Skip taste and style",
-        f"write nothing but {REL}/sweep.md",
+        "Your whole answer is the list",
+        "no write tools",
         "no edit, no commit, no push",
     ):
         assert words in text, words
@@ -82,17 +83,32 @@ def test_start_waits_for_the_sweep(sb):
 
 
 def test_the_sweep_runs_on_the_builders_model_never_the_judges(sb):
-    path = sb.agents / "kit-builder.md"
-    path.write_text("---\nname: kit-builder\nmodel: sonnet\n---\n")
     start_swept(sb)
-    above, _ = sweep_brief(sb.run("brief"))
+    sweeper = sb.agents / "kit-sweeper.md"
+    assert "\nmodel: opus\n" in sweeper.read_text()
+    assert "\ntools: Read, Grep, Glob\n" in sweeper.read_text()
+    kept = sweeper.read_text()
+    sweeper.write_text(kept.replace("model: opus", "model: fable"))
+    run = sb.run("brief")
+    ends(run, 2, "Refused: agents/kit-sweeper.md runs on the judge model", "run /kit.")
+    sweeper.write_text(kept)
+    builder = sb.agents / "kit-builder.md"
+    builder.write_text("---\nname: kit-builder\nmodel: sonnet\n---\n")
+    above, prompt = sweep_brief(sb.run("brief", "--agents", "fallback"))
     assert "Start: general-purpose, model sonnet" in above
-    path.write_text("---\nname: kit-builder\nmodel: fable\n---\n")
-    above, _ = sweep_brief(sb.run("brief"))
-    assert "Start: general-purpose, model opus" in above
-    assert not any("fable" in line for line in above)
+    assert "kit-sweeper.md` and follow it" in prompt[0]
+    builder.write_text("---\nname: kit-builder\nmodel: fable\n---\n")
     above, _ = sweep_brief(sb.run("brief", "--agents", "fallback"))
     assert "Start: general-purpose, model opus" in above
+    assert not any("fable" in line for line in above)
+
+
+def test_start_needs_the_sweeper_installed(sb):
+    (sb.agents / "kit-sweeper.md").unlink()
+    sb.change("app.py", 3)
+    sb.sweep = True
+    run = sb.run("start", "build")
+    ends(run, 2, "Refused: agents/kit-sweeper.md is not installed.")
 
 
 def test_a_saved_list_goes_to_the_fixer(sb):
