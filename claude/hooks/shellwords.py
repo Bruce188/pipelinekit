@@ -483,9 +483,12 @@ class Command:
             self.unset.append(val)
         elif name == "env" and key == "ignore-environment":
             self.cleared = True
-        elif (name, key) in (("env", "C"), ("env", "chdir"), ("sudo", "D")):
-            self.chdir = val
-        elif (name, key) == ("sudo", "chdir"):
+        elif (name, key) in (
+            ("env", "C"),
+            ("env", "chdir"),
+            ("sudo", "D"),
+            ("sudo", "chdir"),
+        ):
             self.chdir = val
         elif name == "env" and key in ("S", "split-string"):
             words[at:at] = split_words(val)
@@ -685,76 +688,290 @@ def skips_hooks(args: list[str]) -> bool:
 
 # Builtins, which no alias can stand in for: these need no alias lookup.
 GIT_COMMON = set(
-    "add am apply bisect blame branch checkout cherry-pick clean clone commit "
-    "config describe diff fetch format-patch grep init log ls-files merge "
-    "notes pull push rebase reflog remote reset restore revert rev-parse "
-    "shortlog show stage stash status submodule switch tag worktree".split()
+    [
+        "add",
+        "am",
+        "apply",
+        "bisect",
+        "blame",
+        "branch",
+        "checkout",
+        "cherry-pick",
+        "clean",
+        "clone",
+        "commit",
+        "config",
+        "describe",
+        "diff",
+        "fetch",
+        "format-patch",
+        "grep",
+        "init",
+        "log",
+        "ls-files",
+        "merge",
+        "notes",
+        "pull",
+        "push",
+        "rebase",
+        "reflog",
+        "remote",
+        "reset",
+        "restore",
+        "revert",
+        "rev-parse",
+        "shortlog",
+        "show",
+        "stage",
+        "stash",
+        "status",
+        "submodule",
+        "switch",
+        "tag",
+        "worktree",
+    ]
 )
 
 # Long options of git add, in the order a prefix of one is read as.
-ADD_LONG = (
-    "all update no-ignore-removal ignore-removal no-all pathspec-from-file "
-    "pathspec-file-nul force dry-run verbose interactive patch edit intent-to-add "
-    "refresh ignore-errors ignore-missing renormalize chmod sparse "
-    "no-warn-embedded-repo"
-).split()
+ADD_LONG = [
+    "all",
+    "update",
+    "no-ignore-removal",
+    "ignore-removal",
+    "no-all",
+    "pathspec-from-file",
+    "pathspec-file-nul",
+    "force",
+    "dry-run",
+    "verbose",
+    "interactive",
+    "patch",
+    "edit",
+    "intent-to-add",
+    "refresh",
+    "ignore-errors",
+    "ignore-missing",
+    "renormalize",
+    "chmod",
+    "sparse",
+    "no-warn-embedded-repo",
+]
 ADD_SAFE = {"--all", "--update", "--force", "--no-ignore-removal", "--sparse"}
 
 # Long options of git commit; "all" first, as a prefix such as --al reads it.
-COMMIT_LONG = (
-    "all allow-empty allow-empty-message amend author branch cleanup date dry-run "
-    "edit file fixup gpg-sign include interactive long message no-edit no-gpg-sign "
-    "no-post-rewrite no-status null only patch pathspec-file-nul "
-    "pathspec-from-file porcelain quiet reedit-message reset-author reuse-message "
-    "short signoff squash status template trailer untracked-files verbose verify"
-).split()
+COMMIT_LONG = [
+    "all",
+    "allow-empty",
+    "allow-empty-message",
+    "amend",
+    "author",
+    "branch",
+    "cleanup",
+    "date",
+    "dry-run",
+    "edit",
+    "file",
+    "fixup",
+    "gpg-sign",
+    "include",
+    "interactive",
+    "long",
+    "message",
+    "no-edit",
+    "no-gpg-sign",
+    "no-post-rewrite",
+    "no-status",
+    "null",
+    "only",
+    "patch",
+    "pathspec-file-nul",
+    "pathspec-from-file",
+    "porcelain",
+    "quiet",
+    "reedit-message",
+    "reset-author",
+    "reuse-message",
+    "short",
+    "signoff",
+    "squash",
+    "status",
+    "template",
+    "trailer",
+    "untracked-files",
+    "verbose",
+    "verify",
+]
 COMMIT_VALUE = set(
-    "message file reuse-message reedit-message template author date fixup squash "
-    "trailer cleanup pathspec-from-file".split()
+    [
+        "message",
+        "file",
+        "reuse-message",
+        "reedit-message",
+        "template",
+        "author",
+        "date",
+        "fixup",
+        "squash",
+        "trailer",
+        "cleanup",
+        "pathspec-from-file",
+    ]
 )
 COMMIT_WITH_ARG = set("mFcCt")
 
 # Long options of git update-index, "add" first.
-UI_LONG = (
-    "add again assume-unchanged cacheinfo chmod force-remove force-untracked-cache "
-    "force-write-index fsmonitor fsmonitor-valid ignore-missing "
-    "ignore-skip-worktree-entries ignore-submodules index-info index-version "
-    "info-only no-assume-unchanged no-fsmonitor no-fsmonitor-valid "
-    "no-ignore-skip-worktree-entries no-skip-worktree no-split-index "
-    "no-untracked-cache really-refresh refresh remove replace skip-worktree "
-    "split-index stdin test-untracked-cache unmerged unresolve untracked-cache "
-    "verbose"
-).split()
+UI_LONG = [
+    "add",
+    "again",
+    "assume-unchanged",
+    "cacheinfo",
+    "chmod",
+    "force-remove",
+    "force-untracked-cache",
+    "force-write-index",
+    "fsmonitor",
+    "fsmonitor-valid",
+    "ignore-missing",
+    "ignore-skip-worktree-entries",
+    "ignore-submodules",
+    "index-info",
+    "index-version",
+    "info-only",
+    "no-assume-unchanged",
+    "no-fsmonitor",
+    "no-fsmonitor-valid",
+    "no-ignore-skip-worktree-entries",
+    "no-skip-worktree",
+    "no-split-index",
+    "no-untracked-cache",
+    "really-refresh",
+    "refresh",
+    "remove",
+    "replace",
+    "skip-worktree",
+    "split-index",
+    "stdin",
+    "test-untracked-cache",
+    "unmerged",
+    "unresolve",
+    "untracked-cache",
+    "verbose",
+]
 # After one of these, git update-index only sets a flag on (or drops) the
 # paths that follow: their content is not staged.
 UI_MARK = set(
-    "assume-unchanged no-assume-unchanged skip-worktree no-skip-worktree "
-    "fsmonitor-valid no-fsmonitor-valid force-remove".split()
+    [
+        "assume-unchanged",
+        "no-assume-unchanged",
+        "skip-worktree",
+        "no-skip-worktree",
+        "fsmonitor-valid",
+        "no-fsmonitor-valid",
+        "force-remove",
+    ]
 )
 
 # git config's subcommands (git 2.46 and later), and its long options in the
 # order a prefix of one is read as.
-CONFIG_MODES = "get list set unset edit rename-section remove-section".split()
-CONFIG_LONG = (
-    "get get-all get-regexp get-urlmatch get-color get-colorbool list unset "
-    "unset-all add replace-all rename-section remove-section edit global system "
-    "local worktree file blob type default comment value url fixed-value bool int "
-    "bool-or-int bool-or-str path expiry-date null name-only includes no-includes "
-    "show-origin show-scope all"
-).split()
+CONFIG_MODES = [
+    "get",
+    "list",
+    "set",
+    "unset",
+    "edit",
+    "rename-section",
+    "remove-section",
+]
+CONFIG_LONG = [
+    "get",
+    "get-all",
+    "get-regexp",
+    "get-urlmatch",
+    "get-color",
+    "get-colorbool",
+    "list",
+    "unset",
+    "unset-all",
+    "add",
+    "replace-all",
+    "rename-section",
+    "remove-section",
+    "edit",
+    "global",
+    "system",
+    "local",
+    "worktree",
+    "file",
+    "blob",
+    "type",
+    "default",
+    "comment",
+    "value",
+    "url",
+    "fixed-value",
+    "bool",
+    "int",
+    "bool-or-int",
+    "bool-or-str",
+    "path",
+    "expiry-date",
+    "null",
+    "name-only",
+    "includes",
+    "no-includes",
+    "show-origin",
+    "show-scope",
+    "all",
+]
 CONFIG_READS = set(
-    "get get-all get-regexp get-urlmatch get-color get-colorbool list".split()
+    [
+        "get",
+        "get-all",
+        "get-regexp",
+        "get-urlmatch",
+        "get-color",
+        "get-colorbool",
+        "list",
+    ]
 )
 CONFIG_WRITES = {"unset", "unset-all", "add", "replace-all", "remove-section"}
 CONFIG_VALUE = {"file", "blob", "type", "default", "comment", "value", "url"}
 CONFIG_SHORT = {"e": "edit", "l": "list", "z": "null", "f": "file"}
 
 # Long options of git push; "all" first, as a prefix such as --al reads it.
-PUSH_LONG = (
-    "all branches mirror atomic delete dry-run exec follow-tags force "
-    "force-if-includes force-with-lease ipv4 ipv6 no-atomic no-force-with-lease "
-    "no-recurse-submodules no-signed no-thin no-verify porcelain progress prune "
-    "push-option quiet receive-pack recurse-submodules repo set-upstream signed "
-    "tags thin verbose verify"
-).split()
+PUSH_LONG = [
+    "all",
+    "branches",
+    "mirror",
+    "atomic",
+    "delete",
+    "dry-run",
+    "exec",
+    "follow-tags",
+    "force",
+    "force-if-includes",
+    "force-with-lease",
+    "ipv4",
+    "ipv6",
+    "no-atomic",
+    "no-force-with-lease",
+    "no-recurse-submodules",
+    "no-signed",
+    "no-thin",
+    "no-verify",
+    "porcelain",
+    "progress",
+    "prune",
+    "push-option",
+    "quiet",
+    "receive-pack",
+    "recurse-submodules",
+    "repo",
+    "set-upstream",
+    "signed",
+    "tags",
+    "thin",
+    "verbose",
+    "verify",
+]
 PUSH_VALUE = {"repo", "push-option", "receive-pack", "exec", "recurse-submodules"}
