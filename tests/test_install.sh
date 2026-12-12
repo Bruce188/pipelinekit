@@ -151,14 +151,16 @@ test ! -e "$CLAUDE_HOME/hooks/tests"
 if [ -n "$(find "$CLAUDE_HOME/skills" -name tests)" ]; then
   echo "test_install: a tests folder was installed below skills/" >&2; exit 1
 fi
-if [ -n "$(find "$CLAUDE_HOME/skills" -name SKILL.md -perm /111)" ]; then
+# Executable by anyone; -perm /111 says the same in GNU find only.
+EXECUTABLE=(\( -perm -100 -o -perm -010 -o -perm -001 \))
+if [ -n "$(find "$CLAUDE_HOME/skills" -name SKILL.md "${EXECUTABLE[@]}")" ]; then
   echo "test_install: an installed SKILL.md is executable" >&2; exit 1
 fi
 kit_scripts() { # the files below claude/skills committed as executable, tests left out
   git -C "$REPO_ROOT" ls-files -s -- claude/skills | awk '$1 == "100755" { print $4 }' |
     grep -v '/tests/' | sed 's#^claude/##' | sort
 }
-exec_files() { (cd "$1" && find skills -type f -perm /111 | sort); }
+exec_files() { (cd "$1" && find skills -type f "${EXECUTABLE[@]}" | sort); }
 if [ "$(exec_files "$CLAUDE_HOME")" != "$(kit_scripts)" ]; then
   echo "test_install: the installed executables are not the kit's scripts" >&2
   diff <(exec_files "$CLAUDE_HOME") <(kit_scripts) >&2; exit 1
