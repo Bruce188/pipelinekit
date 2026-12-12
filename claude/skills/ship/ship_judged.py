@@ -3,7 +3,9 @@
 It reads the judge loop's record, docs/loops/<slug of the branch>/build/state.json,
 and never imports or runs loop.py. The switch-line rule and the cleaning rule
 below are copies of the judge loop's (loop_start.py and loop_text.py); a test runs
-the loop's switch_cases.json against this copy.
+the loop's switch_cases.json against this copy. The switch parser is kept whole,
+all three keys, although the gate reads only `Judge loop`: a trimmed copy would
+no longer read a file the way the loop does, and the parity test could not hold it.
 """
 
 # ruff: noqa: F403, F405
@@ -186,15 +188,6 @@ def parse_switches(text):
         value, dropped = switch_value(key, m.group(2))
         found.append((key, value, number, dropped))
     return found
-
-
-def first_switches(text):
-    """The first valid line per key of one text, as {key: value}."""
-    out = {}
-    for key, value, _, _ in parse_switches(text):
-        if value is not None and key not in out:
-            out[key] = value
-    return out
 
 
 # ---------------------------------------------------------------- files

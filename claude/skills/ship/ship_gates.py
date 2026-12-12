@@ -20,7 +20,7 @@ except ImportError:  # before Python 3.11
 
 from ship_base import *
 from ship_behind import base_gate
-from ship_ci import RUNS_HERE, skip_request
+from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
 from ship_judged import MAX_TEXT_FILE, judged_gate, user_file
 from ship_links import linked_gate
 
@@ -688,33 +688,50 @@ def listed(patterns, value):
     return False
 
 
+def parts_match(globs, parts):
+    """True when the path `parts` match the pattern `globs` part by part.
+
+    `*`, `?` and `[...]` stay within one part; a `**` part stands for any
+    number of parts, and at the end for at least one.
+    """
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        if len(globs) == 1:
+            return bool(parts)
+        return any(parts_match(globs[1:], parts[i:]) for i in range(len(parts) + 1))
+    return (
+        bool(parts)
+        and fnmatch.fnmatchcase(parts[0], globs[0])
+        and parts_match(globs[1:], parts[1:])
+    )
+
+
 def file_listed(patterns, path):
     """True when `path` is a file a `Release files:` pattern names.
 
     Read the way .gitignore reads a pattern: one with a slash at its start or
     in its middle is anchored at the top of the repository, one without
-    matches at any depth. `dir/` covers everything below a directory of that
-    name, and so does a plain name without glob characters, which also
-    matches a file of that name.
+    matches at any depth. `*` does not match a slash, `**` matches any number
+    of directories. `dir/` covers everything below a directory of that name,
+    and so does a plain name without glob characters, which also matches a
+    file of that name.
     """
     parts = path.lower().split("/")
     for pattern in patterns:
         bare = pattern.strip("/")
         if not bare:
             continue
+        globs = bare.split("/")
         anchored = pattern.startswith("/") or "/" in bare
         if not pattern.endswith("/"):
-            whole = "/".join(parts)
-            if fnmatch.fnmatchcase(whole, bare) or (
-                not anchored and fnmatch.fnmatchcase(parts[-1], bare)
-            ):
+            if parts_match(globs, parts if anchored else parts[-1:]):
                 return True
             if GLOB_CHARS.search(bare):
                 continue
         dirs = parts[:-1]
         if anchored:
-            size = bare.count("/") + 1
-            if len(dirs) >= size and fnmatch.fnmatchcase("/".join(dirs[:size]), bare):
+            if any(parts_match(globs, dirs[:size]) for size in range(1, len(dirs) + 1)):
                 return True
         elif any(fnmatch.fnmatchcase(part, bare) for part in dirs):
             return True
@@ -975,15 +992,17 @@ def skip_detail(tag, sha):
     )
 
 
-def ci_gate(pr, expected=False, skip=""):
+def ci_gate(pr, expected=False, skip="", prs=False):
     """CI as it stands now.
 
     `expected`: a workflow here runs on the pull request or on pushes to its
     branch, so a pull request without a single check has not been picked up
-    yet; that is not a pass. Nor is a draft whose checks were all skipped:
-    `merge` marks it ready and waits for a check that really runs. `skip`:
-    the tag with which the head commit asks GitHub to skip the workflows;
-    then no check is to come.
+    yet; that is not a pass. `prs`: a workflow here runs on pull requests into
+    its base, so marking a draft ready can start one. Then a draft whose
+    checks were all skipped is not a pass either: `merge` marks it ready and
+    waits for a check that really runs. A push workflow does not start then.
+    `skip`: the tag with which the head commit asks GitHub to skip the
+    workflows; then no check is to come.
     """
     passed, failed, pending = sort_checks(pr.get("statusCheckRollup"))
     if failed:
@@ -1005,10 +1024,10 @@ def ci_gate(pr, expected=False, skip=""):
             "pending",
             f"no check has shown up yet, and {RUNS_HERE}",
         )
-    if expected and pr.get("isDraft") and not ran_checks(pr):
+    if prs and pr.get("isDraft") and not ran_checks(pr):
         detail = (
             f"only skipped checks on the draft ({check_names(passed)}), and "
-            f"{RUNS_HERE}, so a check is still to come: merge marks it ready "
+            f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
             "and waits for one"
         )
         return gate("ci", "pending", detail)
@@ -1040,7 +1059,8 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     # First, because it fetches the base branch, which the policy gate reads.
     up_to_date = base_gate(repo, pr, base)
     head = pr.get("headRefOid") or ""
-    expected = repo.expects_checks() and not no_checks_ok
+    into = pr.get("baseRefName")
+    expected = repo.expects_checks(into) and not no_checks_ok
     return [
         first,
         own_gate(repo, pr),
@@ -1050,9 +1070,14 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        judged_gate(repo, head, pr.get("baseRefName") or ""),
+        judged_gate(repo, head, into or ""),
         tested_gate(repo, head),
-        ci_gate(pr, expected, skip_asked(repo, head) if expected else ""),
+        ci_gate(
+            pr,
+            expected,
+            skip_asked(repo, head) if expected else "",
+            prs=repo.runs_on_prs(into) and not no_checks_ok,
+        ),
     ]
 
 

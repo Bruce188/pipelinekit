@@ -887,6 +887,17 @@ FILE_VALUES = [
     ("app/build.txt", "x/app/build.txt", False),
     ("*.ver", "a/b.ver", True),
     ("team-*/", "x/team-red/v.txt", True),
+    ("deploy/*.yml", "deploy/app.yml", True),
+    ("deploy/*.yml", "deploy/eu/app.yml", False),
+    ("deploy/?/app.yml", "deploy/eu/x/app.yml", False),
+    ("deploy/**/*.yml", "deploy/app.yml", True),
+    ("deploy/**/*.yml", "deploy/eu/x/app.yml", True),
+    ("**/app.yml", "x/y/app.yml", True),
+    ("/de*/", "deploy/eu/app.yml", True),
+    ("deploy/*/", "deploy/eu/x/app.yml", True),
+    ("deploy/*/", "deploy/app.yml", False),
+    ("deploy/**", "deploy/eu/app.yml", True),
+    ("deploy/**", "deploy", False),
 ]
 
 
