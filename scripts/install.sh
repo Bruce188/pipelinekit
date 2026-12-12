@@ -112,7 +112,7 @@ if [[ -L "$FD" ]]; then
   log "removed the link skills/frontend-design -> $target"
 elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   ! diff -rq "$FD" "$REPO_ROOT/claude/skills/frontend-design" >/dev/null 2>&1; }; }; then
-  FD_BACKUP="$BACKUPS/skills-frontend-design-$(date -u +%Y%m%dT%H%M%SZ)"
+  FD_BACKUP="$BACKUPS/skills-frontend-design-$TS"
   # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
   { mkdir -p "$BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
     stop "could not move your own skills/frontend-design to $BACKUPS. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again."
@@ -266,7 +266,7 @@ done
 # from another home that path is wrong, so the installed copy names this home
 # instead, right after the copy (an install that stops later still leaves a
 # skill that names its home) and before the manifest hashes it. Only an
-# absolute path that a permission pattern can hold is written in.
+# absolute path that the skill's Bash command pattern can hold is written in.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
   if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
     python3 - "$CLAUDE_HOME/skills/judge-loop/SKILL.md" "$CLAUDE_HOME" <<'PY'
@@ -278,7 +278,7 @@ with open(path, "w", encoding="utf-8") as f:
     f.write(s.replace("~/.claude/", home + "/"))
 PY
   else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
+    warn "judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skill can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
 for a in "${KIT_AGENTS[@]}"; do

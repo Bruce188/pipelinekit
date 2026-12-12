@@ -27,8 +27,7 @@ kit used to ship, so those parts are gone.
   identity, as in containers and cron jobs: `CLAUDE.md` names the login name.
 - `install.sh` leaves the skills' `tests/` folders in the checkout and installs
   only the skills' scripts executable, so no `SKILL.md` is, also from a
-  checkout on a Windows drive. `/kit` warns when an installed kit script has
-  lost its executable bit.
+  checkout on a Windows drive.
 - `install.sh` keeps the files you added inside a kit skill folder: before it
   replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
   names them. A `tests/` folder left by an older install goes without a backup.
@@ -44,6 +43,8 @@ kit used to ship, so those parts are gone.
   checks are in `claude/skills/kit/check.py` (`--quick`, `--verbose`, `--json`).
 - The installer writes `~/.claude/pipelinekit/manifest.json` (version, commit,
   file hashes, the kit's settings entries); the check compares against it.
+- `/kit` warns when an installed kit script has lost its executable bit; the
+  manifest records which files are executable.
 - `verify.sh` runs the same checker, so the installer, CI and `/kit` agree.
 - Every refusal names its rule id in square brackets (`[git.no-verify]`), and
   the hooks record each block, ask, override and error in

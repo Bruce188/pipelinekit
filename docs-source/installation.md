@@ -41,7 +41,7 @@ Start a new session after the install: Claude Code loads agents when a session s
    - `attribution` is set to empty strings, so commits and PRs get no co-author trailer or footer.
 5. Asks whether to set the global git `core.hooksPath` to `~/.claude/git-hooks`. It never overwrites an existing value; it prints the command instead. Without a terminal, and without `--git-hooks`, it skips this step.
 6. Installs serena with `uv` at a pinned commit and registers it at user scope in `~/.claude.json`. It backs that file up first.
-7. Writes `~/.claude/pipelinekit/manifest.json` (version, commit, a hash of every installed file, the kit's `settings.json` entries), then runs `scripts/verify.sh`.
+7. Writes `~/.claude/pipelinekit/manifest.json` (version, commit, a hash of every installed file and which files are executable, the kit's `settings.json` entries), then runs `scripts/verify.sh`.
 
 <details markdown="1">
 <summary>Repos that set their own core.hooksPath</summary>
@@ -63,7 +63,7 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 |-----------------|---------|---------|
 | `--no-serena` / `CLAUDE_INSTALL_SKIP_SERENA=1` | off | Skip installing and registering serena |
 | `--git-hooks` / `--no-git-hooks` / `PIPELINEKIT_GIT_HOOKS=1\|0` | ask | Set, or skip setting, the global `core.hooksPath` without a prompt |
-| `CLAUDE_HOME` | `~/.claude` | Install target; its path may hold spaces. Another target is written into the `ask` rules in its `settings.json` that guard the kit's files (`~/...` for a folder below your home, `//...` for one elsewhere) and into the `judge-loop` skill; see [The judge loop](#the-judge-loop) |
+| `CLAUDE_HOME` | `~/.claude` | Install target; its path may hold spaces. Another target is written into the `ask` rules in its `settings.json` that guard the kit's files (`~/...` for a folder below your home, `//...` for one elsewhere) and, when the path holds only letters, digits and `. _ / @ + -`, into the `judge-loop` skill; see [The judge loop](#the-judge-loop) |
 | `USER_NAME`, `USER_EMAIL` | your global git identity; without one, your login name and no email | Identity written into `CLAUDE.md` |
 | `SERENA_REF` | pinned SHA | serena commit to install |
 | `SERENA_ALLOW_ROLLING=1` | off | Allow `SERENA_REF=main` (not recommended) |
