@@ -11,9 +11,13 @@ into X and refuses when the new tip of X holds the head commit of one of them.
 
 stdin holds the lines git gives pre-push: <local ref> <local sha> <remote ref>
 <remote sha>. Deletions and tags are not checked, nor is a remote that is not
-on GitHub (github.com, or the host in $GH_HOST). The check fails open: without
-gh, or when gh fails or gives no answer within TIMEOUT seconds, the push goes on
-and one line says the check was skipped and why. Human override:
+on GitHub (github.com, or the host in $GH_HOST). An ssh host alias is resolved
+with `ssh -G`; one that names github but does not resolve to it is skipped with
+a line saying so. gh is always given the host (--repo github.com/owner/name),
+and $GH_HOST is kept from it for a github.com remote. The check fails open:
+without gh, when gh fails or gives no answer within TIMEOUT seconds, or when a
+branch has more than LIMIT open pull requests into it, the push goes on and one
+line says the check was skipped and why. Human override:
 ALLOW_PR_MERGE_PUSH=1, logged as an override. Exit 3 refuses; any other exit
 lets the push through. Stdlib only.
 """
@@ -33,7 +37,8 @@ OVERRIDE = "pre-push.allow-pr-merge"
 SKIPPED = "pre-push.pr-check-skipped"
 REFUSE = 3
 TIMEOUT = 5
-LIMIT = 100  # open pull requests read per pushed branch
+SSH_TIMEOUT = 2
+LIMIT = 1000  # open pull requests read per pushed branch
 GITHUB = {"github.com", "www.github.com", "ssh.github.com"}
 PART = r"(?!\.)[A-Za-z0-9_.-]{1,100}"
 OWNER_REPO = re.compile(rf"{PART}/{PART}")
@@ -46,34 +51,91 @@ class Skip(Exception):
     """The check could not be made; the push goes on."""
 
 
-def github_repo(url: str, extra_host: str = "") -> str:
-    """owner/name of a GitHub remote URL (host/owner/name on $GH_HOST), else ''."""
+def split_url(url: str) -> tuple[str, str, bool]:
+    """(host, owner/name, over ssh) of a remote URL; ('', '', False) if not one."""
     url = (url or "").strip()
     if "://" in url:
         parts = urlsplit(url)
         if parts.scheme not in ("https", "http", "ssh", "git"):
-            return ""
+            return "", "", False
         try:
             host = (parts.hostname or "").lower()
         except ValueError:
-            return ""
-        path = parts.path
+            return "", "", False
+        path, ssh = parts.path, parts.scheme == "ssh"
     else:
         found = SCP.fullmatch(url)
         if not found:
-            return ""
-        host, path = found.group(1).lower(), found.group(2)
+            return "", "", False
+        host, path, ssh = found.group(1).lower(), found.group(2), True
     path = path.strip("/")
     if path.endswith(".git"):
         path = path[:-4]
-    if not OWNER_REPO.fullmatch(path):
-        return ""
+    if not host or not OWNER_REPO.fullmatch(path):
+        return "", "", False
+    return host, path, ssh
+
+
+def on_host(host: str, path: str, extra_host: str) -> str:
     if host in GITHUB:
-        return path
+        return f"github.com/{path}"
     extra = extra_host.strip().lower()
     if extra and host == extra:
         return f"{host}/{path}"
     return ""
+
+
+def github_repo(url: str, extra_host: str = "") -> str:
+    """host/owner/name of a GitHub remote URL (github.com or $GH_HOST), else ''."""
+    host, path, _ = split_url(url)
+    return on_host(host, path, extra_host) if host else ""
+
+
+def ssh_hostname(alias: str) -> str:
+    """The host ssh connects to for `alias` (its ssh config), else ''."""
+    if alias.startswith("-"):
+        return ""
+    try:
+        p = subprocess.run(
+            ["ssh", "-G", alias],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SSH_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    for line in p.stdout.splitlines() if p.returncode == 0 else []:
+        key, _, value = line.strip().partition(" ")
+        if key.lower() == "hostname":
+            return value.strip().lower()
+    return ""
+
+
+def resolve(url: str, extra_host: str = "") -> tuple[str, str]:
+    """(host/owner/name, '') of a GitHub remote, ssh aliases resolved.
+
+    ('', why) for a remote that looks meant for GitHub but is not checked,
+    ('', '') for any other remote.
+    """
+    host, path, ssh = split_url(url)
+    if not host:
+        return "", ""
+    found = on_host(host, path, extra_host)
+    if found or not ssh:
+        return found, ""
+    real = ssh_hostname(host)
+    found = on_host(real, path, extra_host) if real else ""
+    if found:
+        return found, ""
+    if "github" in host:
+        return "", (
+            f"the ssh host {plain(host)} is not github.com nor $GH_HOST "
+            "(ssh -G did not resolve it to one)"
+        )
+    return "", ""
 
 
 def pushed(text: str) -> list[tuple[str, str]]:
@@ -118,6 +180,8 @@ def open_prs(repo: str, base: str) -> list[dict]:
         str(LIMIT),
     ]
     env = dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1")
+    if repo.startswith("github.com/"):
+        env.pop("GH_HOST", None)  # --repo names the host; GH_HOST must not move it
     try:
         p = subprocess.run(
             cmd,
@@ -185,16 +249,25 @@ def skipped(why: str, logged: bool = True) -> int:
 
 def check(argv: list[str], stdin: str) -> int:
     url = argv[1] if len(argv) > 1 else ""
-    repo = github_repo(url, os.environ.get("GH_HOST", ""))
     refs = pushed(stdin)
-    if not repo or not refs:
+    if not refs:
+        return 0
+    repo, note = resolve(url, os.environ.get("GH_HOST", ""))
+    if note:
+        return skipped(note, logged=False)
+    if not repo:
         return 0
     hits = []
     try:
         for branch, tip in refs:
-            for pr in open_prs(repo, branch):
-                if holds(tip, pr.get("headRefOid")):
-                    hits.append((branch, pr))
+            prs = open_prs(repo, branch)
+            found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
+            if not found and len(prs) >= LIMIT:
+                raise Skip(
+                    f"{plain(branch)} has {LIMIT} or more open pull requests into "
+                    f"it and only the first {LIMIT} were read"
+                )
+            hits += found
     except Skip as err:
         return skipped(str(err), logged="not installed" not in str(err))
     if not hits:

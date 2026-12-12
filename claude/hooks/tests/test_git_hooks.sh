@@ -185,7 +185,7 @@ for t in git python3 bash sh env realpath dirname cat; do ln -s "$(command -v "$
 hub() { env PATH="$GHSTUB:$PATH" GIT_SSH_COMMAND="$TMP/fakessh" GIT_SSH_VARIANT=simple "$@"; }
 hub_base_back() { git -C "$TMP/hub.git" update-ref refs/heads/stack/base "$BASE"; }
 check "no open PR: push allowed" ok hub git -C "$P" push -q hub stack/base stack/top
-check "the guard asked gh about the pushed branches" ok grep -q -- '--repo acme/widgets.*--base stack/base' "$TMP/gh.argv"
+check "the guard asked gh about the pushed branches" ok grep -q -- '--repo github.com/acme/widgets.*--base stack/base' "$TMP/gh.argv"
 printf '[{"number":7,"headRefName":"stack/top","headRefOid":"%s"}]\n' "$TOP" >"$TMP/prs/stack_base.json"
 check "open PR whose head the new tip holds: refused" fail hub git -C "$P" push -q hub stack/top:stack/base
 check "refusal names the PR, its head and its rule" ok grep -q '#7 (stack/top into stack/base).*\[pre-push\.pr-merged-by-push\]' "$TMP/last"

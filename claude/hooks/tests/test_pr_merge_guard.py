@@ -29,6 +29,8 @@ import json, os, sys, time
 d = os.environ["FAKE_GH_DIR"]
 with open(os.path.join(d, "calls.jsonl"), "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.path.join(d, "env.jsonl"), "a") as f:
+    f.write(json.dumps(os.environ.get("GH_HOST")) + "\n")
 m = os.path.join(d, "mode")
 mode = open(m).read().strip() if os.path.exists(m) else ""
 if mode == "fail":
@@ -41,7 +43,21 @@ if mode == "garbage":
 args = sys.argv[1:]
 base = args[args.index("--base") + 1]
 prs = json.load(open(os.path.join(d, "prs.json")))
-print(json.dumps(prs.get(base, [])))
+limit = int(args[args.index("--limit") + 1])
+print(json.dumps(prs.get(base, [])[:limit]))
+"""
+
+FAKE_SSH = r"""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:2] != ["-G"]:
+    sys.exit("fake ssh: only -G")
+d = os.environ["FAKE_GH_DIR"]
+host = sys.argv[2]
+p = os.path.join(d, "ssh.json")
+names = json.load(open(p)) if os.path.exists(p) else {}
+print("user git")
+print("hostname " + names.get(host, host))
+print("port 22")
 """
 
 
@@ -57,6 +73,8 @@ def repo(tmp_path, monkeypatch):
     bin_dir.mkdir()
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
+    (bin_dir / "ssh").write_text(FAKE_SSH)
+    (bin_dir / "ssh").chmod(0o755)
     ghd = tmp_path / "gh"
     ghd.mkdir()
     (ghd / "prs.json").write_text("{}")
@@ -89,6 +107,10 @@ def repo(tmp_path, monkeypatch):
     r.top = git(work, "rev-parse", "HEAD")
     r.prs = lambda prs: (ghd / "prs.json").write_text(json.dumps(prs))
     r.mode = lambda mode: (ghd / "mode").write_text(mode)
+    r.ssh = lambda names: (ghd / "ssh.json").write_text(json.dumps(names))
+    r.env = lambda: [
+        json.loads(x) for x in (ghd / "env.jsonl").read_text().splitlines()
+    ]
     r.calls = lambda: (
         [json.loads(x) for x in (ghd / "calls.jsonl").read_text().splitlines()]
         if (ghd / "calls.jsonl").exists()
@@ -119,13 +141,13 @@ def open_pr(number, head, sha):
 @pytest.mark.parametrize(
     "url, want",
     [
-        ("git@github.com:acme/widgets.git", "acme/widgets"),
-        ("https://github.com/acme/widgets.git", "acme/widgets"),
-        ("https://github.com/acme/widgets", "acme/widgets"),
-        ("https://user:secret@github.com/acme/widgets.git", "acme/widgets"),
-        ("ssh://git@github.com/acme/widgets.git", "acme/widgets"),
-        ("ssh://git@ssh.github.com:443/acme/widgets.git", "acme/widgets"),
-        ("github.com:acme/widgets", "acme/widgets"),
+        ("git@github.com:acme/widgets.git", "github.com/acme/widgets"),
+        ("https://github.com/acme/widgets.git", "github.com/acme/widgets"),
+        ("https://github.com/acme/widgets", "github.com/acme/widgets"),
+        ("https://user:secret@github.com/acme/widgets.git", "github.com/acme/widgets"),
+        ("ssh://git@github.com/acme/widgets.git", "github.com/acme/widgets"),
+        ("ssh://git@ssh.github.com:443/acme/widgets.git", "github.com/acme/widgets"),
+        ("github.com:acme/widgets", "github.com/acme/widgets"),
         ("https://gitlab.com/acme/widgets.git", ""),
         ("git@gitlab.com:acme/widgets.git", ""),
         ("/srv/git/widgets.git", ""),
@@ -169,7 +191,7 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert "ALLOW_PR_MERGE_PUSH=1" in out
     call = repo.calls()[0]
     assert call[:2] == ["pr", "list"]
-    assert call[call.index("--repo") + 1] == "acme/widgets"
+    assert call[call.index("--repo") + 1] == "github.com/acme/widgets"
     assert call[call.index("--state") + 1] == "open"
     events = repo.events()
     assert [(e["kind"], e["rule"]) for e in events] == [
@@ -282,3 +304,66 @@ def test_names_from_github_are_printed_as_plain_text(repo, capsys):
     rc, out = push(capsys, [ref("feat/base", repo.top)])
     assert rc == guard.REFUSE
     assert "\x1b" not in out and "$(" not in out
+
+
+def test_gh_host_does_not_redirect_a_github_com_remote(repo, capsys, monkeypatch):
+    monkeypatch.setenv("GH_HOST", "ghe.example.com")
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, _ = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    call = repo.calls()[0]
+    assert call[call.index("--repo") + 1] == "github.com/acme/widgets"
+    assert repo.env() == [None]
+
+
+def test_an_ssh_alias_for_github_is_checked(repo, capsys):
+    repo.ssh({"github-work": "github.com"})
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/base", repo.top)], "git@github-work:acme/w.git")
+    assert rc == guard.REFUSE, out
+    call = repo.calls()[0]
+    assert call[call.index("--repo") + 1] == "github.com/acme/w"
+
+
+def test_an_ssh_alias_that_is_not_resolved_is_skipped_and_said(repo, capsys):
+    rc, out = push(capsys, [ref("feat/base", repo.top)], "git@github-work:acme/w.git")
+    assert rc == 0
+    assert "check skipped" in out and "github-work" in out
+    assert repo.calls() == []
+
+
+def test_another_ssh_host_is_skipped_quietly(repo, capsys):
+    rc, out = push(capsys, [ref("feat/base", repo.top)], "git@gitlab.com:acme/w.git")
+    assert rc == 0 and out == ""
+    assert repo.calls() == []
+
+
+def test_a_list_cut_at_the_limit_is_skipped_and_said(repo, capsys, monkeypatch):
+    monkeypatch.setattr(guard, "LIMIT", 2)
+    repo.prs(
+        {
+            "feat/base": [
+                open_pr(1, "a", "d" * 40),
+                open_pr(2, "b", "e" * 40),
+                open_pr(7, "feat/top", repo.top),
+            ]
+        }
+    )
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == 0
+    assert "check skipped" in out and "first 2" in out
+
+
+def test_a_hit_within_the_limit_still_refuses(repo, capsys, monkeypatch):
+    monkeypatch.setattr(guard, "LIMIT", 2)
+    repo.prs(
+        {
+            "feat/base": [
+                open_pr(7, "feat/top", repo.top),
+                open_pr(1, "a", "d" * 40),
+                open_pr(2, "b", "e" * 40),
+            ]
+        }
+    )
+    rc, _ = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
