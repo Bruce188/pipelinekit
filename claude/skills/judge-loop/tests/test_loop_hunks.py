@@ -333,7 +333,8 @@ def test_a_hunks_read_is_shown_apart_from_a_whole_read(sb):
 
 
 def test_every_role_file_names_each_read():
-    roles = sorted((Path(__file__).resolve().parents[1] / "roles").glob("*.md"))
+    folder = Path(__file__).resolve().parents[1] / "roles"
+    roles = sorted(p for p in folder.glob("*.md") if p.stem in loop.ROLES)
     assert len(roles) == 7
     for path in roles:
         text = " ".join(path.read_text().split())

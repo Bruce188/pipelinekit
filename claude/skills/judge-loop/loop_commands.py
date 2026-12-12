@@ -30,6 +30,8 @@ def next_text(loop):
                 "them, write each answer to its answer file, loop.py save <role>."
             )
         return "loop.py round."
+    if sweep_next(loop):
+        return sweep_next(loop)
     if st.get("final"):
         if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
@@ -84,6 +86,7 @@ def status_data(loop):
         ],
         "next": qualify_next(next_text(loop)),
         "cost": cost_data(st),
+        "sweep": st.get("sweep"),
         "warnings": missing_area_notes(loop),
     }
 
@@ -119,6 +122,8 @@ def cmd_status(args):
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
             say(cost_line(st))
+        if st.get("sweep"):
+            say(sweep_text(st))
     for line in data["scorecard"]:
         say(line)
     if waiting_line(st):
@@ -616,6 +621,7 @@ DESCRIPTIONS = {
     "leftovers": "List the items left after a finished loop.",
     "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",
+    "sweep": "Save the sweep list, or skip the sweep.",
 }
 
 

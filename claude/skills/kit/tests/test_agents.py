@@ -190,7 +190,8 @@ def test_the_planner_limits():
     assert "You never edit code." in body
     assert "You never run commands or tests." in body
     assert (
-        "You write only `plan.md`, `questions.md` and `changes.md` in the loop folder."
+        "You write only `plan.md`, `questions.md`, `changes.md` and the `## Fixed` "
+        "lines of `sweep.md` in the loop folder."
     ) in body
     assert (
         "You never write `state.json`, `criteria.md`, `settled.md` "
@@ -205,7 +206,10 @@ def test_the_builder_limits():
     assert "never create or switch a branch" in body
     assert "never run `loop.py`" in body
     assert "never push or deploy" in body
-    assert "Under `docs/loops/` you write only the rows of `changes.md`." in body
+    assert (
+        "Under `docs/loops/` you write only the rows of `changes.md` and the "
+        "`## Fixed` lines of `sweep.md`."
+    ) in body
     assert "`plan.r<N>.md`" in body
     assert (
         "which the build loop folder keeps as `plan.md`; never the plan folder's "

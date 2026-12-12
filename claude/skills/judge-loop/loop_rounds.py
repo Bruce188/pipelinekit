@@ -7,7 +7,7 @@ import json
 import os
 
 import loop_state
-from loop_closed import *
+from loop_sweep import *
 
 # brief ------------------------------------------------------------------------
 
@@ -350,6 +350,8 @@ def cmd_brief(args):
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
+    if not st["pending"]:
+        sweep_gate(loop, work)
     areas = read_areas(loop)
     rows = change_rows(loop)
     waiting = False

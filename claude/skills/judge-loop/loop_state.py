@@ -549,6 +549,52 @@ def budget_fields_ok(st):
     )
 
 
+SWEEP_STATES = ("waiting", "saved", "fixed", "skipped", "not needed")
+SWEEP_KEYS = {"step", "state", "items", "sha256", "tokens", "note", "changed"}
+
+
+def sweep_step_ok(step, which):
+    if not (isinstance(step, dict) and set(step) <= SWEEP_KEYS):
+        return False
+    changed = step.get("changed", 0)
+    return (
+        step.get("step") == which
+        and step.get("state") in SWEEP_STATES
+        and is_type(step.get("items"), int)
+        and step["items"] >= 0
+        and is_type(step.get("sha256", ""), str)
+        and is_type(step.get("note", ""), str)
+        and tokens_ok(step.get("tokens"))
+        and is_type(changed, int)
+        and 0 <= changed <= 100
+    )
+
+
+def sweep_fields_ok(st):
+    """The sweep: optional (older loops have none); a first step, then at most
+    a final one once the first is done."""
+    sweep = st.get("sweep")
+    if sweep is None:
+        return True
+    if not (isinstance(sweep, dict) and set(sweep) == {"share", "off", "steps"}):
+        return False
+    steps = sweep["steps"]
+    if not (
+        is_type(sweep["share"], int)
+        and 1 <= sweep["share"] <= 100
+        and is_type(sweep["off"], bool)
+        and isinstance(steps, list)
+        and 1 <= len(steps) <= 2
+    ):
+        return False
+    names = ("first", "final")[: len(steps)]
+    if not all(sweep_step_ok(s, w) for s, w in zip(steps, names, strict=True)):
+        return False
+    if steps[0]["state"] == "not needed":
+        return False
+    return len(steps) == 1 or steps[0]["state"] not in ("waiting", "saved")
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -674,7 +720,12 @@ def state_ok(st, kind, name, git):
         return False
     if not all(isinstance(entry, dict) for entry in st["switches"]):
         return False
-    return closed_fields_ok(st) and stack_fields_ok(st) and budget_fields_ok(st)
+    return (
+        closed_fields_ok(st)
+        and stack_fields_ok(st)
+        and budget_fields_ok(st)
+        and sweep_fields_ok(st)
+    )
 
 
 class Loop:

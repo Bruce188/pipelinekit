@@ -43,6 +43,9 @@ MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
 # The token budget of a loop in weighted tokens; see loop_budget.py.
 DEFAULT_TOKEN_BUDGET = 2_500_000
+# The sweep before the final round: when the fixes since round 1 changed more
+# than this percent of the changed lines.
+SWEEP_SHARE = 30
 MIN_TOKEN_BUDGET = 10_000
 # Sizes are decimal, as the messages name them: a kB is 1000 bytes.
 KB = 1000
