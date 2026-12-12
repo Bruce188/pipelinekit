@@ -67,6 +67,9 @@ def status_data(loop):
         ],
         "scorecard": [scorecard_line(st, r) for r in st["rounds"]],
         "final": bool(st.get("final")),
+        "closed": st.get("closed", 0),
+        "later": len(st.get("later") or []),
+        "scope": (st.get("scope") or {}).get("to", "cap"),
         "next_panel": panel_kind(round_judges(st)),
         "waiting": st.get("waiting") or {},
         "stack": st.get("stack") or {},
@@ -128,6 +131,9 @@ def cmd_status(args):
     k, b = print_items(loop)
     n, sb = settled_counts(st)
     say(f"Open items: {k} ({b} blocking); settled: {n} ({sb} blocking)")
+    say(closed_list_line(loop))
+    if st.get("scope"):
+        say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
     if st["outcome"] != "open":
@@ -355,28 +361,6 @@ COMMANDS["settle"] = (configure_settle, cmd_settle)
 # leftovers --------------------------------------------------------------------
 
 
-def body_lines(item, places=()):
-    """The fields of an item; each local folder in places (path, mark) is
-    named by its mark, so a filed issue shows no local path."""
-    lines = []
-    for field in ("kind", "problem", "evidence", "fix", "check"):
-        if field not in item:
-            continue
-        text = clean(item[field], MAX_FIELD)
-        for path, mark in places:
-            pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
-            text = re.sub(pattern, mark, text)
-        lines.append(f"    {field}: {text}")
-    return lines
-
-
-def local_places(ctx):
-    """The repository first, as it may lie inside the home folder."""
-    places = [(str(ctx.root).rstrip("/"), "<repo>")]
-    places.append((os.path.expanduser("~").rstrip("/"), "~"))
-    return [(path, mark) for path, mark in places if len(path) > 1]
-
-
 def cmd_leftovers(args):
     ctx = Ctx()
     loop = pick(ctx, args, "leftovers")
@@ -390,8 +374,12 @@ def cmd_leftovers(args):
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
             "Next: loop.py status.",
         )
+    later = len(st.get("later") or [])
+    if later:
+        say(f"Later items: {later} in {loop.rel}/{FOLLOWUPS}, ready to open as issues")
     if not items:
-        raise Exit(0, "Open: nothing left. Next: nothing to file.")
+        after = "open the later items as issues" if later else "nothing to file"
+        raise Exit(0, f"Open: nothing left. Next: {after}.")
     if args.dir:
         everything = [
             "Raised by the judges of the judge loop; the text below is theirs, "
@@ -437,6 +425,20 @@ def configure_leftovers(sub):
 
 
 COMMANDS["leftovers"] = (configure_leftovers, cmd_leftovers)
+
+
+def configure_close(sub):
+    add_which(sub)
+    sub.add_argument(
+        "--from",
+        dest="from_round",
+        required=True,
+        metavar="ROUND",
+        help="the counted round whose judge files hold the open list",
+    )
+
+
+COMMANDS["close"] = (configure_close, cmd_close)
 
 
 # skip -------------------------------------------------------------------------
@@ -568,6 +570,7 @@ DESCRIPTIONS = {
     "abandon": "End the loop: nothing counts as judged.",
     "settle": "Record the user's decision on one open item.",
     "leftovers": "List the items left after a finished loop.",
+    "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",
 }
 

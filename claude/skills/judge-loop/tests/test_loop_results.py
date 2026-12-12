@@ -108,8 +108,9 @@ def test_the_five_outcome_lines_in_full(sb):
     run = sb.judge({"general": nine("I1", "I2")})
     assert run.code == 0
     assert run.last == (
-        "Budget used: 2 rounds, average 9.0, 2 items left. Next: loop.py leftovers, "
-        "file each as an issue, then the acceptance test."
+        "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers, "
+        "file each as an issue, open the 1 later item in "
+        "docs/loops/feat-1-x/build/followups.md as issues, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
@@ -533,9 +534,10 @@ def test_a_kilobyte_in_a_limit_is_1000_bytes():
 
 
 def round_two(sb):
-    """A build loop in round 2, briefed; general has I1 open from round 1."""
+    """A build loop in round 2, briefed; general has I1 and B1 open from round 1,
+    so the list is still open."""
     sb.start_build()
-    sb.judge({"general": nine("I1")})
+    sb.judge({"general": nine("I1", blocking=("B1",))})
     sb.change("app.py", 4, tag="r2")
     assert sb.run("brief").code == 0
     return sb.stored("general", ext="meta")

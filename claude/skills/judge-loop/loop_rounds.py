@@ -7,7 +7,7 @@ import json
 import os
 
 import loop_state
-from loop_stack import *
+from loop_closed import *
 
 # brief ------------------------------------------------------------------------
 
@@ -171,12 +171,10 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         if loop.exists("plan.md"):
             lines.append(f"The plan this build follows: {rel}/plan.md")
     final = loop.kind == "build" and mode == "full" and bool(st.get("final"))
+    closed = bool(st.get("closed"))
     if mode == "changes":
-        lines += [
-            f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff",
-            START_FROM_LAST,
-            READ_CHANGES,
-        ]
+        lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
+        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
     elif loop.kind == "plan" or final:
         lines.append(READ_FULL)
     else:
@@ -187,10 +185,14 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
+    if closed:
+        lines += closed_prompt(loop, role)
     lines += [TEN_MINUS, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN, HALF_STEPS]
     if n >= 3:
         lines.append(REAL_DEFECT)
     lines.append(SCHEMA_TEXT)
+    if closed:
+        lines.append(LATER_SCHEMA)
     if is_combined(role):
         lines.append(COMBINED_IDS)
     lines += [ONE_OBJECT, READ_ONLY]
@@ -565,7 +567,9 @@ def cmd_save(args):
         kept = old.get("tokens")
         tokens = kept if tokens_ok(kept, False) else None
     try:
-        result = check_result(data, role, open_ids(st, role), mode, stack_prs(st))
+        closed = bool(st.get("closed"))
+        ids = open_ids(st, role)
+        result = check_result(data, role, ids, mode, stack_prs(st), closed)
         reason = why = ""
     except NoScore as err:
         result, reason, why = None, err.reason, err.why
@@ -586,11 +590,17 @@ def cmd_save(args):
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
     after = save_next(loop, st)
+    given = later = ""
+    if result.get("given", result["overall"]) != result["overall"]:
+        given = f"given {score_text(result['given'])}; "
+    if "later" in result:
+        later = f", {len(result['later'])} later"
     raise Exit(
         0,
         f"Saved: {role} scored {score_text(result['overall'])} "
-        f"({len(result['blocking'])} blocking, "
-        f"{count(len(result['improvements']), 'improvement')}). Next: {after}.",
+        f"({given}{len(result['blocking'])} blocking, "
+        f"{count(len(result['improvements']), 'improvement')}{later}). "
+        f"Next: {after}.",
     )
 
 
@@ -678,8 +688,9 @@ def stored_results(loop, n):
             raise no_score(role, RESULT_CHANGED)
         mode = modes.get(role, "full")
         try:
-            prs = stack_prs(st)
-            out[role] = (data, check_result(data, role, open_ids(st, role), mode, prs))
+            prs, closed = stack_prs(st), bool(st.get("closed"))
+            ids = open_ids(st, role)
+            out[role] = (data, check_result(data, role, ids, mode, prs, closed))
         except NoScore as err:
             raise no_score(role, err.reason) from None
         tokens = meta.get("tokens")
@@ -741,19 +752,25 @@ def count_round(loop, results):
     modes = {role: pending.get("modes", {}).get(role, "full") for role in panel}
     skipped = {r: last_counted(st, r) for r in panel if modes[r] == "skipped"}
     was_open = {key for key, item in st["items"].items() if effective_open(item)}
-    scores, digests, earlier = {}, {}, 0
+    scores, digests, given, earlier = {}, {}, {}, 0
     for role in panel:
         if role in skipped:
             rnd = st["rounds"][skipped[role] - 1]
             scores[role] = 10
             digests[role] = rnd["results"][role]
-            earlier += not same_work(loop.kind, rnd, pending)
+            earlier += (
+                not same_work(loop.kind, rnd, pending)
+                or rnd.get("read", {}).get(role, "full") != "full"
+            )
             continue
         result = results[role][1]
         scores[role] = result["overall"]
         digests[role] = sha256(results[role][0])
         earlier += result["read"] != "full"
         update_items(st, role, result, n)
+        add_later(st, role, result.get("later", []), n)
+        if result.get("given", result["overall"]) != result["overall"]:
+            given[role] = result["given"]
     rnd = {
         "n": n,
         "panel": kind,
@@ -779,6 +796,8 @@ def count_round(loop, results):
     }
     if "fix_tokens" in pending:
         rnd["fix_tokens"] = pending["fix_tokens"]
+    if given:
+        rnd["given"] = given
     below = any(s != 10 for s in scores.values())
     if st["rounds"] and panel_of(st, st["rounds"][-1]) != kind:
         st["streak"] = 0
@@ -796,7 +815,10 @@ def count_round(loop, results):
         st["commit"] = pending["commit"]
     st["pending"] = {}
     _, open_blocking = open_counts(st)
-    last = n >= st["budget"]
+    if not st.get("closed") and not open_blocking:
+        st["closed"] = n
+    ten = scope_ten(st)
+    last = n >= st["budget"] and not ten
     if not below and not open_blocking and kind == "combined":
         st["outcome"] = "open"
         st["final"] = True
@@ -810,6 +832,8 @@ def count_round(loop, results):
         st["outcome"] = "blocked" if open_blocking else "budget"
     else:
         st["outcome"] = "open"
+    if ten and n >= st["budget"] and st["outcome"] == "open" and not st.get("final"):
+        st["budget"] = n + 1
     if not st.get("final"):
         return ""
     return (
@@ -831,14 +855,20 @@ def cmd_round(args):
     plan_copy_ok(loop)
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
+    was_closed, budget = st.get("closed"), st["budget"]
     final_line = count_round(loop, results)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
+    write_followups(loop)
     loop.save(after)
     say(progress_line(st))
     say(scorecard_line(st, st["rounds"][-1]))
     outcome = st["outcome"]
+    if st.get("closed") and not was_closed and outcome in UNFINISHED:
+        say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
+    if st["budget"] != budget:
+        say(PAST_BUDGET.format(n=st["budget"]))
     if outcome in ("done", "budget"):
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled"):

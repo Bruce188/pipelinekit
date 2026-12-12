@@ -62,9 +62,10 @@ def switch_value(key, value):
     return (kept or None), dropped
 
 
-def parse_switches(text):
-    """Every switch line of a Markdown text: (key, value, line number, dropped)."""
-    found = []
+def markdown_lines(text):
+    """(line number, text) of each Markdown line outside code, comments and HTML
+    blocks; a list item gives its text. A line with a control character or an
+    odd blank is left out."""
     fence = comment = None
     tag = None
     list_col = None
@@ -129,6 +130,13 @@ def parse_switches(text):
             for ch in content.replace("\t", " ")
         ):
             continue
+        yield number, content
+
+
+def parse_switches(text):
+    """Every switch line of a Markdown text: (key, value, line number, dropped)."""
+    found = []
+    for number, content in markdown_lines(text):
         m = SWITCH.fullmatch(content)
         if not m:
             continue
@@ -847,6 +855,8 @@ def new_state(**fields):
 
 
 def cmd_start(args):
+    import loop_closed
+
     stack = None
     if args.stack is not None:
         import loop_stack
@@ -898,7 +908,9 @@ def cmd_start(args):
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     moved = move_aside(loop) if old else ""
+    scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
+        scope=scope,
         kind=kind,
         name=name,
         branch=ctx.branch,
@@ -949,6 +961,7 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
+    say(loop_closed.scope_line(scope))
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
     for entry in switches.values():

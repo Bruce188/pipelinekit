@@ -46,14 +46,19 @@ def names_a_place(text):
     return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
 
 
-def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dict:
+def check_result(
+    raw: bytes, role: str, open_ids=(), mode="full", prs=(), closed=False
+) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
     `open_ids` are the ids that were open in this judge's last counted result;
     a `still_open` entry must be one of them. `mode` is the read of the brief,
     which holds when the answer names none. `prs` are the pull requests of a
     stack loop; each item must name one of them. A combined judge names each
-    item <role>:<id>, with one of its two roles.
+    item <role>:<id>, with one of its two roles. `closed` says the list is
+    closed: an improvement whose id is not open and each entry of "later" is a
+    later item, which does not lower the counted score; "given" keeps the score
+    the judge wrote.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -92,11 +97,15 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dic
         if not isinstance(data[name], list):
             raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
-    if len(lists["blocking"]) + len(lists["improvements"]) > MAX_ITEMS:
+    if closed and "later" in data:
+        if not isinstance(data["later"], list):
+            raise NoScore("later", WRONG_TYPE)
+        lists["later"] = data["later"]
+    if sum(len(entries) for entries in lists.values()) > MAX_ITEMS:
         raise NoScore("improvements", TOO_MANY)
 
     seen = {}
-    items = {"blocking": [], "improvements": []}
+    items = {"blocking": [], "improvements": [], "later": []}
     for name, entries in lists.items():
         for i, item in enumerate(entries, 1):
             field = f"{name}[{i}]"
@@ -134,6 +143,13 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dic
             seen[item_id] = entry
             items[name].append(entry)
 
+    later = items["later"]
+    if closed:
+        kept = [e for e in items["improvements"] if e["id"] in open_ids]
+        later = [e for e in items["improvements"] if e not in kept] + later
+        items["improvements"] = kept
+    raised = {e["id"] for e in items["blocking"] + items["improvements"]}
+
     still_open = []
     if "still_open" in data:
         entries = data["still_open"]
@@ -142,7 +158,7 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dic
         for i, item_id in enumerate(entries, 1):
             if not isinstance(item_id, str):
                 raise NoScore(f"still_open[{i}]", WRONG_TYPE)
-            if item_id not in open_ids or item_id not in seen:
+            if item_id not in open_ids or item_id not in raised:
                 raise NoScore(f"still_open[{i}]", NOT_OPEN_ID)
             still_open.append(item_id)
 
@@ -163,6 +179,9 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dic
     named = items["blocking"] + [
         e for e in items["improvements"] if e.get("needed_for_10") is not False
     ]
+    given = overall
+    if closed and later and not named:
+        overall = 10
     if overall < 10 and not named:
         raise NoScore("overall", BELOW_NO_ITEM)
 
@@ -171,16 +190,20 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dic
             raise NoScore("overall", TEN_WITH_BLOCKING)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
-        if read != "full":
+        part = read == "part" or (mode == "full" and read != "full")
+        if read != "full" and (part or not closed):
             raise NoScore("overall", TEN_NOT_FULL)
 
-    return {
+    out = {
         "overall": overall,
         "blocking": items["blocking"],
         "improvements": items["improvements"],
         "still_open": still_open,
         "read": read,
     }
+    if closed:
+        out.update(later=later, given=given)
+    return out
 
 
 def open_ids(st, judge):
@@ -418,6 +441,15 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
+def later_step(st):
+    """The step that opens the later items as issues, or ''."""
+    n = len(st.get("later") or [])
+    if not n:
+        return ""
+    rel = f"docs/loops/{st['name']}/{st['kind']}"
+    return f"open the {count(n, 'later item')} in {rel}/followups.md as issues, "
+
+
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
@@ -430,18 +462,22 @@ def done_line(st):
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
+    later = later_step(st)
     if k:
         return (
-            f"{head}. Next: loop.py leftovers, file each as an issue, "
+            f"{head}. Next: loop.py leftovers, file each as an issue, {later}"
             f"then {after_next(st)}"
         )
+    if later:
+        return f"{head}. Next: {later}then {after_next(st)}"
     return f"{head}. Next: {after_next(st)}"
 
 
 def leftovers_next(st):
+    later = later_step(st)
     if st["kind"] == "plan":
-        return f"loop.py leftovers, file each as an issue, {plan_handover(st)}"
-    return "loop.py leftovers, file each as an issue, then the acceptance test."
+        return f"loop.py leftovers, file each as an issue, {later}{plan_handover(st)}"
+    return f"loop.py leftovers, file each as an issue, {later}then the acceptance test."
 
 
 def budget_line(st):
