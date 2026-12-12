@@ -97,7 +97,7 @@ def copied_kit(tmp_path: Path) -> Path:
     kit = tmp_path / "kit"
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "filesize.py"):
+    for name in ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -139,6 +139,21 @@ def test_a_listed_path_is_refused_on_the_first_commit(repo):
     assert repo.git("rev-parse", "-q", "--verify", "HEAD").returncode != 0
     reason = repo.events()[0]["reason"]
     assert ".env" in reason and "'.env'" in reason
+
+
+def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(repo):
+    assert repo.git("config", "core.ignorecase", "true").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    refused(repo, repo.commit(), ".ENV")
+
+
+def test_case_counts_where_git_tells_the_cases_apart(repo):
+    assert repo.git("config", "core.ignorecase", "false").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    assert repo.commit().returncode == 0
+    assert repo.committed(".ENV")
 
 
 def test_a_forced_add_of_an_ignored_path_is_refused(repo):
@@ -194,6 +209,51 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     assert not (kit / "hooks" / "__pycache__").exists()
 
 
+def branch_with(repo: Repo, rel: str) -> None:
+    """Branch `other` that tracks `rel`, committed past the hooks, and one more
+    commit on feat, so that `git merge other` is clean and runs
+    pre-merge-commit."""
+    repo.write("base.txt", "base\n")
+    repo.add("base.txt")
+    assert repo.commit().returncode == 0
+    assert repo.git("checkout", "-q", "-b", "other").returncode == 0
+    repo.unchecked(rel)
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("ours.txt", "ours\n")
+    repo.add("ours.txt")
+    assert repo.commit().returncode == 0
+
+
+def merge(repo: Repo, *args: str) -> subprocess.CompletedProcess:
+    return repo.git("merge", "-q", "--no-edit", *args, "other")
+
+
+def test_a_clean_merge_that_brings_in_a_listed_path_is_refused(repo):
+    branch_with(repo, ".env")
+    p = merge(repo)
+    assert p.returncode != 0
+    assert RULE in p.stderr
+    assert "  .env (pattern '.env')" in p.stderr
+    assert (
+        "Next: git merge --abort, take .env out of the branch you merge, "
+        "then merge again." in p.stderr
+    )
+    assert (repo.root / ".git" / "MERGE_HEAD").exists()  # left unfinished
+    assert not repo.committed(".env")
+    events = [e for e in repo.events() if e["rule"] == "pre-commit.never-stage"]
+    assert [(e["hook"], e["kind"]) for e in events] == [("pre-merge-commit", "block")]
+    assert "'.env'" in events[0]["reason"]
+    assert MARKER not in repo.log.read_text()
+
+
+def test_concluding_a_refused_merge_is_refused_too(repo):
+    branch_with(repo, ".env")
+    assert merge(repo).returncode != 0
+    p = repo.git("commit", "-q", "--no-edit")
+    assert p.returncode != 0 and RULE in p.stderr
+    assert not repo.committed(".env")
+
+
 # ---------------------------------------------------------------- allowed
 
 
@@ -222,6 +282,21 @@ def test_an_untouched_tracked_listed_path_does_not_block_other_commits(repo):
     repo.add("src/app.py")
     p = repo.commit()
     assert p.returncode == 0, p.stderr
+
+
+def test_a_clean_merge_without_listed_paths_goes_through(repo):
+    branch_with(repo, "src/app.py")
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert repo.committed("src/app.py")
+    assert repo.events() == []
+
+
+def test_merge_no_verify_skips_the_list(repo):
+    branch_with(repo, ".env")
+    assert merge(repo, "--no-verify").returncode == 0
+    assert repo.committed(".env")
+    assert repo.events() == []
 
 
 # ---------------------------------------------------------------- not checked
@@ -257,3 +332,14 @@ def test_a_named_pipe_as_list_warns_without_waiting(tmp_path):
     assert p.returncode == 0, p.stderr
     assert "is not a regular file" in p.stderr
     assert "[pre-commit.never-stage-failed]" in p.stderr
+
+
+def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
+    repo = make_repo(tmp_path, copied_kit(tmp_path))
+    branch_with(repo, ".env")
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert "pre-merge-commit: never-stage list missing" in p.stderr
+    assert "[pre-commit.never-stage-failed]" in p.stderr
+    events = [(e["hook"], e["kind"], e["rule"]) for e in repo.events()]
+    assert ("pre-merge-commit", "error", "pre-commit.never-stage-failed") in events
