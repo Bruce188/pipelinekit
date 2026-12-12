@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- judge-loop: every loop has a token budget in weighted tokens (5 x output +
+  fresh input + 0.1 x cache read), 2.5M by default or set by a
+  `Judge budget: N` line. `start` prints the estimated cost and cuts the round
+  budget so the estimate fits; `status` shows the cost so far. A loop whose
+  next round would pass the budget stops as `spent` and asks the user;
+  `resume --tokens N` adds to it. `start` on work that already has a judge
+  result asks first, and goes on with `--rejudge` and the decision a new
+  result would change.
 - judge-loop: the judge list closes after a round with no blocking item open.
   In a closed round a judge's brief lists its open items word for word and
   asks which are still open, for new blocking items only, and for later

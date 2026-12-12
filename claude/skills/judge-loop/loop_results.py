@@ -513,6 +513,8 @@ def state_exit(loop):
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
         return Exit(3, USER_WAIT)
+    if outcome == "spent":
+        return Exit(3, spent_line(loop.st))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_words(outcome)}). Next: loop.py status.",
@@ -526,6 +528,7 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
+        "spent": spent_line,
     }
     if st["outcome"] in lines:
         return lines[st["outcome"]](st)

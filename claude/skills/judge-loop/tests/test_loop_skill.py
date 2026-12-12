@@ -199,6 +199,18 @@ ROWS = {
         ("settle <role> <id> --note <summary>`", "(`--user-ok` for a blocking item)"),
         (),
     ],
+    "a loop is `spent`": [
+        (
+            "resume --tokens N --note <summary>`",
+            "the same `start` command with `--tokens N`",
+        ),
+        ("accept --note <summary>`",),
+        ("abandon --note <summary>`",),
+    ],
+    "a re-judge": [
+        (),
+        ("the same `start` command with `--rejudge <decision>`",),
+    ],
     "a model is missing": [],
 }
 BACK_REFERENCES = ("Upside and downside as for `ask`", "as for `ask`")

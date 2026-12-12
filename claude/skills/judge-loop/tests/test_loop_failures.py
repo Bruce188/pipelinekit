@@ -341,13 +341,13 @@ def test_a_start_refused_at_its_save_puts_the_earlier_loop_back(sb):
     folder = sb.loopdir()
     before = files_of(folder)
     on = refuse_at_save(sb, 100)
-    run = sb.run("start", "build", "--plan-loop", "p1")
+    run = sb.run("start", "build", "--plan-loop", "p1", "--rejudge", "whether to merge")
     assert run.code == 2, run
     assert PUT_BACK.search(run.last), run
     assert files_of(folder) == before
     assert not (folder.parent / "build.1").exists()
     on.clear()
-    run = sb.run("start", "build", "--plan-loop", "p1")
+    run = sb.run("start", "build", "--plan-loop", "p1", "--rejudge", "whether to merge")
     assert run.code == 0, run
     assert f"Earlier loop moved to {FOLDER}.1" in run.lines, run
     assert files_of(folder.parent / "build.1") == before

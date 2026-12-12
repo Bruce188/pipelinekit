@@ -334,6 +334,7 @@ A project sets its own terms with one of these lines, on a line of its own:
 |------|--------|
 | `Judge loop: off` | No loop, no agents, nothing recorded |
 | `Judge rounds: N` | The round budget of a plan and of a build, 1 to 20 (5 by default) |
+| `Judge budget: N` | The token budget of a loop in weighted tokens, as `2.5M` or `800k` (2.5M by default) |
 | `Judges: correctness, tests` | The roles of the panel, from the seven above |
 | `Stacks: off` | One loop per pull request, each on the base branch, instead of stacks |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the budget |
@@ -342,6 +343,8 @@ A project sets its own terms with one of these lines, on a line of its own:
 A line counts in the project's `CLAUDE.md` or `.claude/CLAUDE.md` once it is on the base branch (the branch pull requests go to), and in `~/.claude/CLAUDE.md`; the first one found wins, in that order. A line only in your checkout is named and not used. `~/.claude/CLAUDE.md` is read through a link, as Claude Code reads it, so one kept in a dotfiles repository counts; it is opened without waiting, and one that cannot be read (a named pipe, a folder, a link to nothing, over 1 MB) is named in one line and not used. The loop's own files are never read through a link. The installer replaces `~/.claude/CLAUDE.md` after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.
 
 The two scope lines count only in the project's file on the base branch and name paths in backticks or kinds of work (`plans`, `builds`); `loop.py start` prints which one applies and why. Without a matching line a loop keeps to the budget, and going past it asks the user. A loop never takes another loop's line as its own.
+
+Weighted tokens are 5 x output + fresh input + 0.1 x cache read. `loop.py start` estimates the judges' cost from the size of the input, the panel and the rounds, prints it, and cuts the round budget so the estimate fits the token budget; `status` shows the cost so far. When the next round would pass the budget, the loop stops as `spent` and the skill asks you whether to spend more (`loop.py resume --tokens N`), take the work or end the loop. A `start` on work that already has a judge result asks first what decision a new result would change (`--rejudge`).
 
 The record of a loop lies in `docs/loops/<name>/plan/` and `docs/loops/<branch>/build/` of the checkout it runs in (a build loop is always named after its branch, with `/` turned into `-`, and its state names the plan loop it came from): `criteria.md`, `plan.md` and its judged copies, `questions.md`, the judges' answers, `scorecard.md` (one line per round, with the scores and the tokens), `changes.md` (one row per item: fixed, answered or owner), `settled.md`, `followups.md`, `map.md` with one notes file per area in `areas/<name>.md`, and the files `loop.py leftovers --dir` writes to `leftovers/` (one per item, and `leftovers/all.md` with a checklist; the repository and your home folder are written as `<repo>` and `~`). `docs/loops/` is on the never-stage list. A build in another worktree needs the plan loop's folder copied there first. Nothing removes old loop folders: delete one once its work is merged.
 

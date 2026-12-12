@@ -115,8 +115,8 @@ def test_the_diff_is_read_through_the_limit(sb, monkeypatch):
     monkeypatch.setattr(loop.loop_state.Git, "capped", spy)
     sb.start_build()
     assert sb.run("brief").code == 0
-    # The full diff, then the diff of hunks.patch.
-    assert calls == [("diff", loop.MAX_DIFF)] * 2
+    # The size of the diff at start, the full diff, then the diff of hunks.patch.
+    assert calls == [("diff", loop.MAX_DIFF)] * 3
 
 
 def moved_base(sb, how):
@@ -947,6 +947,7 @@ KEYS = {
     "Judge loop": ("Judge loop: off\n", "Judge loop: off\n"),
     "Judge rounds": ("Judge rounds: 3\n", "Judge rounds: 4\n"),
     "Judges": ("Judges: tests\n", "Judges: security\n"),
+    "Judge budget": ("Judge budget: 200k\n", "Judge budget: 3M\n"),
 }
 PLACES = {
     "base": ("CLAUDE.md:1 on main", None),
@@ -1001,17 +1002,21 @@ def test_where_a_switch_line_counts(sb, key, where):
         return
     assert run.code == 0, run
     st = sb.state()
-    value = st["budget"] if key == "Judge rounds" else st["panel"]
+    value = {
+        "Judge rounds": st["budget"],
+        "Judges": st["panel"],
+        "Judge budget": st["token_budget"]["limit"],
+    }[key]
     if not used:
-        assert value == (
-            5
-            if key == "Judge rounds"
-            else ["general"]
-            if where != "checkout"
-            else list(loop.FULL_PANEL)
-        )
+        panel = ["general"] if where != "checkout" else list(loop.FULL_PANEL)
+        assert value == {
+            "Judge rounds": 5,
+            "Judges": panel,
+            "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
+        }[key]
         return
-    assert value == (3 if key == "Judge rounds" else ["tests"])
+    used_value = {"Judge rounds": 3, "Judges": ["tests"], "Judge budget": 200_000}
+    assert value == used_value[key]
     assert f"switch used: {line.strip()} ({used})" in run.lines
     if where == "base and user":
         assert (

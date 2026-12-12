@@ -20,7 +20,7 @@ ROLES = (
 )
 FULL_PANEL = ROLES[1:]
 KINDS = ("plan", "build")
-UNFINISHED = ("open", "stalled", "ask", "blocked")
+UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 OUTCOME_WORDS = {
@@ -29,6 +29,7 @@ OUTCOME_WORDS = {
     "budget": "out of rounds",
     "accepted": "accepted by the user",
     "skip": "skipped without a judge",
+    "spent": "stopped at its token budget",
 }
 AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
 FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
@@ -37,6 +38,9 @@ AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 DEFAULT_BUDGET = 5
 MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
+# The token budget of a loop in weighted tokens; see loop_budget.py.
+DEFAULT_TOKEN_BUDGET = 2_500_000
+MIN_TOKEN_BUDGET = 10_000
 # Sizes are decimal, as the messages name them: a kB is 1000 bytes.
 KB = 1000
 MB = 1000 * KB
