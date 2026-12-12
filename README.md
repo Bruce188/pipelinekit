@@ -98,6 +98,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
+| `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
+| `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a

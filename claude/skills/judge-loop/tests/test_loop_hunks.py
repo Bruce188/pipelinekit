@@ -270,7 +270,7 @@ def test_a_normal_round_reads_the_hunks_first(sb):
         assert getattr(loop, name) in text, name
     assert loop.READ_FULL not in text and loop.READ_TOUCHED not in text
     assert f"{REL}/judge/r1.diff" in text
-    assert sb.save("general", nine("I1")).code == 0
+    assert sb.save("general", nine("I1", blocking=("B1",))).code == 0
     assert sb.run("round").code == 1
     sb.change("app.py", 4)
     _, prompt = brief_of(sb.run("brief"), "general", 2)

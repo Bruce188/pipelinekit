@@ -39,7 +39,7 @@ def half(x):
 
 def round_two_briefed(sb):
     sb.start_build()
-    assert sb.judge({"general": nine("I1")}).code == 1
+    assert sb.judge({"general": nine("I1", blocking=("B1",))}).code == 1
     sb.change("app.py", 5, tag="r2")
     assert sb.run("brief").code == 0
     assert sb.state()["pending"]["modes"] == {"general": "changes"}
@@ -120,9 +120,10 @@ def test_a_final_round_with_a_judge_below_ten(sb):
         "Next: loop.py brief; those judges read everything once.",
     )
     assert sb.state()["final"] is True
-    run = sb.judge({**tens, "correctness": half("C1")})
+    # The list closed in round 1: only a blocking item keeps a judge below 10.
+    run = sb.judge({**tens, "correctness": result(9.5, blocking=["C1"])})
     assert run.code == 1, run
-    assert run.last.startswith("Fix: 1 item (0 blocking).")
+    assert run.last.startswith("Fix: 1 item (1 blocking).")
     st = sb.state()
     assert st["rounds"][2]["modes"] == {
         **dict.fromkeys(tens, "full"),
@@ -135,7 +136,8 @@ def test_status_of_a_final_round_names_the_brief(sb):
     sb.two_judges(FIVE)
     sb.start_build()
     tens = {"correctness": 10, "security": 10, "operations": 10, "scope": 10}
-    assert sb.judge({**tens, "tests": half("T1")}).code == 1
+    kept = result(9.5, blocking=["B1"], improvements=["T1"])
+    assert sb.judge({**tens, "tests": kept}).code == 1
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     sb.change("app.py", 4, tag="r2")
     optional = result(10, improvements=[item("T2", needed_for_10=False)])
@@ -286,13 +288,13 @@ def test_scorecard_lines_alone():
 
 def test_the_item_counts_of_a_round(sb):
     sb.start_build()
-    assert sb.judge({"general": nine("I1", "I2")}).code == 1
+    assert sb.judge({"general": nine("I1", "I2", blocking=("B1",))}).code == 1
     assert sb.run("settle", "general", "I2", "--note", "fine as it is").code == 0
     sb.change("app.py", 5, tag="r2")
     run = sb.judge({"general": nine("I3")})
     assert run.code == 1, run
-    assert "| items: 1 open, 1 closed, 1 new |" in run.lines[1]
-    assert sb.state()["rounds"][1]["items"] == {"open": 1, "closed": 1, "new": 1}
+    assert "| items: 1 open, 2 closed, 1 new |" in run.lines[1]
+    assert sb.state()["rounds"][1]["items"] == {"open": 1, "closed": 2, "new": 1}
 
 
 def test_the_token_numbers(sb):

@@ -417,6 +417,12 @@ def round_extras_ok(rnd, panel):
         return False
     if not tokens_ok(rnd.get("fix_tokens")):
         return False
+    given = rnd.get("given", {})
+    if not (
+        isinstance(given, dict)
+        and all(r in panel and is_number(v) and 0 <= v <= 10 for r, v in given.items())
+    ):
+        return False
     counts = rnd.get("items", {"open": 0, "closed": 0, "new": 0})
     return isinstance(counts, dict) and all(
         is_type(counts.get(k), int) and counts[k] >= 0
@@ -453,6 +459,45 @@ def stack_entry_ok(entry):
         and entry["issue"] > 0
         and is_type(entry.get("branch"), str)
         and bool(STACK_PR_BRANCH.fullmatch(entry["branch"]))
+    )
+
+
+LATER_TEXT = ("problem", "evidence", "fix", "check")
+
+
+def later_ok(entry, rounds):
+    return (
+        isinstance(entry, dict)
+        and is_type(entry.get("round"), int)
+        and 1 <= entry["round"] <= rounds
+        and isinstance(entry.get("judge"), str)
+        and (entry["judge"] in ROLES or is_combined(entry["judge"]))
+        and entry.get("role") in covers(entry["judge"])
+        and isinstance(entry.get("id"), str)
+        and bool(ITEM_ID.fullmatch(entry["id"]))
+        and all(
+            isinstance(entry.get(f), str) and len(entry[f]) <= MAX_FIELD
+            for f in LATER_TEXT
+        )
+        and ("pr" not in entry or (is_type(entry["pr"], int) and entry["pr"] > 0))
+    )
+
+
+def closed_fields_ok(st):
+    """The closed list, its later items and the loop's scope; each optional."""
+    rounds = len(st["rounds"])
+    closed = st.get("closed", 0)
+    if not (is_type(closed, int) and 0 <= closed <= rounds):
+        return False
+    later = st.get("later", [])
+    if not (isinstance(later, list) and all(later_ok(e, rounds) for e in later)):
+        return False
+    scope = st.get("scope", {"to": "cap", "why": ""})
+    return (
+        isinstance(scope, dict)
+        and scope.get("to") in ("ten", "cap")
+        and isinstance(scope.get("why"), str)
+        and len(scope["why"]) <= MAX_FIELD
     )
 
 
@@ -614,7 +659,7 @@ def state_ok(st, kind, name, git):
         return False
     if not all(isinstance(entry, dict) for entry in st["switches"]):
         return False
-    return stack_fields_ok(st)
+    return closed_fields_ok(st) and stack_fields_ok(st)
 
 
 class Loop:
@@ -927,7 +972,7 @@ def chosen(loop):
 
 QUALIFIED = re.compile(
     r"(loop\.py (?:brief|save|round|status|diagnosed|resume|accept|abandon|settle"
-    r"|leftovers))"
+    r"|leftovers|close))"
     r"(?![\w-])"
 )
 

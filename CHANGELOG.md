@@ -225,6 +225,15 @@ kit used to ship, so those parts are gone.
   gates do, so its `Judge loop: off`, `Judge rounds` and `Judges` lines count;
   a link to a named pipe, a folder or nothing is named in one line and nothing
   hangs. The loop's own files are still not read through a link.
+- The judge list closes after a round with no blocking item open. In a
+  closed round a judge's brief lists its open items word for word and asks
+  which are still open, for new blocking items only, and for later items,
+  which go to `followups.md` in the loop folder without lowering the score. A
+  judge whose list is empty keeps its 10; the loop ends `done` when every list
+  is empty, and its hand-over names `followups.md`. `loop.py close --from
+  <round>` closes the list of a loop already running. `Judge to 10:` and
+  `Judge to the cap:` lines in the project's `CLAUDE.md` say which work runs
+  past the round budget; `start` prints the scope.
 
 ### Security
 
