@@ -688,33 +688,50 @@ def listed(patterns, value):
     return False
 
 
+def parts_match(globs, parts):
+    """True when the path `parts` match the pattern `globs` part by part.
+
+    `*`, `?` and `[...]` stay within one part; a `**` part stands for any
+    number of parts, and at the end for at least one.
+    """
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        if len(globs) == 1:
+            return bool(parts)
+        return any(parts_match(globs[1:], parts[i:]) for i in range(len(parts) + 1))
+    return (
+        bool(parts)
+        and fnmatch.fnmatchcase(parts[0], globs[0])
+        and parts_match(globs[1:], parts[1:])
+    )
+
+
 def file_listed(patterns, path):
     """True when `path` is a file a `Release files:` pattern names.
 
     Read the way .gitignore reads a pattern: one with a slash at its start or
     in its middle is anchored at the top of the repository, one without
-    matches at any depth. `dir/` covers everything below a directory of that
-    name, and so does a plain name without glob characters, which also
-    matches a file of that name.
+    matches at any depth. `*` does not match a slash, `**` matches any number
+    of directories. `dir/` covers everything below a directory of that name,
+    and so does a plain name without glob characters, which also matches a
+    file of that name.
     """
     parts = path.lower().split("/")
     for pattern in patterns:
         bare = pattern.strip("/")
         if not bare:
             continue
+        globs = bare.split("/")
         anchored = pattern.startswith("/") or "/" in bare
         if not pattern.endswith("/"):
-            whole = "/".join(parts)
-            if fnmatch.fnmatchcase(whole, bare) or (
-                not anchored and fnmatch.fnmatchcase(parts[-1], bare)
-            ):
+            if parts_match(globs, parts if anchored else parts[-1:]):
                 return True
             if GLOB_CHARS.search(bare):
                 continue
         dirs = parts[:-1]
         if anchored:
-            size = bare.count("/") + 1
-            if len(dirs) >= size and fnmatch.fnmatchcase("/".join(dirs[:size]), bare):
+            if any(parts_match(globs, dirs[:size]) for size in range(1, len(dirs) + 1)):
                 return True
         elif any(fnmatch.fnmatchcase(part, bare) for part in dirs):
             return True
