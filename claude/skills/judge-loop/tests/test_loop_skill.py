@@ -540,10 +540,10 @@ def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
     assert "built and self-reviewed" in text
 
 
-def test_a_red_base_is_fixed_on_its_own_branch_and_merged_up_once():
+def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
     text = flat(section(skill(), "Stacks"))
     assert (
-        "A red base (a lower branch whose CI fails) is fixed on its own branch "
+        "A red lower branch (one whose CI fails) is fixed on its own branch "
         "first and merged up once, through the branches above it; it is never "
         "merged red into the pull requests above it."
     ) in text
