@@ -511,6 +511,21 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         assert words in text, words
 
 
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
+    text = plain(rel)
+    assert "a self-review" in text
+    assert "built and self-reviewed" in text
+
+
 NUMBER_WORDS = {10: "ten"}
 
 
