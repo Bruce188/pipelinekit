@@ -142,10 +142,11 @@ side() { # side [file content]: a new branch sideN with one new file, unmerged
   git -C "$M" checkout -q feat
 }
 merged() { # merged [VAR=value...] [-- merge option...]: merge sideN with gitleaks stubbed
+  # ${vars[@]+...}: bash 3.2 (macOS) treats an empty array as unset under set -u.
   local vars=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   [ $# -gt 0 ] && shift
-  env PATH="$STUB:$PATH" "${vars[@]}" git -C "$M" merge -q --no-ff --no-edit "$@" "side$SIDE"
+  env PATH="$STUB:$PATH" ${vars[@]+"${vars[@]}"} git -C "$M" merge -q --no-ff --no-edit "$@" "side$SIDE"
 }
 unfinished() { test -f "$M/.git/MERGE_HEAD"; }
 abort() { git -C "$M" merge --abort 2>/dev/null; }
