@@ -127,7 +127,7 @@ done
 # from another home that path is wrong, so the installed copy names this home
 # instead, right after the copy (an install that stops later still leaves a
 # skill that names its home) and before the manifest hashes it. Only an
-# absolute path that a permission pattern can hold is written in.
+# absolute path that the skill's Bash command pattern can hold is written in.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
   if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
     python3 - "$CLAUDE_HOME/skills/judge-loop/SKILL.md" "$CLAUDE_HOME" <<'PY'
@@ -139,7 +139,7 @@ with open(path, "w", encoding="utf-8") as f:
     f.write(s.replace("~/.claude/", home + "/"))
 PY
   else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
+    warn "judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skill can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
 # agents/ is the user's folder too: only the kit's three files are touched. A
