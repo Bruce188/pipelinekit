@@ -221,6 +221,10 @@ kit used to ship, so those parts are gone.
   `Judges:` line chose keep their judges every round. A judge after a combined
   round starts from the results of the judges who judged its roles in that
   round.
+- `loop.py start` reads a user-level `CLAUDE.md` that is a link, as the ship
+  gates do, so its `Judge loop: off`, `Judge rounds` and `Judges` lines count;
+  a link to a named pipe, a folder or nothing is named in one line and nothing
+  hangs. The loop's own files are still not read through a link.
 
 ### Security
 
