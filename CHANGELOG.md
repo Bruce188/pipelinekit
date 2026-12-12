@@ -301,7 +301,9 @@ kit used to ship, so those parts are gone.
 - `/kit` repair command: it repeats the git-hooks choice the install manifest
   records (`--git-hooks` or `--no-git-hooks`), and a manifest without a
   `serena` field goes by whether serena is installed. `/kit update` runs the
-  installer with the same options, so its `By hand:` line matches.
+  installer with the same options, so its `By hand:` line matches. An
+  install that lost `installer_options.py` gets the command with the options
+  named, to give as at install time.
 - `/kit --quick` shows the Bash sandbox line too.
 
 ### Removed

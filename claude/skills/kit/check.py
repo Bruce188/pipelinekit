@@ -56,6 +56,10 @@ try:  # the installer options of the repair command; update.py runs them too
     import installer_options
 except ImportError:
     installer_options = None
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
 
 SCHEMA = 1
 HOOKS = (
@@ -1585,17 +1589,19 @@ def repair_hint(c: Check) -> str:
     m = as_dict(c.manifest)
     checkout = str(m.get("checkout") or "")
     script = os.path.join(checkout, "scripts", "install.sh")
-    keep = ""
+    keep = unknown = ""
     if installer_options:
 
         def hooks_now() -> str:
             return git_value("config", "--global", "--get", "core.hooksPath")
 
         keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
+    else:  # without installer_options.py the choices cannot be read: name them
+        unknown = UNKNOWN_OPTIONS
     shown = clean(checkout) == checkout
     if shown and os.path.isabs(script) and os.path.isfile(script):
-        return f"bash {shlex.quote(script)}{keep}"
-    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
+        return f"bash {shlex.quote(script)}{keep}{unknown}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"
 
 
 def kit_info(c: Check) -> dict:
