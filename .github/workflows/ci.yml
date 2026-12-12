@@ -44,7 +44,9 @@ jobs:
         run: shellcheck -S warning claude/hooks/*.sh claude/hooks/tests/*.sh claude/git-hooks/* scripts/*.sh scripts/cloud/*.sh tests/*.sh
       - name: Install ruff
         if: hashFiles('pyproject.toml') != ''
-        run: pip install --user ruff
+        # Pinned: a new ruff can change the format or add a rule, which would
+        # fail CI with no code change. CONTRIBUTING.md names the same version.
+        run: pip install --user ruff==0.17.7
       - name: Run ruff
         if: hashFiles('pyproject.toml') != ''
         # The whole repo, so a new skill is linted without editing this step.

@@ -197,7 +197,7 @@ The hook never blocks a session. A check that takes longer than 4 seconds is dro
 The checker is `claude/skills/kit/check.py`, stdlib only. It also runs outside a session:
 
 ```bash
-python3 ~/.claude/skills/kit/check.py            # full report, about a second
+python3 ~/.claude/skills/kit/check.py            # full report: a few seconds, up to 80 if gh, Playwright or origin hangs
 python3 ~/.claude/skills/kit/check.py --quick    # no live probes
 python3 ~/.claude/skills/kit/check.py --verbose  # also list the checks that passed
 python3 ~/.claude/skills/kit/check.py --json     # for scripts

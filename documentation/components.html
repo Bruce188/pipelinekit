@@ -1325,7 +1325,7 @@ footer {
 
 <p>The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as <code>session-check.timeout</code>. The hook reads at most 1 MB of the check's report, and waits at most a second for its own input to end. <code>PIPELINEKIT_SESSION_CHECK=0</code> in the environment switches it off, and <code>/kit</code> then says so.</p>
 <p>The checker is <code>claude/skills/kit/check.py</code>, stdlib only. It also runs outside a session:</p>
-<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w">            </span><span class="c1"># full report, about a second</span>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w">            </span><span class="c1"># full report: a few seconds, up to 80 if gh, Playwright or origin hangs</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--quick<span class="w">    </span><span class="c1"># no live probes</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--verbose<span class="w">  </span><span class="c1"># also list the checks that passed</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--json<span class="w">     </span><span class="c1"># for scripts</span>
