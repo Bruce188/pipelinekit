@@ -1,7 +1,9 @@
 """ship_stack.py update: bring a stack of pull requests up to date, bottom-up.
 
-Each test builds a throwaway stack (main <- feat/a <- feat/b <- feat/c) with a
-local bare remote and a fake gh on PATH that answers from a JSON file.
+Each test builds a throwaway stack (main <- feat/a <- feat/b <- feat/c). The
+remote's URL is a GitHub one (git@github.com:acme/widgets.git), rewritten by
+url.insteadOf to a local bare repository, and a fake gh on PATH answers from a
+JSON file, with head commits read from that bare repository.
 """
 
 import json
@@ -17,10 +19,13 @@ sys.path.insert(0, str(SHIP_DIR))
 import ship_stack  # noqa: E402
 
 COMMIT_MSG = SHIP_DIR.parents[1] / "git-hooks" / "commit-msg"
+URL = "git@github.com:acme/widgets.git"
+REPO = "github.com/acme/widgets"
 
 FAKE_GH = r"""#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 
 d = os.environ["FAKE_GH_DIR"]
@@ -31,18 +36,46 @@ if os.path.exists(os.path.join(d, "fail")):
     sys.exit("gh: could not connect to api.github.com")
 with open(os.path.join(d, "prs.json")) as f:
     prs = json.load(f)
-if args[:2] == ["pr", "view"]:
-    key = args[2]
-    fields = args[args.index("--json") + 1].split(",")
-    for pr in prs:
-        if key in (pr["headRefName"], str(pr["number"])):
-            print(json.dumps({k: pr[k] for k in fields if k in pr}))
-            sys.exit()
-    sys.exit('no pull requests found for branch "' + key + '"')
-sys.exit("fake gh: unexpected call " + " ".join(args))
+
+
+def opt(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def oid(branch):
+    p = subprocess.run(
+        ["git", "--git-dir", os.environ["FAKE_GH_ORIGIN"], "rev-parse",
+         "refs/heads/" + branch], capture_output=True, text=True)
+    return p.stdout.strip() or "0" * 40
+
+
+def shown(pr):
+    pr = dict(pr, headRefOid=oid(pr["headRefName"]))
+    return {k: pr[k] for k in opt("--json").split(",") if k in pr}
+
+
+if args[:2] == ["repo", "view"]:
+    p = os.path.join(d, "default")
+    name = open(p).read().strip() if os.path.exists(p) else "main"
+    print(json.dumps({"defaultBranchRef": {"name": name}}))
+elif args[:2] == ["pr", "view"]:
+    found = [pr for pr in prs if str(pr["number"]) == args[2]]
+    if not found:
+        sys.exit("no pull requests found")
+    print(json.dumps(shown(found[0])))
+elif args[:2] == ["pr", "list"]:
+    found = [pr for pr in prs if pr["state"] == "OPEN"]
+    if opt("--head"):
+        found = [pr for pr in found if pr["headRefName"] == opt("--head")]
+    if opt("--base"):
+        found = [pr for pr in found if pr["baseRefName"] == opt("--base")]
+    print(json.dumps([shown(pr) for pr in found]))
+else:
+    sys.exit("fake gh: unexpected call " + " ".join(args))
 """
 
 STACK = ("feat/a", "feat/b", "feat/c")
+BASES = ("main",) + STACK[:-1]
 
 
 def pr(number, head, base, state="OPEN"):
@@ -80,6 +113,7 @@ class Stack:
         self.gh = tmp / "gh"
         self.gh.mkdir()
         self.set_prs(PRS)
+        self.origin = tmp / "origin.git"
         for key, value in {
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -88,17 +122,19 @@ class Stack:
             "GIT_COMMITTER_NAME": "t",
             "GIT_COMMITTER_EMAIL": "t@e",
             "FAKE_GH_DIR": str(self.gh),
+            "FAKE_GH_ORIGIN": str(self.origin),
             "PIPELINEKIT_STATE_DIR": str(tmp / "state"),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         }.items():
             monkeypatch.setenv(key, value)
-        self.origin = tmp / "origin.git"
+        monkeypatch.delenv("GH_HOST", raising=False)
         git(tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.work = tmp / "work"
         git(tmp, "init", "-q", "-b", "main", str(self.work))
-        git(self.work, "remote", "add", "origin", str(self.origin))
+        git(self.work, "remote", "add", "origin", URL)
+        git(self.work, "config", f"url.{self.origin}.insteadOf", URL)
         write(self.work, "base.txt", "base\n", "feat: base")
-        for parent, branch in zip(("main",) + STACK[:-1], STACK, strict=True):
+        for parent, branch in zip(BASES, STACK, strict=True):
             git(self.work, "switch", "-q", "-c", branch, parent)
             name = branch.split("/")[1] + ".txt"
             write(self.work, name, branch + "\n", f"feat: add {name}")
@@ -108,6 +144,10 @@ class Stack:
 
     def set_prs(self, prs):
         (self.gh / "prs.json").write_text(json.dumps(prs))
+
+    def calls(self):
+        f = self.gh / "calls.jsonl"
+        return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
 
     def fix_on_main(self, name="fix.txt", text="fix\n"):
         write(self.work, name, text, "fix: on main")
@@ -137,6 +177,9 @@ class Stack:
         out = git(self.work, "worktree", "list", "--porcelain")
         return [x for x in out.splitlines() if x.startswith("worktree ")]
 
+    def pushed(self):
+        return {b: self.on_origin(b) for b in STACK}
+
 
 @pytest.fixture
 def st(tmp_path, monkeypatch):
@@ -149,6 +192,15 @@ def update(capsys, *args):
     return rc, out.out + out.err
 
 
+def repo_of(call):
+    """The repository a gh call names."""
+    return call[2] if call[:2] == ["repo", "view"] else call[call.index("--repo") + 1]
+
+
+def push_lines(out):
+    return [line.strip() for line in out.splitlines() if "git push" in line]
+
+
 def test_merges_each_base_into_its_head_bottom_up(st, capsys):
     st.fix_on_main()
     main = st.sha("main")
@@ -156,39 +208,107 @@ def test_merges_each_base_into_its_head_bottom_up(st, capsys):
     rc, out = update(capsys, "feat/c")
     assert rc == 0, out
     assert st.sha("main") == main
-    for base, head in zip(("main",) + STACK[:-1], STACK, strict=True):
+    for base, head in zip(BASES, STACK, strict=True):
         assert st.holds(head, base), f"{head} lacks {base}"
         assert not st.holds(base, head), f"{base} took in {head}: wrong direction"
         assert git(st.work, "log", "-1", "--format=%P", head).split()[0] == before[head]
-    assert (
-        git(st.work, "log", "-1", "--format=%s", "feat/a")
-        == "Merge branch 'main' into feat/a"
+    assert git(st.work, "log", "-1", "--format=%s", "feat/a") == (
+        "Merge remote-tracking branch 'origin/main' into feat/a"
     )
     assert git(st.work, "log", "-1", "--format=%s", "feat/c") == (
         "Merge branch 'feat/b' into feat/c"
     )
     # nothing pushed; the commands to push are printed, bottom-up
     assert st.on_origin("feat/a") == before["feat/a"]
-    pushes = [line.strip() for line in out.splitlines() if "git push" in line]
-    assert pushes == [f"git push origin {b}" for b in STACK]
+    assert push_lines(out) == [f"git push origin {b}" for b in STACK]
     assert "--force" not in out and "+feat" not in out
     assert len(st.worktrees()) == 1
     assert git(st.work, "branch", "--show-current") == "main"
+    # every gh call names the repository of the remote, host included
+    assert st.calls()
+    assert all(repo_of(c) == REPO for c in st.calls())
 
 
 def test_the_order_comes_from_the_pull_requests_down_to_a_branch_without_one(
     st, capsys
 ):
+    st.set_prs(PRS[1:])
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert "feat/a <- feat/b (#2) <- feat/c (#3)" in out
+    heads = [c[c.index("--head") + 1] for c in st.calls() if "--head" in c]
+    assert heads == ["feat/c", "feat/b", "feat/a"]
+
+
+def test_the_walk_stops_at_the_default_branch_and_leaves_its_pull_request(st, capsys):
     st.fix_on_main()
-    st.set_prs([pr(9, "main", "release/1.0", "MERGED"), *PRS])
+    git(st.work, "push", "-q", "origin", "main:release/1.0")
+    st.set_prs([pr(9, "main", "release/1.0"), *PRS])
     rc, out = update(capsys, "feat/b")
     assert rc == 0, out
+    assert "Stack, bottom-up: main <- feat/a (#1) <- feat/b (#2)" in out
     assert st.holds("feat/b", "main")
     assert not st.holds("feat/c", "feat/b")
-    calls = [json.loads(x) for x in (st.gh / "calls.jsonl").read_text().splitlines()]
-    viewed = [c[2] for c in calls if c[:2] == ["pr", "view"]]
-    assert viewed[:3] == ["feat/b", "feat/a", "main"]
-    assert "main <- feat/a (#1) <- feat/b (#2)" in out
+    heads = [c[c.index("--head") + 1] for c in st.calls() if "--head" in c]
+    assert heads == ["feat/b", "feat/a"]
+    assert "release/1.0" not in out
+
+
+def test_the_walk_stops_at_the_head_of_a_release_pull_request(st, capsys):
+    git(st.work, "push", "-q", "origin", "main:release/2.0")
+    st.set_prs([pr(8, "release/2.0", "main"), pr(1, "feat/a", "release/2.0")])
+    rc, out = update(capsys, "feat/a")
+    assert rc == 0, out
+    assert "Stack, bottom-up: release/2.0 <- feat/a (#1)" in out
+
+
+@pytest.mark.parametrize(
+    "branch, default, want",
+    [
+        ("main", "main", True),
+        ("trunk", "trunk", True),
+        ("develop", "main", True),
+        ("staging", "main", True),
+        ("release/2.0", "main", True),
+        ("release-1.4", "main", True),
+        ("feat/a", "main", False),
+        ("feat/release-notes", "main", False),
+        ("fix/main-menu", "main", False),
+    ],
+)
+def test_long_lived_branches_end_the_walk(branch, default, want):
+    assert ship_stack.long_lived(branch, default) is want
+
+
+def test_a_long_lived_top_is_refused(st, capsys):
+    rc, out = update(capsys, "main")
+    assert rc == 1
+    assert "main is the default branch" in out
+
+
+def test_a_branch_with_several_open_pull_requests_is_refused(st, capsys):
+    st.set_prs([*PRS, pr(4, "feat/b", "main")])
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "feat/b has 2 open pull requests" in out
+    assert "#2 into feat/a" in out and "#4 into main" in out
+    assert st.refs() == refs
+
+
+def test_a_remote_that_is_not_on_github_is_refused(st, capsys):
+    git(st.work, "remote", "set-url", "origin", str(st.origin))
+    rc, out = update(capsys, "feat/c")
+    assert rc == 2
+    assert "not a GitHub repository" in out
+    assert st.calls() == []
+
+
+def test_gh_host_does_not_move_a_github_com_remote(st, capsys, monkeypatch):
+    monkeypatch.setenv("GH_HOST", "ghe.example.com")
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert all(repo_of(c) == REPO for c in st.calls())
 
 
 def test_current_branch_is_the_default_top(st, capsys):
@@ -216,6 +336,21 @@ def test_the_merge_message_passes_the_commit_msg_hook(st, capsys, tmp_path):
         assert p.returncode == 0, p.stderr
 
 
+def test_the_bottom_is_merged_from_its_remote_branch(st, capsys):
+    other = st.tmp / "other"
+    git(st.tmp, "clone", "-q", str(st.origin), str(other))
+    write(other, "fix.txt", "fix\n", "fix: on main elsewhere")
+    git(other, "push", "-q", "origin", "main")
+    write(st.work, "local.txt", "local\n", "chore: not pushed")
+    local_main = st.sha("main")
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert st.holds("feat/a", "origin/main")
+    assert not st.holds("feat/a", local_main)
+    assert "main has 1 commit not on origin/main" in out
+    assert st.sha("main") == local_main
+
+
 def test_wrong_direction_is_refused_and_nothing_changes(st, capsys):
     st.fix_on_main()
     # feat/b already holds feat/c: the swapped merge this command exists to prevent
@@ -236,13 +371,13 @@ def test_a_pull_request_whose_head_is_not_the_branch_asked_for_is_refused(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.pr_view
+    real = ship_stack.find_pr
 
-    def other(key, cwd):
-        found = real(key, cwd)
-        return dict(found, head="feat/x") if key == "feat/b" else found
+    def other(branch, repo):
+        found = real(branch, repo)
+        return dict(found, head="feat/x") if branch == "feat/b" else found
 
-    monkeypatch.setattr(ship_stack, "pr_view", other)
+    monkeypatch.setattr(ship_stack, "find_pr", other)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -254,17 +389,13 @@ def test_a_base_changed_on_github_since_the_order_was_read_stops(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.pr_view
-    seen = []
+    real = ship_stack.pr_by_number
 
-    def moved(key, cwd):
-        found = real(key, cwd)
-        seen.append(key)
-        if key == "1" and found:
-            found = dict(found, base="feat/z")
-        return found
+    def moved(number, repo):
+        found = real(number, repo)
+        return dict(found, base="feat/z") if number == 1 else found
 
-    monkeypatch.setattr(ship_stack, "pr_view", moved)
+    monkeypatch.setattr(ship_stack, "pr_by_number", moved)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -291,16 +422,20 @@ def test_a_conflict_stops_on_that_branch_and_lists_what_is_left(st, capsys):
     assert st.on_origin("feat/b") == b_before
 
 
-def test_a_rerun_after_resolving_by_hand_continues(st, capsys):
-    st.fix_on_main("b.txt", "main's b\n")
-    rc, _ = update(capsys, "feat/c")
-    assert rc == 1
-    a_after = st.sha("feat/a")
+def resolve_b(st):
     git(st.work, "switch", "-q", "feat/b")
     git(st.work, "merge", "-q", "--no-edit", "feat/a", check=False)
     Path(st.work, "b.txt").write_text("both\n")
     git(st.work, "add", "b.txt")
     git(st.work, "commit", "-q", "--no-edit")
+
+
+def test_a_rerun_after_resolving_by_hand_continues(st, capsys):
+    st.fix_on_main("b.txt", "main's b\n")
+    rc, _ = update(capsys, "feat/c")
+    assert rc == 1
+    a_after = st.sha("feat/a")
+    resolve_b(st)
     b_resolved = st.sha("feat/b")
     rc, out = update(capsys, "feat/c")
     assert rc == 0, out
@@ -308,9 +443,42 @@ def test_a_rerun_after_resolving_by_hand_continues(st, capsys):
     assert st.sha("feat/b") == b_resolved
     assert st.holds("feat/c", "feat/b")
     assert "feat/a (#1): up to date with main" in out
-    rc, out = update(capsys, "feat/c")
-    assert rc == 0
+    assert push_lines(out) == [f"git push origin {b}" for b in STACK]
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0, out
     assert out.count("up to date") == 3
+    assert st.pushed() == {b: st.sha(b) for b in STACK}
+
+
+def test_a_branch_with_commits_of_its_own_is_not_pushed(st, capsys):
+    st.fix_on_main()
+    git(st.work, "switch", "-q", "feat/b")
+    write(st.work, "draft.txt", "draft\n", "feat: draft, not tested")
+    git(st.work, "switch", "-q", "main")
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert push_lines(out) == ["git push origin feat/a"]
+    assert "feat/b has 1 commit of its own" in out and "feat/c" in out
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0, out
+    assert st.on_origin("feat/a") == st.sha("feat/a")
+    assert st.on_origin("feat/b") == before["feat/b"]
+    assert st.on_origin("feat/c") == before["feat/c"]
+
+
+def test_a_push_that_would_close_a_pull_request_pushes_nothing(st, capsys):
+    st.fix_on_main()
+    # fix/x is already in main; its pull request into feat/c is still open, so
+    # merging main up the stack would make feat/c hold its head
+    git(st.work, "push", "-q", "origin", "main:fix/x")
+    st.set_prs([*PRS, pr(5, "fix/x", "feat/c")])
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "Nothing was pushed" in out
+    assert "#5" in out and "fix/x into feat/c" in out
+    assert st.pushed() == before
 
 
 def test_a_branch_checked_out_in_another_worktree_is_merged_there(st, capsys):
@@ -324,6 +492,39 @@ def test_a_branch_checked_out_in_another_worktree_is_merged_there(st, capsys):
     assert Path(wt, "fix.txt").exists()
     assert git(wt, "status", "--porcelain") == ""
     assert len(st.worktrees()) == 2
+
+
+def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monkeypatch):
+    st.fix_on_main()
+    wt = st.tmp / "wt-b"
+    git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
+    b_before = st.sha("feat/b")
+    real = ship_stack.pr_by_number
+
+    def switch(number, repo):
+        if number == 2:
+            git(wt, "switch", "-q", "--detach")
+        return real(number, repo)
+
+    monkeypatch.setattr(ship_stack, "pr_by_number", switch)
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "no longer has feat/b checked out" in out
+    assert st.sha("feat/b") == b_before
+    assert git(wt, "status", "--porcelain") == ""
+
+
+def test_a_rebase_going_on_is_refused_before_anything_changes(st, capsys):
+    st.fix_on_main()
+    wt = st.tmp / "wt-b"
+    git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
+    git(wt, "rebase", "-q", "--force-rebase", "-x", "false", "HEAD~1", check=False)
+    assert git(wt, "branch", "--show-current") == ""
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "a rebase of feat/b is going on" in out
+    assert st.refs() == refs
 
 
 def test_a_dirty_worktree_is_refused_before_anything_changes(st, capsys):
@@ -366,8 +567,11 @@ def test_push_is_plain_never_forced(st, capsys, monkeypatch):
     assert rc == 0, out
     pushes = [c for c in calls if c[:2] == ["git", "push"]]
     assert pushes == [["git", "push", "origin", b] for b in STACK]
-    for b in STACK:
-        assert st.on_origin(b) == st.sha(b)
+    # every branch was checked before the first push
+    first = calls.index(pushes[0])
+    checked = [c[c.index("--base") + 1] for c in calls[:first] if "--base" in c]
+    assert checked == list(STACK)
+    assert st.pushed() == {b: st.sha(b) for b in STACK}
     assert "--force" not in out
 
 

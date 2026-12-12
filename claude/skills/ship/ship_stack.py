@@ -4,50 +4,82 @@
   python3 ship_stack.py update [BRANCH] [--push] [--remote origin]
 
 BRANCH (default: the current branch) is the top of the stack. The order comes
-from GitHub, never from a list typed by hand: the base branch of each open pull
-request, read with `gh pr view`, down to a branch without an open pull request
-(the bottom: main, release/1.0). Then, bottom-up, each pull request's base is
-merged into its head with `git merge`. Before each merge the pull request is
-read again, and a base that already holds its head is refused as the wrong
+from GitHub, never from a list typed by hand: the base of each open pull
+request, read with gh from the repository of --remote, down to the bottom. The
+bottom is the first branch without an open pull request, or the default branch,
+or another long-lived branch (develop, staging, release/1.x): the walk never
+goes through those, so a release pull request is left alone. A branch with
+several open pull requests is refused, since the order is then not clear.
+
+Bottom-up, each pull request's base is merged into its head with `git merge`.
+The bottom is merged from its remote-tracking branch, so commits that are only
+in a local copy of it stay out. Before each merge the pull request is read
+again, and a base that already holds its head is refused as the wrong
 direction: pushed, it would make GitHub close the pull request as merged.
 
-A branch checked out in a worktree is merged there (a worktree with uncommitted
-changes is refused); any other branch is merged in a temporary detached
-worktree, and its ref is then moved with `git update-ref` from the commit it
-had. A branch behind or diverged from its remote-tracking branch is refused
+A branch checked out in a worktree is merged there, after checking that the
+worktree still has it checked out, unchanged and clean; any other branch is
+merged in a temporary detached worktree and its ref is then moved with
+`git update-ref` from the commit it had. A branch behind or diverged from its
+remote branch, or with a rebase or bisect going on in some worktree, is refused
 before anything changes, after a fetch. The first conflict or failed step stops
 the run: the merge is aborted, and the output names the branch, its base, what
 is left and the command to run again after resolving it by hand. A branch that
 already holds its base is left alone, so that command goes on where this one
-stopped. --push pushes each updated branch with a plain `git push`, never
-forced; without it the push commands are printed. Names reach a printed
-command only when they are plain (letters, digits and . _ / + @ -).
+stopped.
 
-Exit code: 0 done, 1 stopped or refused, 2 could not run (not a repository,
-gh missing or failing).
+Only branches whose local commits beyond their remote branch are merges and
+commits from their base are pushed: the ones this run or a stopped earlier run
+updated. A branch with commits of its own is named and left, with the branches
+above it. --push checks every branch it is about to push against the open pull
+requests into it, the stack's next head included, and pushes nothing when one
+would be closed as merged; then it pushes with a plain `git push`, never forced.
+Without --push the push commands are printed. Names reach a printed command only
+when they are plain (letters, digits and . _ / + @ -).
+
+Exit code: 0 done, 1 stopped or refused, 2 could not run (not a repository, a
+remote that is not on GitHub, gh missing or failing).
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
-from ship_base import git_said, run, short  # noqa: E402
+from ship_base import (  # noqa: E402
+    DEPLOY_WORDS,
+    MAINLINES,
+    RELEASE_LINE,
+    STAGE_HEADS,
+    STAGE_PREFIXES,
+    TOPIC_PREFIXES,
+    WORK_BASES,
+    WORK_PREFIXES,
+    git_said,
+    run,
+    short,
+)
 from ship_behind import branch_name, is_branch_name, plain, shown  # noqa: E402
 from ship_judged import clean  # noqa: E402
 
+# The pre-push guard: it reads a remote URL the same way.
+GUARD = os.path.normpath(os.path.join(HERE, "..", "..", "hooks", "pr_merge_guard.py"))
 ZERO = "0" * 40
 DEPTH = 50  # pull requests in one stack, at most
 GH_TIMEOUT = 60
 GIT_TIMEOUT = 300
 FIELDS = "number,state,baseRefName,headRefName"
+OID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 SCRIPT = os.path.abspath(__file__)
 
 
@@ -74,6 +106,10 @@ def name(branch):
     return branch if plain(branch) else shown(branch)
 
 
+def commits(n):
+    return f"{n} commit{'' if n == 1 else 's'}"
+
+
 def why(err, rc):
     return clean(git_said(err, rc))
 
@@ -89,30 +125,112 @@ def sha(ref, cwd):
 
 def holds(cwd, tip, commit):
     """`tip` has `commit` in its history (a commit holds itself)."""
+    if not tip or not commit:
+        return False
     rc, _, _ = git("merge-base", "--is-ancestor", commit, tip, cwd=cwd)
     return rc == 0
 
 
-# ---------------------------------------------------------------- the stack
-
-
-def pr_view(key, cwd):
-    """The pull request gh finds for a branch or number, or None when there is none."""
-    rc, out, err = run(
-        ["gh", "pr", "view", key, "--json", FIELDS], cwd=cwd, timeout=GH_TIMEOUT
+def long_lived(branch, default):
+    """The default branch, a release line or a shared working branch."""
+    if branch == default:
+        return True
+    low = branch.lower()
+    first = low.split("/", 1)[0]
+    if "/" in low and first in TOPIC_PREFIXES:
+        return False
+    return bool(
+        low in MAINLINES
+        or low in STAGE_HEADS
+        or low in WORK_BASES
+        or ("/" in low and first in STAGE_PREFIXES | WORK_PREFIXES)
+        or RELEASE_LINE.match(branch)
+        or set(re.split(r"[/_.-]+", low)) & DEPLOY_WORDS
     )
-    if rc:
-        if "no pull requests found" in (err or "").lower():
-            return None
-        raise Stop(
-            f"gh could not read the pull request of {name(key)}: {why(err, rc)}", 2
-        )
+
+
+def load_guard():
     try:
-        data = json.loads(out)
+        spec = importlib.util.spec_from_file_location("pr_merge_guard", GUARD)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except (OSError, ImportError, AttributeError, SyntaxError) as err:
+        raise Stop(
+            f"the kit's hook helper {GUARD} could not be loaded "
+            f"({type(err).__name__}): reinstall the kit",
+            2,
+        ) from None
+    return mod
+
+
+# ---------------------------------------------------------------- GitHub
+
+
+class Repo:
+    def __init__(self, cwd, remote):
+        self.cwd = cwd
+        self.remote = remote
+        self.gh = ""  # host/owner/name for gh --repo
+        self.default = ""
+        self.bottom = ""
+        self.own = {}  # head -> commits of its own, not on its remote branch
+
+    def tips(self, branch):
+        """(local branch, remote-tracking branch) commits, "" where there is none."""
+        return (
+            sha(f"refs/heads/{branch}", self.cwd),
+            sha(f"refs/remotes/{self.remote}/{branch}", self.cwd),
+        )
+
+    def tip(self, branch):
+        """The commit merged in as `branch`: the remote one for the bottom."""
+        local, tracking = self.tips(branch)
+        if branch == self.bottom:
+            return tracking
+        return local or tracking
+
+    def ref_name(self, branch):
+        """What `git merge` would be given for `branch`."""
+        local, _ = self.tips(branch)
+        if branch == self.bottom or not local:
+            return f"{self.remote}/{branch}"
+        return branch
+
+    def ahead(self, branch):
+        """The local branch has commits its remote branch lacks."""
+        local, tracking = self.tips(branch)
+        return bool(local) and local != tracking
+
+
+def gh_json(repo, args, what):
+    rc, out, err = run(["gh", *args], cwd=repo.cwd, timeout=GH_TIMEOUT)
+    if rc:
+        raise Stop(f"gh could not read {what}: {why(err or out, rc)}", 2)
+    try:
+        return json.loads(out)
     except ValueError:
-        data = None
+        raise Stop(
+            f"gh gave an answer about {what} that could not be read", 2
+        ) from None
+
+
+def unreadable(what):
+    return Stop(f"gh gave an answer about {what} that could not be read", 2)
+
+
+def default_branch(repo):
+    what = f"the default branch of {repo.gh}"
+    data = gh_json(repo, ["repo", "view", repo.gh, "--json", "defaultBranchRef"], what)
+    ref = data.get("defaultBranchRef") if isinstance(data, dict) else None
+    found = ref.get("name") if isinstance(ref, dict) else None
+    if not isinstance(found, str) or not is_branch_name(found):
+        raise unreadable(what)
+    return found
+
+
+def normal(data):
     if not isinstance(data, dict) or not isinstance(data.get("number"), int):
-        raise Stop(f"gh gave an answer about {name(key)} that could not be read", 2)
+        return None
     return {
         "number": data["number"],
         "state": str(data.get("state") or ""),
@@ -121,11 +239,61 @@ def pr_view(key, cwd):
     }
 
 
-def read_stack(top, cwd):
-    """The open pull requests from `top` down, returned bottom-up."""
+def find_pr(branch, repo):
+    """The open pull request whose head is `branch`, or None when there is none."""
+    what = f"the pull requests of {name(branch)}"
+    data = gh_json(
+        repo,
+        ["pr", "list", "--repo", repo.gh, "--head", branch, "--state", "open"]
+        + ["--json", FIELDS, "--limit", "20"],
+        what,
+    )
+    found = [normal(x) for x in data] if isinstance(data, list) else [None]
+    if None in found:
+        raise unreadable(what)
+    if len(found) > 1:
+        listed = ", ".join(f"#{p['number']} into {name(p['base'])}" for p in found)
+        raise Stop(
+            f"{name(branch)} has {len(found)} open pull requests ({listed}), so the "
+            "order of the stack is not clear: close the extra ones or update it by "
+            "hand; nothing was changed"
+        )
+    return found[0] if found else None
+
+
+def pr_by_number(number, repo):
+    what = f"pull request #{number}"
+    data = gh_json(
+        repo, ["pr", "view", str(number), "--repo", repo.gh, "--json", FIELDS], what
+    )
+    found = normal(data)
+    if not found:
+        raise unreadable(what)
+    return found
+
+
+def open_into(branch, repo):
+    """The open pull requests whose base is `branch`, with their head commits."""
+    what = f"the open pull requests into {name(branch)}"
+    data = gh_json(
+        repo,
+        ["pr", "list", "--repo", repo.gh, "--base", branch, "--state", "open"]
+        + ["--json", "number,headRefName,headRefOid", "--limit", "1000"],
+        what,
+    )
+    if not isinstance(data, list):
+        raise unreadable(what)
+    return [x for x in data if isinstance(x, dict)]
+
+
+def read_stack(top, repo):
+    """The open pull requests from `top` down to the bottom, returned bottom-up."""
+    if long_lived(top, repo.default):
+        kind = "the default branch" if top == repo.default else "a long-lived branch"
+        raise Stop(f"{name(top)} is {kind}, not the top of a stack")
     pairs, seen, branch = [], {top}, top
-    while True:
-        found = pr_view(branch, cwd)
+    while not long_lived(branch, repo.default):
+        found = find_pr(branch, repo)
         if found is None or found["state"] != "OPEN":
             break
         n, head, base = found["number"], found["head"], found["base"]
@@ -145,13 +313,16 @@ def read_stack(top, cwd):
         pairs.append(found)
         seen.add(base)
         branch = base
-        if len(pairs) >= DEPTH:
+        if len(pairs) > DEPTH:
             raise Stop(
                 f"more than {DEPTH} pull requests in one stack; nothing was changed"
             )
     if not pairs:
         raise Stop(f"{name(top)} has no open pull request: there is no stack to update")
     return pairs[::-1]
+
+
+# ---------------------------------------------------------------- worktrees
 
 
 def worktrees(cwd):
@@ -173,47 +344,46 @@ def dirty(path):
     return rc != 0 or bool(out)
 
 
-class Repo:
-    def __init__(self, cwd, remote):
-        self.cwd = cwd
-        self.remote = remote
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
-    def tips(self, branch):
-        """(local branch, remote-tracking branch) commits, "" where there is none."""
-        return (
-            sha(f"refs/heads/{branch}", self.cwd),
-            sha(f"refs/remotes/{self.remote}/{branch}", self.cwd),
+
+def busy(repo, branch):
+    """A rebase or bisect of `branch` going on in some worktree, else ''."""
+    rc, common, _ = git(
+        "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo.cwd
+    )
+    if rc:
+        return ""
+    gitdirs = [common]
+    extra = os.path.join(common, "worktrees")
+    if os.path.isdir(extra):
+        gitdirs += [os.path.join(extra, x) for x in sorted(os.listdir(extra))]
+    for gd in gitdirs:
+        where = os.path.dirname(read_text(os.path.join(gd, "gitdir"))) or (
+            os.path.dirname(common)
         )
+        for sub in ("rebase-merge", "rebase-apply"):
+            if read_text(os.path.join(gd, sub, "head-name")) == f"refs/heads/{branch}":
+                return f"a rebase of {name(branch)} is going on in {where}"
+        if read_text(os.path.join(gd, "BISECT_START")) == branch:
+            return f"a bisect started on {name(branch)} is going on in {where}"
+    return ""
 
-    def tip(self, branch):
-        local, tracking = self.tips(branch)
-        return local or tracking
 
-    def ref_name(self, branch):
-        """What `git merge` would be given: the local branch, else the remote one."""
-        local, _ = self.tips(branch)
-        return branch if local else f"{self.remote}/{branch}"
+def merging(path):
+    """A merge, cherry-pick or revert waiting to be finished in `path`, else ''."""
+    for ref in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if sha(ref, path):
+            return ref.split("_")[0].lower().replace("cherry", "cherry-pick")
+    return ""
 
-    def check_branch(self, branch):
-        local, tracking = self.tips(branch)
-        if not local and not tracking:
-            raise Stop(
-                f"{name(branch)} is neither a local branch nor on {name(self.remote)}; "
-                "nothing was changed"
-            )
-        if local and tracking and not holds(self.cwd, local, tracking):
-            state = "behind" if holds(self.cwd, tracking, local) else "diverged from"
-            raise Stop(
-                f"{name(branch)} is {state} {name(self.remote)}/{name(branch)}: "
-                "bring it up to date with its remote branch first (no force "
-                "push), then run this "
-                "again; nothing was changed"
-            )
 
-    def ahead(self, branch):
-        """The local branch has commits its remote branch lacks."""
-        local, tracking = self.tips(branch)
-        return bool(local) and local != tracking
+# ---------------------------------------------------------------- checks
 
 
 def wrong_direction(pr):
@@ -226,20 +396,64 @@ def wrong_direction(pr):
     )
 
 
+def own_commits(repo, head, base_tip):
+    """Commits on the local `head` not on its remote branch nor in its base."""
+    local, tracking = repo.tips(head)
+    if not local:
+        return 0
+    args = ["rev-list", "--count", "--no-merges", local, f"^{base_tip}"]
+    if tracking:
+        args.append(f"^{tracking}")
+    rc, out, _ = git(*args, cwd=repo.cwd)
+    return int(out) if rc == 0 and out.isdigit() else 1
+
+
 def preflight(repo, pairs, trees):
     """Everything that can be refused before a branch moves."""
-    for branch in [pairs[0]["base"]] + [pr["head"] for pr in pairs]:
-        repo.check_branch(branch)
-    for pr in pairs:
-        path = trees.get(pr["head"])
-        if path and dirty(path):
-            raise Stop(
-                f"{name(pr['head'])} is checked out in {path} with uncommitted "
-                "changes: "
-                "commit or stash them there, then run this again; nothing was changed"
+    bottom = repo.bottom
+    local, tracking = repo.tips(bottom)
+    if not tracking:
+        raise Stop(
+            f"{name(bottom)}, the bottom of the stack, is not on {name(repo.remote)}; "
+            "nothing was changed"
+        )
+    if local and local != tracking:
+        rc, out, _ = git("rev-list", "--count", local, f"^{tracking}", cwd=repo.cwd)
+        if rc == 0 and out.isdigit() and int(out):
+            print(
+                f"Note: {name(bottom)} has {commits(int(out))} not on "
+                f"{name(repo.remote)}/{name(bottom)}; they are left out, the stack "
+                f"is merged with {name(repo.remote)}/{name(bottom)}"
             )
-        if holds(repo.cwd, repo.tip(pr["base"]), repo.tip(pr["head"])):
+    for pr in pairs:
+        head = pr["head"]
+        local, tracking = repo.tips(head)
+        if not local and not tracking:
+            raise Stop(
+                f"{name(head)} is neither a local branch nor on "
+                f"{name(repo.remote)}; nothing was changed"
+            )
+        if local and tracking and not holds(repo.cwd, local, tracking):
+            state = "behind" if holds(repo.cwd, tracking, local) else "diverged from"
+            raise Stop(
+                f"{name(head)} is {state} {name(repo.remote)}/{name(head)}: bring it "
+                "up to date with its remote branch first (no force push), then run "
+                "this again; nothing was changed"
+            )
+        doing = busy(repo, head)
+        if doing:
+            raise Stop(f"{doing}: finish or abort it first; nothing was changed")
+        path = trees.get(head)
+        if path and (dirty(path) or merging(path)):
+            raise Stop(
+                f"{name(head)} is checked out in {path} with uncommitted changes "
+                "or an unfinished merge: commit or stash them there, then run this "
+                "again; nothing was changed"
+            )
+        if holds(repo.cwd, repo.tip(pr["base"]), repo.tip(head)):
             raise Stop(wrong_direction(pr) + "; nothing was changed")
+    for pr in pairs:
+        repo.own[pr["head"]] = own_commits(repo, pr["head"], repo.tip(pr["base"]))
 
 
 # ---------------------------------------------------------------- one merge
@@ -259,19 +473,30 @@ def merge_in(path, message, commit):
     raise Failed(f"git merge failed: {why(err or out, rc)}", by_hand=True)
 
 
+def check_worktree(path, head, head_tip):
+    """The worktree still has `head` checked out at `head_tip`, clean."""
+    rc, ref, _ = git("symbolic-ref", "--quiet", "HEAD", cwd=path)
+    if rc or ref != f"refs/heads/{head}":
+        raise Failed(f"{path} no longer has {name(head)} checked out")
+    if sha("HEAD", path) != head_tip:
+        raise Failed(f"{name(head)} moved in {path} during the run")
+    if dirty(path) or merging(path):
+        raise Failed(f"{path} has uncommitted changes or an unfinished merge")
+
+
 def merge_step(repo, pr, trees):
     head, base = pr["head"], pr["base"]
     head_local, head_tracking = repo.tips(head)
     head_tip, base_tip = head_local or head_tracking, repo.tip(base)
+    where = repo.ref_name(base)
     message = (
         f"Merge branch '{base}' into {head}"
-        if repo.tips(base)[0]
-        else f"Merge remote-tracking branch '{repo.remote}/{base}' into {head}"
+        if where == base
+        else f"Merge remote-tracking branch '{where}' into {head}"
     )
     path = trees.get(head)
     if path:
-        if dirty(path):
-            raise Failed(f"{path} has uncommitted changes")
+        check_worktree(path, head, head_tip)
         return merge_in(path, message, base_tip)
     tmp = tempfile.mkdtemp(prefix="ship-stack-")
     try:
@@ -281,6 +506,13 @@ def merge_step(repo, pr, trees):
         if rc:
             raise Failed(f"a temporary worktree could not be made: {why(err, rc)}")
         new = merge_in(tmp, message, base_tip)
+        doing = busy(repo, head) or (
+            f"{name(head)} was checked out in a worktree during the run"
+            if head in worktrees(repo.cwd)
+            else ""
+        )
+        if doing:
+            raise Failed(f"{doing}; the branch was left as it was")
         rc, _, err = git(
             "update-ref",
             "-m",
@@ -302,15 +534,117 @@ def merge_step(repo, pr, trees):
         git("worktree", "prune", cwd=repo.cwd)
 
 
-def push_branch(repo, head):
-    if not repo.ahead(head):
+def step(repo, pr, trees):
+    n, head, base = pr["number"], pr["head"], pr["base"]
+    try:
+        again = pr_by_number(n, repo)
+    except Stop as stop:
+        raise Failed(stop.text) from None
+    if (again["state"], again["head"], again["base"]) != ("OPEN", head, base):
+        now = (
+            f"{name(again['head'])} into {name(again['base'])}, "
+            f"{again['state'].lower()}"
+        )
+        raise Failed(
+            f"pull request #{n} changed on GitHub since the stack was read (now: {now})"
+        )
+    head_tip, base_tip = repo.tip(head), repo.tip(base)
+    if holds(repo.cwd, base_tip, head_tip):
+        raise Failed(wrong_direction(pr))
+    if holds(repo.cwd, head_tip, base_tip):
+        print(f"{name(head)} (#{n}): up to date with {name(base)}")
         return
-    rc, out, err = run(
-        ["git", "push", repo.remote, head], cwd=repo.cwd, timeout=GIT_TIMEOUT
+    new = merge_step(repo, pr, trees)
+    print(
+        f"{name(head)} (#{n}): merged {name(repo.ref_name(base))} "
+        f"({short(head_tip)} -> {short(new)})"
     )
-    if rc:
-        raise Failed(f"the push to {name(repo.remote)} failed: {why(err or out, rc)}")
-    print(f"{name(head)}: pushed to {name(repo.remote)}")
+
+
+# ---------------------------------------------------------------- pushing
+
+
+def to_push(repo, pairs, upto):
+    """(branches to push bottom-up, notes): up to the first with commits of its own."""
+    todo, notes = [], []
+    for i, pr in enumerate(pairs[:upto]):
+        head = pr["head"]
+        own = repo.own.get(head, 0)
+        if own:
+            above = [name(p["head"]) for p in pairs[i + 1 :]]
+            rest = f", nor the branches above it ({', '.join(above)})" if above else ""
+            notes.append(
+                f"{name(head)} has {commits(own)} of its own that "
+                f"{name(repo.remote)}/{name(head)} lacks: it is not pushed{rest}. "
+                "Push them yourself once they are tested"
+            )
+            break
+        if repo.ahead(head):
+            todo.append(head)
+    return todo, notes
+
+
+def push_problems(repo, pairs, todo):
+    """Why pushing `todo` would close an open pull request as merged."""
+    problems = []
+    heads = [p["head"] for p in pairs]
+    for branch in todo:
+        tip = repo.tip(branch)
+        i = heads.index(branch)
+        if i + 1 < len(pairs) and holds(repo.cwd, tip, repo.tip(heads[i + 1])):
+            problems.append(wrong_direction(pairs[i + 1]))
+            continue
+        for found in open_into(branch, repo):
+            oid = found.get("headRefOid")
+            if (
+                isinstance(oid, str)
+                and OID.fullmatch(oid)
+                and holds(repo.cwd, tip, oid)
+            ):
+                head = name(str(found.get("headRefName") or "?"))
+                n = found.get("number") if isinstance(found.get("number"), int) else "?"
+                problems.append(
+                    f"{name(branch)} holds the head of open pull request #{n} "
+                    f"({head} into {name(branch)}): pushed, GitHub would close it "
+                    "as merged"
+                )
+    return problems
+
+
+def finish(repo, args, pairs, upto):
+    """(lines, failed): push or list the updated branches below pair `upto`."""
+    todo, lines = to_push(repo, pairs, upto)
+    if not todo:
+        return lines + ["Nothing to push."], False
+    if not args.push:
+        lines.append("To push the updated branches (plain pushes, bottom-up):")
+        for b in todo:
+            if plain(repo.remote, b):
+                lines.append(f"  git push {repo.remote} {b}")
+            else:
+                lines.append(
+                    f"  push {shown(b)} by hand: its name is not printed in a command"
+                )
+        return lines, False
+    try:
+        problems = push_problems(repo, pairs, todo)
+    except Stop as stop:
+        problems = [stop.text]
+    if problems:
+        lines.append("STOP: Nothing was pushed: " + "; ".join(problems))
+        return lines, True
+    for b in todo:
+        rc, out, err = run(
+            ["git", "push", repo.remote, b], cwd=repo.cwd, timeout=GIT_TIMEOUT
+        )
+        if rc:
+            lines.append(
+                f"STOP: the push of {name(b)} to {name(repo.remote)} failed: "
+                f"{why(err or out, rc)}; the branches above it were not pushed"
+            )
+            return lines, True
+        lines.append(f"{name(b)}: pushed to {name(repo.remote)}")
+    return lines, False
 
 
 # ---------------------------------------------------------------- the run
@@ -325,21 +659,6 @@ def rerun(args, top):
     if args.remote != "origin":
         cmd += f" --remote {args.remote}"
     return cmd
-
-
-def push_lines(repo, heads):
-    todo = [h for h in heads if repo.ahead(h)]
-    if not todo:
-        return ["Nothing to push."]
-    lines = ["To push the updated branches (plain pushes, bottom-up):"]
-    for h in todo:
-        if plain(repo.remote, h):
-            lines.append(f"  git push {repo.remote} {h}")
-        else:
-            lines.append(
-                f"  push {shown(h)} by hand: its name is not printed in a command"
-            )
-    return lines
 
 
 def stopped(repo, args, top, pairs, i, failed):
@@ -357,14 +676,32 @@ def stopped(repo, args, top, pairs, i, failed):
         lines.append(
             f"The merge was aborted and {head} is as it was. Resolve it by hand: "
             f"on {head} run git merge {shown_ref}, fix the conflicts, commit and "
-            "run the tests; then "
-            f"run {rerun(args, top)}"
+            f"run the tests; then run {rerun(args, top)}"
         )
     else:
         lines.append(f"Fix that, then run {rerun(args, top)}")
-    if not args.push:
-        lines += push_lines(repo, [p["head"] for p in pairs[:i]])
-    return "\n".join(lines)
+    return lines
+
+
+def github_of(repo, remote, guard):
+    """host/owner/name of the remote, as the configured URL or its rewritten one."""
+    gh_host = os.environ.get("GH_HOST", "")
+    urls = []
+    rc, out, _ = git("config", "--get", f"remote.{remote}.url", cwd=repo.cwd)
+    if rc == 0:
+        urls.append(out)
+    rc, out, _ = git("remote", "get-url", remote, cwd=repo.cwd)
+    if rc == 0:
+        urls.append(out)
+    for url in urls:
+        found, _ = guard.resolve(url, gh_host)
+        if found:
+            return found
+    raise Stop(
+        f"the remote {name(remote)} is not a GitHub repository (github.com or "
+        "$GH_HOST): the order of a stack comes from its pull requests",
+        2,
+    )
 
 
 def update(args):
@@ -381,61 +718,35 @@ def update(args):
     rc, _, err = git("remote", "get-url", args.remote, cwd=cwd)
     if rc:
         raise Stop(f"there is no remote {name(args.remote)}: {why(err, rc)}", 2)
+    repo = Repo(cwd, args.remote)
+    repo.gh = github_of(repo, args.remote, load_guard())
     rc, _, err = git("fetch", "--quiet", args.remote, cwd=cwd)
     if rc:
         raise Stop(
             f"git fetch {name(args.remote)} failed: {why(err, rc)}; nothing was changed"
         )
-    repo = Repo(cwd, args.remote)
-    pairs = read_stack(top, cwd)
+    repo.default = default_branch(repo)
+    pairs = read_stack(top, repo)
+    repo.bottom = pairs[0]["base"]
     chain = " <- ".join(
-        [name(pairs[0]["base"])]
-        + [f"{name(p['head'])} (#{p['number']})" for p in pairs]
+        [name(repo.bottom)] + [f"{name(p['head'])} (#{p['number']})" for p in pairs]
     )
     print(f"Stack, bottom-up: {chain}")
     trees = worktrees(cwd)
     preflight(repo, pairs, trees)
     for i, pr in enumerate(pairs):
         try:
-            step(repo, args, pr, trees)
+            step(repo, pr, trees)
         except Failed as failed:
-            raise Stop(stopped(repo, args, top, pairs, i, failed)) from None
-    if not args.push:
-        print("\n".join(push_lines(repo, [p["head"] for p in pairs])))
+            lines, _ = finish(repo, args, pairs, i)
+            print("\n".join(lines))
+            raise Stop("\n".join(stopped(repo, args, top, pairs, i, failed))) from None
+    lines, failed = finish(repo, args, pairs, len(pairs))
+    print("\n".join(lines))
+    if failed:
+        return 1
     print("Done.")
     return 0
-
-
-def step(repo, args, pr, trees):
-    n, head, base = pr["number"], pr["head"], pr["base"]
-    again = pr_view(str(n), repo.cwd)
-    if again is None or (again["state"], again["head"], again["base"]) != (
-        "OPEN",
-        head,
-        base,
-    ):
-        now = (
-            "not found"
-            if again is None
-            else f"{name(again['head'])} into {name(again['base'])}, "
-            f"{again['state'].lower()}"
-        )
-        raise Failed(
-            f"pull request #{n} changed on GitHub since the stack was read (now: {now})"
-        )
-    head_tip, base_tip = repo.tip(head), repo.tip(base)
-    if holds(repo.cwd, base_tip, head_tip):
-        raise Failed(wrong_direction(pr))
-    if holds(repo.cwd, head_tip, base_tip):
-        print(f"{name(head)} (#{n}): up to date with {name(base)}")
-    else:
-        new = merge_step(repo, pr, trees)
-        print(
-            f"{name(head)} (#{n}): merged {name(base)} "
-            f"({short(head_tip)} -> {short(new)})"
-        )
-    if args.push:
-        push_branch(repo, head)
 
 
 def parser():
@@ -457,7 +768,9 @@ def parser():
         help="the top of the stack (default: current)",
     )
     up.add_argument(
-        "--push", action="store_true", help="push each updated branch, never forced"
+        "--push",
+        action="store_true",
+        help="push the updated branches, never forced, after checking them",
     )
     up.add_argument(
         "--remote", default="origin", type=branch_name, help="default: origin"
