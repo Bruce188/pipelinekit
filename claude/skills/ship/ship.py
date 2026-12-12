@@ -172,11 +172,10 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     Returns (ci gate, pull request). `grace` is how long to wait for the first
     check to show up, and for GitHub to see a push, before judging; None takes
     the default for the pull request's base, no time where no check is
-    expected. No check at all is a failure
-    when a workflow here runs on pull requests or on pushes to this branch,
-    unless the caller says that none of them runs for this change. A head
-    commit that asks GitHub to skip the workflows fails at once: no check will
-    come.
+    expected. No check at all is a failure when a workflow here runs on pull
+    requests or on pushes to this branch, unless the caller says that none of
+    them runs for this change. A head commit that asks GitHub to skip the
+    workflows fails at once: no check will come.
     """
     expected = None
     skip = ""
