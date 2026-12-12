@@ -438,20 +438,30 @@ def render_guidance(g):
 
 
 def ensure_excluded(project):
-    """Keep docs/garden/ out of commits: add it to .git/info/exclude."""
+    """Keep docs/garden/ out of commits: add it to .git/info/exclude once.
+
+    --no-index: check-ignore skips a path the project tracks, and a project may
+    track docs/garden/. The file is read and added to as bytes, so an exclude
+    file that is not UTF-8 is kept as it is.
+    """
     if not project.in_git:
         return
-    if git(project.root, "check-ignore", "-q", f"{GARDEN_DIR}/{LAST}")[0] == 0:
+    where = f"{GARDEN_DIR}/{LAST}"
+    if git(project.root, "check-ignore", "-q", "--no-index", where)[0] == 0:
         return
     rc, out = git(project.root, "rev-parse", "--git-path", "info/exclude")
     if rc:
         return
     exclude = project.root / out.strip()
+    line = f"{GARDEN_DIR}/".encode()
     try:
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        old = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-        gap = "" if not old or old.endswith("\n") else "\n"
-        exclude.write_text(f"{old}{gap}{GARDEN_DIR}/\n", encoding="utf-8")
+        old = exclude.read_bytes() if exclude.exists() else b""
+        if line in (x.strip() for x in old.splitlines()):
+            return
+        gap = b"" if not old or old.endswith(b"\n") else b"\n"
+        with open(exclude, "ab") as f:
+            f.write(gap + line + b"\n")
     except OSError:
         return
 
