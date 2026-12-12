@@ -11,7 +11,7 @@ from pathlib import Path
 NAME = "stack"
 # The judge loop's own cap on its state (MAX_STATE in judge-loop/loop_text.py);
 # a test holds the two equal.
-MAX_STATE = 5 * 1024 * 1024
+MAX_STATE = 5 * 1000 * 1000
 SHOWN = 5
 # A loop that ended judged: the items it left are follow-up issues.
 JUDGED = ("done", "budget", "accepted")
