@@ -425,6 +425,20 @@ def test_a_merge_whose_scan_fails_names_the_next_step(repo):
     )
 
 
+def test_a_merge_that_brings_in_a_listed_path_names_the_next_step(repo):
+    repo.side()
+    assert repo.git("checkout", "-q", "other").returncode == 0
+    repo.write(".env", "x\n")
+    assert repo.git("commit", "-q", "--no-verify", "-m", "feat: env").returncode == 0
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    ends_with_next(
+        repo.merge().stderr,
+        "pre-commit.never-stage",
+        "git merge --abort, take .env out of the branch you merge, then merge "
+        "again.",
+    )
+
+
 BIG = "x = 1\n" * 1501
 
 
