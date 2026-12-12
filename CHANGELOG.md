@@ -67,7 +67,7 @@ kit used to ship, so those parts are gone.
 - A kit hook entry edited to start through an interpreter
   (`python3 ~/.claude/hooks/session-check.py`) is replaced by the installer
   instead of getting a second entry next to it, and `/kit` warns about a kit
-  hook wired twice on one event.
+  hook wired twice on one event when both entries match the same call.
 - A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
   as yours, so the session-start check no longer counts it as a problem.
 - `/kit` gives `session-check.py` 6 seconds and says that it timed out, instead
@@ -277,7 +277,8 @@ kit used to ship, so those parts are gone.
 - `mobile` skill: an example path contained a personal home directory.
 - CI's ruff step checked only some folders, so docs-writer's scripts failed
   lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
-  whole repo, and docs-writer passes both.
+  whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
+  runs), and docs-writer passes both.
 - The kit test for a warning after an update counted on gh being on PATH, so
   it failed in sessions without it (a sandboxed one, say). It now puts a gh
   stub on PATH itself.
@@ -285,13 +286,15 @@ kit used to ship, so those parts are gone.
   recent answer says `not checked`; a remote that did not answer is named
   with how long ago it was asked and `--refresh`, which asks again now. The
   remote is asked while the other checks run, so a silent one adds no time.
-  A missing checkout, a folder that is no git checkout, one without
-  `scripts/install.sh` and a branch name the kit does not take each get
-  their own reason, in `/kit update` too.
+  A missing checkout, a folder that is no git checkout and a branch name the
+  kit does not take each get their own reason, in `/kit update` too, which
+  also names a checkout without `scripts/install.sh`.
 - `/kit` Bash sandbox warning: it sees broader `Read` deny rules such as
   `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, stays on
   when only some `gh` commands are excluded, and is an `[info]` when
-  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token.
+  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token (`GH_ENTERPRISE_TOKEN` or
+  `GITHUB_ENTERPRISE_TOKEN` when `GH_HOST` names a GitHub Enterprise Server
+  host).
 - `/kit --json`: `update` carries a `reason` when the check did not run
   (`no-checkout`, `no-commit`, `no-branch`, `no-remote`, `unreachable`,
   `branch-gone`, `quick`, `switched-off`); under `--quick` it was empty.

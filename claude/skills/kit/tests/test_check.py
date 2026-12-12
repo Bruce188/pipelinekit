@@ -55,6 +55,7 @@ def installed(tmp_path_factory):
         "GITHUB_TOKEN",
         "GH_ENTERPRISE_TOKEN",
         "GITHUB_ENTERPRISE_TOKEN",
+        "GH_HOST",
     ):
         env.pop(k, None)
     p = subprocess.run(
