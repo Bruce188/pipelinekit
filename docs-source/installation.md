@@ -39,7 +39,7 @@ Start a new session after the install: Claude Code loads agents when a session s
    - `attribution` is set to empty strings, so commits and PRs get no co-author trailer or footer.
 5. Asks whether to set the global git `core.hooksPath` to `~/.claude/git-hooks`. It never overwrites an existing value; it prints the command instead. Without a terminal, and without `--git-hooks`, it skips this step.
 6. Installs serena with `uv` at a pinned commit and registers it at user scope in `~/.claude.json`. It backs that file up first.
-7. Writes `~/.claude/pipelinekit/manifest.json` (version, commit, a hash of every installed file, the kit's `settings.json` entries), then runs `scripts/verify.sh`.
+7. Writes `~/.claude/pipelinekit/manifest.json` (version, commit, a hash of every installed file and which files are executable, the kit's `settings.json` entries), then runs `scripts/verify.sh`.
 
 <details markdown="1">
 <summary>Repos that set their own core.hooksPath</summary>
