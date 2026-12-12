@@ -288,7 +288,7 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("filesize.py", "kitlog.py", "bash-guard.py"):
+    for name in ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     repo = make_repo(tmp_path, kit / "git-hooks")
@@ -1197,7 +1197,7 @@ def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("kitlog.py", "bash-guard.py"):
+    for name in ("kitlog.py", "bash-guard.py", "shellwords.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")

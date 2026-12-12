@@ -97,7 +97,7 @@ def copied_kit(tmp_path: Path) -> Path:
     kit = tmp_path / "kit"
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "filesize.py"):
+    for name in ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -139,6 +139,21 @@ def test_a_listed_path_is_refused_on_the_first_commit(repo):
     assert repo.git("rev-parse", "-q", "--verify", "HEAD").returncode != 0
     reason = repo.events()[0]["reason"]
     assert ".env" in reason and "'.env'" in reason
+
+
+def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(repo):
+    assert repo.git("config", "core.ignorecase", "true").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    refused(repo, repo.commit(), ".ENV")
+
+
+def test_case_counts_where_git_tells_the_cases_apart(repo):
+    assert repo.git("config", "core.ignorecase", "false").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    assert repo.commit().returncode == 0
+    assert repo.committed(".ENV")
 
 
 def test_a_forced_add_of_an_ignored_path_is_refused(repo):
@@ -297,6 +312,26 @@ def test_a_missing_list_warns_and_lets_the_commit_through(tmp_path):
     assert "[pre-commit.never-stage-failed]" in p.stderr
     rules = [(e["kind"], e["rule"]) for e in repo.events()]
     assert rules == [("error", "pre-commit.never-stage-failed")]
+
+
+def test_a_named_pipe_as_list_warns_without_waiting(tmp_path):
+    kit = copied_kit(tmp_path)
+    (kit / "config").mkdir()
+    os.mkfifo(kit / "config" / "never-stage.txt")
+    repo = make_repo(tmp_path, kit)
+    repo.write("f.txt")
+    repo.add("f.txt")
+    p = subprocess.run(
+        ["git", "commit", "-q", "-m", "feat: change"],
+        cwd=repo.root,
+        env=repo.env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert p.returncode == 0, p.stderr
+    assert "is not a regular file" in p.stderr
+    assert "[pre-commit.never-stage-failed]" in p.stderr
 
 
 def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
