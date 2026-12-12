@@ -330,17 +330,57 @@ REJECTED = [
     (
         "vague evidence",
         obj(improvements=[item("I1", evidence="somewhere vague")]),
-        "improvements[1].evidence: names no file:line or plan section",
+        "improvements[1].evidence: names no file:line, plan section or criterion",
     ),
     (
         "a time is not a line",
         obj(blocking=[item("B1", evidence="seen at 10:30 in the log")]),
-        "blocking[1].evidence: names no file:line or plan section",
+        "blocking[1].evidence: names no file:line, plan section or criterion",
     ),
     (
         "a word of 2000 letters",
         obj(improvements=[item("I1", evidence="z" * 1999 + ":")]),
-        "improvements[1].evidence: names no file:line or plan section",
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "bare criteria",
+        obj(improvements=[item("I1", evidence="not covered by any criteria")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare criterion",
+        obj(improvements=[item("I1", evidence="misses the criterion")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare section",
+        obj(improvements=[item("I1", evidence="this section is unclear")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section without a name",
+        obj(improvements=[item("I1", evidence="The section is too long")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "section as a plain word",
+        obj(improvements=[item("I1", evidence="a gap in section headers")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a step without a number",
+        obj(improvements=[item("I1", evidence="a step is missing")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section mark without a name",
+        obj(improvements=[item("I1", evidence="ends with a \u00a7")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a capital word that starts the evidence",
+        obj(improvements=[item("I1", evidence="Missing section on rollback")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
     ),
     (
         "field of 2001",
@@ -424,6 +464,11 @@ REJECTED = [
         obj(overall=10, read="changes", improvements=[]),
         "overall: a 10 without a full read",
     ),
+    (
+        "10 from a read of the hunks",
+        obj(overall=10, read="hunks", improvements=[]),
+        "overall: a 10 without a full read",
+    ),
     ("no dimensions", obj(dimensions=None), "dimensions: missing"),
     ("dimensions a list", obj(dimensions=[9]), "dimensions: wrong type"),
     ("no blocking", obj(blocking=None), "blocking: missing"),
@@ -474,6 +519,13 @@ EVIDENCE_PLACES = (
     "the Tests section of plan.md",
     "plan step 3",
     "criterion 2 is not met",
+    "criterion #2",
+    'criterion "a works" is not met',
+    "section 4 of plan.md",
+    "\u00a73 of plan.md",
+    'the "Out of scope" section',
+    "the `Steps` section",
+    "criteria.md ## #11",
 )
 
 
@@ -485,6 +537,7 @@ ACCEPTED = [
     ("overall 0", obj(overall=0)),
     ("overall 10", obj(overall=10, read="full", improvements=[])),
     ("9 from a read of the changes", obj(read="changes")),
+    ("9 from a read of the hunks", obj(read="hunks")),
     ("a blocking item alone", obj(improvements=[], blocking=[item("B1")])),
     ("overall 9.5", obj(overall=9.5)),
     ("exactly 200 kB", padded(VALID, loop.MAX_RESULT)),
