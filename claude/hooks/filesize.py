@@ -49,6 +49,8 @@ WARN_RULE = "pre-commit.file-size-over"
 EXEMPT_FILE = ".file-size-exempt"
 LIST_LINES = 1000  # an exempt list is read up to this many lines
 LIST_BYTES = 64_000  # and this many bytes; the rest is not used
+PLAIN = re.compile(r"[A-Za-z0-9._/+@-]+")  # a path safe to paste into a command
+PATTERN_CHARS = 1000  # a longer line of an exempt list is skipped
 HOOK_NAMES = ("pre-commit", "pre-merge-commit")
 HOOK = HOOK_NAMES[0]  # the hook that runs the check; main() sets it
 # While `git merge` runs pre-merge-commit, MERGE_HEAD is not written yet; git
@@ -57,6 +59,7 @@ MERGED_VAR = re.compile(r"GITHEAD_([0-9a-f]{40}|[0-9a-f]{64})")
 BINARY_PEEK = 8000  # git's own rule: a NUL byte in the first 8,000 bytes
 CHUNK = 1 << 16  # a blob over MAX_BYTES is read in pieces of this size
 PATHS_PER_CALL = 200  # paths per `git ls-tree` call
+TIMEOUT = 60  # seconds any one git call may take
 ALREADY_OVER = "New code goes in a new file; split this one only when asked."
 # Exempt in every repository: generated, vendored, lock and data files, and
 # the project and designer files an IDE writes. A pattern ending in / names a
@@ -113,7 +116,12 @@ DEFAULT_EXEMPT = (
     "*.svg",
 )
 REGULAR = ("100644", "100755")
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f -‮⁦-⁩]")
+# kitlog.py's set, less the surrogates: a byte that is not UTF-8 comes in as
+# one and is printed as an escape.
+CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f"
+    r"\ufeff\U000e0000-\U000e007f]"
+)
 # Kept for the temporary repository that reads the staged .gitattributes;
 # every other GIT_* variable belongs to the commit in progress.
 KEPT_GIT_VARS = (
@@ -135,7 +143,7 @@ def git(
         input=data,
         capture_output=True,
         check=False,
-        timeout=60,
+        timeout=TIMEOUT,
         env=env,
         cwd=cwd,
     )
@@ -291,9 +299,13 @@ def compile_pattern(line: str) -> tuple | None:
         return None
     folder = p.endswith("/")
     anchored = "/" in p.rstrip("/")
+    if len(p) > PATTERN_CHARS:
+        raise ValueError(f"it is longer than {PATTERN_CHARS:,} characters")
     globs = [folder_glob(t) for t in split_folders(p) if t]
     if not globs:
         return None
+    if folder and globs[-1] is GLOBSTAR:  # `**/`: a folder, so one name at least
+        globs[-1] = (STAR,)
     if len(globs) > 1 and globs[-1] is GLOBSTAR:  # `a/**`: everything in a
         globs.pop()
         folder = True
@@ -319,7 +331,9 @@ def compile_patterns(lines, where: str | None = None) -> list[tuple]:
                 if rx is not None:
                     out.append(rx)
         if why and where:
-            warn(f"{where} line {n}: `{shown(line.strip())}` is skipped: {why}.")
+            head = line.strip()
+            head = head[:60] + "..." if len(head) > 60 else head
+            warn(f"{where} line {n}: `{shown(head)}` is skipped: {shown(why)}.")
     return out
 
 
@@ -328,15 +342,21 @@ def exempt(path: str, patterns: list[tuple]) -> bool:
     return any(wild(p, names, GLOBSTAR, name_match) for p in patterns)
 
 
-def capped(lines: list[str], quiet: bool = False) -> list[str]:
-    """The first LIST_LINES lines of an exempt list, within LIST_BYTES."""
+def capped(data: bytes, quiet: bool = False) -> list[str]:
+    """The first LIST_LINES lines of an exempt list, within LIST_BYTES. data
+    is the list read up to LIST_BYTES + 1 bytes: one more means there is more.
+    Raises UnicodeDecodeError for a list that is not UTF-8."""
+    cut = len(data) > LIST_BYTES
+    if cut:  # a line cut off part-way is not used
+        data = data[: data.rfind(b"\n") + 1]
+    lines = data.decode("utf-8").splitlines()
     used = total = 0
     for line in lines:
         total += len(encoded(line)) + 1
         if used == LIST_LINES or total > LIST_BYTES:
             break
         used += 1
-    if used < len(lines) and not quiet:
+    if (cut or used < len(lines)) and not quiet:
         warn(
             f"{EXEMPT_FILE} is over {LIST_LINES:,} lines or {LIST_BYTES:,} "
             f"bytes; only its first {used:,} lines are used."
@@ -353,7 +373,7 @@ def unused(why: str) -> tuple[list[str], None]:
 
 
 def repo_patterns() -> tuple[list[str], bytes | None]:
-    """The lines of the staged .file-size-exempt, and its content (None when
+    """The lines of the staged .file-size-exempt, and its blob (None when
     no regular file is staged there). A list staged as a link, a submodule or
     a folder, or that is not UTF-8 text, is not used, with a warning; a
     missing one is the usual case and says nothing."""
@@ -373,11 +393,21 @@ def repo_patterns() -> tuple[list[str], bytes | None]:
     mode, sha = entry.split()[:2]
     if mode.decode() not in REGULAR:
         return unused("is staged as a link or a submodule")
-    data = git("cat-file", "blob", sha.decode())
+    data = blob_head(sha.decode(), LIST_BYTES + 1)
     try:
-        return capped(data.decode("utf-8").splitlines()), data
+        return capped(data), sha
     except UnicodeDecodeError:
-        return unused("is not UTF-8 text")[0], data
+        return unused("is not UTF-8 text")[0], sha
+
+
+def blob_head(name: str, limit: int) -> bytes:
+    """The first `limit` bytes of a blob; the rest is never read."""
+    with cat_file("blob", name) as p:
+        data = p.stdout.read(limit)
+        if len(data) < limit and p.wait(timeout=TIMEOUT) != 0:
+            raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
+        p.kill()
+    return data
 
 
 def stage_hint(staged_list: bytes | None, refused: list[str]) -> list[str]:
@@ -390,11 +420,11 @@ def stage_hint(staged_list: bytes | None, refused: list[str]) -> list[str]:
         path = os.path.join(os.fsdecode(top), EXEMPT_FILE)
         if os.path.islink(path) or not os.path.isfile(path):
             return []
-        with open(path, "rb") as f:
-            data = f.read()
-        if data == staged_list:
+        if git("hash-object", "--", path).strip() == staged_list:
             return []
-        patterns = compile_patterns(capped(data.decode("utf-8").splitlines(), True))
+        with open(path, "rb") as f:
+            data = f.read(LIST_BYTES + 1)
+        patterns = compile_patterns(capped(data, True))
         return [p for p in refused if exempt(p, patterns)]
     except Exception:
         return []
@@ -469,17 +499,39 @@ def blob_sizes(names: list[str]) -> list[int | None]:
     return [h[1] if h and h[0] == b"blob" else None for h in heads]
 
 
+@contextlib.contextmanager
+def cat_file(*args: str, stdin: bool = False):
+    """`git cat-file` with its output as a pipe, killed once TIMEOUT seconds
+    have gone by; a read cut short by that raises "timed out" instead of what
+    the cut read would raise."""
+    with subprocess.Popen(
+        ["git", "cat-file", *args],
+        stdin=subprocess.PIPE if stdin else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as p:
+        fired = threading.Event()
+        timer = threading.Timer(TIMEOUT, lambda: (fired.set(), p.kill()))
+        timer.daemon = True
+        timer.start()
+        try:
+            yield p
+        except Exception as e:
+            if fired.is_set():
+                raise RuntimeError(f"git cat-file timed out after {TIMEOUT} s") from e
+            raise
+        finally:
+            timer.cancel()
+        if fired.is_set():
+            raise RuntimeError(f"git cat-file timed out after {TIMEOUT} s")
+
+
 def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
     """measure() of each blob named, read from one `git cat-file --batch` one
     blob at a time, so only one blob is ever held."""
     if not names:
         return []
-    with subprocess.Popen(
-        ["git", "cat-file", "--batch"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as p:
+    with cat_file("--batch", stdin=True) as p:
 
         def feed() -> None:  # in its own thread, so neither pipe can fill up
             try:
@@ -508,23 +560,19 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
             p.kill()
             raise
         writer.join()
-        if p.wait(timeout=60) != 0:
+        if p.wait(timeout=TIMEOUT) != 0:
             raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
     return out
 
 
 def stream_size(name: str) -> tuple[int, int] | None:
     """count() of one blob straight from git, for a blob over MAX_BYTES."""
-    with subprocess.Popen(
-        ["git", "cat-file", "blob", name],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as p:
+    with cat_file("blob", name) as p:
         size = count(p.stdout)
         if size is None:
             p.kill()  # a binary: the rest is never read
             return None
-        if p.wait(timeout=60) != 0:
+        if p.wait(timeout=TIMEOUT) != 0:
             raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
     return size
 
@@ -618,6 +666,30 @@ def parent_blobs(parent: str, paths: list[str]) -> dict[str, str]:
     return out
 
 
+def pathspec_env() -> dict:
+    """os.environ without the variables that change how a pathspec reads."""
+    env = dict(os.environ)
+    for k in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+        env.pop(k, None)
+    return env
+
+
+ATTRIBUTE_FILES = (":(glob).gitattributes", ":(glob)**/.gitattributes")
+
+
+def unstaged_attributes() -> list[str]:
+    """The .gitattributes files with changes that are not staged, or that are
+    not tracked: they exempt nothing, so a refusal names them. Never fails."""
+    try:
+        out = git(
+            "ls-files", "-z", "-m", "-o", "--exclude-standard", "--",
+            *ATTRIBUTE_FILES, env=pathspec_env(),
+        )  # fmt: skip
+    except Exception:
+        return []
+    return sorted({decoded(p) for p in out.split(b"\0") if p})
+
+
 def attributes(paths: list[str]) -> dict[str, dict[str, str]]:
     """The diff and linguist attributes of each path, from the staged
     .gitattributes files alone. They are read in a temporary repository whose
@@ -626,14 +698,7 @@ def attributes(paths: list[str]) -> dict[str, dict[str, str]]:
     unstaged edit exempt nothing."""
     if not paths:
         return {}
-    env = dict(os.environ)
-    for k in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
-        env.pop(k, None)
-    raw = git(
-        "ls-files", "-s", "-z", "--",
-        ":(glob).gitattributes", ":(glob)**/.gitattributes",
-        env=env,
-    )  # fmt: skip
+    raw = git("ls-files", "-s", "-z", "--", *ATTRIBUTE_FILES, env=pathspec_env())
     entries = []
     for entry in raw.split(b"\0"):
         head, _, path = entry.partition(b"\t")
@@ -647,7 +712,9 @@ def attributes(paths: list[str]) -> dict[str, dict[str, str]]:
             entries.append(entry + b"\0")
     if not entries:
         return {}
-    sha256 = len(entries[0].split()[1]) == 64
+    # Always named: init.defaultObjectFormat must not give the temporary
+    # repository another format than the one the objects are in.
+    form = "sha256" if len(entries[0].split()[1]) == 64 else "sha1"
     objects = os.path.abspath(
         os.fsdecode(git("rev-parse", "--git-path", "objects").rstrip(b"\n"))
     )
@@ -659,8 +726,7 @@ def attributes(paths: list[str]) -> dict[str, dict[str, str]]:
         if not k.startswith("GIT_") or k in KEPT_GIT_VARS
     }
     with tempfile.TemporaryDirectory(prefix="filesize-") as tmp:
-        init = ["init", "-q", "--template="]
-        git(*init, *(["--object-format=sha256"] if sha256 else []), tmp, env=clean)
+        git("init", "-q", "--template=", f"--object-format={form}", tmp, env=clean)
         env = dict(clean, GIT_OBJECT_DIRECTORY=objects, GIT_ATTR_NOSYSTEM="1")
         git(
             "update-index",
@@ -789,6 +855,21 @@ def report(refused: list[tuple], warned: list[tuple], hints: list[str]) -> None:
             f"The unstaged changes of {EXEMPT_FILE} list "
             f"{', '.join(shown(p) for p in hints)}; stage the list "
             f"(`git add {EXEMPT_FILE}`).",
+            file=sys.stderr,
+        )
+    attrs = unstaged_attributes()
+    if attrs:
+        if len(attrs) <= 5 and all(PLAIN.fullmatch(a) and a[0] != "-" for a in attrs):
+            names = " ".join(attrs)
+            how = f"stage them (`git add {names}`)"
+        else:
+            names = ", ".join(shown(a) for a in attrs[:5])
+            if len(attrs) > 5:
+                names += f" and {len(attrs) - 5:,} more"
+            how = "stage them with git add"
+        print(
+            f"Changes to {names} that are not staged exempt nothing; if they "
+            f"mark a file above, {how}.",
             file=sys.stderr,
         )
     print(

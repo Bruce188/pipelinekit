@@ -39,10 +39,10 @@ def test_verbose_lists_every_probe(kit):
         "[pass] post-edit-format.sh: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
-        "[pass] pre-commit: 2 probes as expected",
-        "[pass] pre-merge-commit: 2 probes as expected",
+        "[pass] pre-commit: 3 probes as expected",
+        "[pass] pre-merge-commit: 3 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 6 refusals recorded",
+        "[pass] event log: 8 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
@@ -209,9 +209,9 @@ def test_missing_size_helper(kit):
         "(pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit)"
     ) in out
-    assert "[pass] pre-commit: 1 probe as expected" in out
-    assert "[pass] pre-merge-commit: 1 probe as expected" in out
-    assert "[pass] event log: 4 refusals recorded" in out
+    assert "[pass] pre-commit: 2 probes as expected" in out
+    assert "[pass] pre-merge-commit: 2 probes as expected" in out
+    assert "[pass] event log: 6 refusals recorded" in out
     assert LIMIT not in out
 
 
@@ -243,6 +243,105 @@ def test_a_size_refusal_without_its_rule_id_fails(kit):
         ) in out, out
 
 
+def guard_pre_commit(kit, body: str) -> None:
+    """Swap the pre_commit() of the installed bash-guard.py for `body`; its
+    other checks stay as they are."""
+    path = kit["home"] / "hooks" / "bash-guard.py"
+    main = '\nif __name__ == "__main__":'
+    text = path.read_text()
+    assert main in text
+    path.write_text(text.replace(main, f"\n{body}\n{main}"))
+
+
+def test_a_never_stage_check_that_does_not_run_fails(kit):
+    """pre-commit and pre-merge-commit warn and let a listed path through when
+    `bash-guard.py pre-commit` cannot check it; the probe says so."""
+    guard_pre_commit(kit, 'def pre_commit(hook="pre-commit"):\n    return 2\n')
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave 'accept', "
+            "expected 'reject'"
+        ) in out, out
+
+
+def test_a_never_stage_refusal_without_its_rule_id_fails(kit):
+    guard_pre_commit(
+        kit,
+        'def pre_commit(hook="pre-commit"):\n'
+        '    staged = subprocess.run(["git", "diff", "--cached", "--quiet"])\n'
+        "    return 3 if staged.returncode else 0\n",
+    )
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave "
+            "'reject without [pre-commit.never-stage]', expected 'reject'"
+        ) in out, out
+
+
+def probe_in_process(kit, monkeypatch) -> list[str]:
+    """Run the live probes of the installed kit in this process, so a test can
+    patch check_core; the findings as `[level] message` lines."""
+    for k in ("HOME", "CLAUDE_HOME", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(k, kit["env"][k])
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    c = check_core().Check(str(kit["home"]), quick=False)
+    check_core().probe(c)
+    return [f"[{i['level']}] {i['msg']}" for i in c.items]
+
+
+def check_core():
+    return sys.modules["check_core"]
+
+
+def test_a_size_probe_that_hangs_is_told_apart(kit, monkeypatch):
+    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", 0.01)
+    out = probe_in_process(kit, monkeypatch)
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a file over the size limit gave 'timed out', "
+            "expected 'reject'"
+        ) in out, out
+
+
+def test_a_size_probe_that_cannot_start_says_so(kit, monkeypatch):
+    real = subprocess.run
+    timeout = 7.5  # no other call of the probe uses it
+
+    def run(argv, **kw):
+        if kw.get("timeout") == timeout:
+            raise OSError("exec format error")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", timeout)
+    monkeypatch.setattr(check_core().subprocess, "run", run)
+    out = probe_in_process(kit, monkeypatch)
+    for n in ("pre-commit", "pre-merge-commit"):
+        line = f"[fail] {n} does not start (CRLF line endings, or no interpreter?)"
+        assert line in out, out
+
+
+def test_a_failed_git_add_skips_the_size_probe_with_a_warning(kit, monkeypatch):
+    real = check_core().run
+
+    def run(argv, **kw):
+        if argv[:3] == ["git", "add", "-f"]:
+            return 128, "", "fatal: index.lock exists\nmore\n"
+        return real(argv, **kw)
+
+    monkeypatch.setattr(check_core(), "run", run)
+    out = probe_in_process(kit, monkeypatch)
+    assert (
+        "[warn] file size limit not probed: git add failed in a temp dir "
+        "(fatal: index.lock exists)"
+    ) in out, out
+    assert "[pass] pre-commit: 1 probe as expected" in out, out
+    assert "[pass] pre-merge-commit: 1 probe as expected" in out, out
+
+
 def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     caller = tmp_path / "caller"
     subprocess.run(["git", "init", "-q", "--template=", str(caller)], check=True)
@@ -256,7 +355,7 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
         },
     )
     assert not index.exists(), out
-    assert "[pass] pre-commit: 2 probes as expected" in out, out
+    assert "[pass] pre-commit: 3 probes as expected" in out, out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out, out
 
 

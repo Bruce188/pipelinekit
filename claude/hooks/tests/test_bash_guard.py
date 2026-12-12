@@ -499,7 +499,7 @@ def test_every_refusal_has_a_rule_id():
     assert len(git_hook_rules()) == 15, git_hook_rules()
 
 
-def test_every_rule_id_is_in_the_docs():
+def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
     rules |= {"input.invalid", "internal.crash", "bare-repo.marker"}
@@ -507,5 +507,9 @@ def test_every_rule_id_is_in_the_docs():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
-    missing = sorted(r for r in rules if f"`{r}`" not in docs)
+    table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
+    listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
+    missing = sorted(rules - listed)
     assert not missing, f"rule ids missing from docs-source/components.md: {missing}"
+    stale = sorted(listed - rules)
+    assert not stale, f"rule ids no hook uses in docs-source/components.md: {stale}"
