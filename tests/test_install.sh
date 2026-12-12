@@ -257,7 +257,7 @@ fi
 # Its path rules name it by its place below HOME.
 rules_name "$KH" \~/kit-home
 
-# A home a permission pattern cannot hold (a space), or a relative one: a
+# A home the skill's Bash command pattern cannot hold (a space), or a relative one: a
 # warning, and the installed skill is the kit's own, naming ~/.claude.
 # The relative home does not pass verify (no hook starts from a relative
 # path), so the install is checked to run to its end; its exit code is in
@@ -267,7 +267,7 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
   (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || ODD_RC=$?
   grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
     { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
-  grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
+  grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skill can hold' "$T/$3.out" ||
     { echo "test_install: no warning for the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
     { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
