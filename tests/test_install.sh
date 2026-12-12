@@ -59,7 +59,7 @@ test ! -e "$T/win"
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
-for a in kit-planner kit-builder kit-judge; do
+for a in kit-planner kit-builder kit-judge kit-sweeper; do
   grep -qF "$a" <<<"$help"
 done
 
@@ -67,7 +67,9 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
 grep -qF '[install] copied 9 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
-grep -qF "[install] copied $n_skills skills, 3 agents, " "$T/install2.out"
+n_agents="$(sed -n 's/^KIT_AGENTS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
+[ "$n_agents" = 4 ]
+grep -qF "[install] copied $n_skills skills, $n_agents agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
 [ "$(tail -n 1 "$T/install2.out")" = \
   "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-sweeper)" ]
