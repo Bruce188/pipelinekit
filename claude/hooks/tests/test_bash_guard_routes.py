@@ -1,0 +1,366 @@
+"""bash-guard.py: ways around the git checks that the plain forms miss.
+
+Abbreviated long options, shell keywords and wrapper options, the git config
+read from the environment, aliases and includes, plumbing that stages or
+commits without the hooks, override variables set without an assignment, and
+never-stage paths spelled in another case on a repository that ignores case,
+and command text the shell reads in ways a plain split of the words misses.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HOOKS = Path(__file__).resolve().parents[1]
+GUARD = HOOKS / "bash-guard.py"
+NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
+GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+for _k in ("PIPELINEKIT_ALLOW_SECRET", "ALLOW_MAIN_PUSH", "GIT_DIR", "GIT_INDEX_FILE"):
+    GIT_ENV.pop(_k, None)
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(cwd), *args], check=True, capture_output=True, env=GIT_ENV
+    )
+
+
+def make_repo(path: Path) -> Path:
+    for rel in (".env", "src/app.ts", "id_rsa"):
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text("x\n")
+    git(path, "init", "-q", "-b", "feat")
+    return path
+
+
+@pytest.fixture(scope="module")
+def env(tmp_path_factory):
+    root = tmp_path_factory.mktemp("routes")
+    home = root / "claude"
+    (home / "config").mkdir(parents=True)
+    shutil.copy(NEVER_STAGE, home / "config" / "never-stage.txt")
+    repo = make_repo(root / "repo")
+    # Aliases a person set up by hand, outside the guard.
+    git(repo, "config", "alias.ci", "commit --no-verify")
+    git(repo, "config", "alias.yolo", "!git commit --no-verify")
+    git(repo, "config", "alias.pm", "push origin main")
+    git(repo, "config", "alias.st", "status --short")
+    git(repo, "config", "alias.loop", "loop")
+    folded = make_repo(root / "folded")
+    git(folded, "config", "core.ignorecase", "true")
+    git(repo, "config", "core.ignorecase", "false")
+    return {"home": home, "repo": repo, "folded": folded}
+
+
+def verdict(env: dict, cmd: str, cwd: Path | None = None) -> str:
+    """'allow', or the rule id of the refusal."""
+    e = dict(GIT_ENV, CLAUDE_HOME=str(env["home"]), PIPELINEKIT_LOG="0")
+    payload = json.dumps(
+        {"tool_input": {"command": cmd}, "cwd": str(cwd or env["repo"])}
+    )
+    p = subprocess.run(
+        [str(GUARD)], input=payload, capture_output=True, text=True, env=e
+    )
+    if p.returncode == 2:
+        first = p.stderr.splitlines()[0]
+        assert first.startswith("BLOCKED: ") and first.endswith("]"), p.stderr
+        return first[first.rindex("[") + 1 : -1]
+    assert p.returncode == 0 and not p.stdout, (p.stdout, p.stderr)
+    return "allow"
+
+
+# git takes any unambiguous prefix of a long option: `--no-verif` is --no-verify.
+ABBREVIATED = [
+    ("git commit --no-verif -m x", "git.no-verify"),
+    ("git commit --no-veri -m x", "git.no-verify"),
+    ("git push --no-ve origin feat", "git.no-verify"),
+    ("git merge --no-verif other", "git.no-verify"),
+    ("git am --no-verif x.patch", "git.no-verify"),
+    ("git push --al origin", "git.push-all"),
+    ("git push --mirr origin", "git.push-all"),
+    ("git push --bran origin", "git.push-all"),
+    ("git push --rep=up", "git.push-remote"),
+    ("git push --push-o ci.skip origin main", "git.push-protected"),
+    ("git add --al", "git.bulk-staging"),
+    ("git add --upd", "git.bulk-staging"),
+    ("git add --no-ignore-rem src", "git.bulk-staging"),
+    ("git add --pathspec-from=list", "git.pathspec-file"),
+    ("git commit --pathspec-from=list -m x", "git.pathspec-file"),
+    ("git commit --al -m x", "git.bulk-staging"),
+    ("git config --glob user.name x", "git.config-global"),
+    ("git config --sys user.name x", "git.config-global"),
+    ("git config --glob --unse core.hooksPath", "git.config-hookspath"),
+    ("git config --unse core.hooksPath", "git.config-hookspath"),
+    ("git config --glob --remove-sec core", "git.config-global"),
+]
+
+# `{ }`, `if`, `!` and wrapper options that take an argument hide nothing.
+WRAPPED = [
+    ("{ git commit --no-verify -m x; }", "git.no-verify"),
+    ("if true; then git commit --no-verify -m x; fi", "git.no-verify"),
+    ("! git push --no-verify origin feat", "git.no-verify"),
+    ("while false; do git push origin main; done", "git.push-protected"),
+    ("f() { git push origin main; }; f", "git.push-protected"),
+    ("env -u FOO git commit --no-verify -m x", "git.no-verify"),
+    ("env -C src git commit --no-verify -m x", "git.no-verify"),
+    ("nice -n 5 git commit --no-verify -m x", "git.no-verify"),
+    ("timeout -s KILL 10 git push origin main", "git.push-protected"),
+    ("timeout --signal=KILL 10 git push origin main", "git.push-protected"),
+    ("stdbuf -o L git push origin main", "git.push-protected"),
+    ("xargs -I {} git push origin main", "git.push-protected"),
+    ("exec -a x git push origin main", "git.push-protected"),
+    ("time -o /tmp/t git push origin main", "git.push-protected"),
+    ("env -S 'git commit --no-verify -m x'", "git.no-verify"),
+    ("env --split-string='git push origin main'", "git.push-protected"),
+]
+
+# The global git config holds core.hooksPath: a command that runs git may not
+# change where git finds it.
+CONFIG_ENV = [
+    ("HOME=/tmp/h git commit -m x", "git.config-environment"),
+    ("GIT_CONFIG_GLOBAL=/dev/null git commit -m x", "git.config-environment"),
+    ("XDG_CONFIG_HOME=/tmp/x git commit -m x", "git.config-environment"),
+    ("GIT_CONFIG_NOSYSTEM=1 git push origin feat", "git.config-environment"),
+    (
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.c "
+        "GIT_CONFIG_VALUE_0='commit --no-verify' git c -m x",
+        "git.config-environment",
+    ),
+    ("env HOME=/tmp/h git commit -m x", "git.config-environment"),
+    ("export HOME=/tmp/h; git commit -m x", "git.config-environment"),
+    ("HOME=/tmp/h; git commit -m x", "git.config-environment"),
+    ("HOME=/tmp/h bash -c 'git commit -m x'", "git.config-environment"),
+    ("unset HOME; git commit -m x", "git.config-environment"),
+    ("export -n HOME; git commit -m x", "git.config-environment"),
+    (
+        "declare -x GIT_CONFIG_GLOBAL=/dev/null; git commit -m x",
+        "git.config-environment",
+    ),
+    ("printf -v HOME /tmp; git commit -m x", "git.config-environment"),
+    ("read HOME <<< /tmp; git commit -m x", "git.config-environment"),
+    ("env -i git commit -m x", "git.config-environment"),
+    ("env -u HOME git commit -m x", "git.config-environment"),
+    ("env --ignore-environment PATH=/usr/bin git status", "git.config-environment"),
+    ("sudo git commit -m x", "git.config-environment"),
+    ("sudo -u root git status", "git.config-environment"),
+    ("doas git status", "git.config-environment"),
+]
+
+# An alias or an include runs what it names: a definition that skips the hooks
+# is refused, and so is calling one that already exists.
+INDIRECT = [
+    ("git -c alias.x='commit --no-verify' x -m y", "git.no-verify"),
+    ("git -c alias.x='commit -nm y' x", "git.no-verify"),
+    (
+        "git -c alias.x='-c core.hooksPath=/dev/null commit' x -m y",
+        "git.hookspath-option",
+    ),
+    ("git -c alias.x='!git commit --no-verify' x", "git.config-indirect"),
+    ("git -c alias.x='!true' status", "git.config-indirect"),
+    ("git --config-env=alias.x=CMD x", "git.config-indirect"),
+    ("git config alias.c 'commit --no-verify'", "git.no-verify"),
+    ("git config --add alias.c '!sh -c true'", "git.config-indirect"),
+    ("git config set alias.c 'commit -n'", "git.no-verify"),
+    ("git config --replace-all alias.c 'push --no-verify'", "git.no-verify"),
+    ("git ci -m x", "git.no-verify"),
+    ("git CI -m x", "git.no-verify"),
+    ("git yolo", "git.no-verify"),
+    ("git pm", "git.push-protected"),
+    ("git -c include.path=/tmp/x commit -m y", "git.config-indirect"),
+    ("git -c includeIf.gitdir:/tmp/.path=/tmp/x status", "git.config-indirect"),
+    ("git --config-env=include.path=CFG status", "git.config-indirect"),
+    ("git config include.path /tmp/x", "git.config-indirect"),
+    (
+        "git config --file .git/config includeIf.onbranch:feat.path /tmp/x",
+        "git.config-indirect",
+    ),
+    ("git config --rename-section foo core", "git.config-indirect"),
+    ("git config --rename-section foo alias", "git.config-indirect"),
+]
+
+# Plumbing: commits made without `git commit` run no hooks, and an index
+# entry is staging.
+PLUMBING = [
+    ("git commit-tree HEAD^{tree} -m x", "git.hookless-commit"),
+    ("git fast-import < /tmp/stream", "git.hookless-commit"),
+    ("git update-index --add .env", "git.never-stage"),
+    (f"git update-index --add --cacheinfo 100644,{EMPTY_BLOB},.env", "git.never-stage"),
+    (
+        f"git update-index --add --cacheinfo 100644 {EMPTY_BLOB} id_rsa",
+        "git.never-stage",
+    ),
+    ("git update-index --add --stdin < list", "git.pathspec-file"),
+    ("git update-index --index-info < list", "git.pathspec-file"),
+]
+
+# The human-only overrides, set any way at all in a command that runs git.
+OVERRIDES = [
+    (
+        "printf -v PIPELINEKIT_ALLOW_SECRET 1; export PIPELINEKIT_ALLOW_SECRET; "
+        "git commit -m x",
+        "git.override-variable",
+    ),
+    (
+        'printf "PIPELINEKIT_ALLOW_SECRET=1" > /tmp/e; . /tmp/e; '
+        "export PIPELINEKIT_ALLOW_SECRET; git commit -m x",
+        "git.override-variable",
+    ),
+    ("export ALLOW_MAIN_PUSH; git push origin feat", "git.override-variable"),
+    (
+        "read ALLOW_MAIN_PUSH <<< 1; export ALLOW_MAIN_PUSH; git push origin feat",
+        "git.override-variable",
+    ),
+    ("readonly ALLOW_MAIN_PUSH=1; git push origin feat", "git.override-variable"),
+    ("n=ALLOW_MAIN_PUSH; git push origin feat", "git.override-variable"),
+    ("declare -n r=ALLOW_MAIN_PUSH; git push origin feat", "git.override-variable"),
+    ('export "ALLOW_MAIN_$v=1"; git push origin feat', "git.override-variable"),
+    ("export ALLOW_MAIN_PUS{H,X}=1; git push origin feat", "git.override-variable"),
+    ('eval "$n=1"; git push origin feat', "git.override-variable"),
+    ("printf -v \"$n\" 1; git push origin feat", "git.override-variable"),
+]
+
+# A shell, su or a config value that runs a command runs git too.
+NESTED = [
+    ("bash -lc 'git push origin main'", "git.push-protected"),
+    ("sh -ec 'git commit --no-verify -m x'", "git.no-verify"),
+    ("bash -o pipefail -c 'git push origin main'", "git.push-protected"),
+    ("su -c 'git push origin feat'", "git.config-environment"),
+    ("runuser -u root git status", "git.config-environment"),
+    ("git -c core.pager='git push --no-verify origin main' log", "git.no-verify"),
+    (
+        "P='git push origin main' git --config-env=core.pager=P log",
+        "git.push-protected",
+    ),
+    ("git config core.pager 'git push origin main'", "git.push-protected"),
+    ("let HOME=5; git status", "git.config-environment"),
+    ('env "$x=1" git push origin feat', "git.override-variable"),
+    ("git config --edit", "git.config-indirect"),
+]
+
+# What runs inside a substitution, a quoted operator and a line continuation
+# count as the shell reads them; a git subcommand built at run time cannot be
+# checked.
+PARSED = [
+    ("echo `git push origin main`", "git.push-protected"),
+    ('echo x > "$(git push origin main)"', "git.push-protected"),
+    ("diff <(git push origin main) x", "git.push-protected"),
+    ("cat > >(git push origin main)", "git.push-protected"),
+    ("git commit -m x $(true) --no-verify", "git.no-verify"),
+    ("git commit -m x `true` --no-verify", "git.no-verify"),
+    ("git commit -m x '>' --no-verify", "git.no-verify"),
+    ("git commit -m x \\\n--no-verify", "git.no-verify"),
+    ("git commit -m x \\\n  --no-verify", "git.no-verify"),
+    ("git $(echo push) origin main", "parse.unparsable"),
+    ("git $sub origin main", "parse.unparsable"),
+]
+
+# Comments, quotes, set -k, arithmetic and default assignments, aliases, brace
+# and glob expansion, coprocesses and here-documents, read as bash reads them.
+SHELL_READS = [
+    ("echo a#b; git push origin main", "git.push-protected"),
+    ("git commit -m x#y --no-verify", "git.no-verify"),
+    ("git commit -m x\\\n#y --no-verify", "git.no-verify"),
+    (r"git commit -m $'a\'' --no-verify \'", "git.no-verify"),
+    (r"git commit -m $'it\'s' --no-verify", "git.no-verify"),
+    ("set -k; git push origin feat ALLOW_MAIN_PUSH=1", "git.override-variable"),
+    ("set -o keyword; git commit -m x HOME=/tmp/h", "git.config-environment"),
+    ("set -a; GIT_CONFIG_GLOBAL=/tmp/x; git commit -m x", "git.config-environment"),
+    ("bash -kc 'git push origin feat ALLOW_MAIN_PUSH=1'", "git.override-variable"),
+    (": $((HOME=5)); git status", "git.config-environment"),
+    ("(( HOME += 5 )); git status", "git.config-environment"),
+    (": $(( HOME += 1 )); git status", "git.config-environment"),
+    ("echo $[HOME=5]; git status", "git.config-environment"),
+    (": ${GIT_CONFIG_GLOBAL:=/tmp/x}; git commit -m x", "git.config-environment"),
+    ("[[ 1 -eq HOME=5 ]]; git status", "git.config-environment"),
+    ("alias g='git push origin main'", "git.push-protected"),
+    ("alias e='env HOME=/tmp/h'", "git.config-environment"),
+    (
+        "export P='git push origin main'; git --config-env=core.pager=P log",
+        "git.push-protected",
+    ),
+    ("git push origin feat\ue000", "parse.unparsable"),
+    ("git commit -m x {--no-verify,}", "git.no-verify"),
+    ("{git,commit,--no-verify,-m,x}", "git.no-verify"),
+    ("git commit -m x --no-verif{y..y}", "git.no-verify"),
+    ("/usr/bin/gi[t] push origin main", "git.push-protected"),
+    ("git push origin 'refs/heads/*:refs/heads/*'", "git.push-all"),
+    ("coproc n { git push origin main; }", "git.push-protected"),
+    ("git pu?h origin main", "parse.unparsable"),
+    ("git commit -m x --no-verif?", "parse.unparsable"),
+    ("cat <<EOF | git push origin main\nx\nEOF", "git.push-protected"),
+    ("cat <<EOF\n$(git push origin main)\nEOF", "git.push-protected"),
+    ("echo '<<EOF'\ngit push origin main\nEOF", "git.push-protected"),
+]
+ALLOWED = [
+    ("git push --atomic origin feat", "allow"),
+    ("git push --push-o ci.skip origin feat", "allow"),
+    ("git config --get core.hooksPath", "allow"),
+    ("git config --get-all user.name", "allow"),
+    ("git config --get include.path", "allow"),
+    ("git config --get alias.ci", "allow"),
+    ("git config alias.lg 'log --oneline'", "allow"),
+    ("git config alias.p push", "allow"),
+    ("git -c alias.lg='log -1' lg", "allow"),
+    ("git st", "allow"),
+    ("git commit --allow-empty -m x", "allow"),
+    ("git log --no-merges -1", "allow"),
+    ("{ git status; }", "allow"),
+    ("nice -n 5 git status", "allow"),
+    ("GIT_PAGER=cat git log -1", "allow"),
+    ("GIT_AUTHOR_NAME=x git commit -m x", "allow"),
+    ("export PATH=\"$PATH:/x\"; git status", "allow"),
+    ("echo $HOME; git status", "allow"),
+    ("HOME=/tmp/h npm test", "allow"),
+    ("git update-index --refresh", "allow"),
+    ("git update-index --add src/app.ts", "allow"),
+    ("git update-index --force-remove .env", "allow"),
+    ("git commit -m 'docs: explain ALLOW_MAIN_PUSH=1'", "allow"),
+    ("git add -- .Env", "allow"),
+    ("echo 'git push origin main'; git status", "allow"),
+    ("sh -c 'git status'", "allow"),
+    ("git config core.pager 'less -R'", "allow"),
+    ("git update-index --skip-worktree .env", "allow"),
+    ("env -C src git status", "allow"),
+    ("timeout 10 git status", "allow"),
+    ("git commit -m 'docs: explain `git push origin main`'", "allow"),
+    ("echo '$(git push origin main)'; git status", "allow"),
+    ('git commit -m "$(printf %s \"fix: x\")"', "allow"),
+    ("git push origin $(git branch --show-current)", "allow"),
+    ("git commit -m 'a ; b' -m '>'", "allow"),
+    ("git status # git push origin main", "allow"),
+    ("git commit -m 'x' # --no-verify", "allow"),
+    ("alias ll='ls -la'", "allow"),
+    ("alias gp='git push'", "allow"),
+    ("echo ${#x}; git status", "allow"),
+    ("for i in {1..3}; do git status; done", "allow"),
+    ("git add src/*.ts", "allow"),
+    ("cat <<'EOF'\n$(git push origin main)\nEOF", "allow"),
+    ("[ -f x ] && git status", "allow"),
+]
+
+
+@pytest.mark.parametrize(
+    "cmd,want",
+    ABBREVIATED + WRAPPED + CONFIG_ENV + INDIRECT + PLUMBING + OVERRIDES + NESTED
+    + PARSED + SHELL_READS + ALLOWED,
+)
+def test_route(env, cmd, want):
+    assert verdict(env, cmd) == want
+
+
+def test_an_alias_that_calls_itself_is_refused(env):
+    assert verdict(env, "git loop") == "git.config-indirect"
+
+
+@pytest.mark.parametrize("path", [".Env", ".ENV", "ID_RSA", "Docs/plan.md"])
+def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(env, path):
+    assert verdict(env, f"git add -- {path}", cwd=env["folded"]) == "git.never-stage"
+    # Where git tells the cases apart, so does the list.
+    assert verdict(env, f"git add -- {path}") == "allow"

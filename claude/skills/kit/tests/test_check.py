@@ -45,6 +45,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] event log: 8 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
+        "[pass] hook helper: shellwords.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
         "[pass] settings.json: 12 kit hook entries wired",

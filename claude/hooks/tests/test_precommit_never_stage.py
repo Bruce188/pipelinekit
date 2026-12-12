@@ -97,7 +97,7 @@ def copied_kit(tmp_path: Path) -> Path:
     kit = tmp_path / "kit"
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "filesize.py"):
+    for name in ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -139,6 +139,21 @@ def test_a_listed_path_is_refused_on_the_first_commit(repo):
     assert repo.git("rev-parse", "-q", "--verify", "HEAD").returncode != 0
     reason = repo.events()[0]["reason"]
     assert ".env" in reason and "'.env'" in reason
+
+
+def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(repo):
+    assert repo.git("config", "core.ignorecase", "true").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    refused(repo, repo.commit(), ".ENV")
+
+
+def test_case_counts_where_git_tells_the_cases_apart(repo):
+    assert repo.git("config", "core.ignorecase", "false").returncode == 0
+    repo.write(".ENV")
+    repo.add("--", ".ENV")
+    assert repo.commit().returncode == 0
+    assert repo.committed(".ENV")
 
 
 def test_a_forced_add_of_an_ignored_path_is_refused(repo):
