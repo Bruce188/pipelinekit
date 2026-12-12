@@ -423,7 +423,7 @@ def choose_panel(kind, forced, switches, size):
     if forced == "full":
         return list(FULL_PANEL), "--panel full"
     if "Judges" in switches:
-        return list(switches["Judges"]["value"]), "Judges line"
+        return list(switches["Judges"]["value"]), JUDGES_LINE
     if kind == "plan":
         return ["general"], "auto: plan"
     return (list(FULL_PANEL) if size.full else ["general"]), size.reason
@@ -963,7 +963,7 @@ def cmd_start(args):
     if args.agents == "fallback":
         say(FALLBACK_SENTENCE)
     j = len(panel)
-    if set(panel) == set(FULL_PANEL):
+    if combines(loop.st):
         runs = f"{j} judge runs in round 1 and in the final round, "
         runs += f"{len(COMBINED)} in each round between; at most "
         runs += f"{count(budget, 'round')} and one final round after them"

@@ -1,12 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- judge-loop: a full-panel loop runs the six roles in round 1 and in the final
-  round, and three combined judges at high effort in the rounds between
-  (`correctness+tests`, `security+operations`, `user-experience+scope`). The
-  state, `status` and `scorecard.md` name the panel of each round.
-
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the
@@ -216,6 +209,13 @@ kit used to ship, so those parts are gone.
   and `~`, and its checklist names each item in code. A refused role or id of
   `settle` and `save` is shown cut, odd characters as `?`. Size limits are
   decimal, as their messages say (200 kB is 200,000 bytes).
+- A full-panel loop runs the six roles in round 1 and in the final round, and
+  three combined judges at high effort in the rounds between
+  (`correctness+tests`, `security+operations`, `user-experience+scope`). The
+  state, `status` and `scorecard.md` name the panel of each round. Six roles a
+  `Judges:` line chose keep their judges every round. A judge after a combined
+  round starts from the results of the judges who judged its roles in that
+  round.
 
 ### Security
 

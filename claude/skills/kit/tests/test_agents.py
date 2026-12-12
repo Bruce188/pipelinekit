@@ -229,6 +229,9 @@ def test_the_judge_reads_what_its_brief_names():
         "Your score is 10 minus named items",
         "List every gap you can find in this round, not the top few.",
         "Score in steps of 0.5.",
+        "When your brief names the last counted results for your roles, they are "
+        "the results of the judges who judged your roles in that round: start from "
+        "them as from your own.",
         "Your whole answer is the form: the one JSON object, nothing else.",
         "1,500 lines or 50,000 bytes",
     ):

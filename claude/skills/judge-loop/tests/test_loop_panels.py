@@ -155,8 +155,10 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     _, prompt = brief_of(run, "tests", 3)
     rel = "docs/loops/feat-1-x/build/judge"
     assert (
-        f"Your last counted result (round 2): {rel}/r2_correctness+tests.json" in prompt
+        f"The last counted results for your roles (round 2): {rel}/"
+        "r2_correctness+tests.json" in prompt
     )
+    assert "Your last counted result" not in "\n".join(prompt)
     assert loop.BARE_IDS.format(role="tests") in prompt
     assert loop.READ_TOUCHED in prompt
     for role in loop.FULL_PANEL:
@@ -218,6 +220,22 @@ def test_a_small_change_keeps_one_judge_every_round(sb):
     assert [list(r["scores"]) for r in rounds] == [["general"], ["general"]]
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
     assert card[1].startswith("r2: average 9.0 (gain +0.00) | general 9 changes")
+
+
+def test_six_roles_a_judges_line_chose_keep_their_judges_every_round(sb):
+    sb.two_judges(", ".join(loop.FULL_PANEL))
+    run = sb.start_build()
+    st = sb.state()
+    assert (st["panel"], st["panel_reason"]) == (list(loop.FULL_PANEL), "Judges line")
+    assert "Expected cost: 6 judge runs per round" in run.out, run
+    assert sb.judge(full()).code == 1
+    sb.change("app.py", 5, tag="r2")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert sorted(sb.state()["pending"]["modes"]) == sorted(loop.FULL_PANEL)
+    assert starts(run) == ["Start: kit-judge"] * 6
+    assert not any(line.startswith("Panel of round") for line in run.lines)
+    assert json.loads(sb.run("status", "--json").out)["next_panel"] != "combined"
 
 
 def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):

@@ -19,6 +19,9 @@ ROLES = (
     "scope",
 )
 FULL_PANEL = ROLES[1:]
+# The panel reason of the judges a Judges: line chose; they judge every round,
+# all six roles included.
+JUDGES_LINE = "Judges line"
 KINDS = ("plan", "build")
 UNFINISHED = ("open", "stalled", "ask", "blocked")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")

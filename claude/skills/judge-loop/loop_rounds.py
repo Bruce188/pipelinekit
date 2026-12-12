@@ -124,7 +124,7 @@ def last_text(st, rel, judge, m):
         return "This is your first round: there is no result of yours before it."
     seen = seen_by(st["rounds"][m - 1], judge)
     paths = ", ".join(f"{rel}/judge/r{m}_{other}.json" for other in seen)
-    if len(seen) == 1:
+    if seen == [judge]:
         text = f"Your last counted result (round {m}): {paths}"
     else:
         text = f"The last counted results for your roles (round {m}): {paths}"
