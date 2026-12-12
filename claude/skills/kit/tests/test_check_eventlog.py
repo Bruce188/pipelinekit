@@ -6,6 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import unicodedata
 
 import pytest
 from check_fixtures import CHECK, REPO, check, check_py
@@ -95,13 +96,42 @@ def test_odd_hook_names_and_rule_ids_are_counted(kit):
     assert "[info] 5 lines of the event log skipped: " in out
 
 
-def test_the_log_and_the_report_drop_the_same_blank_letters():
+def load_kitlog():
     spec = importlib.util.spec_from_file_location(
         "kitlog", REPO / "claude" / "hooks" / "kitlog.py"
     )
     kitlog = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kitlog)
-    assert all(kitlog.CONTROL.fullmatch(ch) for ch in check_py.BLANK)
+    return kitlog
+
+
+def test_the_log_and_the_report_drop_the_same_blank_letters():
+    # The report drops every control, format and space character by its
+    # category; BLANK holds the letters it drops besides, and the log drops
+    # exactly those letters as well.
+    kitlog = load_kitlog()
+    letters = {
+        ch
+        for ch in map(chr, range(0x110000))
+        if unicodedata.category(ch)[0] not in "CZ" and kitlog.CONTROL.fullmatch(ch)
+    }
+    assert letters == check_py.BLANK
+
+
+def test_the_manifest_and_the_log_drop_the_same_url_secrets():
+    kitlog = load_kitlog()
+    for url in (
+        "https://user:token@example.com/o/r.git",
+        "https://user:pass/word@example.com/o/r.git",
+        "https://token@example.com/o/r.git",
+        "https://example.com/o/r.git?token=1#frag",
+        "https://example.com/o/r.git%3Ftoken=1",
+        "https://example.com/o/r.git%23frag",
+        "https://example.com/o/r.git;tok=1",
+        "git@example.com:o/r.git",
+        "ssh://git@example.com:22/o/r.git",
+    ):
+        assert check_py.without_credentials(url) == kitlog.without_credentials(url)
 
 
 def test_the_live_probe_passes_whatever_pythonioencoding_says(kit):

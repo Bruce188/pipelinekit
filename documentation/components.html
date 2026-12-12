@@ -626,7 +626,6 @@ footer {
       <li class="lvl-2"><a href="#skills">Skills</a></li>
       <li class="lvl-2"><a href="#agents">Agents</a></li>
       <li class="lvl-2"><a href="#self-check">Self-check</a></li>
-      <li class="lvl-2"><a href="#shipping-a-pull-request">Shipping a pull request</a></li>
       <li class="lvl-2"><a href="#plan-build-judge">Plan, build, judge</a></li>
       <li class="lvl-2"><a href="#claude-md-template">CLAUDE.md template</a></li>
       <li class="lvl-2"><a href="#mcp-servers">MCP servers</a></li>
@@ -679,7 +678,7 @@ footer {
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
-             {"label": "pre-merge-commit", "tip": "Secret scan and file size limit on merges made without conflicts"},
+             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan and file size limit on merges made without conflicts"},
              {"label": "pre-push", "tip": "No pushes to main or master"}]},
   {"name": "Skills", "color": "#10b981", "count": "9 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
@@ -904,7 +903,7 @@ footer {
 <tr>
 <td><code>bash-guard.py</code></td>
 <td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3)</td>
-<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code>, <code>core.hooksPath</code>), staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, and <code>curl \| sh</code>. Asks before <code>docker --privileged</code> and DROP/TRUNCATE</td>
+<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, and <code>curl \| sh</code>. Asks before <code>docker --privileged</code> and DROP/TRUNCATE</td>
 </tr>
 <tr>
 <td><code>block-bare-repo-markers.py</code></td>
@@ -937,9 +936,10 @@ footer {
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
 <ul>
-<li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
-<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. Git does not run <code>pre-commit</code> for <code>git merge</code> without conflicts, rebase, cherry-pick, revert, am or stash.</li>
+<li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), a <code>git update-index --add</code> or <code>--cacheinfo</code> of one, and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
+<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
 </ul>
+<p>Where <code>core.ignorecase</code> is set, as git does on Windows and macOS, both layers match a path in any case, so <code>.ENV</code> counts as <code>.env</code>.</p>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
 <p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.</p>
@@ -961,7 +961,7 @@ footer {
 </tr>
 <tr>
 <td><code>pre-merge-commit</code></td>
-<td>Run by <code>git merge</code> before it records a merge it made without conflicts, which skips <code>pre-commit</code>: the same <code>gitleaks</code> scan of what the merge brings in, with the same <code>PIPELINEKIT_ALLOW_SECRET=1</code> override for one merge, and the same <a href="#file-size-limit">file size limit</a> on the merged files. A refused merge is left unfinished. <code>git merge --no-verify</code> skips it, as <code>git commit --no-verify</code> skips <code>pre-commit</code></td>
+<td>Run by <code>git merge</code> before it records a merge it made without conflicts, which skips <code>pre-commit</code>: the same never-stage list (through <code>bash-guard.py pre-merge-commit</code>), the same <code>gitleaks</code> scan of what the merge brings in, with the same <code>PIPELINEKIT_ALLOW_SECRET=1</code> override for one merge, and the same <a href="#file-size-limit">file size limit</a> on the merged files. A refused merge is left unfinished. <code>git merge --no-verify</code> skips it, as <code>git commit --no-verify</code> skips <code>pre-commit</code></td>
 </tr>
 <tr>
 <td><code>pre-push</code></td>
@@ -979,7 +979,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </code></pre></div>
 
 <p>A <code>/kit</code> run that finds a problem ends the same way, with the installer command to run. A warning or a question (an ask) has no <code>Next:</code> line. The hooks also record each block, ask, override and error in an event log, and <code>/kit</code> reads it back under Activity (see <a href="#self-check">Self-check</a>).</p>
-<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it as usual, and <code>PIPELINEKIT_STATE_DIR</code> names the directory outright. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret (a user and password, a query string, a fragment) is removed first, and so are control and direction characters. Only you can read the file (mode 600) and open its directory (mode 700); a log or a directory made before with a wider mode is narrowed to that, unless the directory is shared or holds other files. A leading <code>~</code> in either variable is expanded, and a relative path is not used, so the log never lands below the directory a hook runs in. At 1 MB the log moves to <code>events.jsonl.1</code>, so there are never more than two files. When it cannot be moved (a read-only directory, or something else at <code>events.jsonl.1</code>), it takes events until it holds 4 MB, and <code>/kit</code> warns about it. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
+<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it as usual, and <code>PIPELINEKIT_STATE_DIR</code> names the directory outright. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret is removed first: a user and a password, also a password that holds a <code>/</code>, a query string and a fragment, also written as <code>%3F</code> and <code>%23</code>, and path parameters such as <code>;tok=</code>. Control and direction characters go too, and so do letters that draw as nothing (the Hangul fillers, the Mongolian vowel separator, the blank Braille pattern). A session or working directory that is not a string is stored empty. The <code>commit-msg.emoji</code> reason does not name the emoji it found, so it is printed and logged the same under any locale. Only you can read the file (mode 600) and open its directory (mode 700); a log or a directory made before with a wider mode is narrowed to that, unless the directory is shared or holds other files. A leading <code>~</code> in either variable is expanded, and a relative path is not used, so the log never lands below the directory a hook runs in. At 1 MB the log moves to <code>events.jsonl.1</code>, so there are never more than two files. When it cannot be moved (a read-only directory, or something else at <code>events.jsonl.1</code>), it takes events until it holds 4 MB, and <code>/kit</code> warns about it. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
 <table>
 <thead>
 <tr>
@@ -994,13 +994,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character</td>
+<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand or git setting that is only known at run time</td>
 </tr>
 <tr>
 <td><code>git.no-verify</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>--no-verify</code>, or <code>git commit -n</code></td>
+<td><code>--no-verify</code> or a prefix git takes of it (<code>--no-ver</code>), or <code>git commit -n</code>, also inside a git alias</td>
 </tr>
 <tr>
 <td><code>git.hookspath-option</code></td>
@@ -1021,10 +1021,22 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td>A write with <code>git config --global</code> or <code>--system</code></td>
 </tr>
 <tr>
+<td><code>git.config-environment</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td><code>HOME</code>, <code>XDG_CONFIG_HOME</code> or a <code>GIT_CONFIG_*</code> variable set or changed in a command that runs git, or git run under <code>env -i</code>, <code>sudo</code> or <code>su</code>: git would read another config</td>
+</tr>
+<tr>
+<td><code>git.config-indirect</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
+</tr>
+<tr>
 <td><code>git.override-variable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Setting a human-only override such as <code>ALLOW_MAIN_PUSH</code></td>
+<td>Setting a human-only override such as <code>ALLOW_MAIN_PUSH</code>, naming one anywhere in a command that runs git, or a variable name built at run time</td>
 </tr>
 <tr>
 <td><code>git.remote-change</code></td>
@@ -1048,13 +1060,19 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-all</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code></td>
+<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code></td>
+</tr>
+<tr>
+<td><code>git.hookless-commit</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td><code>git commit-tree</code> or <code>git fast-import</code>, which make commits without the git hooks</td>
 </tr>
 <tr>
 <td><code>git.never-stage</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Staging a path on the never-stage list, also through <code>git commit -a</code> or <code>git commit &lt;path&gt;</code></td>
+<td>Staging a path on the never-stage list, also through <code>git commit -a</code>, <code>git commit &lt;path&gt;</code> or <code>git update-index</code></td>
 </tr>
 <tr>
 <td><code>git.never-stage-missing</code></td>
@@ -1078,7 +1096,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.pathspec-file</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>--pathspec-from-file</code> on <code>git add</code> or <code>git commit</code></td>
+<td><code>--pathspec-from-file</code> on <code>git add</code> or <code>git commit</code>, and <code>git update-index --stdin</code> or <code>--index-info</code></td>
 </tr>
 <tr>
 <td><code>docker.mount-sensitive</code></td>
@@ -1184,15 +1202,15 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 <tr>
 <td><code>pre-commit.never-stage</code></td>
-<td><code>pre-commit</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>block</td>
-<td>The commit adds or changes a path on the never-stage list, however it was staged</td>
+<td>The commit, or a merge without conflicts, adds or changes a path on the never-stage list, however it was staged</td>
 </tr>
 <tr>
 <td><code>pre-commit.never-stage-failed</code></td>
-<td><code>pre-commit</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
-<td>The never-stage check failed, for example because the list is missing, so staged paths were not checked</td>
+<td>The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked</td>
 </tr>
 <tr>
 <td><code>pre-commit.secret</code></td>
@@ -1223,12 +1241,6 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>warning, not logged</td>
 <td>A file already over the limit changed; the commit or merge goes on</td>
-</tr>
-<tr>
-<td><code>pre-commit.file-size-exempt-local</code></td>
-<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
-<td>override</td>
-<td>A file over the limit passes only because the unstaged <code>.file-size-exempt</code> in the working tree lists it</td>
 </tr>
 <tr>
 <td><code>pre-commit.file-size-failed</code></td>
@@ -1290,7 +1302,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 <tr>
 <td><code>ship</code></td>
-<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then <code>ship.py</code> merges once every gate holds (own pull request, not a release, no required review, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
+<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then <code>ship.py</code> merges once every gate holds (own pull request, not a release, no required review, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code>. See <a href="shipping.html">Shipping a pull request</a></td>
 </tr>
 <tr>
 <td><code>judge-loop</code></td>
@@ -1347,7 +1359,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <tbody>
 <tr>
 <td>Install</td>
-<td>Every hook, the event-log helper, the file size check, git hook, skill and agent is present; <code>kit-judge.md</code> has the one tools line <code>Read, Grep, Glob</code>, else <code>kit-judge.md allows more than reading</code>; hooks are executable and have LF line endings; <code>settings.json</code> is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global <code>core.hooksPath</code>. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a <code>[warn]</code>; the vendored <code>frontend-design</code> skill and the files the limit exempts by default are left out, and <code>--quick</code> skips this</td>
+<td>Every hook, the event-log helper, the command reader <code>bash-guard.py</code> imports (<code>shellwords.py</code>), the file size check, git hook, skill and agent is present; <code>kit-judge.md</code> has the one tools line <code>Read, Grep, Glob</code>, else <code>kit-judge.md allows more than reading</code>; hooks are executable and have LF line endings; <code>settings.json</code> is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global <code>core.hooksPath</code>. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a <code>[warn]</code>; the vendored <code>frontend-design</code> skill and the files the limit exempts by default are left out, and <code>--quick</code> skips this</td>
 </tr>
 <tr>
 <td>Changes since install</td>
@@ -1355,7 +1367,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 <tr>
 <td>Live probe</td>
-<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds a file over the file size limit (to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
+<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds <code>.env</code>, which is on the never-stage list, and one that adds a file over the file size limit (each to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
 </tr>
 <tr>
 <td>Environment</td>
@@ -1405,94 +1417,6 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 
 <p>The Environment section warns about one conflict that is easy to miss. When the Bash sandbox is on, a <code>Read</code> deny rule for the <code>gh</code> login file (<code>hosts.yml</code>) also applies to <code>gh</code> itself, so <code>gh</code> fails in sandboxed commands, and so does <code>git</code> over https when it asks <code>gh</code> for the token. The line names the fix: add <code>gh *</code> to <code>sandbox.excludedCommands</code> in <code>settings.json</code>, or run <code>gh</code> outside the sandbox.</p>
 <p>Two things are outside its reach. A <code>permissions.deny</code> match, or a prompt you declined, leaves no trace to report: Activity lists only what the kit's own hooks did. And the report describes the environment it runs in: another WSL distro, an SSH host or a sandboxed session can differ, so run the check there.</p>
-<h2 id="shipping-a-pull-request">Shipping a pull request</h2>
-<p>With the kit installed, Claude finishes the pull requests it opens instead of handing each one to you to merge. The <code>ship</code> skill (<code>/ship</code>) describes the loop, and <code>claude/skills/ship/ship.py</code> holds the conditions for the merge.</p>
-<ol>
-<li>The issue lists acceptance criteria as a checklist.</li>
-<li>Claude builds the change, runs the project's tests and opens a draft pull request.</li>
-<li>A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.</li>
-<li>Findings are fixed, each bug with a regression test, and the test runs again until it passes.</li>
-<li><code>ship.py record</code> notes the result for the tested commit, and with a pass whether the pull request is a release (<code>--release yes</code> or <code>--release no</code>). <code>ship.py merge</code> waits for CI and merges.</li>
-</ol>
-<p><code>ship.py merge</code> refuses unless every gate holds:</p>
-<table>
-<thead>
-<tr>
-<th>Gate</th>
-<th>Holds when</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>pr</code></td>
-<td>The branch has an open pull request</td>
-</tr>
-<tr>
-<td><code>own</code></td>
-<td>Your GitHub account opened it, and it is not from a fork</td>
-</tr>
-<tr>
-<td><code>policy</code></td>
-<td>The project has not opted out</td>
-</tr>
-<tr>
-<td><code>release</code></td>
-<td>It is not a release. A release is: a release, stage or version branch (<code>release/1.0</code>, <code>develop</code>, <code>staging</code>, <code>v2</code>, <code>chore/release-0.2.0</code>) into the default branch or into another long-lived branch; the default branch into another branch; anything into a deploy branch such as <code>production</code>, <code>prod-eu</code> or <code>gh-pages</code>; anything into <code>main</code> where another branch is the default; anything into a branch that is neither the default nor a known working branch; a branch that pull requests were merged into; a title that names a release or a version; a diff that sets a version or changes a release file of the project; a test record that says it is one (all below)</td>
-</tr>
-<tr>
-<td><code>review</code></td>
-<td>No review is required, requested or asking for changes</td>
-</tr>
-<tr>
-<td><code>current</code></td>
-<td>The local commit is the pull request's head and nothing tracked is uncommitted</td>
-</tr>
-<tr>
-<td><code>up-to-date</code></td>
-<td>The branch contains its base branch and does not conflict with it</td>
-</tr>
-<tr>
-<td><code>tested</code></td>
-<td>The last test record is a pass for exactly this commit, and the loop is not stuck</td>
-</tr>
-<tr>
-<td><code>ci</code></td>
-<td>Every check has finished and passed. A pull request with no check at all passes only where no workflow runs on pull requests, or with <code>--allow-no-checks</code></td>
-</tr>
-</tbody>
-</table>
-<p>The merge command names the tested commit (<code>--match-head-commit</code>), so a commit pushed in between is not merged. The helper has no <code>--admin</code> option, and <code>gh pr merge --admin</code> is on the <code>permissions.ask</code> list. The merge method follows the base branch: a merge commit where the branch already has them, squash otherwise.</p>
-<p>A draft has to be marked ready before GitHub merges it, and that can start checks, add reviewers or turn on branch protection. The helper therefore watches the pull request after marking it ready and merges only when it stayed mergeable for the whole settle time: 30 seconds, or 90 (the <code>--grace</code> time) where a check is still to come, because none has run yet or a workflow starts on <code>ready_for_review</code>. <code>--settle S</code> sets the time. Where a workflow runs on pull requests, a check must really have run by then: one that was skipped on the draft does not count, and only <code>--allow-no-checks</code> lifts that. If something showed up, the pull request stays ready and unmerged. The last line of output is always the outcome: <code>Merged #12 into main ...</code>, <code>Not merged: ...</code> or <code>STOP: ...</code>.</p>
-<p>The release gate leans towards asking. A feature branch into a release branch such as <code>release/v1.0</code> is an ordinary change and merges; the release branch into <code>main</code> does not. A title counts when it is made of release words (<code>chore: prepare 0.3.0</code>, <code>Bump version: 1.2.3 to 1.2.4</code>, <code>chore: release kit 1.2.0</code>, <code>chore: bump version in package.json</code>, <code>chore: weekly release</code>, <code>chore: patch</code>, <code>Deploy</code>), not when it is about a release (<code>fix: release 1.2.0 broke the installer</code>, <code>chore: release script</code>), about a dependency (<code>chore(deps): bump lodash to 4.17.21</code>) or about a tool (<code>ci: bump python version to 3.12</code>); <code>docs</code>, <code>test</code>, <code>style</code>, <code>refactor</code> and <code>perf</code> titles never count.</p>
-<p>The gate also reads the diff against the base branch. It does not work from a list of known manifests: a version is ordinary in the places known to hold the versions of other things, and held anywhere else, whatever the file format.</p>
-<p>Held are:</p>
-<ul>
-<li>any change to a version file (<code>VERSION</code>, <code>version.txt</code>, <code>.bumpversion.cfg</code>, <code>.release-please-manifest.json</code>) and any numbered file in a release-notes directory (<code>docs/releases/1.2.4.md</code>);</li>
-<li>a new or changed value under a key with <code>version</code> in its name, in any manifest or data file: <code>package.json</code>, <code>pyproject.toml</code>, <code>Cargo.toml</code>, <code>pom.xml</code>, a <code>.csproj</code> or <code>.nuspec</code>, <code>Chart.yaml</code>, <code>Info.plist</code>, <code>CMakeLists.txt</code>, <code>build.gradle</code>, <code>setup.py</code>, <code>AssemblyInfo.cs</code>, <code>version.h</code>, and files the helper has never heard of. In a file without a known format, a line that only swaps one three-part number for another counts too;</li>
-<li>a line of source code that sets a quoted version: an assignment (<code>__version__ = "1.2.4"</code>, <code>public static readonly string Version = "1.2.4";</code>), a key of an object, a struct or a dictionary (<code>version: "1.2.4",</code>), a <code>#define APP_VERSION "1.2.4"</code>. <code>app.config.js</code> and <code>app.config.ts</code> are read as manifests;</li>
-<li>a new version heading in release notes (<code>CHANGELOG</code>, <code>CHANGES</code>, <code>HISTORY</code>, <code>NEWS</code>, <code>RELEASES</code>, <code>RELEASE_NOTES</code>, with any extension): <code>## 1.2.4</code>, <code>## [1.2.4] - 2026-11-10</code>, <code>1.2.4</code> over an underline, <code>**1.2.4**</code>, <code>## kit 1.2.4</code>, a link definition <code>[1.2.4]: ...</code>.</li>
-</ul>
-<p>Ordinary are: lock files; files that pin tools (<code>.nvmrc</code>, <code>.python-version</code>, <code>Dockerfile</code>, <code>docker-compose.yml</code>, <code>requirements*.txt</code>, <code>.pre-commit-config.yaml</code>, <code>packages.config</code>, <code>deps.edn</code>); everything under <code>.github/</code>, <code>.circleci/</code> and <code>.devcontainer/</code>; files in test, fixture, example and vendor directories; documentation (<code>README</code>, <code>.md</code>, <code>.rst</code>, <code>.txt</code>, <code>.html</code>); dependency tables and elements (<code>dependencies</code>, <code>[dependencies.clap]</code>, <code>&lt;parent&gt;</code>, <code>&lt;dependency&gt;</code>, <code>engines</code>); keys that name a tool or a format (<code>python-version</code>, <code>apiVersion</code>, <code>schemaVersion</code>, <code>minSdkVersion</code>); a whole number under a plain <code>version</code> key (<code>version: 2</code> is a format version); a changelog entry under an existing heading.</p>
-<p>No reading of a diff is complete, so three more things decide:</p>
-<ul>
-<li><code>ship.py record --result pass</code> takes <code>--release yes</code> or <code>--release no</code>. Whoever ran the test knows what the change is and says so; <code>yes</code> holds the pull request, and a pass without the answer is not accepted.</li>
-<li>A project names its own release files and branches in its <code>CLAUDE.md</code>, each on a line of its own: <code>Release files: app/build.txt, deploy/</code> and <code>Release branches: team-*, customer-*</code>. A change to one of the files, and a pull request from or into one of the branches, is held. <code>deploy/</code> is everything below that directory; anything else is a glob on the path, for files also on the file name alone. As with the opt-out line, the <code>CLAUDE.md</code> on the base branch counts as well.</li>
-<li>A branch that other pull requests were merged into is a stage, whatever it is called, and merging it on is a promotion. The helper asks GitHub about every head branch that is not a topic branch (<code>feat/...</code>, <code>fix/...</code>); without an answer nothing merges.</li>
-</ul>
-<p>The gate guards your own project against a slip. It is not a defence against a pull request written to get past it. It does not see: a version in a place the lists call ordinary (a label in a <code>Dockerfile</code>, a file under <code>tests/</code> or <code>examples/</code>, a <code>.md</code> file that is not release notes); a whole-number version under a plain <code>version</code> key; a version that source code spells another way (<code>VERSION = (1, 2, 4)</code>, the header comment of a plugin); a version in a <code>.nix</code> or <code>.tf</code> file; a version Maven takes from <code>&lt;properties&gt;</code> or <code>${revision}</code>; files over 1 MB and binary files; a release whose title uses no release word (<code>chore: go live</code>) and whose diff sets no version. It holds some pull requests that are not releases: a nested package getting its first version, a version-like setting in a config file, a branch whose short name starts with a stage word (<code>qa-fixes</code>), a title that is a name and a number (<code>chore: lodash 4.17.21</code>). When that happens, say that it may be merged, and merge it yourself.</p>
-<p>Known working branches are: the default branch; the shared branches <code>develop</code>, <code>development</code>, <code>dev</code>, <code>integration</code>, <code>staging</code>, <code>stage</code>, <code>next</code>, <code>beta</code>, <code>alpha</code>, <code>canary</code>, <code>preview</code>, <code>nightly</code>, <code>edge</code>, <code>uat</code>, <code>qa</code>, <code>preprod</code>, <code>test</code>, <code>testing</code> and <code>trunk</code>; branches under <code>integration/</code>, <code>staging/</code>, <code>stage/</code>, <code>uat/</code>, <code>qa/</code> and <code>preprod/</code>; release lines, which is anything that starts with <code>release/</code>, <code>release-</code>, <code>releases/</code>, <code>rel/</code>, <code>rc/</code>, <code>hotfix/</code>, <code>support/</code> or <code>maint/</code>, and bare version names such as <code>1.x</code> or <code>v2</code>; topic branches such as <code>feat/12-base</code> (a stacked pull request). A pull request into any other branch (<code>customer-a</code>, <code>release</code>) is held, because the helper cannot know what that branch stands for. Name such a branch on a <code>Release branches:</code> line when it is a release branch. As the branch a pull request comes from, <code>hotfix/login-crash</code> is a fix like any other; only a hotfix branch with a version in its name (<code>hotfix/1.2.1</code>), or one that other pull requests were merged into, is held.</p>
-<p>These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open after two fix attempts, after five failed rounds in a row, and when a test needs a decision the criteria do not settle. A stuck loop shows in <code>ship.py status</code> and blocks <code>ship.py merge</code> until you decide.</p>
-<p>To turn self-merging off for a project, put this line in its <code>CLAUDE.md</code>:</p>
-<div class="codehilite"><pre><span></span><code>Merges: ask first
-</code></pre></div>
-
-<p>The same line in <code>~/.claude/CLAUDE.md</code> turns it off everywhere, and so does <code>PIPELINEKIT_MERGE</code> in the environment with any non-empty value but <code>auto</code>. Claude then asks before it merges. The line counts on its own line, also as a list or task item, a heading, a table cell or two cells of a row (<code>| Merges | ask first |</code>), in bold, quoted, in backticks or inside an HTML comment. <code>Merging: ask first</code>, <code>Merges - ask first</code>, <code>Merges: always ask first</code>, <code>Merges: never</code>, <code>Merges: off</code> and <code>Merges: manual</code> count as the same line. A sentence that only mentions it does not. The <code>CLAUDE.md</code> on the base branch counts as well, so a branch cannot drop the line for its own pull request.</p>
-<p>Test reports and screenshots go to <code>docs/uat/</code> in the project. That directory is local: the helper adds it to <code>.git/info/exclude</code>, and it is on the never-stage list. The kit does not install Playwright; <code>/kit</code> reports whether <code>gh</code> and Playwright are available.</p>
-<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>status<span class="w">           </span><span class="c1"># every gate, with the reason</span>
-python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>merge<span class="w"> </span>--dry-run<span class="w">  </span><span class="c1"># what would be merged, and how</span>
-</code></pre></div>
-
-<p>Exit code 0 means done, 1 means a gate or a check failed, 2 means the helper could not run, 3 means stop and ask.</p>
 <h2 id="plan-build-judge">Plan, build, judge</h2>
 <p>The template's "Plan, build, judge" section makes this the rule for every change that is more than a small fix. Run <code>/judge-loop</code> (or let Claude start it): <code>kit-planner</code> writes the plan, fresh <code>kit-judge</code> agents score it, <code>kit-builder</code> builds the judged plan, and fresh judges score the build. <code>/judge-loop plan</code> and <code>/judge-loop build</code> start one loop only, and <code>/judge-loop status</code> shows where a loop stands. Each judge answers with a score from 0 to 10 and the items that keep it from a 10; the planner or the builder fixes the items between two rounds, until every judge gives 10 with nothing blocking, within a budget of five rounds for the plan and five for the build. What is left after the last round becomes follow-up issues, or a list in the closing report without a GitHub remote. With a blocking item left, or a plan whose score stops rising, Claude stops and asks you, with options. You can say at any time to take the work as it is or to end the loop. Open questions are asked in one batch, and the session says in one line what a loop is expected to cost.</p>
 <p>The helper <code>claude/skills/judge-loop/loop.py</code> keeps the state of a loop and says what comes next; the session runs it, never an agent. The size of the change decides the panel:</p>

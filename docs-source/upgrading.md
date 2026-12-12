@@ -134,7 +134,7 @@ with `[pre-commit.secret]`. Git runs neither hook for
 `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so
 what those commands record is not checked.
 
-To exempt more paths, commit a `.file-size-exempt` at the repository root,
+To exempt more paths, commit a `.file-size-exempt` at the top of the repository,
 one pattern per line. Only the staged list counts.
 
 [File size limit](file-size.html) lists the default exemptions

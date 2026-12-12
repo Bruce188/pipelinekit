@@ -37,9 +37,10 @@ MAX_UNROTATED = 4_000_000  # a log that cannot be rotated grows to this size
 MAX_LINE = 2048
 # Characters that can change how a line reads: controls (C0 and C1), the soft
 # hyphen, line and paragraph separators, direction marks, zero-width and tag
-# characters, halves of a surrogate pair, and letters that draw as nothing (the
-# Hangul fillers, the Mongolian vowel separator and the blank Braille pattern;
-# check_base.BLANK lists the same, a test holds that).
+# characters, halves of a surrogate pair, the Mongolian vowel separator (a
+# format character, like the zero-width ones) and letters that draw as nothing
+# (the Hangul fillers and the blank Braille pattern; check_base.BLANK lists the
+# same letters, a test holds that).
 CONTROL = re.compile(
     r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
     r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]+"
