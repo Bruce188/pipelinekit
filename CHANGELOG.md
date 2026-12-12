@@ -186,7 +186,9 @@ kit used to ship, so those parts are gone.
   marked with a round not counted yet does not count. `save` gives a 10 with
   a blocking item its own reason and hint.
 - `save` refuses an item whose evidence names no place, neither a `file:line`
-  nor a section of the plan or a criterion, and says which form it expects.
+  nor a section of the plan or a criterion by its heading, number or quoted
+  name (the bare words "this section" or "any criteria" name none), and says
+  which form it expects.
 - `start` does not ask `gh pr view` for the base in a repository without a
   remote, and a remote that `gh` does not know as GitHub reads as no pull
   request, without a note.

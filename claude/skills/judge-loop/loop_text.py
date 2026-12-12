@@ -124,7 +124,7 @@ NOT_HALF_STEP = "not a step of 0.5"
 BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
 NOT_IN_STACK = "not a pull request of the stack"
-NO_PLACE = "names no file:line or plan section"
+NO_PLACE = "names no file:line, plan section or criterion"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -150,12 +150,23 @@ WHY_PHRASES = (
     NO_PLACE,
 )
 # The evidence of an item names a place: a file:line (or a link's #L12), or a
-# section of the plan or of criteria.md: a section mark or a markdown heading,
-# the word section, a numbered step or a criterion. A file:line is a word of
-# path characters with a letter in it, so a time such as 10:30 is none.
+# section of the plan or of criteria.md by its name or number: a section mark
+# or a markdown heading with its name; a section, step or criterion with its
+# number or a quoted name; or a section after its quoted or capitalised name
+# (the Tests section), a capital that does not start a sentence. The bare words (this section, any criteria, a step) name
+# none. A file:line is a word of path characters with a letter in it, so a time
+# such as 10:30 is none.
 FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
+UNNAMED = (
+    "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
+    "Some|Which|What|Whole|Same|Other|Another|Such|In|Of|On|For"
+)
 SECTION = re.compile(
-    r"\u00a7|(?:^|\s)#{1,6}\s+\S|\b(?:sections?|criteri(?:on|a)|step\s+\d+)\b",
+    r"\u00a7\s*\w"
+    r"|(?:^|\s)#{1,6}\s+\S"
+    r"|\b(?:sections?|steps?|criteri(?:on|a))\s+(?:#?\d|[\"'`\u2018\u201c]\s*\w)"
+    r"|[\"'`\u2019\u201d]\s+section\b"
+    rf"|(?-i:(?<=[^\s.!?]\s)(?!(?:{UNNAMED})\b)[A-Z][\w-]*\s+[Ss]ection\b)",
     re.IGNORECASE,
 )
 LETTER = re.compile(r"[^\W\d_]")

@@ -292,7 +292,8 @@ def test_evidence_without_a_place_says_the_form(sb):
     assert (run.code, run.last) == (
         3,
         "STOP: not a score from general (improvements[1].evidence: names no "
-        "file:line or plan section). Next: have that judge give each item evidence "
+        "file:line, plan section or criterion). Next: have that judge give each "
+        "item evidence "
         "that names a place: a file:line such as app.py:42, a plan section such as "
         "plan.md ## Steps, or a criterion such as criterion 2; write it to "
         "docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save general.",
