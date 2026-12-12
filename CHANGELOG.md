@@ -5,6 +5,12 @@
 - ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
   `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
   `ship.py status` and `merge`.
+- ship: a pull request without any check is not green where a workflow runs
+  on pushes to its branch either. The `on:` block of each workflow decides,
+  with its branch filters: those of a pull request trigger are read against
+  the base of the pull request, those of a push trigger against its branch; a
+  word in a comment does not count, and where no workflow runs for the pull
+  request nothing waits for a first check. Path filters are not read.
 
 ## 0.1.0 — 2026-11-03
 
