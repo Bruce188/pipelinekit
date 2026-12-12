@@ -73,6 +73,37 @@ def test_record_keeps_an_exclude_file_without_a_last_newline(sb):
     assert exclude(sb).splitlines()[-2:] == ["*.log", "docs/garden/"]
 
 
+def test_record_in_a_project_that_tracks_docs_garden_adds_the_folder_once(sb):
+    # git check-ignore skips a tracked path unless it is given --no-index.
+    sb.write("docs/garden/last.json", "{}\n")
+    sb.commit_all()
+    assert sb.garden("record").returncode == 0
+    assert sb.garden("record").returncode == 0
+    assert exclude(sb).splitlines().count("docs/garden/") == 1
+
+
+# An exclude file in latin-1, not UTF-8: it is kept byte for byte.
+LATIN1_EXCLUDE = "# caf\xe9\n*.log\n".encode("latin-1")
+
+
+def test_record_keeps_an_exclude_file_that_is_not_utf8(sb):
+    path = sb.root / ".git" / "info" / "exclude"
+    path.write_bytes(LATIN1_EXCLUDE)
+    p = sb.garden("record")
+    assert (p.returncode, p.stderr) == (0, ""), p.stderr
+    assert p.stdout.startswith("Recorded: docs/garden/")
+    assert path.read_bytes() == LATIN1_EXCLUDE + b"docs/garden/\n"
+
+
+def test_time_keeps_an_exclude_file_that_is_not_utf8(sb):
+    path = sb.root / ".git" / "info" / "exclude"
+    path.write_bytes(LATIN1_EXCLUDE)
+    p = sb.garden("time", "--label", "t", "--", "python3", "-c", "exit(3)")
+    assert (p.returncode, p.stderr) == (3, ""), p.stderr
+    assert p.stdout.startswith("t: ") and p.stdout.endswith(", exit 3\n")
+    assert path.read_bytes() == LATIN1_EXCLUDE + b"docs/garden/\n"
+
+
 def test_the_next_scan_shows_the_date_and_what_is_still_open(sb):
     first = sb.scan_json()["findings"]
     sb.record("G1")
