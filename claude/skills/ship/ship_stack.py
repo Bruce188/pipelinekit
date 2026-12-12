@@ -9,7 +9,9 @@ import json
 from pathlib import Path
 
 NAME = "stack"
-MAX_STATE = 4 * 1024 * 1024
+# The judge loop's own cap on its state (MAX_STATE in judge-loop/loop_text.py);
+# a test holds the two equal.
+MAX_STATE = 5 * 1024 * 1024
 SHOWN = 5
 # A loop that ended judged: the items it left are follow-up issues.
 JUDGED = ("done", "budget", "accepted")
@@ -39,35 +41,47 @@ def worktrees(repo):
 
 
 def read_state(path):
+    """(state, None) for a stack loop, (None, None) for a loop without a stack and
+    (None, why) for a record that cannot be read."""
     try:
         if path.is_symlink() or not path.is_file():
-            return None
+            return None, "a link or not a file"
         if path.stat().st_size > MAX_STATE:
-            return None
+            return None, f"over the cap of {MAX_STATE} bytes"
         st = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
-        return None
-    if not isinstance(st, dict) or not isinstance(st.get("stack"), dict):
-        return None
-    prs = st["stack"].get("prs")
+    except OSError:
+        return None, "unreadable"
+    except (ValueError, RecursionError):
+        return None, "not JSON"
+    if not isinstance(st, dict):
+        return None, "not a JSON object"
+    stack = st.get("stack")
+    if not stack:
+        return None, None
+    if not isinstance(stack, dict):
+        return None, "its stack is not an object"
+    prs = stack.get("prs")
     if not isinstance(prs, list) or not all(isinstance(e, dict) for e in prs):
-        return None
-    return st
+        return None, "its stack has no list of pull requests"
+    return st, None
 
 
 def stack_states(repo):
-    """(path, state) of every stack loop in any worktree, oldest first."""
-    found = []
+    """(path, state) of every stack loop in any worktree, oldest first, and
+    (path, why) of every loop record that cannot be read: it may be a stack's."""
+    found, damaged = [], []
     for root in worktrees(repo):
         for path in sorted((root / "docs" / "loops").glob("*/build/state.json")):
-            st = read_state(path)
-            if st:
+            st, why = read_state(path)
+            if why:
+                damaged.append((path, why))
+            elif st:
                 try:
                     found.append((path.stat().st_mtime, str(path), path, st))
                 except OSError:
-                    continue
+                    damaged.append((path, "unreadable"))
     found.sort(key=lambda entry: entry[:2])
-    return [(path, st) for _, _, path, st in found]
+    return [(path, st) for _, _, path, st in found], damaged
 
 
 def find_stack(states, number):
@@ -117,7 +131,15 @@ def open_at_or_below(st, below):
 def stack_gate(repo, pr, gate):
     """The stack gate of one pull request."""
     number = pr.get("number")
-    states = stack_states(repo)
+    states, damaged = stack_states(repo)
+    if damaged:
+        path, why = damaged[0]
+        return gate(
+            NAME,
+            "fail",
+            f"cannot read the judge loop's record {path.as_posix()} ({why}): "
+            "repair it or move it away, then ship again",
+        )
     found = find_stack(states, number)
     if not found:
         return gate(NAME, "pass", "not in a judged stack")

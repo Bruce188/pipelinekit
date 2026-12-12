@@ -129,7 +129,7 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         if st.get("stack"):
             lines += stack_prompt(loop)
         lines += [
-            READ_ORDER,
+            STACK_READ_ORDER if st.get("stack") else READ_ORDER,
             f"The changed hunks, moved lines left out: {rel}/hunks.patch",
             areas,
             last,

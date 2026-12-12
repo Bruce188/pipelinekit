@@ -183,6 +183,11 @@ READ_ORDER = (
     "Read these first, in this order: hunks.patch, map.md, your last counted result, "
     "criteria.md."
 )
+# A stack brief reads stack.md before the rest.
+STACK_READ_ORDER = (
+    "Read these first, in this order: stack.md, hunks.patch, map.md, your last "
+    "counted result, criteria.md."
+)
 READ_HUNKS = (
     "Judge from the hunks. Open a source file only for a fact the hunks do not "
     'show: search first, then read those lines. After this read, answer "read": '
