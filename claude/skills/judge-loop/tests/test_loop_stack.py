@@ -244,6 +244,14 @@ def test_the_brief_maps_the_stack(sb):
     assert "b.py" in second and "/a.py" not in second
     _, prompt = brief_of(run, ROLE, 1)
     assert any(f"{ROOT}/stack.md" in line for line in prompt)
+    assert loop.STACK_READ_ORDER in prompt and loop.READ_ORDER not in prompt
+    assert loop.STACK_READ_ORDER.startswith(
+        "Read these first, in this order: stack.md, hunks.patch, "
+    )
+    assert (
+        "Bottom first; each pull request is based on the branch of the row before "
+        "it (the pull request below it in the stack), and they merge in this order."
+    ) in text
     assert any('"pr", one of #21, #22' in line for line in prompt)
     assert any("A full brief reads the whole change" in line for line in prompt)
 
@@ -341,11 +349,18 @@ def test_a_stack_of_one_pull_request(sb):
 
 # waiting ----------------------------------------------------------------------
 
+WAIT_NEXT = "Next: go on with other work; loop.py brief once the judges can run again."
+
 
 def test_a_stack_waits_for_its_judges(sb):
     start_stack(sb)
     run = sb.run("wait", "--note", "the model limit")
-    ends(run, 0, "Waiting: the stack feat-12-b waits for its judges (the model limit).")
+    ends(
+        run,
+        0,
+        "Waiting: the stack feat-12-b waits for its judges (the model limit).",
+        WAIT_NEXT,
+    )
     assert sb.state()["waiting"]["note"] == "the model limit"
     status = sb.run("status")
     assert any(
@@ -355,6 +370,15 @@ def test_a_stack_waits_for_its_judges(sb):
     assert "loop.py brief once the judges can run again" in status.last
     assert sb.run("brief").code == 0
     assert "waiting" not in sb.state()
+
+
+def test_a_loop_without_a_stack_waits_too(sb):
+    sb.start_build()
+    run = sb.run("wait")
+    ends(run, 0, "Waiting: the build loop feat-1-x waits for its judges", WAIT_NEXT)
+    assert "stack" not in run.last
+    status = sb.run("status")
+    assert status.last.endswith(WAIT_NEXT[len("Next: ") :]), status
 
 
 def test_a_damaged_stack_field_is_a_damaged_state(sb):

@@ -27,7 +27,9 @@ Answer with the one JSON object the brief describes: `"overall"` from 0 to 10,
 `"blocking"` and `"improvements"` as lists of items with `"id"`, `"problem"`,
 `"evidence"`, `"fix"` and `"check"` (the check that proves the fix),
 `"still_open"` for the ids of your last result that you raise again, and `"read"`:
-`"full"` or `"changes"`, what you read. Score in steps of 0.5. The score is 10 minus
+`"full"`, `"changes"`, `"hunks"` (you judged from `hunks.patch`) or `"part"`
+(you stopped at about 30 tool calls; name the rest in `"unread"`), what you
+read. Score in steps of 0.5. The score is 10 minus
 named items: no item, no deduction. List every gap now, not the top few. Give each
 item evidence a reader can check: a `file:line`, or the plan section or
 criterion it misses.
