@@ -165,7 +165,7 @@ A skill's `allowed-tools` line lets Claude run the commands it names without a p
 | Skill | Runs without asking |
 |-------|---------------------|
 | `kit` | `python3 ~/.claude/skills/kit/check.py`, with any of its options; `python3 ~/.claude/skills/kit/update.py plan`, with nothing after it. `update.py apply` asks |
-| `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
+| `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/judge-loop/loop.py status` and `loop.py skip`, with any of their options; the judge loop's other commands ask |
 | `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
 | `docs-writer` | The `Read`, `Write`, `Edit`, `Glob` and `Grep` tools and every Bash command |
 

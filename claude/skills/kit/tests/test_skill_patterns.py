@@ -100,8 +100,18 @@ def test_kit_and_ship_name_their_helper_by_the_skill_folder():
     ]
     assert allowed_tools("ship") == [
         "Bash(python3 ${CLAUDE_SKILL_DIR}/ship.py *)",
-        "Bash(python3 ~/.claude/skills/judge-loop/loop.py *)",
+        "Bash(python3 ~/.claude/skills/judge-loop/loop.py status *)",
+        "Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)",
     ]
+
+
+def test_ship_runs_only_the_status_and_skip_of_the_judge_loop_unasked():
+    skill_dir = "/home/u/.claude/skills/ship"
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    for command in ("status", "status --json", 'skip --reason "a typo"'):
+        assert allowed("ship", skill_dir, f"{loop} {command}"), command
+    for command in ("start x", "accept", "settle", "statusx", "skipped"):
+        assert not allowed("ship", skill_dir, f"{loop} {command}"), command
 
 
 @pytest.mark.parametrize("home", HOMES)
