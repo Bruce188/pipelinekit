@@ -552,9 +552,11 @@ def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
 def test_a_stack_lints_as_ci_does_before_every_push():
     text = flat(section(skill(), "Stacks"))
     assert (
-        "Before every push, run the lint commands of the `lint` job in the "
-        "project's CI workflow (`.github/workflows/ci.yml`, where it has one) "
-        "locally, exactly as that job runs them, and fix what they find."
+        "Before every push, run the lint commands the project's CI runs (in "
+        "pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, "
+        "exactly as CI runs them. A lint error in lines a branch changed is "
+        "fixed on that branch; one that comes from a branch below is fixed "
+        "there, as a red lower branch is."
     ) in text
 
 

@@ -11,7 +11,7 @@ You are the builder of a judge loop. A brief hands you the plan to build, or the
 - Implement the plan you are handed. After a plan loop that is the judged copy: `plan.r<N>.md` in the plan folder, which the build loop folder keeps as `plan.md`; never the plan folder's `plan.md`.
 - Work on the checked-out work branch. Where the project has tests, write a failing test first, then the change that makes it pass.
 - Run the project's checks (tests, linters, formatters) and fix what they find before you commit.
-- Before every commit, run the lint commands of the `lint` job in the project's CI workflow (`.github/workflows/ci.yml`, where it has one) locally, exactly as that job runs them, and fix what they find: the session pushes your commits as they are, and a push must never carry a lint error a local run would catch.
+- Before every commit, run the lint commands the project's CI runs (in pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, exactly as CI runs them: the session pushes your commits as they are, and a push must never carry a lint error a local run would catch. A lint error in lines this branch changed is fixed here, in a fix pass too, where it is the one fix no item has to name; one that comes from a branch below is reported, not fixed here.
 - Commit with messages that follow the project's rules.
 - When the brief hands you judge items, fix those items and nothing else, as "Fixing judge items" says, and commit.
 

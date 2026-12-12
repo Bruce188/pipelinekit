@@ -16,9 +16,11 @@ EVERY_AGENT = (
 
 
 LINT_RULE = (
-    "Before every push (steps 2 and 5), run the lint commands of the `lint` job "
-    "in the project's CI workflow (`.github/workflows/ci.yml`, where it has one) "
-    "locally, exactly as that job runs them, and fix what they find."
+    "Before every push (steps 2 and 5), run the lint commands the project's CI "
+    "runs (in pipelinekit: the `lint` job of `.github/workflows/ci.yml`) "
+    "locally, exactly as CI runs them. A lint error in lines this branch "
+    "changed is fixed here; one that comes from a branch below is reported, "
+    "not fixed here."
 )
 
 
