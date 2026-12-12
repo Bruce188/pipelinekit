@@ -29,7 +29,8 @@ def test_a_comment_does_not_count_as_a_run():
 
 
 def triggers(text=None):
-    """The `on:` block of the workflow: each event with its indented lines."""
+    """The `on:` block of the workflow: each event with its inline value and
+    its indented lines."""
     if text is None:
         text = WORKFLOW.read_text(encoding="utf-8")
     block = re.search(r"^on:\n((?:[ #].*\n|\n)*)", text, re.M)
@@ -38,8 +39,8 @@ def triggers(text=None):
     for line in block.group(1).splitlines():
         line = re.sub(r"(^|\s)#.*", "", line).rstrip()
         if re.match(r"  \w", line):
-            name = line.strip().rstrip(":").split(":")[0]
-            events[name] = []
+            name, _, inline = line.strip().partition(":")
+            events[name] = [inline.strip()] if inline.strip() else []
         elif line.strip() and name:
             events[name].append(line.strip())
     return events
@@ -70,6 +71,10 @@ def test_a_filtered_pull_request_trigger_is_found():
     assert events["pull_request"] == ["branches:", "- main"]
     assert events["workflow_dispatch"] == []
     assert "lint" not in events
+    # A filter written on the event's own line counts too.
+    inline = triggers("on:\n  pull_request: {branches: [main]}  # main\n  push:\n")
+    assert inline["pull_request"] == ["{branches: [main]}"]
+    assert inline["push"] == []
 
 
 def test_the_lint_job_the_agents_point_at_exists():
