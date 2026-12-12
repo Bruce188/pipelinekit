@@ -83,9 +83,10 @@ kit_file() {
 
 # ---------- your own files in the kit's places ----------
 # Everything of yours that a kit file would replace goes to a backup first, and
-# only then is any kit file copied: an install that stops here has made those
-# backups and changed nothing else, and it removes the backup folders it made
-# and left empty.
+# only then is any kit file copied: an install that stops here has copied
+# nothing of the kit. A skills/frontend-design link it removed stays removed,
+# the backups it made stay in pipelinekit/backup/, and the backup folders it
+# made and left empty are removed.
 BACKUPS="$CLAUDE_HOME/pipelinekit/backup"
 made_pk=0 made_bk=0
 [[ -e "$CLAUDE_HOME/pipelinekit" || -L "$CLAUDE_HOME/pipelinekit" ]] || made_pk=1
