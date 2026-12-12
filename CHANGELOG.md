@@ -286,13 +286,15 @@ kit used to ship, so those parts are gone.
   recent answer says `not checked`; a remote that did not answer is named
   with how long ago it was asked and `--refresh`, which asks again now. The
   remote is asked while the other checks run, so a silent one adds no time.
-  A missing checkout, a folder that is no git checkout, one without
-  `scripts/install.sh` and a branch name the kit does not take each get
-  their own reason, in `/kit update` too.
+  A missing checkout, a folder that is no git checkout and a branch name the
+  kit does not take each get their own reason, in `/kit update` too, which
+  also names a checkout without `scripts/install.sh`.
 - `/kit` Bash sandbox warning: it sees broader `Read` deny rules such as
   `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, stays on
   when only some `gh` commands are excluded, and is an `[info]` when
-  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token.
+  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token (`GH_ENTERPRISE_TOKEN` or
+  `GITHUB_ENTERPRISE_TOKEN` when `GH_HOST` names a GitHub Enterprise Server
+  host).
 
 ### Removed
 
