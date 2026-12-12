@@ -167,9 +167,12 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     check to show up, and for GitHub to see a push, before judging; None takes
     the default for the pull request's base. No check at all is a failure
     when a workflow here runs on pull requests or on pushes to this branch,
-    unless the caller says that none of them runs for this change.
+    unless the caller says that none of them runs for this change. A head
+    commit that asks GitHub to skip the workflows fails at once: no check will
+    come.
     """
     expected = None
+    skip = ""
     start = time.monotonic()
     shown = ""
     while True:
@@ -179,6 +182,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
         if expected is None:  # the base is known from the first answer on
             base = pr.get("baseRefName")
             expected = repo.expects_checks(base) and not no_checks_ok
+            skip = skip_asked(repo, repo.head) if expected else ""
             if grace is None:
                 grace = FIRST_CHECK if repo.expects_checks(base) else 0
         waited = time.monotonic() - start
@@ -188,6 +192,8 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
         )
         if failed or (seen and passed and not pending):
             return ci_gate(pr), pr
+        if seen and not pending and skip:  # no check is to come
+            return gate("ci", "fail", skip_detail(skip, repo.head)), pr
         if seen and not pending and waited >= grace:
             if expected:
                 detail = (
