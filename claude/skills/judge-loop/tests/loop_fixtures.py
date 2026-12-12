@@ -139,6 +139,8 @@ class Sandbox:
         self.tmp = tmp
         self.mp = monkeypatch
         self.capsys = capsys
+        # loops start with --no-sweep unless a test sets this
+        self.sweep = False
         self.home = tmp / "home"
         self.claude_home = tmp / "claude-home"
         self.bin = tmp / "bin"
@@ -246,6 +248,8 @@ class Sandbox:
 
     def run(self, *argv):
         self.capsys.readouterr()
+        if argv and argv[0] == "start" and not self.sweep:
+            argv = (*argv, "--no-sweep")
         code = loop.main([str(a) for a in argv])
         captured = self.capsys.readouterr()
         return Run(code, captured.out, captured.err)
