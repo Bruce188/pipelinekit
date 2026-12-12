@@ -169,7 +169,7 @@ A skill's `allowed-tools` line lets Claude run the commands it names without a p
 | `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
 | `docs-writer` | The `Read`, `Write`, `Edit`, `Glob` and `Grep` tools and every Bash command |
 
-A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude` for `loop.py`, and the installer warns; `check.py` and `ship.py` run from such a home all the same.
+A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude` for `loop.py`, and the installer warns; every other helper runs from such a home all the same.
 
 In 0.1.0, `deploy` replaces the five separate `*-ops` skills and the per-provider deployment agents, `mobile` replaces `expo` and `ios`, and the ASP.NET Core security rules moved into `dotnet-conventions`.
 

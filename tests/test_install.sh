@@ -283,7 +283,7 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
   (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || true
   grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
     { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
-  grep -qxF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold, so the judge-loop and ship skills still run loop.py from ~/.claude/skills/judge-loop, not from this home; check.py and ship.py are found from any home: install into an absolute path of letters, digits and ._/@+-' "$T/$3.out" ||
+  grep -qxF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold, so the judge-loop and ship skills still run loop.py from ~/.claude/skills/judge-loop, not from this home (every other helper runs from this home): install into an absolute path of letters, digits and ._/@+-' "$T/$3.out" ||
     { echo "test_install: no warning, or another one, for the $3 home" >&2; exit 1; }
   grep -q '^Result: ' <<<"$(run_preload "$2" kit)" ||
     { echo "test_install: the kit skill's first command gave no report in the $3 home" >&2; exit 1; }

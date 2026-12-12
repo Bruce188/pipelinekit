@@ -135,7 +135,7 @@ for path in sys.argv[2:]:
         f.write(s.replace("~/.claude/", home + "/"))
 PY
   else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold, so the judge-loop and ship skills still run loop.py from ~/.claude/skills/judge-loop, not from this home; check.py and ship.py are found from any home: install into an absolute path of letters, digits and ._/@+-"
+    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold, so the judge-loop and ship skills still run loop.py from ~/.claude/skills/judge-loop, not from this home (every other helper runs from this home): install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
 # agents/ is the user's folder too: only the kit's three files are touched. A
