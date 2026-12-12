@@ -36,7 +36,8 @@ echo "outside" > "$T/outside-agent.md"
 ln -s "$T/outside-agent.md" "$CLAUDE_HOME/agents/kit-builder.md"
 
 # Pre-existing settings: stale and old-kit hooks, a user hook, user rules, an unrelated key,
-# and a kit hook edited by hand to start through python3 (replaced, not doubled).
+# and a kit hook edited by hand to start through python3 (replaced, not doubled), and one
+# with a second command after `;` (read as a shell reads it: the kit hook, replaced).
 H="$CLAUDE_HOME/hooks"
 cat > "$CLAUDE_HOME/settings.json" <<JSON
 {"model": "x", "includeCoAuthoredBy": false,
@@ -46,6 +47,7 @@ cat > "$CLAUDE_HOME/settings.json" <<JSON
            "PreToolUse": [{"matcher": "Bash", "hooks": [
               {"type": "command", "command": "$H/block-push-main.sh"},
               {"type": "command", "command": "$H/env-scrub.py"},
+              {"type": "command", "command": "$H/bash-guard.py;echo x"},
               {"type": "command", "command": "echo my-hook"}]}],
            "SessionStart": [{"matcher": "startup", "hooks": [
               {"type": "command", "command": "python3 $H/session-check.py"}]}]}}
@@ -95,11 +97,17 @@ assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
 assert sum(c.endswith("/bash-guard.py") for c in cmds) == 9
 assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
+assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
 assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+# The kit hook before `;` is the kit's, so it is replaced, not reported as a stale entry.
+grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
+if grep -qF "removed: $H/bash-guard.py" "$T/install1.out"; then
+  echo "test_install: the kit hook before ';' was read as a stale entry" >&2; exit 1
+fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
 ls "$CLAUDE_HOME"/settings.json.bak-* >/dev/null
 test -f "$CLAUDE_HOME/projects/keep/f"
