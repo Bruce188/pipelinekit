@@ -336,13 +336,11 @@ def below_ten(st):
 
 
 def judge_mode(rnd, role):
-    """A judge's mode in a round; a changes judge that read in full says so."""
+    """A judge's mode in a round; a judge whose read differs from it says so."""
     mode = rnd.get("modes", {}).get(role, "full")
     read = rnd.get("read", {}).get(role)
-    if mode == "changes" and read == "full":
-        return "changes, read full"
-    if read == "part":
-        return f"{mode}, read part"
+    if read and read != mode:
+        return f"{mode}, read {read}"
     return mode
 
 

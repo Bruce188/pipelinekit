@@ -58,7 +58,7 @@ MAX_TOKENS = 1_000_000_000
 MAX_AREA_FILE = 200 * 1024
 MAX_AREA_PATH = 120
 MODES = ("full", "changes", "skipped")
-READS = ("full", "changes", "part")
+READS = ("full", "changes", "part", "hunks")
 CUT_MARK = " [cut]"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -186,7 +186,7 @@ READ_ORDER = (
 READ_HUNKS = (
     "Judge from the hunks. Open a source file only for a fact the hunks do not "
     'show: search first, then read those lines. After this read, answer "read": '
-    '"changes".'
+    '"hunks".'
 )
 TEN_READ_WHOLE = (
     "Before you give a 10, read every file the change touches whole and answer "
