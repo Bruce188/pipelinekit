@@ -9,7 +9,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/pkit-githooks-XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-unset ALLOW_MAIN_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG
+unset ALLOW_MAIN_PUSH ALLOW_PR_MERGE_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG GH_HOST GIT_SSH_COMMAND GIT_SSH
 # The hooks' event log goes to a throwaway directory, never the real one.
 export PIPELINEKIT_STATE_DIR="$TMP/state"
 LOG="$TMP/state/events.jsonl"
@@ -157,5 +157,57 @@ check "unwritable log: the refusal is the only output" fail grep -qiE 'traceback
 check "unwritable log: a good commit still works" ok nolog bash "$TMP/fns" "$R" "feat: fine"
 check "unwritable log: nothing recorded" ok test "$(events)" = "$n"
 
+# ---------------- pre-push: a push that would close an open pull request as merged
+# The remote looks like GitHub to the hook (git@github.com:acme/widgets.git): a
+# fake ssh hands the push to a local bare repository, and a fake gh answers
+# `gh pr list --base X` from $TMP/prs/<X with / as _>.json.
+P="$TMP/stack"; mkrepo "$P"
+commit "$P" "feat: base"; git -C "$P" branch -q stack/base
+git -C "$P" switch -q -c stack/top; commit "$P" "feat: top"
+BASE=$(git -C "$P" rev-parse stack/base) TOP=$(git -C "$P" rev-parse stack/top)
+git init -q --bare "$TMP/hub.git"
+git -C "$P" remote add hub git@github.com:acme/widgets.git
+printf '#!/bin/sh\nexec git receive-pack "%s/hub.git"\n' "$TMP" >"$TMP/fakessh"
+chmod +x "$TMP/fakessh"
+GHSTUB="$TMP/ghstub"; mkdir -p "$GHSTUB" "$TMP/prs"
+cat >"$GHSTUB/gh" <<EOF
+#!/bin/sh
+echo "\$*" >>"$TMP/gh.argv"
+if [ "\${GH_STUB:-}" = fail ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
+base=
+while [ \$# -gt 0 ]; do [ "\$1" = --base ] && base=\$2; shift; done
+f="$TMP/prs/\$(printf '%s' "\$base" | tr / _).json"
+if [ -f "\$f" ]; then cat "\$f"; else echo '[]'; fi
+EOF
+chmod +x "$GHSTUB/gh"
+NOGH="$TMP/nogh"; mkdir -p "$NOGH"
+for t in git python3 bash sh env realpath dirname cat; do ln -s "$(command -v "$t")" "$NOGH/$t"; done
+hub() { env PATH="$GHSTUB:$PATH" GIT_SSH_COMMAND="$TMP/fakessh" GIT_SSH_VARIANT=simple "$@"; }
+hub_base_back() { git -C "$TMP/hub.git" update-ref refs/heads/stack/base "$BASE"; }
+check "no open PR: push allowed" ok hub git -C "$P" push -q hub stack/base stack/top
+check "the guard asked gh about the pushed branches" ok grep -q -- '--repo acme/widgets.*--base stack/base' "$TMP/gh.argv"
+printf '[{"number":7,"headRefName":"stack/top","headRefOid":"%s"}]\n' "$TOP" >"$TMP/prs/stack_base.json"
+check "open PR whose head the new tip holds: refused" fail hub git -C "$P" push -q hub stack/top:stack/base
+check "refusal names the PR, its head and its rule" ok grep -q '#7 (stack/top into stack/base).*\[pre-push\.pr-merged-by-push\]' "$TMP/last"
+check "log: pre-push.pr-merged-by-push" ok logged pre-push block pre-push.pr-merged-by-push
+check "the base on the remote did not move" ok test "$(git -C "$TMP/hub.git" rev-parse stack/base)" = "$BASE"
+git -C "$P" switch -q stack/base; commit "$P" "feat: base moves on"
+check "base moves on without the head: allowed" ok hub git -C "$P" push -q hub stack/base
+hub_base_back
+check "gh missing: allowed" ok env PATH="$NOGH" GIT_SSH_COMMAND="$TMP/fakessh" GIT_SSH_VARIANT=simple \
+  git -C "$P" push -q hub stack/top:stack/base
+check "gh missing: says the check was skipped" ok grep -q 'check skipped: gh is not installed' "$TMP/last"
+hub_base_back
+check "gh failing: allowed" ok hub env GH_STUB=fail git -C "$P" push -q hub stack/top:stack/base
+check "gh failing: says the check was skipped and why" ok grep -q 'check skipped: gh failed: error connecting' "$TMP/last"
+check "log: pre-push.pr-check-skipped" ok logged pre-push error pre-push.pr-check-skipped
+hub_base_back
+check "ALLOW_PR_MERGE_PUSH=1 allows" ok hub env ALLOW_PR_MERGE_PUSH=1 git -C "$P" push -q hub stack/top:stack/base
+check "log: pre-push.allow-pr-merge" ok logged pre-push override pre-push.allow-pr-merge
+hub_base_back
+git init -q --bare "$TMP/plain.git"
+n=$(wc -l <"$TMP/gh.argv")
+check "a remote that is not GitHub: allowed" ok hub git -C "$P" push -q "$TMP/plain.git" stack/top:stack/base
+check "a remote that is not GitHub never asks gh" ok test "$(wc -l <"$TMP/gh.argv")" = "$n"
 echo "Results: $PASS PASS / $FAIL FAIL"
 [ "$FAIL" -eq 0 ]
