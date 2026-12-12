@@ -1,0 +1,35 @@
+"""The repair command at the end of the report, from an install that lost a module.
+
+The install comes from test_check.py.
+"""
+
+import shutil
+import subprocess
+import sys
+
+import test_check as base
+from test_check import KIT, REPO
+
+# The install of test_check.py, made once for this module too.
+installed = base.installed
+kit = base.kit
+
+
+def test_without_installer_options_the_repair_command_names_the_choices(kit, tmp_path):
+    # An install that lost installer_options.py cannot read the choices, so
+    # the repair command says which to give instead of leaving them out.
+    alone = tmp_path / "kit"
+    ignore = shutil.ignore_patterns("installer_options.py", "tests", "__pycache__")
+    shutil.copytree(KIT, alone, ignore=ignore)
+    (kit["home"] / "hooks" / "bash-guard.py").unlink()
+    p = subprocess.run(
+        [sys.executable, str(alone / "check.py"), "--quick"],
+        capture_output=True,
+        text=True,
+        env=kit["env"],
+        cwd=kit["root"],
+    )
+    assert p.stdout.rstrip().endswith(
+        f"Repair: bash {REPO}/scripts/install.sh, with --git-hooks or "
+        "--no-git-hooks and, if serena was left out, --no-serena, as at install time"
+    ), p.stdout

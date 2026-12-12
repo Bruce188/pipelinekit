@@ -1407,26 +1407,6 @@ def test_every_name_the_kit_wires_is_one_the_report_shows():
                     assert check_py.PLAIN_NAME.fullmatch(arg), arg
 
 
-def test_without_installer_options_the_repair_command_names_the_choices(kit, tmp_path):
-    # An install that lost installer_options.py cannot read the choices, so
-    # the repair command says which to give instead of leaving them out.
-    alone = tmp_path / "kit"
-    ignore = shutil.ignore_patterns("installer_options.py", "tests", "__pycache__")
-    shutil.copytree(KIT, alone, ignore=ignore)
-    (kit["home"] / "hooks" / "bash-guard.py").unlink()
-    p = subprocess.run(
-        [sys.executable, str(alone / "check.py"), "--quick"],
-        capture_output=True,
-        text=True,
-        env=kit["env"],
-        cwd=kit["root"],
-    )
-    assert p.stdout.rstrip().endswith(
-        f"Repair: bash {REPO}/scripts/install.sh, with --git-hooks or "
-        "--no-git-hooks and, if serena was left out, --no-serena, as at install time"
-    ), p.stdout
-
-
 def test_the_repair_command_keeps_the_choices_of_the_install(kit):
     (kit["home"] / "hooks" / "bash-guard.py").unlink()
     script = f"bash {REPO}/scripts/install.sh"
