@@ -104,7 +104,7 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 | `up-to-date` | the branch contains its base branch, fetched from the remote, and does not conflict with it; the reason names the base, the commits missing and the next command (see "Up to date with the base") |
 | `judged` | the branch's judge loop ended in 10, a used budget or the user's accept on this commit or an earlier one of the branch, or a skip was recorded for this commit; `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes and names where it stands; a loop waiting for the user exits 3 |
 | `tested` | the last record is a pass for this commit, and the loop is not stuck |
-| `ci` | every check passed; no check at all counts only where no workflow runs on pull requests or on pushes to the branch; a draft whose checks were all skipped is pending there, as a check is still to come: `merge` marks it ready and waits for it |
+| `ci` | every check passed; no check at all counts only where no workflow runs on pull requests or on pushes to the branch; a draft whose checks were all skipped is pending where a workflow runs on pull requests, as a check is still to come: `merge` marks it ready and waits for it |
 
 ## Issue links
 

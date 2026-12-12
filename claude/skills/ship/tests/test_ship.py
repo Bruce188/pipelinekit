@@ -597,7 +597,11 @@ def test_the_settle_time_follows_what_is_still_to_come(sb):
 
 def test_the_settle_time_after_a_skipped_check_is_the_grace_time_when_longer():
     pr = {"isDraft": True, "statusCheckRollup": [check("lint", "SKIPPED")]}
-    repo = SimpleNamespace(expects_checks=lambda: True, starts_on_ready=lambda: False)
+    repo = SimpleNamespace(
+        expects_checks=lambda base=None: True,
+        runs_on_prs=lambda base=None: True,
+        starts_on_ready=lambda: False,
+    )
 
     def settle(*argv):
         args = ship.build_parser().parse_args(["merge", *argv])
@@ -632,6 +636,15 @@ def test_status_and_a_dry_run_say_a_check_is_still_to_come(sb):
         )
     )
     assert gates(sb.ship("status", "--json"))["ci"]["state"] == "pass"
+
+
+def test_a_skipped_draft_is_not_pending_where_only_a_push_workflow_runs(sb):
+    # Marking the draft ready starts no push run: no check is to come.
+    sb.workflow("on: [push]\n")
+    sb.passed()
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
+    ci = gates(sb.ship("status", "--json"))["ci"]
+    assert ci["state"] == "pass" and "still to come" not in ci["detail"], ci
 
 
 def test_merge_takes_a_check_that_comes_after_the_skipped_one(sb):
