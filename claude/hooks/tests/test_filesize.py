@@ -6,6 +6,7 @@ claude/git-hooks, with gitleaks stubbed out so only the size check decides.
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -166,10 +167,36 @@ def test_direction_and_line_separator_characters_are_hidden():
         assert filesize.shown(f"a{chr(c)}b") == "a?b", hex(c)
 
 
+def stage_blob(repo: Repo, mode: str, rel: str, content: str) -> None:
+    """Put content in the index as rel with mode, with no file on disk. The
+    hook reads only the index, so this stands in for a file the file system
+    refuses to make."""
+    p = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo.root,
+        env=repo.env,
+        input=content,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    info = f"{mode},{p.stdout.strip()},{rel}"
+    assert repo.git("update-index", "--add", "--cacheinfo", info).returncode == 0
+
+
 def commit_not_utf8(repo) -> tuple[int, str]:
-    """Stage a file named caf\xe9.py over the limit and commit it."""
-    (repo.root / os.fsdecode(b"caf\xe9.py")).write_text(text(1501))
-    assert repo.git("add", "-A").returncode == 0
+    """Stage a file named caf\xe9.py over the limit and commit it. Where the
+    file system refuses a name that is not UTF-8 (APFS on macOS), the file
+    goes into the index only."""
+    name = os.fsdecode(b"caf\xe9.py")
+    try:
+        (repo.root / name).write_text(text(1501))
+    except OSError as e:
+        if e.errno != errno.EILSEQ:
+            raise
+        stage_blob(repo, "100644", name, text(1501))
+    else:
+        assert repo.git("add", "-A").returncode == 0
     p = subprocess.run(
         ["git", "commit", "-q", "-m", "feat: change"],
         cwd=repo.root,
@@ -687,8 +714,17 @@ def test_a_file_marked_binary_in_gitattributes_is_not_counted(repo):
 
 
 def test_a_symlink_is_not_counted(repo):
-    (repo.root / "link.py").symlink_to("\n" * 1600)  # a 1,600-line target
-    assert repo.git("add", "link.py").returncode == 0
+    target = "\n" * 1600  # a 1,600-line target
+    try:
+        (repo.root / "link.py").symlink_to(target)
+    except OSError as e:
+        if e.errno != errno.ENAMETOOLONG:
+            raise
+        # Too long for a symlink on disk on macOS: the link goes into the
+        # index only, which is all the hook reads.
+        stage_blob(repo, "120000", "link.py", target)
+    else:
+        assert repo.git("add", "link.py").returncode == 0
     p = repo.commit()
     assert p.returncode == 0, p.stderr
     assert "size limit" not in p.stderr
