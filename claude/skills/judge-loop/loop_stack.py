@@ -481,8 +481,8 @@ def write_stack(loop, n, work):
         f"# A stack of {count(len(stack['prs']), 'pull request')} on "
         f"{show_branch(stack['base'])}",
         "",
-        "Bottom first; each pull request is based on the branch of the one above "
-        "it in this table, and they merge in this order.",
+        "Bottom first; each pull request is based on the branch of the row before "
+        "it (the pull request below it in the stack), and they merge in this order.",
         "",
         "| # | Pull request | Issue | Branch | Based on | Hunks | Since the last "
         "round |",
@@ -541,8 +541,8 @@ def cmd_wait(args):
     what = "stack" if st.get("stack") else f"{loop.kind} loop"
     raise Exit(
         0,
-        f"Waiting: the {what} {loop.name} waits for its judges ({note}). Next: build "
-        "other stacks; loop.py brief once the judges can run again.",
+        f"Waiting: the {what} {loop.name} waits for its judges ({note}). Next: go on "
+        "with other work; loop.py brief once the judges can run again.",
     )
 
 

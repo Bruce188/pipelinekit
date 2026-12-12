@@ -89,7 +89,8 @@ kit used to ship, so those parts are gone.
   it while the loop runs, no unjudged commit came on its branch, and the
   pull request below it, also the top of a stack it is based on, merged. After a merge, your own
   pull requests based on the merged branch move to its base and get that
-  base merged in; others are named, not moved.
+  base merged in; others are named, not moved. A loop record the gate cannot
+  read holds the pull request until it is repaired or moved away.
 - `gh pr merge --admin` is on the `permissions.ask` list, `docs/uat/` (local
   test reports) is on the never-stage list, and `/kit` reports whether `gh`
   and Playwright are available.
@@ -143,7 +144,8 @@ kit used to ship, so those parts are gone.
 - A build judge reads `hunks.patch` first: the changed hunks with five lines
   of context, without the lines that only moved. Then `map.md`, its last
   result and `criteria.md`; it opens a source file only for a fact the hunks
-  do not show, and stops at about 30 tool calls with `"read": "part"`. A 10
+  do not show and answers `"read": "hunks"`, or stops at about 30 tool calls
+  with `"read": "part"`. A 10
   still needs every file the change touches read whole, and that read is not
   capped.
 - The `CLAUDE.md` template gains a "Plan, build, judge" section with the rules
@@ -156,8 +158,9 @@ kit used to ship, so those parts are gone.
 - Work of several issues is built and judged as stacks of pull requests:
   `loop.py stacks` groups issues that touch the same files into ordered
   chains of at most five pull requests and about 2,500 changed lines, and
-  `start build --stack` judges a chain in one loop, each item naming its pull
-  request. `loop.py wait` marks a loop whose judges cannot run yet.
+  `start build --stack` judges a chain in one loop once each of its pull
+  requests is built and self-reviewed, each item naming its pull request.
+  `loop.py wait` marks a loop whose judges cannot run yet.
   `Stacks: off` keeps one loop per pull request.
 - A judge lists a hand-written file over 1,500 lines or 50,000 bytes that the
   work creates or makes longer as an item.
