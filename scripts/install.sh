@@ -106,7 +106,7 @@ if [[ -L "$FD" ]]; then
 elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   ! diff -rq "$FD" "$REPO_ROOT/claude/skills/frontend-design" >/dev/null 2>&1; }; }; then
   FD_BACKUPS="$CLAUDE_HOME/pipelinekit/backup"
-  FD_BACKUP="$FD_BACKUPS/skills-frontend-design-$(date -u +%Y%m%dT%H%M%SZ)"
+  FD_BACKUP="$FD_BACKUPS/skills-frontend-design-$TS"
   # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
   { mkdir -p "$FD_BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
     die "could not move your own skills/frontend-design to $FD_BACKUPS. It is untouched and the skills were not installed. Move or rename it yourself, then run the installer again."

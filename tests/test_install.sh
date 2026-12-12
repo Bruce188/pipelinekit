@@ -425,7 +425,8 @@ fd_install
 fd_is_kit
 [ "$(fd_backups)" -eq 1 ]
 B=("$FH"/.claude/pipelinekit/backup/*)
-[[ "${B[0]##*/}" =~ ^skills-frontend-design-[0-9]{8}T[0-9]{6}Z$ ]] ||
+# The stamp of every backup of one install: local time, as in CLAUDE.md.bak-<stamp>.
+[[ "${B[0]##*/}" =~ ^skills-frontend-design-[0-9]{8}-[0-9]{6}$ ]] ||
   { echo "test_install: unexpected backup name ${B[0]##*/}" >&2; exit 1; }
 grep -qx "my own design notes" "${B[0]}/SKILL.md"
 grep -qxF "[install] kept your own frontend-design skill in ${B[0]}" "$FH/out"
