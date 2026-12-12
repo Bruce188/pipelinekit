@@ -55,7 +55,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 |------|-------|--------------|
 | `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
-| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify` or a prefix git takes of it, `core.hooksPath`, a git alias, include or config value that hides one, `HOME` or `GIT_CONFIG_*` changed for git), commits made without `git commit`, staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE |
+| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify` or a prefix git takes of it, `core.hooksPath`, a git alias, include or config value that hides one, `HOME` or `GIT_CONFIG_*` changed for git), commits made without `git commit`, staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before a force push to any branch, `docker --privileged` and DROP/TRUNCATE |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/js/json/yaml |
 | `session-check.py` | SessionStart `startup` | Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names `/kit`. Never blocks a session. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
@@ -118,7 +118,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand or git setting that is only known at run time |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
-| `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
+| `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable or a git alias |
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
 | `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `sudo` or `su`: git would read another config |
 | `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, aliases nested too deeply |
@@ -126,7 +126,8 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin` |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master` |
-| `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:` |
+| `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:`, or `-c remote.<name>.push`, `remote.<name>.mirror` or `push.default` on the command line |
+| `git.force-push` | `bash-guard` | ask | A force push to any branch: `-f` in any option group (`-uf`), `--force`, `--force-with-lease`, `--force-if-includes` or a `+` refspec, also after `git -C` or through an alias |
 | `git.hookless-commit` | `bash-guard` | block | `git commit-tree` or `git fast-import`, which make commits without the git hooks |
 | `git.never-stage` | `bash-guard` | block | Staging a path on the never-stage list, also through `git commit -a`, `git commit <path>` or `git update-index` |
 | `git.never-stage-missing` | `bash-guard` | block | The never-stage list is missing or is not a regular file (a named pipe, for example), so nothing is staged |

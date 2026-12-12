@@ -34,6 +34,7 @@ Groups:
          commit (commit-tree, fast-import), staging never-stage paths (git
          add/stage, update-index, commit -a, commit <paths>; in any case where
          core.ignorecase is set) and bulk staging outside .claude/worktrees/.
+         Asks before a force push to any branch (git.force-push).
   docker docker/podman run/create bind-mounts of sensitive host paths
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
@@ -44,9 +45,11 @@ other way (a terminal, `git add -f`, a path staged earlier), and
 `bash-guard.py pre-merge-commit` for merges git makes without conflicts: see
 pre_commit().
 
-Destructive-but-legitimate git (reset --hard, clean -f, push --force,
-branch -D, checkout/restore .) is handled by native `permissions.ask` rules,
-which are documented to prompt even in bypassPermissions mode.
+Destructive-but-legitimate git (reset --hard, clean -f, branch -D,
+checkout/restore .) is handled by native `permissions.ask` rules, which are
+documented to prompt even in bypassPermissions mode. Those match text only, so
+a force push is also asked about here, where `-uf` or `git -C .` are read.
+An ask waits until the whole command is checked: a refusal later in it wins.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ import shlex
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -433,6 +436,8 @@ def check_setting(
         )
     if by_name:
         value = ctx["vars"].get(value, os.environ.get(value, ""))
+    if re.fullmatch(r"remote\..+\.(push|mirror)|push\.default", key):
+        raise Block(f"git -c {key} may push main/master too", "git.push-all")
     if key.startswith("alias."):
         defs[key[6:]] = value
         check_alias_def(value, cwd, ctx)
@@ -464,13 +469,19 @@ def check_alias_def(value: str, cwd: str, ctx: dict) -> None:
     try:
         words = split_words(value)
     except ParseError:
-        return
-    with deeper(ctx):
-        sub, args, _ = split_git(["git", *words], cwd, ctx, {})
-    if skips_hooks(args):
-        raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if sub == "commit":
-        read_commit(args)
+        words = None
+    if words is not None:
+        with deeper(ctx):
+            sub, args, _ = split_git(["git", *words], cwd, ctx, {})
+        if skips_hooks(args):
+            raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
+        if sub == "commit":
+            read_commit(args)
+    if re.search(r"(?i)core\.hookspath", value):
+        raise Block(
+            "a git alias that sets core.hooksPath bypasses the git hooks",
+            "git.config-hookspath",
+        )
 
 
 BUILTINS: set[str] = set()  # git's builtins, read once
@@ -857,6 +868,7 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 def check_push(args: list[str], cwd: str) -> None:
     positional: list[str] = []
     remote = None
+    force = ""
     i = 0
     while i < len(args):
         a = args[i]
@@ -871,14 +883,19 @@ def check_push(args: list[str], cwd: str) -> None:
                     f"git push --{name} would push main/master too",
                     "git.push-all",
                 )
+            if name.startswith("force"):  # also -with-lease and -if-includes
+                force = f"--{name}"
             if name in PUSH_VALUE and not eq:
                 val = args[i + 1] if i + 1 < len(args) else ""
                 i += 1
             if name == "repo":
                 remote = val
         elif a.startswith("-") and len(a) > 1:
-            if a.find("o") == len(a) - 1:  # -o takes the next word
-                i += 1
+            for j, ch in enumerate(a[1:]):
+                force = "-f" if ch == "f" else force
+                if ch == "o":  # the rest of the word, or the next one, is its value
+                    i += j == len(a) - 2
+                    break
         else:
             positional.append(a)
         i += 1
@@ -911,6 +928,12 @@ def check_push(args: list[str], cwd: str) -> None:
                 f"direct push to {dst} is not allowed",
                 "git.push-protected",
             )
+        force = force or ("a + refspec" if spec.startswith("+") else "")
+    if force:
+        raise Ask(
+            f"git push with {force} can overwrite commits on the remote branch",
+            "git.force-push",
+        )
 
 # ---------------------------------------------------------------- docker
 
@@ -1226,15 +1249,24 @@ def walk(
                 run_cwd = os.path.join(run_cwd, os.path.expanduser(argv[1]))
             elif name == "git" and "git" in groups:
                 where = os.path.join(run_cwd, cmd.chdir) if cmd.chdir else run_cwd
-                check_git(argv, where, ctx)
+                later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
-                check_docker(argv, run_cwd)
+                later(ctx, check_docker, argv, run_cwd)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
                     walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
     if "sql" in groups:
-        check_sql(pipes, raw)
+        later(ctx, check_sql, pipes, raw)
+
+
+def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
+    """Run a check; a question it raises waits until the whole command is
+    checked, so a refusal further on still wins."""
+    try:
+        check(*args)
+    except Ask as exc:
+        ctx.setdefault("ask", exc)
 
 
 def guard(cmd: str, cwd: str, groups: set[str]) -> None:
@@ -1251,6 +1283,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None
+    if "ask" in ctx:
+        raise ctx["ask"]
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql"}
 
