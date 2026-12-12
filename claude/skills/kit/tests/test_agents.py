@@ -222,9 +222,10 @@ def test_the_judge_reads_what_its_brief_names():
         "A `changes` brief: start from your last counted result and the delta; "
         "read only what changed and what it touches.",
         "First check that your own items of your last counted result are fixed.",
-        "Give evidence for every item that names a place: a `file:line` (with a "
-        "quote from the work if it helps), or the plan section or criterion it "
-        "misses. An answer with an item that names none of these is refused.",
+        "The evidence of every item names a place: a `file:line` (with a quote "
+        "from the work if it helps), or the plan section or criterion it misses, "
+        "by its heading, number or quoted name (`plan.md ## Steps`, `criterion 2`). "
+        "An answer with an item that names none of these is refused.",
         'Before you give a 10, read the whole work again and answer "read": "full".',
         "Your score is 10 minus named items",
         "List every gap you can find in this round, not the top few.",
@@ -252,6 +253,20 @@ def test_the_judge_reads_the_hunks_and_stops_at_the_cap():
         "In a round whose brief asks for every touched file whole, the cap does "
         "not hold. Nor does it hold for the whole read before a 10.",
         "`unread`",
+        'When you judged a `full` build brief from the hunks alone, answer '
+        '`"read": "hunks"`.',
+        "`hunks` (the hunks of a `full` build brief)",
+    ):
+        assert words in text, words
+
+
+def test_the_judge_of_a_stack_reads_stack_md_first_and_names_the_pull_request():
+    text = flat(parts("kit-judge.md")[1])
+    for words in (
+        "A stack brief judges a stack of pull requests: read `stack.md` before "
+        "`hunks.patch`.",
+        'Every item names the pull request it belongs to in `"pr"`',
+        "`pr` (in a stack brief, on every item)",
     ):
         assert words in text, words
 
