@@ -1,6 +1,7 @@
 """ship.py and a pull request of a judged stack: the stack gate and the move of
 the pull requests above it after a merge."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,14 @@ import pytest
 from test_ship import BRANCH, Sandbox, gates, last_line
 
 STACK = Path(__file__).resolve().parents[1] / "ship_stack.py"
+LOOP_TEXT = Path(__file__).resolve().parents[2] / "judge-loop" / "loop_text.py"
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(f"cap_of_{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def stack_state(
@@ -168,13 +177,49 @@ def test_the_newest_stack_state_counts(sb):
     assert stack_gate(sb)["state"] == "pass"
 
 
-def test_a_damaged_state_is_passed_over(sb):
+def bad_state(sb, text):
     path = sb.work / "docs" / "loops" / "bad" / "build"
     path.mkdir(parents=True)
-    (path / "state.json").write_text("{not json")
+    (path / "state.json").write_text(text)
     exclude = sb.work / ".git" / "info" / "exclude"
     exclude.write_text(exclude.read_text() + "docs/\n")
-    assert stack_gate(sb)["detail"] == "not in a judged stack"
+
+
+def test_a_damaged_state_holds_the_gate(sb):
+    bad_state(sb, "{not json")
+    got = stack_gate(sb)
+    assert got["state"] == "fail", got
+    assert "docs/loops/bad/build/state.json (not JSON)" in got["detail"]
+    assert got["detail"].endswith("repair it or move it away, then ship again")
+
+
+def test_a_loop_without_a_stack_passes(sb):
+    path = stack_state(sb)
+    st = json.loads(path.read_text())
+    del st["stack"]
+    path.write_text(json.dumps(st))
+    got = stack_gate(sb)
+    assert got["state"] == "pass" and got["detail"] == "not in a judged stack"
+
+
+def test_the_state_cap_is_the_loops():
+    assert load(STACK).MAX_STATE == load(LOOP_TEXT).MAX_STATE
+
+
+def test_a_state_over_four_mib_is_still_read(sb):
+    path = stack_state(sb, items={"general:1": item(7)}, pad="x" * 4 * 1024 * 1024)
+    assert 4 * 1024 * 1024 < path.stat().st_size <= load(STACK).MAX_STATE
+    got = stack_gate(sb)
+    assert got["state"] == "fail", got
+    assert got["detail"].startswith("1 item open at or below #7 (general:1)")
+
+
+def test_a_state_over_the_cap_holds_the_gate(sb):
+    cap = load(STACK).MAX_STATE
+    stack_state(sb, pad="x" * cap)
+    got = stack_gate(sb)
+    assert got["state"] == "fail", got
+    assert f"over the cap of {cap} bytes" in got["detail"]
 
 
 def test_merge_is_held_by_the_stack_gate(sb):
