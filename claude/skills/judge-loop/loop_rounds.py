@@ -23,8 +23,9 @@ after it, UTF-8 without a byte order mark, at most 200 kB:
   characters; "check" is the check that proves the fix);
   an improvement may carry "needed_for_10": false when you would give a 10
   without it; an unmarked improvement is a reason for a score below 10;
-  "read" (optional): "full", "changes" or "part" (you stopped before the end),
-  what you read in this round; without it, the read of this brief;
+  "read" (optional): "full" (the whole work), "changes" (the delta), "hunks"
+  (you judged a build from its hunks alone) or "part" (you stopped before the
+  end), what you read in this round; without it, the read of this brief;
   "unread" (optional): with "part", what you did not finish (a string, not
   empty, at most 2000 characters);
   "still_open" (optional): the ids open in your last counted result that you

@@ -137,7 +137,8 @@ kit used to ship, so those parts are gone.
 - A build judge reads `hunks.patch` first: the changed hunks with five lines
   of context, without the lines that only moved. Then `map.md`, its last
   result and `criteria.md`; it opens a source file only for a fact the hunks
-  do not show, and stops at about 30 tool calls with `"read": "part"`. A 10
+  do not show and answers `"read": "hunks"`, or stops at about 30 tool calls
+  with `"read": "part"`. A 10
   still needs every file the change touches read whole, and that read is not
   capped.
 - The `CLAUDE.md` template gains a "Plan, build, judge" section with the rules

@@ -248,6 +248,9 @@ def test_the_judge_reads_the_hunks_and_stops_at_the_cap():
         "In a round whose brief asks for every touched file whole, the cap does "
         "not hold. Nor does it hold for the whole read before a 10.",
         "`unread`",
+        'When you judged a `full` build brief from the hunks alone, answer '
+        '`"read": "hunks"`.',
+        "`hunks` (the hunks of a `full` build brief)",
     ):
         assert words in text, words
 
