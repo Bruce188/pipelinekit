@@ -139,10 +139,10 @@ bash scripts/install.sh            # add --no-serena to skip serena, --git-hooks
 
 You can safely run the installer again to update. It:
 
-1. copies the hooks, git hooks, skills, the agents `kit-planner` (Opus),
-   `kit-builder` (Opus) and `kit-judge` (Fable, read-only) and
-   `config/never-stage.txt` into `~/.claude`, overwriting them in place without
-   moving the directory. A copy of your own under
+1. copies the hooks, git hooks, skills (their tests stay in the checkout), the
+   agents `kit-planner` (Opus), `kit-builder` (Opus) and `kit-judge` (Fable,
+   read-only) and `config/never-stage.txt` into `~/.claude`, overwriting them in
+   place without moving the directory. A copy of your own under
    `~/.claude/skills/frontend-design`, or an agent file of your own with one of
    the three names, that differs from the kit's is moved to
    `~/.claude/pipelinekit/backup/` once; other files in `~/.claude/agents/` are
