@@ -698,6 +698,14 @@ def test_remote_url_loses_its_credentials():
     )
     assert strip("https://example.com/o/r.git") == "https://example.com/o/r.git"
     assert strip("git@example.com:o/r.git") == "git@example.com:o/r.git"
+    for url in (
+        "https://user:pass/word@example.com/o/r.git",
+        "https://token@example.com/o/r.git?x=1#y",
+        "https://example.com/o/r.git;tok=1",
+        "https://example.com/o/r.git%3Ftok=1",
+        "https://example.com/o/r.git%23tok",
+    ):
+        assert strip(url) == "https://example.com/o/r.git", url
 
 
 # ---------------------------------------------------------------- manifest

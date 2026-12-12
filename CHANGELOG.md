@@ -320,6 +320,14 @@ kit used to ship, so those parts are gone.
 - `/kit` Activity: an unreadable or unrotated log is a `[warn]`, skipped lines
   and events dated after now are counted, a large log is read from its end,
   and `--days` and `--session` refuse values such as ` 7 `, `+7` and `''`.
+- Event log: a URL in a reason loses a password that holds a `/`, path
+  parameters such as `;tok=`, and a query or fragment written as `%3F` or
+  `%23`; the Hangul fillers, the Mongolian vowel separator and the blank
+  Braille pattern are dropped; a session id or working directory that is not
+  a string is stored empty. The manifest's `origin` loses the same parts of
+  the remote URL. The hooks read and write UTF-8 whatever the locale says, and
+  the `commit-msg.emoji` refusal no longer names the emoji, so it is printed
+  and logged under any locale.
 
 ### Removed
 
