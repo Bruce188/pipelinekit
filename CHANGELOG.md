@@ -225,6 +225,18 @@ kit used to ship, so those parts are gone.
   `PIPELINEKIT_ALLOW_SECRET=1` no longer skips the secret scan: the scan runs,
   and the override lets a finding or a failed scan through and is logged only
   then, not for every commit.
+- `bash-guard.py` reads git options and aliases the way git does: a prefix
+  of a long option (`--no-ver`) counts as the option, and an alias is checked
+  as the command it stands for. It refuses what it cannot see through (an
+  alias that runs a shell command, an `include` setting, `git config --edit`;
+  `[git.config-indirect]`), `HOME`, `XDG_CONFIG_HOME` or `GIT_CONFIG_*`
+  changed in a command that runs git (`[git.config-environment]`), and
+  `git commit-tree` and `git fast-import` (`[git.hookless-commit]`). A
+  human-only override variable is refused however a command that runs git
+  sets or names it. `git update-index --add` and `--cacheinfo` go through the
+  never-stage list, which matches in any case where `core.ignorecase` is
+  set. The shell reading moved to `shellwords.py`, a hook helper `/kit`
+  checks for.
 
 ### Added
 
