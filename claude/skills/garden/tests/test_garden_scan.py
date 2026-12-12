@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -204,9 +205,15 @@ def test_a_scan_that_fails_says_so_in_one_line_and_exits_0(
     line = garden_line("checks = scan_checks(project)")
     assert out == (
         f"garden scan: internal error (RuntimeError, line {line}); "
-        "not measured. Say so and go on without it.\n"
+        "nothing was measured\n"
     )
     assert err == ""
+    # The skill finds this line by the start it quotes, and stops.
+    skill = (HELPER.parent / "SKILL.md").read_text(encoding="utf-8")
+    bullet = next(s for s in skill.splitlines() if s.startswith("- **The scan.**"))
+    start = re.search(r"starts with `([^`]+)`", bullet).group(1)
+    assert out.startswith(start)
+    assert "nothing was measured" in bullet and "and stop" in bullet
 
 
 @pytest.mark.parametrize(
@@ -231,12 +238,51 @@ def test_an_unexpected_error_is_one_line_with_its_class_and_line(
         raise KeyError("planted text that must not be shown")
 
     monkeypatch.setattr(garden, target, broken)
-    assert garden.main(args) == 2
+    assert garden.main(args) == 70
     out, err = capsys.readouterr()
     assert out == ""
     assert err == (
         f"{args[0]}: internal error (KeyError, line {garden_line(*where)}); "
         "run it again, and report this line if it comes back\n"
+    )
+    skill = (HELPER.parent / "SKILL.md").read_text(encoding="utf-8")
+    # The skill names the start of this line.
+    assert f"`{args[0]}: internal error`" in skill
+
+
+@pytest.mark.parametrize(
+    "target, where, what",
+    [
+        (
+            "save_timing",
+            ("save_timing(project, label, seconds, code", 1),
+            "the duration was not kept",
+        ),
+        (
+            "ensure_excluded",
+            ("ensure_excluded(project)", 3),
+            "docs/garden/ was not added to .git/info/exclude",
+        ),
+    ],
+)
+def test_a_fault_after_the_command_ran_keeps_its_result_and_exit_code(
+    monkeypatch, capsys, tmp_path, target, where, what
+):
+    # The command ran: an exit 70 here would have the skill run it again.
+    monkeypatch.syspath_prepend(str(HELPER.parent))
+    monkeypatch.chdir(tmp_path)
+    import garden
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("planted text that must not be shown")
+
+    monkeypatch.setattr(garden, "run_timed", lambda *_a: (1.5, 3, False))
+    monkeypatch.setattr(garden, target, broken)
+    assert garden.main(["time", "--label", "t", "--", "true"]) == 3
+    out, err = capsys.readouterr()
+    assert out == "t: 1.5 s, exit 3\n"
+    assert err == (
+        f"time: internal error (KeyError, line {garden_line(*where)}); {what}\n"
     )
 
 

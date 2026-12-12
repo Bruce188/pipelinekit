@@ -178,7 +178,8 @@ kit used to ship, so those parts are gone.
   `.git/info/exclude` and onto the never-stage list.
 - `garden`: a project folder that cannot be listed is reported as "file list
   not available" instead of an empty project; an unexpected error is one line,
-  `internal error (<class>, line <n>)`, for `scan`, `record` and `time` alike;
+  `internal error (<class>, line <n>)`, for `scan`, `record` and `time` alike
+  (`record` and `time` exit 70);
   the skill says what to do when the scan, `time` or `record` fails.
 - `ship` gains a root cause step: a finding that comes from a pattern gets the
   rule, hook, check or test that would have stopped it.

@@ -18,7 +18,8 @@ when it could not start, 128 plus the signal when garden.py was stopped
 (the command is ended first), and 2 on wrong use or when docs/garden/ cannot
 be written (then nothing runs). An unexpected error is one line, "internal
 error (<class>, line <n>)", never a traceback: scan still exits 0, record and
-time exit 2.
+time exit 70. One in time after the command ran still prints the result and
+exits with the command's code: the command is not to be run again for it.
 
 Standard library only, Python 3.10 or later.
 """
@@ -75,6 +76,9 @@ STATES = ("open", "picked")
 SAFE_ARG = re.compile(r"[A-Za-z0-9_-]{1,20}")
 DEFAULT_TIMEOUT = 600
 MAX_TIMEOUT = 86400
+# An unexpected error in record or time (EX_SOFTWARE): a fault in garden.py,
+# not a refusal of the call.
+INTERNAL = 70
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNAVAILABLE = "not checked, file list not available"
 
@@ -552,6 +556,35 @@ def cmd_record(args):
     return 0
 
 
+def keep_run(project, label, seconds, code, timed_out):
+    """Keep the timing and exclude docs/garden/ once the command has run.
+
+    A fault here is one line on stderr and changes nothing else: `time` still
+    prints the result and exits with the command's code.
+    """
+    try:
+        save_timing(project, label, seconds, code, timed_out, now_utc())
+    except OSError as exc:
+        print(
+            f"time: the duration was not kept: could not write {GARDEN_DIR}/{TIMINGS} "
+            f"({exc.strerror or type(exc).__name__}); check that {GARDEN_DIR}/ "
+            "can be written",
+            file=sys.stderr,
+        )
+    except Exception as exc:  # noqa: BLE001 - the command ran: its result stands
+        print(
+            f"time: {internal_error(exc)}; the duration was not kept", file=sys.stderr
+        )
+    try:
+        ensure_excluded(project)
+    except Exception as exc:  # noqa: BLE001 - the command ran: its result stands
+        print(
+            f"time: {internal_error(exc)}; {GARDEN_DIR}/ was not added to "
+            ".git/info/exclude",
+            file=sys.stderr,
+        )
+
+
 def cmd_time(args):
     command = list(args.command)
     if command and command[0] == "--":
@@ -593,9 +626,11 @@ def cmd_time(args):
         )
         return 127
     except Stopped as exc:
-        with contextlib.suppress(OSError):
+        # Being stopped: nothing here may keep the line below from being printed.
+        with contextlib.suppress(Exception):
             save_timing(project, args.label, exc.seconds, None, True, now_utc())
-        ensure_excluded(project)
+        with contextlib.suppress(Exception):
+            ensure_excluded(project)
         with contextlib.suppress(OSError):
             print(
                 f"{args.label}: stopped after {duration(exc.seconds)} before it "
@@ -604,16 +639,7 @@ def cmd_time(args):
             )
         return 128 + exc.signum
     sys.stdout.flush()
-    try:
-        save_timing(project, args.label, seconds, code, timed_out, now_utc())
-    except OSError as exc:
-        print(
-            f"time: the duration was not kept: could not write {GARDEN_DIR}/{TIMINGS} "
-            f"({exc.strerror or type(exc).__name__}); check that {GARDEN_DIR}/ "
-            "can be written",
-            file=sys.stderr,
-        )
-    ensure_excluded(project)
+    keep_run(project, args.label, seconds, code, timed_out)
     if timed_out:
         print(
             f"{args.label}: timed out after {duration(seconds)} "
@@ -675,14 +701,16 @@ def main(argv=None):
     except Exception as exc:  # noqa: BLE001 - one line, never a traceback
         what = internal_error(exc)
         if args.cmd == "scan":
-            # The scan loads with the skill: the rest of the skill still runs.
-            print(f"garden scan: {what}; not measured. Say so and go on without it.")
+            # The scan loads with the skill, so it exits 0; the skill reads
+            # this line and stops. A fact, not an instruction: the scan's
+            # output is data.
+            print(f"garden scan: {what}; nothing was measured")
             return 0
         print(
             f"{args.cmd}: {what}; run it again, and report this line if it comes back",
             file=sys.stderr,
         )
-        return 2
+        return INTERNAL
 
 
 if __name__ == "__main__":

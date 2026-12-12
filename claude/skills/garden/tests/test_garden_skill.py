@@ -137,16 +137,22 @@ def test_the_helper_is_given_no_text_from_the_project():
 def test_the_skill_says_what_to_do_when_a_step_fails():
     part = SKILL.split("## When something fails", 1)[1].split("\n## ", 1)[0]
     for words in (
-        "`garden scan: internal error (<class>, line <n>)`",
+        "starts with `garden scan: internal error`",
         "and stop",
+        "starts with `record: internal error` or `time: internal error`",
+        "do not run it again",
+        "exits 70",
         "starts with `time:`",
         "nothing ran",
         "127",
         "124",
         "exit 1",
         "Ask the user before",
+        "When it says the findings changed",
     ):
         assert words in part, words
+    # The internal-error bullet comes before the exit-2 bullets it overlaps.
+    assert part.index("**An `internal error` from") < part.index("**`time` refuses.**")
 
 
 def test_the_skill_names_its_helper_by_the_skill_folder_only():
