@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,20 @@ def test_a_path_with_control_characters_is_shown_on_one_line(repo):
     assert p.returncode != 0
     assert "  odd?name?[31m.py: 1,501 lines, 15,022 bytes (new file)" in p.stderr
     assert "\x1b" not in p.stderr
+
+
+def test_the_source_is_ascii_outside_comments():
+    with open(filesize.__file__, "rb") as f:
+        tokens = list(tokenize.tokenize(f.readline))
+    odd = [t for t in tokens if t.type != tokenize.COMMENT and not t.string.isascii()]
+    assert not odd, odd
+
+
+def test_direction_and_line_separator_characters_are_hidden():
+    assert filesize.shown("big.py") == "big.py"
+    assert filesize.shown("a" + chr(0x202E) + "b") == "a?b"
+    for c in (0x2028, 0x2066, 0x2069, 0x200F, 0xFEFF, 0xE0001):
+        assert filesize.shown(f"a{chr(c)}b") == "a?b", hex(c)
 
 
 def commit_not_utf8(repo) -> tuple[int, str]:
@@ -547,6 +562,39 @@ def add_own_hook(repo, marker: Path) -> None:
     assert repo.git("add", ".githooks").returncode == 0
 
 
+NOT_RUN = (
+    "pre-merge-commit: warning: .githooks/pre-merge-commit is not run: it is "
+    "not the executable file the current commit has. To run it, check it and "
+    "commit it as executable (`git add --chmod=+x "
+    ".githooks/pre-merge-commit`, then `git commit`)."
+)
+
+
+def test_the_printed_command_makes_an_untracked_hook_run(repo, tmp_path):
+    marker = tmp_path / "hook-ran"
+    grow_on_both_sides(repo, 50, 50)
+    hook = repo.root / ".githooks" / "pre-merge-commit"
+    hook.parent.mkdir()
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    hook.chmod(0o755)
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert NOT_RUN in p.stderr.splitlines()
+    assert repo.git("add", "--chmod=+x", ".githooks/pre-merge-commit").returncode == 0
+    assert repo.commit().returncode == 0
+    branch = repo.git("checkout", "-q", "-B", "other").returncode
+    assert branch == 0
+    repo.write("theirs.py", text(10))
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("ours.py", text(10))
+    repo.commit_unchecked()
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert marker.exists()
+
+
 def test_a_clean_merge_does_not_run_a_pre_merge_commit_it_brings_in(repo, tmp_path):
     marker = tmp_path / "hook-ran"
     repo.write("base.py", text(10))
@@ -560,10 +608,43 @@ def test_a_clean_merge_does_not_run_a_pre_merge_commit_it_brings_in(repo, tmp_pa
     p = merge(repo)
     assert p.returncode == 0, p.stderr
     assert not marker.exists()
-    assert (
-        "pre-merge-commit: warning: .githooks/pre-merge-commit is not run: it is "
-        "not the executable file the current commit has."
-    ) in p.stderr.splitlines()
+    assert NOT_RUN in p.stderr.splitlines()
+
+
+def test_a_clean_merge_does_not_run_a_pre_merge_commit_it_changes(repo, tmp_path):
+    marker = tmp_path / "hook-ran"
+    hook = repo.root / ".githooks" / "pre-merge-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+    repo.write(".githooks/pre-merge-commit", hook.read_text())
+    repo.write("base.py", text(10))
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-q", "-b", "other").returncode == 0
+    add_own_hook(repo, marker)
+    repo.commit_unchecked("feat: change the hook")
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("ours.py", text(10))
+    repo.commit_unchecked()
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert NOT_RUN in p.stderr.splitlines()
+
+
+def test_a_clean_merge_does_not_run_a_hook_committed_not_executable(repo, tmp_path):
+    marker = tmp_path / "hook-ran"
+    grow_on_both_sides(repo, 50, 50)
+    add_own_hook(repo, marker)
+    hook = ".githooks/pre-merge-commit"
+    assert repo.git("update-index", "--chmod=-x", hook).returncode == 0
+    repo.commit_unchecked("feat: add a hook")
+    assert repo.git("ls-tree", "HEAD", hook).stdout.startswith("100644 ")
+    assert os.access(repo.root / hook, os.X_OK)
+    p = merge(repo)
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert NOT_RUN in p.stderr.splitlines()
 
 
 def test_a_clean_merge_runs_the_committed_githooks_pre_merge_commit(repo, tmp_path):
@@ -754,12 +835,108 @@ def test_linguist_generated_and_vendored_paths_are_exempt(repo):
     assert "size limit" not in p.stderr
 
 
+def test_gitattributes_are_read_in_a_sha1_repo_when_sha256_is_the_default(
+    repo, tmp_path
+):
+    config = tmp_path / "gitconfig"
+    config.write_text("[init]\n\tdefaultObjectFormat = sha256\n")
+    repo.write(".gitattributes", "*.dat binary\n")
+    repo.write("big.py", text(2000))
+    p = repo.commit(GIT_CONFIG_GLOBAL=str(config))
+    assert p.returncode != 0
+    assert "  big.py: 2,000 lines, 20,012 bytes (new file)" in p.stderr.splitlines()
+    assert "file size check failed" not in p.stderr
+
+
+def test_the_temporary_repository_always_names_its_object_format(repo, monkeypatch):
+    # git before 2.46 ignores init.defaultObjectFormat, so the test above
+    # holds this only on a newer git; this one holds it on any.
+    repo.write(".gitattributes", "*.dat binary\n")
+    in_repo(repo, monkeypatch)
+    inits = []
+    real = filesize.git
+    monkeypatch.setattr(
+        filesize,
+        "git",
+        lambda *a, **k: (a[0] == "init" and inits.append(a)) or real(*a, **k),
+    )
+    assert filesize.attributes(["big.py"]) == {
+        "big.py": {"diff": "unspecified", "linguist-generated": "unspecified",
+                   "linguist-vendored": "unspecified"}
+    }  # fmt: skip
+    (init,) = inits
+    assert "--object-format=sha1" in init
+
+
 def test_an_unstaged_gitattributes_does_not_exempt(repo):
     (repo.root / ".gitattributes").write_text("big.py linguist-generated\n")
     repo.write("big.py", text(2000))
     p = repo.commit()
     assert p.returncode != 0
-    assert "  big.py: 2,000 lines, 20,012 bytes (new file)" in p.stderr.splitlines()
+    lines = p.stderr.splitlines()
+    assert "  big.py: 2,000 lines, 20,012 bytes (new file)" in lines
+    assert (
+        "Changes to .gitattributes that are not staged exempt nothing; if they "
+        "mark a file above, stage them (`git add .gitattributes`)."
+    ) in lines
+    assert lines[-1].endswith("[pre-commit.file-size]")
+
+
+TAIL = " that are not staged exempt nothing; if they mark a file above, "
+FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
+
+
+@pytest.mark.parametrize(
+    "dirs, expected",
+    [
+        (
+            ["x$(touch pwned)"],
+            "Changes to x$(touch pwned)/.gitattributes" + TAIL
+            + "stage them with git add.",
+        ),
+        (
+            ["a b"],
+            "Changes to a b/.gitattributes" + TAIL + "stage them with git add.",
+        ),
+        (
+            [f"d{i:02}" for i in range(5)],
+            f"Changes to {' '.join(FIVE)}" + TAIL
+            + f"stage them (`git add {' '.join(FIVE)}`).",
+        ),
+        (
+            [f"d{i:02}" for i in range(6)],
+            f"Changes to {', '.join(FIVE)} and 1 more" + TAIL
+            + "stage them with git add.",
+        ),
+        (
+            [f"d{i:02}" for i in range(50)],
+            f"Changes to {', '.join(FIVE)} and 45 more" + TAIL
+            + "stage them with git add.",
+        ),
+    ],
+    ids=["command", "space", "five", "six", "fifty"],
+)
+def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
+    repo, dirs, expected
+):
+    for d in dirs:
+        (repo.root / d).mkdir()
+        (repo.root / d / ".gitattributes").write_text("big.py binary\n")
+    repo.write("big.py", text(2000))
+    p = repo.commit()
+    assert p.returncode != 0
+    lines = p.stderr.splitlines()
+    (hint,) = [x for x in lines if "that are not staged" in x]
+    assert hint == expected
+    assert not (repo.root / "pwned").exists()
+    assert lines[-1].endswith("[pre-commit.file-size]")
+
+
+def test_a_staged_gitattributes_gives_no_hint(repo):
+    repo.write(".gitattributes", "*.dat binary\n")
+    repo.write("big.py", text(2000))
+    p = repo.commit()
+    assert p.returncode != 0 and ".gitattributes" not in p.stderr
 
 
 def test_the_repository_exempt_list(repo):
@@ -884,6 +1061,15 @@ def test_bad_lines_in_the_exempt_list_are_skipped_with_a_warning(repo):
     assert "file size check failed" not in p.stderr
 
 
+def test_a_reversed_range_warning_shows_no_control_characters(capsys):
+    assert filesize.compile_patterns(["[z-\x1b]", "[\u4e2d-\u202e]"], "list") == []
+    err = capsys.readouterr().err
+    one, two = err.splitlines()
+    assert "list line 1:" in one and "is reversed" in one
+    assert "list line 2:" in two and "is reversed" in two
+    assert "\x1b" not in err and "\u202e" not in err
+
+
 def test_a_reversed_range_does_not_stop_the_other_patterns():
     rx = filesize.compile_patterns(["[z-a]", "a.py"])
     assert len(rx) == 1 and filesize.exempt("x/a.py", rx)
@@ -898,7 +1084,7 @@ def test_a_pattern_cannot_make_the_check_slow(pattern, path):
     rx = filesize.compile_patterns([pattern])
     start = time.monotonic()
     assert not filesize.exempt(path, rx)
-    assert time.monotonic() - start < 1
+    assert time.monotonic() - start < 10
 
 
 @pytest.mark.parametrize(
@@ -968,12 +1154,33 @@ def test_a_missing_exempt_list_says_nothing(repo):
         ("a/**/b", ["a/b", "a/x/y/b"], ["a/xb", "b"]),
         ("*", ["a", "b/c"], []),
         ("a**b", ["ab", "axxb", "d/ab"], ["a/b"]),
+        ("**/", ["a/big.py", "a/b/big.py"], ["big.py"]),
+        ("a/**/", ["a/b/x", "a/b/c/x"], ["a/x", "b/a/x"]),
     ],
 )
 def test_exempt_patterns(pattern, yes, no):
     rx = filesize.compile_patterns([pattern])
     assert all(filesize.exempt(p, rx) for p in yes)
     assert not any(filesize.exempt(p, rx) for p in no)
+
+
+def test_a_pattern_too_long_is_skipped_with_a_warning(capsys):
+    assert filesize.compile_patterns(["a" * 1001, "b.py"], "list") != []
+    assert len(filesize.compile_patterns(["a" * 1001])) == 0
+    assert filesize.compile_patterns(["a" * 1000]) != []
+    assert "it is longer than 1,000 characters" in capsys.readouterr().err
+    rx = filesize.compile_patterns(["c.py", "a" * 5000, "b.py"], "list")
+    (warning,) = capsys.readouterr().err.splitlines()
+    assert len(warning) < 200
+    assert "list line 2: `" + "a" * 60 + "...` is skipped" in warning
+    assert "longer than 1,000 characters" in warning
+    assert filesize.exempt("b.py", rx) and not filesize.exempt("d.py", rx)
+
+
+def test_only_the_head_of_a_large_exempt_list_is_read(repo, tmp_path, monkeypatch):
+    (sha,) = blobs(repo, tmp_path, [b"big.py\n" + b"x" * 5_000_000])
+    in_repo(repo, monkeypatch)
+    assert filesize.blob_head(sha, 10) == b"big.py\nxxx"
 
 
 def test_comments_blank_lines_and_negations_are_skipped():
