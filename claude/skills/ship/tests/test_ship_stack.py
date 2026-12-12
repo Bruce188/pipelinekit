@@ -162,7 +162,14 @@ class Stack:
         ).split()[0]
 
     def refs(self):
-        return git(self.work, "for-each-ref", "--format=%(refname) %(objectname)")
+        # git 2.48+ adds refs/remotes/<remote>/HEAD on fetch
+        # (remote.<name>.followRemoteHEAD); that is not a change the command made.
+        out = git(self.work, "for-each-ref", "--format=%(refname) %(objectname)")
+        return "\n".join(
+            r
+            for r in out.splitlines()
+            if not (r.startswith("refs/remotes/") and r.split()[0].endswith("/HEAD"))
+        )
 
     def heads(self):
         return [r for r in self.refs().splitlines() if r.startswith("refs/heads/")]
