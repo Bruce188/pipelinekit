@@ -18,6 +18,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 | `scripts/verify.sh` | Post-install checks: runs `claude/skills/kit/check.py`, then greps for personal paths |
 | `scripts/ci-report.sh` | Opens or updates the issue for a failed scheduled CI run (the `report` job in `.github/workflows/ci.yml`); test in `tests/test_ci_report.sh` |
 | `tests/test_install.sh` | Installer test in a throwaway HOME |
+| `tests/test_install_serena.sh` | The installer's serena step, against a fake `uv` and `serena` |
 | `docs-source/` | Markdown sources for the docs site |
 | `documentation/` | Rendered HTML docs; regenerate with `python3 claude/skills/docs-writer/render.py` |
 
@@ -26,7 +27,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 - Hooks stay stdlib-only (bash, python3); no new runtime deps.
 - Every hook change runs its test in `claude/hooks/tests/`.
 - A refusal carries a rule id (`group.name`) and is logged through `kitlog.py`, never with the command text. Every id is listed in `docs-source/components.md`; a test holds that.
-- Installer changes run `bash tests/test_install.sh`.
+- Installer changes run `bash tests/test_install.sh` and `bash tests/test_install_serena.sh`.
 - Self-check changes run `python3 -m pytest -q claude/skills/kit/tests`. A new hook or skill goes into the lists at the top of `check.py`, with a live probe for a hook. The update check only informs: it never adds a `[fail]` or `[warn]`, and `update.py` changes a checkout by fast-forward only.
 - Changes to the ship skill run `python3 -m pytest -q claude/skills/ship/tests`. `ship.py` gets no way past a review or branch protection (no `--admin`); a test holds that.
 - Changes to the judge-loop skill run `python3 -m pytest -q claude/skills/judge-loop/tests`.
