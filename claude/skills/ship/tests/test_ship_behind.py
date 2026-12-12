@@ -799,7 +799,7 @@ def test_the_docs_say_a_name_that_is_not_plain_gets_no_command(rel):
 
 @pytest.mark.parametrize(
     "rel",
-    ["docs-source/components.md", "CHANGELOG.md", "documentation/components.html"],
+    ["docs-source/shipping.md", "CHANGELOG.md", "documentation/shipping.html"],
 )
 def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
     text = repo_text(rel)
