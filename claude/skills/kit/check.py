@@ -550,9 +550,7 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                if check_wiring:
-                    first = check_wiring.program(cmd or "")
-                elif hook_command:
+                if hook_command:
                     first = hook_command.program(cmd or "")
                 else:
                     first = ((cmd or "").split() or [""])[0]

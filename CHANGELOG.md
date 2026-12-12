@@ -308,7 +308,9 @@ kit used to ship, so those parts are gone.
 - `/kit` names `core.hooksPath` and the checkout once, as plain paths:
   lines the installer repairs point at the `Repair:` line, which is shown
   for them too, and `--json` no longer has `kit.checkout`. A hook command's
-  file is read as a shell reads it and shown without quotes.
+  file is read as a shell reads it and shown without quotes; the installer
+  and the check for a kit hook wired twice read it the same way, so
+  `bash-guard.py;echo x` is the kit hook to all three.
 - The session-start line says its count comes from the quick check.
 - `/kit` warns when the SessionStart entry of `session-check.py` has
   another type or timeout than the installer wrote, or when

@@ -3,8 +3,8 @@
 Part of the self-check (check.py). A path the report repeats from
 settings.json, the git config or the install manifest is shown only when it
 reads as a plain path: no shell quoting, no punctuation, nothing that draws
-as something else. The program a hook command runs is read the way a shell
-reads it, so quotes and what follows a `;` or `&&` are not part of it.
+as something else. The program a hook command runs comes from hook_command,
+which reads it the way a shell does.
 
 Two settings switch kit hooks off without removing them: a SessionStart entry
 of session-check.py whose type or timeout is no longer the one the installer
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 
 import hook_command
 
@@ -29,8 +28,6 @@ _PART = r"[A-Za-z0-9._@+=,~-]+"
 # Parts of letters, digits and ._@+=,~- joined by / or one space.
 PLAIN_PATH = re.compile(rf"/?{_PART}(?:(?:/| ){_PART})*/?|/")
 PLAIN_TYPE = re.compile(r"[A-Za-z]{1,20}")
-# What a shell takes as the end of one command.
-OPERATOR = re.compile(r"[();<>|&]+")
 
 
 def shown_path(value: object) -> str:
@@ -38,41 +35,6 @@ def shown_path(value: object) -> str:
     if not isinstance(value, str) or len(value) > MAX_PATH:
         return ""
     return value if PLAIN_PATH.fullmatch(value) else ""
-
-
-def words(command: str) -> list[str]:
-    """The words of the command's first part, quotes removed, as a shell splits them.
-
-    Any kind of space separates words, as hook_command reads them. A command
-    a shell cannot split (an open quote) is split at spaces.
-    """
-    text = "".join(" " if ch.isspace() else ch for ch in command)
-    try:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        found = list(lexer)
-    except ValueError:
-        return [w.strip("'\"") for w in text.split()]
-    for i, w in enumerate(found):
-        if OPERATOR.fullmatch(w):
-            return found[:i]
-    return found
-
-
-def program(command: str) -> str:
-    """The file the command runs: its first word, or the script an interpreter gets."""
-    found = words(command)
-    if not found:
-        return ""
-    if hook_command.INTERPRETER.fullmatch(os.path.basename(found[0])):
-        for w in found[1:]:
-            name = os.path.basename(w)
-            if hook_command.INTERPRETER.fullmatch(name):
-                continue
-            if hook_command.BEFORE_SCRIPT.fullmatch(w):
-                continue
-            return w
-    return found[0]
 
 
 def session_entries(settings: dict, hooks_dir: str) -> list[dict]:
@@ -87,7 +49,9 @@ def session_entries(settings: dict, hooks_dir: str) -> list[dict]:
             command = h.get("command") if isinstance(h, dict) else None
             if not isinstance(command, str):
                 continue
-            script = os.path.normpath(hook_command.expand(program(command) or "."))
+            script = os.path.normpath(
+                hook_command.expand(hook_command.program(command) or ".")
+            )
             if script == os.path.join(where, SESSION_HOOK):
                 found.append(h)
     return found
