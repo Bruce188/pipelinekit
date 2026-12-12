@@ -22,7 +22,7 @@ def next_text(loop):
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
     if st.get("waiting"):
-        return "build other stacks; loop.py brief once the judges can run again."
+        return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             return (
