@@ -195,6 +195,24 @@ def test_the_fixer_rules(name):
         assert words in text, words
 
 
+LINT_RULE = (
+    "run the lint commands of the `lint` job in the project's CI workflow "
+    "(`.github/workflows/ci.yml`, where it has one) locally, exactly as that "
+    "job runs them, and fix what they find"
+)
+
+
+def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
+    text = flat(parts("kit-builder.md")[1])
+    assert "Before every commit, " + LINT_RULE in text
+    assert "a push must never carry a lint error a local run would catch" in text
+
+
+def test_the_planner_gets_no_lint_rule():
+    # The planner has no shell and never pushes; only the plan is its work.
+    assert "lint" not in flat(parts("kit-planner.md")[1])
+
+
 SHELL_RULES = ("shell commands", "run the whole suite", "run only the tests")
 
 

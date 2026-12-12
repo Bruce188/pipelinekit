@@ -15,6 +15,18 @@ EVERY_AGENT = (
 )
 
 
+LINT_RULE = (
+    "Before every push (steps 2 and 5), run the lint commands of the `lint` job "
+    "in the project's CI workflow (`.github/workflows/ci.yml`, where it has one) "
+    "locally, exactly as that job runs them, and fix what they find."
+)
+
+
+def test_every_push_is_linted_as_ci_does_first():
+    text = " ".join(SKILL.read_text(encoding="utf-8").split())
+    assert LINT_RULE in text
+
+
 def read_tester_brief() -> str:
     text = SKILL.read_text(encoding="utf-8")
     return text.split("\n## Tester brief\n", 1)[1].split("\n## ", 1)[0]

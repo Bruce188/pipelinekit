@@ -36,7 +36,7 @@ Stop and ask, with an interactive question, when any of these is true. The helpe
 8. **Merge.** A stack of pull requests merges bottom-up, one at a time. After each merge the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into theirs (`gh pr update-branch`); a line names each one moved, and each it could not move (someone else's, or a command that failed). `merge` waits for CI, marks the pull request ready, watches it for the settle time (30 seconds, 90 where a check is still to come) so that checks and reviews that only start then are seen, merges the commit that was tested and switches to the updated base branch. This takes a minute or more: let it finish. The last line it prints is the outcome: `Merged ...`, `Not merged: ...` or `STOP: ...`.
 9. **After the merge.** Run the tests or start the app once on the base branch. Tell the user in one line what merged and how it was tested, then go on with the next piece of work.
 
-A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything.
+A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything. Before every push (steps 2 and 5), run the lint commands of the `lint` job in the project's CI workflow (`.github/workflows/ci.yml`, where it has one) locally, exactly as that job runs them, and fix what they find.
 
 The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers.
 
