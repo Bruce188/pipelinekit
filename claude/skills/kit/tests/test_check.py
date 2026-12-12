@@ -39,10 +39,10 @@ def test_verbose_lists_every_probe(kit):
         "[pass] post-edit-format.sh: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
-        "[pass] pre-commit: 2 probes as expected",
-        "[pass] pre-merge-commit: 2 probes as expected",
+        "[pass] pre-commit: 3 probes as expected",
+        "[pass] pre-merge-commit: 3 probes as expected",
         "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 6 refusals recorded",
+        "[pass] event log: 8 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
@@ -209,9 +209,9 @@ def test_missing_size_helper(kit):
         "(pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit)"
     ) in out
-    assert "[pass] pre-commit: 1 probe as expected" in out
-    assert "[pass] pre-merge-commit: 1 probe as expected" in out
-    assert "[pass] event log: 4 refusals recorded" in out
+    assert "[pass] pre-commit: 2 probes as expected" in out
+    assert "[pass] pre-merge-commit: 2 probes as expected" in out
+    assert "[pass] event log: 6 refusals recorded" in out
     assert LIMIT not in out
 
 
@@ -240,6 +240,45 @@ def test_a_size_refusal_without_its_rule_id_fails(kit):
         assert (
             f"[fail] {n}: a file over the size limit gave "
             "'reject without [pre-commit.file-size]', expected 'reject'"
+        ) in out, out
+
+
+def guard_pre_commit(kit, body: str) -> None:
+    """Swap the pre_commit() of the installed bash-guard.py for `body`; its
+    other checks stay as they are."""
+    path = kit["home"] / "hooks" / "bash-guard.py"
+    main = '\nif __name__ == "__main__":'
+    text = path.read_text()
+    assert main in text
+    path.write_text(text.replace(main, f"\n{body}\n{main}"))
+
+
+def test_a_never_stage_check_that_does_not_run_fails(kit):
+    """pre-commit and pre-merge-commit warn and let a listed path through when
+    `bash-guard.py pre-commit` cannot check it; the probe says so."""
+    guard_pre_commit(kit, 'def pre_commit(hook="pre-commit"):\n    return 2\n')
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave 'accept', "
+            "expected 'reject'"
+        ) in out, out
+
+
+def test_a_never_stage_refusal_without_its_rule_id_fails(kit):
+    guard_pre_commit(
+        kit,
+        'def pre_commit(hook="pre-commit"):\n'
+        '    staged = subprocess.run(["git", "diff", "--cached", "--quiet"])\n'
+        "    return 3 if staged.returncode else 0\n",
+    )
+    rc, out = check(kit)
+    assert rc == 1, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a path on the never-stage list gave "
+            "'reject without [pre-commit.never-stage]', expected 'reject'"
         ) in out, out
 
 
@@ -316,7 +355,7 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
         },
     )
     assert not index.exists(), out
-    assert "[pass] pre-commit: 2 probes as expected" in out, out
+    assert "[pass] pre-commit: 3 probes as expected" in out, out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out, out
 
 

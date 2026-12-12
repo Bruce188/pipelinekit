@@ -211,7 +211,9 @@ kit used to ship, so those parts are gone.
   path and pattern), however it was staged: from a terminal, with
   `git add -f`, or earlier. It uses the same matcher as `bash-guard.py`
   (`bash-guard.py pre-commit`); a missing list warns and lets the commit
-  through (`[pre-commit.never-stage-failed]`).
+  through (`[pre-commit.never-stage-failed]`). `pre-merge-commit` refuses the
+  same paths in a merge git makes without conflicts, and `/kit` probes both
+  hooks with a staged `.env`.
 
 ### Added
 

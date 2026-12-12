@@ -679,7 +679,7 @@ footer {
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
-             {"label": "pre-merge-commit", "tip": "Secret scan and file size limit on merges made without conflicts"},
+             {"label": "pre-merge-commit", "tip": "Never-stage list, secret scan and file size limit on merges made without conflicts"},
              {"label": "pre-push", "tip": "No pushes to main or master"}]},
   {"name": "Skills", "color": "#10b981", "count": "9 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
@@ -938,7 +938,7 @@ footer {
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
 <ul>
 <li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
-<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. Git does not run <code>pre-commit</code> for <code>git merge</code> without conflicts, rebase, cherry-pick, revert, am or stash.</li>
+<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
 </ul>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
@@ -961,7 +961,7 @@ footer {
 </tr>
 <tr>
 <td><code>pre-merge-commit</code></td>
-<td>Run by <code>git merge</code> before it records a merge it made without conflicts, which skips <code>pre-commit</code>: the same <code>gitleaks</code> scan of what the merge brings in, with the same <code>PIPELINEKIT_ALLOW_SECRET=1</code> override for one merge, and the same <a href="#file-size-limit">file size limit</a> on the merged files. A refused merge is left unfinished. <code>git merge --no-verify</code> skips it, as <code>git commit --no-verify</code> skips <code>pre-commit</code></td>
+<td>Run by <code>git merge</code> before it records a merge it made without conflicts, which skips <code>pre-commit</code>: the same never-stage list (through <code>bash-guard.py pre-merge-commit</code>), the same <code>gitleaks</code> scan of what the merge brings in, with the same <code>PIPELINEKIT_ALLOW_SECRET=1</code> override for one merge, and the same <a href="#file-size-limit">file size limit</a> on the merged files. A refused merge is left unfinished. <code>git merge --no-verify</code> skips it, as <code>git commit --no-verify</code> skips <code>pre-commit</code></td>
 </tr>
 <tr>
 <td><code>pre-push</code></td>
@@ -1179,15 +1179,15 @@ footer {
 </tr>
 <tr>
 <td><code>pre-commit.never-stage</code></td>
-<td><code>pre-commit</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>block</td>
-<td>The commit adds or changes a path on the never-stage list, however it was staged</td>
+<td>The commit, or a merge without conflicts, adds or changes a path on the never-stage list, however it was staged</td>
 </tr>
 <tr>
 <td><code>pre-commit.never-stage-failed</code></td>
-<td><code>pre-commit</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
-<td>The never-stage check failed, for example because the list is missing, so staged paths were not checked</td>
+<td>The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked</td>
 </tr>
 <tr>
 <td><code>pre-commit.secret</code></td>
@@ -1344,7 +1344,7 @@ footer {
 </tr>
 <tr>
 <td>Live probe</td>
-<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds a file over the file size limit (to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
+<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds <code>.env</code>, which is on the never-stage list, and one that adds a file over the file size limit (each to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
 </tr>
 <tr>
 <td>Environment</td>
