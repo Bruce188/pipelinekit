@@ -160,7 +160,7 @@ With `ask`, Claude Code prompts you instead of refusing. `warning, not logged` m
 
 ### What the skills run without asking
 
-A skill's `allowed-tools` line lets Claude run the commands it names without a permission prompt, during the turn that started the skill. The `kit` and `ship` skills name their helper by the folder Claude Code loaded the skill from (`${CLAUDE_SKILL_DIR}`), which is `~/.claude/skills/<skill>` after a default install and `$CLAUDE_HOME/skills/<skill>` after an install into another home. The table shows the paths of a default install.
+A skill's `allowed-tools` line lets Claude run the commands it names without a permission prompt, during the turn that started the skill. The `kit` and `ship` skills name their helper by the folder Claude Code loaded the skill from, in double quotes (`"${CLAUDE_SKILL_DIR}/check.py"`) so that a folder whose path holds a space works too. That folder is `~/.claude/skills/<skill>` after a default install and `$CLAUDE_HOME/skills/<skill>` after an install into another home. The table shows the paths of a default install.
 
 | Skill | Runs without asking |
 |-------|---------------------|
@@ -169,7 +169,7 @@ A skill's `allowed-tools` line lets Claude run the commands it names without a p
 | `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
 | `docs-writer` | The `Read`, `Write`, `Edit`, `Glob` and `Grep` tools and every Bash command |
 
-A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude`, and the installer warns.
+A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude` for `loop.py`, and the installer warns; `check.py` and `ship.py` run from such a home all the same.
 
 In 0.1.0, `deploy` replaces the five separate `*-ops` skills and the per-provider deployment agents, `mobile` replaces `expo` and `ios`, and the ASP.NET Core security rules moved into `dotnet-conventions`.
 

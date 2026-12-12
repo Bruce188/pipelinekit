@@ -260,10 +260,10 @@ run_preload() { # run_preload <home> <skill>: the skill's !`...` line
 }
 for h in "$CLAUDE_HOME" "$KH"; do
   # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
-  grep -qxF 'allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/check.py *), Bash(python3 ${CLAUDE_SKILL_DIR}/update.py plan)' "$h/skills/kit/SKILL.md" ||
+  grep -qxF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)' "$h/skills/kit/SKILL.md" ||
     { echo "test_install: the kit skill's rules changed in $h" >&2; exit 1; }
   # shellcheck disable=SC2016
-  grep -qF 'allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/ship.py *), ' "$h/skills/ship/SKILL.md" ||
+  grep -qF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), ' "$h/skills/ship/SKILL.md" ||
     { echo "test_install: the ship skill's rule for ship.py changed in $h" >&2; exit 1; }
   out="$(run_preload "$h" kit)"
   grep -q '^Result: ' <<<"$out" ||
@@ -274,15 +274,21 @@ for h in "$CLAUDE_HOME" "$KH"; do
 done
 
 # A home a permission pattern cannot hold (a space), or a relative one: a
-# warning, and the installed skill is the kit's own, naming ~/.claude.
+# warning that names loop.py, the one helper the skills still look for in
+# ~/.claude, and the installed skill is the kit's own. The kit and ship
+# helpers run from there all the same: the skills quote their folder.
 # Neither home passes verify (the hooks do not start from it), so the install
 # is checked to run to its end instead.
 odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
   (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || true
   grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
     { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
-  grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
-    { echo "test_install: no warning for the $3 home" >&2; exit 1; }
+  grep -qxF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold, so the judge-loop and ship skills still run loop.py from ~/.claude/skills/judge-loop, not from this home; check.py and ship.py are found from any home: install into an absolute path of letters, digits and ._/@+-' "$T/$3.out" ||
+    { echo "test_install: no warning, or another one, for the $3 home" >&2; exit 1; }
+  grep -q '^Result: ' <<<"$(run_preload "$2" kit)" ||
+    { echo "test_install: the kit skill's first command gave no report in the $3 home" >&2; exit 1; }
+  grep -q 'not inside a git repository' <<<"$(run_preload "$2" ship)" ||
+    { echo "test_install: the ship skill's first command did not run ship.py in the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
     { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/ship/SKILL.md" "$2/skills/ship/SKILL.md" ||
