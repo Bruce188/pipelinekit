@@ -549,6 +549,24 @@ def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
     ) in text
 
 
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_the_red_lower_branch_rule_is_repeated_with_the_stack_rules(rel):
+    text = plain(rel)
+    for words in (
+        "A red lower branch",
+        "is fixed on its own branch first and merged up once",
+        "never merged red into the pull requests above it",
+    ):
+        assert words in text, words
+
+
 def test_a_stack_lints_as_ci_does_before_every_push():
     text = flat(section(skill(), "Stacks"))
     assert (
