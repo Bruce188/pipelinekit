@@ -248,6 +248,20 @@ def test_the_judge_reads_the_hunks_and_stops_at_the_cap():
         "In a round whose brief asks for every touched file whole, the cap does "
         "not hold. Nor does it hold for the whole read before a 10.",
         "`unread`",
+        'When you judged a `full` build brief from the hunks alone, answer '
+        '`"read": "hunks"`.',
+        "`hunks` (the hunks of a `full` build brief)",
+    ):
+        assert words in text, words
+
+
+def test_the_judge_of_a_stack_reads_stack_md_first_and_names_the_pull_request():
+    text = flat(parts("kit-judge.md")[1])
+    for words in (
+        "A stack brief judges a stack of pull requests: read `stack.md` before "
+        "`hunks.patch`.",
+        'Every item names the pull request it belongs to in `"pr"`',
+        "`pr` (in a stack brief, on every item)",
     ):
         assert words in text, words
 
