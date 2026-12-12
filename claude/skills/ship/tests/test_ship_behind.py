@@ -6,12 +6,13 @@ and ship.py itself never rebases, merges or pushes to bring a branch up to date.
 """
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import ship_behind
-from ship_fixtures import gates, last_line, refused, ship
+from ship_fixtures import check, gates, last_line, refused, ship
 
 NEW = "feat/2-new"
 REBASE = (
@@ -252,7 +253,8 @@ def test_record_names_the_rebase_for_a_branch_that_is_not_shared(sb):
     assert done.returncode == 1
     assert done.stderr == (
         f"ship: not recorded: 1 commit behind origin/main: {REBASE}; "
-        "after that, run the acceptance test again\n"
+        "after that, run the acceptance test again; no pull request yet: compared "
+        "with main, the default branch; another base: ship.py record --base BRANCH\n"
     )
 
 
@@ -263,8 +265,18 @@ def test_record_compares_with_the_base_option(sb):
     rebase = REBASE.replace("origin/main", "origin/dev")
     assert done.stderr == (
         f"ship: not recorded: 1 commit behind origin/dev: {rebase}; "
-        "after that, run the acceptance test again\n"
+        "after that, run the acceptance test again; no pull request yet: "
+        "compared with dev, from --base\n"
     )
+
+
+def test_record_without_a_pull_request_names_the_assumed_base(sb):
+    unshared(sb)
+    sb.advance_base()
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 1 and done.stdout == ""
+    assert "compared with main, the default branch" in done.stderr
+    assert "another base: ship.py record --base BRANCH" in done.stderr
 
 
 def test_record_asks_for_no_new_test_when_the_base_cannot_be_checked(sb):
@@ -275,7 +287,8 @@ def test_record_asks_for_no_new_test_when_the_base_cannot_be_checked(sb):
         "ship: not recorded: the base could not be checked: could not fetch nope "
         "from origin: fatal: couldn't find remote ref refs/heads/nope; check the "
         "base and the remote, then run ship.py status again; once it can, run "
-        "record again (the test still counts)\n"
+        "record again (the test still counts); no pull request yet: compared "
+        "with nope, from --base\n"
     )
 
 
@@ -463,6 +476,12 @@ def stub(pr=None, info=None, default="", **answers):
 
 FATAL = (128, "", "hint: try again\nfatal: bad object\n")
 DOWN = ship.ToolError("gh repo view: HTTP 502")
+# An upstream of another name on origin, whose ref exists.
+UPSTREAM = {
+    "merge": (0, "refs/heads/other", ""),
+    "remote": (0, "origin", ""),
+    "rev-parse": (0, "abc", ""),
+}
 
 
 @pytest.mark.parametrize(
@@ -478,11 +497,23 @@ DOWN = ship.ToolError("gh repo view: HTTP 502")
             "could not read branch.feat/x.gh-merge-base: fatal: bad object",
         ),
         (
-            stub(**{"rev-parse": FATAL}),
+            stub(**{"for-each-ref": FATAL}),
             "could not tell whether feat/x is shared: fatal: bad object",
         ),
         (
             stub(**{"merge": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{"merge": (0, "refs/heads/other", ""), "remote": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{**UPSTREAM, "merge-base": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object",
+        ),
+        (
+            stub(**{**UPSTREAM, "merge-base": (0, "abc", ""), "rev-list": FATAL}),
             "could not tell whether feat/x is shared: fatal: bad object",
         ),
         (
@@ -499,9 +530,11 @@ DOWN = ship.ToolError("gh repo view: HTTP 502")
 def test_a_base_that_cannot_be_checked_is_not_a_reason_to_test_again(repo, detail):
     found, behind = ship_behind.check_base(repo, None)
     assert (found["state"], found["detail"], behind) == ("fail", detail, False)
+    said = detail.replace("ship.py status", "ship.py record")
+    hints = "".join(f"; {hint}" for hint in found["hints"])
     assert ship_behind.behind_refusal(repo) == (
-        f"the base could not be checked: {detail}; once it can, run record again "
-        "(the test still counts)"
+        f"the base could not be checked: {said}; once it can, run record again "
+        f"(the test still counts){hints.replace('status --base', 'record --base')}"
     )
 
 
@@ -516,7 +549,7 @@ def test_a_closed_pull_request_does_not_share_the_branch():
     assert behind
 
 
-def test_a_count_that_fails_still_says_behind(sb):
+def test_a_count_that_fails_still_says_behind():
     repo = stub(**{"merge-base": (1, "", ""), "rev-list": FATAL})
     found, behind = ship_behind.check_base(repo, None)
     assert found["detail"] == (
@@ -555,3 +588,237 @@ def test_a_pull_request_behind_after_marking_ready_is_told_to_merge(sb, later, d
     done = sb.ship("merge", "--settle", "20")
     assert done.returncode == 1 and sb.calls("pr merge") == []
     assert last_line(done) == f"Not merged: {detail}. #7 is no longer a draft."
+
+
+def test_merge_checks_the_base_again_after_the_ci_wait(sb):
+    """The base gets a commit while the checks run; GitHub still says CLEAN."""
+    sb.passed()
+    other = other_clone(sb)
+    sb.git("commit", "-q", "--allow-empty", "-m", "fix: elsewhere", cwd=other)
+    push = ["git", "-C", str(other), "push", "-q", "origin", "main"]
+    running = sb.pr(
+        isDraft=False,
+        mergeStateStatus="CLEAN",
+        statusCheckRollup=[check("lint", "", "QUEUED")],
+    )
+    finished = sb.pr(isDraft=False, mergeStateStatus="CLEAN")
+    sb.state(pr_sequence=[running, running, finished], on_view={"1": push})
+    done = sb.ship("merge", "--grace", "0")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert sb.calls("pr merge") == []
+    behind = f"1 commit behind origin/main: {PR_MERGE}"
+    assert line("up-to-date", "FAIL", behind) in lines(done)
+    assert last_line(done) == f"Not merged: up-to-date: {behind}."
+
+
+def test_merge_checks_the_base_again_after_marking_ready(sb):
+    """The base gets a commit while the ready pull request settles."""
+    sb.passed()
+    other = other_clone(sb)
+    sb.git("commit", "-q", "--allow-empty", "-m", "fix: elsewhere", cwd=other)
+    push = ["git", "-C", str(other), "push", "-q", "origin", "main"]
+    # The second look after ready: a marked pull request always gets two.
+    sb.state(on_ready_view={"1": push})
+    done = sb.ship("merge", "--settle", "0.2")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert sb.calls("pr merge") == []
+    assert sb.calls("pr ready") != []
+    assert last_line(done) == (
+        f"Not merged: 1 commit behind origin/main: {PR_MERGE}. "
+        "#7 is no longer a draft."
+    )
+
+
+def test_merge_checks_the_base_again_after_watching_a_ready_pull_request(sb):
+    """Not a draft: the base gets a commit while the pull request is watched."""
+    sb.passed()
+    other = other_clone(sb)
+    sb.git("commit", "-q", "--allow-empty", "-m", "fix: elsewhere", cwd=other)
+    push = ["git", "-C", str(other), "push", "-q", "origin", "main"]
+    ready = sb.pr(isDraft=False, mergeStateStatus="CLEAN")
+    # Views 0 and 1 are the gates and the CI wait; view 2 is the first look of the
+    # watch, which always happens.
+    sb.state(pr=ready, on_view={"2": push})
+    done = sb.ship("merge", "--settle", "0.2")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert sb.calls("pr merge") == []
+    assert last_line(done) == f"Not merged: 1 commit behind origin/main: {PR_MERGE}."
+
+
+# ---------------------------------------------------------------- hostile names
+
+HOSTILE = ["x$(touch_pwned)", "x;rm", "x`id`", "x|sh", "x'q", 'x"q', "x&y", "x>f"]
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_hostile_branch_name_never_reaches_a_command(name):
+    repo = stub(**{"merge-base": (1, "", ""), "rev-list": (0, "1", "")})
+    repo.branch = repo.remote = name
+    found, _ = ship_behind.check_base(repo, None, f"{name}-base")
+    hints = " ".join(found["hints"])
+    assert name not in found["detail"] + hints
+    assert "git rebase" not in found["detail"] and "git push" not in found["detail"]
+    assert found["detail"] == (
+        "1 commit behind the base: the branch is not shared: rebase onto the base, "
+        f"run the tests again, then push {ship_behind.NOT_PLAIN}"
+    )
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_hostile_branch_alone_keeps_the_base_named(name):
+    repo = stub(**{"merge-base": (1, "", ""), "rev-list": (0, "1", "")})
+    repo.branch = name
+    found, _ = ship_behind.check_base(repo, None, "main")
+    assert found["detail"] == (
+        "1 commit behind origin/main: the branch is not shared: rebase onto the "
+        f"base, run the tests again, then push {ship_behind.NOT_PLAIN}"
+    )
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_a_hostile_name_in_a_shared_branch_step(name):
+    repo = stub(**{"merge-base": (1, "", ""), "rev-list": (0, "1", "")})
+    repo.remote = name
+    pr = {"number": 7, "state": "OPEN", "baseRefName": "main"}
+    found, _ = ship_behind.check_base(repo, pr)
+    assert name not in found["detail"]
+    assert "git merge" not in found["detail"]
+    assert found["detail"].startswith("1 commit behind the base: ")
+    assert "merge the base into it (no rebase" in found["detail"]
+    assert found["detail"].endswith(ship_behind.NOT_PLAIN)
+    pr["mergeable"] = "CONFLICTING"
+    conflict = ship_behind.check_base(repo, pr)[0]["detail"]
+    assert name not in conflict and "git merge" not in conflict
+    assert conflict.endswith(ship_behind.NOT_PLAIN)
+
+
+@pytest.mark.parametrize("base", ["a..b", "a b", "x\x1b[31m", "", None, 3])
+def test_a_pull_request_base_that_is_no_branch_name_is_refused(base):
+    pr = {"number": 7, "state": "OPEN", "baseRefName": base}
+    found, behind = ship_behind.check_base(stub(), pr)
+    assert found["state"] == "fail" and not behind
+    assert found["detail"].startswith("the pull request's base ")
+    assert found["detail"].endswith(" is not a branch name: look at it on GitHub")
+    assert "\x1b" not in found["detail"]
+
+
+def test_a_git_error_is_cleaned_before_it_is_shown():
+    loud = (128, "", "fatal: bad\x1b[31m object\u202e here\n")
+    found, _ = ship_behind.check_base(stub(**{"merge-base": loud}), None)
+    assert found["detail"] == (
+        "could not compare with origin/main: fatal: bad [31m object here"
+    )
+
+
+# ---------------------------------------------------------------- on a remote
+
+
+def test_a_branch_on_another_remote_is_shared(sb):
+    unshared(sb)
+    sb.git("update-ref", f"refs/remotes/fork/{NEW}", "HEAD")
+    sb.advance_base()
+    done = sb.ship("status")
+    step = MERGE.replace("pushed to origin", "pushed to fork")
+    assert line("up-to-date", "FAIL", f"1 commit behind origin/main: {step}") in (
+        lines(done)
+    )
+
+
+def test_an_upstream_of_another_name_on_the_remote_shares_the_branch(sb):
+    unshared(sb)
+    sb.git("push", "-q", "-u", "origin", f"{NEW}:feat/renamed")
+    sb.advance_base()
+    done = sb.ship("status")
+    step = MERGE.replace("pushed to origin", "pushed to origin as feat/renamed")
+    assert line("up-to-date", "FAIL", f"1 commit behind origin/main: {step}") in (
+        lines(done)
+    )
+
+
+def test_a_stacked_branch_that_only_tracks_its_parent_is_not_shared(sb):
+    """feat/5-b tracks origin/feat/4-a, which holds nothing beyond the base."""
+    sb.git("push", "-q", "origin", "main:feat/4-a")
+    sb.git("fetch", "-q", "origin")
+    sb.git("switch", "-q", "-c", "feat/5-b", "--track", "origin/feat/4-a")
+    sb.commit("feat: stacked")
+    sb.state(pr=None)
+    sb.advance_base()
+    done = sb.ship("status")
+    rebase = REBASE.replace(NEW, "feat/5-b")
+    assert line("up-to-date", "FAIL", f"1 commit behind origin/main: {rebase}") in (
+        lines(done)
+    )
+
+
+# ---------------------------------------------------------------- a bad record
+
+
+def build_record(sb):
+    return sb.work / "docs" / "loops" / ship.slug(NEW) / "build" / "state.json"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "not json"])
+def test_a_record_that_cannot_be_read_does_not_share_the_branch(sb, kind):
+    unshared(sb)
+    path = sb.judged()
+    if kind == "symlink":
+        real = path.with_name("real.json")
+        os.replace(path, real)
+        path.symlink_to(real)
+    else:
+        path.write_text("not json")
+    sb.advance_base()
+    done = sb.ship("status")
+    assert line("up-to-date", "FAIL", f"1 commit behind origin/main: {REBASE}") in (
+        lines(done)
+    )
+    assert "Traceback" not in done.stdout + done.stderr
+
+
+# ---------------------------------------------------------------- the docs
+
+ROOT = Path(ship.__file__).resolve().parents[3]
+IN_REPO = (ROOT / "scripts" / "install.sh").is_file()
+
+
+def repo_text(rel):
+    if not IN_REPO:
+        pytest.skip("not running from the repository")
+    path = ROOT / rel
+    assert path.is_file(), path
+    return path.read_text()
+
+
+@pytest.mark.parametrize(
+    "rel", ["docs-source/installation.md", "documentation/installation.html"]
+)
+def test_the_docs_say_a_name_that_is_not_plain_gets_no_command(rel):
+    text = " ".join(repo_text(rel).split())
+    assert "prints no command" in text and "not plain" in text, rel
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["docs-source/shipping.md", "CHANGELOG.md", "documentation/shipping.html"],
+)
+def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
+    text = repo_text(rel)
+    assert "`up-to-date`" in text or "<code>up-to-date</code>" in text, rel
+    assert "a rebase while" in text and "a merge once" in text, rel
+    assert "--force" not in text, rel
+
+
+@pytest.mark.parametrize("rel", ["docs-source/upgrading.md", "CHANGELOG.md"])
+def test_the_upgrade_notes_name_the_new_gates(rel):
+    text = " ".join(repo_text(rel).split())
+    for needed in (
+        "`judged`",
+        "`linked`",
+        "`up-to-date`",
+        "loop.py skip --reason",
+        "--user-ok",
+        "`Closes #",
+        "--base BRANCH",
+    ):
+        assert needed in text, (rel, needed)
+    assert "--force" not in text

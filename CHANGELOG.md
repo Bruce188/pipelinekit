@@ -2,9 +2,30 @@
 
 ## Unreleased
 
-- ship: the `judged` gate reads a user-level `CLAUDE.md` that is a link,
-  through the same reader as the `policy` gate; a link to a named pipe, a
-  folder or nothing is named in one line by both gates.
+- ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
+  `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
+  `ship.py status` and `merge`.
+- ship: a pull request without any check is not green where a workflow runs
+  on pushes to its branch either. The `on:` block of each workflow decides,
+  with its branch filters: those of a pull request trigger are read against
+  the base of the pull request, those of a push trigger against its branch; a
+  word in a comment does not count, and where no workflow runs for the pull
+  request nothing waits for a first check. Path filters are not read.
+- ship: `ship.py prepare` adds `docs/uat/` to `.git/info/exclude` before the
+  acceptance test and prints where the report and screenshots go, so
+  `git status` does not list the reports before the first `record`.
+  `ship.py status` and `merge --dry-run` still change nothing.
+- ship: `ship.py status` and `merge --dry-run` show the `ci` gate of a draft
+  whose checks were all skipped as pending where a workflow runs on pull
+  requests: a check is still to come, as `merge` finds after marking it
+  ready. The gate table and the waiting lines come out in order through a
+  pipe, and the docs say how `--grace` sets the settle time and which runs
+  do not end with an outcome line.
+- ship: `ship.py status`, `wait` and `merge` name the cause when the message
+  of the head commit asks GitHub to skip the workflows (`[skip ci]`,
+  `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, a
+  `skip-checks: true` trailer) and no check is on it, and say to push a
+  commit without the tag, instead of waiting for a check that never comes.
 - ship: `wait` and `merge` with `--allow-no-checks` no longer wait for a
   first check; a `--release yes` record stands until a new commit; the
   opt-out line counts in quotation marks; `Release files:` values are read
@@ -14,13 +35,16 @@
 - kit: a `gh`, `claude` or `gitleaks` that fails on `--version` is a warning,
   not a pass; a skill helper that lost its executable bit is a warning.
 - kit, ship: the skills pre-approve their installed helper only
-  (`${CLAUDE_SKILL_DIR}/check.py`, `update.py plan`, `ship.py`), no longer any
-  script whose path ends the same way; the skills page lists what each
-  skill runs without asking.
+  (`"${CLAUDE_SKILL_DIR}/check.py"`, `update.py plan`, `ship.py`, in quotes so
+  that a home with a space works), no longer any script whose path ends the
+  same way; the skills page lists what each skill runs without asking.
+- ship: the `judged` gate reads a user-level `CLAUDE.md` that is a link,
+  through the same reader as the `policy` gate; a link to a named pipe, a
+  folder or nothing is named in one line by both gates.
 - docs-writer: the skill pre-approves its own helpers only (`render.py`,
   `verify_toc.py`, `richness_check.py` and its two test scripts, named by
-  `${CLAUDE_SKILL_DIR}`), no longer every Bash command; any other command
-  asks while the skill is active.
+  `"${CLAUDE_SKILL_DIR}"` in double quotes, so a home with a space works), no
+  longer every Bash command; any other command asks while the skill is active.
 - docs: the components page is split under the file size limit; the hooks
   and rule ids, the skills and agents, the self-check and shipping a pull
   request each have their own page, and the components page links to them.
@@ -111,14 +135,16 @@ kit used to ship, so those parts are gone.
   default branch `ship.py` names the issues still open after 15 seconds;
   after a merge into another branch it adds one `Closes #N` line per issue to
   the release pull request when the same account opened it, and prints the
-  lines otherwise. The ship skill and the `CLAUDE.md` template state the
-  rules.
+  lines otherwise. In a stack the next pull request up carries the `Closes`
+  lines, one hop per merge, and `merge` prints `Merged ...; checking its
+  issues...` before the follow-up, with the outcome still on the last line.
+  The ship skill and the `CLAUDE.md` template state the rules.
 - Up to date with the base: before a pull request is written up or updated,
   the branch takes in the base it targets (`origin/<base>`, not always
   `main`): a rebase while it is not shared, a merge once it is shared, never a
   force push, and then the tests run again. A branch is shared once it is on the
   remote, has an open pull request, or has a judge result on one of its commits;
-  an upstream on another branch does not count. The `up-to-date` gate names the
+  an upstream on the base does not count. The `up-to-date` gate names the
   base, the commits the branch lacks and that next command, with the reason a
   shared branch is shared (`pushed to origin`, `open pull request #N` or
   `judged at <commit>`); `ship.py status`
@@ -131,12 +157,14 @@ kit used to ship, so those parts are gone.
 - Upgrading: after the update an open branch without a record shows
   `judged FAIL no judge record ...`. Work built before the update is recorded
   with `loop.py skip --reason "built before the judge loop" --user-ok`, after
-  asking the user.
+  asking the user. An open pull request that fails `linked` gets one
+  `Closes #N` line per issue in its body. A branch behind its base fails
+  `up-to-date`, and `ship.py record` (which takes `--base BRANCH` like
+  `status`) refuses a pass until it is brought up to date: a rebase while it
+  is not shared, a merge once it is.
 - Release pull requests, tags, publishing, other people's pull requests and
   anything behind branch protection stay with the user. A project opts out
-  with the line `Merges: ask first` in its `CLAUDE.md`. A `CLAUDE.md` that
-  cannot be read, such as a named pipe at `~/.claude/CLAUDE.md`, is named and
-  stops the merge instead of hanging `ship.py status` and `merge`.
+  with the line `Merges: ask first` in its `CLAUDE.md`.
 - The release gate reads the branches, the title and the diff. A version is
   held wherever it is set, except in the places known to hold the versions of
   other things (lock files, dependency tables, files that pin tools, CI,
@@ -148,29 +176,11 @@ kit used to ship, so those parts are gone.
   settle time before it merges (30 seconds, 90 where a check is still to
   come; `--settle`), so a check or review that only starts then is not
   skipped. A pull request without any check is not green where workflows run
-  on pull requests or on pushes to its branch, and a check that was skipped on
-  the draft does not count as a run (`--allow-no-checks` says otherwise). The
-  `on:` block of each workflow decides, with its branch filters: a workflow
-  that only runs on push counts, a word in a comment does not, and where no
-  workflow runs for the branch nothing waits for a first check.
+  on pull requests, and a check that was skipped on the draft does not count
+  as a run (`--allow-no-checks` says otherwise).
 - `gh pr merge --admin` is on the `permissions.ask` list, `docs/uat/` (local
   test reports) is on the never-stage list, and `/kit` reports whether `gh`
   and Playwright are available.
-- `ship.py prepare` adds `docs/uat/` to `.git/info/exclude` before the
-  acceptance test and prints where the report and screenshots go, so
-  `git status` does not list the reports before the first `record`.
-  `ship.py status` and `merge --dry-run` still change nothing.
-- `ship.py status` and `merge --dry-run` show the `ci` gate of a draft whose
-  checks were all skipped as pending where a workflow runs on pull requests:
-  a check is still to come, as `merge` finds after marking it ready. The
-  gate table and the waiting lines come out in order through a pipe, and
-  the docs say how `--grace` sets the settle time and which runs do not
-  end with an outcome line.
-- `ship.py status`, `wait` and `merge` name the cause when the message of
-  the head commit asks GitHub to skip the workflows (`[skip ci]`,
-  `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, a
-  `skip-checks: true` trailer) and no check is on it, and say to push a
-  commit without the tag, instead of waiting for a check that never comes.
 
 ### Design
 

@@ -22,16 +22,16 @@ This page lists the skills and agents that pipelinekit v0.1.0 installs, and how 
 
 ### What the skills run without asking
 
-A skill's `allowed-tools` line lets Claude run the commands it names without a permission prompt, during the turn that started the skill. The `kit`, `ship` and `docs-writer` skills name their helpers by the folder Claude Code loaded the skill from (`${CLAUDE_SKILL_DIR}`), which is `~/.claude/skills/<skill>` after a default install and `$CLAUDE_HOME/skills/<skill>` after an install into another home. The table shows the paths of a default install.
+A skill's `allowed-tools` line lets Claude run the commands it names without a permission prompt, during the turn that started the skill. The `kit`, `ship` and `docs-writer` skills name their helpers by the folder Claude Code loaded the skill from, in double quotes (`"${CLAUDE_SKILL_DIR}/check.py"`) so that a folder whose path holds a space works too. That folder is `~/.claude/skills/<skill>` after a default install and `$CLAUDE_HOME/skills/<skill>` after an install into another home. The table shows the paths of a default install.
 
 | Skill | Runs without asking |
 |-------|---------------------|
 | `kit` | `python3 ~/.claude/skills/kit/check.py`, with any of its options; `python3 ~/.claude/skills/kit/update.py plan`, with nothing after it. `update.py apply` asks |
-| `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
+| `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/judge-loop/loop.py status` and `loop.py skip`, with any of their options; the judge loop's other commands ask |
 | `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
 | `docs-writer` | `python3 ~/.claude/skills/docs-writer/render.py`, `verify_toc.py` and `richness_check.py` in that folder, with any of their options; `bash ~/.claude/skills/docs-writer/tests/test_render.sh` and `tests/test_richness_threshold.sh`, with nothing after them; the `Read`, `Write`, `Edit`, `Glob` and `Grep` tools. Any other Bash command asks |
 
-A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude`, and the installer warns.
+A rule matches the command as written. A script of the same name anywhere else, such as `x/skills/kit/check.py` inside a project, asks, and so does the helper started another way: by a relative path, through `python3 -m`, or after `&&` behind another command that asks. For `loop.py` in another home the installer writes that home's path into the `judge-loop` and `ship` skills; a home whose path holds a space or other characters a rule cannot hold keeps `~/.claude` for `loop.py`, and the installer warns; every other helper runs from such a home all the same.
 
 In 0.1.0, `deploy` replaces the five separate `*-ops` skills and the per-provider deployment agents, `mobile` replaces `expo` and `ios`, and the ASP.NET Core security rules moved into `dotnet-conventions`.
 
