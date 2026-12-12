@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ship_ci import runs_for, starts_when_ready
+from ship_ci import runs_for, runs_on_prs, starts_when_ready
 
 SCHEMA = 1
 PR_FIELDS = (
@@ -545,13 +545,22 @@ class Repo:
             self._workflows = texts
         return self._workflows
 
-    def expects_checks(self):
+    def expects_checks(self, base=None):
         """A workflow here runs on the branch's pull request or on its pushes.
 
         Either way a check shows up on the pull request's head. Its `on:`
-        block decides; a word in a comment or a step does not count.
+        block decides; a word in a comment or a step does not count. `base`:
+        the pull request's base branch, which the branch filter of a pull
+        request trigger reads; None while it is not known.
         """
-        return any(runs_for(text, self.branch) for text in self.workflows())
+        return any(runs_for(text, self.branch, base) for text in self.workflows())
+
+    def runs_on_prs(self, base=None):
+        """A workflow here runs on pull requests into `base`.
+
+        Only such a workflow can start when a draft is marked ready.
+        """
+        return any(runs_on_prs(text, base) for text in self.workflows())
 
     def starts_on_ready(self):
         return any(starts_when_ready(text) for text in self.workflows())

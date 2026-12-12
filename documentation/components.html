@@ -1203,12 +1203,6 @@ footer {
 <td>A file already over the limit changed; the commit or merge goes on</td>
 </tr>
 <tr>
-<td><code>pre-commit.file-size-exempt-local</code></td>
-<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
-<td>override</td>
-<td>A file over the limit passes only because the unstaged <code>.file-size-exempt</code> in the working tree lists it</td>
-</tr>
-<tr>
 <td><code>pre-commit.file-size-failed</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
@@ -1432,7 +1426,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>up-to-date</code></td>
-<td>The branch holds its <a href="installation.html#up-to-date-with-the-base">base</a>, with no conflict</td>
+<td>The branch holds its <a href="installation.html#up-to-date-with-the-base">base</a>, with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is</td>
 </tr>
 <tr>
 <td><code>judged</code></td>
@@ -1444,7 +1438,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>ci</code></td>
-<td>Every check has finished and passed. A pull request with no check at all passes only where no workflow runs on pull requests or on pushes to the branch, or with <code>--allow-no-checks</code>. The <code>on:</code> block of each workflow decides, with its branch filters (<code>branches</code>, <code>branches-ignore</code>, a push trigger with only <code>tags</code>); a word in a comment does not count. Where no workflow runs for the branch, <code>wait</code> and <code>merge</code> do not wait for a first check. A draft whose checks were all skipped is pending where a workflow runs on pull requests: a check is still to come, and <code>merge</code> marks the draft ready and waits for it</td>
+<td>Every check has finished and passed. A pull request with no check at all passes only where no workflow runs on pull requests or on pushes to the branch, or with <code>--allow-no-checks</code>. The <code>on:</code> block of each workflow decides, with its branch filters: <code>branches</code> and <code>branches-ignore</code> of a pull request trigger are read against the pull request's base, those of a push trigger against its branch, and a push trigger with only <code>tags</code> does not count; a word in a comment does not count. Path filters (<code>paths</code>, <code>paths-ignore</code>) are not read: a workflow limited to some paths counts even for a change outside them, and <code>--allow-no-checks</code> says that no check comes. Where no workflow runs for the pull request, <code>wait</code> and <code>merge</code> do not wait for a first check. A draft whose checks were all skipped is pending where a workflow runs on pull requests: a check is still to come, and <code>merge</code> marks the draft ready and waits for it</td>
 </tr>
 </tbody>
 </table>

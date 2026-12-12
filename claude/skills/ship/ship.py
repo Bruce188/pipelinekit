@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from ship_behind import (
+        base_gate,
         behind_refusal,
         branch_name,
         conflict_detail,
@@ -129,24 +130,27 @@ def cmd_prepare(args, repo):
 # ---------------------------------------------------------------- CI wait
 
 
-def grace_seconds(args, repo):
+def grace_seconds(args, repo, base=None):
+    """How long to wait for the first check of a pull request into `base`."""
     if args.grace is not None:
         return args.grace
-    return FIRST_CHECK if repo.expects_checks() else 0
+    return FIRST_CHECK if repo.expects_checks(base) else 0
 
 
 def settle_seconds(args, repo, pr):
     """How long a draft has to stay mergeable after it is marked ready.
 
     A workflow can skip a draft and start when it is marked ready. Where one
-    says so, or where no check has really run on the head yet, the first check
-    gets as long to show up as it gets in `wait`.
+    says so, or where no check has really run on the head yet and a workflow
+    here runs on pull requests, the first check gets as long to show up as it
+    gets in `wait`. A push workflow does not start then.
     """
     if args.settle is not None:
         return args.settle
-    expected = repo.expects_checks() and not args.allow_no_checks
+    base = pr.get("baseRefName")
+    expected = repo.runs_on_prs(base) and not args.allow_no_checks
     if repo.starts_on_ready() or (expected and not ran_checks(pr)):
-        return max(SETTLE, grace_seconds(args, repo))
+        return max(SETTLE, grace_seconds(args, repo, base))
     return SETTLE
 
 
@@ -156,21 +160,27 @@ def nap(step, waited, *limits):
     time.sleep(max(0.01, min([step, *left])))
 
 
-def wait_for_ci(repo, timeout, grace, no_checks_ok=False):
+def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     """Poll until every check on the local HEAD has finished.
 
     Returns (ci gate, pull request). `grace` is how long to wait for the first
-    check to show up, and for GitHub to see a push, before judging. No check
-    at all is a failure when a workflow here runs on pull requests, unless
-    the caller says that none of them runs for this change.
+    check to show up, and for GitHub to see a push, before judging; None takes
+    the default for the pull request's base. No check at all is a failure
+    when a workflow here runs on pull requests or on pushes to this branch,
+    unless the caller says that none of them runs for this change.
     """
-    expected = repo.expects_checks() and not no_checks_ok
+    expected = None
     start = time.monotonic()
     shown = ""
     while True:
         pr = repo.pr()
         if pr is None or pr.get("state") != "OPEN":
             return gate("ci", "fail", f"no open pull request for {repo.branch}"), pr
+        if expected is None:  # the base is known from the first answer on
+            base = pr.get("baseRefName")
+            expected = repo.expects_checks(base) and not no_checks_ok
+            if grace is None:
+                grace = FIRST_CHECK if repo.expects_checks(base) else 0
         waited = time.monotonic() - start
         seen = pr.get("headRefOid") == repo.head
         passed, failed, pending = sort_checks(
@@ -210,8 +220,7 @@ def wait_for_ci(repo, timeout, grace, no_checks_ok=False):
 
 
 def cmd_wait(args, repo):
-    grace = grace_seconds(args, repo)
-    ci, _ = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
+    ci, _ = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
     print(f"CI {WORD[ci['state']]}: {ci['detail']}")
     for hint in ci["hints"]:
         print(f"  {hint}")
@@ -292,12 +301,11 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             detail = f"checks failed: {check_names(failed)}"
             return gate("ci", "fail", detail, hints=log_hints(failed))
         merge_state = pr.get("mergeStateStatus") or "UNKNOWN"
-        target = f"{repo.remote}/{base}"
         if merge_state == "DIRTY" or pr.get("mergeable") == "CONFLICTING":
-            detail = conflict_detail(target, open_pr(number))
+            detail = conflict_detail(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         if merge_state == "BEHIND":
-            detail = github_behind(repo, target, open_pr(number))
+            detail = github_behind(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         draft = bool(pr.get("isDraft")) or merge_state == "DRAFT"
         if draft and not marked:
@@ -408,7 +416,9 @@ def finish(args, repo, pr):
             print(f"Not merged: gh pr ready failed: {why}.")
             return EXIT_TOOL
         undrafted = f" #{number} is no longer a draft."
-    expected = repo.expects_checks() and not args.allow_no_checks
+    # Marking the draft ready starts a run only where a workflow runs on pull
+    # requests: only there must a check have run by the end of the watch.
+    expected = repo.runs_on_prs(base) and not args.allow_no_checks
     problem = watch(repo, number, args.timeout, settle, draft, expected)
     if problem:
         for hint in problem["hints"]:
@@ -420,18 +430,25 @@ def finish(args, repo, pr):
             return EXIT_STOP
         print(f"Not merged: {problem['detail']}.{undrafted}")
         return EXIT_FAIL
+    # The base may have moved while the pull request was watched.
+    again = base_gate(repo, pr)
+    if again["state"] != "pass":
+        for hint in again["hints"]:
+            print(f"  {hint}")
+        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
+        return verdict([again])
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
         why = said(err or out, rc).rstrip(".")
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
         return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
-    notes = after_merge(repo, pr)
-    if not args.stay:
-        done = f"{done} {update_base(repo, base)}"
-    for line in notes:
+    # Said at once: the follow-up below can take a while, and the merge stands
+    # whatever it finds. The outcome is still the last line.
+    print(f"{done[:-1]}; checking its issues...", flush=True)
+    for line in after_merge(repo, pr):
         print(line)
-    print(done)
+    print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0
 
 
@@ -440,9 +457,13 @@ def cmd_merge(args, repo):
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
-        grace = grace_seconds(args, repo)
+        grace = grace_seconds(args, repo, pr.get("baseRefName"))
         ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
         pr = seen or pr
+        if ci["state"] == "pass":
+            # The base may have moved while the checks ran: check it again.
+            again = base_gate(repo, pr)
+            before_ci = [again if g["gate"] == again["gate"] else g for g in before_ci]
         gates = [*before_ci, ci]
     print(render(repo, pr, gates))
     code = verdict(gates)

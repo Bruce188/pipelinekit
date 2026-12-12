@@ -307,7 +307,9 @@ def test_merge_never_passes_admin_and_has_no_option_for_it(sb):
     scripts = sorted(SHIP.parent.glob("ship*.py"))
     assert len(scripts) >= 3, scripts
     for script in scripts:
-        assert "--admin" not in script.read_text(), script.name
+        text = script.read_text()
+        for word in ("--admin", "--force", "--force-with-lease", "push -f"):
+            assert word not in text, (script.name, word)
 
 
 def test_a_missing_module_stops_ship_with_one_line(tmp_path):
