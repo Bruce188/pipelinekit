@@ -163,9 +163,9 @@ WHY_PHRASES = (
 # section of the plan or of criteria.md by its name or number: a section mark
 # or a markdown heading with its name; a section, step or criterion with its
 # number or a quoted name; or a section after its quoted or capitalised name
-# (the Tests section), a capital that does not start a sentence. The bare words (this section, any criteria, a step) name
-# none. A file:line is a word of path characters with a letter in it, so a time
-# such as 10:30 is none.
+# (the Tests section), a capital that does not start a sentence. The bare words
+# (this section, any criteria, a step) name none. A file:line is a word of path
+# characters with a letter in it, so a time such as 10:30 is none.
 FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
 UNNAMED = (
     "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
