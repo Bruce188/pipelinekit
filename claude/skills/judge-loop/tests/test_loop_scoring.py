@@ -129,7 +129,8 @@ def test_a_final_round_with_a_judge_below_ten(sb):
         **dict.fromkeys(tens, "full"),
         "tests": "skipped",
     }
-    assert (st["outcome"], st["streak"], st["final"]) == ("open", 0, False)
+    # Round 2's 10 left the count as it was; 9.9 is no rise over that 10.
+    assert (st["outcome"], st["streak"], st["final"]) == ("open", 1, False)
 
 
 def test_status_of_a_final_round_names_the_brief(sb):

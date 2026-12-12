@@ -110,6 +110,22 @@ def test_a_build_stalls_against_its_best_average_so_far(sb, scores, streaks):
     assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
 
 
+def test_a_final_round_below_ten_counts_against_the_best(sb):
+    # A 10 on the changes leads to a final full read; 9.5 there (a new blocking
+    # item) is no rise over the best average, 10, so 10, 9.5, 10, 9.5 stalls.
+    play(sb, "build", 8, [9.5])
+    seen = [sb.state()["streak"]]
+    for n in (2, 4):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        assert sb.judge({"general": result(10, read="changes")}).code == 1
+        seen.append(sb.state()["streak"])
+        run = sb.judge({"general": scored(9.5, blocking=True)})
+        seen.append(sb.state()["streak"])
+    # The second 10 does not rise above the first: it leaves the count as it is.
+    assert seen == [0, 0, 1, 1, 2]
+    assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
+
+
 def test_a_build_that_keeps_raising_its_best_average_runs_on(sb):
     # Each dip counts once; each new best sets the count back to zero.
     run = play(sb, "build", 8, [8, 7, 8.5, 8, 9, 8.5, 9.5])
