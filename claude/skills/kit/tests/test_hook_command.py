@@ -72,6 +72,30 @@ def test_what_is_not_wired_twice(second):
 
 
 @pytest.mark.parametrize(
+    "matchers, times",
+    [
+        (["Bash", "Edit"], 0),  # no call matches both
+        (["Edit|Write", "Bash|MultiEdit"], 0),
+        (["Bash", "Bash"], 2),
+        (["Edit|Write", " Write "], 2),
+        (["*", "Bash"], 2),
+        (["", "Edit", "Bash"], 2),
+        ([None, ".*"], 2),  # no matcher: every call
+        (["Bash", "Bash|Edit", "*", "Edit"], 3),
+    ],
+)
+def test_a_kit_hook_runs_twice_only_where_the_matchers_meet(matchers, times):
+    groups = []
+    for m in matchers:
+        g = {"hooks": [{"command": "/h/hooks/bash-guard.py"}]}
+        if m is not None:
+            g["matcher"] = m
+        groups.append(g)
+    found = hook_command.wired_twice({"PreToolUse": groups}, "/h/hooks", KIT_HOOKS)
+    assert found == ([("PreToolUse", "bash-guard.py", times)] if times else [])
+
+
+@pytest.mark.parametrize(
     "hooks", [None, [], {"SessionStart": "x"}, {"SessionStart": [{"hooks": 7}, 5]}]
 )
 def test_a_hooks_block_of_the_wrong_shape_has_nothing_wired_twice(hooks):

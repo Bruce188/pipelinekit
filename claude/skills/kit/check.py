@@ -38,7 +38,9 @@ import time
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:  # gh's login and Playwright; without the file, Install reports it
+# gh's login and Playwright. Without the file, only Changes since install says
+# so (`missing: skills/kit/check_tools.py`), and not with --quick.
+try:
     import check_tools
 except ImportError:
     check_tools = None
@@ -58,6 +60,10 @@ try:  # plain paths, the program of a hook command, the SessionStart entry
     import check_wiring
 except ImportError:
     check_wiring = None
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
 
 SCHEMA = 1
 HOOKS = (
@@ -1607,16 +1613,18 @@ def repair_hint(c: Check) -> str:
     m = as_dict(c.manifest)
     checkout = str(m.get("checkout") or "")
     script = os.path.join(checkout, "scripts", "install.sh")
-    keep = ""
+    keep = unknown = ""
     if installer_options:
 
         def hooks_now() -> str:
             return git_value("config", "--global", "--get", "core.hooksPath")
 
         keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
+    else:  # without installer_options.py the choices cannot be read: name them
+        unknown = UNKNOWN_OPTIONS
     if shown_path(script) and os.path.isabs(script) and os.path.isfile(script):
-        return f"bash {shlex.quote(script)}{keep}"
-    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
+        return f"bash {shlex.quote(script)}{keep}{unknown}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"
 
 
 def kit_info(c: Check) -> dict:

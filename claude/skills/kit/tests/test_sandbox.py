@@ -186,6 +186,44 @@ def test_a_token_in_the_environment_needs_no_login_file(kit, with_gh, where):
     ) in out
 
 
+@pytest.mark.parametrize(
+    "env, var",
+    [
+        ({"GH_TOKEN": "x"}, "GH_TOKEN"),
+        ({"GH_TOKEN": "", "GITHUB_TOKEN": "x"}, "GITHUB_TOKEN"),
+        ({"GH_ENTERPRISE_TOKEN": "x"}, ""),  # github.com does not take it
+        ({"GITHUB_ENTERPRISE_TOKEN": "x", "GH_HOST": "GitHub.com"}, ""),
+        ({"GH_TOKEN": "x", "GH_HOST": "corp.ghe.com"}, "GH_TOKEN"),
+        (
+            {"GH_ENTERPRISE_TOKEN": "x", "GH_HOST": "git.corp.example"},
+            "GH_ENTERPRISE_TOKEN",
+        ),
+        (
+            {"GITHUB_ENTERPRISE_TOKEN": "x", "GH_HOST": "git.corp.example"},
+            "GITHUB_ENTERPRISE_TOKEN",
+        ),
+        (
+            {"GH_TOKEN": "x", "GH_HOST": "git.corp.example"},
+            "",
+        ),  # an enterprise host does not
+    ],
+)
+def test_the_token_gh_takes_depends_on_its_host(env, var):
+    assert sandbox.token_var(env) == var
+
+
+def test_an_enterprise_token_does_not_log_gh_in_to_github_com(kit, with_gh):
+    edit_json(kit, "settings.json", lambda d: d.update(sandbox={"enabled": True}))
+    rc, out = check(kit, env=dict(with_gh, GH_ENTERPRISE_TOKEN="x"))
+    assert "[warn] the Bash sandbox is on and applies a deny rule for the gh" in out, (
+        out
+    )
+    env = dict(with_gh, GH_ENTERPRISE_TOKEN="x", GH_HOST="git.corp.example")
+    rc, out = check(kit, env=env)
+    assert rc == 0 and "[warn]" not in out, out
+    assert "takes its token from GH_ENTERPRISE_TOKEN instead" in out
+
+
 def test_a_login_file_elsewhere_is_not_covered_by_the_kit_rule(kit, with_gh, tmp_path):
     edit_json(kit, "settings.json", lambda d: d.update(sandbox={"enabled": True}))
     env = dict(with_gh, GH_CONFIG_DIR=str(tmp_path / "gh"))
