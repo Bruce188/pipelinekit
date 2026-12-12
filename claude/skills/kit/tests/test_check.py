@@ -356,7 +356,7 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     )
     assert not index.exists(), out
     assert "[pass] pre-commit: 3 probes as expected" in out, out
-    assert "[pass] pre-merge-commit: 2 probes as expected" in out, out
+    assert "[pass] pre-merge-commit: 3 probes as expected" in out, out
 
 
 def test_a_missing_module_stops_the_check_with_one_line(tmp_path):
