@@ -770,7 +770,10 @@ are left.</p>
 <p>The installer pins serena 2.1.0. When it finds a serena 1.x on your <code>PATH</code>, it
 upgrades it with <code>uv tool install --force</code> and says so; without <code>uv</code> it warns
 and prints that command. A serena it could not upgrade stays registered in the
-1.x form.</p>
+1.x form. So does a serena 1.x that <code>uv</code> did not install (with pip or pipx, say)
+in a folder that comes before <code>uv</code>'s on your <code>PATH</code>: the installer names it and
+the folder where <code>uv</code> put serena 2. Put that folder first on <code>PATH</code>, or remove
+the older serena, and run the installer again.</p>
 <p>serena 2 writes <code>language_servers:</code> in a project's <code>.serena/project.yml</code>, where
 1.x expects <code>languages:</code>. On its first start it rewrites the file of every
 project it knows, not only the one it opens, and serena 1.x then stops on them

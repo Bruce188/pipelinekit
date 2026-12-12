@@ -41,6 +41,7 @@ home() {
     *)
       cat >"$H/bin/uv" <<SH
 #!/bin/sh
+[ "\$1 \$2 \$3" = "tool dir --bin" ] && echo "$H/bin" && exit 0
 echo "\$*" >>"$H/uv.log"
 [ "${3:-ok}" = fail ] && exit 1
 printf '#!/bin/sh\n[ "\$1" = --version ] && echo "Serena 2.1.0" && exit 0\nexit 3\n' >"$H/bin/serena"
@@ -49,10 +50,10 @@ SH
       chmod +x "$H/bin/uv" ;;
   esac
 }
-run_install() { # output in $H/out, stderr also in $H/err
+run_install() { # output in $H/out, stderr also in $H/err; PATH holds $DIRS (default $H/bin)
   local rc=0
   env -u CLAUDE_INSTALL_SKIP_SERENA -u SERENA_REF -u SERENA_ALLOW_ROLLING \
-    PATH="$H/bin:/usr/bin:/bin" HOME="$H" CLAUDE_HOME="$H/.claude" USER_NAME="Test User" USER_EMAIL="t@example.com" \
+    PATH="${DIRS:-$H/bin}:/usr/bin:/bin" HOME="$H" CLAUDE_HOME="$H/.claude" USER_NAME="Test User" USER_EMAIL="t@example.com" \
     GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" GIT_CONFIG_NOSYSTEM=1 \
     PIPELINEKIT_STATE_DIR="$H/state" PIPELINEKIT_GIT_HOOKS=0 \
     bash "$REPO_ROOT/scripts/install.sh" >"$H/out" 2>"$H/err" || rc=$?
@@ -114,5 +115,26 @@ run_install
 grep -qF '[install][warn] could not read the version of' "$H/err" ||
   { echo "test_install_serena: no warning for an unknown version" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (f)" "$OLD" "$(registered)"
+
+# (g) A serena 1.x that uv did not install (pip, pipx) in a folder after uv's
+# on PATH: after the upgrade, the serena 2 that uv put first is registered.
+home g "" ok
+mkdir "$H/old" && fake_serena "$H/old" "1.5.4"
+DIRS="$H/bin:$H/old" run_install
+expect "uv call (g)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
+expect "registration (g)" "$NEW" "$(registered)"
+
+# (h) The same serena 1.x in a folder before uv's: still first on PATH after
+# the upgrade. A warning names it and the folder uv put serena 2 in, and the
+# 1.x form is registered.
+home h "" ok
+mkdir "$H/old" && fake_serena "$H/old" "1.5.4"
+DIRS="$H/old:$H/bin" run_install
+grep -qxF "[install][warn] serena 1.5.4 is still first on PATH ($H/old/serena) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in $H/bin; put that folder first on PATH or remove the older serena, then run the installer again" "$H/err" ||
+  { echo "test_install_serena: no warning naming the serena still first on PATH" >&2; cat "$H/out" >&2; exit 1; }
+if grep -qF 'older than 2' "$H/err"; then
+  echo "test_install_serena: told to upgrade a serena it has just upgraded" >&2; exit 1
+fi
+expect "registration (h)" "$OLD" "$(registered)"
 
 echo "test_install_serena: PASS"

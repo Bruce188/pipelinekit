@@ -469,6 +469,7 @@ else
   # serena 1.x stops on a .serena/project.yml that serena 2 wrote, and has no
   # --agent-interface; the kit's registration needs serena 2.
   serena_2() { [[ "$1" =~ ^[0-9]+\. ]] && (( 10#${1%%.*} >= 2 )); }
+  upgraded=0
   if ! command -v serena >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
       log "installing serena @ $SERENA_REF"
@@ -482,7 +483,7 @@ else
       if command -v uv >/dev/null 2>&1; then
         log "serena $have cannot read the .serena/project.yml files that serena 2 writes; upgrading to $SERENA_REF"
         log "serena 2 rewrites each registered project's .serena/project.yml on its first start; serena 1.x cannot read them afterwards"
-        uv tool install --force --quiet "$SERENA_SRC" || warn "serena upgrade failed"
+        if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1; else warn "serena upgrade failed"; fi
       else
         warn "serena $have cannot read the .serena/project.yml files that serena 2 writes; upgrade it: uv tool install --force $SERENA_SRC"
       fi
@@ -498,6 +499,10 @@ else
       warn "could not read the version of $(command -v serena); registering it without --agent-interface tools. Upgrade it (uv tool install --force $SERENA_SRC) and run the installer again"
     elif serena_2 "$have"; then
       SERENA_ARGS+=(--agent-interface tools)
+    elif [[ "$upgraded" == 1 ]]; then
+      # A serena that uv did not install (pip, pipx) in a folder before uv's.
+      uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+      warn "serena $have is still first on PATH ($(command -v serena)) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in ${uv_bin:-the folder that uv tool dir --bin names}; put that folder first on PATH or remove the older serena, then run the installer again"
     else
       warn "serena $have is older than 2: registering it without --agent-interface tools. Upgrade it and run the installer again"
     fi
