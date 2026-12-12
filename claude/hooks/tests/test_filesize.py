@@ -879,7 +879,8 @@ def test_an_unstaged_gitattributes_does_not_exempt(repo):
         "Changes to .gitattributes that are not staged exempt nothing; if they "
         "mark a file above, stage them (`git add .gitattributes`)."
     ) in lines
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 TAIL = " that are not staged exempt nothing; if they mark a file above, "
@@ -929,7 +930,8 @@ def test_odd_or_many_unstaged_gitattributes_are_named_outside_a_command(
     (hint,) = [x for x in lines if "that are not staged" in x]
     assert hint == expected
     assert not (repo.root / "pwned").exists()
-    assert lines[-1].endswith("[pre-commit.file-size]")
+    assert lines[-2].endswith("[pre-commit.file-size]")
+    assert lines[-1].startswith("Next: ")
 
 
 def test_a_staged_gitattributes_gives_no_hint(repo):
