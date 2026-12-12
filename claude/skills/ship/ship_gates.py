@@ -20,7 +20,7 @@ except ImportError:  # before Python 3.11
 
 from ship_base import *
 from ship_behind import base_gate
-from ship_ci import RUNS_HERE, skip_request
+from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
 from ship_judged import MAX_TEXT_FILE, judged_gate, user_file
 from ship_links import linked_gate
 
@@ -909,15 +909,17 @@ def skip_detail(tag, sha):
     )
 
 
-def ci_gate(pr, expected=False, skip=""):
+def ci_gate(pr, expected=False, skip="", prs=False):
     """CI as it stands now.
 
     `expected`: a workflow here runs on the pull request or on pushes to its
     branch, so a pull request without a single check has not been picked up
-    yet; that is not a pass. Nor is a draft whose checks were all skipped:
-    `merge` marks it ready and waits for a check that really runs. `skip`:
-    the tag with which the head commit asks GitHub to skip the workflows;
-    then no check is to come.
+    yet; that is not a pass. `prs`: a workflow here runs on pull requests into
+    its base, so marking a draft ready can start one. Then a draft whose
+    checks were all skipped is not a pass either: `merge` marks it ready and
+    waits for a check that really runs. A push workflow does not start then.
+    `skip`: the tag with which the head commit asks GitHub to skip the
+    workflows; then no check is to come.
     """
     passed, failed, pending = sort_checks(pr.get("statusCheckRollup"))
     if failed:
@@ -939,10 +941,10 @@ def ci_gate(pr, expected=False, skip=""):
             "pending",
             f"no check has shown up yet, and {RUNS_HERE}",
         )
-    if expected and pr.get("isDraft") and not ran_checks(pr):
+    if prs and pr.get("isDraft") and not ran_checks(pr):
         detail = (
             f"only skipped checks on the draft ({check_names(passed)}), and "
-            f"{RUNS_HERE}, so a check is still to come: merge marks it ready "
+            f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
             "and waits for one"
         )
         return gate("ci", "pending", detail)
@@ -974,7 +976,8 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     # First, because it fetches the base branch, which the policy gate reads.
     up_to_date = base_gate(repo, pr, base)
     head = pr.get("headRefOid") or ""
-    expected = repo.expects_checks() and not no_checks_ok
+    into = pr.get("baseRefName")
+    expected = repo.expects_checks(into) and not no_checks_ok
     return [
         first,
         own_gate(repo, pr),
@@ -984,9 +987,14 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        judged_gate(repo, head, pr.get("baseRefName") or ""),
+        judged_gate(repo, head, into or ""),
         tested_gate(repo, head),
-        ci_gate(pr, expected, skip_asked(repo, head) if expected else ""),
+        ci_gate(
+            pr,
+            expected,
+            skip_asked(repo, head) if expected else "",
+            prs=repo.runs_on_prs(into) and not no_checks_ok,
+        ),
     ]
 
 
