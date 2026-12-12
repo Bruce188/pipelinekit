@@ -259,7 +259,8 @@ kit used to ship, so those parts are gone.
 - `mobile` skill: an example path contained a personal home directory.
 - CI's ruff step checked only some folders, so docs-writer's scripts failed
   lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
-  whole repo, and docs-writer passes both.
+  whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
+  runs), and docs-writer passes both.
 
 ### Removed
 
