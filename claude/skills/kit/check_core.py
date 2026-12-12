@@ -596,7 +596,11 @@ def probe(c: Check) -> None:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
             logged = {(e["hook"], e["rule"]) for e in events}
-            silent = [hook for hook, rule in expected if (hook, rule) not in logged]
+            silent = list(  # a hook probed for two rules is named once
+                dict.fromkeys(
+                    hook for hook, rule in expected if (hook, rule) not in logged
+                )
+            )
             if silent:
                 c.add(
                     "probe",
