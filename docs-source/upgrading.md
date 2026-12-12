@@ -138,6 +138,24 @@ one pattern per line. Only the staged list counts.
 [File size limit](file-size.html) lists the default exemptions
 and how the patterns match.
 
+## New merge gates
+
+`ship.py merge` checks three more gates. A pull request that was open before
+the update can fail them once:
+
+- **`judged`**: the branch needs a judge loop record. Judge the build with
+  `/judge-loop`, or, for work built before the update and after asking the
+  user, record a skip:
+  `loop.py skip --reason "built before the judge loop" --user-ok`.
+- **`linked`**: GitHub must close every issue the pull request names. Add one
+  line per issue, such as `Closes #12`, to the body of the open pull request
+  (`gh pr edit <number> --body-file <file>`).
+- **`up-to-date`**: the branch must hold the tip of its base. Bring it up to
+  date as the line says: `git rebase origin/<base>` while the branch is not
+  shared, `git merge origin/<base>` once it is; never a force push.
+  `ship.py record --result pass` refuses a pass while the branch is behind;
+  without a pull request it compares with `--base BRANCH`, like `status`.
+
 ## Rolling back
 
 Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:
