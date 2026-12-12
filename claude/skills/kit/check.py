@@ -38,7 +38,9 @@ import time
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-try:  # gh's login and Playwright; without the file, Install reports it
+# gh's login and Playwright. Without the file, only Changes since install says
+# so (`missing: skills/kit/check_tools.py`), and not with --quick.
+try:
     import check_tools
 except ImportError:
     check_tools = None

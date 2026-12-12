@@ -4,7 +4,7 @@ A command can start its script through an interpreter, as in
 `python3 ~/.claude/hooks/session-check.py`. check.py and the installer both
 need the script then: the installer to replace the kit's entries instead of
 adding a second one, check.py to find a file that is missing and a kit hook
-that is wired twice. Stdlib only.
+that is wired to run twice on one call. Stdlib only.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import re
 INTERPRETER = re.compile(r"python3?(\.\d+)?|bash|sh|env")
 # What comes between an interpreter and the script: options, env's NAME=value.
 BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
+# A group matcher that takes every call: every tool, or every SessionStart source.
+EVERY = ("", "*", ".*")
 
 
 def split(command: str) -> tuple[str, list[str]]:
@@ -42,16 +44,37 @@ def expand(path: str) -> str:
     return os.path.expanduser(path).replace("${HOME}", home).replace("$HOME", home)
 
 
+def matched(matcher: object) -> frozenset[str] | None:
+    """The names a group's matcher takes, split at `|`; None for every call.
+
+    A matcher that is a regular expression other than `.*` is taken as one
+    name, so two groups count as meeting only when they surely do.
+    """
+    text = matcher.strip() if isinstance(matcher, str) else ""
+    if text in EVERY:
+        return None
+    return frozenset(part.strip() for part in text.split("|"))
+
+
+def times_run(matchers: list[frozenset[str] | None]) -> int:
+    """How many of these groups one call matches, at most."""
+    named = [m for m in matchers if m is not None]
+    most = max((sum(n in m for m in named) for n in set().union(*named)), default=0)
+    return matchers.count(None) + most
+
+
 def wired_twice(
     hooks: object, hooks_dir: str, names: tuple[str, ...]
 ) -> list[tuple[str, str, int]]:
-    """(event, hook, times) for each kit hook that runs more than once on one event.
+    """(event, hook, times) for each kit hook that runs more than once on one call.
 
     A kit hook is a file in hooks_dir with one of the names. Two entries count
     as the same when they give it the same arguments and condition, whatever
-    starts it and whatever their matcher.
+    starts it. They run on the same call when their groups' matchers meet:
+    `Bash` and `Edit` never do, `Edit|Write` and `Write` do, and no matcher,
+    `*` or `.*` meets every other.
     """
-    seen: dict[tuple[str, str, str], int] = {}
+    seen: dict[tuple[str, str, str], list[frozenset[str] | None]] = {}
     where = os.path.normpath(hooks_dir)
     for event, groups in hooks.items() if isinstance(hooks, dict) else ():
         for g in groups if isinstance(groups, list) else ():
@@ -68,5 +91,6 @@ def wired_twice(
                 args = h.get("args") if isinstance(h.get("args"), list) else []
                 how = json.dumps([rest, args, h.get("if")], default=str)
                 key = (str(event), name, how)
-                seen[key] = seen.get(key, 0) + 1
-    return [(event, name, n) for (event, name, _), n in seen.items() if n > 1]
+                seen.setdefault(key, []).append(matched(g.get("matcher")))
+    counted = [(event, name, times_run(m)) for (event, name, _), m in seen.items()]
+    return [(event, name, n) for event, name, n in counted if n > 1]
