@@ -336,8 +336,17 @@ def pre_commit(hook: str = "pre-commit") -> int:
 # ---------------------------------------------------------------- git
 
 GIT_GLOBAL_WITH_ARG = set(
-    "-C -c --git-dir --work-tree --namespace --config-env --exec-path "
-    "--super-prefix --list-cmds".split()
+    [
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--exec-path",
+        "--super-prefix",
+        "--list-cmds",
+    ]
 )
 
 
@@ -574,7 +583,9 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
             )
 
 
-BULK_PATHSPECS = set(". ./ :/ : * -A --all -u --update --no-ignore-removal".split())
+BULK_PATHSPECS = set(
+    [".", "./", ":/", ":", "*", "-A", "--all", "-u", "--update", "--no-ignore-removal"]
+)
 
 
 def bulk_spec(spec: str) -> bool:
@@ -1143,9 +1154,12 @@ def check_shell_env(
         )
     if name == "set":
         for k, a in enumerate(argv[1:], 2):
-            if len(a) > 1 and a[0] in "-+":
-                if "k" in a or ("o" in a and argv[k : k + 1] == ["keyword"]):
-                    keyword = a[0] == "-"
+            if (
+                len(a) > 1
+                and a[0] in "-+"
+                and ("k" in a or ("o" in a and argv[k : k + 1] == ["keyword"]))
+            ):
+                keyword = a[0] == "-"
     if not gitrun:
         return keyword
     why = ""
@@ -1154,9 +1168,7 @@ def check_shell_env(
         why = f"{config[0]} is set for git"
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "env clears or unsets HOME for git"
-    elif isgit and set(cmd.wrappers) & {"sudo", "doas", "pkexec"}:
-        why = "git runs as another user"
-    elif isgit and name in SU:
+    elif isgit and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU):
         why = "git runs as another user"
     elif any(CONFIG_NAME.fullmatch(n) for n in setters):
         why = f"{name} changes HOME or GIT_CONFIG_* in a command that runs git"
