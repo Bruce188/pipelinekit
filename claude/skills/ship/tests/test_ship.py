@@ -615,7 +615,7 @@ def test_the_settle_time_after_a_skipped_check_is_the_grace_time_when_longer():
 
 
 def test_allow_no_checks_does_not_wait_for_a_first_check():
-    repo = SimpleNamespace(expects_checks=lambda: True)
+    repo = SimpleNamespace(expects_checks=lambda base=None: True)
 
     def grace(*argv):
         return ship.grace_seconds(ship.build_parser().parse_args(argv), repo)
