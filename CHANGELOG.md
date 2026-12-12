@@ -67,7 +67,7 @@ kit used to ship, so those parts are gone.
 - A kit hook entry edited to start through an interpreter
   (`python3 ~/.claude/hooks/session-check.py`) is replaced by the installer
   instead of getting a second entry next to it, and `/kit` warns about a kit
-  hook wired twice on one event.
+  hook wired twice on one event when both entries match the same call.
 - A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
   as yours, so the session-start check no longer counts it as a problem.
 - `/kit` gives `session-check.py` 6 seconds and says that it timed out, instead
