@@ -40,7 +40,10 @@ KEYWORDS = (
     "resolves",
     "resolved",
 )
-STEMS = ("clos", "fix", "resol")
+# A keyword's real inflections (`Closing`, `fixs`, `Resolving`)...
+INFLECTED = re.compile(r"(?:clos|fix|resolv)(?:e|es|ed|ing|s)?")
+# ...or a near miss of one: same first letter, length within one, this alike.
+NEAR = 0.85
 ISSUE = r"#(?P<n>\d{1,9})(?![\w-])"
 # `Closes #4` and the issues listed after it, which GitHub does not close:
 # `Closes #4, #5` and `Fixes #4 and #5` close #4 alone.
@@ -81,10 +84,15 @@ def answer(text, rc):
 
 
 def looks_like_keyword(word):
-    """`Closing #4`, `fixs #4`: a word meant as a closing keyword."""
-    return word.startswith(STEMS) or bool(
-        difflib.get_close_matches(word, KEYWORDS, 1, 0.75)
-    )
+    """`Closing #4`, `fixs #4`: a word meant as a closing keyword.
+
+    `fixture #3`, `closure #9` or `files #4` are not.
+    """
+    if INFLECTED.fullmatch(word):
+        return True
+    size = len(word)
+    alike = [k for k in KEYWORDS if k[0] == word[:1] and abs(len(k) - size) <= 1]
+    return bool(difflib.get_close_matches(word, alike, 1, NEAR))
 
 
 def numbers(issues):
@@ -97,7 +105,8 @@ def numbers(issues):
 
 def prose(body):
     """The body without its code and HTML comments, where GitHub sees no keyword."""
-    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = body if isinstance(body, str) else ""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     return HIDDEN.sub(" ", text)
 
 
@@ -142,6 +151,13 @@ def closed_by(body):
     return {n for n, how in named(body).items() if how[0] == "closes"}
 
 
+def login_of(pr):
+    """The login of whoever opened `pr`, cleaned; '' for a deleted account."""
+    author = pr.get("author")
+    login = author.get("login") if isinstance(author, dict) else None
+    return clean(login) if isinstance(login, str) else ""
+
+
 def github_closes(data, name_with_owner):
     """The issues of this repository GitHub will close, as numbers."""
     out = []
@@ -151,8 +167,11 @@ def github_closes(data, name_with_owner):
         n = item.get("number")
         where = item.get("repository")
         where = where if isinstance(where, dict) else {}
-        owner = (where.get("owner") or {}).get("login") or ""
-        full = f"{owner}/{where.get('name') or ''}" if owner else ""
+        owner = where.get("owner")
+        owner = owner.get("login") if isinstance(owner, dict) else None
+        owner = owner if isinstance(owner, str) else ""
+        name = where.get("name") if isinstance(where.get("name"), str) else ""
+        full = f"{owner}/{name}" if owner else ""
         here = not full or full.lower() == name_with_owner.lower()
         if type(n) is int and here and n not in out:
             out.append(n)
@@ -176,10 +195,15 @@ def links(repo, number):
 
 
 def release_pr(repo, base, default):
-    """(pull request, error): the open one from `base` into the default branch."""
+    """(pull request, error): the open one from `base` into the default branch.
+
+    When none is open, the open one from `base` into any other branch: in a
+    stack (feat/5-b -> feat/4-a -> release/1 -> main) the `Closes` lines then
+    travel one pull request at a time.
+    """
     rc, out, err = repo.gh(
-        "pr", "list", "--base", default, "--head", base, "--state", "open",
-        "--limit", "10", "--json", "number,author,body,isCrossRepository",
+        "pr", "list", "--head", base, "--state", "open", "--limit", "30",
+        "--json", "number,author,body,isCrossRepository,baseRefName",
     )  # fmt: skip
     if rc:
         return None, answer(err or out, rc)
@@ -194,16 +218,21 @@ def release_pr(repo, base, default):
         for p in found
         if isinstance(p, dict)
         and type(p.get("number")) is int
+        and isinstance(p.get("baseRefName"), str)
         and not p.get("isCrossRepository")
     ]
-    return (min(found, key=lambda p: p["number"]) if found else None), ""
+    home = [p for p in found if p["baseRefName"] == default] or found
+    return (min(home, key=lambda p: p["number"]) if home else None), ""
 
 
 def why_not(n, how):
     """Why GitHub does not list issue `n` among those a pull request closes."""
     lead = f"#{n} is not linked:"
     if how is None:
-        return f"{lead} the branch names it, the body has no `Closes #{n}` line"
+        return (
+            f"{lead} the branch names it, the body has no `Closes #{n}` line "
+            f"(or `Part of #{n}` when this pull request does only part of it)"
+        )
     if how[0] == "only":
         word, first = how[1], how[2]
         return (
@@ -211,7 +240,10 @@ def why_not(n, how):
             f"give #{n} a `Closes #{n}` line of its own"
         )
     if how[0] == "word":
-        return f"{lead} `{clean(how[1])}` is not a closing keyword; write `Closes #{n}`"
+        return (
+            f"{lead} `{clean(how[1])}` is not a closing keyword; write `Closes #{n}`, "
+            f"or reword the sentence if #{n} is only mentioned"
+        )
     return (
         f"{lead} the body says `{how[1]} #{n}`, but GitHub does not list #{n} "
         "among the issues it closes; check that it is an issue of this repository"
@@ -232,6 +264,21 @@ def with_part(detail, part):
     return "; ".join(x for x in (detail, note) if x) or NONE_NAMED
 
 
+CARRIES = "carries the `Closes` lines on"
+
+
+def target(other, base, default):
+    """(words for `other`, True when it goes into the default branch).
+
+    Only a pull request into the default branch closes issues; in a stack the
+    next one only carries the `Closes` lines a hop further.
+    """
+    into = pair(base, other["baseRefName"])
+    if other["baseRefName"] == default:
+        return f"the release pull request #{other['number']} {into}", True
+    return f"the next pull request #{other['number']} {into}", False
+
+
 def release_note(repo, base, default, issues):
     """(state, detail): the release pull request that will close `issues`."""
     lead = f"GitHub does not close {numbers(issues)} on a merge into {clean(base)}"
@@ -243,20 +290,20 @@ def release_note(repo, base, default, issues):
         )
     if other is None:
         return "pass", (
-            f"{lead}; no release pull request {pair(base, default)} is open: "
-            "give it one `Closes #N` line per issue when you open it"
+            f"{lead}; no pull request from {clean(base)} is open: "
+            "give the one you open one `Closes #N` line per issue"
         )
-    them = f"the release pull request #{other['number']} {pair(base, default)}"
+    them, release = target(other, base, default)
     if set(issues) <= closed_by(other.get("body")):
-        return "pass", f"{lead}; {them} already closes {numbers(issues)}"
-    author = clean((other.get("author") or {}).get("login") or "")
+        word = "closes" if release else "carries"
+        return "pass", f"{lead}; {them} already {word} {numbers(issues)}"
+    how, lines = ("will", "the `Closes` lines") if release else (CARRIES, "them")
+    author = login_of(other)
     if author and author.lower() == repo.user().lower():
-        return "pass", (
-            f"{lead}; {them} will: ship adds the `Closes` lines to it after the merge"
-        )
+        return "pass", f"{lead}; {them} {how}: ship adds {lines} to it after the merge"
     return "pass", (
-        f"{lead}; {them} will: it was opened by {author or 'someone else'}, so "
-        "ship prints the `Closes` lines to add after the merge"
+        f"{lead}; {them} {how}: it was opened by {author or 'someone else'}, so "
+        f"ship prints {lines} to add after the merge"
     )
 
 
@@ -313,8 +360,8 @@ def issue_open(repo, n):
 def check_closed(repo, issues):
     """Lines on the issues a merge into the default branch should have closed.
 
-    GitHub closes them in a background job, so an open one is read again after
-    each pause of CLOSE_WAITS.
+    GitHub closes them in a background job, so an issue still open, or one that
+    could not be read, is read again after each pause of CLOSE_WAITS.
     """
     waits = [w * poll_seconds() / 15 for w in CLOSE_WAITS]
     left, failed = list(issues), {}
@@ -324,19 +371,21 @@ def check_closed(repo, issues):
         now = []
         for n in left:
             is_open, error = issue_open(repo, n)
+            failed.pop(n, None)
             if error:
                 failed[n] = error
-            elif is_open:
+            if error or is_open:
                 now.append(n)
         left = now
         if not left:
             break
-    closed = [n for n in issues if n not in left and n not in failed]
+    closed = [n for n in issues if n not in left]
     lines = [f"Closed: {numbers(closed)}."] if closed else []
     lines += [
         f"#{n} was not closed within {sum(waits):g} s of the merge; check again with "
         f"gh issue view {n}, and close it with gh issue close {n} if GitHub does not."
         for n in left
+        if n not in failed
     ]
     lines += [f"Could not read #{n}: {why}." for n, why in failed.items()]
     return lines
@@ -360,6 +409,20 @@ def edit_body(repo, number, body):
     return answer(err or out, rc) if rc else ""
 
 
+def body_of(repo, number):
+    """(body, error): the body of pull request `number` as GitHub has it now."""
+    rc, out, err = repo.gh("pr", "view", str(number), "--json", "body")
+    if rc:
+        return "", answer(err or out, rc)
+    try:
+        body = json.loads(out).get("body")
+    except (ValueError, AttributeError):
+        body = None
+    if not isinstance(body, str):
+        return "", "unreadable answer from gh pr view"
+    return body, ""
+
+
 def carry(repo, base, default, issues):
     """Put a `Closes` line per issue on the release pull request, or print them."""
     where = pair(base, default)
@@ -372,17 +435,21 @@ def carry(repo, base, default, issues):
         lines = [f"Closes #{n}" for n in issues]
         return [
             f"GitHub does not close {numbers(issues)} on a merge into "
-            f"{clean(base)}, and no release pull request {where} is open. "
-            "When you open it, put these lines in its body:",
+            f"{clean(base)}, and no pull request from {clean(base)} is open. "
+            f"When you open the pull request from {clean(base)}, put these lines "
+            "in its body:",
             *(f"  {x}" for x in lines),
         ]
-    number, body = other["number"], other.get("body") or ""
+    number, body = other["number"], other.get("body")
+    body = body if isinstance(body, str) else ""
     there = closed_by(body)
-    lines = [f"Closes #{n}" for n in issues if n not in there]
-    them = f"the release pull request #{number} {where}"
+    missing = [n for n in issues if n not in there]
+    lines = [f"Closes #{n}" for n in missing]
+    them, release = target(other, base, default)
     if not lines:
-        return [f"{them[0].upper()}{them[1:]} already closes {numbers(issues)}."]
-    author = clean((other.get("author") or {}).get("login") or "")
+        word = "closes" if release else "carries"
+        return [f"{them[0].upper()}{them[1:]} already {word} {numbers(issues)}."]
+    author = login_of(other)
     if not author or author.lower() != repo.user().lower():
         return [
             f"{them[0].upper()}{them[1:]} was opened by {author or 'someone else'}: "
@@ -396,7 +463,37 @@ def carry(repo, base, default, issues):
             f"Could not edit {them}: {error}. Add these lines to its body:",
             *(f"  {x}" for x in lines),
         ]
+    # Someone who edited the body between the read and the edit above may have
+    # put back the old text: read it again.
+    now, error = body_of(repo, number)
+    lost = missing if error else [n for n in missing if n not in closed_by(now)]
+    if lost:
+        why = f"cannot read it back: {error}" if error else "they are not in it now"
+        return [
+            f"Added lines to {them}, but {why}. Check its body with "
+            f"gh pr view {number}, and add any of these that are missing:",
+            *(f"  Closes #{n}" for n in lost),
+        ]
     return [f"Added to {them}: {'; '.join(lines)}."]
+
+
+def stuck(number, head, why):
+    """The lines for a follow-up that failed: what to check, the line to carry."""
+    lead = (
+        f"Could not follow up the issues of #{number}: {why}. Check them with "
+        f"gh pr view {number} --json body,closingIssuesReferences"
+    )
+    m = BRANCH_ISSUE.match(head if isinstance(head, str) else "")
+    if not m:
+        return [
+            f"{lead}; a merge into a branch other than the default one needs one "
+            "`Closes #N` line per issue in its release pull request."
+        ]
+    return [
+        f"{lead}; a merge into a branch other than the default one needs this line "
+        "in its release pull request:",
+        f"  Closes #{int(m.group(1))}",
+    ]
 
 
 def after_merge(repo, pr):
@@ -407,12 +504,13 @@ def after_merge(repo, pr):
     edits but never merges.
     """
     number, base = pr.get("number"), pr.get("baseRefName") or ""
+    head = pr.get("headRefName")
     try:
         default = default_of(repo)
         data, error = links(repo, number)
         if error:
-            return [f"Could not read the issues #{number} closes: {error}."]
-        issues, _, _ = wanted(pr.get("headRefName"), data.get("body"))
+            return stuck(number, head, f"cannot read the issues it closes: {error}")
+        issues, _, _ = wanted(head, data.get("body"))
         if default and base == default:
             closes = github_closes(data, repo.info().get("nameWithOwner") or "")
             issues = closes + [n for n in issues if n not in closes]
@@ -420,5 +518,7 @@ def after_merge(repo, pr):
         if not default or not issues:
             return []
         return carry(repo, base, default, issues)
-    except ToolError as exc:
-        return [f"Could not follow up the issues of #{number}: {answer(str(exc), 1)}."]
+    except Exception as exc:  # noqa: BLE001 - the merge stands; say what failed
+        if isinstance(exc, ToolError):
+            return stuck(number, head, answer(str(exc), 1))
+        return stuck(number, head, answer(f"{type(exc).__name__}: {exc}", 1))

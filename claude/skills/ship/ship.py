@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from ship_behind import (
+        base_gate,
         behind_refusal,
         branch_name,
         conflict_detail,
@@ -282,12 +283,11 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             detail = f"checks failed: {check_names(failed)}"
             return gate("ci", "fail", detail, hints=log_hints(failed))
         merge_state = pr.get("mergeStateStatus") or "UNKNOWN"
-        target = f"{repo.remote}/{base}"
         if merge_state == "DIRTY" or pr.get("mergeable") == "CONFLICTING":
-            detail = conflict_detail(target, open_pr(number))
+            detail = conflict_detail(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         if merge_state == "BEHIND":
-            detail = github_behind(repo, target, open_pr(number))
+            detail = github_behind(repo, base, open_pr(number))
             return gate("up-to-date", "fail", detail)
         draft = bool(pr.get("isDraft")) or merge_state == "DRAFT"
         if draft and not marked:
@@ -410,18 +410,25 @@ def finish(args, repo, pr):
             return EXIT_STOP
         print(f"Not merged: {problem['detail']}.{undrafted}")
         return EXIT_FAIL
+    # The base may have moved while the pull request was watched.
+    again = base_gate(repo, pr)
+    if again["state"] != "pass":
+        for hint in again["hints"]:
+            print(f"  {hint}")
+        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
+        return verdict([again])
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
         why = said(err or out, rc).rstrip(".")
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
         return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
-    notes = after_merge(repo, pr)
-    if not args.stay:
-        done = f"{done} {update_base(repo, base)}"
-    for line in notes:
+    # Said at once: the follow-up below can take a while, and the merge stands
+    # whatever it finds. The outcome is still the last line.
+    print(f"{done[:-1]}; checking its issues...", flush=True)
+    for line in after_merge(repo, pr):
         print(line)
-    print(done)
+    print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0
 
 
@@ -433,6 +440,10 @@ def cmd_merge(args, repo):
         grace = grace_seconds(args, repo)
         ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
         pr = seen or pr
+        if ci["state"] == "pass":
+            # The base may have moved while the checks ran: check it again.
+            again = base_gate(repo, pr)
+            before_ci = [again if g["gate"] == again["gate"] else g for g in before_ci]
         gates = [*before_ci, ci]
     print(render(repo, pr, gates))
     code = verdict(gates)

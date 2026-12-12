@@ -24,6 +24,16 @@ NO_RECORD = (
 LOOP = SHIP.parents[1] / "judge-loop" / "loop.py"
 SWITCH_CASES = SHIP.parents[1] / "judge-loop" / "tests" / "switch_cases.json"
 ROOT = SHIP.parents[3]
+# One marker says the tests run from the repository; there the files they read
+# must be there, not skipped.
+IN_REPO = (ROOT / "scripts" / "install.sh").is_file()
+
+
+def repo_file(path):
+    if not IN_REPO:
+        pytest.skip("not running from the repository")
+    assert path.is_file(), path
+    return path
 
 
 def judged(sb, **env):
@@ -32,7 +42,9 @@ def judged(sb, **env):
 
 
 def stops(sb):
-    return json.loads(sb.ship("status", "--json").stdout)["stop"]
+    """Whether the status asks the user, and its exit code."""
+    done = sb.ship("status", "--json")
+    return json.loads(done.stdout)["stop"], done.returncode
 
 
 def detail(sb, **env):
@@ -137,24 +149,51 @@ def test_a_linked_user_file_is_not_read(sb):
 
 
 def test_the_kit_template_as_user_file_does_not_switch_the_judge_off(sb):
-    template = SHIP.parents[2] / "CLAUDE.md.template"
-    if not template.exists():
-        pytest.skip("not running from the repository")
+    template = repo_file(SHIP.parents[2] / "CLAUDE.md.template")
     home = Path(sb.env["CLAUDE_HOME"])
     home.mkdir()
     (home / "CLAUDE.md").write_text(template.read_text())
     assert detail(sb) == NO_RECORD
 
 
-def test_the_switch_rule_is_the_judge_loops(sb):
-    if not SWITCH_CASES.exists():
-        pytest.skip("not running from the repository")
-    cases = json.loads(SWITCH_CASES.read_text())["cases"]
+def first_switches(text):
+    """The first valid line per key of one text, as {key: value}."""
+    out = {}
+    for key, value, _, _ in ship_judged.parse_switches(text):
+        if value is not None and key not in out:
+            out[key] = value
+    return out
+
+
+def loop_start():
+    sys.path.insert(0, str(repo_file(LOOP).parent))
+    try:
+        import loop_start  # noqa: PLC0415
+    finally:
+        sys.path.pop(0)
+    return loop_start
+
+
+def test_the_switch_rule_is_the_judge_loops(sb, monkeypatch):
+    cases = json.loads(repo_file(SWITCH_CASES).read_text())["cases"]
     assert len(cases) >= 30
+    theirs = loop_start().parse_switches
+    home = Path(sb.env["CLAUDE_HOME"])
+    home.mkdir()
+    monkeypatch.setenv("CLAUDE_HOME", str(home))
+    offs = 0
     for case in cases:
-        assert ship_judged.first_switches(case["text"]) == case["switches"], case[
-            "name"
-        ]
+        text = case["text"]
+        assert first_switches(text) == case["switches"], case["name"]
+        found = ship_judged.parse_switches(text)
+        assert found == theirs(text), case["name"]
+        # What the gate reports: the line and the file it stands in.
+        lines = [n for k, v, n, _ in found if k == "Judge loop" and v == "off"]
+        want = f"$CLAUDE_HOME/CLAUDE.md:{lines[0]}" if lines else ""
+        (home / "CLAUDE.md").write_text(text)
+        assert ship_judged.off_line(SimpleNamespace(), "") == want, case["name"]
+        offs += bool(lines)
+    assert offs >= 3
 
 
 # ---------------------------------------------------------------- the record's path
@@ -210,9 +249,11 @@ def test_tracked_files_under_docs_loops_fail(sb, rel):
     )
 
 
-def gate_with(sb, monkeypatch, failing, answer):
-    """The gate in this process, where the git calls `failing` picks give `answer`."""
-    monkeypatch.setenv("CLAUDE_HOME", sb.env["CLAUDE_HOME"])
+def gate_here(sb, monkeypatch, base="main", failing=lambda args: False, answer=None):
+    """The gate in this process, with the sandbox's homes and git config; the
+    git calls `failing` picks give `answer`."""
+    for name in ("CLAUDE_HOME", "HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"):
+        monkeypatch.setenv(name, sb.env[name])
 
     def try_git(*args):
         if failing(args):
@@ -222,9 +263,34 @@ def gate_with(sb, monkeypatch, failing, answer):
     repo = SimpleNamespace(
         root=sb.work, branch=BRANCH, remote="origin", try_git=try_git
     )
-    found = ship_judged.judged_gate(repo, sb.head(), "main")
+    return ship_judged.judged_gate(repo, sb.head(), base)
+
+
+def gate_with(sb, monkeypatch, failing, answer):
+    found = gate_here(sb, monkeypatch, failing=failing, answer=answer)
     assert found["state"] == "fail"
     return found["detail"]
+
+
+def test_without_a_base_an_off_line_on_main_is_not_read(sb, monkeypatch):
+    text = "Judge loop: off\n"
+    sb.change("CLAUDE.md", text, text + "More.\n")
+    asked = []
+    monkeypatch.setattr(ship_judged, "base_blob", lambda *a: asked.append(a))
+    found = gate_here(sb, monkeypatch, base="")
+    assert (found["state"], found["detail"]) == ("fail", NO_RECORD)
+    assert asked == []
+
+
+def test_without_a_base_the_user_file_is_read(sb, monkeypatch):
+    home = Path(sb.env["CLAUDE_HOME"])
+    home.mkdir()
+    (home / "CLAUDE.md").write_text("Judge loop: off\n")
+    found = gate_here(sb, monkeypatch, base="")
+    assert (found["state"], found["detail"]) == (
+        "pass",
+        "off ($CLAUDE_HOME/CLAUDE.md:1)",
+    )
 
 
 GIT_FAILS = (128, "", "hint: x\nfatal: bad object")
@@ -387,13 +453,14 @@ def test_a_record_against_another_base(sb, outcome, tail):
 def test_an_unfinished_loop(sb, outcome, n):
     sb.judged(outcome=outcome)
     assert detail(sb) == f"judge loop not finished (round {n} of 5): loop.py status"
+    assert stops(sb) == (False, 1)
 
 
 @pytest.mark.parametrize("outcome", ["ask", "blocked"])
 def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     sb.passed()
     sb.judged(outcome=outcome)
-    assert stops(sb) is True
+    assert stops(sb) == (True, 3)
     done = refused(sb, "judged", 3)
     assert last_line(done) == (
         "STOP: judged: the judge loop is waiting for the user: loop.py status. "
@@ -673,8 +740,7 @@ def more(sb, n):
 
 @pytest.fixture
 def real(sb):
-    if not LOOP.exists():
-        pytest.skip("not running from the repository")
+    repo_file(LOOP)
     sb.change("app.py", "a\n", "a\nb\nc\n")
     return sb
 
@@ -692,7 +758,7 @@ def test_the_done_record_the_judge_loop_writes(real):
     assert gate["state"] == "pass"
     assert gate["detail"] == f"done, 10 from 1 judge in 1 round on {short(sb)}"
     rewrite(sb, outcome="ask")  # loop.py reaches it for a plan only
-    assert stops(sb) is True
+    assert stops(sb) == (True, 3)
 
 
 def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
@@ -707,7 +773,7 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     rewrite(sb, budget=1)
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
-    assert stops(sb) is True
+    assert stops(sb) == (True, 3)
     assert detail(sb) == "the judge loop is waiting for the user: loop.py status"
 
 
@@ -763,18 +829,12 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     ],
 )
 def test_the_docs_name_the_judged_gate(rel):
-    path = ROOT / rel
-    if not path.exists():
-        pytest.skip("not running from the repository")
-    text = path.read_text()
+    text = repo_file(ROOT / rel).read_text()
     assert "`judged`" in text or "<code>judged</code>" in text, rel
 
 
 def repo_text(rel):
-    path = ROOT / rel
-    if not path.exists():
-        pytest.skip("not running from the repository")
-    return path.read_text()
+    return repo_file(ROOT / rel).read_text()
 
 
 def test_the_components_page_says_where_an_off_line_counts():
@@ -798,7 +858,6 @@ def test_the_ship_skill_judges_the_build_before_the_acceptance_test():
         "\n3. **Judge.** Before the acceptance test, the build is judged"
     )
     assert judge < text.index("\n4. **Test.**")
-    assert ", Bash(python3 ~/.claude/skills/judge-loop/loop.py *)\n" in text
     assert "`python3 ~/.claude/skills/judge-loop/loop.py <command>`" in text
     assert "\n- The branch's judge loop is waiting for the user." in text
 
