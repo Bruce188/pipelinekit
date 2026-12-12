@@ -12,7 +12,7 @@ RULE = (
     "with the base branch the PR targets (`origin/<base>`, not always `main`). "
     "Rebase onto it while the branch is not shared; once it is shared, merge it in. "
     "A branch is shared once it is on the remote, has an open pull request, or has a "
-    "judge result on one of its commits; an upstream on another branch does not "
+    "judge result on one of its commits; an upstream on the base does not "
     "count. Never force push. Then run the tests again."
 )
 FIX_PASSES = (
@@ -22,7 +22,7 @@ FIX_PASSES = (
 )
 SHARED = (
     "A branch is shared once it is on the remote, has an open pull request, or has a "
-    "judge result on one of its commits; an upstream on another branch does not count."
+    "judge result on one of its commits; an upstream on the base does not count."
 )
 REASONS = "(`pushed to origin`, `open pull request #N` or `judged at <commit>`)"
 SKIP_AGAIN = (
@@ -61,6 +61,8 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         assert "`Closes #1, #2` closes only #1" in text
         assert "a branch other than the default one does not close its issue" in text
         assert "carries the `Closes` lines" in text
+    part = "A PR that does only part of its issue says `Part of #N` instead."
+    assert part in template
     issue_links = skill.split("\n## Issue links\n", 1)[1].split("\n## ", 1)[0]
     assert "the number in its branch name (`<type>/<issue#>-<slug>`)" in issue_links
     assert "(`Closes`, `Fixes`, `Resolves` and their other forms)" in issue_links
@@ -69,6 +71,13 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         in (issue_links)
     )
     assert "says `Part of #N` (or `Refs #N`) instead of `Closes #N`" in issue_links
+    assert (
+        "the next pull request up the stack carries the `Closes` lines on, one hop "
+        "per merge; only the last one, into the default branch, closes the issues"
+    ) in issue_links
+    assert "or in a stack the next pull request that carries the `Closes` lines on" in (
+        skill
+    )
 
 
 def test_every_place_states_the_up_to_date_rule_in_the_same_words():
@@ -96,7 +105,7 @@ def test_the_skill_names_the_command_that_keeps_the_reports_out_of_git():
     assert "Then run `prepare`" in skill
     assert "`prepare` adds it to `.git/info/exclude`" in skill
     assert "`status` changes nothing in the repository" in skill
-    assert "| `python3 ${CLAUDE_SKILL_DIR}/ship.py prepare` |" in skill
+    assert '| `python3 "${CLAUDE_SKILL_DIR}/ship.py" prepare` |' in skill
     components = INSTALLATION.with_name("components.md").read_text(encoding="utf-8")
     assert "`ship.py prepare` adds it to `.git/info/exclude`" in " ".join(
         components.split()
@@ -122,3 +131,24 @@ def test_one_meaning_of_shared_and_of_a_skip_after_an_update():
     for path in (SKILL, INSTALLATION):
         assert SKIP_AGAIN in flat(path) and REASONS in flat(path), path.name
     assert "`git push -u <remote> <branch>`" in flat(SKILL)
+
+
+def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+    head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    assert line == (
+        'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), '
+        f"Bash({loop} status *), Bash({loop} skip *)"
+    )
+
+
+def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
+    skill = flat(SKILL)
+    assert "whose copy holds a commit of the branch that is not in the base" in skill
+    assert (
+        "A stacked branch that only tracks its parent's remote branch is not shared "
+        "by that alone."
+    ) in skill
+    assert "no command" in skill
+    assert "that the remote has" not in skill
