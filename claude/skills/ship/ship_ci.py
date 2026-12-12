@@ -11,6 +11,7 @@ import re
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 RUNS_HERE = "a workflow here runs on pull requests or on pushes to this branch"
+RUNS_ON_PRS = "a workflow here runs on pull requests"
 ON_KEY = re.compile(r"""^(?:on|"on"|'on')\s*:(?:\s+(.*))?$""")
 
 

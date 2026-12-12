@@ -40,7 +40,7 @@ try:
         github_behind,
         open_pr,
     )
-    from ship_ci import RUNS_HERE
+    from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_gates import *
     from ship_links import after_merge
 except ImportError as e:  # a module missing or broken in the install
@@ -354,7 +354,7 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
                 if marked and expected and not ran_checks(pr):
                     detail = (
                         f"no check ran on #{number} in the {int(waited)} s after "
-                        f"it was marked ready, and {RUNS_HERE}: look at the "
+                        f"it was marked ready, and {RUNS_ON_PRS}: look at the "
                         "Actions tab; when none of them runs for this change, "
                         "add --allow-no-checks"
                     )
