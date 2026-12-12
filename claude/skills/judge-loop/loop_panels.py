@@ -29,8 +29,13 @@ def is_combined(judge):
 
 
 def combines(st):
-    """True for a loop of the full panel: its middle rounds run combined judges."""
-    return set(st.get("panel", ())) == set(FULL_PANEL)
+    """True for a loop of the full panel, chosen by size or by --panel full: its
+    middle rounds run combined judges. The six roles a Judges: line chose keep
+    their judges every round."""
+    return (
+        set(st.get("panel", ())) == set(FULL_PANEL)
+        and st.get("panel_reason") != JUDGES_LINE
+    )
 
 
 def panel_kind(judges):

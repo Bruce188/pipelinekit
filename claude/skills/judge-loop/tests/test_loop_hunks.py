@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from loop_fixtures import brief_of, item, loop, nine, result
@@ -318,6 +319,27 @@ def test_a_plan_brief_keeps_the_full_read(sb):
     _, prompt = brief_of(sb.run("brief"), "general", 1)
     text = "\n".join(prompt)
     assert loop.READ_FULL in text and "hunks.patch" not in text
+
+
+def test_a_hunks_read_is_shown_apart_from_a_whole_read(sb):
+    sb.start_build()
+    _, prompt = brief_of(sb.run("brief"), "general", 1)
+    assert 'answer "read": "hunks".' in "\n".join(prompt)
+    answer = result(9, improvements=[item("I1")], read="hunks")
+    assert sb.save("general", answer).code == 0
+    run = sb.run("round")
+    assert run.code == 1 and "general 9 full, read hunks" in run.out, run
+    assert sb.state()["rounds"][0]["read"] == {"general": "hunks"}
+
+
+def test_every_role_file_names_each_read():
+    roles = sorted((Path(__file__).resolve().parents[1] / "roles").glob("*.md"))
+    assert len(roles) == 7
+    for path in roles:
+        text = " ".join(path.read_text().split())
+        for read in loop.READS:
+            assert f'`"{read}"`' in text, (path.name, read)
+        assert '`"unread"`' in text, path.name
 
 
 # A read that stopped at the cap -----------------------------------------------

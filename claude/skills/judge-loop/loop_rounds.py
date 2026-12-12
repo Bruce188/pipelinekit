@@ -25,8 +25,9 @@ after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   or a criterion such as criterion 2);
   an improvement may carry "needed_for_10": false when you would give a 10
   without it; an unmarked improvement is a reason for a score below 10;
-  "read" (optional): "full", "changes" or "part" (you stopped before the end),
-  what you read in this round; without it, the read of this brief;
+  "read" (optional): "full" (the whole work), "changes" (the delta), "hunks"
+  (you judged a build from its hunks alone) or "part" (you stopped before the
+  end), what you read in this round; without it, the read of this brief;
   "unread" (optional): with "part", what you did not finish (a string, not
   empty, at most 2000 characters);
   "still_open" (optional): the ids open in your last counted result that you
@@ -124,7 +125,7 @@ def last_text(st, rel, judge, m):
         return "This is your first round: there is no result of yours before it."
     seen = seen_by(st["rounds"][m - 1], judge)
     paths = ", ".join(f"{rel}/judge/r{m}_{other}.json" for other in seen)
-    if len(seen) == 1:
+    if seen == [judge]:
         text = f"Your last counted result (round {m}): {paths}"
     else:
         text = f"The last counted results for your roles (round {m}): {paths}"
@@ -159,7 +160,7 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         if st.get("stack"):
             lines += stack_prompt(loop)
         lines += [
-            READ_ORDER,
+            STACK_READ_ORDER if st.get("stack") else READ_ORDER,
             f"The changed hunks, moved lines left out: {rel}/hunks.patch",
             areas,
             last,
