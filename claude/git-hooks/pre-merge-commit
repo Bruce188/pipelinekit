@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Global git pre-merge-commit hook (core.hooksPath = ~/.claude/git-hooks).
 # `git merge` runs this hook, not pre-commit, before it records a merge it made
-# without conflicts. It scans the merged changes with gitleaks and checks the
-# file size limit on the merged index, as pre-commit does for a commit, then
+# without conflicts. It refuses paths on the never-stage list, scans the merged
+# changes with gitleaks and checks the file size limit on the merged index, as
+# pre-commit does for a commit, then
 # runs the repo's own pre-merge-commit hook (.git/hooks/pre-merge-commit or
 # .githooks/pre-merge-commit) if there is one. `git merge --no-verify` skips
 # all of it, as `git commit --no-verify` skips pre-commit.
+#   - Never-stage list (../config/never-stage.txt, matched by
+#     ../hooks/bash-guard.py): a merge that brings in a listed path is refused
+#     and left unfinished. A check that fails warns and lets the merge through.
 #   - Secret scan: the same as pre-commit's, of what the merge changes against
 #     the current commit, with the same rule ids. gitleaks missing: warn and
 #     allow. PIPELINEKIT_ALLOW_SECRET=1 skips it for one merge (humans only).
@@ -43,6 +47,18 @@ chain() {
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
   python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-merge-commit "$@" </dev/null >/dev/null 2>&1 || true
+}
+
+never_stage() {
+  local rc=0
+  python3 "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-merge-commit || rc=$?
+  case $rc in
+    0) return 0 ;;
+    3) return 1 ;;
+  esac
+  echo "pre-merge-commit: warning: never-stage check failed (exit $rc), merged paths NOT checked against the never-stage list; run /kit to see what is broken [pre-commit.never-stage-failed]" >&2
+  kitlog error pre-commit.never-stage-failed "never-stage check failed (exit $rc)"
+  return 0
 }
 
 scan() {
@@ -84,6 +100,7 @@ size_check() {
   return 0
 }
 
+never_stage || exit 1
 scan || exit 1
 size_check || exit 1
 chain pre-merge-commit "$@" || exit $?

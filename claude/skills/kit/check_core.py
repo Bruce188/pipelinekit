@@ -396,7 +396,10 @@ def check_drift(c: Check) -> None:
 # A file the pre-commit probe stages: over the limit by lines and by bytes.
 PROBE_BIG = "kit-probe-big.txt"
 PROBE_BIG_TEXT = "x = 1  # a line of the kit's file size probe\n" * 2000
-SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
+# A path on the never-stage list, which the pre-commit probe stages too.
+PROBE_LISTED = ".env"
+# Seconds a probe that stages a file may take per hook.
+SIZE_PROBE_TIMEOUT = 10
 
 
 SIZE_CHECK = "hooks/filesize.py"
@@ -593,7 +596,11 @@ def probe(c: Check) -> None:
                 return
             events = read_events(env["PIPELINEKIT_STATE_DIR"])
             logged = {(e["hook"], e["rule"]) for e in events}
-            silent = [hook for hook, rule in expected if (hook, rule) not in logged]
+            silent = list(  # a hook probed for two rules is named once
+                dict.fromkeys(
+                    hook for hook, rule in expected if (hook, rule) not in logged
+                )
+            )
             if silent:
                 c.add(
                     "probe",
@@ -702,9 +709,10 @@ def probe(c: Check) -> None:
             rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
-        def size_hook(rel: str) -> str:
-            """git_hook() for the file size limit: a refusal counts only when
-            it names its rule, and a hook that hangs is told apart."""
+        def refusing_hook(rel: str, rule: str) -> str:
+            """git_hook() for a check that refuses a staged file: a refusal
+            counts only when it names its rule, and a hook that hangs is told
+            apart."""
             try:
                 p = subprocess.run(
                     [c.path(rel)],
@@ -722,9 +730,9 @@ def probe(c: Check) -> None:
                 return "cannot start"
             if p.returncode == 0:
                 return "accept"
-            if "[pre-commit.file-size]" in p.stderr:
+            if f"[{rule}]" in p.stderr:
                 return "reject"
-            return "reject without [pre-commit.file-size]"
+            return f"reject without [{rule}]"
 
         rel = "git-hooks/commit-msg"
         if rel not in c.broken:
@@ -735,31 +743,46 @@ def probe(c: Check) -> None:
             if probe_results(c, "commit-msg", results):
                 expected.append(("commit-msg", "commit-msg.format"))
         # pre-commit and pre-merge-commit (run by `git merge`) both hold the
-        # file size limit: each lets an empty commit through, then refuses one
-        # that adds a file over the limit.
-        sized = {
+        # never-stage list and the file size limit: each lets an empty commit
+        # through, then refuses a staged .env, and, with only that file staged,
+        # a file over the limit.
+        staged = {
             n: [("nothing staged", "accept", git_hook(f"git-hooks/{n}", []))]
             for n in ("pre-commit", "pre-merge-commit")
             if f"git-hooks/{n}" not in c.broken
         }
-        if sized and "hooks/filesize.py" not in c.broken:
-            with open(os.path.join(repo, PROBE_BIG), "w", encoding="utf-8") as f:
-                f.write(PROBE_BIG_TEXT)
-            rc, _, err = run(["git", "add", "-f", PROBE_BIG], env=env, cwd=repo)
+        cases = []  # (file, content, label, what is probed, rule)
+        if not {"hooks/bash-guard.py", "config/never-stage.txt"} & c.broken:
+            listed = "a path on the never-stage list"
+            rule = "pre-commit.never-stage"
+            cases.append((PROBE_LISTED, "PROBE=1\n", listed, "never-stage list", rule))
+        if "hooks/filesize.py" not in c.broken:
+            big = "a file over the size limit"
+            rule = "pre-commit.file-size"
+            cases.append((PROBE_BIG, PROBE_BIG_TEXT, big, "file size limit", rule))
+        probed: list[str] = []  # the rules each hook was made to refuse
+        for name, text, label, what, rule in cases if staged else ():
+            rc, _, err = run(["git", "read-tree", "--empty"], env=env, cwd=repo)
+            step = "read-tree"
             if rc == 0:
-                for n, results in sized.items():
-                    over = size_hook(f"git-hooks/{n}")
-                    results.append(("a file over the size limit", "reject", over))
-            else:
+                with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+                rc, _, err = run(["git", "add", "-f", name], env=env, cwd=repo)
+                step = "add"
+            if rc != 0:
                 why = (err.strip().splitlines() or ["no message"])[0]
                 c.add(
                     "probe",
                     "warn",
-                    f"file size limit not probed: git add failed in a temp dir ({why})",
+                    f"{what} not probed: git {step} failed in a temp dir ({why})",
                 )
-        for n, results in sized.items():
-            if probe_results(c, n, results) and len(results) > 1:
-                expected.append((n, "pre-commit.file-size"))
+                continue
+            probed.append(rule)
+            for n, results in staged.items():
+                results.append((label, "reject", refusing_hook(f"git-hooks/{n}", rule)))
+        for n, results in staged.items():
+            if probe_results(c, n, results):
+                expected.extend((n, rule) for rule in probed)
         rel = "git-hooks/pre-push"
         if rel not in c.broken:
             a, z = "1" * 40, "0" * 40
