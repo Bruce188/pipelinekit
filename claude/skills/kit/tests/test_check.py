@@ -243,6 +243,66 @@ def test_a_size_refusal_without_its_rule_id_fails(kit):
         ) in out, out
 
 
+def probe_in_process(kit, monkeypatch) -> list[str]:
+    """Run the live probes of the installed kit in this process, so a test can
+    patch check_core; the findings as `[level] message` lines."""
+    for k in ("HOME", "CLAUDE_HOME", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(k, kit["env"][k])
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    c = check_core().Check(str(kit["home"]), quick=False)
+    check_core().probe(c)
+    return [f"[{i['level']}] {i['msg']}" for i in c.items]
+
+
+def check_core():
+    return sys.modules["check_core"]
+
+
+def test_a_size_probe_that_hangs_is_told_apart(kit, monkeypatch):
+    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", 0.01)
+    out = probe_in_process(kit, monkeypatch)
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert (
+            f"[fail] {n}: a file over the size limit gave 'timed out', "
+            "expected 'reject'"
+        ) in out, out
+
+
+def test_a_size_probe_that_cannot_start_says_so(kit, monkeypatch):
+    real = subprocess.run
+    timeout = 7.5  # no other call of the probe uses it
+
+    def run(argv, **kw):
+        if kw.get("timeout") == timeout:
+            raise OSError("exec format error")
+        return real(argv, **kw)
+
+    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", timeout)
+    monkeypatch.setattr(check_core().subprocess, "run", run)
+    out = probe_in_process(kit, monkeypatch)
+    for n in ("pre-commit", "pre-merge-commit"):
+        line = f"[fail] {n} does not start (CRLF line endings, or no interpreter?)"
+        assert line in out, out
+
+
+def test_a_failed_git_add_skips_the_size_probe_with_a_warning(kit, monkeypatch):
+    real = check_core().run
+
+    def run(argv, **kw):
+        if argv[:3] == ["git", "add", "-f"]:
+            return 128, "", "fatal: index.lock exists\nmore\n"
+        return real(argv, **kw)
+
+    monkeypatch.setattr(check_core(), "run", run)
+    out = probe_in_process(kit, monkeypatch)
+    assert (
+        "[warn] file size limit not probed: git add failed in a temp dir "
+        "(fatal: index.lock exists)"
+    ) in out, out
+    assert "[pass] pre-commit: 1 probe as expected" in out, out
+    assert "[pass] pre-merge-commit: 1 probe as expected" in out, out
+
+
 def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     caller = tmp_path / "caller"
     subprocess.run(["git", "init", "-q", "--template=", str(caller)], check=True)
