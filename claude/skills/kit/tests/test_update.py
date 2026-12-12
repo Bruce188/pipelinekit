@@ -76,6 +76,11 @@ def template(tmp_path_factory):
         "CLAUDE_INSTALL_SKIP_SERENA",
         "XDG_STATE_HOME",
         "GH_CONFIG_DIR",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "GH_HOST",
     ):
         env.pop(k, None)
     run_git(env, live, "init", "-q", "--bare", "-b", "main", str(origin))

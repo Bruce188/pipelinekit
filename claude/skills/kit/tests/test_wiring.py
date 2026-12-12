@@ -56,25 +56,6 @@ def test_a_path_with_punctuation_is_not_shown(value):
     assert wiring.shown_path(value) == ""
 
 
-@pytest.mark.parametrize(
-    "command, program",
-    [
-        ('"/a b/h.py" --x', "/a b/h.py"),
-        ("/x/hook.py; echo hi", "/x/hook.py"),
-        ("/x/hook.py&&true", "/x/hook.py"),
-        ("/x/hook.py|cat", "/x/hook.py"),
-        ("python3 -u '/x/h.py' arg", "/x/h.py"),
-        ("env A=1 bash /x/h.sh", "/x/h.sh"),
-        ('"/x/h.py', "/x/h.py"),
-        ("/x/h.py\xa0Your\xa0install", "/x/h.py"),
-        ("", ""),
-        ("; /x/h.py", ""),
-    ],
-)
-def test_the_program_is_read_as_a_shell_reads_it(command, program):
-    assert wiring.program(command) == program
-
-
 def test_the_kit_values_are_the_template_entry():
     template = json.loads(TEMPLATE.read_text())
     entries = [

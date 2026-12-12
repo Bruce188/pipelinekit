@@ -13,13 +13,15 @@ import os
 import re
 import shutil
 
-# gh takes its token from one of these before it reads the login file.
-TOKEN_VARS = (
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "GITHUB_ENTERPRISE_TOKEN",
-)
+# gh takes its token from one of these before it reads the login file: the
+# first pair for github.com (GH_HOST unset), the second for a GitHub
+# Enterprise Server host that GH_HOST names.
+TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN")
+ENTERPRISE_TOKEN_VARS = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+# Hosts that take the first pair: github.com and GitHub's own data-residency
+# (*.ghe.com) and development hosts.
+CLOUD_HOSTS = ("github.com", "github.localhost")
+CLOUD_SUFFIXES = (".github.com", ".github.localhost", ".ghe.com")
 # A sandbox.excludedCommands entry that takes every gh command out of it.
 ALL_OF_GH = re.compile(r"gh(?:\s*\*|:\*)?|\*")
 FIX = (
@@ -43,6 +45,14 @@ def session_env(settings: dict) -> dict:
         if isinstance(key, str) and isinstance(value, str):
             env[key] = value
     return env
+
+
+def token_var(env: dict) -> str:
+    """The variable gh takes its token from instead of the login file, or ""."""
+    host = (env.get("GH_HOST") or "github.com").strip().lower()
+    cloud = host in CLOUD_HOSTS or host.endswith(CLOUD_SUFFIXES)
+    names = TOKEN_VARS if cloud else ENTERPRISE_TOKEN_VARS
+    return next((k for k in names if env.get(k)), "")
 
 
 def gh_login_file(env: dict | None = None) -> str:
@@ -147,7 +157,7 @@ def check(c) -> None:
     if not (declared or refused):
         return
     excluded = [str(x).strip() for x in as_list(box.get("excludedCommands"))]
-    token = next((k for k in TOKEN_VARS if env.get(k)), "")
+    token = token_var(env)
     if any(ALL_OF_GH.fullmatch(x) for x in excluded):
         c.add(
             "environment",

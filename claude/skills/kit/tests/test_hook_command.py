@@ -23,6 +23,15 @@ KIT_HOOKS = ("bash-guard.py", "session-check.py")
         ("/usr/bin/env python3 /h/hooks/x.py", "/h/hooks/x.py"),
         ("env FOO=1 bash /h/hooks/x.sh arg", "/h/hooks/x.sh"),
         ("'/h/hooks/x.py'", "/h/hooks/x.py"),
+        # read as a shell reads it: quotes, and the end of the first command
+        ('"/a b/h.py" --x', "/a b/h.py"),
+        ("/x/hook.py; echo hi", "/x/hook.py"),
+        ("/x/hook.py;echo x", "/x/hook.py"),
+        ("/x/hook.py&&true", "/x/hook.py"),
+        ("/x/hook.py|cat", "/x/hook.py"),
+        ("python3 -u '/x/h.py' arg", "/x/h.py"),
+        ('"/x/h.py', "/x/h.py"),  # an open quote: split at spaces
+        ("; /x/h.py", ""),
         ("/nonexistent/x\xa0Your\u2003install", "/nonexistent/x"),
         ("echo my-hook", "echo"),
         ("python3", "python3"),
@@ -58,6 +67,18 @@ def test_a_kit_hook_started_two_ways_is_wired_twice():
     ]
 
 
+def test_a_kit_hook_before_a_semicolon_is_the_kit_hook():
+    hooks = {
+        "SessionStart": [
+            group("/h/hooks/session-check.py"),
+            group("/h/hooks/session-check.py;echo x"),
+        ]
+    }
+    assert hook_command.wired_twice(hooks, "/h/hooks", KIT_HOOKS) == [
+        ("SessionStart", "session-check.py", 2)
+    ]
+
+
 @pytest.mark.parametrize(
     "second",
     [
@@ -69,6 +90,30 @@ def test_a_kit_hook_started_two_ways_is_wired_twice():
 def test_what_is_not_wired_twice(second):
     hooks = {"SessionStart": [group("/h/hooks/session-check.py"), group(second)]}
     assert hook_command.wired_twice(hooks, "/h/hooks", KIT_HOOKS) == []
+
+
+@pytest.mark.parametrize(
+    "matchers, times",
+    [
+        (["Bash", "Edit"], 0),  # no call matches both
+        (["Edit|Write", "Bash|MultiEdit"], 0),
+        (["Bash", "Bash"], 2),
+        (["Edit|Write", " Write "], 2),
+        (["*", "Bash"], 2),
+        (["", "Edit", "Bash"], 2),
+        ([None, ".*"], 2),  # no matcher: every call
+        (["Bash", "Bash|Edit", "*", "Edit"], 3),
+    ],
+)
+def test_a_kit_hook_runs_twice_only_where_the_matchers_meet(matchers, times):
+    groups = []
+    for m in matchers:
+        g = {"hooks": [{"command": "/h/hooks/bash-guard.py"}]}
+        if m is not None:
+            g["matcher"] = m
+        groups.append(g)
+    found = hook_command.wired_twice({"PreToolUse": groups}, "/h/hooks", KIT_HOOKS)
+    assert found == ([("PreToolUse", "bash-guard.py", times)] if times else [])
 
 
 @pytest.mark.parametrize(
