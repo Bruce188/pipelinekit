@@ -295,6 +295,16 @@ kit used to ship, so those parts are gone.
   `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token (`GH_ENTERPRISE_TOKEN` or
   `GITHUB_ENTERPRISE_TOKEN` when `GH_HOST` names a GitHub Enterprise Server
   host).
+- `/kit --json`: `update` carries a `reason` when the check did not run
+  (`no-checkout`, `no-commit`, `no-branch`, `no-remote`, `unreachable`,
+  `branch-gone`, `quick`, `switched-off`); under `--quick` it was empty.
+- `/kit` repair command: it repeats the git-hooks choice the install manifest
+  records (`--git-hooks` or `--no-git-hooks`), and a manifest without a
+  `serena` field goes by whether serena is installed. `/kit update` runs the
+  installer with the same options, so its `By hand:` line matches. An
+  install that lost `installer_options.py` gets the command with the options
+  named, to give as at install time.
+- `/kit --quick` shows the Bash sandbox line too.
 
 ### Removed
 
