@@ -83,6 +83,7 @@ def status_data(loop):
             if it["settled"] and not it["settled"]["raised_again"]
         ],
         "next": qualify_next(next_text(loop)),
+        "cost": cost_data(st),
         "warnings": missing_area_notes(loop),
     }
 
@@ -116,6 +117,8 @@ def cmd_status(args):
         say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
+        if st.get("token_budget"):
+            say(cost_line(st))
     for line in data["scorecard"]:
         say(line)
     if waiting_line(st):
@@ -218,10 +221,23 @@ def cmd_resume(args):
             "Refused: --rounds takes 1 to 5. Next: the same command with --rounds N (1 "
             "to 5).",
         )
-    if st["outcome"] not in ("ask", "blocked"):
+    if st["outcome"] not in ("ask", "blocked", "spent"):
         raise not_apply(loop, "resume")
+    more = token_amount(args.tokens) if args.tokens is not None else 0
+    if more and not st.get("token_budget"):
+        raise Exit(
+            2,
+            "Refused: this loop has no token budget. Next: the same command without "
+            "--tokens.",
+        )
+    if st["outcome"] == "spent" and not more:
+        raise Exit(
+            2,
+            "Refused: the token budget is reached. Next: the same command with "
+            "--tokens N, the weighted tokens the user adds.",
+        )
     left = st["budget"] - len(st["rounds"])
-    if left <= 0 and args.rounds is None:
+    if st["outcome"] != "spent" and left <= 0 and args.rounds is None:
         raise Exit(
             2,
             "Refused: no round is left. Next: the same command with --rounds N (1 to "
@@ -229,9 +245,26 @@ def cmd_resume(args):
         )
     note = given(args.note, "--note")
     st["budget"] += args.rounds or 0
-    st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if more:
+        budget = st["token_budget"]
+        budget["limit"] = min(budget["limit"] + more, int(MAX_TOKENS))
+    if st["outcome"] == "spent":
+        st["outcome"] = "open"
+    else:
+        st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if over_budget(st):
+        larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
+        raise Exit(
+            2,
+            f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
+            f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
+            f"round about {amount_text(next_cost(st))}. Next: the same command with "
+            + (larger if more else larger + "the user adds") + ".",
+        )
     add_note(st, "resume", note)
     loop.save()
+    if more:
+        say(cost_line(st))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,
@@ -289,6 +322,11 @@ def configure_cause(sub):
 def configure_resume(sub):
     configure_note(sub)
     sub.add_argument("--rounds", type=int, help="1 to 5 more rounds")
+    sub.add_argument(
+        "--tokens",
+        help="weighted tokens added to the token budget, as 1M or 800k; the user's "
+        "answer",
+    )
 
 
 COMMANDS["diagnosed"] = (configure_cause, cmd_diagnosed)
@@ -343,6 +381,12 @@ def cmd_settle(args):
             0,
             f"{head} Next: settle what else the decision closes, then loop.py "
             "diagnosed --note.",
+        )
+    if st["outcome"] == "spent":
+        raise Exit(
+            0,
+            f"{head} Next: settle what else the decision closes, then loop.py resume "
+            "--tokens N --note.",
         )
     raise Exit(0, f"{head} Next: {next_text(loop)}")
 

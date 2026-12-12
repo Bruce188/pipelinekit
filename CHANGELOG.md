@@ -235,6 +235,14 @@ kit used to ship, so those parts are gone.
   `Judge to the cap:` lines in the project's `CLAUDE.md` say which work runs
   past the round budget; `start` prints the scope.
 
+- Every loop has a token budget in weighted tokens (5 x output + fresh
+  input + 0.1 x cache read), 2.5M by default or set by a `Judge budget: N`
+  line. `start` prints the estimated cost and cuts the round budget so the
+  estimate fits; `status` shows the cost so far. A loop whose next round
+  would pass the budget stops as `spent` and asks the user; `resume --tokens
+  N` adds to it. `start` on work that already has a judge result asks first,
+  and goes on with `--rejudge` and the decision a new result would change.
+
 ### Security
 
 - Native permission rules: `deny` Read/Edit of `.env*` (except

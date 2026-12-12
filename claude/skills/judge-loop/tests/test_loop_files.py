@@ -993,7 +993,7 @@ def test_a_second_start(sb):
     )
     assert sb.judge({"general": 10}).code == 0
     sb.change("app.py", 6)
-    run = sb.run("start", "build")
+    run = sb.run("start", "build", "--rejudge", "whether to merge")
     assert run.code == 0, run
     assert f"Earlier loop moved to docs/loops/{NAME}/build.1" in run.lines
     old = json.loads((sb.loopdir().parent / "build.1" / "state.json").read_text())

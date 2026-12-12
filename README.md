@@ -96,6 +96,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 |------|--------|
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
+| `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |

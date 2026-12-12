@@ -299,6 +299,10 @@ def test_the_item_counts_of_a_round(sb):
 
 def test_the_token_numbers(sb):
     sb.start_build()
+    # Without a token budget the largest number does not stop the loop.
+    st = sb.state()
+    st.pop("token_budget")
+    sb.put_state(st)
     assert sb.run("brief", "--fix-tokens", "1000000000").code == 0
     assert sb.state()["pending"]["fix_tokens"] == 10**9
     assert sb.run("brief", "--fix-tokens", "0").code == 0
