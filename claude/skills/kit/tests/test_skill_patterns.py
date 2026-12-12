@@ -77,8 +77,8 @@ def preload(name, skill_dir):
 
 
 def helper_calls(name, skill_dir):
-    """Every `python3 ${CLAUDE_SKILL_DIR}/...` call in a skill's text."""
-    calls = re.findall(r"`(python3 \$\{CLAUDE_SKILL_DIR\}/[^`]*)`", skill_text(name))
+    """Every `python3 "${CLAUDE_SKILL_DIR}/..."` call in a skill's text."""
+    calls = re.findall(r'`(python3 "\$\{CLAUDE_SKILL_DIR\}/[^`]*)`', skill_text(name))
     return [c.strip().replace("${CLAUDE_SKILL_DIR}", skill_dir) for c in calls]
 
 
@@ -149,7 +149,7 @@ def test_no_bash_rule_starts_with_a_wildcard_before_the_path(name):
         assert "*" not in rule or rule.endswith(" *"), (name, rule)
 
 
-@pytest.mark.parametrize("name", ["docs-writer"])
+@pytest.mark.parametrize("name", SKILL_NAMES)
 def test_a_command_holds_the_skill_folder_in_double_quotes(name):
     # In a rule, in the load command and in the text: a path the Read tool
     # takes as it is needs none.
@@ -161,13 +161,23 @@ def test_a_command_holds_the_skill_folder_in_double_quotes(name):
 
 def test_kit_and_ship_name_their_helper_by_the_skill_folder():
     assert allowed_tools("kit") == [
-        "Bash(python3 ${CLAUDE_SKILL_DIR}/check.py *)",
-        "Bash(python3 ${CLAUDE_SKILL_DIR}/update.py plan)",
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *)',
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)',
     ]
     assert allowed_tools("ship") == [
-        "Bash(python3 ${CLAUDE_SKILL_DIR}/ship.py *)",
-        "Bash(python3 ~/.claude/skills/judge-loop/loop.py *)",
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *)',
+        "Bash(python3 ~/.claude/skills/judge-loop/loop.py status *)",
+        "Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)",
     ]
+
+
+def test_ship_runs_only_the_status_and_skip_of_the_judge_loop_unasked():
+    skill_dir = "/home/u/.claude/skills/ship"
+    loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    for command in ("status", "status --json", 'skip --reason "a typo"'):
+        assert allowed("ship", skill_dir, f"{loop} {command}"), command
+    for command in ("start x", "accept", "settle", "statusx", "skipped"):
+        assert not allowed("ship", skill_dir, f"{loop} {command}"), command
 
 
 @pytest.mark.parametrize("home", HOMES)
@@ -186,34 +196,38 @@ def test_the_update_itself_still_asks(home):
     skill_dir = f"{home}/skills/kit"
     assert "`update.py apply --to`" in skill_text("kit")
     for call in (
-        f"python3 {skill_dir}/update.py apply --to {'0' * 40}",
-        f"python3 {skill_dir}/update.py plan --to abc",
-        f"python3 {skill_dir}/update.py planx",
-        f"python3 {skill_dir}/update.py",
+        f'python3 "{skill_dir}/update.py" apply --to {"0" * 40}',
+        f'python3 "{skill_dir}/update.py" plan --to abc',
+        f'python3 "{skill_dir}/update.py" planx',
+        f'python3 "{skill_dir}/update.py"',
     ):
         assert not allowed("kit", skill_dir, call), call
 
 
 @pytest.mark.parametrize("home", HOMES)
 def test_a_lookalike_helper_in_a_project_asks(home):
-    for name, script in (
-        ("kit", "check.py"),
-        ("kit", "update.py plan"),
-        ("ship", "ship.py status"),
+    for name, script, args in (
+        ("kit", "check.py", ""),
+        ("kit", "update.py", " plan"),
+        ("ship", "ship.py", " status"),
     ):
         skill_dir = f"{home}/skills/{name}"
-        for command in (
-            f"python3 /work/project/x/skills/{name}/{script}",
-            f"python3 x/skills/{name}/{script}",
-            f"python3 ./skills/{name}/{script}",
-            f"python3 {skill_dir}/../../../work/x/skills/{name}/{script}",
-            f"python3 {skill_dir}x/{script}",
-            f"python3 {home}/skills/{name}-old/{script}",
+        for path in (
+            f"/work/project/x/skills/{name}",
+            f"x/skills/{name}",
+            f"./skills/{name}",
+            f"{skill_dir}/../../../work/x/skills/{name}",
+            f"{skill_dir}x",
+            f"{home}/skills/{name}-old",
         ):
-            assert not allowed(name, skill_dir, command), command
+            for command in (
+                f"python3 {path}/{script}{args}",
+                f'python3 "{path}/{script}"{args}',
+            ):
+                assert not allowed(name, skill_dir, command), command
     skill_dir = f"{home}/skills/kit"
-    assert not allowed("kit", skill_dir, f"python3 {skill_dir}/check.pyc")
-    assert not allowed("kit", skill_dir, f"python3 {skill_dir}/check_core.py")
+    assert not allowed("kit", skill_dir, f'python3 "{skill_dir}/check.pyc"')
+    assert not allowed("kit", skill_dir, f'python3 "{skill_dir}/check_core.py"')
 
 
 def test_docs_writer_names_its_helpers_by_the_skill_folder():
@@ -237,9 +251,9 @@ def test_docs_writer_runs_its_commands_without_a_prompt_from_any_home(home):
     commands = fenced_commands("docs-writer", skill_dir)
     assert len(commands) >= 8, commands
     for script in ("render.py", "verify_toc.py", "richness_check.py"):
-        assert any(c.startswith(f'python3 "{skill_dir}/{script}" ') for c in commands), (
-            script
-        )
+        assert any(
+            c.startswith(f'python3 "{skill_dir}/{script}" ') for c in commands
+        ), script
     for script in ("render.py", "verify_toc.py"):
         assert f'python3 "{skill_dir}/{script}"' in commands, script
     for command in commands:

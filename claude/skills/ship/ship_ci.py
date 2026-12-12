@@ -11,6 +11,8 @@ import re
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 RUNS_HERE = "a workflow here runs on pull requests or on pushes to this branch"
+RUNS_ON_PRS = "a workflow here runs on pull requests"
+
 # GitHub starts no push or pull_request run for a commit whose message holds
 # one of these, so no check comes for it, also not when the pull request is
 # reopened.
@@ -308,19 +310,54 @@ def push_runs(settings, branch):
     return "tags" not in settings and "tags-ignore" not in settings
 
 
-def runs_for(text, branch):
-    """The workflow runs on the pull request of `branch` or on pushes to it.
+def pr_runs(settings, base):
+    """A pull request trigger with these settings runs for a pull request into `base`.
 
-    Either way its checks show on the pull request's head. A workflow whose
-    `on:` block cannot be read counts when it names one of those events.
+    GitHub reads its branch filter against the base branch. While the base is
+    not known (None or empty) the trigger counts, as one without a filter does.
+    """
+    if not base or not isinstance(settings, dict):
+        return True
+    if "branches" in settings:
+        return matches(as_list(settings["branches"]), base)
+    if "branches-ignore" in settings:
+        return not matches(as_list(settings["branches-ignore"]), base)
+    return True
+
+
+def names_event(text, events_re):
+    """An `on:` block that cannot be read still names one of these events."""
+    plain = "\n".join(strip_comment(line) for line in text.splitlines())
+    return bool(re.search(rf"\b({events_re})\b", plain))
+
+
+def runs_on_prs(text, base=None):
+    """A pull request trigger of the workflow runs for a pull request into `base`.
+
+    Marking a draft ready can start only such a workflow, not a push one.
     """
     try:
         found = events(read_on(text))
     except ValueError:
-        plain = "\n".join(strip_comment(line) for line in text.splitlines())
-        return bool(re.search(r"\b(pull_request\w*|push)\b", plain))
-    if any(event in found for event in PR_EVENTS):
+        return names_event(text, r"pull_request\w*")
+    return any(event in found and pr_runs(found[event], base) for event in PR_EVENTS)
+
+
+def runs_for(text, branch, base=None):
+    """The workflow runs on the pull request of `branch` or on pushes to it.
+
+    Either way its checks show on the pull request's head. `base` is the pull
+    request's base, which a pull request trigger's branch filter reads; None
+    while it is not known. Path filters (`paths`, `paths-ignore`) are not
+    read: such a trigger counts. A workflow whose `on:` block cannot be read
+    counts when it names one of those events.
+    """
+    if runs_on_prs(text, base):
         return True
+    try:
+        found = events(read_on(text))
+    except ValueError:
+        return names_event(text, "push")
     return "push" in found and push_runs(found["push"], branch)
 
 

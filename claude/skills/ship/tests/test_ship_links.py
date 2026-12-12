@@ -5,18 +5,20 @@ import os
 import tempfile
 from types import SimpleNamespace
 
+import pytest
 import ship_links
 from ship_fixtures import BRANCH, gates, last_line, ref, refused, ship
 
 TEAM = "feat/2-base"  # a working branch other than the default one, main
 
 
-def release(number=12, login="me", body="Release notes", cross=False):
+def release(number=12, login="me", body="Release notes", cross=False, into="main"):
     return {
         "number": number,
         "author": {"login": login},
         "body": body,
         "isCrossRepository": cross,
+        "baseRefName": into,
     }
 
 
@@ -56,8 +58,14 @@ def merged(sb, pr=None, base=None, **state):
     into = over.get("baseRefName", "main")
     assert last_line(done) == f"Merged #7 into {into} (squash) at {sb.head()[:7]}."
     assert [row[2] for row in sb.calls("pr merge")] == ["7"]
-    assert sb.calls("pr ready") == []
-    return done.stdout.strip().splitlines()
+    assert sb.calls("pr ready") == [] and sb.calls("pr review") == []
+    assert list((sb.tmp / "tmpdir").glob("ship-body-*")) == []
+    lines = done.stdout.strip().splitlines()
+    # The merge is said at once, before the follow-up; the outcome comes last.
+    first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
+    assert lines[first].endswith("; checking its issues...")
+    assert lines.count(lines[-1]) == 1 and "Traceback" not in done.stderr
+    return lines
 
 
 def fake_repo(answer=(0, "{}", ""), default="main", user="me"):
@@ -114,7 +122,8 @@ def test_linked_fails_without_a_keyword(sb):
     pr = {"body": "Adds the thing.", "closingIssuesReferences": []}
     assert linked(sb, pr) == (
         "fail",
-        "#1 is not linked: the branch names it, the body has no `Closes #1` line",
+        "#1 is not linked: the branch names it, the body has no `Closes #1` line "
+        "(or `Part of #1` when this pull request does only part of it)",
     )
 
 
@@ -122,7 +131,8 @@ def test_linked_fails_on_a_misspelt_keyword(sb):
     pr = {"body": "Closing #1", "closingIssuesReferences": []}
     assert linked(sb, pr) == (
         "fail",
-        "#1 is not linked: `Closing #1` is not a closing keyword; write `Closes #1`",
+        "#1 is not linked: `Closing #1` is not a closing keyword; write `Closes #1`, "
+        "or reword the sentence if #1 is only mentioned",
     )
 
 
@@ -141,7 +151,8 @@ def test_linked_names_every_issue_that_is_not_linked(sb):
         "fail",
         "#2 is not linked: it follows `Fixes #1`, which closes only #1; give #2 a "
         "`Closes #2` line of its own; #3 is not linked: `Closing #3` is not a "
-        "closing keyword; write `Closes #3`",
+        "closing keyword; write `Closes #3`, or reword the sentence if #3 is only "
+        "mentioned",
     )
 
 
@@ -196,7 +207,8 @@ def test_merge_refuses_an_issue_that_is_not_linked(sb):
     done = refused(sb, "linked", 1)
     assert last_line(done) == (
         "Not merged: linked: #1 is not linked: the branch names it, the body has no "
-        "`Closes #1` line."
+        "`Closes #1` line (or `Part of #1` when this pull request does only part of "
+        "it)."
     )
 
 
@@ -211,7 +223,7 @@ def test_linked_names_the_release_pull_request_that_closes_the_issue(sb):
         "after the merge",
     )
     asked = sb.calls("pr list")[-1]
-    assert asked[asked.index("--base") + 1] == "main"
+    assert "--base" not in asked
     assert asked[asked.index("--head") + 1] == TEAM
     assert asked[asked.index("--state") + 1] == "open"
 
@@ -241,17 +253,19 @@ def test_linked_says_what_to_do_when_no_release_pull_request_is_open(sb):
     for prs in ([], [other_repo]):
         assert linked(sb, base=TEAM, release_prs=prs) == (
             "pass",
-            "GitHub does not close #1 on a merge into feat/2-base; no release pull "
-            "request (feat/2-base -> main) is open: give it one `Closes #N` line per "
-            "issue when you open it",
+            "GitHub does not close #1 on a merge into feat/2-base; no pull request "
+            "from feat/2-base is open: give the one you open one `Closes #N` line "
+            "per issue",
         )
 
 
 def test_linked_takes_the_oldest_open_release_pull_request(sb):
     found = linked(sb, base=TEAM, release_prs=[release(20), release(12, "them")])
-    assert (
-        "the release pull request #12 (feat/2-base -> main) will: it was opened by them"
-        in found[1]
+    assert found == (
+        "pass",
+        "GitHub does not close #1 on a merge into feat/2-base; the release pull "
+        "request #12 (feat/2-base -> main) will: it was opened by them, so ship "
+        "prints the `Closes` lines to add after the merge",
     )
 
 
@@ -309,7 +323,8 @@ def test_merge_into_another_branch_adds_the_lines_to_the_release_pull_request(sb
     assert sb.edits() == [{"number": "12", "body": f"{body.rstrip()}\n\nCloses #1\n"}]
     edit = sb.calls("pr edit")[0]
     assert edit[:4] == ["pr", "edit", "12", "--body-file"]
-    assert not any(row[:2] == ["pr", "merge"] and "12" in row for row in sb.all_calls())
+    assert edit[4].startswith(str(sb.tmp / "tmpdir" / "ship-body-"))
+    assert ["pr", "view", "12", "--json", "body"] in sb.all_calls()
 
 
 def test_merge_adds_only_the_lines_the_release_pull_request_lacks(sb):
@@ -350,9 +365,9 @@ def test_merge_prints_the_lines_when_someone_else_opened_the_release(sb):
 def test_merge_prints_the_lines_when_no_release_pull_request_is_open(sb):
     out = merged(sb, base=TEAM)
     assert out[-3:-1] == [
-        "GitHub does not close #1 on a merge into feat/2-base, and no release pull "
-        "request (feat/2-base -> main) is open. When you open it, put these lines in "
-        "its body:",
+        "GitHub does not close #1 on a merge into feat/2-base, and no pull request "
+        "from feat/2-base is open. When you open the pull request from feat/2-base, "
+        "put these lines in its body:",
         "  Closes #1",
     ]
 
@@ -366,10 +381,18 @@ def test_merge_prints_the_lines_when_the_edit_fails(sb):
     ]
 
 
+STUCK = (
+    "Could not follow up the issues of #7: {}. Check them with gh pr view 7 --json "
+    "body,closingIssuesReferences; a merge into a branch other than the default "
+    "one needs this line in its release pull request:"
+)
+
+
 def test_after_merge_never_raises():
     pr = {"number": 7, "baseRefName": "main", "headRefName": BRANCH}
     assert ship.after_merge(fake_repo((1, "", "HTTP 502")), pr) == [
-        "Could not read the issues #7 closes: HTTP 502."
+        STUCK.format("cannot read the issues it closes: HTTP 502"),
+        "  Closes #1",
     ]
 
     def broken():
@@ -377,7 +400,19 @@ def test_after_merge_never_raises():
 
     repo = SimpleNamespace(info=broken)
     assert ship.after_merge(repo, pr) == [
-        "Could not follow up the issues of #7: gh repo view: HTTP 401."
+        STUCK.format("gh repo view: HTTP 401"),
+        "  Closes #1",
+    ]
+
+    def wrong():
+        raise KeyError("login")
+
+    repo = SimpleNamespace(info=wrong)
+    assert ship.after_merge(repo, {**pr, "headRefName": "chore/tidy"}) == [
+        "Could not follow up the issues of #7: KeyError: 'login'. Check them with gh "
+        "pr view 7 --json body,closingIssuesReferences; a merge into a branch other "
+        "than the default one needs one `Closes #N` line per issue in its release "
+        "pull request."
     ]
 
 
@@ -433,7 +468,10 @@ def test_merge_carries_no_keyword_quoted_in_code(sb):
 
 # ------------------------------------------------- a misspelt keyword, another base
 
-MISSPELT = "#4 is not linked: `Fixing #4` is not a closing keyword; write `Closes #4`"
+MISSPELT = (
+    "#4 is not linked: `Fixing #4` is not a closing keyword; write `Closes #4`, or "
+    "reword the sentence if #4 is only mentioned"
+)
 
 
 def test_linked_fails_on_a_misspelt_keyword_into_another_branch(sb):
@@ -523,7 +561,8 @@ def test_linked_cleans_the_name_of_the_default_branch():
     assert found["detail"] == "closes #1 on the merge into main 2J"
 
 
-def test_check_closed_says_when_an_answer_is_unreadable():
+def test_check_closed_says_when_an_answer_is_unreadable(monkeypatch):
+    monkeypatch.setattr(ship_links.time, "sleep", lambda wait: None)
     for said in ("[]", "{}", '{"state": 3}', "nope"):
         assert ship_links.check_closed(fake_repo((0, said, "")), [1]) == [
             "Could not read #1: unreadable answer from gh issue view."
@@ -598,3 +637,211 @@ def test_merge_prints_the_lines_when_it_cannot_write_the_new_body(
             "  Closes #1",
         ], name
         assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------- keywords and their look-alikes
+
+
+@pytest.mark.parametrize(
+    "word", ["Closing", "fixs", "Resolving", "closs", "fixd", "resloves", "Fixing"]
+)
+def test_a_misspelt_keyword_is_flagged(word):
+    assert ship_links.named(f"{word} #4") == {4: ("word", f"{word} #4")}
+
+
+@pytest.mark.parametrize(
+    "word",
+    ["fixture", "fixup", "closure", "resolution", "files", "clone", "mixed", "loses"],
+)
+def test_a_word_that_only_starts_like_a_keyword_is_not(word):
+    assert ship_links.named(f"{word} #4") == {}
+
+
+# ---------------------------------------------------------------- odd answers from gh
+
+
+def test_merge_survives_odd_types_in_the_answer(sb):
+    odd = [{"number": 4, "repository": {"owner": "x"}}]
+    pr = {"body": 5, "closingIssuesReferences": odd}
+    sb.state(
+        pr=sb.pr(isDraft=False, mergeStateStatus="CLEAN", headRefName="chore/odd"),
+        links=pr,
+        issues={"4": "CLOSED"},
+    )
+    sb.passed()
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stderr
+    assert last_line(done).startswith("Merged #7 ")
+    lines = done.stdout.strip().splitlines()
+    first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
+    assert lines[first].endswith("; checking its issues...")
+    assert lines[first + 1 :] == ["Closed: #4.", last_line(done)]
+
+
+@pytest.mark.parametrize(
+    ("item", "want"),
+    [
+        ("x", []),
+        ({"repository": {"name": "r", "owner": {"login": "o"}}}, []),
+        ({"number": "7"}, []),
+        ({"number": 4}, [4]),
+        ({"number": 4, "repository": "o/r"}, [4]),
+        ({"number": 4, "repository": {"owner": "x"}}, [4]),
+        ({"number": 5, "repository": {"name": "R", "owner": {"login": "O"}}}, [5]),
+        ({"number": 6, "repository": {"name": "r", "owner": {"login": "other"}}}, []),
+    ],
+)
+def test_github_closes_reads_only_what_it_can(item, want):
+    assert ship_links.github_closes({"closingIssuesReferences": [item]}, "o/r") == want
+
+
+# ---------------------------------------------------------------- a stacked branch
+
+STACKED = {"headRefName": "feat/5-b", "body": "Closes #5"}
+
+
+def not_a_release(text):
+    assert "release pull request" not in text and "will:" not in text
+
+
+def test_linked_names_the_next_pull_request_of_a_stack(sb):
+    up = [release(14, into="release/1")]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found == (
+        "pass",
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) carries the `Closes` lines on: ship adds them "
+        "to it after the merge",
+    )
+    not_a_release(found[1])
+
+
+def test_linked_in_a_stack_when_someone_else_opened_the_next(sb):
+    up = [release(14, login="them", into="release/1")]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found[1] == (
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) carries the `Closes` lines on: it was opened "
+        "by them, so ship prints them to add after the merge"
+    )
+    not_a_release(found[1])
+
+
+def test_linked_in_a_stack_when_the_next_already_carries_the_issue(sb):
+    up = [release(14, body="Closes #5", into="release/1")]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert found[1] == (
+        "GitHub does not close #5 on a merge into feat/4-a; the next pull request "
+        "#14 (feat/4-a -> release/1) already carries #5"
+    )
+    not_a_release(found[1])
+
+
+def test_linked_prefers_the_pull_request_into_the_default_branch(sb):
+    up = [release(14, into="release/1"), release(20)]
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert "the release pull request #20 (feat/4-a -> main) will:" in found[1]
+
+
+def test_merge_carries_the_lines_to_the_next_pull_request_of_a_stack(sb):
+    up = [release(14, into="release/1")]
+    out = merged(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert sb.edits() == [{"number": "14", "body": "Release notes\n\nCloses #5\n"}]
+    assert out[-2] == (
+        "Added to the next pull request #14 (feat/4-a -> release/1): Closes #5."
+    )
+    not_a_release("\n".join(out))
+
+
+def test_merge_in_a_stack_leaves_a_next_that_already_carries_the_issue(sb):
+    up = [release(14, body="Closes #5", into="release/1")]
+    out = merged(sb, STACKED, base="feat/4-a", release_prs=up)
+    assert out[-2] == (
+        "The next pull request #14 (feat/4-a -> release/1) already carries #5."
+    )
+    assert sb.calls("pr edit") == []
+    not_a_release("\n".join(out))
+
+
+def test_a_stack_with_no_next_pull_request_names_no_release(sb):
+    found = linked(sb, STACKED, base="feat/4-a", release_prs=[])
+    out = merged(sb, STACKED, base="feat/4-a", release_prs=[])
+    for text in (found[1], "\n".join(out)):
+        assert "(feat/4-a -> main)" not in text
+        not_a_release(text)
+    assert "no pull request from feat/4-a is open" in found[1]
+    assert out[-3:-1] == [
+        "GitHub does not close #5 on a merge into feat/4-a, and no pull request "
+        "from feat/4-a is open. When you open the pull request from feat/4-a, "
+        "put these lines in its body:",
+        "  Closes #5",
+    ]
+
+
+# ---------------------------------------------------------------- a deleted account
+
+
+@pytest.mark.parametrize("author", [{"login": ""}, None])
+def test_linked_when_the_release_author_is_gone(sb, author):
+    up = [{**release(), "author": author}]
+    assert linked(sb, base=TEAM, release_prs=up) == (
+        "pass",
+        "GitHub does not close #1 on a merge into feat/2-base; the release pull "
+        "request #12 (feat/2-base -> main) will: it was opened by someone else, so "
+        "ship prints the `Closes` lines to add after the merge",
+    )
+
+
+@pytest.mark.parametrize("author", [{"login": ""}, None])
+def test_merge_when_the_release_author_is_gone(sb, author):
+    out = merged(sb, base=TEAM, release_prs=[{**release(), "author": author}])
+    assert out[-3:-1] == [
+        "The release pull request #12 (feat/2-base -> main) was opened by someone "
+        "else: add these lines to its body:",
+        "  Closes #1",
+    ]
+    assert sb.calls("pr edit") == []
+
+
+# ---------------------------------------------------------------- a lost edit
+
+
+def test_merge_says_when_the_edit_is_gone_on_reading_back(sb):
+    out = merged(sb, base=TEAM, release_prs=[release()], reread="Release notes")
+    assert out[-3:-1] == [
+        "Added lines to the release pull request #12 (feat/2-base -> main), but they "
+        "are not in it now. Check its body with gh pr view 12, and add any of these "
+        "that are missing:",
+        "  Closes #1",
+    ]
+
+
+# ---------------------------------------------------------------- reading again
+
+
+def test_check_closed_reads_an_unreadable_issue_again(monkeypatch):
+    monkeypatch.setattr(ship_links.time, "sleep", lambda wait: None)
+    repo = answering((1, "", "HTTP 502"), (0, '{"state": "CLOSED"}', ""))
+    assert ship_links.check_closed(repo, [4]) == ["Closed: #4."]
+
+
+@pytest.mark.parametrize(
+    ("reply", "why"),
+    [
+        ((1, "", "HTTP 502"), "HTTP 502"),
+        ((0, "not json", ""), "unreadable answer from gh pr view"),
+        ((0, '{"body": null}', ""), "unreadable answer from gh pr view"),
+    ],
+    ids=["read_back_fails", "read_back_not_json", "read_back_null_body"],
+)
+def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
+    monkeypatch.setattr(ship_links, "edit_body", lambda repo, number, body: "")
+    listed = (0, json.dumps([release()]), "")
+    repo = answering(listed, reply)
+    assert ship_links.carry(repo, TEAM, "main", [1]) == [
+        "Added lines to the release pull request #12 (feat/2-base -> main), but "
+        f"cannot read it back: {why}. Check its body with gh pr view 12, and add "
+        "any of these that are missing:",
+        "  Closes #1",
+    ]
