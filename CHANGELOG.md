@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
+  `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
+  `ship.py status` and `merge`.
+
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the
@@ -115,9 +121,7 @@ kit used to ship, so those parts are gone.
   is not shared, a merge once it is.
 - Release pull requests, tags, publishing, other people's pull requests and
   anything behind branch protection stay with the user. A project opts out
-  with the line `Merges: ask first` in its `CLAUDE.md`. A `CLAUDE.md` that
-  cannot be read, such as a named pipe at `~/.claude/CLAUDE.md`, is named and
-  stops the merge instead of hanging `ship.py status` and `merge`.
+  with the line `Merges: ask first` in its `CLAUDE.md`.
 - The release gate reads the branches, the title and the diff. A version is
   held wherever it is set, except in the places known to hold the versions of
   other things (lock files, dependency tables, files that pin tools, CI,
