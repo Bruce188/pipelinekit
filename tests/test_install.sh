@@ -35,7 +35,8 @@ echo "my own judge" > "$CLAUDE_HOME/agents/kit-judge.md"
 echo "outside" > "$T/outside-agent.md"
 ln -s "$T/outside-agent.md" "$CLAUDE_HOME/agents/kit-builder.md"
 
-# Pre-existing settings: stale and old-kit hooks, a user hook, user rules, an unrelated key,\n# and a kit hook edited by hand to start through python3 (replaced, not doubled).
+# Pre-existing settings: stale and old-kit hooks, a user hook, user rules, an unrelated key,
+# and a kit hook edited by hand to start through python3 (replaced, not doubled).
 H="$CLAUDE_HOME/hooks"
 cat > "$CLAUDE_HOME/settings.json" <<JSON
 {"model": "x", "includeCoAuthoredBy": false,

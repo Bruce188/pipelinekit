@@ -176,7 +176,7 @@ The kit owns these three names in `~/.claude/agents/`, and leaves the rest of th
 
 | Section | What is checked |
 |---------|-----------------|
-| Install | Every hook, the event-log helper, git hook, skill and agent is present; `kit-judge.md` has the one tools line `Read, Grep, Glob`, else `kit-judge.md allows more than reading`; hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist (also when they start the script through an interpreter such as `python3`; a hook of your own whose file is gone is a `[warn]`, worded as yours), no kit hook is wired twice on one event (a `[warn]`), attribution is off and the secret deny rules are there; the global `core.hooksPath` |
+| Install | Every hook, the event-log helper, git hook, skill and agent is present; `kit-judge.md` has the one tools line `Read, Grep, Glob`, else `kit-judge.md allows more than reading`; hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist (also when they start the script through an interpreter such as `python3`; a hook of your own whose file is gone is a `[warn]`, worded as yours), no kit hook is wired twice on one event where both entries match the same call (a `[warn]`; matchers such as `Bash` and `Edit` never do), attribution is off and the secret deny rules are there; the global `core.hooksPath` |
 | Changes since install | Each installed file, the agent files included, against the hash recorded at install time; the kit's hook entries and deny/ask rules in `settings.json` |
 | Live probe | Each hook gets input it must block and input it must allow: `git commit --no-verify`, a `docker` mount of `/etc`, `curl` piped into `sh`, `DROP TABLE` through `psql`, a `HEAD` file next to `refs/`, a non-conventional commit message, a push to `main`. The session-start check must report an install with nothing in it and say nothing about this one; it gets 6 seconds, and a check that hangs is reported as timed out. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory |
 | Environment | python3, Claude Code and gitleaks versions; whether `gh` is installed and logged in; whether Playwright for python3 is installed, has a browser downloaded and can start chromium, and in a Node project whether `npx` finds a Playwright; WSL; a repository that sets its own `core.hooksPath`; a Bash sandbox that keeps `gh` from reading its own login file; a `frontend-design` plugin enabled next to the kit's copy, as an `[info]` line that says how to keep one. Only the user-level `settings.json` is read, so a plugin enabled in one project's settings is not reported |
@@ -198,7 +198,7 @@ The hook never blocks a session. A check that takes longer than 4 seconds is dro
 The checker is `claude/skills/kit/check.py`, stdlib only. It also runs outside a session:
 
 ```bash
-python3 ~/.claude/skills/kit/check.py            # full report, about a second
+python3 ~/.claude/skills/kit/check.py            # full report: a few seconds, up to 80 if gh, Playwright or origin hangs
 python3 ~/.claude/skills/kit/check.py --quick    # no live probes
 python3 ~/.claude/skills/kit/check.py --verbose  # also list the checks that passed
 python3 ~/.claude/skills/kit/check.py --json     # for scripts

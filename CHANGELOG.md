@@ -67,7 +67,7 @@ kit used to ship, so those parts are gone.
 - A kit hook entry edited to start through an interpreter
   (`python3 ~/.claude/hooks/session-check.py`) is replaced by the installer
   instead of getting a second entry next to it, and `/kit` warns about a kit
-  hook wired twice on one event.
+  hook wired twice on one event when both entries match the same call.
 - A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
   as yours, so the session-start check no longer counts it as a problem.
 - `/kit` gives `session-check.py` 6 seconds and says that it timed out, instead
@@ -277,7 +277,8 @@ kit used to ship, so those parts are gone.
 - `mobile` skill: an example path contained a personal home directory.
 - CI's ruff step checked only some folders, so docs-writer's scripts failed
   lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
-  whole repo, and docs-writer passes both.
+  whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
+  runs), and docs-writer passes both.
 - The kit test for a warning after an update counted on gh being on PATH, so
   it failed in sessions without it (a sandboxed one, say). It now puts a gh
   stub on PATH itself.
