@@ -47,10 +47,10 @@ other way (a terminal, `git add -f`, a path staged earlier), and
 pre_commit().
 
 Destructive-but-legitimate git (reset --hard, clean -f, branch -D,
-checkout/restore .) is handled by native `permissions.ask` rules, which are
-documented to prompt even in bypassPermissions mode. Those match text only, so
-a force push is also asked about here, where `-uf` or `git -C .` are read.
-An ask waits until the whole command is checked: a refusal later in it wins.
+checkout/restore .) is handled by native `permissions.ask` rules, which prompt
+even in bypassPermissions mode. They match text only, so a force push is asked
+about here too (`-uf`, `git -C .`). An ask waits for the whole command: a
+refusal later in it wins.
 """
 
 from __future__ import annotations
@@ -1263,19 +1263,15 @@ def walk(
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
             elif name == "gh" and "gh" in groups:
-                check_gh(argv, cmd.wrappers)
+                import ghguard  # beside this file; only a gh command loads it
+
+                ghguard.check(argv, Block, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
                     walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
     if "sql" in groups:
         later(ctx, check_sql, pipes, raw)
-
-
-def check_gh(argv: list[str], wrappers: list[str]) -> None:
-    import ghguard  # beside this file; only a gh command loads it
-
-    ghguard.check(argv, Block, wrappers)
 
 
 def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
