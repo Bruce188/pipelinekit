@@ -161,7 +161,9 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         if st.get("stack"):
             lines += stack_prompt(loop)
         lines += [
-            STACK_READ_ORDER if st.get("stack") else READ_ORDER,
+            (STACK_READ_ORDER if st.get("stack") else READ_ORDER).format(
+                hunks=hunks_file(st, role)
+            ),
             hunks_line(st, rel, role),
             areas,
             last,
@@ -281,11 +283,9 @@ def write_inputs(loop, n, work):
     full = f"{loop.rel}/judge/r{n}.diff"
     loop.write(f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"]))
     final = bool(st.get("final"))
-    files = round_hunks(ctx, work["base_sha"], work["commit"], full, final)
-    for name, data in files.items():
-        loop.write(name, data)
+    hunks = Hunks(ctx, work["base_sha"], work["commit"], full)
     st["pending"].pop("tests_apart", None)
-    if TESTS_HUNKS in files:
+    if write_hunks(loop, "hunks.patch", hunks, final):
         st["pending"]["tests_apart"] = True
     if st.get("stack"):
         write_stack(loop, n, work)

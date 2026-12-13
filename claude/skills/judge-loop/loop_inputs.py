@@ -5,6 +5,7 @@ judges of the tests; and the check of the branch heads they were built for."""
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import difflib
 import os
 import re
 
@@ -15,15 +16,53 @@ from loop_modes import *
 # not the pages. Left out only in a repository that has docs-source/.
 DOCS_SOURCE = "docs-source"
 RENDERED = ("documentation/**/*.html", "documentation/search.json")
+# Written by a package manager, not by hand: left out like the files that
+# .gitattributes marks linguist-generated or -diff.
+LOCKFILES = frozenset(
+    (
+        "Cargo.lock",
+        "Gemfile.lock",
+        "Pipfile.lock",
+        "Podfile.lock",
+        "bun.lockb",
+        "composer.lock",
+        "flake.lock",
+        "go.sum",
+        "gradle.lockfile",
+        "mix.lock",
+        "npm-shrinkwrap.json",
+        "package-lock.json",
+        "packages.lock.json",
+        "pdm.lock",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "pubspec.lock",
+        "uv.lock",
+        "yarn.lock",
+    )
+)
+GENERATED_ATTRS = frozenset(
+    (("linguist-generated", "set"), ("linguist-generated", "true"), ("diff", "unset"))
+)
+ATTR_BATCH = 200
 # Outside the final round each judge's hunks stay under this; past it the test
-# files' hunks go only to the judges of the tests (TESTS_HUNKS).
+# files' hunks go only to the judges of the tests.
 HUNKS_CAP = 240 * KB
 CUT_ROOM = 4 * KB
+# The file of each kind past the cap: "code" for the judges whose role does not
+# cover tests, "tests" (test files first) for the judge of the tests alone,
+# "mixed" (test files after the rest) for the other judges of tests.
+KIND_SUFFIX = {"code": "", "tests": "-tests", "mixed": "-with-tests"}
 TESTS_HUNKS = "hunks-tests.patch"
+WITH_TESTS_HUNKS = "hunks-with-tests.patch"
 TEST_FOLDERS = frozenset(("test", "tests", "__tests__", "spec", "specs"))
+CODE_EXT = (
+    r"(?:c|cc|cjs|cpp|cs|dart|ex|exs|go|h|java|js|jsx|kt|lua|mjs|php|py|rb|rs|"
+    r"scala|sh|swift|ts|tsx|vue)"
+)
 TEST_NAME = re.compile(
-    r"(test_.+|.+_test|.+\.test|.+_spec|.+\.spec|conftest|.+[a-z0-9]Tests?)"
-    r"\.[A-Za-z0-9]+"
+    r"(?:test_.+|tests?|.+_tests?|conftest|.+[a-z0-9]Tests?)\.[A-Za-z0-9]+"
+    rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
 FILE_START = re.compile(rb"^diff --git ", re.M)
 NAMES_SHOWN = 20
@@ -32,12 +71,19 @@ HUNKS_HEAD = (
     "The full diff: {full}"
 )
 GENERATED_LINE = "# Generated files left out (rendered from {source}/): {names}"
-TESTS_APART = (
-    "# Test files left out: the hunks are over {cap}; the judges of the tests "
-    "read them in {path}"
+MARKED_LINE = "# Lockfiles and files marked generated left out: {names}"
+TESTS_APART = "# Test files left out: the hunks are over {cap}; {where}"
+TESTS_WHERE = (
+    "the judge of the tests reads them in {tests}, the other judges whose role "
+    "covers tests in {mixed}"
 )
+DELTA_WHERE = "your role does not cover them"
 TESTS_FIRST = "# The test files' hunks first, then the rest of the change"
-HUNKS_CUT = "----- cut here at {cap}: the hunks of {names} are only in {full} -----\n"
+CODE_FIRST = "# The rest of the change first, then the test files' hunks"
+HUNKS_CUT = (
+    "----- cut here at {cap}: the hunks of {names} are not all here. Read them "
+    'in {full}, or answer "read": "part" and name them in "unread" -----\n'
+)
 MOVED_LINE = "moved since round {n} was briefed: {branch} {old} -> {new}"
 
 
@@ -52,6 +98,18 @@ def is_test(path):
 def covers_tests(judge):
     """True for a judge whose role covers the tests (the general judge too)."""
     return judge == "general" or "tests" in covers(judge)
+
+
+def hunks_kind(judge):
+    """The kind of hunks file a judge reads past the cap (KIND_SUFFIX)."""
+    if not covers_tests(judge):
+        return "code"
+    return "tests" if covers(judge) == ("tests",) else "mixed"
+
+
+def kind_name(name, kind):
+    """The file of a kind beside name: hunks.patch -> hunks-tests.patch."""
+    return f"{name.removesuffix('.patch')}{KIND_SUFFIX[kind]}.patch"
 
 
 def names_text(names):
@@ -72,11 +130,42 @@ def rendered(ctx, head):
     return ctx.git.code("cat-file", "-e", f"{head}:{DOCS_SOURCE}") == 0
 
 
-def kept_specs(ctx, head):
+def marked_generated(ctx, head, names):
+    """The names .gitattributes marks linguist-generated or -diff, read from the
+    judged commit (from the checkout with a git older than 2.40)."""
+    out = set()
+    for i in range(0, len(names), ATTR_BATCH):
+        args = ("-z", "linguist-generated", "diff", "--", *names[i : i + ATTR_BATCH])
+        proc = ctx.git.run("check-attr", "--source", head, *args, ok=None)
+        if proc.returncode:
+            proc = ctx.git.run("check-attr", *args, ok=None)
+        if proc.returncode:
+            return out
+        fields = os.fsdecode(proc.stdout).split("\0")
+        triples = zip(fields[0::3], fields[1::3], fields[2::3], strict=False)
+        for path, attr, value in triples:
+            if (attr, value) in GENERATED_ATTRS:
+                out.add(path)
+    return out
+
+
+def generated_names(ctx, base, head):
+    """(the rendered pages, the lockfiles and marked files) of base..head."""
+    pages = []
+    if rendered(ctx, head):
+        globs = [f":(glob){glob}" for glob in RENDERED]
+        pages = diff_names(ctx, base, head, globs)
+    shown = set(pages)
+    rest = [n for n in diff_names(ctx, base, head, (".",)) if n not in shown]
+    marked = marked_generated(ctx, head, rest)
+    others = [n for n in rest if n.rsplit("/", 1)[-1] in LOCKFILES or n in marked]
+    return pages, others
+
+
+def kept_specs(ctx, base, head, left=None):
     """The pathspecs of the hunks: everything but the generated files."""
-    if not rendered(ctx, head):
-        return (".",)
-    return (".", *(f":(exclude,glob){glob}" for glob in RENDERED))
+    pages, others = left if left is not None else generated_names(ctx, base, head)
+    return (".", *(f":(exclude,literal){name}" for name in (*pages, *others)))
 
 
 class Hunks:
@@ -85,11 +174,8 @@ class Hunks:
 
     def __init__(self, ctx, base, head, full):
         self.full = full
-        specs = kept_specs(ctx, head)
-        self.generated = []
-        if len(specs) > 1:
-            globs = [f":(glob){glob}" for glob in RENDERED]
-            self.generated = diff_names(ctx, base, head, globs)
+        self.pages, self.marked = generated_names(ctx, base, head)
+        specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
         )
@@ -106,9 +192,11 @@ class Hunks:
 
     def head(self, *notes):
         lines = [HUNKS_HEAD.format(kept=self.kept, total=self.total, full=self.full)]
-        if self.generated:
-            names = names_text(self.generated)
+        if self.pages:
+            names = names_text(self.pages)
             lines.append(GENERATED_LINE.format(source=DOCS_SOURCE, names=names))
+        if self.marked:
+            lines.append(MARKED_LINE.format(names=names_text(self.marked)))
         return ("\n".join([*lines, *notes]) + "\n").encode()
 
     def whole(self):
@@ -116,57 +204,114 @@ class Hunks:
         return out + DIFF_CUT if self.over else out
 
     def capped(self, blocks, *notes):
-        """The head and these blocks, cut at a line under the cap; the cut names
-        the files whose hunks are left out."""
+        """The head and the blocks that fit under the cap, in their order: a block
+        that does not fit is passed over for the ones after it, and the first one
+        passed over fills the room left, cut at a line. The cut line names every
+        file passed over."""
         out, left = bytearray(self.head(*notes)), []
         room = HUNKS_CAP - CUT_ROOM
         for path, data in blocks:
-            if not left and len(out) + len(data) <= room:
+            if len(out) + len(data) <= room:
                 out += data
-                continue
-            if not left:
-                part = data[: max(room - len(out), 0)]
-                out += part[: part.rfind(b"\n") + 1]
-            left.append(path)
-        if left:
-            cap = size_text(HUNKS_CAP)
-            cut = HUNKS_CUT.format(cap=cap, names=names_text(left), full=self.full)
-            out += cut.encode()
-        return bytes(out)
+            else:
+                left.append((path, data))
+        if not left:
+            return bytes(out)
+        part = left[0][1][: max(room - len(out), 0)]
+        out += part[: part.rfind(b"\n") + 1]
+        names = names_text([path for path, _ in left])
+        cut = HUNKS_CUT.format(cap=size_text(HUNKS_CAP), names=names, full=self.full)
+        return bytes(out + cut.encode())
 
 
-def hunks_text(ctx, base, head, full):
-    """hunks.patch: the hunks of base..head whole; its first line names the full
-    diff, the next one the generated files left out."""
-    return Hunks(ctx, base, head, full).whole()
-
-
-def round_hunks(ctx, base, head, full, final):
-    """{file: bytes} of a build round: hunks.patch, and past the cap outside the
-    final round TESTS_HUNKS for the judges of the tests, each under the cap."""
-    hunks = Hunks(ctx, base, head, full)
+def cut_kinds(hunks, final, where):
+    """{kind: bytes}: "code" alone, the hunks whole, in the final round or under
+    the cap; past it each kind of KIND_SUFFIX, cut at the cap. where tells the
+    readers of the code file where the test files' hunks are."""
     whole = hunks.whole()
     if final or len(whole) <= HUNKS_CAP:
-        return {"hunks.patch": whole}
+        return {"code": whole}
     tests = [block for block in hunks.blocks if is_test(block[0])]
     code = [block for block in hunks.blocks if not is_test(block[0])]
     if not tests:
-        return {"hunks.patch": hunks.capped(code)}
-    apart = TESTS_APART.format(cap=size_text(HUNKS_CAP), path=TESTS_HUNKS)
+        return {"code": hunks.capped(code)}
+    apart = TESTS_APART.format(cap=size_text(HUNKS_CAP), where=where)
     return {
-        "hunks.patch": hunks.capped(code, apart),
-        TESTS_HUNKS: hunks.capped(tests + code, TESTS_FIRST),
+        "code": hunks.capped(code, apart),
+        "tests": hunks.capped(tests + code, TESTS_FIRST),
+        "mixed": hunks.capped(code + tests, CODE_FIRST),
     }
+
+
+def write_hunks(loop, name, hunks, final):
+    """Writes name (in the loop folder) and, past the cap, its kinds beside it.
+    True when the kinds were written."""
+    tests, mixed = kind_name(name, "tests"), kind_name(name, "mixed")
+    rel = loop.rel
+    where = TESTS_WHERE.format(tests=f"{rel}/{tests}", mixed=f"{rel}/{mixed}")
+    return write_kinds(loop, name, cut_kinds(hunks, final, where))
+
+
+def write_kinds(loop, name, kinds):
+    """Writes the kinds of name that are given and removes the others, so no
+    file of an earlier brief stays. True when more than the code file is given."""
+    for kind in KIND_SUFFIX:
+        sub = kind_name(name, kind)
+        if kind in kinds:
+            loop.write(sub, kinds[kind])
+        elif loop.exists(sub):
+            os.unlink(loop.path(sub))
+    return len(kinds) > 1
+
+
+def hunks_size(ctx, base, head):
+    """The bytes of hunks one judge reads in a round before the final one."""
+    return min(len(Hunks(ctx, base, head, "").whole()), HUNKS_CAP)
+
+
+def hunks_text(ctx, base, head, full):
+    """hunks.patch whole: its first line names the full diff, the next ones the
+    generated files left out."""
+    return Hunks(ctx, base, head, full).whole()
+
+
+def hunks_file(st, judge):
+    """The hunks file of a build brief for this judge."""
+    if not st["pending"].get("tests_apart"):
+        return "hunks.patch"
+    return kind_name("hunks.patch", hunks_kind(judge))
 
 
 def hunks_line(st, rel, judge):
     """The line of a build brief that names the judge's hunks."""
-    if st["pending"].get("tests_apart") and covers_tests(judge):
-        return (
-            f"The changed hunks, moved lines left out: {rel}/{TESTS_HUNKS}, the test "
-            "files first; read it in place of hunks.patch"
+    name = hunks_file(st, judge)
+    order = {
+        TESTS_HUNKS: ", the test files first",
+        WITH_TESTS_HUNKS: ", the test files after the rest",
+    }
+    note = order.get(name, "")
+    return f"The changed hunks, moved lines left out: {rel}/{name}{note}"
+
+
+def write_delta(loop, role, n):
+    """The delta of a changes judge: since the last round that read its roles;
+    for a build, its hunks, cut and split as the round's are."""
+    st = loop.st
+    m = last_seen(st, role)
+    if loop.kind == "build":
+        full = f"{loop.rel}/judge/r{n}.diff"
+        hunks = Hunks(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD", full)
+        kinds = cut_kinds(hunks, bool(st.get("final")), DELTA_WHERE)
+        data = kinds.get(hunks_kind(role), kinds["code"])
+    else:
+        old = loop.text(f"plan.r{m}.md").splitlines(keepends=True)
+        new = loop.text("plan.md").splitlines(keepends=True)
+        data = cut_diff(
+            "".join(difflib.unified_diff(old, new, f"plan.r{m}.md", "plan.md")).encode(
+                "utf-8"
+            )
         )
-    return f"The changed hunks, moved lines left out: {rel}/hunks.patch"
+    loop.write(f"judge/r{n}_{role}.delta.diff", data)
 
 
 # The heads the input was built for -----------------------------------------------

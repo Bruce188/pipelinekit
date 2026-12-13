@@ -610,15 +610,16 @@ def test_a_long_change_is_cut_in_the_delta(sb):
     sb.start_build()
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
-    sb.change("app.py", 200, tag="r2")
-    sb.mp.setattr(sys.modules["loop_modes"], "MAX_DIFF", 200)
+    sb.change("app.py", 2000, tag="r2")
+    sb.mp.setattr(sys.modules["loop_inputs"], "HUNKS_CAP", 8000)
     assert sb.run("brief").code == 0
     deltas = sorted((sb.loopdir() / "judge").glob("r2_*.delta.diff"))
     assert deltas
     for path in deltas:
-        body = path.read_bytes().partition(b"\n\n")[2]
-        assert body.startswith(b"diff --git"), path
-        assert body.endswith(CUT) and len(body) == 200 + len(CUT), path
+        data = path.read_bytes()
+        assert b"\ndiff --git" in data and len(data) <= 8000, path
+        assert b"the hunks of app.py are not all here" in data, path
+        assert data.endswith(b'name them in "unread" -----\n'), path
 
 
 LONG = "x" * 400

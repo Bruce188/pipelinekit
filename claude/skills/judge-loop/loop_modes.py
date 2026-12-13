@@ -3,7 +3,6 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
@@ -357,23 +356,6 @@ def diff_text(ctx, base, head):
     out.append("")
     body = ctx.git.capped("diff", *DIFF_FLAGS, base, head, limit=MAX_DIFF)
     return "\n".join(out).encode() + b"\n" + cut_diff(body)
-
-
-def write_delta(loop, role, n):
-    """The delta of a changes judge: since the last round that read its roles."""
-    st = loop.st
-    m = last_seen(st, role)
-    if loop.kind == "build":
-        data = diff_text(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD")
-    else:
-        old = loop.text(f"plan.r{m}.md").splitlines(keepends=True)
-        new = loop.text("plan.md").splitlines(keepends=True)
-        data = cut_diff(
-            "".join(difflib.unified_diff(old, new, f"plan.r{m}.md", "plan.md")).encode(
-                "utf-8"
-            )
-        )
-    loop.write(f"judge/r{n}_{role}.delta.diff", data)
 
 
 # Tokens and the scorecard -----------------------------------------------------

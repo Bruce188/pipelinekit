@@ -4,15 +4,23 @@ without generated files, and cut per judge past the cap."""
 from __future__ import annotations
 
 import pytest
-from loop_fixtures import brief_of, ends, loop, result
-from test_loop_stack import ROLE, ROOT, nine_on, start_stack, tens
+from loop_fixtures import brief_of, ends, loop, nine, result
+from test_loop_stack import (
+    CRITERIA,
+    ROLE,
+    ROOT,
+    nine_on,
+    stack_file,
+    start_stack,
+    tens,
+)
 
 REL = "docs/loops/feat-1-x/build"
 
 
-def lines_of(tag, size):
+def lines_of(tag, size, width=40):
     """About size bytes of lines that are each unique, so none counts as moved."""
-    line = f"{tag}_{{i}} = {{i}}  # {'x' * 40}\n"
+    line = f"{tag}_{{i}} = {{i}}  # {'x' * width}\n"
     count = size // len(line.format(i=0))
     return "".join(line.format(i=i) for i in range(count))
 
@@ -129,11 +137,66 @@ def test_a_stack_patch_leaves_rendered_pages_out(sb):
     assert "+source line" in first and "rendered" not in first
 
 
+@pytest.mark.parametrize(
+    "path, attributes",
+    [
+        ("package-lock.json", ""),
+        ("web/yarn.lock", ""),
+        ("gen/api.py", "gen/** linguist-generated\n"),
+        ("data/blob.txt", "*.txt -diff\n"),
+    ],
+)
+def test_lockfiles_and_marked_files_are_left_out(sb, path, attributes):
+    if attributes:
+        sb.write(".gitattributes", attributes)
+    sb.write(path, "generated line\n")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    patch = (sb.loopdir() / "hunks.patch").read_text()
+    assert "generated line" not in patch and "+line 0" in patch
+    line = f"# Lockfiles and files marked generated left out: {path}"
+    assert line in patch.split("\n"), patch
+    assert "generated line" in (sb.loopdir() / "judge" / "r1.diff").read_text()
+
+
+def test_a_delta_leaves_rendered_pages_out_and_is_cut(sb):
+    sb.two_judges("security, tests")
+    sb.write("docs-source/guide.md", "# Guide\n")
+    sb.start_build()
+    assert sb.judge({"security": nine("I1"), "tests": nine("I1")}).code == 1
+    sb.write("documentation/guide.html", "<p>rendered line</p>\n")
+    sb.write("big.py", lines_of("code", 150_000))
+    sb.write("tests/test_big.py", lines_of("check", 150_000))
+    sb.commit("feat: more")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    security = sb.stored("security", ext="delta.diff").read_bytes()
+    tests = sb.stored("tests", ext="delta.diff").read_bytes()
+    assert len(security) <= loop.HUNKS_CAP and len(tests) <= loop.HUNKS_CAP
+    assert b"rendered line" not in security + tests
+    assert b"tests/test_big.py" not in security and b"+code_0 = 0" in security
+    assert tests.index(b"+check_0 = 0") < tests.index(b"+code_0 = 0")
+
+
+def test_the_estimate_reads_the_hunks(sb):
+    sb.write("docs-source/guide.md", "# Guide\n")
+    sb.write("documentation/guide.html", lines_of("page", 1_000_000))
+    sb.start_build()
+    assert sb.state()["token_budget"]["input"] * loop.BYTES_PER_TOKEN < 10_000
+
+
+def test_the_estimate_counts_the_hunks_up_to_the_cap(sb):
+    sb.write("big.py", lines_of("code", 400_000))
+    sb.start_build()
+    cap = loop.HUNKS_CAP // loop.BYTES_PER_TOKEN
+    assert sb.state()["token_budget"]["input"] == cap
+
+
 # The cap per judge --------------------------------------------------------------
 
 
-def big_change(sb, code=150_000, tests=150_000):
-    sb.two_judges("security, tests")
+def big_change(sb, code=150_000, tests=150_000, roles="security, tests"):
+    sb.two_judges(roles)
     sb.write("big.py", lines_of("code", code))
     sb.write("tests/test_big.py", lines_of("check", tests))
     sb.start_build()
@@ -151,13 +214,68 @@ def test_past_the_cap_test_hunks_go_only_to_the_judge_of_the_tests(sb):
     assert common.split(b"\n")[1].startswith(b"# Test files left out: ")
     assert tests.index(b"+check_0 = 0") < tests.index(b"+code_0 = 0")
     assert tests.rstrip(b"\n").endswith(
-        f"are only in {REL}/judge/r1.diff -----".encode()
+        f'Read them in {REL}/judge/r1.diff, or answer "read": "part" and name '
+        f'them in "unread" -----'.encode()
     )
     _, prompt = brief_of(run, "tests", 1)
     assert any(f"{REL}/hunks-tests.patch" in line for line in prompt), prompt
+    assert loop.READ_ORDER.format(hunks="hunks-tests.patch") in prompt
     _, prompt = brief_of(run, "security", 1)
     text = "\n".join(prompt)
     assert f"{REL}/hunks.patch" in text and "hunks-tests.patch" not in text
+
+
+def test_past_the_cap_the_general_judge_reads_the_code_first(sb):
+    big_change(sb, roles="general, tests")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    mixed = (sb.loopdir() / "hunks-with-tests.patch").read_bytes()
+    assert len(mixed) <= loop.HUNKS_CAP
+    assert mixed.index(b"+code_0 = 0") < mixed.index(b"+check_0 = 0")
+    _, prompt = brief_of(run, "general", 1)
+    assert loop.READ_ORDER.format(hunks="hunks-with-tests.patch") in prompt
+    assert any(f"{REL}/hunks-with-tests.patch" in line for line in prompt)
+
+
+def test_past_the_cap_a_file_too_big_gives_way_to_the_small_ones(sb):
+    sb.write("a_big.py", lines_of("big", 300_000))
+    sb.write("b_small.py", lines_of("small", 2_000))
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    patch = (sb.loopdir() / "hunks.patch").read_bytes()
+    assert len(patch) <= loop.HUNKS_CAP
+    assert b"+small_0 = 0" in patch and b"+big_0 = 0" in patch
+    assert patch.index(b"+small_0 = 0") < patch.index(b"+big_0 = 0")
+    cut = patch.rstrip(b"\n").rsplit(b"\n", 1)[-1].decode()
+    assert cut == (
+        f"----- cut here at {loop.size_text(loop.HUNKS_CAP)}: the hunks of "
+        f'a_big.py are not all here. Read them in {REL}/judge/r1.diff, or '
+        'answer "read": "part" and name them in "unread" -----'
+    )
+    assert not (sb.loopdir() / "hunks-tests.patch").exists()
+
+
+def test_a_stack_patch_past_the_cap_is_cut_and_split(sb):
+    sb.git("checkout", "-q", "-b", "feat/11-a", "main")
+    sb.write("big.py", lines_of("code", 150_000, width=900))
+    sb.write("tests/test_big.py", lines_of("check", 150_000, width=900))
+    sb.commit("feat: big")
+    sb.git("checkout", "-q", "-b", "feat/12-b", "feat/11-a")
+    sb.change("b.py", 3, tag="b")
+    run = sb.run("start", "build", "--stack", stack_file(sb))
+    assert run.code == 0, run
+    sb.criteria(text=CRITERIA)
+    assert sb.run("brief").code == 0
+    folder = sb.root / ROOT / "stack"
+    code = (folder / "pr21.patch").read_bytes()
+    tests = (folder / "pr21-tests.patch").read_bytes()
+    mixed = (folder / "pr21-with-tests.patch").read_bytes()
+    assert max(len(code), len(tests), len(mixed)) <= loop.HUNKS_CAP
+    assert b"tests/test_big.py" not in code and b"+code_0 = 0" in code
+    assert f"{ROOT}/stack/pr21-tests.patch".encode() in code.split(b"\n")[1]
+    assert tests.index(b"+check_0 = 0") < tests.index(b"+code_0 = 0")
+    assert mixed.index(b"+code_0 = 0") < mixed.index(b"+check_0 = 0")
+    assert not (folder / "pr22-tests.patch").exists()
 
 
 def test_under_the_cap_every_judge_reads_the_same_hunks(sb):
@@ -182,6 +300,8 @@ def test_the_final_round_reads_the_whole_hunks(sb):
     common = (sb.loopdir() / "hunks.patch").read_bytes()
     assert len(common) > loop.HUNKS_CAP
     assert b"tests/test_big.py" in common and b"cut here" not in common
+    for name in ("hunks-tests.patch", "hunks-with-tests.patch"):
+        assert not (sb.loopdir() / name).exists(), name
     _, prompt = brief_of(run, "tests", 2)
     assert "hunks-tests.patch" not in "\n".join(prompt)
 
@@ -196,6 +316,12 @@ def test_the_final_round_reads_the_whole_hunks(sb):
         ("web/app.test.tsx", True),
         ("src/FooTest.java", True),
         ("conftest.py", True),
+        ("tests.py", True),
+        ("pkg/test.py", True),
+        ("pkg/app_tests.py", True),
+        ("spec/app_spec.rb", True),
+        ("api/openapi.spec.yaml", False),
+        ("web/fixture.test.json", False),
         ("src/latest.py", False),
         ("contest/app.py", False),
         ("app.py", False),

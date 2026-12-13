@@ -866,8 +866,9 @@ def input_size(ctx, kind, base_sha, plan):
     follows; the plan of a plan loop is not written when the loop starts."""
     if kind == "plan":
         return PLAN_BYTES, True
-    diff = ctx.git.capped("diff", *DIFF_FLAGS, base_sha, "HEAD", limit=MAX_DIFF)
-    size = min(len(diff), MAX_DIFF)
+    from loop_inputs import hunks_size
+
+    size = hunks_size(ctx, base_sha, "HEAD")
     if plan:
         size += len(plan[0]) + len(plan[1])
     return size, False

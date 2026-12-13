@@ -47,7 +47,9 @@ STACK_READ = (
     "below. Read {rel}/stack.md first: it lists each pull request, its issue, its "
     "branch and its hunks file; for a pull request judged before, that file holds "
     "only its own changes since then. A full brief reads the whole change all "
-    "the same: {rel}/hunks.patch holds it, against the base of the stack."
+    "the same, from the hunks file it names, against the base of the stack. "
+    "Past 240 kB a hunks file is cut, and the test files' hunks stand apart in "
+    "the files its first lines name."
 )
 STACK_ITEMS = (
     'Every item names the pull request it belongs to: "pr", one of {prs}. '
@@ -425,7 +427,7 @@ def own_changes(ctx, old, head, below, base, m):
         f"^{below}",
         f"^{base}",
         "--",
-        *kept_specs(ctx, head),
+        *kept_specs(ctx, base, head),
         limit=MAX_DIFF,
     )
     first = (
@@ -472,8 +474,12 @@ def write_stack(loop, n, work):
         else:
             since = f"rewritten since round {last['n']}" if old else "new"
             start = ctx.git.out("merge-base", below_sha, head, ok=(0, 1))
-            data = hunks_text(ctx, start or below_sha, head, full)
-        loop.write(rel, data)
+            hunks = Hunks(ctx, start or below_sha, head, full)
+            data = None
+        if data is None:
+            write_hunks(loop, rel, hunks, bool(st.get("final")))
+        else:
+            write_kinds(loop, rel, {"code": data})
         rows.append(
             f"| {k} | #{entry['pr']} | #{entry['issue']} | {entry['branch']} | "
             f"{show_branch(below_name)} | {loop.rel}/{rel} | {since} |"

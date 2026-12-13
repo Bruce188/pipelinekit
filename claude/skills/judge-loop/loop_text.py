@@ -229,12 +229,12 @@ READ_CHANGES = (
     "lines. The full read before a 10 is the one second read."
 )
 READ_ORDER = (
-    "Read these first, in this order: hunks.patch, map.md, your last counted result, "
+    "Read these first, in this order: {hunks}, map.md, your last counted result, "
     "criteria.md."
 )
 # A stack brief reads stack.md before the rest.
 STACK_READ_ORDER = (
-    "Read these first, in this order: stack.md, hunks.patch, map.md, your last "
+    "Read these first, in this order: stack.md, {hunks}, map.md, your last "
     "counted result, criteria.md."
 )
 READ_HUNKS = (
@@ -243,7 +243,8 @@ READ_HUNKS = (
     '"hunks".'
 )
 TEN_READ_WHOLE = (
-    "Before you give a 10, read every file the change touches whole and answer "
+    "Before you give a 10, read every hand-written file the change touches "
+    "whole (not the generated files the hunks name) and answer "
     '"read": "full".'
 )
 READ_CAP = (
@@ -252,8 +253,9 @@ READ_CAP = (
     "cap."
 )
 READ_TOUCHED = (
-    "This round may end in a 10: read every file the change touches whole, once, "
-    "before you score. The cap of about 30 tool calls does not hold in this round."
+    "This round may end in a 10: read every hand-written file the change touches "
+    "whole (not the generated files the hunks name), once, before you score. The "
+    "cap of about 30 tool calls does not hold in this round."
 )
 ONE_OBJECT = "Answer with one compact JSON object and nothing else."
 REAL_DEFECT = (

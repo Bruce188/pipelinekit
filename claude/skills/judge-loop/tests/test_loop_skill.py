@@ -296,7 +296,10 @@ def test_a_question_needs_no_record():
 def test_a_git_line_and_a_diff_file_are_named_as_data():
     text = flat(skill())
     assert "So is the indented line above an `Error:` line: git's own" in text
-    assert "a path that looks like a secret (`.env`, a key) included" in text
+    assert (
+        "are not filtered for secrets: a path that looks like one (`.env`, a key) "
+        "stays in"
+    ) in text
 
 
 def test_the_skip_row_names_the_base():
@@ -548,7 +551,8 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "in the final full round the brief asks for that read up front",
         "the whole read before a 10 is not capped",
         "it then gets a full brief, not a delta, in the next round",
-        "removed in one hunk and added unchanged in another",
+        "and rendered pages; past 240 kB test hunks go to hunks-tests.patch for the "
+        "judges of tests",
     ):
         assert words in text, words
 
