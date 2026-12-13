@@ -109,6 +109,21 @@ CASES = [
     ("git -c remote.origin.mirror=true push", "block git.push-all"),
     ("git -c remote.origin.push=+refs/heads/*:refs/heads/* push", "block git.push-all"),
     ("git -c push.default=matching push", "block git.push-all"),
+    # and so can one written to the config
+    (
+        "git config remote.origin.push '+refs/heads/*:refs/heads/*'",
+        "block git.push-all",
+    ),
+    ("git config remote.origin.mirror true", "block git.push-all"),
+    ("git config push.default matching", "block git.push-all"),
+    ("git config --global Push.Default matching", "block git.push-all"),
+    ("git config --add remote.origin.push refs/heads/x", "block git.push-all"),
+    ("git config --replace-all remote.origin.push x", "block git.push-all"),
+    ("git config set remote.origin.mirror true", "block git.push-all"),
+    ("git config --get remote.origin.push", "allow"),
+    ("git config remote.origin.push", "allow"),
+    ("git config -l", "allow"),
+    ("git config --unset remote.origin.push", "allow"),
     # not a force push
     ("git push origin feat", "allow"),
     ("git push -u origin feat", "allow"),
