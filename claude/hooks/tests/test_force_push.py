@@ -20,7 +20,13 @@ HOOKS = Path(__file__).resolve().parents[1]
 GUARD = HOOKS / "bash-guard.py"
 NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
 GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-for _k in ("PIPELINEKIT_ALLOW_SECRET", "ALLOW_MAIN_PUSH", "GIT_DIR", "GIT_INDEX_FILE"):
+for _k in (
+    "PIPELINEKIT_ALLOW_SECRET",
+    "ALLOW_MAIN_PUSH",
+    "ALLOW_PR_MERGE_PUSH",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+):
     GIT_ENV.pop(_k, None)
 
 
@@ -131,3 +137,21 @@ CASES = [
 @pytest.mark.parametrize("cmd,want", CASES, ids=[c[0] for c in CASES])
 def test_force_push_and_aliases(env, cmd, want):
     assert verdict(env, cmd) == want
+
+
+# The pre-push override for a pull request's merge push is the human's, like
+# ALLOW_MAIN_PUSH: an agent may not set it or name it in a command that runs git.
+OVERRIDE = "block git.override-variable"
+PR_MERGE_OVERRIDE = [
+    ("ALLOW_PR_MERGE_PUSH=1 git push origin feat", OVERRIDE),
+    ("export ALLOW_PR_MERGE_PUSH=1; git push origin feat", OVERRIDE),
+    ("env ALLOW_PR_MERGE_PUSH=1 git push origin feat", OVERRIDE),
+    ("n=ALLOW_PR_MERGE_PUSH; git push origin feat", OVERRIDE),
+    ("bash -c 'ALLOW_PR_MERGE_PUSH=1 git push origin feat'", OVERRIDE),
+    ("git commit -m 'docs: explain ALLOW_PR_MERGE_PUSH=1'", "allow"),
+]
+
+
+@pytest.mark.parametrize("cmd,expected", PR_MERGE_OVERRIDE)
+def test_the_pr_merge_override_is_the_humans(env, cmd, expected):
+    assert verdict(env, cmd) == expected
