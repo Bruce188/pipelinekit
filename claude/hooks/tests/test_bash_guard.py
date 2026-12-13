@@ -513,7 +513,8 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
 def guard_rules():
     """(line, rule) for every `raise Block(...)` / `raise Ask(...)` in the guard."""
     found = []
-    for node in ast.walk(ast.parse(GUARD.read_text())):
+    text = GUARD.read_text() + "\n" + (HOOKS / "ghguard.py").read_text()
+    for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
             continue
         call = node.exc
@@ -538,7 +539,7 @@ def test_every_refusal_has_a_rule_id():
     assert len(rules) >= 27
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
-        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "parse"), rule
+        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse")
     assert len(git_hook_rules()) == 15, git_hook_rules()
 
 

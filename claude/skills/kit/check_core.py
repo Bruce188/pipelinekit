@@ -496,6 +496,14 @@ GUARD_PROBES = (
         "curl into sh",
     ),
     ("sql", "psql", 'psql -c "DROP TABLE t"', "ask", "DROP TABLE through psql"),
+    (
+        "gh",
+        "gh",
+        "gh api -X PATCH repos/o/r/git/refs/heads/main -F force=true",
+        "block",
+        "gh api rewriting a branch ref",
+    ),
+    ("gh", "gh", "gh api repos/o/r/pulls", "allow", "a gh api read"),
 )
 
 

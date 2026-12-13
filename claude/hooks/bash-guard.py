@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for the Bash tool. One process, one parse, four check groups.
+"""PreToolUse guard for the Bash tool. One process, one parse, five check groups.
 
-Usage: bash-guard.py [git|docker|fetch|sql]   (no argument = all groups)
+Usage: bash-guard.py [git|docker|fetch|sql|gh]   (no argument = all groups)
        bash-guard.py pre-commit        (run by the global pre-commit git hook)
        bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
@@ -39,6 +39,7 @@ Groups:
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
+  gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -1252,12 +1253,20 @@ def walk(
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
+            elif name == "gh" and "gh" in groups:
+                check_gh(argv)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
                     walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
     if "sql" in groups:
         later(ctx, check_sql, pipes, raw)
+
+
+def check_gh(argv: list[str]) -> None:
+    import ghguard  # beside this file; only a gh command loads it
+
+    ghguard.check(argv, Block)
 
 
 def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
@@ -1286,7 +1295,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
     if "ask" in ctx:
         raise ctx["ask"]
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql"}
+
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh"}
 
 
 def record(

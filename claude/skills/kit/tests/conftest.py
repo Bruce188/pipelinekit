@@ -29,6 +29,8 @@ def installed(tmp_path_factory):
         # The real remote is none of a test's business; the update tests switch
         # the check on against a local origin.
         PIPELINEKIT_UPDATE_CHECK="0",
+        # Nor is the repository the tests run in; test_protect.py fakes gh.
+        PIPELINEKIT_PROTECT_CHECK="0",
     )
     # The event log then sits below the throwaway HOME, as on a real machine.
     for k in (

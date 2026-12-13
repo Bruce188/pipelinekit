@@ -627,6 +627,7 @@ footer {
       <li class="lvl-2"><a href="#claude-code-desktop">Claude Code Desktop</a></li>
       <li class="lvl-3"><a href="#windows">Windows</a></li>
       <li class="lvl-2"><a href="#check-the-install">Check the install</a></li>
+      <li class="lvl-2"><a href="#protect-the-default-branch-on-github">Protect the default branch on GitHub</a></li>
     </ul>
   </aside>
 
@@ -796,6 +797,21 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 
 <p>Both run the same checker, <code>claude/skills/kit/check.py</code>. Run it after every install or update, and whenever a hook blocks something you did not expect. <a href="components.html#self-check">Components</a> lists what it checks.</p>
 <p>The script checks that the kit's hooks, git hooks, skills and agents are present, that <code>kit-judge.md</code> may only read (<code>Read, Grep, Glob</code>), that each hook starts when it is run the way Claude Code runs it, that every hook command in <code>settings.json</code> points to a file that exists, that attribution is off, and that the secret deny rules are in place. It reports whether the global <code>core.hooksPath</code> points at the kit and whether <code>gitleaks</code> is installed.</p>
+<h2 id="protect-the-default-branch-on-github">Protect the default branch on GitHub</h2>
+<p>The kit's hooks see only what runs on this machine. A ruleset on GitHub also holds against a script, another machine or an agent the hooks do not see. In a repository on GitHub, type <code>/kit protect</code>. It shows what it would change and asks first. The ruleset it adds, named <code>Protect default branch</code>:</p>
+<ul>
+<li>targets the default branch (<code>~DEFAULT_BRANCH</code>), so it follows a rename;</li>
+<li>refuses the branch's deletion (<code>git push origin :main</code>) and every push that is not a fast-forward (<code>git push --force origin main</code>);</li>
+<li>wants every change through a pull request, with no approval needed, so merging a pull request with green CI still works, <code>/ship</code> included;</li>
+<li>lets nobody bypass it, administrators included.</li>
+</ul>
+<p>Running <code>/kit protect</code> again changes nothing and says so; so does a repository that already has an active ruleset doing the same. It needs <code>gh</code> logged in with admin rights on the repository, and a plan with rulesets (private repositories on a free plan have none). Without it, <code>/kit</code> warns about a GitHub repository whose default branch takes a force push or deletion.</p>
+<p>To take the ruleset off, open the repository on GitHub, go to Settings &gt; Rules &gt; Rulesets, open <code>Protect default branch</code>, and delete it or set its enforcement to Disabled. From your own terminal:</p>
+<div class="codehilite"><pre><span></span><code>gh<span class="w"> </span>api<span class="w"> </span>repos/OWNER/REPO/rulesets<span class="w"> </span>--jq<span class="w"> </span><span class="s1">&#39;.[] | &quot;\(.id) \(.name)&quot;&#39;</span>
+gh<span class="w"> </span>api<span class="w"> </span>-X<span class="w"> </span>DELETE<span class="w"> </span>repos/OWNER/REPO/rulesets/ID
+</code></pre></div>
+
+<p>The kit's <code>bash-guard</code> refuses that second command inside Claude Code (rule <code>gh.ruleset-write</code>): only you change rulesets and branch protection.</p>
     </div>
 
     <div class="no-results" id="no-results">

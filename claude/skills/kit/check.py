@@ -36,6 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import protect
     from check_core import *
 except ImportError as e:  # a module missing or broken in the install
     print(
@@ -147,6 +148,34 @@ def check_design_plugin(c: Check) -> None:
     else:
         tail = f"Plugin entries: {len(found)}"
     c.add("environment", "info", f"{DESIGN_PLUGIN_NOTE} {tail}")
+
+
+def check_protection(c: Check) -> None:
+    """Informs when the repository here is on GitHub and its default branch
+    lets a force push or its deletion through: /kit protect closes that."""
+    if os.environ.get("PIPELINEKIT_PROTECT_CHECK") == "0" or not shutil.which("gh"):
+        return
+    if "github.com" not in git_value("remote", "-v"):
+        return
+    try:
+        state, name, branch = protect.state(timeout=UPDATE_TIMEOUT)
+    except protect.Refused as exc:
+        c.add("environment", "info", f"default branch protection not checked: {exc}")
+        return
+    if state == "protected":
+        c.add(
+            "environment",
+            "pass",
+            f"GitHub refuses force pushes to {branch} on {name} and its deletion",
+        )
+    else:
+        c.add(
+            "environment",
+            "warn",
+            f"GitHub takes a force push to {branch} on {name}, or its deletion: "
+            "nothing on GitHub protects the default branch",
+            "/kit protect adds a ruleset that refuses both (it asks first)",
+        )
 
 
 def check_environment(c: Check) -> None:
@@ -464,6 +493,8 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    if not quick and remote:
+        check_protection(c)
     if not quick:
         check_update(c)
         check_activity(c)
