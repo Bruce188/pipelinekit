@@ -412,6 +412,10 @@ def split_git(
     return sub, argv[i + 1 :], cwd
 
 
+# Settings that make a plain `git push` push every branch, main too.
+PUSH_ALL_KEY = re.compile(r"(?i)remote\..+\.(push|mirror)|push\.default")
+
+
 def check_setting(
     how: str, setting: str, cwd: str, ctx: dict, defs: dict[str, str]
 ) -> None:
@@ -438,7 +442,7 @@ def check_setting(
         )
     if by_name:
         value = ctx["vars"].get(value, os.environ.get(value, ""))
-    if re.fullmatch(r"remote\..+\.(push|mirror)|push\.default", key):
+    if PUSH_ALL_KEY.fullmatch(key):
         raise Block(f"git -c {key} may push main/master too", "git.push-all")
     if key.startswith("alias."):
         defs[key[6:]] = value
@@ -845,12 +849,15 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
             "changing core.hooksPath bypasses the git hooks",
             "git.config-hookspath",
         )
+    unset = opts & {"unset", "unset-all", "remove-section"}
+    if positional and not unset and PUSH_ALL_KEY.fullmatch(positional[0]):
+        raise Block("this git config setting may push main/master too", "git.push-all")
     if opts & {"global", "system"}:
         raise Block(
             "git config --global/--system writes are not allowed",
             "git.config-global",
         )
-    if len(positional) < 2 or opts & {"unset", "unset-all", "remove-section"}:
+    if len(positional) < 2 or unset:
         return
     key, value = positional[0].lower(), positional[1]
     if key.startswith(("include.", "includeif.")):
