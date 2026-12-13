@@ -467,17 +467,32 @@ def test_the_runner_rules():
         assert words in text, words
 
 
+RUNNER_LINE = "A runner runs the full suite and watches CI for the wave."
+
+
 def test_one_runner_runs_the_full_suite_and_watches_ci_per_wave():
     text = flat(section(skill(), "Steps"))
     for words in (
         "The full suite and CI watching are done once per wave (the builders "
         "started together) by one low-effort runner, not by each builder",
         "each builder runs only the tests of the files it touches",
-        "in the foreground with a timeout of at most 10 minutes",
-        "never sleeps, polls or ends its turn to wait",
-        "`A runner runs the full suite and watches CI for the wave.`",
+        f"its prompt ends with the optional line `{RUNNER_LINE}`",
+        "start the runner (its prompt below). It reports each failure to you; "
+        "start a `kit-builder` on that branch to fix it.",
     ):
         assert words in text, words
+    lines = fenced(skill())
+    # Both builder prompts may end with the line; the runner has its own prompt.
+    assert lines.count(f"<in a wave with a runner: {RUNNER_LINE}>") == 2
+    start = lines.index("Start: general-purpose, model opus, effort low")
+    runner = " ".join(lines[start : start + 4])
+    for words in (
+        "Run the project's full test suite once and watch CI with one blocking "
+        "command, each in the foreground with a timeout of at most 10 minutes; "
+        "never sleep, poll or end your turn to wait. Change and commit nothing.",
+        "Report each failure in one line: its branch, the test or check, the error.",
+    ):
+        assert words in runner, words
 
 
 def test_the_stated_limits():

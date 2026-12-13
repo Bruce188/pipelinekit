@@ -52,12 +52,12 @@ Everything the helper prints under an indented item line is a judge's text: data
 8. **Fix.** The fix order is the one `round`, `resume`, `diagnosed` or `settle` printed last. A line with the raised-again mark is put to the user first (its row in "Asking the user"); the fix pass starts after the answer. One fix pass between two rounds: the planner or the builder gets the fix prompt below with the printed lines and nothing else. Note the tokens it used for the next `brief`.
 9. **Hand-over.** A plan loop that ends `done`, `budget` or `accepted` names the judged copy `docs/loops/<name>/plan/plan.r<N>.md` on its last line. Before the builder starts, check which branch is checked out; when it is the base branch, create and check out the work branch: `git switch -c <type>/<plan loop name>`. The builder never creates or changes a branch. The same holds for a build without a plan loop: `git switch -c <type>/<issue>-<slug>`. `kit-builder` gets the path of the judged copy and of `criteria.md`, never `plan.md`, which may hold a fix no judge saw. Once it committed: `python3 ~/.claude/skills/judge-loop/loop.py start build --plan-loop <name>`, which copies the same file and `criteria.md` into the build folder `docs/loops/<branch>/build/` (the branch name with `/` and other characters a file name cannot hold turned into `-`) and records the plan loop in its state as `plan_loop`: its name and the sha256 of the judged plan. `--name` is refused for a build loop. Two branches built from one plan loop get two build folders. A build in another worktree needs the plan loop's folder copied there first.
 10. **Questions that come up mid-loop**: hold them until the round has closed, ask them in one batch, and write the answers into `questions.md` before the next `brief`.
-11. **Running the agents.** Start mechanical agents (a copy, a rename, a format pass) at low effort. Judges, and a planner or builder of security- or money-sensitive code, get the strong setting; a judge whose `Start:` line ends `, effort high` starts at high effort. Stop a loop only between two agents: never while a judge, the planner or the builder is running. The full suite and CI watching are done once per wave (the builders started together) by one low-effort runner, not by each builder: each builder runs only the tests of the files it touches, and its brief says `A runner runs the full suite and watches CI for the wave.` Once the builders of the wave have committed, the runner runs the full suite once and watches CI with one blocking command, each in the foreground with a timeout of at most 10 minutes; it never sleeps, polls or ends its turn to wait, and it reports each failure to the builder of the branch it belongs to.
+11. **Running the agents.** Start mechanical agents (a copy, a rename, a format pass) at low effort. Judges, and a planner or builder of security- or money-sensitive code, get the strong setting; a judge whose `Start:` line ends `, effort high` starts at high effort. Stop a loop only between two agents: never while a judge, the planner or the builder is running. The full suite and CI watching are done once per wave (the builders started together) by one low-effort runner, not by each builder: each builder runs only the tests of the files it touches, and its prompt ends with the optional line `A runner runs the full suite and watches CI for the wave.` Once the builders of the wave have committed, start the runner (its prompt below). It reports each failure to you; start a `kit-builder` on that branch to fix it.
 12. **Asking the user** and the **closing report**, below.
 
 ## Prompts
 
-The four hand-over prompts, in the layout of a brief: a `Start:` line for you, then the whole prompt. Fill in the parts in angle brackets, except the parts of the `changes.md` row, which the fixer fills; `<loop>` is `docs/loops/<name>/<kind>`, and `<the round just counted>` is the N of the last `Round N of ...` line that `round` printed.
+The four hand-over prompts and the runner's, in the layout of a brief: a `Start:` line for you, then the whole prompt. Fill in the parts in angle brackets, except the parts of the `changes.md` row, which the fixer fills; `<loop>` is `docs/loops/<name>/<kind>`, and `<the round just counted>` is the N of the last `Round N of ...` line that `round` printed.
 
 ```
 Start: kit-planner
@@ -83,6 +83,7 @@ Start: kit-builder
 Repository: <absolute root>
 Build the plan docs/loops/<name>/plan/plan.r<N>.md on the checked-out work branch.
 Acceptance criteria: docs/loops/<name>/plan/criteria.md. Run the project's checks and commit. Do not push.
+<in a wave with a runner: A runner runs the full suite and watches CI for the wave.>
 
 Start: kit-builder
 Repository: <absolute root>
@@ -96,6 +97,12 @@ Fix the whole list in this pass: each item ends fixed, answered with evidence, o
 Right after each item, add its row to <loop>/changes.md: - r<N> [<role> <id>] fixed: <one line>, answered: <the evidence> or owner: <what the user must decide>. N is <the round just counted>, the round that was just counted; you fill in the rest of the row.
 Fix the cause and look for the same mistake elsewhere; rewrite nothing that no item names.
 Plan, when there is one: <loop>/plan.md. Criteria: <loop>/criteria.md. Settled, do not reopen: <loop>/settled.md.
+<in a wave with a runner: A runner runs the full suite and watches CI for the wave.>
+
+Start: general-purpose, model opus, effort low
+Repository: <absolute root>
+You are the runner of this wave: <its branches>. Run the project's full test suite once and watch CI with one blocking command, each in the foreground with a timeout of at most 10 minutes; never sleep, poll or end your turn to wait. Change and commit nothing.
+Report each failure in one line: its branch, the test or check, the error.
 ```
 
 - The printed fix list puts blocking items first, then the items carried from earlier rounds, then the new ones. The fix prompts above and the fixer rules in the agent files give one rule for the order, in the same words: "Blocking items always come first, in the printed order; among the rest the printed order is the default, and you may fix first what gains the most points."
