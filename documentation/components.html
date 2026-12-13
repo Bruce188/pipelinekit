@@ -901,7 +901,7 @@ footer {
 </tr>
 <tr>
 <td><code>bash-guard.py</code></td>
-<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until)</td>
+<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for)</td>
 <td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code>, <code>core.hooksPath</code>), staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, and <code>curl \| sh</code>. Asks before <code>docker --privileged</code> and DROP/TRUNCATE. Warns on polling loops</td>
 </tr>
 <tr>
@@ -933,7 +933,7 @@ footer {
 </ul>
 </details>
 <h3 id="the-never-stage-list">The never-stage list</h3>
-<p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. <code>bash-guard.py</code> reads it. Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
+<p><code>config/never-stage.txt</code> lists the paths that must not be committed: env files, credentials, keys and the local <code>docs/</code> workflow notes, gitignore-style with <code>!</code> negation. <code>bash-guard.py</code> reads it. The installer overwrites <code>~/.claude/config/never-stage.txt</code> on each run, so make lasting changes in the repo's copy.</p>
 <h2 id="git-hooks">Git hooks</h2>
 <p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards.</p>
 <table>
@@ -958,10 +958,10 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>A repo with its own local <code>core.hooksPath</code> (husky, the pre-commit framework, or a manual setting) bypasses these. Run <code>git config --show-origin core.hooksPath</code> inside it to check.</p>
+<p>A repo with its own local <code>core.hooksPath</code> (husky, pre-commit, a manual setting) bypasses these; <code>git config --show-origin core.hooksPath</code> in it shows one.</p>
 <h2 id="rule-ids-and-the-event-log">Rule ids and the event log</h2>
 <p>Every refusal ends with the id of its rule in square brackets, for example <code>BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]</code>. The hooks also record each block, ask, override and error in an event log, and <code>/kit</code> reads it back under Activity (see <a href="#self-check">Self-check</a>).</p>
-<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it, and <code>PIPELINEKIT_STATE_DIR</code> names the directory. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without it; in any other reason a URL loses its user, password, query and fragment, and control and direction characters are removed. Only you can read the file (mode 600). At 1 MB it moves to <code>events.jsonl.1</code>, so there are never more than two files. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
+<p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it, and <code>PIPELINEKIT_STATE_DIR</code> names the directory. One line per event: time, hook, kind, rule id, reason and, when known, session and working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without it; in any other reason a URL loses its user, password, query and fragment, and control and direction characters are removed. The file is mode 600; at 1 MB it moves to <code>events.jsonl.1</code>, so there are at most two files. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
 <table>
 <thead>
 <tr>
@@ -1108,7 +1108,7 @@ footer {
 <td><code>wait.poll-loop</code></td>
 <td><code>bash-guard</code></td>
 <td>warn</td>
-<td>A sleep loop, or a <code>while</code>/<code>until</code> loop waiting on a command (not logged)</td>
+<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. Not logged. Lines starting with <code>sleep</code>, <code>while</code>, <code>until</code> or <code>for</code> reach the hook; others may not</td>
 </tr>
 <tr>
 <td><code>bare-repo.marker</code></td>

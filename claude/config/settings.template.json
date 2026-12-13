@@ -219,6 +219,16 @@
             ],
             "if": "Bash(until *)",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": [
+              "wait",
+              "for"
+            ],
+            "if": "Bash(for *)",
+            "timeout": 15
           }
         ]
       },

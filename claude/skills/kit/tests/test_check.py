@@ -129,7 +129,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] event log: 4 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 15 kit hook entries wired",
+        "[pass] settings.json: 16 kit hook entries wired",
     ):
         assert line in out, out
 
@@ -644,7 +644,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 15
+    assert len(m["settings"]["hooks"]) == 16
     assert "Read(.env)" in m["settings"]["deny"]
 
 
