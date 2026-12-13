@@ -74,13 +74,14 @@ off. Every rule id is in
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 86 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 87 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
-detection, serena vs Grep, a new session from a handoff file
-(`docs/handoff.md`) after each loop, stack or phase, a design rule (load `frontend-design` before visual
-work; a project's own design system and the host's rules for the output come
-first; skip it for small fixes inside an existing design), the plan, build,
+detection, serena vs Grep, a new session from a handoff file per job
+(`docs/loops/handoff-<name>.md`) after each loop, stack or phase, a design
+rule (load `frontend-design` before visual work; a project's own design system
+and the host's rules for the output come first; skip it for small fixes inside
+an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (Claude tests and merges the pull requests it opens; releases
 stay yours), and the deploy CLIs.

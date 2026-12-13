@@ -35,7 +35,8 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 
 ## Spending tokens
 
-- A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file, `docs/handoff.md` in the checkout the work ran in, written anew each time: the state, the open pull requests, the run ids and the next step. Start the next job in a new session that reads only that file.
+- A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file for that job, `docs/loops/handoff-<name>.md` in the checkout the work ran in (`<name>`: the loop's name, or the stack's top branch with `/` turned into `-`; `docs/loops/` is never staged): the state, the open pull requests, the run ids and the next step. Start the next job in a new session in the same checkout; its first message gives the handoff file's full path, and it reads only that file.
+- Within a stack, the next piece after a merge goes on in the same session; once the whole loop, stack or phase has ended and nothing is running, the next job starts from the handoff.
 - Do not start a new job in a session that has already compacted: write the handoff file and start a new session.
 - A session that hands work to other sessions acts only on each one's final report, not on the note that session sends every time it ends a turn while still waiting on its own agents.
 
