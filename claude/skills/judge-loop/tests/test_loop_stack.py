@@ -247,6 +247,20 @@ def test_stacks_off_refuses_a_stack_loop(sb):
     ends(run, 2, "Refused: stacks are switched off by CLAUDE.md:1 on main.")
 
 
+def test_the_stack_map_starts_one_fixer_per_pull_request(sb):
+    start_stack(sb)
+    assert sb.run("brief").code == 0
+    text = " ".join((sb.root / ROOT / "stack.md").read_text().split())
+    assert (
+        "Fixes: Every item names its pull request. A fix round starts one fixer "
+        "per pull request, bottom-up and one after another: each fixes only its "
+        "own pull request's items, on that branch, and the branch is merged into "
+        "the next pull request up before the next fixer starts; never rebased or "
+        "force pushed. A fix that changes more than 200 lines of one file gets "
+        "its own fresh fixer."
+    ) in text
+
+
 def test_the_brief_maps_the_stack(sb):
     start_stack(sb)
     run = sb.run("brief")

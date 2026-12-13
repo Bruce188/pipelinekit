@@ -54,9 +54,11 @@ STACK_ITEMS = (
     "Its fix goes on that pull request's branch."
 )
 FIX_RULE = (
-    "Every item names its pull request. Its fix is committed on that pull "
-    "request's branch and merged up through the branches above it, bottom first; "
-    "never rebased or force pushed."
+    "Every item names its pull request. A fix round starts one fixer per pull "
+    "request, bottom-up and one after another: each fixes only its own pull "
+    "request's items, on that branch, and the branch is merged into the next pull "
+    "request up before the next fixer starts; never rebased or force pushed. A fix "
+    "that changes more than 200 lines of one file gets its own fresh fixer."
 )
 
 

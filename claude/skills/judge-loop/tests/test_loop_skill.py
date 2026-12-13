@@ -606,6 +606,64 @@ def test_a_stack_lints_as_ci_does_before_every_push():
     ) in text
 
 
+# One fixer per pull request in a stack fix round, in the same words where the
+# stack rules are repeated.
+STACK_FIX = (
+    "one fixer per pull request, bottom-up and one after another",
+    "before the next fixer starts",
+    "A fix that changes more than 200 lines of one file gets its own fresh fixer.",
+)
+CALL_CAP = (
+    "At about 150 tool calls, finish the current item, write its row and return "
+    "what is left, so a fresh fixer takes the rest."
+)
+
+
+def test_a_stack_fix_round_starts_one_fixer_per_pull_request():
+    text = flat(section(skill(), "Stacks"))
+    for words in (
+        *STACK_FIX,
+        "**Fixing.** A fix round of a stack starts one fixer per pull request, "
+        "bottom-up and one after another, each with the builder's fix prompt "
+        "holding only the lines of its own pull request (`on #N`).",
+        "Check out that pull request's branch before its fixer starts; the fixer "
+        "fixes only those items there.",
+        "Then merge that branch into the next pull request up, before the next "
+        "fixer starts, and so on to the top; a pull request without items gets "
+        "no fixer, only that merge.",
+        "A fixer that returns at about 150 tool calls with items left is followed "
+        "by a fresh one with the rest, on the same branch, before the merge up.",
+    ):
+        assert words in text, words
+    # The fix step points to it, and the sweep's fixes follow it too.
+    steps = flat(section(skill(), "Steps"))
+    assert "In a stack: one fixer per pull request (\"Stacks\")." in steps
+    sweep = flat(section(skill(), "The sweep"))
+    assert "one fixer per pull request, as in a fix round (\"Stacks\")" in sweep
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_the_one_fixer_per_pull_request_rule_is_repeated_with_the_stack_rules(rel):
+    text = plain(rel)
+    for words in STACK_FIX:
+        assert words in text, words
+
+
+def test_the_builder_fix_prompt_hands_on_what_is_left():
+    lines = fenced(skill())
+    assert lines.count(CALL_CAP) == 1
+    fix = lines.index("Fix these lines and nothing else; then run the project's "
+                      "checks and commit.")
+    assert CALL_CAP in lines[fix:fix + 12]
+
+
 NUMBER_WORDS = {10: "ten"}
 
 
