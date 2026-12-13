@@ -3,7 +3,9 @@
 A write (`POST`, `PUT`, `PATCH`, `DELETE`) to a branch or tag ref, a ruleset
 or branch protection is refused: those keep a force push or a deletion off the
 default branch, and they are the user's to change. Reads pass. A GraphQL
-mutation that changes the same things is refused too.
+mutation that changes the same things is refused too. A call the guard cannot
+read in full is refused as unparsable: a flag before `api`, an endpoint,
+method or GraphQL query known only at run time, and words xargs adds.
 
 bash-guard.py imports this file only for a `gh` command and hands it its
 Block class. Stdlib only.
@@ -21,6 +23,7 @@ VALUE_LONG = {
 VALUE_SHORT = set("XFfHqtp")
 FIELDS = {"--field", "--raw-field", "-F", "-f"}
 READS = {"GET", "HEAD", "OPTIONS"}
+GRAPHQL = {"graphql", "api/graphql"}  # api/graphql: GitHub Enterprise Server
 REFS = re.compile(r"(?i)(^|/)git/refs?(/|$)")
 RULESETS = re.compile(r"(?i)(^|/)rulesets(/|$)")
 PROTECTION = re.compile(r"(?i)(^|/)branches/.+/protection(/|$)")
@@ -28,6 +31,10 @@ MUTATION = re.compile(
     r"(?i)\b(?:create|update|delete)(refs?|branchprotectionrule|repositoryruleset)\b"
 )
 UNKNOWN = re.compile(r"[$`]")
+# What the shell still replaces in a field: $(...), ${...}, `...`, or a field
+# or value that starts with $NAME. GraphQL's own $variables sit inside a query.
+EXPANSION = re.compile(r"\$[({]|`")
+VARIABLE = re.compile(r"\$(\w|[@*#?!$-])")
 
 STEP_REFS = (
     "push the work to a branch of your own with git push and merge it "
@@ -38,6 +45,8 @@ STEP_RULES = (
     "on GitHub (/kit protect only adds the default-branch ruleset, after asking)."
 )
 STEP_UNKNOWN = "write the endpoint, the method and the GraphQL query out in full."
+STEP_FLAGS = "write `gh api ...` with no flag between gh and api."
+STEP_XARGS = "run gh api itself, with every argument written out, not through xargs."
 
 
 def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
@@ -64,7 +73,9 @@ def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
                 if ch in VALUE_SHORT:
                     name = f"-{ch}"
                     value = a[j:]
-                    if not value:
+                    if value:  # pflag reads -X=PATCH as -X PATCH
+                        value = value[1:] if value[0] == "=" else value
+                    else:
                         value = args[i] if i < len(args) else ""
                         i += 1
                     break
@@ -90,30 +101,66 @@ def path_of(endpoint: str) -> str:
     return path.lstrip("/").split("?", 1)[0].split("#", 1)[0]
 
 
-def check(argv: list[str], Block: type) -> None:  # noqa: N803
+def guarded(path: str) -> bool:
+    """Is it a ref, a ruleset or branch protection?"""
+    return any(p.search(path) for p in (REFS, RULESETS, PROTECTION))
+
+
+def unresolved(field: str) -> bool:
+    """Does a field hold a shell expansion the guard could not read?"""
+    value = field.partition("=")[2]
+    return bool(
+        EXPANSION.search(field) or VARIABLE.match(field) or VARIABLE.match(value)
+    )
+
+
+def check(argv: list[str], Block: type, wrappers: list[str] | None = None) -> None:  # noqa: N803
+    """Refuse a gh api write to a ref, a ruleset or branch protection, and a
+    call that cannot be read. `wrappers`: what gh runs under, such as xargs."""
     args = [str(a) for a in argv[1:]]
-    if not args or args[0] != "api":
+    if args[:1] != ["api"]:
+        # cobra looks past leading flags for the command: `gh --help=false api`
+        if args[:1] and args[0].startswith("-") and "api" in args:
+            raise Block(
+                "a gh command with a flag before api cannot be checked",
+                "parse.unparsable",
+                step=STEP_FLAGS,
+            )
         return
     method, endpoint, fields, body = read_api(args[1:])
-    if not method or method in READS:
+    path = path_of(endpoint)
+    graphql = path.lower().rstrip("/") in GRAPHQL
+    write = bool(method) and method not in READS
+    if "xargs" in (wrappers or []) and (
+        write or not endpoint or "{}" in endpoint or graphql or guarded(path)
+    ):
+        raise Block(
+            "xargs adds words to gh api at run time, so the call cannot be checked",
+            "parse.unparsable",
+            step=STEP_XARGS,
+        )
+    if not write:
         return
-    if UNKNOWN.search(method + endpoint):
+    if not endpoint or UNKNOWN.search(method + endpoint) or "{}" in method + endpoint:
         raise Block(
             "a gh api write whose endpoint or method is known only at run time "
             "cannot be checked",
             "parse.unparsable",
             step=STEP_UNKNOWN,
         )
-    path = path_of(endpoint)
-    if path.lower() == "graphql":
-        query = " ".join(fields)
-        if body or any(v.partition("=")[2].startswith("@") for v in fields):
+    if graphql:
+        if (
+            body
+            or any(v.partition("=")[2].startswith("@") for v in fields)
+            or any(unresolved(v) for v in fields)
+        ):
             raise Block(
-                "a GraphQL query read from a file cannot be checked",
+                "a GraphQL query read from a file or known only at run time "
+                "cannot be checked",
                 "parse.unparsable",
                 step=STEP_UNKNOWN,
             )
-        found = MUTATION.search(query)
+        found = MUTATION.search(" ".join(fields))
         if not found:
             return
         target = found.group(1).lower()

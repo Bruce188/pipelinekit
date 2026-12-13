@@ -68,6 +68,36 @@ CASES = [
     ),
     ("gh api graphql -F query=@q.graphql", UNPARSABLE),
     ("gh api graphql --input q.json", UNPARSABLE),
+    ("gh api graphql -F=query=@q.graphql", UNPARSABLE),
+    ('gh api graphql -f query="$Q"', UNPARSABLE),
+    ("gh api graphql -f query=$Q", UNPARSABLE),
+    ('gh api graphql -f query="${Q}"', UNPARSABLE),
+    ('gh api graphql -f query="$(cat m.graphql)"', UNPARSABLE),
+    ("gh api graphql -f query=`cat m.graphql`", UNPARSABLE),
+    ('gh api graphql -f "$F"', UNPARSABLE),
+    (
+        "gh api https://h/api/graphql -f query='mutation{deleteRef(input:{}){x}}'",
+        REFS,
+    ),
+    ("gh api /graphql/ -f query='mutation{deleteRef(input:{}){x}}'", REFS),
+    # a flag before api: cobra still finds the api command
+    (f"gh --help=false api -X PATCH {REF} -F force=true", UNPARSABLE),
+    ("gh -h=false api -X DELETE repos/o/r/rulesets/1", UNPARSABLE),
+    ("gh --version", "allow"),
+    ("gh -h", "allow"),
+    ("gh pr list", "allow"),
+    # pflag reads -X=PATCH as -X PATCH
+    ("gh api -X=GET repos/o/r/rulesets", "allow"),
+    ("gh api -X=DELETE repos/o/r/rulesets/1", RULES),
+    # xargs adds the endpoint, the method or fields at run time
+    (f"echo {REF} | xargs gh api -X DELETE", UNPARSABLE),
+    ("xargs -I{} gh api -X DELETE {}", UNPARSABLE),
+    (f"echo -X DELETE | xargs gh api {REF}", UNPARSABLE),
+    ("xargs gh api graphql", UNPARSABLE),
+    ("xargs gh api", UNPARSABLE),
+    ("xargs gh api repos/o/r/pulls", "allow"),
+    ("gh api -X DELETE {}", UNPARSABLE),
+    ("gh api -X DELETE", UNPARSABLE),
     # known only at run time
     ("gh api -X PATCH $E", UNPARSABLE),
     (f"gh api -X $M {REF}", UNPARSABLE),
@@ -88,6 +118,11 @@ CASES = [
     ("gh api graphql -f query='query { viewer { login } }'", "allow"),
     ('gh api graphql -f query=\'{ repository(owner:"o", name:"r") { id } }\'', "allow"),
     ("gh api $E", "allow"),
+    (
+        "gh api graphql -f query='query($o:String!)"
+        '{repository(owner:$o,name:"r"){id}}\' -F o=x',
+        "allow",
+    ),
     # other writes and other gh commands are not this group's business
     ("gh api -X POST repos/o/r/issues -f title=x", "allow"),
     ("gh api -X PATCH repos/o/r/pulls/1 -f state=closed", "allow"),

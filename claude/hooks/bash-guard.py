@@ -1256,7 +1256,7 @@ def walk(
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
             elif name == "gh" and "gh" in groups:
-                check_gh(argv)
+                check_gh(argv, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
@@ -1265,10 +1265,10 @@ def walk(
         later(ctx, check_sql, pipes, raw)
 
 
-def check_gh(argv: list[str]) -> None:
+def check_gh(argv: list[str], wrappers: list[str]) -> None:
     import ghguard  # beside this file; only a gh command loads it
 
-    ghguard.check(argv, Block)
+    ghguard.check(argv, Block, wrappers)
 
 
 def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
