@@ -42,10 +42,13 @@ def test_long_commands_run_in_the_foreground():
         "Run long commands (the test suite, `ship.py wait`, `ship.py merge`) "
         + FOREGROUND_RULE
     ) in text
+    # `merge` waits for CI too, by default for 30 minutes.
     assert (
-        "While CI runs longer, `wait --timeout 540` returns within that limit; "
-        "run it again."
+        "Before `merge`, run `wait --timeout 540` until CI is done (again while "
+        "it still runs), then `merge --timeout 540`: each returns within that "
+        "limit."
     ) in text
+    assert "While CI runs longer" not in text
 
 
 def read_tester_brief() -> str:
