@@ -531,6 +531,7 @@ def stack_fields_ok(st):
         isinstance(waiting, dict)
         and is_type(waiting.get("since"), str)
         and is_type(waiting.get("note"), str)
+        and is_type(waiting.get("until", ""), str)
     )
 
 

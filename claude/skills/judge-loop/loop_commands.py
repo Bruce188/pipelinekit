@@ -21,6 +21,8 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
+    if waits_for_usage(st):
+        return usage_next(st)
     if st.get("waiting"):
         return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
@@ -226,6 +228,9 @@ def cmd_resume(args):
             "Refused: --rounds takes 1 to 5. Next: the same command with --rounds N (1 "
             "to 5).",
         )
+    if st["outcome"] == "open" and st.get("waiting"):
+        lift_wait(loop, args, given(args.note, "--note"))
+        raise Exit(0, f"Open: the wait is lifted. Next: {open_next(loop)}")
     if st["outcome"] not in ("ask", "blocked", "spent"):
         raise not_apply(loop, "resume")
     more = token_amount(args.tokens) if args.tokens is not None else 0

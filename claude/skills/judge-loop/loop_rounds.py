@@ -8,6 +8,7 @@ import os
 
 import loop_state
 from loop_sweep import *
+from loop_usage import *
 
 # brief ------------------------------------------------------------------------
 
@@ -372,19 +373,27 @@ def cmd_brief(args):
     for note in missing_area_notes(loop):
         say(note)
     kept = bool(pending)
+    if kept:
+        judges = round_judges(st)
+        modes = {j: pending.get("modes", {}).get(j, "full") for j in judges}
+        done = saved_roles(loop)
+        starting = [j for j in briefed_roles(st) if j not in done]
+        kind = pending.get("panel") or panel_kind(judges)
+    else:
+        judges = next_judges(st)
+        modes = decide_modes(loop, n, moved, work, areas, judges)
+        starting = [j for j in judges if modes[j] != "skipped"]
+        kind = panel_kind(judges)
+    usage_gate(loop, kind, starting, args)
     agents_changed = bool(args.agents) and args.agents != st["agents"]
     if agents_changed:
         st["agents"] = args.agents
         st["notes"].append({"round": n, "action": "agents", "text": args.agents})
     if kept:
-        judges = round_judges(st)
-        modes = {j: pending.get("modes", {}).get(j, "full") for j in judges}
         if fix_tokens is not None:
             pending["fix_tokens"] = fix_tokens
     else:
-        judges = next_judges(st)
-        modes = decide_modes(loop, n, moved, work, areas, judges)
-        st["pending"] = {**work, "modes": modes, "panel": panel_kind(judges)}
+        st["pending"] = {**work, "modes": modes, "panel": kind}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
     loop.check_size()
@@ -475,6 +484,7 @@ def configure_brief(sub):
     sub.add_argument(
         "--fix-tokens", dest="fix_tokens", help="tokens of the fix pass before it"
     )
+    add_usage_flags(sub)
 
 
 COMMANDS["brief"] = (configure_brief, cmd_brief)
