@@ -19,6 +19,7 @@ Stdlib only; talks to GitHub through `gh`.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -127,30 +128,45 @@ def covers(ruleset: object, branch: str) -> bool:
     names = {"~DEFAULT_BRANCH", "~ALL", f"refs/heads/{branch}"}
     if not names & set(ref.get("include") or []):
         return False
-    if names & set(ref.get("exclude") or []):
-        return False
+    for p in ref.get("exclude") or []:  # ref patterns are fnmatch globs
+        if p in names or (
+            isinstance(p, str) and fnmatch.fnmatchcase(f"refs/heads/{branch}", p)
+        ):
+            return False
     types = {r.get("type") for r in ruleset.get("rules") or [] if isinstance(r, dict)}
     return set(RULES) <= types
 
 
 def existing(name: str, branch: str) -> str:
-    """The name of a ruleset that already does what this one would, or ""."""
+    """The name of a ruleset that already does what this one would, or "".
+    Refused when a ruleset of this name is there but does less: GitHub would
+    refuse a second one with the same name."""
     found = gh("api", f"repos/{name}/rulesets?includes_parents=true&per_page=100")
+    ours = False
     for entry in found if isinstance(found, list) else []:
-        if not isinstance(entry, dict) or entry.get("target") != "branch":
+        if not isinstance(entry, dict):
             continue
+        ours = ours or entry.get("name") == NAME
         rid = entry.get("id")
+        if entry.get("target") != "branch":
+            continue
         if not isinstance(rid, int) or isinstance(rid, bool):
             continue
         if covers(gh("api", f"repos/{name}/rulesets/{rid}"), branch):
             return shown(entry.get("name") or f"#{rid}")
+    if ours:
+        raise Refused(
+            f"ruleset {NAME!r} exists but is disabled or changed; enable or fix "
+            "it under Settings > Rules > Rulesets"
+        )
     return ""
 
 
 def state(timeout: int = TIMEOUT) -> tuple[str, str, str]:
     """(state, owner/name, default branch) for check.py: `protected` when
     GitHub refuses force pushes to and deletion of the default branch, `open`
-    when it does not. Refused when gh cannot tell."""
+    when it does not. Refused when gh cannot tell, also when it cannot read
+    the branch protection (only admins may)."""
     name, branch = repository(timeout)
     at = f"repos/{name}/branches/{quote(branch, safe='')}"
     rules = gh(
@@ -168,8 +184,10 @@ def state(timeout: int = TIMEOUT) -> tuple[str, str, str]:
     if isinstance(info, dict) and info.get("protected") is True:
         try:
             prot = gh("api", f"{at}/protection", timeout=timeout)
-        except Refused:  # only admins may read it; force pushes are off by default
-            return ("protected", *shown_as)
+        except Refused as exc:  # GitHub answers 404 when there is none
+            if "Branch not protected" in str(exc):
+                return ("open", *shown_as)
+            raise  # not an admin, a timeout, a server error: it cannot tell
         allowed = ("allow_force_pushes", "allow_deletions")
         if isinstance(prot, dict) and not any(
             as_dict(prot.get(k)).get("enabled") for k in allowed

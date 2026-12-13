@@ -153,6 +153,16 @@ def test_running_it_again_changes_nothing_and_says_so(gh, step):
         },
         {"rules": [{"type": "deletion"}, {"type": "non_fast_forward"}]},
         {"rules": [{"type": "pull_request"}]},
+        {
+            "conditions": {
+                "ref_name": {"include": ["~ALL"], "exclude": ["refs/heads/ma*"]}
+            }
+        },
+        {
+            "conditions": {
+                "ref_name": {"include": ["~ALL"], "exclude": ["~DEFAULT_BRANCH"]}
+            }
+        },
     ],
 )
 def test_a_ruleset_that_does_less_is_not_taken_for_it(gh, change):
@@ -160,6 +170,25 @@ def test_a_ruleset_that_does_less_is_not_taken_for_it(gh, change):
     gh.set(table(rulesets=[ruleset(name="Other", **change)]))
     rc, out = run("apply")
     assert rc == 0 and out.startswith("Created ruleset"), out
+
+
+@pytest.mark.parametrize("step", ["plan", "apply"])
+def test_the_kits_own_ruleset_disabled_is_said_and_nothing_written(gh, step):
+    gh.set(table(rulesets=[ruleset(name=protect.NAME, enforcement="disabled")]))
+    rc, out = run(step)
+    assert (rc, out.strip()) == (
+        1,
+        "Cannot protect: ruleset 'Protect default branch' exists but is disabled "
+        "or changed; enable or fix it under Settings > Rules > Rulesets",
+    )
+    assert gh.writes() == []
+
+
+def test_an_exclude_of_another_branch_still_counts():
+    r = ruleset(
+        conditions={"ref_name": {"include": ["~ALL"], "exclude": ["refs/heads/x*"]}}
+    )
+    assert protect.covers(r, "main")
 
 
 @pytest.mark.parametrize(
@@ -249,17 +278,34 @@ def test_a_branch_name_goes_into_the_path_encoded(gh):
         ),
         ([], {"protected": True}, {"allow_force_pushes": {"enabled": True}}, "open"),
         ([], {"protected": True}, {"allow_deletions": {"enabled": True}}, "open"),
-        ([], {"protected": True}, None, "protected"),  # not an admin: cannot read it
+        # no classic protection: GitHub says so with a 404
+        ([], {"protected": True}, "gh: Branch not protected (HTTP 404)\n", "open"),
+        # not an admin, a timeout or a server error: it cannot tell
+        ([], {"protected": True}, "gh: Not Found (HTTP 404)\n", "refused"),
+        ([], {"protected": True}, "gh: Server Error (HTTP 502)\n", "refused"),
     ],
 )
 def test_state(gh, rules, branch, protection, expected):
     more = {}
     if branch:
         more["api repos/o/r/branches/main"] = {"out": dict(branch, name="main")}
-    if protection:
+    if isinstance(protection, str):
+        more["api repos/o/r/branches/main/protection"] = {"rc": 1, "err": protection}
+    elif protection:
         more["api repos/o/r/branches/main/protection"] = {"out": protection}
     gh.set(table(rules=rules, **more))
+    if expected == "refused":
+        with pytest.raises(protect.Refused):
+            protect.state()
+        return
     assert protect.state() == (expected, "o/r", "main")
+
+
+def test_check_says_when_branch_protection_cannot_be_read(gh, github_repo):
+    gh.set(table(**{"api repos/o/r/branches/main": {"out": {"protected": True}}}))
+    c = Lines()
+    check_py.check_protection(c)
+    assert [level for level, _, _ in c.items] == ["info"]
 
 
 class Lines:
