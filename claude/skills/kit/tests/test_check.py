@@ -644,7 +644,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 12
+    assert len(m["settings"]["hooks"]) == 15
     assert "Read(.env)" in m["settings"]["deny"]
 
 
