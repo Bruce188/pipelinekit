@@ -198,8 +198,7 @@
               "sleep"
             ],
             "if": "Bash(sleep *)",
-            "timeout": 15,
-            "onFailure": "block"
+            "timeout": 15
           },
           {
             "type": "command",
@@ -209,8 +208,7 @@
               "while"
             ],
             "if": "Bash(while *)",
-            "timeout": 15,
-            "onFailure": "block"
+            "timeout": 15
           },
           {
             "type": "command",
@@ -220,8 +218,7 @@
               "until"
             ],
             "if": "Bash(until *)",
-            "timeout": 15,
-            "onFailure": "block"
+            "timeout": 15
           }
         ]
       },
