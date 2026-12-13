@@ -129,7 +129,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] event log: 4 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 12 kit hook entries wired",
+        "[pass] settings.json: 15 kit hook entries wired",
     ):
         assert line in out, out
 

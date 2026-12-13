@@ -189,6 +189,39 @@
             "if": "Bash(sqlite3 *)",
             "timeout": 15,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": [
+              "wait",
+              "sleep"
+            ],
+            "if": "Bash(sleep *)",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": [
+              "wait",
+              "while"
+            ],
+            "if": "Bash(while *)",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": [
+              "wait",
+              "until"
+            ],
+            "if": "Bash(until *)",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },
