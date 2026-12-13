@@ -225,6 +225,8 @@ def test_the_builder_hands_on_what_is_left_to_a_fresh_fixer():
         "with what is left; handed it alone, fix it.",
         "In a stack your brief holds the items of one pull request, on its "
         "checked-out branch: fix only those; the session merges the branch up.",
+        "Those two stops are the one exception to fixing the whole list: an "
+        "item you return keeps its place in the order for the fresh fixer.",
     ):
         assert words in text, words
 

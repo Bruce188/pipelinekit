@@ -123,16 +123,17 @@ def sweep_fix_next(loop):
     st = loop.st
     plan = loop.kind == "plan"
     who = agent_word(st["agents"], "kit-planner" if plan else "kit-builder")
-    where = ""
     if st.get("stack"):
-        where = (
-            " on its pull request's branch, merge that branch up through the "
-            "branches above it (never rebase)"
+        return stack_fix_next(
+            who,
+            f"fix only its items of {loop.rel}/sweep.md (pr N), commit and "
+            "record each under ## Fixed in that file (N. Fixed: <commit> <what>, "
+            "or N. Not changed: <why>)",
         )
     commit = "" if plan else " and commit"
     form = "N. Fixed: <what>" if plan else "N. Fixed: <commit> <what>"
     return (
-        f"have {who} fix the items of {loop.rel}/sweep.md{where}{commit}, and "
+        f"have {who} fix the items of {loop.rel}/sweep.md{commit}, and "
         "record each under ## Fixed in that file: the commit, or why it was not "
         f"changed ({form}, or N. Not changed: <why>), then loop.py brief."
     )

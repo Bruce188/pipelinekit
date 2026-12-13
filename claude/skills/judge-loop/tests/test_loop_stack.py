@@ -252,7 +252,7 @@ def test_the_stack_map_starts_one_fixer_per_pull_request(sb):
     assert sb.run("brief").code == 0
     text = " ".join((sb.root / ROOT / "stack.md").read_text().split())
     assert (
-        "Fixes: Every item names its pull request. A fix round starts one fixer "
+        "Fixes: Every item names its pull request. A fix pass starts one fixer "
         "per pull request, bottom-up and one after another: each fixes only its "
         "own pull request's items, on that branch, and the branch is merged into "
         "the next pull request up before the next fixer starts; never rebased or "
@@ -320,7 +320,12 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
     assert run.code == 1, run
     assert sb.state()["items"][f"{ROLE}:I1"]["pr"] == 21
     assert any(line.startswith(f"  [{ROLE} I1 on #21] ") for line in run.lines), run
-    assert "fix each item on its pull request's branch" in run.last
+    assert run.last.endswith(
+        "Next: one fixer per pull request, bottom first: check out its branch, have "
+        "kit-builder fix only its items (on #N) and commit, then merge that "
+        "branch into the next pull request up (never rebase) before the next "
+        "fixer starts; then loop.py brief."
+    ), run.last
 
 
 def test_a_pull_request_judged_before_shows_its_changes_since(sb):

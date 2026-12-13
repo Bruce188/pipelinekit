@@ -54,7 +54,7 @@ STACK_ITEMS = (
     "Its fix goes on that pull request's branch."
 )
 FIX_RULE = (
-    "Every item names its pull request. A fix round starts one fixer per pull "
+    "Every item names its pull request. A fix pass starts one fixer per pull "
     "request, bottom-up and one after another: each fixes only its own pull "
     "request's items, on that branch, and the branch is merged into the next pull "
     "request up before the next fixer starts; never rebased or force pushed. A fix "

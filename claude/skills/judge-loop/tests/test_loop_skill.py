@@ -606,7 +606,7 @@ def test_a_stack_lints_as_ci_does_before_every_push():
     ) in text
 
 
-# One fixer per pull request in a stack fix round, in the same words where the
+# One fixer per pull request in a stack fix pass, in the same words where the
 # stack rules are repeated.
 STACK_FIX = (
     "one fixer per pull request, bottom-up and one after another",
@@ -619,11 +619,11 @@ CALL_CAP = (
 )
 
 
-def test_a_stack_fix_round_starts_one_fixer_per_pull_request():
+def test_a_stack_fix_pass_starts_one_fixer_per_pull_request():
     text = flat(section(skill(), "Stacks"))
     for words in (
         *STACK_FIX,
-        "**Fixing.** A fix round of a stack starts one fixer per pull request, "
+        "**Fixing.** A fix pass of a stack starts one fixer per pull request, "
         "bottom-up and one after another, each with the builder's fix prompt "
         "holding only the lines of its own pull request (`on #N`).",
         "Check out that pull request's branch before its fixer starts; the fixer "
@@ -633,13 +633,30 @@ def test_a_stack_fix_round_starts_one_fixer_per_pull_request():
         "no fixer, only that merge.",
         "A fixer that returns at about 150 tool calls with items left is followed "
         "by a fresh one with the rest, on the same branch, before the merge up.",
+        "Each fixer's prompt ends with the runner line, and after the last "
+        "merge into the top branch one runner, given the stack's branches, runs "
+        "the full suite and watches CI; that run covers the pull requests "
+        "without items too.",
+        "`--fix-tokens` takes the tokens of all the fixers of the fix pass.",
     ):
         assert words in text, words
     # The fix step points to it, and the sweep's fixes follow it too.
     steps = flat(section(skill(), "Steps"))
     assert "In a stack: one fixer per pull request (\"Stacks\")." in steps
+    assert (
+        "A builder that returns with items left (at about 150 tool calls, or "
+        "with a fix that changes more than 200 lines of one file) is followed "
+        "by a fresh one with the rest, and a fix over 200 lines by a fresh one "
+        "of its own. Note the tokens all the fixers used for the next `brief`."
+    ) in steps
     sweep = flat(section(skill(), "The sweep"))
-    assert "one fixer per pull request, as in a fix round (\"Stacks\")" in sweep
+    assert (
+        "In a stack: one fixer per pull request, as in a fix pass (\"Stacks\"); "
+        "each gets the path of `sweep.md` and the numbers of its own pull "
+        "request's items (marked `pr N`), and fixes and records only those."
+    ) in sweep
+    for part in ("Steps", "The sweep", "Stacks"):
+        assert "fix round" not in flat(section(skill(), part)), part
 
 
 @pytest.mark.parametrize(
@@ -654,6 +671,8 @@ def test_the_one_fixer_per_pull_request_rule_is_repeated_with_the_stack_rules(re
     text = plain(rel)
     for words in STACK_FIX:
         assert words in text, words
+    assert "A fix pass starts one fixer per pull request" in text
+    assert "fix round" not in text
 
 
 def test_the_builder_fix_prompt_hands_on_what_is_left():
@@ -662,6 +681,10 @@ def test_the_builder_fix_prompt_hands_on_what_is_left():
     fix = lines.index("Fix these lines and nothing else; then run the project's "
                       "checks and commit.")
     assert CALL_CAP in lines[fix:fix + 12]
+    assert lines[lines.index(CALL_CAP) + 1] == (
+        "That stop is the one exception to the whole list: an item you return "
+        "keeps its place in the order for the fresh fixer."
+    )
 
 
 NUMBER_WORDS = {10: "ten"}
@@ -741,6 +764,10 @@ def test_the_rule_switches_nothing():
         if line.startswith("- ")
     ]
     assert bullets[-1] + "\n" == case["text"]
+    (stack,) = [c for c in cases if c["name"] == "the stack bullet"]
+    (bullet,) = [b for b in bullets if b.startswith("- Work of several issues")]
+    assert bullet + "\n" == stack["text"]
+    assert loop.first_switches(stack["text"]) == {}
 
 
 # Docs -------------------------------------------------------------------------
