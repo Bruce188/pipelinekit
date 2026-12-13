@@ -324,7 +324,7 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
         "Next: one fixer per pull request, bottom first: check out its branch, have "
         "kit-builder fix only its items (on #N) and commit, then merge that "
         "branch into the next pull request up (never rebase) before the next "
-        "fixer starts; then loop.py brief."
+        "fixer starts; then loop.py brief --usage-left N --usage-reset <time>."
     ), run.last
 
 

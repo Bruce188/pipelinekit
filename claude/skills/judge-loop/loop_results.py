@@ -344,11 +344,11 @@ def fix_next(st):
     agents = st.get("agents", "kit")
     if st["kind"] == "plan":
         who = agent_word(agents, "kit-planner")
-        return f"have {who} fix these items, then loop.py brief."
+        return f"have {who} fix these items, then {BRIEF_WAVE}."
     who = agent_word(agents, "kit-builder")
     if st.get("stack"):
         return stack_fix_next(who, "fix only its items (on #N) and commit")
-    return f"have {who} fix these items and commit, then loop.py brief."
+    return f"have {who} fix these items and commit, then {BRIEF_WAVE}."
 
 
 def stack_fix_next(who, work):
@@ -356,7 +356,7 @@ def stack_fix_next(who, work):
     return (
         f"one fixer per pull request, bottom first: check out its branch, have "
         f"{who} {work}, then merge that branch into the next pull request up "
-        "(never rebase) before the next fixer starts; then loop.py brief."
+        f"(never rebase) before the next fixer starts; then {BRIEF_WAVE}."
     )
 
 

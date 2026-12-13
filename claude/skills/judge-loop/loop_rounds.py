@@ -326,6 +326,12 @@ def unchanged_check(loop, work, agents, rows):
     )
 
 
+def agents_note(agents):
+    say(f"Agents: {agents}")
+    if agents == "fallback":
+        say(FALLBACK_SENTENCE)
+
+
 def cmd_brief(args):
     fix_tokens = whole(args.fix_tokens, "--fix-tokens")
     ctx = Ctx()
@@ -352,7 +358,7 @@ def cmd_brief(args):
     else:
         work = {"round": n, "sha256": sha256(plan)}
     if not st["pending"]:
-        sweep_gate(loop, work, agents)
+        sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
     rows = change_rows(loop)
     waiting = False
@@ -384,15 +390,22 @@ def cmd_brief(args):
         modes = decide_modes(loop, n, moved, work, areas, judges)
         starting = [j for j in judges if modes[j] != "skipped"]
         kind = panel_kind(judges)
-    usage_gate(loop, kind, starting, args)
     agents_changed = bool(args.agents) and args.agents != st["agents"]
     if agents_changed:
         st["agents"] = args.agents
         st["notes"].append({"round": n, "action": "agents", "text": args.agents})
-    if kept:
-        if fix_tokens is not None:
-            pending["fix_tokens"] = fix_tokens
-    else:
+    if kept and fix_tokens is not None:
+        pending["fix_tokens"] = fix_tokens
+    elif not kept and fix_tokens is None:
+        fix_tokens = (st.get("waiting") or {}).get("fix_tokens")
+    held = {} if kept or fix_tokens is None else {"fix_tokens": fix_tokens}
+    try:
+        usage = usage_gate(loop, kind, starting, args, modes, held)
+    except Exit as stop:
+        if agents_changed and stop.code == 3:
+            agents_note(args.agents)
+        raise
+    if not kept:
         st["pending"] = {**work, "modes": modes, "panel": kind}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
@@ -424,9 +437,7 @@ def cmd_brief(args):
         if st["rounds"]:
             waiting = print_notes(st, rows)
     if agents_changed:
-        say(f"Agents: {args.agents}")
-        if args.agents == "fallback":
-            say(FALLBACK_SENTENCE)
+        agents_note(args.agents)
     st.pop("waiting", None)
     loop.write("settled.md", settled_text(st))
     loop.save()
@@ -438,6 +449,8 @@ def cmd_brief(args):
     kind = panel_kind(judges)
     if combines(st):
         say(f"Panel of round {n}: {kind} ({', '.join(judges)})")
+    if usage:
+        say(usage)
     start = "kit-judge" if agents == "kit" else "general-purpose, model fable"
     if kind == "combined":
         start += ", effort high"
@@ -468,8 +481,9 @@ def cmd_brief(args):
         raise Exit(0, f"{head} Next: loop.py round.")
     raise Exit(
         0,
-        f"{head} Next: start only the missing judges, write each answer to its answer "
-        "file, loop.py save <role>.",
+        f"{head} Next: resume a judge that died by its agent id; start only the "
+        "judges that never started, write each answer to its answer file, loop.py "
+        "save <role>.",
     )
 
 

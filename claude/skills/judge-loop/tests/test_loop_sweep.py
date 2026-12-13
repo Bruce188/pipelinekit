@@ -116,7 +116,12 @@ def test_a_saved_list_goes_to_the_fixer(sb):
     sb.run("brief")
     sweep_file(sb, ITEMS)
     run = sb.run("sweep", "save", "--tokens", "40000")
-    ends(run, 1, "Fix: 2 sweep items.", "then loop.py brief.")
+    ends(
+        run,
+        1,
+        "Fix: 2 sweep items.",
+        "then loop.py brief --usage-left N --usage-reset <time>.",
+    )
     assert "have kit-builder fix the items of " in run.last
     assert "## Fixed" in run.last and "the commit, or why" in run.last
     assert f"  1. {ITEMS[0]}" in run.lines and f"  2. {ITEMS[1]}" in run.lines
@@ -168,7 +173,12 @@ def test_an_empty_list_goes_on_to_round_1(sb):
     start_swept(sb)
     sb.run("brief")
     sweep_file(sb, ())
-    ends(sb.run("sweep", "save"), 0, "Swept: no items in ", "Next: loop.py brief.")
+    ends(
+        sb.run("sweep", "save"),
+        0,
+        "Swept: no items in ",
+        "Next: loop.py brief --usage-left N --usage-reset <time>.",
+    )
     assert steps(sb)[0]["state"] == "fixed"
     run = sb.run("brief")
     assert "----- brief general r1 -----" in run.lines, run
@@ -202,7 +212,12 @@ def test_no_sweep_skips_the_step(sb):
 def test_a_waiting_sweep_can_be_skipped(sb):
     start_swept(sb)
     run = sb.run("sweep", "skip", "--note", "the user asked")
-    ends(run, 0, "Skipped: the sweep before round 1", "Next: loop.py brief.")
+    ends(
+        run,
+        0,
+        "Skipped: the sweep before round 1",
+        "Next: loop.py brief --usage-left N --usage-reset <time>.",
+    )
     assert sweep_line(sb) == "Sweep: before round 1: skipped (the user asked)"
     assert "----- brief general r1 -----" in sb.run("brief").lines
 
@@ -318,7 +333,8 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "docs/loops/feat-12-b/build/sweep.md (pr N), commit and record each "
         "under ## Fixed in that file (N. Fixed: <commit> <what>, or N. Not "
         "changed: <why>), then merge that branch into the next pull request "
-        "up (never rebase) before the next fixer starts; then loop.py brief."
+        "up (never rebase) before the next fixer starts; then loop.py brief"
+        " --usage-left N --usage-reset <time>."
     ), run.last
     sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])
     run = sb.run("brief")

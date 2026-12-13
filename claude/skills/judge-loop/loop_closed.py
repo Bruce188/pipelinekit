@@ -251,7 +251,7 @@ def cmd_close(args):
     if st["outcome"] != "open":
         after = "loop.py status."
     else:
-        after = fix_next(st) if k else "loop.py brief."
+        after = fix_next(st) if k else f"{BRIEF_WAVE}."
     raise Exit(
         0,
         f"Closed: the list of round {m}; {count(k, 'item')} stay open ({b} blocking), "

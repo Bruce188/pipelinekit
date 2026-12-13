@@ -284,8 +284,11 @@ NO_GIT = (
     "Error: git could not be started. "
     "Next: install git or fix PATH, then the same command."
 )
-FINAL_NEXT = "loop.py brief; those judges read everything once."
-FULL_PANEL_NEXT = "loop.py brief; the full panel reads everything once."
+# The brief of a wave of agents names the flags of the plan usage.
+USAGE_FLAGS = "--usage-left N --usage-reset <time>"
+BRIEF_WAVE = f"loop.py brief {USAGE_FLAGS}"
+FINAL_NEXT = f"{BRIEF_WAVE}; those judges read everything once."
+FULL_PANEL_NEXT = f"{BRIEF_WAVE}; the full panel reads everything once."
 COMBINED_FINAL = f"Final round: every combined judge is at 10. Next: {FULL_PANEL_NEXT}"
 
 # The commands, filled in by the loop_* command modules: name -> (configure, run).

@@ -117,7 +117,8 @@ def test_a_final_round_with_a_judge_below_ten(sb):
     assert (run.code, run.last) == (
         1,
         "Final round: every judge is at 10, 4 of them on earlier work. "
-        "Next: loop.py brief; those judges read everything once.",
+        "Next: loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once.",
     )
     assert sb.state()["final"] is True
     # The list closed in round 1: only a blocking item keeps a judge below 10.
@@ -144,7 +145,10 @@ def test_status_of_a_final_round_names_the_brief(sb):
     optional = result(10, improvements=[item("T2", needed_for_10=False)])
     run = sb.judge({"tests": optional})
     assert run.code == 1 and run.last.startswith("Final round:"), run
-    want = "loop.py brief; those judges read everything once."
+    want = (
+        "loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once."
+    )
     run = sb.run("status")
     assert run.last.endswith(f"Next: {want}"), run
     assert "Items left:" in run.lines, run

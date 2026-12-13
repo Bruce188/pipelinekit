@@ -10,8 +10,9 @@ from loop_fixtures import brief_of, item, loop, result, scored
 
 COMBINED = list(loop.COMBINED)
 FINAL_LINE = (
-    "Final round: every combined judge is at 10. Next: loop.py brief; the full "
-    "panel reads everything once."
+    "Final round: every combined judge is at 10. Next: loop.py brief"
+    " --usage-left N --usage-reset <time>; "
+    "the full panel reads everything once."
 )
 
 
@@ -146,7 +147,8 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     st = sb.state()
     assert st["final"] and st["outcome"] == "open"
     assert json.loads(sb.run("status", "--json").out)["next"] == (
-        "loop.py brief; the full panel reads everything once."
+        "loop.py brief"
+        " --usage-left N --usage-reset <time>; the full panel reads everything once."
     )
     run = sb.run("brief")
     assert run.code == 0, run
