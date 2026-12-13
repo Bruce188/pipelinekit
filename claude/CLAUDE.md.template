@@ -33,6 +33,12 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 - Decisions that are the user's to make: ask with the interactive question tool instead of prose. Two to four options per question. Each option states its upside and its downside. Put the option you recommend first and mark it "(Recommended)". Every question must make sense on its own. Without that tool, use a numbered list with the same parts. Do not ask about things that have a conventional default.
 - A kit hook (`bash-guard.py`, `block-bare-repo-markers.py`, `commit-msg`, `pre-commit`, `pre-push`) that blocks something unexpectedly or fails to start: run `/kit` to see what is broken before working around it. The same when a session starts with a `pipelinekit:` line about problems in the install.
 
+## Spending tokens
+
+- A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file, `docs/handoff.md` in the checkout the work ran in, written anew each time: the state, the open pull requests, the run ids and the next step. Start the next job in a new session that reads only that file.
+- Do not start a new job in a session that has already compacted: write the handoff file and start a new session.
+- A session that hands work to other sessions acts only on each one's final report, not on the note that session sends every time it ends a turn while still waiting on its own agents.
+
 ## Design
 
 - Before building or reshaping anything a person looks at, load the `frontend-design` skill: app or site UI, an HTML page or Artifact, a new `docs-writer` snippet or a change to its template, a chart or dashboard.
