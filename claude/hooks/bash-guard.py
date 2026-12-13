@@ -27,7 +27,8 @@ Groups:
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
   wait   warns only, and only when nothing else refuses or asks: a sleep
          loop, or a while/until loop that waits on a command, gets the
-         foreground alternative. Not logged; on its own it never refuses.
+         foreground alternative. Not logged; on its own it refuses no
+         command (unreadable hook input is still refused).
 
 Destructive-but-legitimate git (reset --hard, clean -f, push --force,
 branch -D, checkout/restore .) is handled by native `permissions.ask` rules,
