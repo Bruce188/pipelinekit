@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from loop_modes import *
+from loop_inputs import *
 
 # The cap of one stack (STACK_MAX_PRS pull requests and these lines), so that
 # a judge's input stays bounded. Past it the stack splits: the part above is
@@ -425,6 +425,7 @@ def own_changes(ctx, old, head, below, base, m):
         f"^{below}",
         f"^{base}",
         "--",
+        *kept_specs(ctx, head),
         limit=MAX_DIFF,
     )
     first = (
@@ -492,6 +493,8 @@ def write_stack(loop, n, work):
         "round |",
         "|---|---|---|---|---|---|---|",
         *rows,
+        "",
+        f"Heads this input was built for: {heads_text(st, heads)}",
         "",
         f"Criteria: {loop.rel}/criteria.md, one section per issue.",
         f"Items: {STACK_ITEMS.format(prs=prs)}",
