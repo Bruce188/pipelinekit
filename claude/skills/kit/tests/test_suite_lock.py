@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,12 +15,16 @@ import pytest
 fcntl = pytest.importorskip("fcntl")
 
 REPO = Path(__file__).resolve().parents[4]
-SUITE = [
-    "claude/hooks/tests",
-    "claude/skills/kit/tests",
-    "claude/skills/ship/tests",
-    "claude/skills/judge-loop/tests",
-]
+
+
+def root_conftest():
+    spec = importlib.util.spec_from_file_location("root_conftest", REPO / "conftest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SUITE = list(root_conftest().SUITE)
 # The test files are left out, so a run of the whole suite costs a second.
 NO_FILES = "--ignore-glob=*/test_*.py"
 
@@ -107,11 +112,29 @@ def test_part_of_the_suite_takes_no_lock(tmp_path):
     assert run[1] > run[0]
 
 
-def root_conftest():
-    spec = importlib.util.spec_from_file_location("root_conftest", REPO / "conftest.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def test_the_suite_is_the_folders_ci_runs():
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+    runs = [
+        ln.split("-m pytest -q", 1)[1].split()
+        for ln in ci.splitlines()
+        if "-m pytest -q" in ln
+    ]
+    assert runs == [SUITE]
+
+
+@pytest.mark.skipif(not os.path.isdir("/tmp"), reason="no /tmp")
+def test_every_full_run_of_a_user_shares_one_lock(tmp_path, monkeypatch):
+    conftest = root_conftest()
+    monkeypatch.delenv("PIPELINEKIT_TEST_LOCK", raising=False)
+    paths = set()
+    for temp in ("a", "b"):  # two sessions with their own TMPDIR
+        (tmp_path / temp).mkdir()
+        monkeypatch.setenv("TMPDIR", str(tmp_path / temp))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        paths.add(conftest.lock_path())
+    assert paths == {f"/tmp/pipelinekit-tests-{os.getuid()}.lock"}
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK", str(tmp_path / "own.lock"))
+    assert conftest.lock_path() == str(tmp_path / "own.lock")
 
 
 @pytest.mark.parametrize(

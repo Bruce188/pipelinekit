@@ -1,8 +1,9 @@
 """One full run of the kit's tests at a time.
 
 A run that covers the whole suite (the four folders CI runs, or the repo
-root) takes an exclusive lock on a file in the system temp folder, so a
-second full run waits for the first instead of running beside it. Runs of a
+root) takes an exclusive lock on a file of the user's in /tmp (the system
+temp folder where there is none), whatever TMPDIR says, so a second full run
+waits for the first instead of running beside it. Runs of a
 few files, `-k`/`-m` selections and `--collect-only` take no lock.
 `PIPELINEKIT_TEST_LOCK` names another lock file. Stdlib only; where there is
 no `fcntl` (Windows) nothing is locked.
@@ -40,10 +41,9 @@ def full_run(config) -> bool:
 
 
 def lock_path() -> str:
+    folder = "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir()
     name = f"pipelinekit-tests-{os.getuid()}.lock"
-    return os.environ.get("PIPELINEKIT_TEST_LOCK") or os.path.join(
-        tempfile.gettempdir(), name
-    )
+    return os.environ.get("PIPELINEKIT_TEST_LOCK") or os.path.join(folder, name)
 
 
 def pytest_configure(config) -> None:
