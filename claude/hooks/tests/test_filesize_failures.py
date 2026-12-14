@@ -13,6 +13,7 @@ import pytest
 from test_filesize import (
     GIT_HOOKS,
     HOOKS,
+    copy_never_stage,
     filesize,
     grow_on_both_sides,
     in_repo,
@@ -118,7 +119,9 @@ def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
     kit = tmp_path / "kit"
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
-    shutil.copy(HOOKS / "kitlog.py", kit / "hooks" / "kitlog.py")
+    for name in ("kitlog.py", "bash-guard.py"):
+        shutil.copy(HOOKS / name, kit / "hooks" / name)
+    copy_never_stage(kit)
     (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")
     repo = make_repo(tmp_path, kit / "git-hooks")
     if hook == "pre-commit":

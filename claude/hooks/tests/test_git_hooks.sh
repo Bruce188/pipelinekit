@@ -183,6 +183,16 @@ printf '#!/bin/sh\nexit 1\n' >"$M/.git/hooks/pre-merge-commit"
 side
 check "merge, own pre-merge-commit can veto" fail merged
 abort; rm "$M/.git/hooks/pre-merge-commit"
+# The never-stage list holds for a merge too: a branch that tracks a listed path.
+git -C "$M" checkout -q -b listed feat
+printf 'X=1\n' >"$M/.env"
+git -C "$M" add -f .env && git -C "$M" commit -q --no-verify -m "chore: listed"
+git -C "$M" checkout -q feat
+check "merge, a never-stage path is refused" fail env PATH="$STUB:$PATH" git -C "$M" merge -q --no-ff --no-edit listed
+check "merge, never-stage refusal names its rule" ok grep -q '^These must not be committed; .*\[pre-commit\.never-stage\]$' "$TMP/last"
+check "merge, log: pre-commit.never-stage" ok logged pre-merge-commit block pre-commit.never-stage
+check "merge, a never-stage refusal is left unfinished" ok unfinished
+abort
 # The real gitleaks, when installed, finds a token a merge brings in. The
 # token is built here so this file holds none.
 if command -v gitleaks >/dev/null 2>&1; then
