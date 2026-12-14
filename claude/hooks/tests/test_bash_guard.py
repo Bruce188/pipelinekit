@@ -304,7 +304,7 @@ def test_invalid_input_blocks():
 # ---------------------------------------------------------------- rule ids, event log
 
 REPO = HOOKS.parents[1]
-GIT_HOOKS = ("commit-msg", "pre-commit", "pre-push")
+GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 RULE = re.compile(r"^[a-z-]+\.[a-z0-9-]+$")
 
 
@@ -485,6 +485,7 @@ def guard_rules():
 
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
+    text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
 
 
@@ -494,10 +495,10 @@ def test_every_refusal_has_a_rule_id():
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "parse"), rule
-    assert len(git_hook_rules()) == 10, git_hook_rules()
+    assert len(git_hook_rules()) == 13, git_hook_rules()
 
 
-def test_every_rule_id_is_in_the_docs():
+def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
     rules |= {"input.invalid", "internal.crash", "bare-repo.marker"}
@@ -505,5 +506,9 @@ def test_every_rule_id_is_in_the_docs():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
-    missing = sorted(r for r in rules if f"`{r}`" not in docs)
+    table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
+    listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
+    missing = sorted(rules - listed)
     assert not missing, f"rule ids missing from docs-source/components.md: {missing}"
+    stale = sorted(listed - rules)
+    assert not stale, f"rule ids no hook uses in docs-source/components.md: {stale}"
