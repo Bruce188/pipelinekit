@@ -46,15 +46,30 @@ def test_a_report_that_fails_keeps_the_decision(repo, monkeypatch, capsys, refus
     assert capsys.readouterr().err == (fallback if refused else "")
 
 
-@pytest.mark.parametrize("after", ["header", "nothing"])
-def test_a_cat_file_that_stops_early_lets_the_commit_through(repo, tmp_path, after):
+DIED = "git cat-file failed (exit 128): fatal: bad object"
+
+
+@pytest.mark.parametrize(
+    "after, code, why",
+    [
+        ("header", 0, "git cat-file stopped early"),
+        ("nothing", 0, "git cat-file stopped early"),
+        ("header", 128, DIED),
+        ("nothing", 128, DIED),
+    ],
+    ids=["header", "nothing", "header-then-dies", "dies"],
+)
+def test_a_cat_file_that_stops_early_lets_the_commit_through(
+    repo, tmp_path, after, code, why
+):
     real = shutil.which("git", path=repo.env["PATH"])
     stub = tmp_path / "short-git"
     stub.mkdir()
     header = 'read -r name; echo "$name blob 20012"; ' if after == "header" else ""
+    dies = "echo 'fatal: bad object' >&2; " if code else ""
     (stub / "git").write_text(
         "#!/bin/sh\n"
-        f'[ "$1 $2" = "cat-file --batch" ] && {{ {header}exit 0; }}\n'
+        f'[ "$1 $2" = "cat-file --batch" ] && {{ {header}{dies}exit {code}; }}\n'
         f'exec "{real}" "$@"\n'
     )
     (stub / "git").chmod(0o755)
@@ -71,7 +86,7 @@ def test_a_cat_file_that_stops_early_lets_the_commit_through(repo, tmp_path, aft
     )
     assert p.returncode == 0, p.stderr
     assert p.stderr.splitlines() == [
-        "pre-commit: file size check failed: git cat-file stopped early",
+        f"pre-commit: file size check failed: {why}",
         FAILED,
     ]
 
