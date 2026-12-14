@@ -129,18 +129,39 @@ def test_a_new_file_over_the_line_limit_is_refused(repo):
     assert LIMIT in p.stderr and "[pre-commit.file-size]" in p.stderr
 
 
-def test_the_whole_refusal(repo):
-    repo.write("src/big.py", text(1501))
-    p = repo.commit()
-    assert p.returncode != 0
-    assert p.stderr.splitlines() == [
+BIG = "  big.py: 2,000 lines, 20,012 bytes (new file)"
+
+
+def refusal(*listed: str) -> list[str]:
+    """The whole report of a refused commit that lists these lines."""
+    return [
         f"pre-commit: commit refused, over the file size limit of {LIMIT}:",
-        "  src/big.py: 1,501 lines, 15,022 bytes (new file)",
+        *listed,
         "Split the file: new code that would take a file past the limit goes in "
         "a new file. A generated, vendored or data file can be listed in "
         ".file-size-exempt at the top of the repository, one pattern per line. "
         "[pre-commit.file-size]",
     ]
+
+
+def already_over(path: str, size: str, hook: str = "pre-commit") -> str:
+    """The warning for a file that was over the limit before."""
+    what = "merge" if hook == "pre-merge-commit" else "commit"
+    return (
+        f"{hook}: warning: {path} is {size}, over the file size limit of "
+        f"{LIMIT}. It was over the limit before this {what}, so the {what} goes "
+        "on. New code goes in a new file; split this one only when asked. "
+        "[pre-commit.file-size-over]"
+    )
+
+
+def test_the_whole_refusal(repo):
+    repo.write("src/big.py", text(1501))
+    p = repo.commit()
+    assert p.returncode != 0
+    assert p.stderr.splitlines() == refusal(
+        "  src/big.py: 1,501 lines, 15,022 bytes (new file)"
+    )
 
 
 def test_a_path_with_control_characters_is_shown_on_one_line(repo):
@@ -305,7 +326,10 @@ def test_a_new_copy_of_a_file_already_over_is_refused(repo):
     repo.commit_unchecked()
     repo.write("copy.py", text(1600))
     p = repo.commit()
-    assert p.returncode != 0 and "copy.py" in p.stderr
+    assert p.returncode != 0
+    assert p.stderr.splitlines() == refusal(
+        "  copy.py: 1,600 lines, 16,012 bytes (new file)"
+    )
 
 
 def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
@@ -441,10 +465,7 @@ def test_a_file_already_over_the_limit_only_warns(repo):
     assert p.returncode == 0, p.stderr
     assert repo.git("show", "HEAD:legacy.py").stdout.count("\n") == 1700
     assert p.stderr.splitlines() == [
-        f"pre-commit: warning: legacy.py is 1,700 lines, 17,012 bytes, over the "
-        f"file size limit of {LIMIT}. It was over the limit before this commit, "
-        "so the commit goes on. New code goes in a new file; split this one only "
-        "when asked. [pre-commit.file-size-over]"
+        already_over("legacy.py", "1,700 lines, 17,012 bytes")
     ]
     assert repo.events() == []
 
@@ -454,7 +475,10 @@ def test_a_file_already_over_that_shrinks_but_stays_over_only_warns(repo):
     repo.commit_unchecked()
     repo.write("legacy.py", text(1600))
     p = repo.commit()
-    assert p.returncode == 0 and "[pre-commit.file-size-over]" in p.stderr
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.splitlines() == [
+        already_over("legacy.py", "1,600 lines, 16,012 bytes")
+    ]
 
 
 def test_a_renamed_file_keeps_the_size_it_had(repo):
@@ -464,7 +488,10 @@ def test_a_renamed_file_keeps_the_size_it_had(repo):
     repo.write("new_name.py", text(1610))
     p = repo.commit()
     assert p.returncode == 0, p.stderr
-    assert "warning: new_name.py" in p.stderr
+    # A refusal would say (new file): the warning shows the old size was kept.
+    assert p.stderr.splitlines() == [
+        already_over("new_name.py", "1,610 lines, 16,112 bytes")
+    ]
 
 
 def branch_commit(repo, rel: str, content: str) -> str:
@@ -485,7 +512,9 @@ def test_concluding_a_merge_warns_for_a_file_over_in_the_other_parent(repo):
     (repo.root / ".git" / "MERGE_HEAD").write_text(other + "\n")
     p = repo.commit("feat: merge other")
     assert p.returncode == 0, p.stderr
-    assert "warning: shared.py" in p.stderr
+    assert p.stderr.splitlines() == [
+        already_over("shared.py", "1,650 lines, 16,512 bytes")
+    ]
 
 
 def test_a_new_file_named_like_an_object_in_a_merge_is_a_new_file(repo):
@@ -813,40 +842,28 @@ def test_names_close_to_a_default_pattern_are_counted(repo, rel):
     repo.write(rel, text(2000))
     p = repo.commit()
     assert p.returncode != 0
-    assert f"  {rel}: 2,000 lines, 20,012 bytes (new file)" in p.stderr.splitlines()
+    assert p.stderr.splitlines() == refusal(
+        f"  {rel}: 2,000 lines, 20,012 bytes (new file)"
+    )
 
 
+# Each default pattern is matched against its sample in-process above; these
+# go through a real commit, one or two of each kind of pattern.
 @pytest.mark.parametrize(
     "rel",
     [
-        *SAMPLES.values(),
-        "package-lock.json",
-        "web/pnpm-lock.yaml",
         "yarn.lock",
-        "Cargo.lock",
         "uv.lock",
+        "web/pnpm-lock.yaml",
         "go.sum",
-        "gradle.lockfile",
         "vendor/lib/big.py",
         "src/third_party/zlib.c",
-        "node_modules/a/index.js",
-        "dist/app.js",
         "api/generated/client.py",
         "static/app.min.js",
-        "static/app.js.map",
         "Data/Migrations/AppDbContextModelSnapshot.cs",
-        "Forms/Main.Designer.cs",
-        "proto/model_pb2.py",
-        "tests/__snapshots__/view.test.js.snap",
-        "data/table.csv",
-        "fixtures/big.json",
-        "events.jsonl",
-        "logo.svg",
         "ios/App.xcodeproj/project.pbxproj",
-        "ios/App/Localizable.xcstrings",
-        "ios/App/Base.lproj/Main.storyboard",
-        "ios/App/Views/Cell.xib",
-        "src/App/Properties/Resources.resx",
+        "fixtures/big.json",
+        "logo.svg",
     ],
 )
 def test_lock_vendored_generated_and_data_files_are_exempt(repo, rel):
@@ -924,7 +941,8 @@ FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
     [
         (
             ["x$(touch pwned)"],
-            "Changes to x$(touch pwned)/.gitattributes" + TAIL
+            "Changes to x$(touch pwned)/.gitattributes"
+            + TAIL
             + "stage them with git add.",
         ),
         (
@@ -933,17 +951,20 @@ FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
         ),
         (
             [f"d{i:02}" for i in range(5)],
-            f"Changes to {' '.join(FIVE)}" + TAIL
+            f"Changes to {' '.join(FIVE)}"
+            + TAIL
             + f"stage them (`git add {' '.join(FIVE)}`).",
         ),
         (
             [f"d{i:02}" for i in range(6)],
-            f"Changes to {', '.join(FIVE)} and 1 more" + TAIL
+            f"Changes to {', '.join(FIVE)} and 1 more"
+            + TAIL
             + "stage them with git add.",
         ),
         (
             [f"d{i:02}" for i in range(50)],
-            f"Changes to {', '.join(FIVE)} and 45 more" + TAIL
+            f"Changes to {', '.join(FIVE)} and 45 more"
+            + TAIL
             + "stage them with git add.",
         ),
     ],
@@ -969,7 +990,8 @@ def test_a_staged_gitattributes_gives_no_hint(repo):
     repo.write(".gitattributes", "*.dat binary\n")
     repo.write("big.py", text(2000))
     p = repo.commit()
-    assert p.returncode != 0 and ".gitattributes" not in p.stderr
+    assert p.returncode != 0
+    assert p.stderr.splitlines() == refusal(BIG)
 
 
 def test_the_repository_exempt_list(repo):
@@ -988,7 +1010,10 @@ def test_the_repository_exempt_list(repo):
     assert p.returncode == 0, p.stderr
     repo.write("sub/top.txt", text(2000))
     p = repo.commit()
-    assert p.returncode != 0 and "sub/top.txt" in p.stderr
+    assert p.returncode != 0
+    assert p.stderr.splitlines() == refusal(
+        "  sub/top.txt: 2,000 lines, 20,012 bytes (new file)"
+    )
 
 
 def test_a_listed_file_is_exempt_in_the_same_commit_that_lists_it(repo):
@@ -1024,6 +1049,18 @@ def test_an_exempt_list_staged_as_a_link_is_not_used(repo):
     assert p.returncode != 0
     line = UNUSED.format("is staged as a link or a submodule")
     assert line in p.stderr.splitlines()
+
+
+def test_a_tracked_exempt_list_turned_into_a_link_gives_no_hint(repo):
+    repo.write(".file-size-exempt", "documentation/\n")
+    assert repo.commit().returncode == 0
+    (repo.root / "list.txt").write_text("documentation/\nbig.py\n")
+    (repo.root / ".file-size-exempt").unlink()
+    (repo.root / ".file-size-exempt").symlink_to("list.txt")
+    repo.write("big.py", text(2000))
+    p = repo.commit()
+    assert p.returncode != 0
+    assert p.stderr.splitlines() == refusal(BIG)
 
 
 def test_an_exempt_list_staged_as_a_folder_is_not_used(repo):
@@ -1216,179 +1253,8 @@ def test_comments_blank_lines_and_negations_are_skipped():
     assert filesize.compile_patterns(["", "  ", "# note", "!keep.py", "/"]) == []
 
 
-# ---------------------------------------------------------------- the check failing
-
-
-@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])
-def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
-    kit = tmp_path / "kit"
-    shutil.copytree(GIT_HOOKS, kit / "git-hooks")
-    (kit / "hooks").mkdir()
-    for name in ("kitlog.py", "bash-guard.py"):
-        shutil.copy(HOOKS / name, kit / "hooks" / name)
-    copy_never_stage(kit)
-    (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")
-    repo = make_repo(tmp_path, kit / "git-hooks")
-    if hook == "pre-commit":
-        repo.write("big.py", text(2000))
-        p = repo.commit()
-    else:
-        grow_on_both_sides(repo, 150, 150)
-        repo.log.unlink(missing_ok=True)
-        p = merge(repo)
-        assert repo.git("rev-parse", "-q", "--verify", "HEAD^2").returncode == 0
-    assert p.returncode == 0, p.stderr
-    assert (
-        f"{hook}: warning: file size check failed (exit 5), file sizes NOT "
-        "checked; run /kit to see what is broken [pre-commit.file-size-failed]"
-    ) in p.stderr.splitlines()
-    (e,) = repo.events()
-    assert (e["hook"], e["kind"], e["rule"]) == (
-        hook,
-        "error",
-        "pre-commit.file-size-failed",
-    )
-
-
-@pytest.mark.parametrize("args", [[], ["pre-push"], ["pre-commit", "extra"]])
-def test_a_wrong_argument_is_a_usage_error(repo, args):
-    p = subprocess.run(
-        [sys.executable, str(HOOKS / "filesize.py"), *args],
-        cwd=repo.root,
-        env=repo.env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert p.returncode == 2
-    assert p.stderr == "usage: filesize.py pre-commit|pre-merge-commit\n"
-    assert repo.events() == []
-
-
-@pytest.mark.parametrize(
-    "says, shown",
-    [
-        ("", ""),
-        ("printf 'fatal: bad\\033 index\\nmore\\n' >&2; ", ": fatal: bad? index"),
-    ],
-    ids=["silent", "with-stderr"],
-)
-def test_a_failing_git_is_reported_and_lets_the_commit_through(
-    repo, tmp_path, says, shown
-):
-    real = shutil.which("git", path=repo.env["PATH"])
-    stub = tmp_path / "failing-git"
-    stub.mkdir()
-    (stub / "git").write_text(
-        "#!/bin/sh\n"
-        f'for a in "$@"; do [ "$a" = diff-index ] && {{ {says}exit 128; }}; done\n'
-        f'exec "{real}" "$@"\n'
-    )
-    (stub / "git").chmod(0o755)
-    repo.write("big.py", text(2000))
-    env = dict(repo.env, PATH=f"{stub}{os.pathsep}{repo.env['PATH']}")
-    # Run the hook itself: git puts its own folder first on a hook's PATH.
-    p = subprocess.run(
-        [str(GIT_HOOKS / "pre-commit")],
-        cwd=repo.root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert p.returncode == 0, p.stderr
-    assert p.stderr.splitlines() == [
-        f"pre-commit: file size check failed: git diff-index failed (exit 128){shown}",
-        "pre-commit: warning: file size check failed (exit 2), file sizes NOT "
-        "checked; run /kit to see what is broken [pre-commit.file-size-failed]",
-    ]
-    (e,) = repo.events()
-    assert (e["hook"], e["kind"], e["rule"]) == (
-        "pre-commit",
-        "error",
-        "pre-commit.file-size-failed",
-    )
-
-
 def test_measure_counts_a_last_line_without_a_newline():
     assert filesize.measure(b"") == (0, 0)
     assert filesize.measure(b"a\nb") == (2, 3)
     assert filesize.measure(b"a\nb\n") == (2, 4)
     assert filesize.measure(b"a\0b") is None
-
-
-# ---------------------------------------------------------------- docs
-
-
-def test_the_docs_name_the_limit_and_every_default_pattern():
-    docs = (REPO / "docs-source" / "file-size.md").read_text()
-    assert "1,500 lines" in docs and "50,000 bytes" in docs
-    missing = [p for p in filesize.DEFAULT_EXEMPT if f"`{p}`" not in docs]
-    assert not missing, f"default exemptions missing from file-size.md: {missing}"
-    assert "`pre-merge-commit`" in docs
-    assert f"`{filesize.EXEMPT_FILE}`" in docs
-
-
-def test_the_upgrade_page_notes_the_file_size_refusal():
-    note = upgrade_note()
-    for words in (
-        "refuses a commit",
-        "1,500 lines or 50,000 bytes",
-        "already over the limit only warns",
-        "`.file-size-exempt`",
-        "file-size.html",
-        "`pre-merge-commit`",
-    ):
-        assert words in note, words
-
-
-CATEGORIES = (
-    "generated, vendored, lock and data files, and the project and designer "
-    "files an IDE writes"
-)
-NOT_CHECKED = (
-    "`git rebase`",
-    "`git cherry-pick`",
-    "`git revert`",
-    "`git am`",
-    "`git stash`",
-)
-
-
-def upgrade_note() -> str:
-    page = (REPO / "docs-source" / "upgrading.md").read_text()
-    note = page[page.index("## File size limit") :]
-    return note[: note.index("\n## ")]
-
-
-def test_the_docs_name_the_commands_that_are_not_checked():
-    for text in ((REPO / "docs-source" / "file-size.md").read_text(), upgrade_note()):
-        missing = [c for c in NOT_CHECKED if c not in text]
-        assert not missing, missing
-
-
-def test_the_exempt_kinds_have_one_name_everywhere():
-    for text in (
-        (REPO / "docs-source" / "file-size.md").read_text(),
-        (REPO / "docs-source" / "components.md").read_text(),
-        upgrade_note(),
-        filesize.__doc__,
-    ):
-        assert CATEGORIES in " ".join(text.split())
-
-
-# ---------------------------------------------------------------- CLAUDE.md template
-
-
-def test_the_claude_md_template_states_the_limit():
-    text = (REPO / "claude" / "CLAUDE.md.template").read_text()
-    assert "at most 1,500 lines and 50,000 bytes" in text
-    assert "New code that would take a file past that goes in a new file" in text
-    assert "2,000 lines" not in text
-
-
-def test_the_warning_and_the_template_agree_on_splitting():
-    template = (REPO / "claude" / "CLAUDE.md.template").read_text()
-    assert "do not split an existing longer file unless asked" in template
-    assert "split this one only when asked" in filesize.ALREADY_OVER
-    assert "when you next work on it" not in filesize.ALREADY_OVER

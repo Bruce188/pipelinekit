@@ -37,13 +37,34 @@ with open(os.path.join(d, "calls.jsonl"), "a") as f:
 with open(os.path.join(d, "state.json")) as f:
     state = json.load(f)
 kind = args[:2]
-if kind == ["pr", "view"] and "pr_raw" in state:
+if kind == ["pr", "view"] and "body,closingIssuesReferences" in args:
+    if state.get("links_error"):
+        sys.exit(state["links_error"])
+    seq = state.get("pr_sequence")
+    pr = state.get("links") or (seq[-1] if seq else state.get("pr")) or {}
+    keys = ("body", "closingIssuesReferences")
+    print(json.dumps({k: pr.get(k) for k in keys if k in pr}))
+elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
+    if "reread" in state:
+        print(json.dumps({"body": state["reread"]}))
+        sys.exit()
+    bodies = [{"body": "none"}]
+    log = os.path.join(d, "edits.jsonl")
+    if os.path.exists(log):
+        rows = [json.loads(x) for x in open(log)]
+        bodies += [row for row in rows if row["number"] == args[2]]
+    print(json.dumps({"body": bodies[-1]["body"]}))
+elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
     counter = os.path.join(d, "views")
     n = int(open(counter).read()) if os.path.exists(counter) else 0
     with open(counter, "w") as f:
         f.write(str(n + 1))
+    hook = state.get("on_view", {}).get(str(n))
+    if hook:
+        import subprocess
+        subprocess.run(hook, check=True)
     seq = state.get("pr_sequence")
     pr = seq[min(n, len(seq) - 1)] if seq else state.get("pr")
     if pr is None:
@@ -53,6 +74,10 @@ elif kind == ["pr", "view"]:
         k = int(open(counter).read()) if os.path.exists(counter) else 0
         with open(counter, "w") as f:
             f.write(str(k + 1))
+        hook = state.get("on_ready_view", {}).get(str(k))
+        if hook:
+            import subprocess
+            subprocess.run(hook, check=True)
         if pr.get("isDraft"):
             now = state.get("after_ready", "CLEAN")
             pr = dict(pr, isDraft=False, mergeStateStatus=now)
@@ -74,6 +99,32 @@ elif kind == ["pr", "merge"]:
     if state.get("on_merge"):
         import subprocess
         subprocess.run(state["on_merge"], check=True)
+elif kind == ["pr", "list"] and "--head" in args:
+    if state.get("release_error"):
+        sys.exit(state["release_error"])
+    print(json.dumps(state.get("release_prs", [])))
+elif kind == ["pr", "edit"]:
+    if state.get("edit_error"):
+        sys.exit(state["edit_error"])
+    with open(args[args.index("--body-file") + 1], encoding="utf-8") as f:
+        body = f.read()
+    with open(os.path.join(d, "edits.jsonl"), "a") as f:
+        f.write(json.dumps({"number": args[2], "body": body}) + "\n")
+elif kind == ["issue", "view"]:
+    if state.get("issue_error"):
+        sys.exit(state["issue_error"])
+    n = args[2]
+    value = state.get("issues", {}).get(n)
+    if value is None:
+        sys.exit("GraphQL: Could not resolve to an issue or pull request with "
+                 "the number of " + n + ".")
+    if isinstance(value, list):
+        counter = os.path.join(d, "issue_" + n)
+        k = int(open(counter).read()) if os.path.exists(counter) else 0
+        with open(counter, "w") as f:
+            f.write(str(k + 1))
+        value = value[min(k, len(value) - 1)]
+    print(json.dumps({"state": value}))
 elif kind == ["pr", "list"]:
     if state.get("list_error"):
         sys.exit(state["list_error"])
@@ -93,13 +144,19 @@ def check(name, conclusion="SUCCESS", status="COMPLETED"):
     }
 
 
+def ref(number, repo="o/r"):
+    """An issue in closingIssuesReferences."""
+    owner, name = repo.split("/")
+    return {"number": number, "repository": {"name": name, "owner": {"login": owner}}}
+
+
 class Sandbox:
     def __init__(self, tmp):
         self.tmp = tmp
         self.fake = tmp / "fake"
         self.work = tmp / "work"
         bindir = tmp / "bin"
-        for d in (self.fake, bindir, tmp / "home"):
+        for d in (self.fake, bindir, tmp / "home", tmp / "tmpdir"):
             d.mkdir()
         gh = bindir / "gh"
         gh.write_text(FAKE_GH)
@@ -117,6 +174,7 @@ class Sandbox:
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "FAKE_GH": str(self.fake),
             "SHIP_POLL_SECONDS": "0.05",
+            "TMPDIR": str(tmp / "tmpdir"),
         }
         self.env.pop("PIPELINEKIT_MERGE", None)
         origin = tmp / "origin.git"
@@ -164,6 +222,8 @@ class Sandbox:
             "mergeable": "MERGEABLE",
             "mergeStateStatus": "DRAFT",
             "statusCheckRollup": [check("lint"), check("selftests")],
+            "body": "Closes #1",
+            "closingIssuesReferences": [ref(1)],
         }
         pr.update(over)
         return pr
@@ -180,11 +240,18 @@ class Sandbox:
         return repo
 
     def state(self, **over):
-        state = {"user": "me", "repo": self.repo(), "pr": self.pr()}
+        state = {
+            "user": "me",
+            "repo": self.repo(),
+            "pr": self.pr(),
+            "issues": {"1": "CLOSED"},
+        }
         state.update(over)
         (self.fake / "state.json").write_text(json.dumps(state))
+        # A new state starts its sequence of pull request views again.
+        (self.fake / "views").unlink(missing_ok=True)
 
-    def ship(self, *args, **env):
+    def ship(self, *args, timeout=300, **env):
         """Run ship.py; a merge settles in 0.2 s here unless the test says more."""
         if args[:1] == ("merge",) and not {"--dry-run", "--settle"} & set(args):
             args = (*args, "--settle", "0.2")
@@ -194,11 +261,19 @@ class Sandbox:
             env={**self.env, **env},
             capture_output=True,
             text=True,
+            timeout=timeout,
             check=False,
         )
 
     def all_calls(self):
         log = self.fake / "calls.jsonl"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+    def edits(self):
+        """The bodies `gh pr edit` was given: [{"number", "body"}]."""
+        log = self.fake / "edits.jsonl"
         if not log.exists():
             return []
         return [json.loads(line) for line in log.read_text().splitlines()]
@@ -212,7 +287,10 @@ class Sandbox:
         start = rows.index(["pr", "ready", "7"])
         merges = [i for i, row in enumerate(rows) if row[:2] == ["pr", "merge"]]
         stop = merges[0] if merges else len(rows)
-        return sum(row[:2] == ["pr", "view"] for row in rows[start:stop])
+        return sum(
+            row[:2] == ["pr", "view"] and "body,closingIssuesReferences" not in row
+            for row in rows[start:stop]
+        )
 
     def workflow(self, text="on: [push, pull_request]\n"):
         path = self.work / ".github" / "workflows" / "ci.yml"
@@ -220,8 +298,55 @@ class Sandbox:
         path.write_text(text)
 
     def passed(self, release="no"):
+        """A judge record and a passed test record for the head."""
+        self.judged()
         done = self.ship("record", "--result", "pass", "--release", release)
         assert done.returncode == 0, done.stderr
+
+    def judged(self, outcome="done", commit=None, **fields):
+        """Write the judge loop's record of the current branch; return its path."""
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        name = ship.slug(branch)
+        commit = commit or self.head()
+        state = {
+            "schema": 1,
+            "kind": "build",
+            "name": name,
+            "branch": branch,
+            "base": "main",
+            "base_ref": "refs/remotes/origin/main",
+            "base_sha": "",
+            "base_source": "",
+            "panel": ["general"],
+            "panel_reason": "",
+            "panel_forced": "",
+            "budget": 5,
+            "switches": [],
+            "agents": "kit",
+            "plan_loop": {},
+            "pending": {},
+            "rounds": [{"n": 1, "commit": commit, "scores": {"general": 10}}],
+            "items": {},
+            "streak": 0,
+            "final": False,
+            "notes": [],
+            "outcome": outcome,
+            "commit": commit,
+            "skip": {},
+        }
+        if outcome == "skip":
+            state["rounds"] = []
+            state["skip"] = {
+                "reason": "docs only",
+                "files": 1,
+                "lines": 2,
+                "user_ok": False,
+            }
+        state.update(fields)
+        path = self.work / "docs" / "loops" / name / "build" / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+        return path
 
     def change(self, path, before, after):
         """Commit `before` to the base and `after` to the branch, both pushed."""
