@@ -180,7 +180,13 @@ def test_every_listed_path_is_named_and_the_log_counts_the_rest(repo):
 def test_commit_all_of_a_tracked_listed_path_is_refused(repo):
     repo.unchecked(".npmrc")
     repo.write(".npmrc", "changed\n")
-    refused(repo, repo.commit("-a"), ".npmrc", tracked=True)
+    p = repo.commit("-a")
+    refused(repo, p, ".npmrc", tracked=True)
+    # Committing with -a again would stage the path again.
+    assert (
+        "Next: git restore --staged -- .npmrc, then commit without -a or that path."
+        in p.stderr
+    )
 
 
 def test_commit_with_a_listed_pathspec_is_refused(repo):
