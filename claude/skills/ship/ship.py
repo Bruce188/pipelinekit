@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from ship_gates import *
+    from ship_links import after_merge
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -407,9 +408,12 @@ def finish(args, repo, pr):
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
         return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
-    if not args.stay:
-        done = f"{done} {update_base(repo, base)}"
-    print(done)
+    # Said at once: the follow-up below can take a while, and the merge stands
+    # whatever it finds. The outcome is still the last line.
+    print(f"{done[:-1]}; checking its issues...", flush=True)
+    for line in after_merge(repo, pr):
+        print(line)
+    print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0
 
 
