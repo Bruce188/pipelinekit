@@ -1,6 +1,7 @@
 """check.py: a healthy install passes and each way it can break is reported."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -251,7 +252,12 @@ def probe_in_process(kit, monkeypatch) -> list[str]:
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     c = check_core().Check(str(kit["home"]), quick=False)
     check_core().probe(c)
-    return [f"[{i['level']}] {i['msg']}" for i in c.items]
+    out = []
+    for i in c.items:
+        out.append(f"[{i['level']}] {i['msg']}")
+        if i.get("fix"):
+            out.append(f"  fix: {i['fix']}")
+    return out
 
 
 def check_core():
@@ -295,17 +301,29 @@ def test_a_failed_git_add_skips_the_size_probe_with_a_warning(kit, monkeypatch):
 
     monkeypatch.setattr(check_core(), "run", run)
     out = probe_in_process(kit, monkeypatch)
-    assert (
+    i = out.index(
         "[warn] file size limit not probed: git add failed in a temp dir "
         "(fatal: index.lock exists)"
-    ) in out, out
+    )
+    assert out[i + 1] == (
+        "  fix: run /kit again; if it stays, check that git can write to the "
+        "temp directory"
+    ), out
     assert "[pass] pre-commit: 1 probe as expected" in out, out
     assert "[pass] pre-merge-commit: 1 probe as expected" in out, out
 
 
 def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     caller = tmp_path / "caller"
-    subprocess.run(["git", "init", "-q", "--template=", str(caller)], check=True)
+    (tmp_path / "gitconfig").write_text("")
+    isolated = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        GIT_CONFIG_GLOBAL=str(tmp_path / "gitconfig"),
+        GIT_CONFIG_NOSYSTEM="1",
+    )
+    git_init = ["git", "init", "-q", "--template=", str(caller)]
+    subprocess.run(git_init, check=True, env=isolated)
     index = caller / ".git" / "index"
     rc, out = check(
         kit,
