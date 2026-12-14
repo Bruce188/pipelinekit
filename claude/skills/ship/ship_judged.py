@@ -518,6 +518,26 @@ def base_mismatch(st, base):
     return f"{head}: /judge-loop (loop.py start build --base {now})"
 
 
+# Each of these changes how git reads a pathspec; GIT_LITERAL_PATHSPECS turns
+# the :(icase) magic off, so a tracked record would go unseen.
+PATHSPEC_VARS = (
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+)
+
+
+def tracked_loops(repo):
+    """`git ls-files` for docs/loops in any case, with the pathspec variables
+    of the environment set aside for that one call."""
+    saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
+    try:
+        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+    finally:
+        os.environ.update(saved)
+
+
 def judged_gate(repo, head, base):
     """The build loop of the branch ended on this commit or one before it, or a
     skip record stands on the head; the judge loop is off; or why not."""
@@ -541,7 +561,7 @@ def judged_gate(repo, head, base):
             f"the judge record is reached through a link ({record}): "
             f"replace the link with a plain folder, then {move}",
         )
-    rc, out, err = repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+    rc, out, err = tracked_loops(repo)
     if rc:
         return judged(
             "fail",

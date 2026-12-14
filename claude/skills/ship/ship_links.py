@@ -285,8 +285,7 @@ def release_note(repo, base, default, issues):
     other, error = release_pr(repo, base, default)
     if error:
         return "fail", (
-            f"{lead}, and cannot find the release pull request "
-            f"{pair(base, default)}: {error}"
+            f"{lead}, and cannot find the pull request from {clean(base)}: {error}"
         )
     if other is None:
         return "pass", (
@@ -425,12 +424,15 @@ def body_of(repo, number):
 
 def carry(repo, base, default, issues):
     """Put a `Closes` line per issue on the release pull request, or print them."""
-    where = pair(base, default)
     other, error = release_pr(repo, base, default)
     if error:
         lines = [f"Closes #{n}" for n in issues]
-        head = f"Could not find the release pull request {where}: {error}."
-        return [f"{head} Put these lines in its body:", *(f"  {x}" for x in lines)]
+        head = f"Could not find the pull request from {clean(base)}: {error}."
+        return [
+            f"{head} Put these lines in the body of the pull request from "
+            f"{clean(base)}:",
+            *(f"  {x}" for x in lines),
+        ]
     if other is None:
         lines = [f"Closes #{n}" for n in issues]
         return [
@@ -487,11 +489,11 @@ def stuck(number, head, why):
     if not m:
         return [
             f"{lead}; a merge into a branch other than the default one needs one "
-            "`Closes #N` line per issue in its release pull request."
+            "`Closes #N` line per issue in the pull request from its base branch."
         ]
     return [
         f"{lead}; a merge into a branch other than the default one needs this line "
-        "in its release pull request:",
+        "in the pull request from its base branch:",
         f"  Closes #{int(m.group(1))}",
     ]
 
