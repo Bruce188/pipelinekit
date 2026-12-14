@@ -167,6 +167,26 @@ def test_sample_hooks_from_git_init_do_not_count(sb):
     assert rows(sb)[("hooks", None)]["state"] == "no"
 
 
+def test_hooks_of_a_global_hooks_path_are_not_the_projects(sb):
+    # git rev-parse --git-path hooks follows core.hooksPath from any scope, so
+    # a machine-wide hooks folder (the kit installs one) must not count here.
+    folder = sb.tmp / "global-hooks"
+    folder.mkdir()
+    (folder / "pre-commit").write_text("#!/bin/sh\n")
+    sb.git("config", "--global", "core.hooksPath", str(folder))
+    sb.write("go.mod", "module x\n")
+    assert rows(sb)[("hooks", None)]["state"] == "no"
+
+
+def test_a_hook_in_a_worktrees_shared_hooks_folder_counts(sb):
+    sb.write("go.mod", "module x\n")
+    sb.write(".git/hooks/pre-push", "#!/bin/sh\n")
+    sb.commit_all()
+    sb.git("worktree", "add", "-q", str(sb.tmp / "wt"))
+    sb.root = sb.tmp / "wt"
+    assert rows(sb)[("hooks", None)]["file"] == ".git/hooks/pre-push"
+
+
 def test_an_unknown_project_gets_ci_and_hook_rows_and_a_line(sb):
     sb.write("README.md", "# docs only\n")
     sb.write(".github/workflows/pages.yml", "on: push\n")
