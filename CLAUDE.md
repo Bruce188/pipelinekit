@@ -34,7 +34,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 
 ## Judging
 
-Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, the `commit-msg`, `pre-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.
+Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, `filesize.py`, the `commit-msg`, `pre-commit`, `pre-merge-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.
 Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`), the installer's other steps, docs, README, CHANGELOG and tests.
 
 Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (5 by default), and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.
