@@ -25,6 +25,9 @@ kit used to ship, so those parts are gone.
 - `verify.sh` runs each hook once instead of only checking that it exists.
 - `install.sh` runs to its end without a `USER` variable or a global git
   identity, as in containers and cron jobs: `CLAUDE.md` names the login name.
+- `install.sh` leaves the skills' `tests/` folders in the checkout and installs
+  only the skills' scripts executable, so no `SKILL.md` is, also from a
+  checkout on a Windows drive.
 
 ### Self-check
 
@@ -34,6 +37,8 @@ kit used to ship, so those parts are gone.
   checks are in `claude/skills/kit/check.py` (`--quick`, `--verbose`, `--json`).
 - The installer writes `~/.claude/pipelinekit/manifest.json` (version, commit,
   file hashes, the kit's settings entries); the check compares against it.
+- `/kit` warns when an installed kit script has lost its executable bit; the
+  manifest records which files are executable.
 - `verify.sh` runs the same checker, so the installer, CI and `/kit` agree.
 - Every refusal names its rule id in square brackets (`[git.no-verify]`), and
   the hooks record each block, ask, override and error in

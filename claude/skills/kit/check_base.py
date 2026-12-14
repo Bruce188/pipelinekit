@@ -21,6 +21,11 @@ except ImportError:  # reported as a missing file; the rules read as written
         return rule
 
 
+try:
+    from kit_modes import executable, runnable
+except ImportError:  # reported as a missing file; no file mode is compared
+    executable = runnable = None
+
 SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
@@ -64,7 +69,8 @@ SECTIONS = (
     ("update", "Updates"),
     ("activity", "Activity"),
 )
-SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
+# Left out of an installed skill: caches, and the tests (they stay in the repo).
+SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", "tests"}
 # Letters and symbols that draw as nothing: the fillers and the braille blank.
 BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 # What the report repeats from settings.json or the manifest has to read as a
@@ -261,6 +267,8 @@ def manifest_problem(m: dict) -> str:
             return f"{key} is not text"
     if not texts(m.get("skills", [])):
         return "skills is not a list of names"
+    if not texts(m.get("executable", [])):
+        return "executable is not a list of names"
     files = m.get("files", {})
     if not isinstance(files, dict) or not texts(list(files.values())):
         return "files is not a table of names and hashes"
@@ -391,6 +399,8 @@ def write_manifest(repo: str, home: str) -> str:
         "serena": os.environ.get("CLAUDE_INSTALL_SKIP_SERENA") != "1",
         "skills": skill_dirs(repo),
         "files": files,
+        # The files installed executable; the check reports one that lost it.
+        "executable": executable(home, list(files)) if executable else [],
         "settings": kit_settings(repo, home),
     }
     target = os.path.join(home, "pipelinekit", "manifest.json")

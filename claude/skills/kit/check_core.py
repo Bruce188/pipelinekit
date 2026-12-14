@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -269,9 +270,22 @@ def check_judge_tools(c: Check) -> None:
         )
 
 
+def repair_hint(c: Check) -> str:
+    """The installer, with what the install was made without."""
+    m = as_dict(c.manifest)
+    checkout = str(m.get("checkout") or "")
+    script = os.path.join(checkout, "scripts", "install.sh")
+    keep = " --no-serena" if m.get("serena") is False else ""
+    shown = clean(checkout) == checkout
+    if shown and os.path.isabs(script) and os.path.isfile(script):
+        return f"bash {shlex.quote(script)}{keep}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
+
+
 def drift_files(c: Check, files: dict) -> None:
     missing: dict[str, list[str]] = {}
-    changed, same = [], 0
+    changed, lost, same = [], [], 0
+    exe = set(as_list(as_dict(c.manifest).get("executable")))
     gone = tuple(os.path.dirname(b) + "/" for b in c.broken if b.endswith("/SKILL.md"))
     odd = [rel for rel in files if not SAFE_REL.fullmatch(rel)]
     if odd:
@@ -289,7 +303,16 @@ def drift_files(c: Check, files: dict) -> None:
         if not os.path.isfile(c.path(rel)):
             if rel not in c.broken:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
-        elif not digest or sha256(c.path(rel)) != digest:
+            continue
+        # A hook that cannot start is already a failure of the install section.
+        if (
+            runnable
+            and rel in exe
+            and rel not in c.broken
+            and not runnable(c.path(rel))
+        ):
+            lost.append(rel)
+        if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)
         else:
             same += 1
@@ -304,6 +327,16 @@ def drift_files(c: Check, files: dict) -> None:
             "warn",
             f"changed since install: {names(changed)} "
             "(fine if you edited them; the installer restores the kit's copy)",
+        )
+    if lost:
+        fix = "chmod +x " + " ".join(shlex.quote(c.path(rel)) for rel in lost)
+        c.add(
+            "drift",
+            "warn",
+            f"lost the executable bit since install: {names(lost)} "
+            "(still runs when started with python3)",
+            # a fix the report would shorten or change names the installer instead
+            fix=fix if clean(fix) == fix else repair_hint(c),
         )
     if same:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
