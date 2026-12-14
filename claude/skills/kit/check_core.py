@@ -109,7 +109,7 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                first = os.path.expanduser(((cmd or "").split() or [""])[0])
+                first = os.path.expanduser(hook_program(h))
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
                     ok = clean(first) == first and len(first) <= MAX_PATH_SHOWN
