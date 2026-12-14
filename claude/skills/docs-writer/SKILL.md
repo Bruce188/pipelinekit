@@ -21,7 +21,7 @@ Requires Python 3.9+ and `pip install markdown pygments` (`pyyaml` is optional, 
 | `documentation/<page>.html` | Rendered page. Commit it. Never write `.md` here. |
 | `documentation/search.json` | Search index written by batch mode (used by the `search-widget` snippet). |
 
-The bundled assets live next to this file: `template.html`, `render.py`, `verify_toc.py`, `richness_check.py`, `snippets/`. Always call them through `${CLAUDE_SKILL_DIR}` and run from the target repo's root. Write each command the way it is shown below, `python3 "${CLAUDE_SKILL_DIR}/render.py" ...`: no quotes around the path, nothing in front of it and no second command after it. In that form the helpers run without a permission prompt; any other Bash command asks as usual.
+The bundled assets live next to this file: `template.html`, `render.py`, `verify_toc.py`, `richness_check.py`, `snippets/`. Always call them through `${CLAUDE_SKILL_DIR}` and run from the target repo's root. Write each command the way it is shown below, `python3 "${CLAUDE_SKILL_DIR}/render.py" ...`: the path in double quotes, nothing in front of it and no second command after it. In that form the helpers run without a permission prompt; any other Bash command asks as usual.
 
 ## Workflow
 
