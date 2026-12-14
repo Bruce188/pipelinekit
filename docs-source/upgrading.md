@@ -25,7 +25,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, three agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md) lists every removed file.
 
@@ -150,6 +150,43 @@ operation, as in 1.x. A new serena 2 config defaults to the `REPL` interface,
 whose `serena_repl` tool runs Python inside the MCP server, where neither
 `bash-guard.py` nor the sandbox sees it. An `agent_interface:` line in a
 project's `.serena/project.yml` still overrides the flag for that project.
+
+## File size limit
+
+The global `pre-commit` hook now refuses a commit that adds a hand-written
+file over 1,500 lines or 50,000 bytes, or that takes a file past that, in
+every repository whose commits run the kit's global git hooks. A file that is
+already over the limit only warns when it changes, so existing repositories
+keep working. By default the check leaves out generated, vendored, lock and
+data files, and the project and designer files an IDE writes. `git merge`
+runs the same check through the new global `pre-merge-commit` hook before it
+records a merge it made without conflicts. Git runs neither hook for
+`git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so
+what those commands record is not checked.
+
+To exempt more paths, commit a `.file-size-exempt` at the top of the repository,
+one pattern per line. Only the staged list counts.
+
+[File size limit](file-size.html) lists the default exemptions
+and how the patterns match.
+
+## New merge gates
+
+`ship.py merge` checks three more gates. A pull request that was open before
+the update can fail them once:
+
+- **`judged`**: the branch needs a judge loop record. Judge the build with
+  `/judge-loop`, or, for work built before the update and after asking the
+  user, record a skip:
+  `loop.py skip --reason "built before the judge loop" --user-ok`.
+- **`linked`**: GitHub must close every issue the pull request names. Add one
+  line per issue, such as `Closes #12`, to the body of the open pull request
+  (`gh pr edit <number> --body-file <file>`).
+- **`up-to-date`**: the branch must hold the tip of its base. Bring it up to
+  date as the line says: `git rebase origin/<base>` while the branch is not
+  shared, `git merge origin/<base>` once it is; never a force push.
+  `ship.py record --result pass` refuses a pass while the branch is behind;
+  without a pull request it compares with `--base BRANCH`, like `status`.
 
 ## Rolling back
 

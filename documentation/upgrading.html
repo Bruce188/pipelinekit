@@ -620,6 +620,8 @@ footer {
       <li class="lvl-2"><a href="#what-was-removed">What was removed</a></li>
       <li class="lvl-2"><a href="#upgrade-steps">Upgrade steps</a></li>
       <li class="lvl-2"><a href="#serena-2">serena 2</a></li>
+      <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
+      <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
       <li class="lvl-2"><a href="#rolling-back">Rolling back</a></li>
     </ul>
   </aside>
@@ -693,7 +695,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>The judge loop is not the old pipeline back. It is one helper, three agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.</p>
+<p>The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.</p>
 <p>The <a href="https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md">CHANGELOG</a> lists every removed file.</p>
 <h2 id="upgrade-steps">Upgrade steps</h2>
 <p>The 0.0.1 installer copied the whole kit into <code>~/.claude</code>. The new installer
@@ -792,6 +794,38 @@ operation, as in 1.x. A new serena 2 config defaults to the <code>REPL</code> in
 whose <code>serena_repl</code> tool runs Python inside the MCP server, where neither
 <code>bash-guard.py</code> nor the sandbox sees it. An <code>agent_interface:</code> line in a
 project's <code>.serena/project.yml</code> still overrides the flag for that project.</p>
+<h2 id="file-size-limit">File size limit</h2>
+<p>The global <code>pre-commit</code> hook now refuses a commit that adds a hand-written
+file over 1,500 lines or 50,000 bytes, or that takes a file past that, in
+every repository whose commits run the kit's global git hooks. A file that is
+already over the limit only warns when it changes, so existing repositories
+keep working. By default the check leaves out generated, vendored, lock and
+data files, and the project and designer files an IDE writes. <code>git merge</code>
+runs the same check through the new global <code>pre-merge-commit</code> hook before it
+records a merge it made without conflicts. Git runs neither hook for
+<code>git rebase</code>, <code>git cherry-pick</code>, <code>git revert</code>, <code>git am</code> or <code>git stash</code>, so
+what those commands record is not checked.</p>
+<p>To exempt more paths, commit a <code>.file-size-exempt</code> at the top of the repository,
+one pattern per line. Only the staged list counts.</p>
+<p><a href="file-size.html">File size limit</a> lists the default exemptions
+and how the patterns match.</p>
+<h2 id="new-merge-gates">New merge gates</h2>
+<p><code>ship.py merge</code> checks three more gates. A pull request that was open before
+the update can fail them once:</p>
+<ul>
+<li><strong><code>judged</code></strong>: the branch needs a judge loop record. Judge the build with
+  <code>/judge-loop</code>, or, for work built before the update and after asking the
+  user, record a skip:
+  <code>loop.py skip --reason "built before the judge loop" --user-ok</code>.</li>
+<li><strong><code>linked</code></strong>: GitHub must close every issue the pull request names. Add one
+  line per issue, such as <code>Closes #12</code>, to the body of the open pull request
+  (<code>gh pr edit &lt;number&gt; --body-file &lt;file&gt;</code>).</li>
+<li><strong><code>up-to-date</code></strong>: the branch must hold the tip of its base. Bring it up to
+  date as the line says: <code>git rebase origin/&lt;base&gt;</code> while the branch is not
+  shared, <code>git merge origin/&lt;base&gt;</code> once it is; never a force push.
+  <code>ship.py record --result pass</code> refuses a pass while the branch is behind;
+  without a pull request it compares with <code>--base BRANCH</code>, like <code>status</code>.</li>
+</ul>
 <h2 id="rolling-back">Rolling back</h2>
 <p>Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:</p>
 <div class="codehilite"><pre><span></span><code>mv<span class="w"> </span>~/.claude<span class="w"> </span>~/.claude.0.1.0
