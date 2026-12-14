@@ -61,6 +61,10 @@ elif kind == ["pr", "view"]:
     n = int(open(counter).read()) if os.path.exists(counter) else 0
     with open(counter, "w") as f:
         f.write(str(n + 1))
+    hook = state.get("on_view", {}).get(str(n))
+    if hook:
+        import subprocess
+        subprocess.run(hook, check=True)
     seq = state.get("pr_sequence")
     pr = seq[min(n, len(seq) - 1)] if seq else state.get("pr")
     if pr is None:
@@ -70,6 +74,10 @@ elif kind == ["pr", "view"]:
         k = int(open(counter).read()) if os.path.exists(counter) else 0
         with open(counter, "w") as f:
             f.write(str(k + 1))
+        hook = state.get("on_ready_view", {}).get(str(k))
+        if hook:
+            import subprocess
+            subprocess.run(hook, check=True)
         if pr.get("isDraft"):
             now = state.get("after_ready", "CLEAN")
             pr = dict(pr, isDraft=False, mergeStateStatus=now)
@@ -240,6 +248,8 @@ class Sandbox:
         }
         state.update(over)
         (self.fake / "state.json").write_text(json.dumps(state))
+        # A new state starts its sequence of pull request views again.
+        (self.fake / "views").unlink(missing_ok=True)
 
     def ship(self, *args, timeout=300, **env):
         """Run ship.py; a merge settles in 0.2 s here unless the test says more."""
