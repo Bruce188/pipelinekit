@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from test_ship import BRANCH, Sandbox, gates, last_line
+from ship_fixtures import BRANCH, Sandbox, gates, last_line
 
 STACK = Path(__file__).resolve().parents[1] / "ship_stack.py"
 LOOP_TEXT = Path(__file__).resolve().parents[2] / "judge-loop" / "loop_text.py"
