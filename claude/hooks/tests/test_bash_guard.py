@@ -234,6 +234,43 @@ def test_missing_never_stage_is_default_deny(env, tmp_path):
     assert run(e, "git status") == "allow"
 
 
+def test_a_named_pipe_as_never_stage_list_is_refused_without_waiting(env, tmp_path):
+    (tmp_path / "config").mkdir()
+    os.mkfifo(tmp_path / "config" / "never-stage.txt")
+    e = dict(GIT_ENV, CLAUDE_HOME=str(tmp_path), PIPELINEKIT_LOG="0")
+    payload = json.dumps(
+        {"tool_input": {"command": "git add src/app.ts"}, "cwd": str(env["repo"])}
+    )
+    p = subprocess.run(
+        [str(GUARD)], input=payload, capture_output=True, text=True, env=e, timeout=10
+    )
+    assert p.returncode == 2
+    first = p.stderr.splitlines()[0]
+    assert "is not a regular file" in first
+    assert first.endswith("[git.never-stage-missing]")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo a\0git commit --no-verify -m x",
+        "git status\0; git push --no-verify",
+        "echo ok\0",
+    ],
+)
+def test_a_nul_character_is_refused(env, tmp_path, cmd):
+    p = raw(env, cmd, tmp_path / "s")
+    assert p.returncode == 2
+    lines = p.stderr.splitlines()
+    assert lines[0] == (
+        "BLOCKED: the command holds a NUL character, so it cannot be checked "
+        "[parse.unparsable]"
+    )
+    assert lines[-1] == "Next: take the NUL character out and run the command again."
+    (e,) = logged(tmp_path / "s")
+    assert (e["kind"], e["rule"]) == ("block", "parse.unparsable")
+
+
 @pytest.mark.parametrize(
     "cmd,want",
     [
@@ -350,6 +387,7 @@ def test_block_names_its_rule_and_is_logged(env, tmp_path):
 @pytest.mark.parametrize(
     "remote",
     [
+        "https://user:token123@h.example/r",
         "https://user:pa ss@h.example/r",
         "https://user:pa'ss@h.example/r",
         "https://tok en@h.example/r",
@@ -445,6 +483,7 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     alone = tmp_path / "hooks"
     alone.mkdir()
     shutil.copy(GUARD, alone / "bash-guard.py")
+    shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
     )
@@ -458,13 +497,17 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "kitlog.py"):
+    for name in ("bash-guard.py", "kitlog.py", "shellwords.py"):
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
     )
     assert p.returncode == 2 and len(logged(tmp_path / "s")) == 1
-    assert sorted(f.name for f in hooks.iterdir()) == ["bash-guard.py", "kitlog.py"]
+    assert sorted(f.name for f in hooks.iterdir()) == [
+        "bash-guard.py",
+        "kitlog.py",
+        "shellwords.py",
+    ]
 
 
 def guard_rules():
