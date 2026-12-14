@@ -925,7 +925,8 @@ FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
     [
         (
             ["x$(touch pwned)"],
-            "Changes to x$(touch pwned)/.gitattributes" + TAIL
+            "Changes to x$(touch pwned)/.gitattributes"
+            + TAIL
             + "stage them with git add.",
         ),
         (
@@ -934,17 +935,20 @@ FIVE = [f"d{i:02}/.gitattributes" for i in range(5)]
         ),
         (
             [f"d{i:02}" for i in range(5)],
-            f"Changes to {' '.join(FIVE)}" + TAIL
+            f"Changes to {' '.join(FIVE)}"
+            + TAIL
             + f"stage them (`git add {' '.join(FIVE)}`).",
         ),
         (
             [f"d{i:02}" for i in range(6)],
-            f"Changes to {', '.join(FIVE)} and 1 more" + TAIL
+            f"Changes to {', '.join(FIVE)} and 1 more"
+            + TAIL
             + "stage them with git add.",
         ),
         (
             [f"d{i:02}" for i in range(50)],
-            f"Changes to {', '.join(FIVE)} and 45 more" + TAIL
+            f"Changes to {', '.join(FIVE)} and 45 more"
+            + TAIL
             + "stage them with git add.",
         ),
     ],

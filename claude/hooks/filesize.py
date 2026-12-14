@@ -505,12 +505,15 @@ def cat_file(*args: str, stdin: bool = False):
     have gone by; a read cut short by that raises "timed out" instead of what
     the cut read would raise. Its stderr goes to a temporary file, which
     cannot fill up the way a pipe nobody reads does; cat_failed() reads it."""
-    with tempfile.TemporaryFile() as err, subprocess.Popen(
-        ["git", "cat-file", *args],
-        stdin=subprocess.PIPE if stdin else None,
-        stdout=subprocess.PIPE,
-        stderr=err,
-    ) as p:
+    with (
+        tempfile.TemporaryFile() as err,
+        subprocess.Popen(
+            ["git", "cat-file", *args],
+            stdin=subprocess.PIPE if stdin else None,
+            stdout=subprocess.PIPE,
+            stderr=err,
+        ) as p,
+    ):
         p.stderr = err
         fired = threading.Event()
         timer = threading.Timer(TIMEOUT, lambda: (fired.set(), p.kill()))
