@@ -30,6 +30,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import ship_stack
     from ship_behind import (
         base_gate,
         behind_refusal,
@@ -40,7 +41,6 @@ try:
     )
     from ship_gates import *
     from ship_links import after_merge
-    import ship_stack
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",

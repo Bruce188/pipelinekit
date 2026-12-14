@@ -18,12 +18,11 @@ try:
 except ImportError:  # before Python 3.11
     tomllib = None
 
+import ship_stack
 from ship_base import *
 from ship_behind import base_gate
 from ship_judged import judged_gate
 from ship_links import linked_gate
-
-import ship_stack
 
 # ---------------------------------------------------------------- gates
 
