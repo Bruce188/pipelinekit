@@ -405,7 +405,7 @@ def blob_head(name: str, limit: int) -> bytes:
     with cat_file("blob", name) as p:
         data = p.stdout.read(limit)
         if len(data) < limit and p.wait(timeout=TIMEOUT) != 0:
-            raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
+            raise cat_failed(p)
         p.kill()
     return data
 
@@ -503,13 +503,18 @@ def blob_sizes(names: list[str]) -> list[int | None]:
 def cat_file(*args: str, stdin: bool = False):
     """`git cat-file` with its output as a pipe, killed once TIMEOUT seconds
     have gone by; a read cut short by that raises "timed out" instead of what
-    the cut read would raise."""
-    with subprocess.Popen(
-        ["git", "cat-file", *args],
-        stdin=subprocess.PIPE if stdin else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as p:
+    the cut read would raise. Its stderr goes to a temporary file, which
+    cannot fill up the way a pipe nobody reads does; cat_failed() reads it."""
+    with (
+        tempfile.TemporaryFile() as err,
+        subprocess.Popen(
+            ["git", "cat-file", *args],
+            stdin=subprocess.PIPE if stdin else None,
+            stdout=subprocess.PIPE,
+            stderr=err,
+        ) as p,
+    ):
+        p.stderr = err
         fired = threading.Event()
         timer = threading.Timer(TIMEOUT, lambda: (fired.set(), p.kill()))
         timer.daemon = True
@@ -524,6 +529,27 @@ def cat_file(*args: str, stdin: bool = False):
             timer.cancel()
         if fired.is_set():
             raise RuntimeError(f"git cat-file timed out after {TIMEOUT} s")
+
+
+def cat_failed(p) -> RuntimeError:
+    """The error for a cat_file() that exited non-zero, with the first line
+    git wrote to stderr, as git() gives it."""
+    p.stderr.seek(0)
+    why = p.stderr.read(4096).decode("utf-8", "replace").strip().splitlines()
+    tail = f": {why[0].strip()}" if why else ""
+    return RuntimeError(f"git cat-file failed (exit {p.returncode}){tail}")
+
+
+def stopped_early(p) -> RuntimeError:
+    """The error for a batch whose answer ended too soon. Its stdout is at an
+    end, so git has exited or is about to: when it failed, say why."""
+    try:
+        code = p.wait(timeout=min(TIMEOUT, 2))
+    except subprocess.TimeoutExpired:
+        code = 0
+    if code:
+        return cat_failed(p)
+    return RuntimeError("git cat-file stopped early")
 
 
 def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
@@ -547,21 +573,21 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
             for _ in names:
                 line = p.stdout.readline()
                 if not line.endswith(b"\n"):
-                    raise RuntimeError("git cat-file stopped early")
+                    raise stopped_early(p)
                 head = batch_head(line[:-1])
                 if head is None:  # "<name> missing" or "<name> ambiguous"
                     out.append(None)
                     continue
                 blob = p.stdout.read(head[1] + 1)
                 if len(blob) != head[1] + 1:
-                    raise RuntimeError("git cat-file stopped early")
+                    raise stopped_early(p)
                 out.append(measure(blob[:-1]) if head[0] == b"blob" else None)
         except BaseException:
             p.kill()
             raise
         writer.join()
         if p.wait(timeout=TIMEOUT) != 0:
-            raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
+            raise cat_failed(p)
     return out
 
 
@@ -573,7 +599,7 @@ def stream_size(name: str) -> tuple[int, int] | None:
             p.kill()  # a binary: the rest is never read
             return None
         if p.wait(timeout=TIMEOUT) != 0:
-            raise RuntimeError(f"git cat-file failed (exit {p.returncode})")
+            raise cat_failed(p)
     return size
 
 
@@ -607,6 +633,7 @@ def base() -> str:
         ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"],
         capture_output=True,
         check=False,
+        timeout=TIMEOUT,
     )
     if p.returncode == 0:
         return p.stdout.decode().strip()
@@ -618,7 +645,8 @@ def merge_heads() -> list[str]:
     merge` is about to record."""
     if HOOK == "pre-merge-commit":
         return sorted(m[1] for k in os.environ if (m := MERGED_VAR.fullmatch(k)))
-    path = git("rev-parse", "--git-path", "MERGE_HEAD").decode().strip()
+    # In a linked worktree git gives an absolute path, which need not be UTF-8.
+    path = os.fsdecode(git("rev-parse", "--git-path", "MERGE_HEAD").rstrip(b"\n"))
     try:
         with open(path, encoding="ascii") as f:
             return [line.strip() for line in f if line.strip()]
@@ -745,7 +773,7 @@ def attributes(paths: list[str]) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     for j in range(0, len(fields) - 2, 3):
         attrs = out.setdefault(decoded(fields[j]), {})
-        attrs[fields[j + 1].decode()] = fields[j + 2].decode()
+        attrs[decoded(fields[j + 1])] = decoded(fields[j + 2])
     return out
 
 

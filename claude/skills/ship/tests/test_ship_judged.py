@@ -325,6 +325,25 @@ def test_tracked_files_under_docs_loops_fail(sb, rel):
     )
 
 
+@pytest.mark.parametrize(
+    "var",
+    [
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ],
+)
+def test_a_tracked_record_is_found_whatever_the_pathspec_settings(sb, var):
+    sb.judged()
+    sb.git("add", "-f", "--", RECORD)
+    sb.git("commit", "-q", "-m", "chore: record")
+    assert detail(sb, **{var: "1"}) == (
+        "files under docs/loops are tracked by git; the judge record must be a "
+        "local file: git rm -r --cached docs/loops, then judge again"
+    )
+
+
 def gate_here(sb, monkeypatch, base="main", failing=lambda args: False, answer=None):
     """The gate in this process, with the sandbox's homes and git config; the
     git calls `failing` picks give `answer`."""
@@ -777,8 +796,8 @@ ANSWERS = {
 }
 
 
-def ok(done):
-    assert done.returncode in (0, 1), done.stdout + done.stderr
+def ok(done, code=0):
+    assert done.returncode == code, done.stdout + done.stderr
     return done
 
 

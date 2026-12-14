@@ -300,6 +300,10 @@ def github_behind(repo, base, reason):
     return f"behind {target}, GitHub says: {next_step(repo, base, reason)}"
 
 
+# After a git error that may pass: the step that shows whether it did.
+RETRY = "; check the remote, then run ship.py status again"
+
+
 def check_base(repo, pr, asked="", cmd="status"):
     """(the up-to-date gate, True when it failed because the branch is behind
     or in conflict; False when it passed or the base could not be checked)."""
@@ -325,7 +329,7 @@ def check_base(repo, pr, asked="", cmd="status"):
     reason, error = shared(repo, pr, base)
     if error:
         name = show_branch(repo.branch)
-        return failed(f"could not tell whether {name} is shared: {error}")
+        return failed(f"could not tell whether {name} is shared: {error}{RETRY}")
     state = (pr or {}).get("mergeStateStatus") or ""
     if pr and (pr.get("mergeable") == "CONFLICTING" or state == "DIRTY"):
         return failed(conflict_detail(repo, base, reason), True)
@@ -334,12 +338,12 @@ def check_base(repo, pr, asked="", cmd="status"):
         rc, n, err = repo.try_git("rev-list", "--count", f"HEAD..{ref}")
         if rc or not n.isdigit():
             detail = f"behind {target}, could not count the commits: {why(err, rc)}"
-            return failed(detail, True)
+            return failed(detail + RETRY, True)
         behind = count(int(n), "commit")
         step = next_step(repo, base, reason)
         return failed(f"{behind} behind {target}: {step}", True)
     if rc:
-        return failed(f"could not compare with {target}: {why(err, rc)}")
+        return failed(f"could not compare with {target}: {why(err, rc)}{RETRY}")
     if state == "BEHIND":
         return failed(github_behind(repo, base, reason), True)
     return gate(NAME, "pass", f"contains the tip of {target}", hints=hints), False
