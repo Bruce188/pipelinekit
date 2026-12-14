@@ -540,6 +540,18 @@ def cat_failed(p) -> RuntimeError:
     return RuntimeError(f"git cat-file failed (exit {p.returncode}){tail}")
 
 
+def stopped_early(p) -> RuntimeError:
+    """The error for a batch whose answer ended too soon. Its stdout is at an
+    end, so git has exited or is about to: when it failed, say why."""
+    try:
+        code = p.wait(timeout=min(TIMEOUT, 2))
+    except subprocess.TimeoutExpired:
+        code = 0
+    if code:
+        return cat_failed(p)
+    return RuntimeError("git cat-file stopped early")
+
+
 def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
     """measure() of each blob named, read from one `git cat-file --batch` one
     blob at a time, so only one blob is ever held."""
@@ -561,14 +573,14 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
             for _ in names:
                 line = p.stdout.readline()
                 if not line.endswith(b"\n"):
-                    raise RuntimeError("git cat-file stopped early")
+                    raise stopped_early(p)
                 head = batch_head(line[:-1])
                 if head is None:  # "<name> missing" or "<name> ambiguous"
                     out.append(None)
                     continue
                 blob = p.stdout.read(head[1] + 1)
                 if len(blob) != head[1] + 1:
-                    raise RuntimeError("git cat-file stopped early")
+                    raise stopped_early(p)
                 out.append(measure(blob[:-1]) if head[0] == b"blob" else None)
         except BaseException:
             p.kill()
