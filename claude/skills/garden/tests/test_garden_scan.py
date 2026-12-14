@@ -115,6 +115,26 @@ def test_python_tests_that_assert_nothing_are_listed_by_file_and_line(sb):
     assert ("Pruning", "Tests that assert nothing") in [f[2:] for f in findings(text)]
 
 
+def test_a_test_that_calls_a_checking_method_of_its_class_asserts(sb):
+    sb.write("pyproject.toml", "[project]\nname = 'x'\n")
+    sb.write(
+        "tests/test_cart.py",
+        "class TestCart:\n"
+        "    def _total_is(self, x):\n"
+        "        assert x == 3\n"
+        "\n"
+        "    def test_uses_a_method(self):\n"
+        "        self._total_is(3)\n"
+        "\n"
+        "    def test_method_nothing(self):\n"
+        "        sum([1, 2])\n",
+    )
+    pruning = section(sb.scan(), "## Pruning")
+    assert "- Python tests that assert nothing: 1" in pruning
+    assert "    tests/test_cart.py:8 test_method_nothing" in pruning
+    assert "test_uses_a_method" not in pruning
+
+
 def evidence(sb, key):
     return next(f["evidence"] for f in sb.scan_json()["findings"] if f["key"] == key)
 
