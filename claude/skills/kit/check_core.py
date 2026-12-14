@@ -776,6 +776,8 @@ def probe(c: Check) -> None:
                     "probe",
                     "warn",
                     f"{what} not probed: git {step} failed in a temp dir ({why})",
+                    fix="run /kit again; if it stays, check that git can write to "
+                    "the temp directory",
                 )
                 continue
             probed.append(rule)
