@@ -142,8 +142,8 @@ def test_removed_skill_is_one_line(kit):
 
 @pytest.mark.parametrize("module", ["kit_rules.py", "kit_modes.py"])
 def test_a_check_without_its_rules_module_still_reports(kit, tmp_path, module):
-    for module in CHECK.parent.glob("check*.py"):
-        (tmp_path / module.name).write_bytes(module.read_bytes())
+    for src in CHECK.parent.glob("check*.py"):
+        (tmp_path / src.name).write_bytes(src.read_bytes())
     (kit["home"] / "skills" / "kit" / module).unlink()
     p = subprocess.run(
         [sys.executable, str(tmp_path / "check.py"), "--no-remote"],
