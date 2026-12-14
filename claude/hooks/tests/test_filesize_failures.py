@@ -6,10 +6,20 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 import pytest
-from test_filesize import GIT_HOOKS, filesize, in_repo, make_repo, text
+from test_filesize import (
+    GIT_HOOKS,
+    HOOKS,
+    filesize,
+    grow_on_both_sides,
+    in_repo,
+    make_repo,
+    merge,
+    text,
+)
 
 FAILED = (
     "pre-commit: warning: file size check failed (exit 2), file sizes NOT "
@@ -83,3 +93,155 @@ def test_a_cat_file_that_hangs_is_stopped(repo, monkeypatch, read):
         else:
             filesize.stream_size("x")
     assert time.monotonic() - start < 10
+
+
+# ---------------------------------------------------------------- the check failing
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])
+def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
+    kit = tmp_path / "kit"
+    shutil.copytree(GIT_HOOKS, kit / "git-hooks")
+    (kit / "hooks").mkdir()
+    shutil.copy(HOOKS / "kitlog.py", kit / "hooks" / "kitlog.py")
+    (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")
+    repo = make_repo(tmp_path, kit / "git-hooks")
+    if hook == "pre-commit":
+        repo.write("big.py", text(2000))
+        p = repo.commit()
+    else:
+        grow_on_both_sides(repo, 150, 150)
+        repo.log.unlink(missing_ok=True)
+        p = merge(repo)
+        assert repo.git("rev-parse", "-q", "--verify", "HEAD^2").returncode == 0
+    assert p.returncode == 0, p.stderr
+    assert (
+        f"{hook}: warning: file size check failed (exit 5), file sizes NOT "
+        "checked; run /kit to see what is broken [pre-commit.file-size-failed]"
+    ) in p.stderr.splitlines()
+    (e,) = repo.events()
+    assert (e["hook"], e["kind"], e["rule"]) == (
+        hook,
+        "error",
+        "pre-commit.file-size-failed",
+    )
+
+
+@pytest.mark.parametrize("args", [[], ["pre-push"], ["pre-commit", "extra"]])
+def test_a_wrong_argument_is_a_usage_error(repo, args):
+    p = subprocess.run(
+        [sys.executable, str(HOOKS / "filesize.py"), *args],
+        cwd=repo.root,
+        env=repo.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 2
+    assert p.stderr == "usage: filesize.py pre-commit|pre-merge-commit\n"
+    assert repo.events() == []
+
+
+@pytest.mark.parametrize(
+    "says, shown",
+    [
+        ("", ""),
+        ("printf 'fatal: bad\\033 index\\nmore\\n' >&2; ", ": fatal: bad? index"),
+    ],
+    ids=["silent", "with-stderr"],
+)
+def test_a_failing_git_is_reported_and_lets_the_commit_through(
+    repo, tmp_path, says, shown
+):
+    real = shutil.which("git", path=repo.env["PATH"])
+    stub = tmp_path / "failing-git"
+    stub.mkdir()
+    (stub / "git").write_text(
+        "#!/bin/sh\n"
+        f'for a in "$@"; do [ "$a" = diff-index ] && {{ {says}exit 128; }}; done\n'
+        f'exec "{real}" "$@"\n'
+    )
+    (stub / "git").chmod(0o755)
+    repo.write("big.py", text(2000))
+    env = dict(repo.env, PATH=f"{stub}{os.pathsep}{repo.env['PATH']}")
+    # Run the hook itself: git puts its own folder first on a hook's PATH.
+    p = subprocess.run(
+        [str(GIT_HOOKS / "pre-commit")],
+        cwd=repo.root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.splitlines() == [
+        f"pre-commit: file size check failed: git diff-index failed (exit 128){shown}",
+        "pre-commit: warning: file size check failed (exit 2), file sizes NOT "
+        "checked; run /kit to see what is broken [pre-commit.file-size-failed]",
+    ]
+    (e,) = repo.events()
+    assert (e["hook"], e["kind"], e["rule"]) == (
+        "pre-commit",
+        "error",
+        "pre-commit.file-size-failed",
+    )
+
+
+@pytest.mark.parametrize(
+    "call, lines, exempt_list",
+    [("--batch", 2000, False), ("blob", 6000, False), ("blob", 2000, True)],
+    ids=["batch", "stream", "exempt-list"],
+)
+def test_a_failing_cat_file_names_gits_reason(repo, tmp_path, call, lines, exempt_list):
+    real = shutil.which("git", path=repo.env["PATH"])
+    stub = tmp_path / "bad-git"
+    stub.mkdir()
+    (stub / "git").write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1 $2" = "cat-file {call}" ]; then\n'
+        f'  "{real}" "$@"; printf \'fatal: bad\\033 object\\nmore\\n\' >&2; exit 128\n'
+        "fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    (stub / "git").chmod(0o755)
+    if exempt_list:
+        repo.write(".file-size-exempt", "docs/\n")
+    repo.write("big.py", text(lines))
+    env = dict(repo.env, PATH=f"{stub}{os.pathsep}{repo.env['PATH']}")
+    p = subprocess.run(
+        [str(GIT_HOOKS / "pre-commit")],
+        cwd=repo.root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.splitlines() == [
+        "pre-commit: file size check failed: git cat-file failed (exit 128): "
+        "fatal: bad? object",
+        FAILED,
+    ]
+
+
+def test_a_git_that_hangs_on_head_is_stopped(repo, tmp_path, monkeypatch, capsys):
+    real = shutil.which("git", path=repo.env["PATH"])
+    stub = tmp_path / "slow-git"
+    stub.mkdir()
+    (stub / "git").write_text(
+        "#!/bin/sh\n"
+        '[ "$1 $4" = "rev-parse HEAD^{commit}" ] && exec sleep 30\n'
+        f'exec "{real}" "$@"\n'
+    )
+    (stub / "git").chmod(0o755)
+    repo.write("big.py", text(2000))
+    in_repo(repo, monkeypatch)
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(filesize, "TIMEOUT", 0.5)
+    start = time.monotonic()
+    assert filesize.main(["pre-commit"]) == 2
+    assert time.monotonic() - start < 10
+    assert capsys.readouterr().err == (
+        "pre-commit: file size check failed: Command '['git', 'rev-parse', "
+        "'--verify', '-q', 'HEAD^{commit}']' timed out after 0.5 seconds\n"
+    )
