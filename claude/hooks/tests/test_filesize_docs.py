@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from test_filesize import REPO, filesize
 
-
 # ---------------------------------------------------------------- docs
 
 

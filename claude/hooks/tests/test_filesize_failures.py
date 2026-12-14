@@ -192,9 +192,7 @@ def test_a_failing_git_is_reported_and_lets_the_commit_through(
     [("--batch", 2000, False), ("blob", 6000, False), ("blob", 2000, True)],
     ids=["batch", "stream", "exempt-list"],
 )
-def test_a_failing_cat_file_names_gits_reason(
-    repo, tmp_path, call, lines, exempt_list
-):
+def test_a_failing_cat_file_names_gits_reason(repo, tmp_path, call, lines, exempt_list):
     real = shutil.which("git", path=repo.env["PATH"])
     stub = tmp_path / "bad-git"
     stub.mkdir()
