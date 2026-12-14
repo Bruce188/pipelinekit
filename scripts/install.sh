@@ -123,23 +123,26 @@ find "$CLAUDE_HOME/skills" -name __pycache__ -type d -prune -exec rm -rf {} +
 for f in "${KIT_SKILL_SCRIPTS[@]}"; do
   chmod +x "$CLAUDE_HOME/skills/$f"
 done
-# judge-loop in another home: the skill names its helper as ~/.claude/...;
-# from another home that path is wrong, so the installed copy names this home
+# judge-loop in another home: the judge-loop and ship skills name its helper as
+# ~/.claude/...; from another home that path is wrong, so the installed copies
+# name this home
 # instead, right after the copy (an install that stops later still leaves a
 # skill that names its home) and before the manifest hashes it. Only an
-# absolute path that the skill's Bash command pattern can hold is written in.
+# absolute path that the skills' Bash command patterns can hold is written in.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
   if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-    python3 - "$CLAUDE_HOME/skills/judge-loop/SKILL.md" "$CLAUDE_HOME" <<'PY'
+    python3 - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
+      "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
 import sys
-path, home = sys.argv[1], sys.argv[2].rstrip("/")
-with open(path, encoding="utf-8") as f:
-    s = f.read()
-with open(path, "w", encoding="utf-8") as f:
-    f.write(s.replace("~/.claude/", home + "/"))
+home = sys.argv[1].rstrip("/")
+for path in sys.argv[2:]:
+    with open(path, encoding="utf-8") as f:
+        s = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(s.replace("~/.claude/", home + "/"))
 PY
   else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skill can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
+    warn "judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skills can hold; the judge-loop and ship skills still name ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
 # agents/ is the user's folder too: only the kit's three files are touched. A
@@ -387,7 +390,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks and file size, pre-merge-commit file size, pre-push main guard)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
