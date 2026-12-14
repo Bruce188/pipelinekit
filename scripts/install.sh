@@ -24,7 +24,7 @@ SERENA_REF="${SERENA_REF:-9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop)
 KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-sweeper.md)
-# Skills whose tests/ stay in the repo; the same list as NO_TESTS_SKILLS in check.py.
+# Skills whose tests/ stay in the repo; the same list as NO_TESTS_SKILLS in check_base.py.
 NO_TESTS_SKILLS=(judge-loop)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
@@ -151,23 +151,26 @@ done
 find "$CLAUDE_HOME/skills" -name __pycache__ -type d -prune -exec rm -rf {} +
 chmod +x "$CLAUDE_HOME/skills/kit/check.py" "$CLAUDE_HOME/skills/ship/ship.py" \
   "$CLAUDE_HOME/skills/judge-loop/loop.py"
-# judge-loop in another home: the skill names its helper as ~/.claude/...;
-# from another home that path is wrong, so the installed copy names this home
+# judge-loop in another home: the judge-loop and ship skills name its helper as
+# ~/.claude/...; from another home that path is wrong, so the installed copies
+# name this home
 # instead, right after the copy (an install that stops later still leaves a
 # skill that names its home) and before the manifest hashes it. Only an
 # absolute path that a permission pattern can hold is written in.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
   if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-    python3 - "$CLAUDE_HOME/skills/judge-loop/SKILL.md" "$CLAUDE_HOME" <<'PY'
+    python3 - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
+      "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
 import sys
-path, home = sys.argv[1], sys.argv[2].rstrip("/")
-with open(path, encoding="utf-8") as f:
-    s = f.read()
-with open(path, "w", encoding="utf-8") as f:
-    f.write(s.replace("~/.claude/", home + "/"))
+home = sys.argv[1].rstrip("/")
+for path in sys.argv[2:]:
+    with open(path, encoding="utf-8") as f:
+        s = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(s.replace("~/.claude/", home + "/"))
 PY
   else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the skill still names ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
+    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the judge-loop and ship skills still name ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
 # The kit's agents, now that your own files of those names are moved aside.
@@ -379,7 +382,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks and file size, pre-merge-commit file size, pre-push main guard)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
