@@ -770,8 +770,8 @@ are left.</p>
 <p>In a Claude Code session, <code>/kit</code> gives the same report.</p>
 <h2 id="serena-2">serena 2</h2>
 <p>The installer pins serena 2.1.0. When it finds a serena 1.x on your <code>PATH</code>, it
-upgrades it with <code>uv tool install --force</code> and says so; without <code>uv</code> it warns
-and prints that command. A serena it could not upgrade stays registered in the
+reinstalls it over the old one with <code>uv tool install</code> and says so; without <code>uv</code>
+it warns and prints the command to run. A serena it could not upgrade stays registered in the
 1.x form. So does a serena 1.x that <code>uv</code> did not install (with pip or pipx, say)
 in a folder that comes before <code>uv</code>'s on your <code>PATH</code>: the installer names it and
 the folder where <code>uv</code> put serena 2. Put that folder first on <code>PATH</code>, or remove
