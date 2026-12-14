@@ -621,6 +621,7 @@ footer {
       <li class="lvl-2"><a href="#guard-hooks-and-permissions">Guard hooks and permissions</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
+      <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#rule-ids-and-the-event-log">Rule ids and the event log</a></li>
       <li class="lvl-2"><a href="#skills">Skills</a></li>
       <li class="lvl-2"><a href="#agents">Agents</a></li>
@@ -678,7 +679,8 @@ footer {
              {"label": "session-check.py", "tip": "SessionStart: quick self-check, silent when healthy"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
-             {"label": "pre-commit", "tip": "gitleaks on staged changes"},
+             {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
+             {"label": "pre-merge-commit", "tip": "File size limit on merges made without conflicts"},
              {"label": "pre-push", "tip": "No pushes to main or master"}]},
   {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
@@ -937,7 +939,7 @@ footer {
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. <code>bash-guard.py</code> reads it. Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
-<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards.</p>
+<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.</p>
 <table>
 <thead>
 <tr>
@@ -952,7 +954,11 @@ footer {
 </tr>
 <tr>
 <td><code>pre-commit</code></td>
-<td><code>gitleaks</code> scan of staged changes. Warns and allows if gitleaks is missing. <code>PIPELINEKIT_ALLOW_SECRET=1</code> skips one commit</td>
+<td><code>gitleaks</code> scan of staged changes. Warns and allows if gitleaks is missing. <code>PIPELINEKIT_ALLOW_SECRET=1</code> skips one commit. Then the <a href="#file-size-limit">file size limit</a></td>
+</tr>
+<tr>
+<td><code>pre-merge-commit</code></td>
+<td>Run by <code>git merge</code> before it records a merge it made without conflicts, which skips <code>pre-commit</code>: the same <a href="#file-size-limit">file size limit</a> on the merged files</td>
 </tr>
 <tr>
 <td><code>pre-push</code></td>
@@ -961,6 +967,8 @@ footer {
 </tbody>
 </table>
 <p>A repo with its own local <code>core.hooksPath</code> (husky, the pre-commit framework, or a manual setting) bypasses these. Run <code>git config --show-origin core.hooksPath</code> inside it to check.</p>
+<h3 id="file-size-limit">File size limit</h3>
+<p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that; a file already over the limit only warns. It leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
 <h2 id="rule-ids-and-the-event-log">Rule ids and the event log</h2>
 <p>Every refusal ends with the id of its rule in square brackets, for example <code>BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]</code>. The hooks also record each block, ask, override and error in an event log, and <code>/kit</code> reads it back under Activity (see <a href="#self-check">Self-check</a>).</p>
 <p>The log is <code>~/.local/state/pipelinekit/events.jsonl</code>. <code>$XDG_STATE_HOME</code> moves it as usual, and <code>PIPELINEKIT_STATE_DIR</code> names the directory outright. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret (a user and password, a query string, a fragment) is removed first, and so are control and direction characters. Only you can read the file (mode 600). At 1 MB it moves to <code>events.jsonl.1</code>, so there are never more than two files. <code>PIPELINEKIT_LOG=0</code> switches the log off. A log that cannot be written never changes what a hook decides.</p>
@@ -1185,6 +1193,24 @@ footer {
 <td><code>PIPELINEKIT_ALLOW_SECRET=1</code> skipped the scan</td>
 </tr>
 <tr>
+<td><code>pre-commit.file-size</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
+<td>block</td>
+<td>The commit or merge adds a file over the <a href="file-size.html">file size limit</a> or takes one past it</td>
+</tr>
+<tr>
+<td><code>pre-commit.file-size-over</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
+<td>warning, not logged</td>
+<td>A file already over the limit changed; the commit or merge goes on</td>
+</tr>
+<tr>
+<td><code>pre-commit.file-size-failed</code></td>
+<td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
+<td>error</td>
+<td>The file size check failed, so file sizes were not checked</td>
+</tr>
+<tr>
 <td><code>pre-push.protected-branch</code></td>
 <td><code>pre-push</code></td>
 <td>block</td>
@@ -1198,7 +1224,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check only steps aside.</p>
+<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on, with nothing in the event log. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check and the file size check step aside and let it through.</p>
 <h2 id="skills">Skills</h2>
 <table>
 <thead>
@@ -1234,11 +1260,11 @@ footer {
 </tr>
 <tr>
 <td><code>kit</code></td>
-<td>Self-check, run as <code>/kit</code>: reports missing or changed kit files, hooks that no longer block or allow what they should, kit entries missing from <code>settings.json</code>, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. <code>/kit update</code> applies it after asking</td>
+<td>Self-check, run as <code>/kit</code>: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from <code>settings.json</code>, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. <code>/kit update</code> applies it after asking</td>
 </tr>
 <tr>
 <td><code>ship</code></td>
-<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then <code>ship.py</code> merges once every gate holds (own pull request, not a release, no required review, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
+<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then <code>ship.py</code> merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
 </tr>
 <tr>
 <td><code>judge-loop</code></td>
@@ -1299,7 +1325,7 @@ footer {
 <tbody>
 <tr>
 <td>Install</td>
-<td>Every hook, the event-log helper, git hook, skill and agent is present; <code>kit-judge.md</code> has the one tools line <code>Read, Grep, Glob</code>, else <code>kit-judge.md allows more than reading</code>; hooks are executable and have LF line endings; <code>settings.json</code> is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global <code>core.hooksPath</code></td>
+<td>Every hook, the event-log helper, the file size check, git hook, skill and agent is present; <code>kit-judge.md</code> has the one tools line <code>Read, Grep, Glob</code>, else <code>kit-judge.md allows more than reading</code>; hooks are executable and have LF line endings; <code>settings.json</code> is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global <code>core.hooksPath</code>. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a <code>[warn]</code>; the vendored <code>frontend-design</code> skill and the files the limit exempts by default are left out, and <code>--quick</code> skips this</td>
 </tr>
 <tr>
 <td>Changes since install</td>
@@ -1307,7 +1333,7 @@ footer {
 </tr>
 <tr>
 <td>Live probe</td>
-<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
+<td>Each hook gets input it must block and input it must allow: <code>git commit --no-verify</code>, a <code>docker</code> mount of <code>/etc</code>, <code>curl</code> piped into <code>sh</code>, <code>DROP TABLE</code> through <code>psql</code>, a <code>HEAD</code> file next to <code>refs/</code>, a non-conventional commit message, a commit that adds a file over the file size limit (to <code>pre-commit</code> and to <code>pre-merge-commit</code>), a push to <code>main</code>. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory</td>
 </tr>
 <tr>
 <td>Environment</td>
@@ -1361,7 +1387,8 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <p>With the kit installed, Claude finishes the pull requests it opens instead of handing each one to you to merge. The <code>ship</code> skill (<code>/ship</code>) describes the loop, and <code>claude/skills/ship/ship.py</code> holds the conditions for the merge.</p>
 <ol>
 <li>The issue lists acceptance criteria as a checklist.</li>
-<li>Claude builds the change, runs the project's tests and opens a draft pull request.</li>
+<li>Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.</li>
+<li>The build is judged with the judge loop until it reaches 10 (see <a href="#plan-build-judge">Plan, build, judge</a>); a small fix is recorded with <code>loop.py skip --reason</code> instead.</li>
 <li>A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.</li>
 <li>Findings are fixed, each bug with a regression test, and the test runs again until it passes.</li>
 <li>A finding that comes from a pattern rather than a slip gets its root cause fixed as well: the rule, hook, check or test that would have stopped it, in the same pull request when it is small, otherwise as a new issue.</li>
@@ -1393,6 +1420,10 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <td>It is not a release. A release is: a release, stage or version branch (<code>release/1.0</code>, <code>develop</code>, <code>staging</code>, <code>v2</code>, <code>chore/release-0.2.0</code>) into the default branch or into another long-lived branch; the default branch into another branch; anything into a deploy branch such as <code>production</code>, <code>prod-eu</code> or <code>gh-pages</code>; anything into <code>main</code> where another branch is the default; anything into a branch that is neither the default nor a known working branch; a branch that pull requests were merged into; a title that names a release or a version; a diff that sets a version or changes a release file of the project; a test record that says it is one (all below)</td>
 </tr>
 <tr>
+<td><code>linked</code></td>
+<td>GitHub closes every issue named on this merge, or another branch is the base: <a href="installation.html#issue-links">Issue links</a></td>
+</tr>
+<tr>
 <td><code>review</code></td>
 <td>No review is required, requested or asking for changes</td>
 </tr>
@@ -1402,7 +1433,11 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>up-to-date</code></td>
-<td>The branch contains its base branch and does not conflict with it</td>
+<td>The branch holds its <a href="installation.html#up-to-date-with-the-base">base</a>, with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is</td>
+</tr>
+<tr>
+<td><code>judged</code></td>
+<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
 </tr>
 <tr>
 <td><code>tested</code></td>
@@ -1434,7 +1469,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </ul>
 <p>The gate guards your own project against a slip. It is not a defence against a pull request written to get past it. It does not see: a version in a place the lists call ordinary (a label in a <code>Dockerfile</code>, a file under <code>tests/</code> or <code>examples/</code>, a <code>.md</code> file that is not release notes); a whole-number version under a plain <code>version</code> key; a version that source code spells another way (<code>VERSION = (1, 2, 4)</code>, the header comment of a plugin); a version in a <code>.nix</code> or <code>.tf</code> file; a version Maven takes from <code>&lt;properties&gt;</code> or <code>${revision}</code>; files over 1 MB and binary files; a release whose title uses no release word (<code>chore: go live</code>) and whose diff sets no version. It holds some pull requests that are not releases: a nested package getting its first version, a version-like setting in a config file, a branch whose short name starts with a stage word (<code>qa-fixes</code>), a title that is a name and a number (<code>chore: lodash 4.17.21</code>). When that happens, say that it may be merged, and merge it yourself.</p>
 <p>Known working branches are: the default branch; the shared branches <code>develop</code>, <code>development</code>, <code>dev</code>, <code>integration</code>, <code>staging</code>, <code>stage</code>, <code>next</code>, <code>beta</code>, <code>alpha</code>, <code>canary</code>, <code>preview</code>, <code>nightly</code>, <code>edge</code>, <code>uat</code>, <code>qa</code>, <code>preprod</code>, <code>test</code>, <code>testing</code> and <code>trunk</code>; branches under <code>integration/</code>, <code>staging/</code>, <code>stage/</code>, <code>uat/</code>, <code>qa/</code> and <code>preprod/</code>; release lines, which is anything that starts with <code>release/</code>, <code>release-</code>, <code>releases/</code>, <code>rel/</code>, <code>rc/</code>, <code>hotfix/</code>, <code>support/</code> or <code>maint/</code>, and bare version names such as <code>1.x</code> or <code>v2</code>; topic branches such as <code>feat/12-base</code> (a stacked pull request). A pull request into any other branch (<code>customer-a</code>, <code>release</code>) is held, because the helper cannot know what that branch stands for. Name such a branch on a <code>Release branches:</code> line when it is a release branch. As the branch a pull request comes from, <code>hotfix/login-crash</code> is a fix like any other; only a hotfix branch with a version in its name (<code>hotfix/1.2.1</code>), or one that other pull requests were merged into, is held.</p>
-<p>These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open after two fix attempts, after five failed rounds in a row, and when a test needs a decision the criteria do not settle. A stuck loop shows in <code>ship.py status</code> and blocks <code>ship.py merge</code> until you decide.</p>
+<p>These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open after two fix attempts, after five failed rounds in a row, when the judge loop is waiting for you, and when a test needs a decision the criteria do not settle. A stuck loop shows in <code>ship.py status</code> and blocks <code>ship.py merge</code> until you decide.</p>
 <p>To turn self-merging off for a project, put this line in its <code>CLAUDE.md</code>:</p>
 <div class="codehilite"><pre><span></span><code>Merges: ask first
 </code></pre></div>
@@ -1539,17 +1574,18 @@ python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w">
 <p>The report names the scan with a short id on its findings line. <code>record</code> takes that id with the picked findings and refuses when the findings changed since, because the ids are ranks and G1 could name another finding. It saves the report and <code>last.json</code> under <code>docs/garden/</code> and adds that folder to <code>.git/info/exclude</code>; <code>docs/garden/</code> is also on the never-stage list. <code>time</code> runs the command you name, keeps its duration and exit code (not its output) and ends it, with everything it started, after 600 seconds (<code>--timeout N</code>); it exits with the command's code, 124 on a timeout. When garden.py itself is stopped (TERM or HUP, as when the Bash tool ends a call that ran past its own timeout), it ends the command and what it started, keeps the run as not finished and exits with 128 plus the signal; the skill gives the Bash call a timeout above <code>--timeout</code>. The skill runs <code>scan</code> and <code>record</code> without a prompt; <code>time</code> runs any command it is given, so it goes through the normal permission prompt. The report is data: it shows file names, counts, durations and dates, never text from the project's files, and a name that is not a plain path is counted and not shown.</p>
 <p>When a project's last run is more than 30 days old, the session-start hook adds one line naming <code>/garden</code> and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line <code>Garden reminder: off</code> in the project's <code>CLAUDE.md</code>, or <code>PIPELINEKIT_GARDEN=0</code> in the environment, turns the reminder off.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
-<p><code>claude/CLAUDE.md.template</code> is 85 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
+<p><code>claude/CLAUDE.md.template</code> is 87 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>
 <li>your identity;</li>
 <li>git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, <code>.git/info/exclude</code> for Claude-specific ignores, and no direct pushes to <code>main</code>;</li>
 <li>the <code>docs/</code> (local, never committed) and <code>documentation/</code> (committed) split;</li>
 <li>a base-branch detection snippet;</li>
 <li>serena for symbol navigation, Grep/Glob for text;</li>
+<li>the file size limit: at most 1,500 lines and 50,000 bytes for a hand-written file, and new code that would take a file past it goes in a new file;</li>
 <li>decisions that are yours to make, asked as interactive questions: two to four options, each with its upside and downside, the recommended one first;</li>
 <li>design: load <code>frontend-design</code> before building or reshaping anything a person looks at; the project's own design system or brand comes first, then the host's rules for the output, then the skill; the <code>dataviz</code> skill, when the session has it, decides chart form; <code>docs-writer</code> pages keep the template's CSS variables; skip it for work with no visual output and for small fixes inside an existing design;</li>
 <li>plan, build, judge: a change that is more than a small fix is planned, built and judged with the <code>judge-loop</code> skill, to 10 out of 10 in at most five rounds each; the three switch lines; and how every agent it starts reads files and answers (only the form when given a JSON form, else at most 15 lines);</li>
-<li>GitHub habits with <code>gh</code>: issues with acceptance criteria before work, <code>&lt;type&gt;/&lt;issue#&gt;-&lt;slug&gt;</code> branches, draft PRs, finishing its own PRs with the <code>ship</code> skill, reading CI logs, releases when you ask;</li>
+<li>GitHub habits with <code>gh</code>: issues with acceptance criteria before work, <code>&lt;type&gt;/&lt;issue#&gt;-&lt;slug&gt;</code> branches, draft PRs on a branch up to date with its base, finishing its own PRs with the <code>ship</code> skill, reading CI logs, releases when you ask;</li>
 <li>gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; <code>/garden</code> reports first and changes only the findings you pick;</li>
 <li>the deploy CLIs.</li>
 </ul>
@@ -1577,7 +1613,7 @@ python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w">
 </table>
 <h2 id="what-is-not-included">What is not included</h2>
 <p>Plan mode, the Workflow tool, <code>/code-review</code>, <code>/security-review</code>, <code>/simplify</code>, the Explore and Plan agents, auto-memory, worktree isolation, <code>/loop</code> and <code>/schedule</code> are all built into Claude Code. pipelinekit no longer provides its own versions. See <a href="upgrading.html#what-was-removed">Upgrading from 0.0.1</a> for how the old components map to these built-ins.</p>
-<p>The judge loop is not the old pipeline back. It is one helper, three agents and a rule, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.</p>
+<p>The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.</p>
     </div>
 
     <div class="no-results" id="no-results">
