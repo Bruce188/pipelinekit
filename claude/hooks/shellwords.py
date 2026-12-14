@@ -27,7 +27,8 @@ import shlex
 MASKED = "();<>|&\n'\" \t\r#\\*?[{@!+,}.$"
 MASK = {c: chr(0xE000 + n) for n, c in enumerate(MASKED)}
 QUOTE = "\ue0ff"  # marks a quoted string, so that '' stays an (empty) word
-UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(QUOTE): None}
+DYN = "\ue0fe"  # marks where the shell expands: $NAME, ${...}, $(...), `...`
+UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(QUOTE): None, ord(DYN): None}
 PRIVATE = re.compile("[\ue000-\ue0ff]")
 PUNCT = set("();<>|&\n")
 SEPS = set(";&|\n()")
@@ -36,6 +37,7 @@ WORD_END = set(" \t\r\n;&|()<>")
 # bracket expression or extglob. `$*`, `$?` and a lone `[` are not.
 GLOBBED = re.compile(r"(?<!\$)[*?]|\[.*\]|(?<!\$)[@!+]" + MASK["("])
 WILD = re.compile(r"(?<!\$)[*?]|\[.*\]")
+EXPANDS = re.compile(r"[A-Za-z0-9_{@*#?$!-]")  # what may follow a $ that expands
 ANSI = re.compile(
     r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)",
     re.S,
@@ -66,11 +68,39 @@ class Glob(str):
     names. `raw` keeps the quoted characters masked."""
 
     raw = ""
+    at = -1
 
     def __new__(cls, raw: str) -> Glob:
         word = super().__new__(cls, raw.translate(UNMASK))
         word.raw = raw
         return word
+
+
+class Expands(str):
+    """A word the shell expands at run time ($NAME, ${...}, $(...), `...`,
+    quoted or not): `at` is where the first expansion starts."""
+
+    at = 0
+
+
+def runtime(word: str) -> int:
+    """Where in `word` the first run-time expansion starts, or -1."""
+    return getattr(word, "at", -1)
+
+
+def word_of(w: str) -> str:
+    """The word that the masked token text `w` makes."""
+    word = Glob(w) if GLOBBED.search(w) else w.translate(UNMASK)
+    if DYN in w:
+        word = word if isinstance(word, Glob) else Expands(word)
+        word.at = len(w[: w.index(DYN)].translate(UNMASK))
+    return word
+
+
+def rejoin(words: list[str]) -> str:
+    """Command text that the shell reads back as `words`; a word expanded at
+    run time is left as written, so that it still is."""
+    return " ".join(w if runtime(w) >= 0 else shlex.quote(w) for w in words)
 
 
 class Match(str):
@@ -220,14 +250,14 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
             if nxt == "[" or (c == "$" and inner.startswith("(")):
                 inner = f"(({inner}))" if nxt == "[" else f"({inner})"
             subs.append(inner)
-            out.append(masked(cmd[i : end + 1]))
+            out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif c == "`":
             end = i + 1
             while end < n and cmd[end] != "`":
                 end += 2 if cmd[end] == "\\" else 1
             subs.append(re.sub(r"\\([\\`$])", r"\1", cmd[i + 1 : end]))
-            out.append(masked(cmd[i : end + 1]))
+            out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif not dq and c == "#" and (not out or out[-1][-1:] in WORD_END):
             end = cmd.find("\n", i)
@@ -247,6 +277,8 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
             out.append(c)
             i = bodies(cmd, i, pending, subs)
         else:
+            if c == "$" and EXPANDS.match(nxt):
+                out.append(DYN)
             out.append(MASK.get(c, c) if dq else c)
             i += 1
     if dq and not here:
@@ -330,7 +362,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
         else:
             for w in braces(t, budget):
                 if w:  # an unquoted word a brace list leaves empty is dropped
-                    seg.append(Glob(w) if GLOBBED.search(w) else w.translate(UNMASK))
+                    seg.append(word_of(w))
     if seg:
         pipe.append(seg)
     if pipe:
@@ -365,6 +397,15 @@ WRAPPERS = {
     "timeout",
     "env",
     "xargs",
+    "setsid",
+    "flock",
+    "chroot",
+    "taskset",
+    "chrt",
+    "unbuffer",
+    "strace",
+    "ltrace",
+    "watch",
 }
 # The options of each wrapper that take a value: the short letters, then the
 # long names. A long name may be cut to any prefix the program accepts.
@@ -387,7 +428,21 @@ WRAPPER_ARGS = {
     "exec": ("a", ""),
     "time": ("fo", "format output"),
     "ionice": ("cnpPu", "class classdata pid pgid uid"),
+    "flock": ("wE", "timeout wait conflict-exit-code"),
+    "chroot": ("", "userspec groups"),
+    "chrt": ("TPD", "sched-runtime sched-period sched-deadline"),
+    "strace": (
+        "abeEoOpPsSuUXI",
+        "columns detach-on env output attach trace trace-path string-limit user "
+        "const-print-style interruptible signal abbrev verbose raw read write "
+        "fault inject status argv0",
+    ),
+    "ltrace": ("aADeFlnopsuwx", "align library output indent config"),
+    "watch": ("nq", "interval equexit"),
 }
+# The words a wrapper reads before the command: timeout's DURATION, flock's
+# lock file, chroot's NEWROOT, taskset's mask and chrt's priority.
+WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt": 1}
 ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
@@ -419,6 +474,7 @@ class Command:
         self.wrappers: list[str] = []
         self.cleared = False
         self.chdir = ""
+        self.direct = False  # watch -x: the words are run as they are
         words, i = list(seg), 0
         while i < len(words):
             w = words[i]
@@ -444,21 +500,26 @@ class Command:
         name = self.wrappers[-1]
         short, names = WRAPPER_ARGS.get(name, ("", ""))
         long = names.split()
-        duration = name == "timeout"
+        skip = WRAPPER_POSITIONAL.get(name, 0)
         while i < len(words):
             w = words[i]
             if w == "--":
-                return i + 1
+                return self.command(name, words, i + 1)
             if name in ("env", "sudo") and ASSIGN.match(w):
                 self.prefix.append(w)
             elif name == "env" and w == "-":
                 self.cleared = True
             elif not w.startswith("-") or w == "-":
-                if not duration:
-                    return i
-                duration = False  # timeout's DURATION comes before the command
+                if not skip:
+                    return self.command(name, words, i)
+                skip -= 1
+                if name == "flock" and words[i + 1 : i + 2] in (["-c"], ["--command"]):
+                    words[i + 1 : i + 2] = ["sh", "-c"]  # flock runs it with sh -c
+                    return i + 1
             elif w.startswith("--"):
                 key, eq, val = w[2:].partition("=")
+                if name == "watch" and len(key) > 1 and "exec".startswith(key):
+                    self.direct = True
                 key = pick(key, long)
                 if key and key != "ignore-environment" and not eq:
                     val = words[i + 1] if i + 1 < len(words) else ""
@@ -468,6 +529,7 @@ class Command:
                 for k, ch in enumerate(w[1:], 2):
                     if name == "env" and ch == "i":
                         self.cleared = True
+                    self.direct = self.direct or (name, ch) == ("watch", "x")
                     if ch in short:
                         val = w[k:]
                         if not val:
@@ -476,6 +538,13 @@ class Command:
                         self.effect(name, ch, val, words, i + 1)
                         break
             i += 1
+        return i
+
+    def command(self, name: str, words: list[str], i: int) -> int:
+        """Index of the command the wrapper runs. watch, unless -x, joins the
+        words and runs them with sh -c."""
+        if name == "watch" and not self.direct and i < len(words):
+            words[i:] = ["sh", "-c", " ".join(words[i:])]
         return i
 
     def effect(self, name: str, key: str, val: str, words: list[str], at: int) -> None:
@@ -492,6 +561,8 @@ class Command:
             self.chdir = val
         elif name == "env" and key in ("S", "split-string"):
             words[at:at] = split_words(val)
+        elif name == "strace" and key in ("E", "env"):
+            (self.prefix if "=" in val else self.unset).append(val)
 
 
 def strip_wrappers(seg: list[str]) -> list[str]:
@@ -531,13 +602,86 @@ def su_command(argv: list[str]) -> str | None:
     return shlex.join(pos) if name_of(argv) == "runuser" and user and pos else None
 
 
+# The options of script that take a value, by long name, and their letter.
+SCRIPT_ARGS = {
+    "command": "c",
+    "echo": "E",
+    "log-in": "I",
+    "log-out": "O",
+    "log-io": "B",
+    "log-timing": "T",
+    "logging-format": "m",
+    "output-limit": "o",
+}
+FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
+
+
+def script_command(args: list[str]) -> str | None:
+    """The text script -c runs, or None. script takes its options anywhere."""
+    i = 0
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if w == "--":
+            break
+        if w.startswith("--"):
+            key, eq, val = w[2:].partition("=")
+            ch = SCRIPT_ARGS.get(pick(key, list(SCRIPT_ARGS)), "")
+            if ch and not eq:
+                val, i = (args[i] if i < len(args) else ""), i + 1
+            if ch == "c":
+                return val
+        elif w.startswith("-") and len(w) > 1:
+            for k, ch in enumerate(w[1:], 2):
+                if ch == "t":  # -t[file]: the rest is its file
+                    break
+                if ch in SCRIPT_ARGS.values():
+                    val = w[k:]
+                    if not val:
+                        val, i = (args[i] if i < len(args) else ""), i + 1
+                    if ch == "c":
+                        return val
+                    break
+    return None
+
+
+def find_commands(args: list[str]) -> list[list[str]]:
+    """The commands of find's -exec, -execdir, -ok and -okdir."""
+    out: list[list[str]] = []
+    cur: list[str] | None = None
+    for w in args:
+        if cur is None:
+            cur = [] if w in FIND_EXEC else None
+        elif w in (";", "+"):
+            out.append(cur)
+            cur = None
+        else:
+            cur.append(w)
+    return [c for c in out + [cur or []] if c]
+
+
+def parallel_commands(args: list[str]) -> list[str]:
+    """What GNU parallel may run: its options are many, so each word that is
+    not an option, up to the first :::, is taken as a possible start of the
+    command, which parallel runs in a shell."""
+    end = next((k for k, w in enumerate(args) if w.startswith(":::")), len(args))
+    return [" ".join(args[k:end]) for k in range(end) if not args[k].startswith("-")]
+
+
 def inner_command(argv: list[str]) -> str | None:
-    """The command text that eval, su or a shell's -c runs, or None."""
+    """The command text that eval, su, script -c, find -exec, parallel or a
+    shell's -c runs, or None."""
     name = name_of(argv)
     if name == "eval":
         return " ".join(argv[1:])
     if name in SU:
         return su_command(argv)
+    if name == "script":
+        return script_command(argv[1:])
+    if name == "find":
+        return "\n".join(rejoin(c) for c in find_commands(argv[1:])) or None
+    if name == "parallel":
+        return "\n".join(parallel_commands(argv[1:])) or None
     if name not in SHELLS:
         return None
     run = keyword = False
@@ -975,3 +1119,79 @@ PUSH_LONG = [
     "verify",
 ]
 PUSH_VALUE = {"repo", "push-option", "receive-pack", "exec", "recurse-submodules"}
+
+# The git commands that run hooks or push, and the options of each that must
+# have a value (short letters, long names written out in full). A word known
+# only at run time may be such a value; anywhere else it could be --no-verify
+# or a refspec. The value of push --repo is the remote, and that of rebase
+# --exec is a command: neither is listed.
+RUNTIME_VALUES = {
+    "commit": (
+        "mFcCt",
+        "message file reuse-message reedit-message template author date fixup "
+        "squash trailer cleanup",
+    ),
+    "merge": ("mFsX", "message file strategy strategy-option into-name cleanup"),
+    "pull": ("sX", "strategy strategy-option depth upload-pack"),
+    "rebase": ("sX", "onto strategy strategy-option whitespace"),
+    "am": ("", "patch-format directory exclude include whitespace resolvemsg"),
+    "cherry-pick": ("mX", "mainline strategy strategy-option cleanup"),
+    "revert": ("mX", "mainline strategy strategy-option cleanup"),
+    "push": ("o", "push-option receive-pack exec recurse-submodules"),
+}
+
+
+def runtime_arg(sub: str, args: list[str]) -> str | None:
+    """The first argument of git `sub` known only at run time that is not
+    the value of an option listed in RUNTIME_VALUES, or None."""
+    short, names = RUNTIME_VALUES[sub]
+    long = names.split()
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        at = runtime(a)
+        if at < 0:
+            if a == "--":
+                return next((w for w in args[i:] if runtime(w) >= 0), None)
+            if (a[:2] == "--" and a[2:] in long) or (
+                len(a) == 2 and a[0] == "-" and a[1] in short
+            ):
+                i += 1  # the option's value, whatever it is
+            continue
+        if a[:2] == "--" and "=" in a[:at] and a[2:].partition("=")[0] in long:
+            continue
+        if a[:1] == "-" and a[1:2] in short and at >= 2:
+            continue
+        return a
+    return None
+
+
+def rebase_execs(args: list[str]) -> list[str]:
+    """The commands git rebase -x/--exec runs."""
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            break
+        if a.startswith("--"):
+            key, eq, val = a[2:].partition("=")
+            is_exec = len(key) > 1 and "exec".startswith(key)
+            if not eq and (is_exec or key in ("onto", "strategy", "strategy-option")):
+                val, i = (args[i] if i < len(args) else ""), i + 1
+            if is_exec:
+                out.append(val)
+        elif a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 2):
+                if ch == "S":  # -S[keyid]: the rest is its key id
+                    break
+                if ch in "sXCx":
+                    val = a[k:]
+                    if not val:
+                        val, i = (args[i] if i < len(args) else ""), i + 1
+                    if ch == "x":
+                        out.append(val)
+                    break
+    return out

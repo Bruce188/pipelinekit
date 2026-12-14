@@ -433,7 +433,19 @@ def test_a_never_stage_refusal_names_the_next_step(repo):
     ends_with_next(
         repo.commit().stderr,
         "pre-commit.never-stage",
-        "git restore --staged -- .env, then commit again.",
+        "git restore --staged -- .env, then commit without -a or that path.",
+    )
+
+
+def test_a_never_stage_refusal_of_commit_all_names_a_step_that_gets_out(repo):
+    # Running the same commit -a again would stage .env again.
+    repo.write(".env", "x\n")
+    assert repo.git("commit", "-q", "--no-verify", "-m", "chore: x").returncode == 0
+    (repo.root / ".env").write_text("y\n")
+    ends_with_next(
+        repo.git("commit", "-q", "-a", "-m", "feat: change").stderr,
+        "pre-commit.never-stage",
+        "git restore --staged -- .env, then commit without -a or that path.",
     )
 
 
