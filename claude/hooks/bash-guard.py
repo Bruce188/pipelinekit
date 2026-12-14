@@ -84,6 +84,7 @@ from shellwords import (  # noqa: E402
     GIT_COMMON,
     PUSH_LONG,
     PUSH_VALUE,
+    RUNTIME_VALUES,
     SETTERS,
     SHELLS,
     SU,
@@ -99,7 +100,10 @@ from shellwords import (  # noqa: E402
     names_set,
     pick,
     pipelines,
+    rebase_execs,
     runs,
+    runtime,
+    runtime_arg,
     skips_hooks,
     split_words,
     strip_wrappers,
@@ -328,7 +332,8 @@ def pre_commit(hook: str = "pre-commit") -> int:
         f"git merge --abort, take {what} out of the branch you merge, then "
         "merge again."
         if merge
-        else f"git restore --staged -- {what}, then commit again."
+        else f"git restore --staged -- {what}, then commit without -a or "
+        f"{'that path' if len(paths) == 1 else 'those paths'}."
     )
     print(f"Next: {step}", file=sys.stderr)
     how = "merged" if merge else "staged"
@@ -454,7 +459,10 @@ def check_setting(
 
 def check_value(value: str, cwd: str, ctx: dict) -> None:
     """A config value git may run as a command (core.pager, core.editor,
-    ...) is checked as one. A value the shell could not read is left."""
+    a credential.helper that starts with !, ...) is checked as one. A value
+    the shell could not read is left."""
+    value = value.lstrip()
+    value = value[1:] if value.startswith("!") else value  # run in a shell
     try:
         pipes = pipelines(value)
     except ParseError as exc:
@@ -540,6 +548,13 @@ def check_git(
             "parse.unparsable",
             step="write it without *, ? or [, or quote it.",
         )
+    if sub in RUNTIME_VALUES and runtime_arg(sub, args) is not None:
+        raise Block(
+            f"a git {sub} argument known only at run time cannot be checked",
+            "parse.unparsable",
+            step="write the argument out literally; only an option's value, "
+            "such as that of -m, may be built at run time.",
+        )
     if sub == "config":
         check_git_config(args, gcwd, ctx)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
@@ -552,6 +567,10 @@ def check_git(
         check_commit(args, gcwd, ctx)
     elif sub == "update-index":
         check_update_index(args, gcwd, ctx)
+    elif sub == "rebase":
+        for text in rebase_execs(args):
+            with deeper(ctx, alias=False):
+                walk(pipelines(text), gcwd, ctx, text)
     elif sub in ("commit-tree", "fast-import"):
         raise Block(
             f"git {sub} makes commits without running the git hooks",
@@ -1255,6 +1274,12 @@ def walk(
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 if name == "alias":
                     check_shell_alias(argv, run_cwd, ctx)
+            if argv and runtime(argv[0]) >= 0:
+                raise Block(
+                    "a command name known only at run time cannot be checked",
+                    "parse.unparsable",
+                    step="write the command name out in full.",
+                )
             if name == "cd" and len(argv) > 1:
                 run_cwd = os.path.join(run_cwd, os.path.expanduser(argv[1]))
             elif name == "git" and "git" in groups:
