@@ -275,7 +275,7 @@ def test_merge_refuses_when_github_cannot_list_release_pull_requests(sb):
     done = refused(sb, "linked", 1)
     assert last_line(done) == (
         "Not merged: linked: GitHub does not close #1 on a merge into feat/2-base, and "
-        "cannot find the release pull request (feat/2-base -> main): HTTP 502."
+        "cannot find the pull request from feat/2-base: HTTP 502."
     )
 
 
@@ -384,7 +384,7 @@ def test_merge_prints_the_lines_when_the_edit_fails(sb):
 STUCK = (
     "Could not follow up the issues of #7: {}. Check them with gh pr view 7 --json "
     "body,closingIssuesReferences; a merge into a branch other than the default "
-    "one needs this line in its release pull request:"
+    "one needs this line in the pull request from its base branch:"
 )
 
 
@@ -411,8 +411,8 @@ def test_after_merge_never_raises():
     assert ship.after_merge(repo, {**pr, "headRefName": "chore/tidy"}) == [
         "Could not follow up the issues of #7: KeyError: 'login'. Check them with gh "
         "pr view 7 --json body,closingIssuesReferences; a merge into a branch other "
-        "than the default one needs one `Closes #N` line per issue in its release "
-        "pull request."
+        "than the default one needs one `Closes #N` line per issue in the pull "
+        "request from its base branch."
     ]
 
 
@@ -422,8 +422,8 @@ def test_after_merge_says_when_it_cannot_find_the_release_pull_request():
     repo.gh = lambda *args, **more: next(answers)
     pr = {"number": 7, "baseRefName": TEAM, "headRefName": BRANCH}
     assert ship.after_merge(repo, pr) == [
-        "Could not find the release pull request (feat/2-base -> main): HTTP 502. Put "
-        "these lines in its body:",
+        "Could not find the pull request from feat/2-base: HTTP 502. Put these lines "
+        "in the body of the pull request from feat/2-base:",
         "  Closes #1",
     ]
 
@@ -550,7 +550,7 @@ def test_linked_fails_on_an_unreadable_list_of_release_pull_requests():
     assert (found["state"], found["detail"]) == (
         "fail",
         "GitHub does not close #1 on a merge into feat/2-base, and cannot find the "
-        "release pull request (feat/2-base -> main): unreadable answer from gh pr list",
+        "pull request from feat/2-base: unreadable answer from gh pr list",
     )
 
 
@@ -606,6 +606,25 @@ def answering(*answers):
     repo = fake_repo()
     repo.gh = lambda *args, **more: next(left)
     return repo
+
+
+MALFORMED = [
+    3,
+    {"number": "12", "baseRefName": "main"},
+    {"number": 12, "baseRefName": 3},
+    {"number": True, "baseRefName": "main"},
+]
+
+
+def listing(entries):
+    return answering((0, json.dumps(entries), ""))
+
+
+def test_release_pr_passes_over_malformed_entries():
+    assert ship_links.release_pr(listing(MALFORMED), TEAM, "main") == (None, "")
+    for bad in MALFORMED:
+        found = ship_links.release_pr(listing([bad, release()]), TEAM, "main")
+        assert found == (release(), ""), bad
 
 
 def no_room(*args, **more):
@@ -741,7 +760,11 @@ def test_linked_in_a_stack_when_the_next_already_carries_the_issue(sb):
 def test_linked_prefers_the_pull_request_into_the_default_branch(sb):
     up = [release(14, into="release/1"), release(20)]
     found = linked(sb, STACKED, base="feat/4-a", release_prs=up)
-    assert "the release pull request #20 (feat/4-a -> main) will:" in found[1]
+    assert found[1] == (
+        "GitHub does not close #5 on a merge into feat/4-a; the release pull request "
+        "#20 (feat/4-a -> main) will: ship adds the `Closes` lines to it after the "
+        "merge"
+    )
 
 
 def test_merge_carries_the_lines_to_the_next_pull_request_of_a_stack(sb):
@@ -832,8 +855,16 @@ def test_check_closed_reads_an_unreadable_issue_again(monkeypatch):
         ((1, "", "HTTP 502"), "HTTP 502"),
         ((0, "not json", ""), "unreadable answer from gh pr view"),
         ((0, '{"body": null}', ""), "unreadable answer from gh pr view"),
+        ((0, "[]", ""), "unreadable answer from gh pr view"),
+        ((0, "null", ""), "unreadable answer from gh pr view"),
     ],
-    ids=["read_back_fails", "read_back_not_json", "read_back_null_body"],
+    ids=[
+        "read_back_fails",
+        "read_back_not_json",
+        "read_back_null_body",
+        "read_back_list",
+        "read_back_null",
+    ],
 )
 def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
     monkeypatch.setattr(ship_links, "edit_body", lambda repo, number, body: "")
