@@ -322,7 +322,8 @@ def pre_commit(hook: str = "pre-commit") -> int:
         f"git merge --abort, take {what} out of the branch you merge, then "
         "merge again."
         if merge
-        else f"git restore --staged -- {what}, then commit again."
+        else f"git restore --staged -- {what}, then commit without -a or "
+        f"{'that path' if len(paths) == 1 else 'those paths'}."
     )
     print(f"Next: {step}", file=sys.stderr)
     how = "merged" if merge else "staged"
