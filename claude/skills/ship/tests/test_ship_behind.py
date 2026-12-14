@@ -498,39 +498,50 @@ UPSTREAM = {
         ),
         (
             stub(**{"for-each-ref": FATAL}),
-            "could not tell whether feat/x is shared: fatal: bad object",
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
         (
             stub(**{"merge": FATAL}),
-            "could not tell whether feat/x is shared: fatal: bad object",
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
         (
             stub(**{"merge": (0, "refs/heads/other", ""), "remote": FATAL}),
-            "could not tell whether feat/x is shared: fatal: bad object",
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
+        ),
+        (
+            stub(**{**UPSTREAM, "rev-parse": FATAL}),
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
         (
             stub(**{**UPSTREAM, "merge-base": FATAL}),
-            "could not tell whether feat/x is shared: fatal: bad object",
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
         (
             stub(**{**UPSTREAM, "merge-base": (0, "abc", ""), "rev-list": FATAL}),
-            "could not tell whether feat/x is shared: fatal: bad object",
+            "could not tell whether feat/x is shared: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
         (
             stub(**{"ls-remote": FATAL}),
             "could not tell whether feat/x is shared: git ls-remote origin: "
-            "fatal: bad object",
+            "fatal: bad object; check the remote, then run ship.py status again",
         ),
         (
             stub(**{"merge-base": FATAL}),
-            "could not compare with origin/main: fatal: bad object",
+            "could not compare with origin/main: fatal: bad object; check the "
+            "remote, then run ship.py status again",
         ),
     ],
 )
 def test_a_base_that_cannot_be_checked_is_not_a_reason_to_test_again(repo, detail):
     found, behind = ship_behind.check_base(repo, None)
     assert (found["state"], found["detail"], behind) == ("fail", detail, False)
-    said = detail.replace("ship.py status", "ship.py record")
+    said = detail.replace("ship.py status --base", "ship.py record --base")
     hints = "".join(f"; {hint}" for hint in found["hints"])
     assert ship_behind.behind_refusal(repo) == (
         f"the base could not be checked: {said}; once it can, run record again "
@@ -553,7 +564,8 @@ def test_a_count_that_fails_still_says_behind():
     repo = stub(**{"merge-base": (1, "", ""), "rev-list": FATAL})
     found, behind = ship_behind.check_base(repo, None)
     assert found["detail"] == (
-        "behind origin/main, could not count the commits: fatal: bad object"
+        "behind origin/main, could not count the commits: fatal: bad object; "
+        "check the remote, then run ship.py status again"
     )
     assert behind
 
@@ -624,8 +636,7 @@ def test_merge_checks_the_base_again_after_marking_ready(sb):
     assert sb.calls("pr merge") == []
     assert sb.calls("pr ready") != []
     assert last_line(done) == (
-        f"Not merged: 1 commit behind origin/main: {PR_MERGE}. "
-        "#7 is no longer a draft."
+        f"Not merged: 1 commit behind origin/main: {PR_MERGE}. #7 is no longer a draft."
     )
 
 
@@ -681,32 +692,47 @@ def test_a_hostile_name_in_a_shared_branch_step(name):
     repo.remote = name
     pr = {"number": 7, "state": "OPEN", "baseRefName": "main"}
     found, _ = ship_behind.check_base(repo, pr)
-    assert name not in found["detail"]
-    assert "git merge" not in found["detail"]
-    assert found["detail"].startswith("1 commit behind the base: ")
-    assert "merge the base into it (no rebase" in found["detail"]
-    assert found["detail"].endswith(ship_behind.NOT_PLAIN)
+    assert found["detail"] == (
+        "1 commit behind the base: the branch is shared (open pull request #7): "
+        "merge the base into it (no rebase, no force push), run the tests again, "
+        f"then push {ship_behind.NOT_PLAIN}"
+    )
     pr["mergeable"] = "CONFLICTING"
     conflict = ship_behind.check_base(repo, pr)[0]["detail"]
-    assert name not in conflict and "git merge" not in conflict
-    assert conflict.endswith(ship_behind.NOT_PLAIN)
+    assert conflict == (
+        "conflicts with the base: the branch is shared (open pull request #7): "
+        "merge the base into the branch, resolve the conflicts and say so in the "
+        f"pull request, run the tests again, then push {ship_behind.NOT_PLAIN}"
+    )
 
 
-@pytest.mark.parametrize("base", ["a..b", "a b", "x\x1b[31m", "", None, 3])
-def test_a_pull_request_base_that_is_no_branch_name_is_refused(base):
+@pytest.mark.parametrize(
+    ("base", "shown"),
+    [
+        ("a..b", "'a..b'"),
+        ("a b", "'a b'"),
+        ("x\x1b[31m", "'x?[31m'"),
+        ("", "''"),
+        (None, "''"),
+        (3, "'3'"),
+        ("b" * 90 + "..", repr("b" * 80)),
+    ],
+)
+def test_a_pull_request_base_that_is_no_branch_name_is_refused(base, shown):
     pr = {"number": 7, "state": "OPEN", "baseRefName": base}
     found, behind = ship_behind.check_base(stub(), pr)
     assert found["state"] == "fail" and not behind
-    assert found["detail"].startswith("the pull request's base ")
-    assert found["detail"].endswith(" is not a branch name: look at it on GitHub")
-    assert "\x1b" not in found["detail"]
+    assert found["detail"] == (
+        f"the pull request's base {shown} is not a branch name: look at it on GitHub"
+    )
 
 
 def test_a_git_error_is_cleaned_before_it_is_shown():
     loud = (128, "", "fatal: bad\x1b[31m object\u202e here\n")
     found, _ = ship_behind.check_base(stub(**{"merge-base": loud}), None)
     assert found["detail"] == (
-        "could not compare with origin/main: fatal: bad [31m object here"
+        "could not compare with origin/main: fatal: bad [31m object here; check "
+        "the remote, then run ship.py status again"
     )
 
 

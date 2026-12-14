@@ -765,6 +765,8 @@ def probe(c: Check) -> None:
                     "probe",
                     "warn",
                     f"file size limit not probed: git add failed in a temp dir ({why})",
+                    fix="run /kit again; if it stays, check that git can write to "
+                    "the temp directory",
                 )
         for n, results in sized.items():
             if probe_results(c, n, results) and len(results) > 1:
