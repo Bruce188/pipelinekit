@@ -87,10 +87,15 @@ def asserts_something(fn, helpers=frozenset()):
 
 
 def checking_helpers(tree):
-    """Module-level functions that check something, directly or through each other."""
+    """Functions and methods of the file that check something, directly or
+    through each other; a method is called by its name, as in self._check()."""
+    defs = list(tree.body)
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            defs += node.body
     funcs = [
         n
-        for n in tree.body
+        for n in defs
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         and not n.name.startswith("test")
     ]

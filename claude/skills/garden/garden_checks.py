@@ -391,10 +391,12 @@ def local_hooks(project):
     rc, out = git(project.root, "config", "--local", "--get", "core.hooksPath")
     if rc == 0 and out.strip():
         return ".git/config"
-    rc, out = git(project.root, "rev-parse", "--git-path", "hooks")
-    if rc:
+    # Not --git-path hooks: that follows a core.hooksPath set for the whole
+    # machine, whose hooks are not the project's.
+    rc, out = git(project.root, "rev-parse", "--git-common-dir")
+    if rc or not out.strip():
         return None
-    folder = project.root / out.strip()
+    folder = project.root / out.strip() / "hooks"
     try:
         names = sorted(p.name for p in folder.iterdir() if p.is_file())
     except OSError:
