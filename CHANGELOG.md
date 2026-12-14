@@ -68,6 +68,51 @@ kit used to ship, so those parts are gone.
   fixed and tested again, and `claude/skills/ship/ship.py` merges once every
   gate holds: own pull request, not a release, no required review, branch up
   to date, a passed test for exactly this commit, green CI.
+- A `judged` gate, before `tested`: the branch's build loop must have ended
+  in 10, a used budget or the user's accept on the head or an earlier commit
+  of the branch, or a skip must be recorded for the head. A loop waiting for
+  the user stops the merge (exit 3). `Judge loop: off` on the base branch or
+  in the user-level `CLAUDE.md` passes and names where the line stands. The
+  ship skill and the `CLAUDE.md` template judge the build before the
+  acceptance test; the skill and the docs state the limits of a local record.
+- A `linked` gate, after `release`: a pull request into the default branch
+  passes when GitHub lists every issue it names (the branch's issue number
+  and each `Closes #N`) among the issues it closes, and fails with the reason
+  for a missing, misspelt or shared keyword (`Closes #1, #2` closes only #1).
+  Keywords in code and HTML comments do not count, and `Part of #N` marks a
+  pull request that does only part of its branch's issue. A pull request into
+  another branch fails on a misspelt keyword, and otherwise passes and names
+  the release pull request that will close its issues. After a merge into the
+  default branch `ship.py` names the issues still open after 15 seconds;
+  after a merge into another branch it adds one `Closes #N` line per issue to
+  the release pull request when the same account opened it, and prints the
+  lines otherwise. In a stack the next pull request up carries the `Closes`
+  lines, one hop per merge, and `merge` prints `Merged ...; checking its
+  issues...` before the follow-up, with the outcome still on the last line.
+  The ship skill and the `CLAUDE.md` template state the rules.
+- Up to date with the base: before a pull request is written up or updated,
+  the branch takes in the base it targets (`origin/<base>`, not always
+  `main`): a rebase while it is not shared, a merge once it is shared, never a
+  force push, and then the tests run again. A branch is shared once it is on the
+  remote, has an open pull request, or has a judge result on one of its commits;
+  an upstream on the base does not count. The `up-to-date` gate names the
+  base, the commits the branch lacks and that next command, with the reason a
+  shared branch is shared (`pushed to origin`, `open pull request #N` or
+  `judged at <commit>`); `ship.py status`
+  shows it before there is a pull request too (`--base BRANCH`, else
+  `branch.<name>.gh-merge-base`, else the default branch), and
+  `ship.py record` refuses a pass while it fails (with no new test asked for
+  when the base could not be checked). The `CLAUDE.md` template,
+  the ship and judge-loop skills and the `kit-builder` agent state the rule
+  in the same words.
+- Upgrading: after the update an open branch without a record shows
+  `judged FAIL no judge record ...`. Work built before the update is recorded
+  with `loop.py skip --reason "built before the judge loop" --user-ok`, after
+  asking the user. An open pull request that fails `linked` gets one
+  `Closes #N` line per issue in its body. A branch behind its base fails
+  `up-to-date`, and `ship.py record` (which takes `--base BRANCH` like
+  `status`) refuses a pass until it is brought up to date: a rebase while it
+  is not shared, a merge once it is.
 - Release pull requests, tags, publishing, other people's pull requests and
   anything behind branch protection stay with the user. A project opts out
   with the line `Merges: ask first` in its `CLAUDE.md`.
@@ -194,6 +239,30 @@ kit used to ship, so those parts are gone.
   request, without a note.
 - The installer leaves the `judge-loop` tests in the repo, and `/kit` no
   longer expects them in `~/.claude/skills/judge-loop/`.
+
+### File size limit
+
+- A hand-written file has at most 1,500 lines and 50,000 bytes, so one read
+  returns it whole. The `CLAUDE.md` template states the limit and says that
+  new code that would take a file past it goes in a new file.
+- The global `pre-commit` hook refuses a commit that adds a file over the
+  limit or takes one past it (`[pre-commit.file-size]`, logged with the path
+  and size, never the content). A file already over the limit only warns.
+  A new global `pre-merge-commit` hook runs the same check before `git merge`
+  records a merge it made without conflicts, which skips `pre-commit`.
+  Binary and deleted files are not counted; generated, vendored, lock and
+  data files, and the project and designer files an IDE writes, are exempt
+  by default, and a project lists more in `.file-size-exempt`, gitignore
+  style with `*`, `?`, `[...]` and `**` (a list staged as a link, a
+  submodule or a folder, or that is not UTF-8 text, is not used, with a
+  warning). Only the staged list and the staged `.gitattributes` exempt a
+  file. `pre-merge-commit` runs a repository's own
+  `.githooks/pre-merge-commit` only when the current commit has it. The
+  upgrade page notes the new refusal.
+- `/kit` warns about kit files over the limit, and its live probe checks that
+  `pre-commit` and `pre-merge-commit` refuse a new file over it.
+- `ship.py`, `check.py` and their tests are split into files under the limit,
+  with unchanged behaviour and test names.
 
 ### Security
 
