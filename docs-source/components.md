@@ -115,7 +115,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand or git setting that is only known at run time |
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of `-m`) that is only known at run time |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
