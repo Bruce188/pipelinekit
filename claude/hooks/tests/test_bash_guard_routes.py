@@ -298,6 +298,78 @@ SHELL_READS = [
     ("cat <<EOF\n$(git push origin main)\nEOF", "git.push-protected"),
     ("echo '<<EOF'\ngit push origin main\nEOF", "git.push-protected"),
 ]
+# A command name or a git argument known only at run time could be git, an
+# option such as --no-verify or a refspec to main; only the value of an option
+# that takes one may be.
+RUNTIME = [
+    ("$(echo git) commit --no-verify -m x", "parse.unparsable"),
+    ("G=git; $G commit --no-verify -m x", "parse.unparsable"),
+    ("`echo git` push origin main", "parse.unparsable"),
+    ('"$G" push origin main', "parse.unparsable"),
+    ("X=--no-verify; git commit $X -m x", "parse.unparsable"),
+    ("git commit $(echo --no-verify) -m x", "parse.unparsable"),
+    ("git commit ${X:---no-verify} -m x", "parse.unparsable"),
+    ('git commit "$X" -m x', "parse.unparsable"),
+    ("git commit -m -m $X", "parse.unparsable"),
+    ("git commit -m x -- $F", "parse.unparsable"),
+    ("B=main; git push origin $B", "parse.unparsable"),
+    ("git push origin HEAD:$(echo main)", "parse.unparsable"),
+    ("git push origin $(git branch --show-current)", "parse.unparsable"),
+    ("X=--no-verify; B=main; git push $X origin $B", "parse.unparsable"),
+    ("git push --repo=$R", "parse.unparsable"),
+    ("git merge $X other", "parse.unparsable"),
+    ("git pull $X origin feat", "parse.unparsable"),
+    ('git rebase -x "$C" main', "parse.unparsable"),
+    ("git am $X x.patch", "parse.unparsable"),
+    ("git cherry-pick $X HEAD", "parse.unparsable"),
+    ("git revert `echo --no-verify` HEAD", "parse.unparsable"),
+]
+
+# A config value git runs in a shell, and the command of git rebase --exec.
+RUN_BY_GIT = [
+    (
+        'git -c credential.helper="!git commit --no-verify -m x" push origin feat',
+        "git.no-verify",
+    ),
+    ('git config credential.helper "!git push origin main"', "git.push-protected"),
+    ('git rebase -x "git commit --no-verify -m x" main', "git.no-verify"),
+    ('git rebase --exec "git push origin main" main', "git.push-protected"),
+    ("git rebase --exec='git commit --no-verify -m x' main", "git.no-verify"),
+    ("git rebase --exe 'git push origin main' main", "git.push-protected"),
+    ("git rebase -x'git push origin main' main", "git.push-protected"),
+    ("git rebase -ix 'git push origin main' main", "git.push-protected"),
+]
+
+# Programs that run their arguments, or a text they are given, as a command.
+RUNNERS = [
+    ("setsid git commit --no-verify -m x", "git.no-verify"),
+    ("setsid -f git push origin main", "git.push-protected"),
+    ("flock /tmp/l git commit --no-verify -m x", "git.no-verify"),
+    ("flock -w 5 /tmp/l git push origin main", "git.push-protected"),
+    ("flock /tmp/l -c 'git commit --no-verify -m x'", "git.no-verify"),
+    ("chroot / git commit --no-verify -m x", "git.no-verify"),
+    ("chroot --userspec=u:g / git push origin main", "git.push-protected"),
+    ("taskset 0x1 git commit --no-verify -m x", "git.no-verify"),
+    ("taskset -c 0 git push origin main", "git.push-protected"),
+    ("chrt -f 10 git commit --no-verify -m x", "git.no-verify"),
+    ("chrt -T 5 -P 9 10 git push origin main", "git.push-protected"),
+    ("unbuffer git commit --no-verify -m x", "git.no-verify"),
+    ("strace git commit --no-verify -m x", "git.no-verify"),
+    ("strace -f -o /tmp/t git push origin main", "git.push-protected"),
+    ("strace -E HOME=/tmp/h git commit -m x", "git.config-environment"),
+    ("ltrace -o /tmp/t git commit --no-verify -m x", "git.no-verify"),
+    ("watch git commit --no-verify -m x", "git.no-verify"),
+    ("watch -n 5 'git push origin main'", "git.push-protected"),
+    ("watch -x git push origin main", "git.push-protected"),
+    ("script -c 'git commit --no-verify -m x' /dev/null", "git.no-verify"),
+    ("script -qc 'git push origin main' /dev/null", "git.push-protected"),
+    ("script /tmp/log --command='git push origin main'", "git.push-protected"),
+    ("find . -exec git commit --no-verify -m x \\;", "git.no-verify"),
+    ("find . -name x -execdir git push origin main {} +", "git.push-protected"),
+    ("find . -ok git commit --no-verify -m x ';'", "git.no-verify"),
+    ("parallel git commit --no-verify -m x ::: 1", "git.no-verify"),
+    ("parallel -j 2 git push origin main ::: 1", "git.push-protected"),
+]
 ALLOWED = [
     ("git push --atomic origin feat", "allow"),
     ("git push --push-o ci.skip origin feat", "allow"),
@@ -332,7 +404,6 @@ ALLOWED = [
     ("git commit -m 'docs: explain `git push origin main`'", "allow"),
     ("echo '$(git push origin main)'; git status", "allow"),
     ('git commit -m "$(printf %s \"fix: x\")"', "allow"),
-    ("git push origin $(git branch --show-current)", "allow"),
     ("git commit -m 'a ; b' -m '>'", "allow"),
     ("git status # git push origin main", "allow"),
     ("git commit -m 'x' # --no-verify", "allow"),
@@ -343,13 +414,29 @@ ALLOWED = [
     ("git add src/*.ts", "allow"),
     ("cat <<'EOF'\n$(git push origin main)\nEOF", "allow"),
     ("[ -f x ] && git status", "allow"),
+    ('git commit -m "$MSG"', "allow"),
+    ('git commit -F $FILE --author "$A"', "allow"),
+    ("git commit --message=$M", "allow"),
+    ('git commit -m"$M"', "allow"),
+    ("git push -o $OPT origin feat", "allow"),
+    ('git merge -m "$(cat msg)" other', "allow"),
+    ("git -c credential.helper=store push origin feat", "allow"),
+    ("git rebase -x 'npm test' main", "allow"),
+    ("echo $(date) $HOME; git status", "allow"),
+    ("setsid -f sleep 1", "allow"),
+    ("flock /tmp/l -c 'git status'", "allow"),
+    ("strace -o /tmp/t ls", "allow"),
+    ("watch -n 1 git status", "allow"),
+    ("script -qc 'npm test' /dev/null", "allow"),
+    ("find . -name '*.py' -exec grep -l x {} +", "allow"),
+    ("parallel echo ::: a b", "allow"),
 ]
 
 
 @pytest.mark.parametrize(
     "cmd,want",
     ABBREVIATED + WRAPPED + CONFIG_ENV + INDIRECT + PLUMBING + OVERRIDES + NESTED
-    + PARSED + SHELL_READS + ALLOWED,
+    + PARSED + SHELL_READS + RUNTIME + RUN_BY_GIT + RUNNERS + ALLOWED,
 )
 def test_route(env, cmd, want):
     assert verdict(env, cmd) == want
