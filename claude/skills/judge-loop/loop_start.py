@@ -877,6 +877,8 @@ def cmd_start(args):
     import loop_closed
 
     stack = None
+    import loop_sweep
+
     if args.stack is not None:
         import loop_stack
 
@@ -912,6 +914,12 @@ def cmd_start(args):
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
     rejudge, earlier = rejudge_check(args, old, kind, ctx)
+    if not 1 <= args.sweep_share <= 100:
+        raise Exit(
+            2,
+            "Refused: --sweep-share takes a whole percent from 1 to 100. Next: the "
+            "same command with it, or without the flag.",
+        )
     plan = None
     if args.plan_loop is not None:
         plan = judged_plan(ctx, args.plan_loop)
@@ -950,6 +958,7 @@ def cmd_start(args):
         agents=args.agents,
         plan_loop={"name": args.plan_loop, "sha256": plan[2]} if plan else {},
         notes=[{"round": 0, "action": "rejudge", "text": rejudge}] if rejudge else [],
+        sweep=loop_sweep.new_sweep(args.no_sweep, args.sweep_share),
         **({"stack": stack} if stack else {}),
     )
     loop.mkdir()
@@ -993,6 +1002,7 @@ def cmd_start(args):
     say(loop_closed.scope_line(scope))
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
+    say(loop_sweep.start_line(loop.st))
     for entry in switches.values():
         say(f"switch used: {clean(switch_text(entry))} ({entry['where']})")
     for line in said:
@@ -1080,6 +1090,20 @@ def configure_start(sub):
         "--tokens",
         help="the token budget of this loop in weighted tokens, as 2.5M or 800k; "
         "the user's answer when one round does not fit the budget",
+    )
+    sub.add_argument(
+        "--no-sweep",
+        dest="no_sweep",
+        action="store_true",
+        help="no sweep for slips before round 1 or before the final round",
+    )
+    sub.add_argument(
+        "--sweep-share",
+        dest="sweep_share",
+        type=int,
+        default=SWEEP_SHARE,
+        help="the percent of the changed lines the fixes since round 1 must pass "
+        "for a sweep before the final round (default 30)",
     )
     sub.add_argument(
         "--rejudge",

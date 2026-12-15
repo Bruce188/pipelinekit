@@ -288,6 +288,14 @@ kit used to ship, so those parts are gone.
   N` adds to it. `start` on work that already has a judge result asks first,
   and goes on with `--rejudge` and the decision a new result would change.
 
+- Before round 1 the judge loop sweeps the work for slips: the new
+  `kit-sweeper` agent, read-only and on the builder's model, lists contradictions, stale pointers, a word
+  used two ways, gaps against the criteria and bugs in `sweep.md`, and the
+  builder fixes the list (a commit or a reason per item) before any judge
+  is briefed. A second sweep runs before the final round when the fixes
+  since round 1 changed over 30% of the change. `start --no-sweep` skips
+  it, `loop.py sweep save` and `sweep skip` drive it, and `status` shows it.
+
 ### File size limit
 
 - A hand-written file has at most 1,500 lines and 50,000 bytes, so one read

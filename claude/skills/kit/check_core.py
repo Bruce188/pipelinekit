@@ -235,8 +235,14 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md may only read: the kit's keys only, and one tools line."""
-    path = c.path("agents/kit-judge.md")
+    """kit-judge.md and kit-sweeper.md may only read."""
+    for name in READ_ONLY_AGENTS:
+        check_reads_only(c, name)
+
+
+def check_reads_only(c: Check, name: str) -> None:
+    """An agent that may only read: the kit's keys only, and one tools line."""
+    path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing
     try:
@@ -249,7 +255,7 @@ def check_judge_tools(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            "kit-judge.md has frontmatter keys other than name, description, "
+            f"{name} has frontmatter keys other than name, description, "
             "model and tools: run the installer",
         )
     if (
@@ -260,11 +266,11 @@ def check_judge_tools(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            "kit-judge.md does not have the kit's tools line "
+            f"{name} does not have the kit's tools line "
             f"({', '.join(JUDGE_TOOLS)}): run the installer",
         )
     elif not odd_keys:
-        c.add("install", "pass", "kit-judge.md only reads")
+        c.add("install", "pass", f"{name} only reads")
 
 
 def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:

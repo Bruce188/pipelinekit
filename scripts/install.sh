@@ -23,7 +23,7 @@ TS="$(date +%Y%m%d-%H%M%S)"
 SERENA_REF="${SERENA_REF:-9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop)
-KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md)
+KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-sweeper.md)
 # Skills whose tests/ stay in the repo; the same list as NO_TESTS_SKILLS in check_base.py.
 NO_TESTS_SKILLS=(judge-loop)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
@@ -42,8 +42,8 @@ usage() {
 pipelinekit v$VERSION
 Usage: bash scripts/install.sh [--no-serena] [--git-hooks|--no-git-hooks] [--help]
 
-Copies hooks, git hooks, skills, the agents kit-planner, kit-builder and
-kit-judge, and config into \$CLAUDE_HOME (default ~/.claude),
+Copies hooks, git hooks, skills, the agents kit-planner, kit-builder,
+kit-judge and kit-sweeper, and config into \$CLAUDE_HOME (default ~/.claude),
 removes unmodified files that older kit versions installed, renders CLAUDE.md,
 merges hook wiring, permissions (deny/ask) and attribution-off into
 settings.json (backing it up first), installs global git hooks (asks first),
@@ -109,7 +109,7 @@ elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
     die "could not move your own skills/frontend-design to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
-# agents/ is the user's folder too: only the kit's three files are touched. A
+# agents/ is the user's folder too: only the kit's four files are touched. A
 # link is removed (never followed). A file the last install did not list in its
 # manifest, that differs from the kit's and that is no committed version of it
 # (an install that stopped before its manifest leaves the kit's old text) is
@@ -415,5 +415,5 @@ log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 # is shown either way; a failed verification still fails the install.
 rc=0
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" || rc=$?
-log "start a new session to load the agents (kit-planner, kit-builder, kit-judge)"
+log "start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-sweeper)"
 exit "$rc"

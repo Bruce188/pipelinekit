@@ -43,7 +43,7 @@ KIT_SKILLS = (
     "ship",
 )
 # A test keeps it equal to claude/agents/ and to the installer's list.
-KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md")
+KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md", "kit-sweeper.md")
 # Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
 NO_TESTS_SKILLS = ("judge-loop",)
 # The judge reads and never writes or runs anything.
@@ -51,6 +51,8 @@ JUDGE_TOOLS = ("Read", "Grep", "Glob")
 # The keys kit-judge.md may have; any other (hooks, mcpServers,
 # permissionMode, ...) can give the judge more than its tools line says.
 JUDGE_KEYS = ("name", "description", "model", "tools")
+# The agents that may only read: JUDGE_KEYS, and the tools line JUDGE_TOOLS.
+READ_ONLY_AGENTS = ("kit-judge.md", "kit-sweeper.md")
 PLACEHOLDERS = ("${USER_NAME}", "${USER_EMAIL}", "${CLAUDE_HOME}")
 SECTIONS = (
     ("install", "Install"),

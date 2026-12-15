@@ -34,8 +34,10 @@ OUTCOME_WORDS = {
     "skip": "skipped without a judge",
     "spent": "stopped at its token budget",
 }
-AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
-FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge", "kit-sweeper")
+FALLBACK_SENTENCE = (
+    "fallback: the judge and the sweeper are not limited to reading by their tools"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5
@@ -43,6 +45,9 @@ MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
 # The token budget of a loop in weighted tokens; see loop_budget.py.
 DEFAULT_TOKEN_BUDGET = 2_500_000
+# The sweep before the final round: when the fixes since round 1 changed more
+# than this percent of the changed lines.
+SWEEP_SHARE = 30
 MIN_TOKEN_BUDGET = 10_000
 # Sizes are decimal, as the messages name them: a kB is 1000 bytes.
 KB = 1000

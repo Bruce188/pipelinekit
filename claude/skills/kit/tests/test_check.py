@@ -357,6 +357,19 @@ def test_installed_agents_pass(kit):
     for name in check_py.KIT_AGENTS:
         assert f"[pass] agent: {name}" in out
     assert "[pass] kit-judge.md only reads" in out
+    assert "[pass] kit-sweeper.md only reads" in out
+
+
+def test_a_sweeper_that_can_write_fails(kit):
+    sweeper = kit["home"] / "agents" / "kit-sweeper.md"
+    text = sweeper.read_text()
+    assert text.count(JUDGE_TOOLS_LINE) == 1
+    wide = "tools: Read, Grep, Glob, Write\n"
+    sweeper.write_text(text.replace(JUDGE_TOOLS_LINE, wide))
+    rc, out = check(kit, "--quick")
+    assert rc == 1
+    assert NO_TOOLS_LINE.replace("kit-judge", "kit-sweeper") in out
+    assert NO_TOOLS_LINE not in out
 
 
 @pytest.mark.parametrize("mode", [(), ("--quick",)])
@@ -748,6 +761,7 @@ def test_manifest_describes_the_install(kit):
         "agents/kit-planner.md",
         "agents/kit-builder.md",
         "agents/kit-judge.md",
+        "agents/kit-sweeper.md",
     ):
         assert rel in files
     assert all(files.values()), "a file was listed but not installed"
