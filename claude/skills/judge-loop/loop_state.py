@@ -534,6 +534,21 @@ def stack_fields_ok(st):
     )
 
 
+def budget_fields_ok(st):
+    """The token budget: optional, but a loop stopped at it has one."""
+    budget = st.get("token_budget")
+    if budget is None:
+        return st.get("outcome") != "spent"
+    return (
+        isinstance(budget, dict)
+        and set(budget) == {"limit", "input"}
+        and is_type(budget["limit"], int)
+        and is_type(budget["input"], int)
+        and MIN_TOKEN_BUDGET <= budget["limit"] <= MAX_TOKENS
+        and 0 <= budget["input"] <= MAX_TOKENS
+    )
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -659,7 +674,7 @@ def state_ok(st, kind, name, git):
         return False
     if not all(isinstance(entry, dict) for entry in st["switches"]):
         return False
-    return closed_fields_ok(st) and stack_fields_ok(st)
+    return closed_fields_ok(st) and stack_fields_ok(st) and budget_fields_ok(st)
 
 
 class Loop:
