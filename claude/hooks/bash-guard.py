@@ -117,9 +117,7 @@ NEVER_STAGE = os.path.join(CLAUDE_HOME, "config", "never-stage.txt")
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
-OVERRIDE_NAME = re.compile(
-    r"ALLOW_MAIN_PUSH|ALLOW_PR_MERGE_PUSH|PIPELINEKIT_ALLOW_SECRET"
-)
+OVERRIDE_NAME = re.compile(r"ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET")
 # The variables that decide which global and system git config git reads.
 CONFIG_NAME = re.compile(r"HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*")
 
@@ -418,8 +416,31 @@ def split_git(
     return sub, argv[i + 1 :], cwd
 
 
-# Settings that make a plain `git push` push every branch, main too.
+# Settings that can make a plain `git push` force, mirror or push every
+# branch, main too, when given one of the values push_setting_is_risky names.
 PUSH_ALL_KEY = re.compile(r"(?i)remote\..+\.(push|mirror)|push\.default")
+GIT_FALSE = {"false", "no", "off", "0"}
+
+
+def push_setting_is_risky(key: str, value: str) -> bool:
+    """Whether setting `key` to `value` lets a plain push force, mirror or
+    reach main/master: push.default=matching, a true remote.<name>.mirror, or
+    a remote.<name>.push refspec with +, a wildcard, a bare : or main/master
+    as its target. A value known only at run time counts as risky."""
+    if not PUSH_ALL_KEY.fullmatch(key):
+        return False
+    value = value.strip()
+    if "$" in value or "`" in value:
+        return True
+    key = key.lower()
+    if key == "push.default":
+        return value.lower() == "matching"
+    if key.endswith(".mirror"):
+        return value.lower() not in GIT_FALSE
+    if value.startswith("+") or "*" in value or value in ("", ":"):
+        return True
+    target = value.rpartition(":")[2]
+    return target.removeprefix("refs/heads/") in PROTECTED_BRANCHES
 
 
 def check_setting(
@@ -448,7 +469,7 @@ def check_setting(
         )
     if by_name:
         value = ctx["vars"].get(value, os.environ.get(value, ""))
-    if PUSH_ALL_KEY.fullmatch(key):
+    if push_setting_is_risky(key, value):
         raise Block(f"git -c {key} may push main/master too", "git.push-all")
     if key.startswith("alias."):
         defs[key[6:]] = value
@@ -870,7 +891,11 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
             "git.config-hookspath",
         )
     unset = opts & {"unset", "unset-all", "remove-section"}
-    if positional and not unset and PUSH_ALL_KEY.fullmatch(positional[0]):
+    if (
+        len(positional) >= 2
+        and not unset
+        and push_setting_is_risky(positional[0], positional[1])
+    ):
         raise Block("this git config setting may push main/master too", "git.push-all")
     if opts & {"global", "system"}:
         raise Block(

@@ -23,7 +23,6 @@ GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"
 for _k in (
     "PIPELINEKIT_ALLOW_SECRET",
     "ALLOW_MAIN_PUSH",
-    "ALLOW_PR_MERGE_PUSH",
     "GIT_DIR",
     "GIT_INDEX_FILE",
 ):
@@ -117,8 +116,28 @@ CASES = [
     ("git config remote.origin.mirror true", "block git.push-all"),
     ("git config push.default matching", "block git.push-all"),
     ("git config --global Push.Default matching", "block git.push-all"),
-    ("git config --add remote.origin.push refs/heads/x", "block git.push-all"),
-    ("git config --replace-all remote.origin.push x", "block git.push-all"),
+    (
+        "git config --add remote.origin.push refs/heads/x:refs/heads/main",
+        "block git.push-all",
+    ),
+    ("git config --replace-all remote.origin.push '*'", "block git.push-all"),
+    ("git config remote.origin.push :", "block git.push-all"),
+    ("git config remote.origin.push :master", "block git.push-all"),
+    ("git config remote.origin.push main", "block git.push-all"),
+    ("git -c remote.origin.mirror push", "block git.push-all"),
+    ("git -c remote.origin.mirror=yes push", "block git.push-all"),
+    ("git config push.default $MODE", "block git.push-all"),
+    # values that push one named branch, or nothing, without force
+    ("git config push.default simple", "allow"),
+    ("git config push.default current", "allow"),
+    ("git config push.default upstream", "allow"),
+    ("git config push.default nothing", "allow"),
+    ("git -c push.default=simple push origin feat", "allow"),
+    ("git config remote.origin.mirror false", "allow"),
+    ("git -c remote.origin.mirror=off push origin feat", "allow"),
+    ("git config --add remote.origin.push refs/heads/x", "allow"),
+    ("git config --replace-all remote.origin.push feat:feat", "allow"),
+    ("git -c remote.origin.push=refs/heads/feat:refs/heads/feat push", "allow"),
     ("git config set remote.origin.mirror true", "block git.push-all"),
     ("git config --get remote.origin.push", "allow"),
     ("git config remote.origin.push", "allow"),
@@ -154,19 +173,6 @@ def test_force_push_and_aliases(env, cmd, want):
     assert verdict(env, cmd) == want
 
 
-# The pre-push override for a pull request's merge push is the human's, like
-# ALLOW_MAIN_PUSH: an agent may not set it or name it in a command that runs git.
-OVERRIDE = "block git.override-variable"
-PR_MERGE_OVERRIDE = [
-    ("ALLOW_PR_MERGE_PUSH=1 git push origin feat", OVERRIDE),
-    ("export ALLOW_PR_MERGE_PUSH=1; git push origin feat", OVERRIDE),
-    ("env ALLOW_PR_MERGE_PUSH=1 git push origin feat", OVERRIDE),
-    ("n=ALLOW_PR_MERGE_PUSH; git push origin feat", OVERRIDE),
-    ("bash -c 'ALLOW_PR_MERGE_PUSH=1 git push origin feat'", OVERRIDE),
-    ("git commit -m 'docs: explain ALLOW_PR_MERGE_PUSH=1'", "allow"),
-]
-
-
-@pytest.mark.parametrize("cmd,expected", PR_MERGE_OVERRIDE)
-def test_the_pr_merge_override_is_the_humans(env, cmd, expected):
-    assert verdict(env, cmd) == expected
+# Only the overrides a hook reads are refused; another ALLOW_ name is plain text.
+def test_a_variable_no_hook_reads_is_not_an_override(env):
+    assert verdict(env, "ALLOW_PR_MERGE_PUSH=1 git push origin feat") == "allow"

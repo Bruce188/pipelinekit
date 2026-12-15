@@ -1036,7 +1036,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.override-variable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Setting a human-only override such as <code>ALLOW_MAIN_PUSH</code> or <code>ALLOW_PR_MERGE_PUSH</code>, naming one anywhere in a command that runs git, or a variable name built at run time</td>
+<td>Setting a human-only override such as <code>ALLOW_MAIN_PUSH</code>, naming one anywhere in a command that runs git, or a variable name built at run time</td>
 </tr>
 <tr>
 <td><code>git.remote-change</code></td>
@@ -1060,7 +1060,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-all</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>, or <code>remote.&lt;name&gt;.push</code>, <code>remote.&lt;name&gt;.mirror</code> or <code>push.default</code> set with <code>-c</code> or written with <code>git config</code></td>
+<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>, or, set with <code>-c</code> or written with <code>git config</code>, <code>push.default=matching</code>, a true <code>remote.&lt;name&gt;.mirror</code>, or a <code>remote.&lt;name&gt;.push</code> refspec with <code>+</code>, a wildcard, a bare <code>:</code> or main/master as its target</td>
 </tr>
 <tr>
 <td><code>git.force-push</code></td>
