@@ -79,8 +79,15 @@ def show_branch(name):
 
 # ---------------------------------------------------------------- switch lines
 
-SWITCH = re.compile(r"(judge loop|judge rounds|judges):[ \t]*(.*?)[ \t]*", re.I | re.A)
-KEYS = {"judge loop": "Judge loop", "judge rounds": "Judge rounds", "judges": "Judges"}
+SWITCH = re.compile(
+    r"(judge loop|judge rounds|judges|stacks):[ \t]*(.*?)[ \t]*", re.I | re.A
+)
+KEYS = {
+    "judge loop": "Judge loop",
+    "judge rounds": "Judge rounds",
+    "judges": "Judges",
+    "stacks": "Stacks",
+}
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -98,7 +105,7 @@ BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
-    if key == "Judge loop":
+    if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
