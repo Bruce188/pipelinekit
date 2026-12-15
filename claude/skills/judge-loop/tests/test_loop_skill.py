@@ -540,6 +540,44 @@ def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
     assert "built and self-reviewed" in text
 
 
+def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
+    text = flat(section(skill(), "Stacks"))
+    assert (
+        "A red lower branch (one whose CI fails) is fixed on its own branch "
+        "first and merged up once, through the branches above it; it is never "
+        "merged red into the pull requests above it."
+    ) in text
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_the_red_lower_branch_rule_is_repeated_with_the_stack_rules(rel):
+    text = plain(rel)
+    for words in (
+        "A red lower branch",
+        "is fixed on its own branch first and merged up once",
+        "never merged red into the pull requests above it",
+    ):
+        assert words in text, words
+
+
+def test_a_stack_lints_as_ci_does_before_every_push():
+    text = flat(section(skill(), "Stacks"))
+    assert (
+        "Before every push, run the lint commands the project's CI runs (in "
+        "pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, "
+        "exactly as CI runs them. A lint error in lines a branch changed is "
+        "fixed on that branch; one that comes from a branch below is fixed "
+        "there, as a red lower branch is."
+    ) in text
+
+
 NUMBER_WORDS = {10: "ten"}
 
 

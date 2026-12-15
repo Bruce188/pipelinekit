@@ -4,10 +4,7 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
-      - 'release/**'
+  pull_request:  # every base branch: a pull request stacked on another branch gets its checks too
   schedule:
     - cron: '17 5 * * 1'  # Mondays 05:17 UTC; GitHub runs it from the default branch only
   workflow_dispatch:

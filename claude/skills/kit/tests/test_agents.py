@@ -195,6 +195,30 @@ def test_the_fixer_rules(name):
         assert words in text, words
 
 
+LINT_RULE = (
+    "run the lint commands the project's CI runs (in pipelinekit: the `lint` "
+    "job of `.github/workflows/ci.yml`) locally, exactly as CI runs them"
+)
+
+
+def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
+    text = flat(parts("kit-builder.md")[1])
+    assert "Before every commit, " + LINT_RULE in text
+    assert "a push must never carry a lint error a local run would catch" in text
+    # Only this branch's own lines: a lint error from a branch below is fixed
+    # there, and in a fix pass this is the one fix no item has to name.
+    assert (
+        "A lint error in lines this branch changed is fixed here, in a fix pass "
+        "too, where it is the one fix no item has to name; one that comes from "
+        "a branch below is reported, not fixed here."
+    ) in text
+
+
+def test_the_planner_gets_no_lint_rule():
+    # The planner has no shell and never pushes; only the plan is its work.
+    assert "lint" not in flat(parts("kit-planner.md")[1])
+
+
 SHELL_RULES = ("shell commands", "run the whole suite", "run only the tests")
 
 
