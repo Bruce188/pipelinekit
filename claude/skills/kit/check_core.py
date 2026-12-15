@@ -531,6 +531,7 @@ GUARD_PROBES = (
         "curl into sh",
     ),
     ("sql", "psql", 'psql -c "DROP TABLE t"', "ask", "DROP TABLE through psql"),
+    ("wait", "while", "while true; do sleep 1; done", "warn", "a sleep loop"),
 )
 
 
@@ -545,7 +546,8 @@ def decision(rc: int | None, out: str) -> str:
         hook = as_dict(as_dict(json.loads(out)).get("hookSpecificOutput"))
     except ValueError:
         return "allow"
-    return hook.get("permissionDecision") or "allow"
+    warn = "warn" if "additionalContext" in hook else "allow"
+    return hook.get("permissionDecision") or warn
 
 
 def payload(tool: str, tool_input: dict, cwd: str) -> str:
