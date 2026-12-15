@@ -125,7 +125,8 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `sql.destructive` | `bash-guard` | ask | `DROP` or `TRUNCATE` sent to a database client |
 | `wait.poll-loop` | `bash-guard` | warn | A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks. Not logged. Lines starting with `sleep`, `while`, `until` or `for` reach the hook; others may not |
 | `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
-| `input.invalid`, `internal.crash` | `bash-guard`, `block-bare-repo-markers` | error | Unreadable input, or the hook failed: the command was not checked |
+| `input.invalid` | `bash-guard`, `block-bare-repo-markers` | error | The hook got input it could not read |
+| `internal.crash` | `bash-guard`, `block-bare-repo-markers` | error | The hook itself failed, so the command was not checked |
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing or gave no report |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
