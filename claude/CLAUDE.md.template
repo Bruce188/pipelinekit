@@ -34,6 +34,13 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 - File size: a hand-written file (code, tests, markdown) has at most 1,500 lines and 50,000 bytes, so one read returns it whole. New code that would take a file past that goes in a new file; do not split an existing longer file unless asked. Generated, vendored, lock and data files are exempt. The global `pre-commit` hook refuses a commit that adds a file over the limit or takes one past it.
 - A kit hook (`bash-guard.py`, `block-bare-repo-markers.py`, `commit-msg`, `pre-commit`, `pre-merge-commit`, `pre-push`) that blocks something unexpectedly or fails to start: run `/kit` to see what is broken before working around it. The same when a session starts with a `pipelinekit:` line about problems in the install.
 
+## Spending tokens
+
+- A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file for that job, `docs/loops/handoff-<name>.md` in the checkout the work ran in (`<name>`: the loop's name, or the stack's top branch with `/` turned into `-`; `docs/loops/` is never staged): the state, the open pull requests, the run ids and the next step. Start the next job in a new session in the same checkout; its first message gives the handoff file's full path, and it reads only that file.
+- Within a stack, the next piece after a merge goes on in the same session; once the whole loop, stack or phase has ended and nothing is running, the next job starts from the handoff.
+- Do not start a new job in a session that has already compacted: write the handoff file and start a new session.
+- A session that hands work to other sessions acts only on each one's final report, not on the note that session sends every time it ends a turn while still waiting on its own agents.
+
 ## Design
 
 - Before building or reshaping anything a person looks at, load the `frontend-design` skill: app or site UI, an HTML page or Artifact, a new `docs-writer` snippet or a change to its template, a chart or dashboard.
