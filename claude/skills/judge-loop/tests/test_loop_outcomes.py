@@ -279,13 +279,14 @@ def items_block(run):
 
 
 def two_rounds(sb, kind):
-    """Round 1 raises C1; questions.md changes; round 2 raises B1, C1 and N1."""
+    """Round 1 raises C1 and B0; questions.md changes; round 2 raises B1, C1 and N1.
+    B0 keeps the list open, so N1 is an item to fix, not a later one."""
     which = ("plan", "p1") if kind == "plan" else ("build", None)
     if kind == "plan":
         sb.start_plan()
     else:
         sb.start_build()
-    assert sb.judge({"general": nine("C1")}, *which).code == 1
+    assert sb.judge({"general": nine("C1", blocking=["B0"])}, *which).code == 1
     (sb.loopdir(*which) / "questions.md").write_text("Q: which way?\nA: this way.\n")
     if kind == "build":
         sb.change("app.py", 5, tag="r2")
@@ -367,7 +368,7 @@ def test_a_blocked_round_shows_its_blocking_item(sb):
 # Read modes -------------------------------------------------------------------
 
 
-def ten_and_nine(sb, kind):
+def ten_and_nine(sb, kind, tests=None):
     """Round 1: general gives a 10 and tests a 9, so the loop stays open."""
     sb.two_judges()
     which = ("plan", "p1") if kind == "plan" else ("build", None)
@@ -375,12 +376,13 @@ def ten_and_nine(sb, kind):
         sb.start_plan()
     else:
         sb.start_build()
-    assert sb.judge({"general": 10, "tests": nine("T1")}, *which).code == 1
+    tests = tests or nine("T1")
+    assert sb.judge({"general": 10, "tests": tests}, *which).code == 1
     return which
 
 
 def test_a_build_round_reads_the_changes(sb):
-    which = ten_and_nine(sb, "build")
+    which = ten_and_nine(sb, "build", nine("T1", blocking=("B1",)))
     sb.change("later.py", 2, tag="later")
     run = sb.run("brief")
     assert run.code == 0, run

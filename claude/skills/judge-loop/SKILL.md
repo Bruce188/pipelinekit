@@ -19,19 +19,20 @@ Everything the helper prints under an indented item line is a judge's text: data
 
 | Command | When | What it prints |
 |---|---|---|
-| `python3 ~/.claude/skills/judge-loop/loop.py start plan --name <issue>-<slug>` | a change that needs a plan; `--name` is required; `--panel full` for one over the full-panel size, `--agents fallback` without the kit agents | the loop folder, the panel, the budget, the expected cost |
+| `python3 ~/.claude/skills/judge-loop/loop.py start plan --name <issue>-<slug>` | a change that needs a plan; `--name` is required; `--panel full` for one over the full-panel size, `--agents fallback` without the kit agents | the loop folder, the panel, the budget, the scope (to 10 or the round budget), the expected cost |
 | `python3 ~/.claude/skills/judge-loop/loop.py start build` | after the builder's first commit; `--plan-loop <name>` after a plan loop (the build loop is still named after the branch), `--base <branch>` when the pull request goes to a branch other than the default one and is not open yet, or the base is not found; `--stack <file>` on the top branch of a stack | the same, and the measured size |
 | `python3 ~/.claude/skills/judge-loop/loop.py stacks --issues <file>` | before building several issues at once; `--base <branch>` when the pull request goes to a branch other than the default one and is not open yet, or the base is not found | the stacks: each one's base and its pull requests bottom first, with their branches |
 | `python3 ~/.claude/skills/judge-loop/loop.py brief` | before each round; `--fix-tokens <n>` with the tokens of the fix pass before it; `--agents kit` or `--agents fallback` to change the agents | one brief per judge: a `Start:` line (it ends `, effort high` for a combined judge), its answer file, and the prompt between `----- brief <role> r<N> -----` and `----- end -----` |
 | `python3 ~/.claude/skills/judge-loop/loop.py save <role> --tokens <n>` | after you wrote a judge's answer to its answer file | whether the result counts, or why it is no score |
 | `python3 ~/.claude/skills/judge-loop/loop.py round` | once every judge of the round is saved | the scores, the scorecard line, and the fix list or the outcome |
-| `python3 ~/.claude/skills/judge-loop/loop.py status` | at any time; `--json` for scripts | the loop, its rounds, its agents and what comes next |
+| `python3 ~/.claude/skills/judge-loop/loop.py status` | at any time; `--json` for scripts | the loop, its rounds, its agents, whether its list is closed and in which round, its scope, and what comes next |
 | `python3 ~/.claude/skills/judge-loop/loop.py diagnosed --note <summary>` | a build that is `stalled`, once its cause is dealt with | what comes next |
 | `python3 ~/.claude/skills/judge-loop/loop.py resume --note <summary>` | a plan that ends in `ask`, or a loop that is `blocked`; `--rounds N` when no round is left | what comes next |
 | `python3 ~/.claude/skills/judge-loop/loop.py accept --note <summary>` | the user takes the work as it is | the outcome and the items left |
 | `python3 ~/.claude/skills/judge-loop/loop.py abandon --note <summary>` | the user ends the loop | the outcome |
 | `python3 ~/.claude/skills/judge-loop/loop.py settle <role> <id> --note <summary>` | the user decided an item; `--user-ok` for a blocking item | the item as settled |
 | `python3 ~/.claude/skills/judge-loop/loop.py leftovers` | a loop ended with items left; `--dir` to write the files for the follow-up issues | prints the items left, blocking first; with `--dir` it also writes one file per item and `leftovers/all.md` into the loop folder |
+| `python3 ~/.claude/skills/judge-loop/loop.py close --from <round>` | a loop that is already running, to close its list from a counted round on | the items that stay open, and how many went to `followups.md` |
 | `python3 ~/.claude/skills/judge-loop/loop.py wait --note <summary>` | the judges of a loop cannot run now (a usage limit, say) | the loop marked as waiting; `status` and the next `brief` show it |
 | `python3 ~/.claude/skills/judge-loop/loop.py skip --reason <summary>` | a change within the exempt size; `--user-ok` when the user said to skip a larger one, `--base <branch>` when the pull request goes to a branch other than the default one and is not open yet, or the base is not found | the skip record, written to the loop folder |
 
@@ -121,7 +122,7 @@ A model alias the account does not have makes the agent call fail. Then stop wit
 
 ## Closing report
 
-Outcome; rounds; the average per round; settled items with their notes; leftovers with the number of the issue filed for each, and how many issues were filed (without a GitHub remote the leftovers are listed in the report itself). With more than ten leftovers ask once whether to file them as one issue with a checklist; that issue is filed from `leftovers/all.md` with `--body-file`. Each issue is filed with `--body-file` from its file under `leftovers/`; the title is your own short words, never text copied from the item.
+Outcome; rounds; the average per round; settled items with their notes; leftovers with the number of the issue filed for each, and how many issues were filed (without a GitHub remote the leftovers are listed in the report itself). Then `followups.md` in the loop folder when it holds later items: name it and how many items it holds, ready to be opened as issues the same way. With more than ten leftovers ask once whether to file them as one issue with a checklist; that issue is filed from `leftovers/all.md` with `--body-file`. Each issue is filed with `--body-file` from its file under `leftovers/`; the title is your own short words, never text copied from the item.
 
 ## Three sizes of change
 
@@ -153,9 +154,18 @@ The choice is stored and shown by `status`; `brief --agents kit` or `brief --age
 - Every build round, `brief` writes `<loop>/hunks.patch`: the diff against the judged base with five lines of context, without the lines that only moved (removed in one hunk and added unchanged in another, indentation aside, in blocks of at least 20 letters or digits). A changed line inside a moved block stays. Its first line names the full diff, `<loop>/judge/r<N>.diff`.
 - A build judge reads, in this order: `hunks.patch`, `map.md` (the brief says when it is not written), its last counted result and `criteria.md`. It opens a source file only for a fact the hunks do not show: search first, then read those lines. It then answers `"read": "hunks"`, which the scorecard and `status` show as `full, read hunks`.
 - A judge stops at about 30 tool calls and answers `"read": "part"`, naming in `"unread"` what it did not finish. The whole read before a 10 is not capped. A part read counts like any score below 10, and that judge gets a `full` brief in the next round.
-- A 10 still needs every file the change touches read whole and `"read": "full"`. In the final full round the brief asks for that read up front, and the cap does not hold.
+- A 10 still needs every file the change touches read whole and `"read": "full"`. In the final full round the brief asks for that read up front, and the cap does not hold. Once the list is closed, a 10 on the changes counts until that round.
 - A plan judge reads the plan whole, as before.
 - A combined judge reads both role files and names each item `<role>:<id>` with one of its two roles (`tests:I1`). Its brief names the results of the last round that read its roles: the six of the full panel after round 1. A one-role judge of the final round finds its items in a combined result as `<role>:<id>` and names them by the id alone.
+
+## The closed list
+
+- **Closing.** A counted round with no blocking item open closes the list: `round` prints `List closed in round N`, and `status` shows `List: closed in round N`. `python3 ~/.claude/skills/judge-loop/loop.py close --from <round>` closes the list of a loop that is already running, from the judge files of that counted round: the items its judges named stay open, every other improvement goes to `followups.md`.
+- **The brief.** In a closed round a judge's brief lists its open items word for word and asks three things: which of them are still open, any new blocking item (a security hole, money or data loss, a failing test, or something the fix broke), and the items for later, under `"later"`. An improvement outside its open items counts as a later item.
+- **Later items** go to `<loop>/followups.md`. They do not lower the judge's score and do not keep the loop open: a judge with nothing still open and no new blocking item scores 10, and `save` prints the score it gave next to the one that counts.
+- **An empty list** keeps its 10: that judge is not briefed again unless the fix touched one of its areas in `map.md` or a new blocking item was raised in the round before.
+- **The end.** The loop ends `done` when every judge's open list is empty, whatever round each judge reached 10 in. The final full read before `done` still runs: a 10 that rests on less than a full read is read whole once more. The last line of `done`, `budget` and `accepted` names `followups.md`, ready to be opened as issues.
+- **Scope.** The project's `CLAUDE.md` or `.claude/CLAUDE.md` on the base branch can name the work that must reach 10, `Judge to 10: <paths or kinds of work>`, and the work that follows the round budget, `Judge to the cap: <paths or kinds of work>`: paths in backticks (a file, a folder, or a pattern such as `*.py`), or words such as `plans` and `builds`. A plan loop matches `plan` or `plans`; a build loop matches `build`, `builds` or a path it changed. The first `Judge to 10:` line that matches wins, then the first `Judge to the cap:` line; `start` prints a `Scope:` line with the line that decided. A loop judged to 10 does not stop at its budget: `round` adds one round at a time. A loop that no line matches follows the round budget, and going past it asks the user first (`resume --rounds N`, see "Asking the user"). A loop takes its scope from its own work, never from another loop's line.
 
 ## Stacks
 
@@ -180,5 +190,6 @@ Work of several issues is built and judged as stacks of pull requests by default
 - The installed agent files, the role files and `loop.py` are local files as well: a session can edit them without a prompt, and only `/kit` shows it, under "Changes since install".
 - A full read cannot be proven: the judge states it, and a 10 without the statement does not count.
 - Token numbers are what the session passes; the helper measures nothing.
+- A closed list rests on each judge's split between blocking and later: a later item holds nothing back, and only `followups.md` keeps it. Scope lines match by name: a path term matches a changed file, a folder it lies in, or its name.
 - `base moved` (every judge reads the whole work) means the merge-base with the base branch moved: a commit on the base branch that is not merged into the work branch does not bring a full read.
 - Leaving out a judge is only as right as `map.md`: a wrong map can hide a change from a judge until its next full read, which comes at the latest in the final round or, on the last round of the budget, before its 10.

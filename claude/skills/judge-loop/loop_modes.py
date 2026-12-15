@@ -227,11 +227,19 @@ def decide_modes(loop, n, moved, work, areas, judges):
 
     A judge starts from the last round that read every role it covers, by itself
     or by another panel's judges; only a judge that gave that 10 itself is
-    skipped."""
+    skipped. Once the list is closed, a judge at 10 is skipped in every round,
+    the last one too, unless the change touched its area or a new blocking item
+    was raised."""
     st = loop.st
     if n == 1 or moved:
         return {judge: "full" for judge in judges}
     last = n >= st["budget"]
+    closed = bool(st.get("closed"))
+    prev = st["rounds"][-1]["n"] if st["rounds"] else 0
+    raised = closed and any(
+        item["kind"] == "blocking" and item["first"] == prev and effective_open(item)
+        for item in st["items"].values()
+    )
     changed = {}
     modes = {}
     for judge in judges:
@@ -243,18 +251,19 @@ def decide_modes(loop, n, moved, work, areas, judges):
         seen = seen_by(rnd, judge)
         own = judge in seen
         ten = all(rnd["scores"][other] == 10 for other in seen)
+        full = all(rnd.get("read", {}).get(other, "full") == "full" for other in seen)
         if any(rnd.get("read", {}).get(other) == "part" for other in seen):
             modes[judge] = "full"
-        elif own and ten and same_work(loop.kind, rnd, work):
+        elif own and ten and full and same_work(loop.kind, rnd, work):
             modes[judge] = "skipped"
         elif st.get("final"):
             modes[judge] = "full"
-        elif own and ten and loop.kind == "build" and not last:
+        elif own and ten and loop.kind == "build" and (closed or not last):
             if rnd["commit"] not in changed:
                 changed[rnd["commit"]] = changed_names(loop.ctx, rnd["commit"])
             mine = set(covers(judge))
             hit = any(mine & roles_of(p, areas) for p in changed[rnd["commit"]])
-            modes[judge] = "changes" if hit else "skipped"
+            modes[judge] = "changes" if hit or raised else "skipped"
         else:
             modes[judge] = "changes"
     if all(mode == "skipped" for mode in modes.values()):

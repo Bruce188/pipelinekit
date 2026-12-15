@@ -176,7 +176,8 @@ def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb):
 
 def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     start_stack(sb)
-    sb.judge(tens(**{ROLE: nine_on(21)}))
+    blocked = result(9, blocking=[item("B1", pr=21)])  # keeps the list open
+    sb.judge(tens(**{ROLE: blocked}))
     sb.change("b.py", 5, tag="fixed")
     run = sb.run("brief")
     assert run.code == 0, run
