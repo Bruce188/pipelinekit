@@ -279,8 +279,9 @@ def test_the_brief_maps_the_stack(sb):
     assert "b.py" in second and "/a.py" not in second
     _, prompt = brief_of(run, ROLE, 1)
     assert any(f"{ROOT}/stack.md" in line for line in prompt)
-    assert loop.STACK_READ_ORDER in prompt and loop.READ_ORDER not in prompt
-    assert loop.STACK_READ_ORDER.startswith(
+    order = loop.STACK_READ_ORDER.format(hunks="hunks.patch")
+    assert order in prompt and loop.READ_ORDER.format(hunks="hunks.patch") not in prompt
+    assert order.startswith(
         "Read these first, in this order: stack.md, hunks.patch, "
     )
     assert (

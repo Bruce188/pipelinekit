@@ -161,8 +161,10 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         if st.get("stack"):
             lines += stack_prompt(loop)
         lines += [
-            STACK_READ_ORDER if st.get("stack") else READ_ORDER,
-            f"The changed hunks, moved lines left out: {rel}/hunks.patch",
+            (STACK_READ_ORDER if st.get("stack") else READ_ORDER).format(
+                hunks=hunks_file(st, role)
+            ),
+            hunks_line(st, rel, role),
             areas,
             last,
             criteria,
@@ -274,6 +276,21 @@ def build_work(loop, n):
     return {"round": n, "commit": head, "base_sha": base}, base != before
 
 
+def write_inputs(loop, n, work):
+    """The judges' input of a build round, built again at every brief from the
+    work it was briefed for: the full diff, the hunks and the stack map."""
+    ctx, st = loop.ctx, loop.st
+    full = f"{loop.rel}/judge/r{n}.diff"
+    loop.write(f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"]))
+    final = bool(st.get("final"))
+    hunks = Hunks(ctx, work["base_sha"], work["commit"], full)
+    st["pending"].pop("tests_apart", None)
+    if write_hunks(loop, "hunks.patch", hunks, final):
+        st["pending"]["tests_apart"] = True
+    if st.get("stack"):
+        write_stack(loop, n, work)
+
+
 def holding_items(st, rows):
     """The open items that keep a judge below 10 and have no answered: or owner:
     row in changes.md for their role's last counted round or later."""
@@ -372,10 +389,13 @@ def cmd_brief(args):
     if not same and not moved:
         unchanged_check(loop, work, agents, rows)
     stale = bool(pending) and not same
+    shifted = moved_lines(st, pending, work) if stale and loop.kind == "build" else []
     if stale:
         pending = {}
     if moved:
         say(f"base moved: {short(round_base(st))} -> {short(work['base_sha'])}")
+    for line in shifted:
+        say(line)
     for note in missing_area_notes(loop):
         say(note)
     kept = bool(pending)
@@ -420,22 +440,13 @@ def cmd_brief(args):
         loop.mkdir("judge/in")
         if loop.kind == "plan":
             loop.write(f"plan.r{n}.md", plan)
-        else:
-            loop.write(
-                f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"])
-            )
-            full = f"{loop.rel}/judge/r{n}.diff"
-            loop.write(
-                "hunks.patch",
-                hunks_text(ctx, work["base_sha"], work["commit"], full),
-            )
-            if st.get("stack"):
-                write_stack(loop, n, work)
         for role, mode in modes.items():
             if mode == "changes":
                 write_delta(loop, role, n)
         if st["rounds"]:
             waiting = print_notes(st, rows)
+    if loop.kind == "build":
+        write_inputs(loop, n, work)
     if agents_changed:
         agents_note(args.agents)
     st.pop("waiting", None)
@@ -658,7 +669,20 @@ def no_score(role, why):
 
 
 def check_work(loop):
-    pending = loop.st["pending"]
+    st = loop.st
+    pending = st["pending"]
+    if loop.kind == "build" and st.get("stack"):
+        now = heads_now(loop.ctx, st)
+        shifted = moved_branches(st, pending, now)
+        if shifted:
+            for line in moved_lines(st, pending, now):
+                say(line)
+            names = ", ".join(show_branch(branch) for branch, _, _ in shifted)
+            raise Exit(
+                2,
+                f"Refused: {names} moved after the judges were briefed. "
+                "Next: loop.py brief, then judge again.",
+            )
     if loop.kind == "build":
         changed = loop.ctx.head() != pending["commit"] or loop.ctx.dirty()
     else:

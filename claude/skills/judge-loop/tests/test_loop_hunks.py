@@ -257,10 +257,11 @@ def test_a_normal_round_reads_the_hunks_first(sb):
     run = sb.run("brief")
     _, prompt = brief_of(run, "general", 1)
     text = "\n".join(prompt)
-    assert loop.READ_ORDER in prompt
+    order = loop.READ_ORDER.format(hunks="hunks.patch")
+    assert order in prompt
     in_order(
         prompt,
-        loop.READ_ORDER,
+        order,
         f"{REL}/hunks.patch",
         f"{REL}/map.md",
         "there is no result of yours before it",
