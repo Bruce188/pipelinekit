@@ -90,7 +90,7 @@ def test_every_command_of_the_helper_is_named():
         cwd=HERE,
     ).stdout
     names = re.search(r"\{([a-z,]+)\}", out).group(1).split(",")
-    assert len(names) == 12, names
+    assert len(names) == 14, names
     text = skill()
     for name in names:
         assert f"{LOOP} {name}" in text, name
@@ -486,6 +486,21 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "removed in one hunk and added unchanged in another",
     ):
         assert words in text, words
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
+    text = plain(rel)
+    assert "a self-review" in text
+    assert "built and self-reviewed" in text
 
 
 NUMBER_WORDS = {10: "ten"}

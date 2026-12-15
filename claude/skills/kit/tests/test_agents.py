@@ -255,6 +255,17 @@ def test_the_judge_reads_the_hunks_and_stops_at_the_cap():
         assert words in text, words
 
 
+def test_the_judge_of_a_stack_reads_stack_md_first_and_names_the_pull_request():
+    text = flat(parts("kit-judge.md")[1])
+    for words in (
+        "A stack brief judges a stack of pull requests: read `stack.md` before "
+        "`hunks.patch`.",
+        'Every item names the pull request it belongs to in `"pr"`',
+        "`pr` (in a stack brief, on every item)",
+    ):
+        assert words in text, words
+
+
 def test_the_judge_answer():
     _, body = parts("kit-judge.md")
     for phrase in (

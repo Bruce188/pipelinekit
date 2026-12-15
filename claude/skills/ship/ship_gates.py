@@ -18,6 +18,7 @@ try:
 except ImportError:  # before Python 3.11
     tomllib = None
 
+import ship_stack
 from ship_base import *
 from ship_behind import base_gate
 from ship_judged import judged_gate
@@ -882,6 +883,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
             base_gate(repo, pr, base),
             judged_gate(repo, repo.head, ""),
             tested_gate(repo, repo.head),
+            skipped("stack"),
             skipped("ci"),
         ]
     # First, because it fetches the base branch, which the policy gate reads.
@@ -897,6 +899,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         up_to_date,
         judged_gate(repo, pr.get("headRefOid") or "", pr.get("baseRefName") or ""),
         tested_gate(repo, pr.get("headRefOid") or ""),
+        ship_stack.stack_gate(repo, pr, gate),
         ci_gate(pr, repo.expects_checks() and not no_checks_ok),
     ]
 

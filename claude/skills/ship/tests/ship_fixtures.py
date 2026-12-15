@@ -103,6 +103,14 @@ elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
     print(json.dumps(state.get("release_prs", [])))
+elif kind == ["pr", "list"] and "--base" in args and "open" in args:
+    print(json.dumps(state.get("stacked", [])))
+elif kind == ["pr", "edit"] and "--base" in args:
+    if state.get("edit_error"):
+        sys.exit(state["edit_error"])
+elif kind == ["pr", "update-branch"]:
+    if state.get("update_error"):
+        sys.exit(state["update_error"])
 elif kind == ["pr", "edit"]:
     if state.get("edit_error"):
         sys.exit(state["edit_error"])
