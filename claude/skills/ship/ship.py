@@ -131,9 +131,15 @@ def cmd_prepare(args, repo):
 
 
 def grace_seconds(args, repo, base=None):
-    """How long to wait for the first check of a pull request into `base`."""
+    """How long to wait for the first check of a pull request into `base`.
+
+    No time where no workflow runs for it, or where --allow-no-checks says none
+    runs for this change: a check that does show up is still waited for.
+    """
     if args.grace is not None:
         return args.grace
+    if getattr(args, "allow_no_checks", False):
+        return 0
     return FIRST_CHECK if repo.expects_checks(base) else 0
 
 
@@ -165,11 +171,11 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
 
     Returns (ci gate, pull request). `grace` is how long to wait for the first
     check to show up, and for GitHub to see a push, before judging; None takes
-    the default for the pull request's base. No check at all is a failure
-    when a workflow here runs on pull requests or on pushes to this branch,
-    unless the caller says that none of them runs for this change. A head
-    commit that asks GitHub to skip the workflows fails at once: no check will
-    come.
+    the default for the pull request's base, no time where no check is
+    expected. No check at all is a failure when a workflow here runs on pull
+    requests or on pushes to this branch, unless the caller says that none of
+    them runs for this change. A head commit that asks GitHub to skip the
+    workflows fails at once: no check will come.
     """
     expected = None
     skip = ""
@@ -184,7 +190,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
             expected = repo.expects_checks(base) and not no_checks_ok
             skip = skip_asked(repo, repo.head) if expected else ""
             if grace is None:
-                grace = FIRST_CHECK if repo.expects_checks(base) else 0
+                grace = FIRST_CHECK if expected else 0
         waited = time.monotonic() - start
         seen = pr.get("headRefOid") == repo.head
         passed, failed, pending = sort_checks(
@@ -553,7 +559,8 @@ def build_parser():
             default=None,
             metavar="S",
             help="how long to wait for the first check to show up "
-            f"(default {FIRST_CHECK} where {RUNS_HERE}, else 0)",
+            f"(default {FIRST_CHECK} where {RUNS_HERE} and --allow-no-checks "
+            "is not given, else 0)",
         )
     for cmd in (status, wait, merge):
         cmd.add_argument(
