@@ -38,6 +38,9 @@
   (`"${CLAUDE_SKILL_DIR}/check.py"`, `update.py plan`, `ship.py`, in quotes so
   that a home with a space works), no longer any script whose path ends the
   same way; the components page lists what each skill runs without asking.
+- ship: the `judged` gate reads a user-level `CLAUDE.md` that is a link,
+  through the same reader as the `policy` gate; a link to a named pipe, a
+  folder or nothing is named in one line by both gates.
 
 ## 0.1.0 — 2026-11-03
 
