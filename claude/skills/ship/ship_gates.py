@@ -20,7 +20,7 @@ except ImportError:  # before Python 3.11
 
 from ship_base import *
 from ship_behind import base_gate
-from ship_ci import RUNS_HERE
+from ship_ci import RUNS_HERE, RUNS_ON_PRS
 from ship_judged import MAX_TEXT_FILE, judged_gate, user_file
 from ship_links import linked_gate
 
@@ -52,6 +52,15 @@ def sort_checks(rollup):
         else:
             failed.append(item)
     return passed, failed, pending
+
+
+def ran_checks(pr):
+    """The checks that ran on the pull request; a skipped one did not."""
+    return [
+        item
+        for item in pr.get("statusCheckRollup") or []
+        if (item.get("conclusion") or item.get("state") or "").upper() != "SKIPPED"
+    ]
 
 
 def check_names(items):
@@ -882,12 +891,15 @@ def tested_gate(repo, head):
     return gate("tested", "pass", f"round {n} passed on {short(head)} ({tester})")
 
 
-def ci_gate(pr, expected=False):
+def ci_gate(pr, expected=False, prs=False):
     """CI as it stands now.
 
     `expected`: a workflow here runs on the pull request or on pushes to its
     branch, so a pull request without a single check has not been picked up
-    yet; that is not a pass.
+    yet; that is not a pass. `prs`: a workflow here runs on pull requests into
+    its base, so marking a draft ready can start one. Then a draft whose
+    checks were all skipped is not a pass either: `merge` marks it ready and
+    waits for a check that really runs. A push workflow does not start then.
     """
     passed, failed, pending = sort_checks(pr.get("statusCheckRollup"))
     if failed:
@@ -907,6 +919,13 @@ def ci_gate(pr, expected=False):
             "pending",
             f"no check has shown up yet, and {RUNS_HERE}",
         )
+    if prs and pr.get("isDraft") and not ran_checks(pr):
+        detail = (
+            f"only skipped checks on the draft ({check_names(passed)}), and "
+            f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
+            "and waits for one"
+        )
+        return gate("ci", "pending", detail)
     if not passed:
         return gate("ci", "pass", "no CI checks on this pull request")
     return gate("ci", "pass", f"{count(len(passed), 'check')} finished, none failed")
@@ -945,7 +964,11 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         up_to_date,
         judged_gate(repo, pr.get("headRefOid") or "", pr.get("baseRefName") or ""),
         tested_gate(repo, pr.get("headRefOid") or ""),
-        ci_gate(pr, repo.expects_checks(pr.get("baseRefName")) and not no_checks_ok),
+        ci_gate(
+            pr,
+            repo.expects_checks(pr.get("baseRefName")) and not no_checks_ok,
+            prs=repo.runs_on_prs(pr.get("baseRefName")) and not no_checks_ok,
+        ),
     ]
 
 
