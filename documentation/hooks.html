@@ -714,7 +714,7 @@ footer {
 </tr>
 <tr>
 <td><code>pre-push</code></td>
-<td>Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude)</td>
+<td>Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when <code>gh</code> is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. <code>ALLOW_PR_MERGE_PUSH=1</code> overrides</td>
 </tr>
 </tbody>
 </table>
@@ -974,9 +974,27 @@ footer {
 <td>override</td>
 <td><code>ALLOW_MAIN_PUSH=1</code> let such a push through</td>
 </tr>
+<tr>
+<td><code>pre-push.pr-merged-by-push</code></td>
+<td><code>pre-push</code></td>
+<td>block</td>
+<td>The new tip of a pushed branch holds the head of an open pull request into it, so GitHub would close that pull request as merged</td>
+</tr>
+<tr>
+<td><code>pre-push.allow-pr-merge</code></td>
+<td><code>pre-push</code></td>
+<td>override</td>
+<td><code>ALLOW_PR_MERGE_PUSH=1</code> let such a push through</td>
+</tr>
+<tr>
+<td><code>pre-push.pr-check-skipped</code></td>
+<td><code>pre-push</code></td>
+<td>error</td>
+<td><code>gh</code> failed or did not answer, or a branch has more open pull requests into it than the check reads, so they were not all checked; the push goes on</td>
+</tr>
 </tbody>
 </table>
-<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on, with nothing in the event log. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check and the file size check step aside and let it through.</p>
+<p>With <code>ask</code>, Claude Code prompts you instead of refusing. <code>warning, not logged</code> means the hook prints a warning and lets the commit or merge go on, with nothing in the event log. <code>override</code> means a human-only variable let something through. <code>error</code> means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of <code>pre-push</code> step aside and let it through.</p>
     </div>
 
     <div class="no-results" id="no-results">

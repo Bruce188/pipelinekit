@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- ship: `ship_stack.py update [TOP] [--push]` updates a stack of pull requests
+  bottom-up: it reads the order from the open pull requests' bases in the
+  remote's GitHub repository, down to the default branch or another
+  long-lived branch, merges each base into the branch built on it (the bottom
+  from its remote-tracking branch), refuses the wrong direction (a base that
+  already holds its head), stops at the first conflict with the branch and
+  what is left named, and pushes only the branches it updated, after checking
+  that none would close an open pull request, with a plain `git push`.
+- hooks: `pre-push` refuses a push whose new tip holds the head of an open
+  pull request into the pushed branch, which GitHub would close as merged
+  (`pre-push.pr-merged-by-push`; `ALLOW_PR_MERGE_PUSH=1` overrides). Without
+  `gh`, when it fails, or for an ssh host alias that does not resolve to
+  GitHub, the push goes on and the hook says the check was skipped.
 - ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
   `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
   `ship.py status` and `merge`.

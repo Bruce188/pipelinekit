@@ -81,6 +81,21 @@ How the gate reads some common branch names and titles:
 
 Known working branches are: the default branch; the shared branches `develop`, `development`, `dev`, `integration`, `staging`, `stage`, `next`, `beta`, `alpha`, `canary`, `preview`, `nightly`, `edge`, `uat`, `qa`, `preprod`, `test`, `testing` and `trunk`; branches under `integration/`, `staging/`, `stage/`, `uat/`, `qa/` and `preprod/`; release lines, which is anything that starts with `release/`, `release-`, `releases/`, `rel/`, `rc/`, `hotfix/`, `support/` or `maint/`, and bare version names such as `1.x` or `v2`; topic branches such as `feat/12-base` (a stacked pull request). A pull request into any other branch (`customer-a`, `release`) is held, because the helper cannot know what that branch stands for. Name such a branch on a `Release branches:` line when it is a release branch. As the branch a pull request comes from, `hotfix/login-crash` is a fix like any other; only a hotfix branch with a version in its name (`hotfix/1.2.1`), or one that other pull requests were merged into, is held.
 
+## Updating a stack
+
+A stack is pull requests built on each other: `feat/b` targets `feat/a`, which targets `main`. To bring every branch up to date, bottom-up:
+
+```bash
+python3 ~/.claude/skills/ship/ship_stack.py update feat/b          # merge, print the push commands
+python3 ~/.claude/skills/ship/ship_stack.py update feat/b --push   # merge and push, never forced
+```
+
+The command reads the order from the bases of the open pull requests in the remote's GitHub repository, not from a list typed by hand, and merges each base into the branch built on it. The walk down ends at a branch without an open pull request, at the default branch, or at another long-lived branch such as `develop`, `staging` or `release/2.0`; those are never updated, so a release pull request is left alone. A branch with more than one open pull request is refused, since the order is then not clear. The bottom is merged from its remote-tracking branch, so commits only in your local copy of it stay out. Before each merge the command reads the pull request again, and it refuses the wrong direction: a base that already holds its head. Pushed, such a base makes GitHub close the pull request as merged. A branch behind or diverged from its remote branch, checked out in a worktree with uncommitted changes, or in the middle of a rebase, is refused before anything changes. The first conflict stops the run: the merge is aborted, and the output names the branch, its base, the branches left and the command to run again once you have resolved it by hand. Branches already up to date are left alone, so the second run goes on where the first stopped.
+
+Only branches whose new commits are merges and commits from their base are pushed or listed: a branch with commits of its own is named and left, with the branches above it, for you to test and push. `--push` checks every branch it is about to push against the open pull requests into it before the first push, and pushes nothing when one of them would be closed as merged.
+
+The `pre-push` hook guards the same mistake for any push: it refuses one whose new tip holds the head commit of an open pull request into the pushed branch, and names the pull request (see [Rule ids](hooks.html#rule-ids-and-the-event-log)). Without `gh`, when GitHub does not answer within a few seconds, or when the remote is an ssh host alias that `ssh -G` does not resolve to GitHub, it lets the push through and says the check was skipped. `ALLOW_PR_MERGE_PUSH=1` lets such a push through on purpose.
+
 ## What stays yours
 
 These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open on three tested commits in a row (the first try and two fix attempts; more rounds on one commit count once, so recording the same failure again does not stop), after five failed rounds in a row, when the judge loop is waiting for you, and when a test needs a decision the criteria do not settle. A stuck loop shows in `ship.py status` and blocks `ship.py merge` until you decide.
