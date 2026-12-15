@@ -214,6 +214,23 @@ def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
     ) in text
 
 
+def test_the_builder_hands_on_what_is_left_to_a_fresh_fixer():
+    text = flat(parts("kit-builder.md")[1])
+    for words in (
+        "At about 150 tool calls, finish the current item, write its rows (in "
+        "`changes.md`, or its `## Fixed` line in `sweep.md`) and return what is "
+        "left, so a fresh fixer takes the rest.",
+        "A fix that changes more than 200 lines of one file gets its own fresh "
+        "fixer: when one comes up beside other items, fix those, then return it "
+        "with what is left; handed it alone, fix it.",
+        "In a stack your brief holds the items of one pull request, on its "
+        "checked-out branch: fix only those; the session merges the branch up.",
+        "Those two stops are the one exception to fixing the whole list: an "
+        "item you return keeps its place in the order for the fresh fixer.",
+    ):
+        assert words in text, words
+
+
 # The same words in the ship skill: tests/test_skill_text.py there.
 FOREGROUND_RULE = (
     "in the foreground with a timeout of at most 10 minutes; never sleep, "

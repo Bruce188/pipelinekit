@@ -347,12 +347,17 @@ def fix_next(st):
         return f"have {who} fix these items, then loop.py brief."
     who = agent_word(agents, "kit-builder")
     if st.get("stack"):
-        return (
-            f"have {who} fix each item on its pull request's branch and commit, "
-            "merge that branch up through the branches above it (never rebase), "
-            "then loop.py brief."
-        )
+        return stack_fix_next(who, "fix only its items (on #N) and commit")
     return f"have {who} fix these items and commit, then loop.py brief."
+
+
+def stack_fix_next(who, work):
+    """The Next words of a stack fix pass: one fixer per pull request."""
+    return (
+        f"one fixer per pull request, bottom first: check out its branch, have "
+        f"{who} {work}, then merge that branch into the next pull request up "
+        "(never rebase) before the next fixer starts; then loop.py brief."
+    )
 
 
 def plan_handover(st):
