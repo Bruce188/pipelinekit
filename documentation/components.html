@@ -1125,10 +1125,16 @@ footer {
 <td>A file that would complete a bare git repository</td>
 </tr>
 <tr>
-<td><code>input.invalid</code>, <code>internal.crash</code></td>
+<td><code>input.invalid</code></td>
 <td><code>bash-guard</code>, <code>block-bare-repo-markers</code></td>
 <td>error</td>
-<td>Unreadable input, or the hook failed: the command was not checked</td>
+<td>The hook got input it could not read</td>
+</tr>
+<tr>
+<td><code>internal.crash</code></td>
+<td><code>bash-guard</code>, <code>block-bare-repo-markers</code></td>
+<td>error</td>
+<td>The hook itself failed, so the command was not checked</td>
 </tr>
 <tr>
 <td><code>session-check.timeout</code></td>
