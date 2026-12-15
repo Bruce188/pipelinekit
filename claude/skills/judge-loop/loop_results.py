@@ -414,10 +414,10 @@ USER_WAIT = (
     "Next: ask the user, then loop.py resume, accept or abandon."
 )
 STALLED = (
-    "STOP: stalled, less than 0.2 gain in two rounds. Next: read the judge items and "
-    "find the cause (judges disagree, a fix trades one gap for another, or a decision "
-    "of the user is missing); when it needs the user, ask (the skill's options for a "
-    "stalled build); then loop.py diagnosed --note."
+    "STOP: stalled, less than 0.2 above the best average in two rounds. Next: read "
+    "the judge items and find the cause (judges disagree, a fix trades one gap for "
+    "another, or a decision of the user is missing); when it needs the user, ask (the "
+    "skill's options for a stalled build); then loop.py diagnosed --note."
 )
 ASK = (
     "STOP: ask the user, less than 0.2 gain in two rounds. Next: explain what holds "
