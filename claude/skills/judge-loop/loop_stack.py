@@ -527,7 +527,8 @@ def waiting_line(st):
     waiting = st.get("waiting")
     if not waiting:
         return ""
-    return f"Waiting since {clean(waiting['since'])}: {clean(waiting['note'])}"
+    until = f" until {clean(waiting['until'])}" if waiting.get("until") else ""
+    return f"Waiting since {clean(waiting['since'])}{until}: {clean(waiting['note'])}"
 
 
 def cmd_wait(args):

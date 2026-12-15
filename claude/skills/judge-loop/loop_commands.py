@@ -21,15 +21,24 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
-    if st.get("waiting"):
-        return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
+            until = waits_for_usage(st)
+            rest = (
+                f"after {until}, {USAGE_AGAIN} for"
+                if until
+                else "loop.py brief prints the briefs of"
+            )
             return (
-                "loop.py brief prints the briefs of the missing judges again; start "
-                "them, write each answer to its answer file, loop.py save <role>."
+                "write the answer of each missing judge to its answer file, loop.py "
+                "save <role>; resume a judge that died by its agent id; "
+                f"{rest} the judges that never started."
             )
         return "loop.py round."
+    if waits_for_usage(st):
+        return usage_next(st)
+    if st.get("waiting"):
+        return "go on with other work; loop.py brief once the judges can run again."
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
@@ -38,7 +47,7 @@ def next_text(loop):
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)
-    return "loop.py brief."
+    return f"{BRIEF_WAVE}."
 
 
 def status_data(loop):
@@ -198,7 +207,7 @@ def open_next(loop):
     k, _ = print_items(loop)
     if loop.st.get("final") and not loop.st["pending"]:
         return FINAL_NEXT
-    return fix_next(loop.st) if k else "loop.py brief."
+    return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
 
 
 def cmd_diagnosed(args):
@@ -226,6 +235,10 @@ def cmd_resume(args):
             "Refused: --rounds takes 1 to 5. Next: the same command with --rounds N (1 "
             "to 5).",
         )
+    if st["outcome"] == "open" and st.get("waiting"):
+        held = lift_wait(loop, args, given(args.note, "--note"))
+        tokens = "" if held is None else f" (give the next brief --fix-tokens {held})"
+        raise Exit(0, f"Open: the wait is lifted{tokens}. Next: {next_text(loop)}")
     if st["outcome"] not in ("ask", "blocked", "spent"):
         raise not_apply(loop, "resume")
     more = token_amount(args.tokens) if args.tokens is not None else 0
@@ -264,7 +277,8 @@ def cmd_resume(args):
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
             f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
             f"round about {amount_text(next_cost(st))}. Next: the same command with "
-            + (larger if more else larger + "the user adds") + ".",
+            + (larger if more else larger + "the user adds")
+            + ".",
         )
     add_note(st, "resume", note)
     loop.save()

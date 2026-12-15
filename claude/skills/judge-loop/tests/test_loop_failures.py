@@ -710,8 +710,9 @@ def test_status_with_a_result_missing_names_brief(sb):
     assert sb.run("brief").code == 0
     assert sb.save("general", nine("I1")).code == 0
     want = (
-        "loop.py brief prints the briefs of the missing judges again; start them, "
-        "write each answer to its answer file, loop.py save <role>."
+        "write the answer of each missing judge to its answer file, loop.py save "
+        "<role>; resume a judge that died by its agent id; loop.py brief prints "
+        "the briefs of the judges that never started."
     )
     run = sb.run("status")
     assert run.last.endswith(f"Next: {want}"), run

@@ -91,9 +91,15 @@ def test_status_json_names_the_loop_in_next_when_there_are_two(sb):
     sb.start_build("--plan-loop", "p1")
     run = sb.run("status", "--json", *WHICH)
     assert run.code == 0, run
-    assert json.loads(run.out)["next"] == "loop.py brief --kind build --name feat-1-x."
+    assert (
+        json.loads(run.out)["next"] == "loop.py brief --kind build --name feat-1-x"
+        " --usage-left N --usage-reset <time>."
+    )
     run = sb.run("status", *WHICH)
-    assert run.last.endswith(" Next: loop.py brief --kind build --name feat-1-x."), run
+    assert run.last.endswith(
+        " Next: loop.py brief --kind build --name feat-1-x"
+        " --usage-left N --usage-reset <time>."
+    ), run
 
 
 @pytest.mark.parametrize("flags, asked", [((), "no"), (("--user-ok",), "yes")])
@@ -162,7 +168,7 @@ def test_each_decision_leaves_a_clean_note(sb, outcome, argv, action, first):
 
 
 SETTLE_NEXT = [
-    ("open", "Next: loop.py brief."),
+    ("open", "Next: loop.py brief --usage-left N --usage-reset <time>."),
     (
         "ask",
         "Next: settle what else the decision closes, then loop.py resume --note "

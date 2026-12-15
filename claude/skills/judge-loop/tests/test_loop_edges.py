@@ -160,8 +160,8 @@ def test_an_answer_that_failed_save_is_not_counted_as_saved(sb):
     assert sb.save("tests", b"not json").code == 3
     run = sb.run("status")
     assert run.last.startswith(
-        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: loop.py "
-        "brief prints the briefs of the missing judges again; "
+        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: write the "
+        "answer of each missing judge to its answer file, loop.py save <role>; "
     ), run
     data = json.loads(sb.run("status", "--json").out)
     assert (data["saved"], data["missing"]) == (["general"], ["tests"])
@@ -360,7 +360,8 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
 # Fallback agents -------------------------------------------------------------------
 
 FALLBACK_FIX = (
-    "Next: have a general-purpose agent fix these items and commit, then loop.py brief."
+    "Next: have a general-purpose agent fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
 )
 
 

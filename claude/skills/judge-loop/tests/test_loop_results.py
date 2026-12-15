@@ -902,16 +902,17 @@ def test_status_lists_saved_and_missing_roles(sb):
     run = sb.run("status")
     assert run.last == (
         "Open: round 1 of 5, 0 of 2 results saved (missing: general, tests). "
-        "Next: loop.py brief."
+        "Next: loop.py brief --usage-left N --usage-reset <time>."
     )
     sb.run("brief")
     sb.save("general", 9)
     run = sb.run("status")
     assert run.code == 0
     assert run.last == (
-        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: loop.py "
-        "brief prints the briefs of the missing judges again; start them, write each "
-        "answer to its answer file, loop.py save <role>."
+        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: write the "
+        "answer of each missing judge to its answer file, loop.py save <role>; "
+        "resume a judge that died by its agent id; loop.py brief prints the briefs "
+        "of the judges that never started."
     )
     sb.save("tests", 9)
     run = sb.run("status")

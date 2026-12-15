@@ -69,8 +69,7 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
     first = {
         "budget": "Budget used:",
         "ask": "STOP: ask the user, less than 0.2 gain in two rounds.",
-        "stalled": "STOP: stalled, less than 0.2 above the best average in two "
-        "rounds.",
+        "stalled": "STOP: stalled, less than 0.2 above the best average in two rounds.",
         "blocked": "STOP: blocking items left after the last round.",
     }[outcome]
     assert run.last.startswith(first)
@@ -400,7 +399,9 @@ def test_nothing_open_after_a_stop(sb, command, outcome):
     run = sb.run(command, "--note", "go on")
     assert run.code == 0
     assert "Items to fix:" not in run.out
-    assert run.last.endswith(". Next: loop.py brief.")
+    assert run.last.endswith(
+        ". Next: loop.py brief --usage-left N --usage-reset <time>."
+    )
 
 
 def test_a_blocked_round_shows_its_blocking_item(sb):
@@ -495,7 +496,8 @@ def test_a_ten_outside_the_changed_area_is_skipped(sb):
     assert run.code == 1, run
     assert run.lines[-1] == (
         "Final round: every judge is at 10, 1 of them on earlier work. "
-        "Next: loop.py brief; those judges read everything once."
+        "Next: loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once."
     )
     assert sb.state()["final"] is True
     run = sb.run("brief")
@@ -533,7 +535,8 @@ def test_settle_an_open_item(sb):
     assert (item["round"], item["user_ok"]) == (1, False)
     run = sb.run("settle", "general", "I2", "--note", "also fine")
     assert (
-        run.last == "Settled: general I2 (2 settled, 0 blocking). Next: loop.py brief."
+        run.last == "Settled: general I2 (2 settled, 0 blocking). Next: loop.py brief"
+        " --usage-left N --usage-reset <time>."
     )
     assert len(settled_md(sb).splitlines()) == 2
     assert sb.run("accept", "--note", "content").code == 0

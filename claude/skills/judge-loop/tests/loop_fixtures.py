@@ -128,8 +128,14 @@ CANNOT_CHECK = (
     "readable). Next: ask the user: make it a plain, readable file or folder, or "
     "the same command with --agents fallback."
 )
-FIX_BUILD = "Next: have kit-builder fix these items and commit, then loop.py brief."
-FIX_PLAN = "Next: have kit-planner fix these items, then loop.py brief."
+FIX_BUILD = (
+    "Next: have kit-builder fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
+)
+FIX_PLAN = (
+    "Next: have kit-planner fix these items, then loop.py brief --usage-left "
+    "N --usage-reset <time>."
+)
 
 
 class Sandbox:
