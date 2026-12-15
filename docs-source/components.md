@@ -122,7 +122,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
 | `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `sudo` or `su`: git would read another config |
 | `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, aliases nested too deeply |
-| `git.override-variable` | `bash-guard` | block | Setting a human-only override such as `ALLOW_MAIN_PUSH` or `ALLOW_PR_MERGE_PUSH`, naming one anywhere in a command that runs git, or a variable name built at run time |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override such as `ALLOW_MAIN_PUSH`, naming one anywhere in a command that runs git, or a variable name built at run time |
 | `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin` |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master` |

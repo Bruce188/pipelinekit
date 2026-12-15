@@ -116,9 +116,7 @@ NEVER_STAGE = os.path.join(CLAUDE_HOME, "config", "never-stage.txt")
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
-OVERRIDE_NAME = re.compile(
-    r"ALLOW_MAIN_PUSH|ALLOW_PR_MERGE_PUSH|PIPELINEKIT_ALLOW_SECRET"
-)
+OVERRIDE_NAME = re.compile(r"ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET")
 # The variables that decide which global and system git config git reads.
 CONFIG_NAME = re.compile(r"HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*")
 
