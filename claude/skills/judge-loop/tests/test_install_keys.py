@@ -1,4 +1,7 @@
-"""The installer warns about the judge-loop switch lines it would drop; its list must match the skill's."""
+"""The installer names the judge-loop switch lines a reinstall would drop.
+
+Its list of keys must match the keys the skill reads.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +17,8 @@ INSTALL = SKILL.parents[2] / "scripts" / "install.sh"
 
 
 def skill_keys():
-    spec = importlib.util.spec_from_file_location("loop_start_keys", SKILL / "loop_start.py")
+    path = SKILL / "loop_start.py"
+    spec = importlib.util.spec_from_file_location("loop_start_keys", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.KEYS
