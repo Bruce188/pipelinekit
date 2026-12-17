@@ -152,9 +152,10 @@ You can safely run the installer again to update. It:
    hooks, `agents/docs-writer.md`), but only if they are unmodified kit copies;
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
-   one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:` or `Judges:` line, it names the line: add it again, or put
-   it in the project's `CLAUDE.md`;
+   one to `CLAUDE.md.bak-<timestamp>`. Lines of your own that no version of the
+   template has (`Merges: ask first`, say) are kept under a `## Local` heading at
+   the end of the new file, and the installer names the ones it moved there;
+   what you write under `## Local` stays as it is;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the

@@ -55,8 +55,14 @@ def template(tmp_path_factory):
     user, work, origin = live / "home", live / "work", live / "origin.git"
     user.mkdir(parents=True)
     shutil.copytree(REPO, work, ignore=SKIP)
+    # A gitleaks on PATH, so the installer has no warning of its own here.
+    tools = root / "bin"
+    tools.mkdir()
+    (tools / "gitleaks").write_text("#!/bin/sh\necho 8.0.0\n")
+    (tools / "gitleaks").chmod(0o755)
     env = dict(
         os.environ,
+        PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
         HOME=str(user),
         CLAUDE_HOME=str(user / ".claude"),
         USER_NAME="Test User",
@@ -227,6 +233,45 @@ def test_apply_updates_checkout_and_install(kit):
     assert not (kit.live / "home" / ".claude.json").exists()
     rc, out, last = kit.update("plan")
     assert rc == 0 and last.startswith("Up to date: "), out
+
+
+def test_apply_names_the_installer_warning_on_its_last_line(kit):
+    # A line of the user's own in the user-level CLAUDE.md: the installer keeps
+    # it under "## Local" and warns that it moved it there.
+    claude_md = kit.home / "CLAUDE.md"
+    text = claude_md.read_text().replace(
+        "## GitHub (when the repo has a GitHub remote)\n",
+        "## GitHub (when the repo has a GitHub remote)\n\nMerges: ask first\n",
+    )
+    claude_md.write_text(text)
+    old = kit.head()
+    new = kit.push("feat: version nine", bump_version)
+    rc, out, last = kit.update("apply", "--to", new)
+    assert rc == 0, out
+    assert re.fullmatch(
+        re.escape(
+            f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy. Installer "
+            "warning: CLAUDE.md: kept 1 line of yours that the kit's template does "
+            "not have under '## Local' at the end of the file: 'Merges: ask first'; "
+            f"the old file is in {kit.home}/CLAUDE.md.bak-"
+        )
+        + r"\d{8}-\d{6}\.",
+        last,
+    ), last
+    assert claude_md.read_text().endswith("\n## Local\n\nMerges: ask first\n")
+    # The installer's own lines are shown above it.
+    assert "[install] backed up CLAUDE.md -> CLAUDE.md.bak-" in out
+
+
+def test_installer_warnings_are_named_on_one_line():
+    said = "".join(
+        f"[install][warn] warning {n}.\n[install] fine\n" for n in range(1, 8)
+    )
+    assert update_py.installer_warnings("[install] all fine\n") == ""
+    assert update_py.installer_warnings(said) == (
+        " Installer warnings (7): warning 1; warning 2; warning 3; warning 4; "
+        "warning 5; and 2 more above."
+    )
 
 
 def test_apply_after_a_pull_by_hand(kit):

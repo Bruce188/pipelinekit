@@ -17,6 +17,8 @@ on since. Its last line is one of
                                        failed or the self-check did not run
   Up to date: ...
   Not updated: <reason>.
+When the installer printed warnings, the Updated and Partly updated lines end
+with `Installer warning: ...` (or `Installer warnings (N): ...; ...`).
 After a partial update, and when the kit's own check.py cannot be loaded, a
 line `By hand: <command>` above the last line holds what to run instead.
 
@@ -56,6 +58,8 @@ MAX_SUBJECTS = 30
 ANSWER_TIMEOUT = 15  # seconds origin gets to say what it has
 FETCH_TIMEOUT = 60
 INSTALL_TIMEOUT = 900
+MAX_WARNINGS = 5  # installer warnings named on the last line
+WARN = "[install][warn] "
 # What `git rev-parse` prints: a SHA-1 or a SHA-256 id, nothing in between.
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # A branch name a By hand line may carry without check.py to vet it.
@@ -281,6 +285,46 @@ def installer_trouble(rc: int | None, home: str, remote: str) -> str:
     return ""
 
 
+def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
+    """The installer's exit code (None: it did not finish) and its output,
+    which is shown as it is."""
+    sys.stdout.flush()
+    try:
+        done = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=dict(os.environ, CLAUDE_HOME=home),
+            timeout=INSTALL_TIMEOUT,
+        )
+        rc, said = done.returncode, done.stdout
+    except subprocess.TimeoutExpired as exc:
+        rc, said = None, exc.output
+    except OSError:
+        rc, said = None, b""
+    text = (said or b"").decode("utf-8", "replace")
+    sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
+    return rc, text
+
+
+def installer_warnings(said: str) -> str:
+    """The installer's warnings, for the end of the last line; empty if none."""
+    found = [
+        check.clean(line[len(WARN) :], 300).rstrip(".")
+        for line in said.splitlines()
+        if line.startswith(WARN) and line[len(WARN) :].strip()
+    ]
+    if not found:
+        return ""
+    if len(found) == 1:
+        return f" Installer warning: {found[0]}."
+    shown = "; ".join(found[:MAX_WARNINGS])
+    if len(found) > MAX_WARNINGS:
+        shown += f"; and {len(found) - MAX_WARNINGS} more above"
+    return f" Installer warnings ({len(found)}): {shown}."
+
+
 def apply(home: str, target: str) -> int:
     kit = installed_kit(home)
     if len(target) != len(kit["commit"]):
@@ -304,17 +348,8 @@ def apply(home: str, target: str) -> int:
             raise Stop("the checkout could not be fast-forwarded")
     script = os.path.join(checkout, "scripts", "install.sh")
     command = ["bash", script, *installer_args(kit, home)]
-    sys.stdout.flush()
-    try:
-        done = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            env=dict(os.environ, CLAUDE_HOME=home),
-            timeout=INSTALL_TIMEOUT,
-        )
-        rc = done.returncode
-    except (OSError, subprocess.TimeoutExpired):
-        rc = None
+    rc, said = run_installer(command, home)
+    warned = installer_warnings(said)
     trouble = installer_trouble(rc, home, remote)
     result, ok = self_check(home)
     span = f"{kit['commit'][:7]} -> {remote[:7]}"
@@ -326,10 +361,10 @@ def apply(home: str, target: str) -> int:
         print(
             f"Partly updated {span}: the checkout is at {remote[:7]} but the "
             "install did not finish; run the command on the By hand line. "
-            f"Installer: {trouble or 'finished'}. Self-check: {result}."
+            f"Installer: {trouble or 'finished'}. Self-check: {result}.{warned}"
         )
         return 1
-    print(f"Updated {span}. Self-check: {result}.")
+    print(f"Updated {span}. Self-check: {result}.{warned}")
     return 0 if ok else 1
 
 

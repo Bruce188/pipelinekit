@@ -619,8 +619,8 @@ def plain(rel):
     "rel",
     ("README.md", "docs-source/installation.md", "documentation/installation.html"),
 )
-def test_the_switch_line_goes_into_the_projects_claude_md(rel):
-    assert "add it again, or put it in the project's CLAUDE.md" in plain(rel)
+def test_a_reinstall_keeps_the_switch_line_under_local(rel):
+    assert "are kept under a ## Local heading at the end of the new file" in plain(rel)
 
 
 def test_the_readme_exempt_size_names_sensitive_paths():
