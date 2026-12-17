@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import importlib.metadata
 import json
 import os
 import re
@@ -43,6 +42,13 @@ except ImportError as e:  # a module missing or broken in the install
         file=sys.stderr,
     )
     raise SystemExit(0 if "--exit-zero" in sys.argv else 2) from None
+
+# gh's login and Playwright. Without the file, only Changes since install says
+# so (`missing: skills/kit/check_tools.py`), and not with --quick.
+try:
+    import check_tools
+except ImportError:
+    check_tools = None
 
 # ---------------------------------------------------------------- environment
 
@@ -191,16 +197,17 @@ def check_environment(c: Check) -> None:
         first = ((out or err).strip().splitlines() or ["version unknown"])[0]
         label = "claude CLI" if prog == "claude" else prog
         c.add("environment", "pass", f"{label}: {first.removeprefix('gh version ')}")
-    try:
-        found = importlib.metadata.version("playwright")
-        c.add("environment", "pass", f"playwright: {found} (python3)")
-    except importlib.metadata.PackageNotFoundError:
-        c.add(
-            "environment",
-            "info",
-            "playwright not installed for python3 "
-            "(the ship skill tests web pages with it)",
-        )
+        if prog == "gh" and check_tools:
+            check_tools.check_gh_login(c)
+    if check_tools:
+        check_tools.check_playwright(c, check_tools.python_playwright())
+        with contextlib.suppress(OSError):  # the current folder may be gone
+            check_tools.check_node_playwright(
+                c,
+                os.getcwd(),
+                git_value("rev-parse", "--show-toplevel"),
+                shutil.which("npx"),
+            )
     check_sandbox(c)
     local = git_value("config", "--local", "--get", "core.hooksPath")
     if local and not same_path(local, c.path("git-hooks")):
