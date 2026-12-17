@@ -609,7 +609,12 @@ def stop_fields_ok(st):
             k in names and is_type(v, int) and v >= 0 for k, v in labels.items()
         ):
             return False
-    if not is_type(st.get("full_final", False), bool):
+    if not is_type(st.get("full_final", True), bool):
+        return False
+    if not is_type(st.get("high_risk", False), bool):
+        return False
+    passed = st.get("passed_stops", [])
+    if not isinstance(passed, list) or not all(r in STOP_RULES for r in passed):
         return False
     stop = st.get("stop")
     return stop is None or (
@@ -618,6 +623,7 @@ def stop_fields_ok(st):
         and is_type(stop.get("round"), int)
         and stop["round"] >= 1
         and is_type(stop.get("why"), str)
+        and tokens_ok(stop.get("fix_tokens"))
     )
 
 
@@ -1046,6 +1052,9 @@ def pick(ctx, args, command):
         # the branch's own build first: a file time moves with a copied folder
         # or a clock that steps back, so it decides only among the rest
         loop = max(own or found, key=lambda lp: lp.mtime())
+    elif command == "resume" and own:
+        # a loop a stop rule ended can be resumed; cmd_resume refuses the rest
+        loop = max(own, key=lambda lp: lp.mtime())
     if loop is None:
         for lp in damaged:
             lp.load()  # nothing else is meant: the damaged loop may be the one

@@ -233,8 +233,9 @@ LABEL_RULE = (
     'Label each item: "blocker" when an acceptance criterion is not met or the '
     'change does not do what it is for; "should" for a real bug that callers will '
     'hit; "nit" for everything else. A blocker goes in "blocking", a should or a '
-    'nit in "improvements". Each item says where, what is wrong, the smallest fix '
-    "and the check that proves it."
+    'nit in "improvements". Once the list is closed, a security hole, data loss, a '
+    'failing test or a regression is a blocker, under "blocking". Each item says '
+    "where, what is wrong, the smallest fix and the check that proves it."
 )
 NIT_RULE = (
     "A request for a test is a nit unless you name a realistic regression and why "
@@ -431,6 +432,26 @@ def sha256(data: bytes) -> str:
 def outcome_words(outcome) -> str:
     """An outcome as plain words: "the loop is <words>"."""
     return OUTCOME_WORDS.get(outcome, outcome)
+
+
+def stop_now(st):
+    """The stop rule that ended the loop after its last round, or None."""
+    stop = st.get("stop")
+    if (
+        st.get("outcome") in ("budget", "blocked")
+        and isinstance(stop, dict)
+        and stop.get("round") == len(st.get("rounds") or [])
+    ):
+        return stop
+    return None
+
+
+def outcome_text(st) -> str:
+    """A loop's outcome as plain words; an early stop names its rule."""
+    stop = stop_now(st)
+    if stop:
+        return f"stopped early by {stop['rule']} after round {stop['round']}"
+    return outcome_words(st["outcome"])
 
 
 def agent_word(agents, name):

@@ -420,8 +420,9 @@ def test_the_sentences_word_for_word():
         'Label each item: "blocker" when an acceptance criterion is not met or the '
         'change does not do what it is for; "should" for a real bug that callers will '
         'hit; "nit" for everything else. A blocker goes in "blocking", a should or a '
-        'nit in "improvements". Each item says where, what is wrong, the smallest fix '
-        "and the check that proves it."
+        'nit in "improvements". Once the list is closed, a security hole, data loss, '
+        'a failing test or a regression is a blocker, under "blocking". Each item '
+        "says where, what is wrong, the smallest fix and the check that proves it."
     )
     assert loop.NIT_RULE == (
         "A request for a test is a nit unless you name a realistic regression and why "

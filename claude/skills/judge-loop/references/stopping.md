@@ -24,20 +24,37 @@ Labels r2: 0 blocker, 1 should, 4 nit; cost: judge tokens 182000, fix tokens 410
 
 The counts are the items still open after that round; items without a label are counted as `unlabelled`. The cost comes from the `--tokens` of each `save` and the `--fix-tokens` of the `brief` before the round; a number the session did not pass is `unknown`, never 0. The state keeps the counts per round (`status --json`: `scores[].labels`), and `round` appends one JSON line per round to `<loop>/rounds.jsonl`: `{"round", "labels", "judge_tokens", "fix_tokens"}`.
 
-## The rules
+## Stop rules
 
-| Rule | When it stops the loop | On by default |
+| Rule | When it stops the loop |
+|---|---|
+| `all-nits` | a round leaves only nits open: no blocker, no should |
+| `two-dry` | two rounds in a row with no blocker and no should; the backstop when `all-nits` is off |
+| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.yml`, `.yaml`, `.sh`, `.mk` and Makefiles, and generated files (rendered pages, lockfiles) are left out |
+| `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files left out |
+
+All four are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
+
+An early stop prints one line, in `round`, `brief` and `status`:
+
+```
+Stopped early (<rule>): <why>. Turn it off with 'Judge rules off: <rule>' (references/stopping.md).
+```
+
+`all-nits` and `two-dry` end the loop like a used budget: the closing line reads `Stopped early by <rule> after round <n>` and names `loop.py leftovers`; what is still open becomes follow-up issues (the closing report). With a blocker open the loop ends `blocked` instead and you ask the user. `docs-only` ends it the same way when no blocker and no should is open; with a real catch open, the fixes since the round were meant for it and are not judged, so the loop ends `blocked` (exit 3) and you ask the user. `growth` always ends `blocked`: the added lines are not judged. The ship gate does not pass a `blocked` loop.
+
+To go on after an early stop, `loop.py resume --note <summary>` reopens the loop; the next `brief` judges the fixes, and the rule that stopped it does not fire again in that loop. The other rules still do.
+
+The stop rules count the labels of the open items, not later items: a should raised after the list closed makes that judge's verdict `CHANGES`, but it does not keep the loop open. A loop judged to 10 (`Judge to 10:`) never stops early, nor does a final round. `docs-only` and `growth` apply to build loops only, and not when the base moved since the round. A stop is logged as a line in `rounds.jsonl`: `{"stop", "round", "fix_tokens"}`.
+
+## Defaults you can turn off
+
+| Default | What it does | Turned off |
 |---|---|---|
-| `all-nits` | a round leaves only nits open: no blocker, no should | yes |
-| `two-dry` | two rounds in a row with no blocker and no should; the backstop when `all-nits` is off | yes |
-| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head | yes |
-| `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way | yes |
-| `round-cap` | the round budget is 3 rounds, or 5 with `start --high-risk` | yes |
-| `combined-final` | rounds after round 1 run three combined judges, and no full-panel final round follows them | yes |
+| `round-cap` | the round budget is 3 rounds, or 5 with `start --high-risk` | the default budget is 5 rounds; a `Judge rounds:` line still wins |
+| `combined-final` | rounds after round 1 run three combined judges, and no full-panel final round follows them | the full panel reads everything in a final round, as with `--full-final` |
 
-An early stop ends the loop like a used budget: `round` or `brief` prints `Stopped early: <why>` and the closing line names `loop.py leftovers`; what is still open becomes follow-up issues (the closing report). When a blocker is still open, the loop ends `blocked` instead and you ask the user, as for a used budget. A loop judged to 10 (`Judge to 10:`) never stops early, nor does a final round. `docs-only` and `growth` apply to build loops only, and not when the base moved since the round.
-
-**The round cap.** Pass `--high-risk` to `start` when the change touches security, auth, permissions, data loss or concurrency: the loop then gets at least 5 rounds. A `Judge rounds: N` line sets the cap for every loop of the project; `--high-risk` still raises it to 5. A stack keeps at most 5 rounds.
+**The round cap.** Pass `--high-risk` to `start` when the change touches security, auth, permissions, data loss or concurrency: the loop then gets 5 rounds, or more by a `Judge rounds: N` line. A `Judge budget:` line can still end it sooner, by tokens. `start` notes a changed path that looks high-risk when `--high-risk` is missing. A stack keeps at most 5 rounds.
 
 **The panel.** In a full-panel loop round 1 runs the six roles and every round after it three combined judges at high effort, each for two roles: `correctness+tests`, `security+operations`, `user-experience+scope`. `start --full-final` brings back the final round of the six roles: once every combined judge gives 10, `round` exits 1 with "Final round: every combined judge is at 10", the full panel reads everything once, and a score below 10 there starts another combined round. That final round may run past the budget. The state, `status` and `scorecard.md` name the panel of each round; a gain is counted only between rounds of the same panel.
 
@@ -51,7 +68,7 @@ One line in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branc
 Judge rules off: all-nits, docs-only
 ```
 
-The names are the rule names above, separated by commas; `all` turns every rule off. A name that is not a rule is dropped with a note. Turning off `round-cap` sets the budget to 5 rounds; turning off `combined-final` runs the full panel in the final round, as `--full-final` does. `start` prints the line it used.
+The names are the rule and default names above, separated by commas; `all` turns every one off. A name that is not a rule is dropped with a note. `start` prints the line it used.
 
 ## Credit
 

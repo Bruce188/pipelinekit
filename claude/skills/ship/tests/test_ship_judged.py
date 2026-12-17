@@ -196,6 +196,10 @@ def test_the_switch_rule_is_the_judge_loops(sb, monkeypatch):
     assert offs >= 3
 
 
+def test_the_stop_rules_are_the_judge_loops():
+    assert ship_judged.STOP_RULES == loop_start().STOP_RULES
+
+
 # ---------------------------------------------------------------- the record's path
 
 
@@ -630,6 +634,14 @@ PASSES = {
         {"outcome": "budget", "items": {"I1": item("improvement"), "I2": item("x")}},
         "budget used, 2 items left, on {sha}",
     ),
+    "stopped early": (
+        {
+            "outcome": "budget",
+            "stop": {"rule": "all-nits", "round": 1, "why": "round 1 raised only nits"},
+            "items": {"I1": item("improvement")},
+        },
+        "stopped early by all-nits after round 1, 1 item left, on {sha}",
+    ),
     "accepted": (
         {"outcome": "accepted", "items": {"B1": item("blocking")}},
         "accepted by the user in round 1 of 5 with 1 item left (1 blocking), on {sha}",
@@ -812,6 +824,20 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
     assert detail(sb) == "the judge loop is waiting for the user: loop.py status"
+
+
+@pytest.mark.parametrize(("rel", "lines"), (("NOTES.md", 2), ("big.py", 500)))
+def test_unjudged_fixes_after_an_early_stop_do_not_pass(real, rel, lines):
+    sb = real
+    start(sb)
+    assert judge_round(sb, 9) == 1  # a should is open
+    (sb.work / rel).write_text("".join(f"fix {i}\n" for i in range(lines)))
+    sb.git("add", rel)
+    sb.git("commit", "-q", "-m", "fix: after round 1")
+    assert loop(sb, "brief").returncode == 3
+    assert record(sb)["outcome"] == "blocked"
+    assert judged(sb)["state"] == "fail"
+    assert stops(sb) == (True, 3)
 
 
 def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):

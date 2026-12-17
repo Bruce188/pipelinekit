@@ -151,6 +151,13 @@ def start_stack(sb):
     return run
 
 
+def test_a_high_risk_stack_gets_five_rounds(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 8\n")
+    run = sb.run("start", "build", "--stack", build_stack(sb), "--high-risk")
+    assert run.code == 0, run
+    assert sb.state()["budget"] == loop.STACK_BUDGET == 5
+
+
 def tens(**others):
     scores = {role: 10 for role in loop.FULL_PANEL}
     scores.update(others)
@@ -281,9 +288,7 @@ def test_the_brief_maps_the_stack(sb):
     assert any(f"{ROOT}/stack.md" in line for line in prompt)
     order = loop.STACK_READ_ORDER.format(hunks="hunks.patch")
     assert order in prompt and loop.READ_ORDER.format(hunks="hunks.patch") not in prompt
-    assert order.startswith(
-        "Read these first, in this order: stack.md, hunks.patch, "
-    )
+    assert order.startswith("Read these first, in this order: stack.md, hunks.patch, ")
     assert (
         "Bottom first; each pull request is based on the branch of the row before "
         "it (the pull request below it in the stack), and they merge in this order."

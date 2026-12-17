@@ -1,12 +1,14 @@
-"""The judges of each round: the full panel in round 1 and in the final round,
-three combined judges in the rounds between, one judge for a small change."""
+"""The judges of each round: the full panel in round 1, three combined judges
+in the rounds after round 1 (the full panel again in a final round only with
+--full-final), one judge for a small change."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
 from loop_text import *
 
-# The middle rounds of a full-panel loop: each combined judge covers two roles.
+# The rounds after round 1 of a full-panel loop: each combined judge covers two
+# roles.
 PAIRS = (
     ("correctness", "tests"),
     ("security", "operations"),
@@ -30,7 +32,7 @@ def is_combined(judge):
 
 def combines(st):
     """True for a loop of the full panel, chosen by size or by --panel full: its
-    middle rounds run combined judges. The six roles a Judges: line chose keep
+    rounds after round 1 run combined judges. The six roles a Judges: line chose keep
     their judges every round."""
     return (
         set(st.get("panel", ())) == set(FULL_PANEL)
@@ -54,11 +56,18 @@ def judges_of(st, kind):
     return list(COMBINED) if kind == "combined" else list(st["panel"])
 
 
+def wants_full_final(st):
+    """True when the full panel judges the final round: chosen by --full-final
+    or a "Judge rules off:" line; a loop started before the choice existed has no
+    such field and keeps its full final round."""
+    return st.get("full_final", True)
+
+
 def next_judges(st):
     """The judges of the next round: the loop's panel in round 1; the combined
     judges after it in a full-panel loop, and the full panel again in the final
     round when the loop was started with --full-final."""
-    final = st.get("final") and st.get("full_final")
+    final = st.get("final") and wants_full_final(st)
     if combines(st) and st["rounds"] and not final:
         return list(COMBINED)
     return list(st["panel"])

@@ -405,14 +405,14 @@ class Size:
         self.lines = sum((a or 0) + (d or 0) for _, a, d in rows)
         self.cause = ""
         self.full = True
+        self.sensitive = next((p for p, _, _ in rows if is_sensitive(p)), "")
         if subs:
             self.cause = f"{show_path(subs[0])} is a submodule pointer"
         elif any(a is None for _, a, _ in rows):
             path = next(p for p, a, _ in rows if a is None)
             self.cause = f"{show_path(path)} has no line count"
-        elif any(is_sensitive(p) for p, _, _ in rows):
-            path = next(p for p, _, _ in rows if is_sensitive(p))
-            self.cause = f"sensitive path {show_path(path)}"
+        elif self.sensitive:
+            self.cause = f"sensitive path {show_path(self.sensitive)}"
         if self.cause:
             self.reason = f"auto: {self.cause}"
             self.exempt = False
@@ -826,7 +826,7 @@ def judged_plan(ctx, name):
     why = ""
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
-        why = f"that loop is {outcome_words(st['outcome'])}"
+        why = f"that loop is {outcome_text(st)}"
     else:
         n = st["rounds"][-1]["n"]
         data = plan.read(f"plan.r{n}.md")
@@ -919,7 +919,7 @@ def cmd_start(args):
     if old and old["outcome"] in UNFINISHED:
         raise Exit(
             2,
-            f"Refused: this loop is not finished ({outcome_words(old['outcome'])}, "
+            f"Refused: this loop is not finished ({outcome_text(old)}, "
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
@@ -961,6 +961,7 @@ def cmd_start(args):
         panel_forced=forced,
         budget=budget,
         full_final=full_final,
+        high_risk=args.high_risk,
         token_budget={"limit": fit["limit"], "input": fit["input"]},
         switches=list(switches.values()),
         agents=args.agents,
@@ -1005,6 +1006,11 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
+    if size and size.sensitive and not args.high_risk and budget < HIGH_RISK_BUDGET:
+        say(
+            f"Round cap: {budget}; {show_path(size.sensitive)} looks high-risk: "
+            f"start --high-risk for {HIGH_RISK_BUDGET}"
+        )
     for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
         say(line)
     say(loop_closed.scope_line(scope))
@@ -1107,7 +1113,8 @@ def configure_start(sub):
         dest="high_risk",
         action="store_true",
         help="the change touches security, auth, permissions, data loss or "
-        "concurrency: at least 5 rounds",
+        "concurrency: 5 rounds, or more by a Judge rounds: line (a Judge budget: "
+        "line can cut them)",
     )
     sub.add_argument(
         "--full-final",

@@ -465,6 +465,16 @@ def pass_reason(st, sha, before):
         )
     if outcome == "budget":
         left, _ = open_counts(st)
+        stop = st.get("stop")
+        if (
+            isinstance(stop, dict)
+            and stop.get("rule") in STOP_RULES
+            and stop.get("round") == len(st["rounds"])
+        ):
+            return (
+                f"stopped early by {stop['rule']} after round {stop['round']}, "
+                f"{count(left, 'item')} left, on {at}"
+            )
         return f"budget used, {count(left, 'item')} left, on {at}"
     if outcome == "accepted":
         left, blocking = open_counts(st)

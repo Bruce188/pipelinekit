@@ -235,7 +235,7 @@ def earlier_result(old, kind, head):
     k, _ = open_counts(old)
     n = len(old["rounds"])
     words = (
-        f"{outcome_words(old['outcome'])} after {count(n, 'round')}, average "
+        f"{outcome_text(old)} after {count(n, 'round')}, average "
         f"{average_text(old['rounds'][-1]['average'])}, {count(k, 'item')} left"
     )
     commit = old.get("commit") or ""

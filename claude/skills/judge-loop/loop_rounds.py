@@ -378,8 +378,9 @@ def cmd_brief(args):
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
-    if loop.kind == "build" and stop_before_brief(loop, work, moved):
+    if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
         write_followups(loop)
+        log_stop(loop)
         loop.save()
         raise stopped_exit(loop)
     if not st["pending"]:
@@ -907,7 +908,7 @@ def count_round(loop, results):
         st["closed"] = n
     ten = scope_ten(st)
     last = n >= st["budget"] and not ten
-    full_final = st.get("full_final")
+    full_final = wants_full_final(st)
     if not below and not open_blocking and kind == "combined" and full_final:
         st["outcome"] = "open"
         st["final"] = True
@@ -945,10 +946,11 @@ def cmd_round(args):
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]
+    was_final = st.get("final")
     final_line = count_round(loop, results)
     rnd = st["rounds"][-1]
     rnd["labels"] = label_counts(st)
-    if not final_line:
+    if not final_line and not was_final:
         stop_after_round(st)
     if stop_at_budget(loop):
         final_line = ""
@@ -966,11 +968,11 @@ def cmd_round(args):
         say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
     if st["budget"] != budget:
         say(PAST_BUDGET.format(n=st["budget"]))
+    if stop_now(st):
+        say(stop_line(st))
     if outcome in ("done", "budget"):
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled", "spent"):
-        if (st.get("stop") or {}).get("round") == len(st["rounds"]):
-            say(f"Stopped early: {st['stop']['why']}.")
         say(averages_line(st))
         say(below_ten(st))
         print_items(loop)

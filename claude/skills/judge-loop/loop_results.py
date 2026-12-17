@@ -478,6 +478,18 @@ ABANDONED = (
 )
 
 
+def blocked_line(st):
+    stop = stop_now(st)
+    if not stop:
+        return BLOCKED
+    return (
+        f"STOP: stopped early by {stop['rule']} after round {stop['round']}; the "
+        "fixes since that round are not judged. Next: ask the user (the skill's "
+        "options for blocked); then loop.py resume --note to judge them, accept, or "
+        "abandon to split the work."
+    )
+
+
 def open_counts(st):
     items = [it for it in st["items"].values() if effective_open(it)]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
@@ -526,9 +538,9 @@ def budget_line(st):
     k, _ = open_counts(st)
     avg = average_text(st["rounds"][-1]["average"])
     head = "Budget used: "
-    stop = st.get("stop")
-    if stop and stop["round"] == len(st["rounds"]):
-        head = f"Stopped early: {stop['why']}; "
+    stop = stop_now(st)
+    if stop:
+        head = f"Stopped early by {stop['rule']} after round {stop['round']}: "
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}. Next: {leftovers_next(st)}"
@@ -555,6 +567,8 @@ def skipped_line(st):
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
+    if outcome == "blocked" and stop_now(loop.st):
+        return Exit(3, blocked_line(loop.st))
     if outcome == "stalled":
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
@@ -563,7 +577,7 @@ def state_exit(loop):
         return Exit(3, spent_line(loop.st))
     return Exit(
         2,
-        f"Refused: this loop ended ({outcome_words(outcome)}). Next: loop.py status.",
+        f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
     )
 
 
@@ -575,6 +589,7 @@ def closing_line(loop):
         "accepted": accepted_line,
         "skip": skipped_line,
         "spent": spent_line,
+        "blocked": blocked_line,
     }
     if st["outcome"] in lines:
         return lines[st["outcome"]](st)
@@ -582,5 +597,4 @@ def closing_line(loop):
         "abandoned": ABANDONED,
         "stalled": STALLED,
         "ask": ASK,
-        "blocked": BLOCKED,
     }[st["outcome"]]
