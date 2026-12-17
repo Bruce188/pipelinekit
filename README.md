@@ -100,10 +100,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judges: correctness, tests` | The judges of the panel |
 
 A line counts once it is on the branch pull requests go to. The same lines in
-`~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
-backup), so put them in the project; the installer warns when the file it
-replaces held one. The loop needs both a Fable and an Opus model; an account
-without one sets `Judge loop: off`. See
+`~/.claude/CLAUDE.md` count too, for every project; a reinstall keeps them
+under `## Local` at the end of that file. The loop needs both a Fable and an
+Opus model; an account without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 
 `ship.py` merges a pull request only once its `judged` gate holds: the
@@ -161,9 +160,10 @@ You can safely run the installer again to update. It:
    hooks, `agents/docs-writer.md`), but only if they are unmodified kit copies;
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
-   one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:` or `Judges:` line, it names the line: add it again, or put
-   it in the project's `CLAUDE.md`;
+   one to `CLAUDE.md.bak-<timestamp>`. Lines of your own that no version of the
+   template has (`Merges: ask first`, say) are kept under a `## Local` heading at
+   the end of the new file, and the installer names the ones it moved there;
+   what you write under `## Local` stays as it is;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the

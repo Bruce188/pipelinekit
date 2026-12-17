@@ -17,6 +17,8 @@ on since. Its last line is one of
                                        failed or the self-check did not run
   Up to date: ...
   Not updated: <reason>.
+When the installer printed warnings, the Updated and Partly updated lines end
+with `Installer warning: ...` (or `Installer warnings (N): ...; ...`).
 After a partial update, and when the kit's own check.py cannot be loaded, a
 line `By hand: <command>` above the last line holds what to run instead.
 
@@ -27,12 +29,14 @@ install did not finish or a check failed; 2 = usage or tool error. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 # The checker is imported from the install; no cache file may appear there.
@@ -56,6 +60,8 @@ MAX_SUBJECTS = 30
 ANSWER_TIMEOUT = 15  # seconds origin gets to say what it has
 FETCH_TIMEOUT = 60
 INSTALL_TIMEOUT = 900
+MAX_WARNINGS = 5  # installer warnings named on the last line
+WARN = "[install][warn] "
 # What `git rev-parse` prints: a SHA-1 or a SHA-256 id, nothing in between.
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # A branch name a By hand line may carry without check.py to vet it.
@@ -281,6 +287,74 @@ def installer_trouble(rc: int | None, home: str, remote: str) -> str:
     return ""
 
 
+def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
+    """The installer's exit code (None: it did not finish) and its output,
+    which is shown line by line as it comes."""
+    sys.stdout.flush()
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=dict(os.environ, CLAUDE_HOME=home),
+        )
+    except OSError:
+        return None, ""
+    said: list[str] = []
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def show() -> None:
+        # Pieces, not lines: a line without its newline is shown too.
+        while piece := os.read(proc.stdout.fileno(), 65536):
+            said.append(decoder.decode(piece))
+            try:
+                sys.stdout.write(said[-1])
+                sys.stdout.flush()
+            except (OSError, ValueError):
+                pass  # Keep reading: the warnings still count, the pipe drains.
+
+    reader = threading.Thread(target=show, daemon=True)
+    reader.start()
+    try:
+        rc: int | None = proc.wait(timeout=INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        rc = None
+    except BaseException:
+        proc.kill()  # Ctrl-C ends the installer too, as it did before.
+        raise
+    # A child the installer left running can hold the pipe open.
+    reader.join(timeout=5)
+    if not reader.is_alive():
+        proc.stdout.close()
+        said.append(decoder.decode(b"", final=True))
+    text = "".join(said)
+    if text and not text.endswith("\n"):
+        text += "\n"
+        sys.stdout.write("\n")
+    return rc, text
+
+
+def installer_warnings(said: str) -> str:
+    """The installer's warnings, for the end of the last line; empty if none."""
+    found = [
+        # The installer's longest warning names five lines and a path.
+        check.clean(line[len(WARN) :], 1000).rstrip(".")
+        for line in said.splitlines()
+        if line.startswith(WARN) and line[len(WARN) :].strip()
+    ]
+    if not found:
+        return ""
+    if len(found) == 1:
+        return f" Installer warning: {found[0]}."
+    shown = "; ".join(found[:MAX_WARNINGS])
+    if len(found) > MAX_WARNINGS:
+        shown += f"; and {len(found) - MAX_WARNINGS} more above"
+    return f" Installer warnings ({len(found)}): {shown}."
+
+
 def apply(home: str, target: str) -> int:
     kit = installed_kit(home)
     if len(target) != len(kit["commit"]):
@@ -304,17 +378,8 @@ def apply(home: str, target: str) -> int:
             raise Stop("the checkout could not be fast-forwarded")
     script = os.path.join(checkout, "scripts", "install.sh")
     command = ["bash", script, *installer_args(kit, home)]
-    sys.stdout.flush()
-    try:
-        done = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            env=dict(os.environ, CLAUDE_HOME=home),
-            timeout=INSTALL_TIMEOUT,
-        )
-        rc = done.returncode
-    except (OSError, subprocess.TimeoutExpired):
-        rc = None
+    rc, said = run_installer(command, home)
+    warned = installer_warnings(said)
     trouble = installer_trouble(rc, home, remote)
     result, ok = self_check(home)
     span = f"{kit['commit'][:7]} -> {remote[:7]}"
@@ -326,10 +391,10 @@ def apply(home: str, target: str) -> int:
         print(
             f"Partly updated {span}: the checkout is at {remote[:7]} but the "
             "install did not finish; run the command on the By hand line. "
-            f"Installer: {trouble or 'finished'}. Self-check: {result}."
+            f"Installer: {trouble or 'finished'}. Self-check: {result}.{warned}"
         )
         return 1
-    print(f"Updated {span}. Self-check: {result}.")
+    print(f"Updated {span}. Self-check: {result}.{warned}")
     return 0 if ok else 1
 
 

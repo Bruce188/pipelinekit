@@ -202,8 +202,8 @@ kit used to ship, so those parts are gone.
   nothing twice, keep output short, return a JSON form or at most 15 lines.
   The agent files and the ship skill's tester brief carry the same rules.
 - A project sets its own terms in its `CLAUDE.md`: `Judge loop: off`,
-  `Judge rounds: N`, `Judges: correctness, tests`. The installer warns when
-  the user-level `CLAUDE.md` it replaces held one of these lines.
+  `Judge rounds: N`, `Judges: correctness, tests`. In the user-level
+  `CLAUDE.md` such a line stays across a reinstall, under `## Local`.
 - A judge lists a hand-written file over 1,500 lines or 50,000 bytes that the
   work creates or makes longer as an item.
 - Installed into another `CLAUDE_HOME` that is an absolute path of letters,
@@ -394,6 +394,11 @@ kit used to ship, so those parts are gone.
   names the installer options to give. A `--to` value the kit cannot use is
   refused in one line that names the format, and `plan` gives up on a
   remote that does not answer within 15 seconds and says so.
+- A reinstall keeps the lines of the user-level `CLAUDE.md` that no version
+  of the template has (`Merges: ask first`, say) under a `## Local` heading
+  at the end of the new file and names the ones it moved there; what is
+  under `## Local` stays as it is. `/kit update` ends with a line that names
+  every warning the installer printed.
 
 ### Removed
 

@@ -202,25 +202,111 @@ for k in ("CLAUDE_HOME", "USER_NAME", "USER_EMAIL"):
     s = s.replace("${%s}" % k, os.environ[k])
 open(sys.argv[2], "w", encoding="utf-8").write(s)
 PY
-if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"; then
-  cp -p "$CLAUDE_HOME/CLAUDE.md" "$CLAUDE_HOME/CLAUDE.md.bak-$TS"
-  log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
-  # A judge-loop switch line in the replaced file is lost: name it and the backup.
-  python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
-import re, sys
-keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges)\s*:", re.I)
-seen = []
-for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
-    m = pat.match(line)
-    if m and keys[m.group(1).lower()] not in seen:
-        seen.append(keys[m.group(1).lower()])
-print("\n".join(seen))
+# The old file's lines that no version of the kit's template holds are the
+# user's own: they go under "## Local" at the end of the new file, and the
+# installer names the ones it moved there. What is under "## Local" in the old
+# file is kept as it is, kit lines too.
+CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
+# No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
+if ! python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
+import os, re, subprocess, sys
+
+old_path, new_path, repo, bak = sys.argv[1:]
+LOCAL = "## Local"
+TEMPLATE = "claude/CLAUDE.md.template"
+if not os.path.isfile(old_path):
+    sys.exit(0)
+try:
+    # Bytes that are not UTF-8 go back out as they came in.
+    old = open(old_path, encoding="utf-8-sig", errors="surrogateescape").read().splitlines()
+except OSError as exc:
+    sys.exit(f"[install][error] cannot read {old_path} ({exc.strerror}); it is untouched")
+rendered = open(new_path, encoding="utf-8").read()
+
+# Every committed version of the template, and the one being installed. A
+# value the installer fills in (${USER_NAME}, ...) matches any text.
+texts = [open(os.path.join(repo, TEMPLATE), encoding="utf-8").read()]
+try:
+    objs = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects", "--", TEMPLATE],
+                          capture_output=True, text=True, timeout=60).stdout.split("\n")
+    blobs = sorted({o.split(" ", 1)[0] for o in objs if o.endswith(" " + TEMPLATE)})
+    data = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="\n".join(blobs).encode() + b"\n",
+                          capture_output=True, timeout=60).stdout if blobs else b""
+except (OSError, subprocess.SubprocessError):
+    data = b""
+at = 0
+while at < len(data):
+    nl = data.find(b"\n", at)
+    head = data[at:nl].split() if nl >= 0 else []
+    if len(head) != 3 or head[1] != b"blob":
+        break
+    size = int(head[2])
+    texts.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
+    at = nl + 1 + size + 1
+exact, patterns = {LOCAL}, set()
+for text in texts:
+    for line in text.splitlines():
+        parts = re.split(r"\$\{(?:CLAUDE_HOME|USER_NAME|USER_EMAIL)\}", line.rstrip())
+        if len(parts) == 1:
+            exact.add(parts[0])
+        else:
+            patterns.add(".*".join(map(re.escape, parts)))
+patterns = [re.compile(p) for p in patterns]
+
+def kit(line):
+    line = line.rstrip()
+    return line in exact or any(p.fullmatch(line) for p in patterns)
+
+local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
+kept = old[local_at + 1:]
+while kept and not kept[0].strip():
+    kept.pop(0)
+while kept and not kept[-1].strip():
+    kept.pop()
+
+# Above "## Local", units: a fenced code block is one (the user's when any
+# line of it is; a fence that is never closed is a line of its own), every
+# other line is one. Moved units that were apart get a blank line between.
+moved, at, last = [], 0, None
+while at < local_at:
+    line, end = old[at], at + 1
+    if line.lstrip().startswith(("```", "~~~")):
+        mark = line.lstrip()[0]
+        while end < local_at and not (len(old[end].strip()) >= 3 and set(old[end].strip()) == {mark}):
+            end += 1
+        end = end + 1 if end < local_at else at + 1
+    lines = old[at:end]
+    if line.strip() and not all(kit(l) for l in lines):
+        if moved and last != at:
+            moved.append("")
+        moved.extend(l.rstrip() for l in lines)
+        last = end
+    at = end
+local = kept + ([""] if kept and moved else []) + moved
+if local:
+    with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
+named = [line for line in moved if line]
+if named:
+    def shown(line):
+        line = "".join(ch if ch.isprintable() else "?" for ch in line.strip())
+        return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
+    names = ", ".join(shown(line) for line in named[:5])
+    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that the kit's template "
+          f"does not have; they are now under '{LOCAL}' at the end of the file (the old file is in "
+          f"{bak}): {names}{more}")
 PY
-  while IFS= read -r key; do
-    [[ -n "$key" ]] || continue
-    warn "your CLAUDE.md had the line '$key'; it is in $CLAUDE_HOME/CLAUDE.md.bak-$TS: add it again, or put it in the project's CLAUDE.md"
-  done
+then
+  rm -f "$RENDERED" "$RENDERED.moved"
+  die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
+fi
+MOVED="$(cat "$RENDERED.moved")"
+rm -f "$RENDERED.moved"
+if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
+  cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-$TS"
+  log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
+  [[ -z "$MOVED" ]] || warn "$MOVED"
 fi
 mv "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"
 chmod 644 "$CLAUDE_HOME/CLAUDE.md"

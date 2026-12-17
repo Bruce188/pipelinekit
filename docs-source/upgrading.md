@@ -84,10 +84,12 @@ unmodified copies), and asks whether to enable the global git hooks.
 
 It installs the judge loop's three agents, `kit-planner`, `kit-builder` and
 `kit-judge`, into `~/.claude/agents/`; other files in that folder are left
-alone. It replaces `~/.claude/CLAUDE.md` with the kit's own, so a
-`Judge loop:`, `Judge rounds:` or `Judges:` line you kept there is dropped:
-the installer warns and names the backup that holds it. Keep such a line in
-the project's `CLAUDE.md` instead.
+alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
+`Judge loop:`, `Judge rounds:` or `Judges:` line you kept there, like any
+other line of yours, moves under `## Local` at the end of the file, unless
+it is there already: the installer warns, names the line and names the
+backup. A line meant for one
+project belongs in the project's `CLAUDE.md`.
 
 ```bash
 cd pipelinekit && git pull && bash scripts/install.sh
