@@ -20,6 +20,14 @@ try:  # which file a hook command runs; the installer reads commands with it too
     import hook_command
 except ImportError:
     hook_command = None
+try:  # the installer options of the repair command; update.py runs them too
+    import installer_options
+except ImportError:
+    installer_options = None
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
 
 # ---------------------------------------------------------------- checks
 
@@ -880,12 +888,20 @@ def read_events(directory: str) -> list[dict]:
 
 
 def repair_hint(c: Check) -> str:
-    """The installer, with what the install was made without."""
+    """The installer, with the choices the install was made with."""
     m = as_dict(c.manifest)
     checkout = str(m.get("checkout") or "")
     script = os.path.join(checkout, "scripts", "install.sh")
-    keep = " --no-serena" if m.get("serena") is False else ""
+    keep = unknown = ""
+    if installer_options:
+
+        def hooks_now() -> str:
+            return git_value("config", "--global", "--get", "core.hooksPath")
+
+        keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
+    else:  # without installer_options.py the choices cannot be read: name them
+        unknown = UNKNOWN_OPTIONS
     shown = clean(checkout) == checkout
     if shown and os.path.isabs(script) and os.path.isfile(script):
-        return f"bash {shlex.quote(script)}{keep}"
-    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
+        return f"bash {shlex.quote(script)}{keep}{unknown}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"
