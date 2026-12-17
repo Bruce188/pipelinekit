@@ -40,7 +40,27 @@ FALLBACK_SENTENCE = (
 )
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
-DEFAULT_BUDGET = 5
+# The round cap: 3, or 5 for a change that touches security, auth,
+# permissions, data loss or concurrency (start --high-risk).
+DEFAULT_BUDGET = 3
+HIGH_RISK_BUDGET = 5
+# The labels of a judge's items: a blocker and a should are real catches.
+LABELS = ("blocker", "should", "nit")
+REAL_LABELS = ("blocker", "should")
+VERDICTS = ("APPROVE", "CHANGES")
+# The rules that stop a loop early, and the cap and final round rules; a
+# "Judge rules off:" line turns any of them off.
+STOP_RULES = (
+    "all-nits",
+    "two-dry",
+    "docs-only",
+    "growth",
+    "round-cap",
+    "combined-final",
+)
+# The lines the fixes after a round may add before the loop stops.
+DEFAULT_GROWTH = 400
+MAX_GROWTH = 100_000
 MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
 # The token budget of a loop in weighted tokens; see loop_budget.py.
@@ -148,6 +168,10 @@ BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
 NOT_IN_STACK = "not a pull request of the stack"
 NO_PLACE = "names no file:line, plan section or criterion"
+NOT_A_VERDICT = "not APPROVE or CHANGES"
+NOT_A_LABEL = "not blocker, should or nit"
+WRONG_LIST = "a blocker goes in blocking, should and nit in improvements"
+APPROVE_WITH_CATCH = "APPROVE with a blocker or should item"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -172,6 +196,10 @@ WHY_PHRASES = (
     TEN_NOT_FULL,
     NOT_IN_STACK,
     NO_PLACE,
+    NOT_A_VERDICT,
+    NOT_A_LABEL,
+    WRONG_LIST,
+    APPROVE_WITH_CATCH,
 )
 # The evidence of an item names a place: a file:line (or a link's #L12), or a
 # section of the plan or of criteria.md by its name or number: a section mark
@@ -201,10 +229,20 @@ RESULT_CHANGED = "the result changed after it was saved"
 OTHER_WORK = "other work"
 
 # The sentences of every judge brief, word for word.
-TEN_MINUS = (
-    "Your score is 10 minus named items: each lost point needs an item that says "
-    "where, what is wrong, the smallest fix and the check that proves it. No item, "
-    "no deduction."
+LABEL_RULE = (
+    'Label each item: "blocker" when an acceptance criterion is not met or the '
+    'change does not do what it is for; "should" for a real bug that callers will '
+    'hit; "nit" for everything else. A blocker goes in "blocking", a should or a '
+    'nit in "improvements". Each item says where, what is wrong, the smallest fix '
+    "and the check that proves it."
+)
+NIT_RULE = (
+    "A request for a test is a nit unless you name a realistic regression and why "
+    "the existing checks miss it. Rare edge cases and polish are always nits."
+)
+VERDICT_RULE = (
+    'End with "verdict": "APPROVE" when you raise no blocker and no should item, '
+    'else "CHANGES".'
 )
 EVERY_GAP = "List every gap you can find in this round, not the top few."
 NO_MARK_DOWN = (

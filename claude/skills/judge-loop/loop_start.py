@@ -19,13 +19,16 @@ from loop_state import *
 # Switch lines -----------------------------------------------------------------
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|stacks):[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
+    r"|stacks):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
+    "judge rules off": "Judge rules off",
+    "judge growth": "Judge growth",
     "judges": "Judges",
     "stacks": "Stacks",
 }
@@ -57,10 +60,15 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "Judge growth":
+        if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
+            return int(value), []
+        return None, []
+    names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in ROLES:
+        if name not in names:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -210,9 +218,10 @@ def read_switches(ctx, base):
     for rel, text, on in sources:
         for key, value, number, dropped in parse_switches(text):
             where = f"{rel}:{number}{on}"
+            what = "a rule" if key == "Judge rules off" else "a role"
             for name in dropped:
                 said.append(
-                    f"{where}: {show_name(name, 'a name')} is not a role: dropped"
+                    f"{where}: {show_name(name, 'a name')} is not {what}: dropped"
                 )
             if value is None:
                 said.append(f"switch line {where} ({key}) is not valid: not used")
@@ -929,15 +938,12 @@ def cmd_start(args):
     panel, reason = choose_panel(kind, forced, switches, size)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
-    budget = (
-        switches["Judge rounds"]["value"]
-        if "Judge rounds" in switches
-        else DEFAULT_BUDGET
-    )
+    budget = start_budget(switches, args.high_risk)
+    full_final = args.full_final or "combined-final" in rules_off(switches)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens)
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
@@ -954,6 +960,7 @@ def cmd_start(args):
         panel_reason=reason,
         panel_forced=forced,
         budget=budget,
+        full_final=full_final,
         token_budget={"limit": fit["limit"], "input": fit["input"]},
         switches=list(switches.values()),
         agents=args.agents,
@@ -998,7 +1005,7 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed):
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
         say(line)
     say(loop_closed.scope_line(scope))
     if stack:
@@ -1012,10 +1019,13 @@ def cmd_start(args):
     if args.agents == "fallback":
         say(FALLBACK_SENTENCE)
     j = len(panel)
-    if combines(loop.st):
+    if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
         runs += f"{len(COMBINED)} in each round between; at most "
         runs += f"{count(budget, 'round')} and one final round after them"
+    elif combines(loop.st):
+        runs = f"{j} judge runs in round 1, {len(COMBINED)} in each round after "
+        runs += f"it; at most {count(budget, 'round')}"
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
@@ -1091,6 +1101,19 @@ def configure_start(sub):
         "--tokens",
         help="the token budget of this loop in weighted tokens, as 2.5M or 800k; "
         "the user's answer when one round does not fit the budget",
+    )
+    sub.add_argument(
+        "--high-risk",
+        dest="high_risk",
+        action="store_true",
+        help="the change touches security, auth, permissions, data loss or "
+        "concurrency: at least 5 rounds",
+    )
+    sub.add_argument(
+        "--full-final",
+        dest="full_final",
+        action="store_true",
+        help="a final round of the full panel after the combined judges reach 10",
     )
     sub.add_argument(
         "--no-sweep",

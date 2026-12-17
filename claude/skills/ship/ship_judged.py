@@ -4,7 +4,7 @@ It reads the judge loop's record, docs/loops/<slug of the branch>/build/state.js
 and never imports or runs loop.py. The switch-line rule and the cleaning rule
 below are copies of the judge loop's (loop_start.py and loop_text.py); a test runs
 the loop's switch_cases.json against this copy. The switch parser is kept whole,
-all three keys, although the gate reads only `Judge loop`: a trimmed copy would
+every key, although the gate reads only `Judge loop`: a trimmed copy would
 no longer read a file the way the loop does, and the parity test could not hold it.
 """
 
@@ -35,6 +35,15 @@ UNFINISHED = ("open", "stalled", "ask", "blocked")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 MAX_SWITCH_ROUNDS = 20
+STOP_RULES = (
+    "all-nits",
+    "two-dry",
+    "docs-only",
+    "growth",
+    "round-cap",
+    "combined-final",
+)
+MAX_GROWTH = 100_000
 MAX_STATE = 5 * 1024 * 1024
 MAX_TEXT_FILE = 1024 * 1024
 LIMIT = 300
@@ -80,13 +89,16 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|stacks):[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
+    r"|stacks):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
+    "judge rules off": "Judge rules off",
+    "judge growth": "Judge growth",
     "judges": "Judges",
     "stacks": "Stacks",
 }
@@ -136,10 +148,15 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "Judge growth":
+        if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
+            return int(value), []
+        return None, []
+    names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in ROLES:
+        if name not in names:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)

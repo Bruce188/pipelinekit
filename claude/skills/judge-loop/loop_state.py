@@ -597,6 +597,30 @@ def sweep_fields_ok(st):
     return len(steps) == 1 or steps[0]["state"] not in ("waiting", "saved")
 
 
+def stop_fields_ok(st):
+    """The labels of items and rounds, the final round choice and the stop rule
+    that ended the loop; each optional."""
+    if any(it.get("label", "nit") not in LABELS for it in st["items"].values()):
+        return False
+    names = (*LABELS, "unlabelled")
+    for rnd in st["rounds"]:
+        labels = rnd.get("labels", {})
+        if not isinstance(labels, dict) or not all(
+            k in names and is_type(v, int) and v >= 0 for k, v in labels.items()
+        ):
+            return False
+    if not is_type(st.get("full_final", False), bool):
+        return False
+    stop = st.get("stop")
+    return stop is None or (
+        isinstance(stop, dict)
+        and stop.get("rule") in STOP_RULES
+        and is_type(stop.get("round"), int)
+        and stop["round"] >= 1
+        and is_type(stop.get("why"), str)
+    )
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -727,6 +751,7 @@ def state_ok(st, kind, name, git):
         and stack_fields_ok(st)
         and budget_fields_ok(st)
         and sweep_fields_ok(st)
+        and stop_fields_ok(st)
     )
 
 

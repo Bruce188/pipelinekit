@@ -55,9 +55,11 @@ def judges_of(st, kind):
 
 
 def next_judges(st):
-    """The judges of the next round: the loop's panel in round 1 and in the final
-    round; the combined judges between them in a full-panel loop."""
-    if combines(st) and st["rounds"] and not st.get("final"):
+    """The judges of the next round: the loop's panel in round 1; the combined
+    judges after it in a full-panel loop, and the full panel again in the final
+    round when the loop was started with --full-final."""
+    final = st.get("final") and st.get("full_final")
+    if combines(st) and st["rounds"] and not final:
         return list(COMBINED)
     return list(st["panel"])
 

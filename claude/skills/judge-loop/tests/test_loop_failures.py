@@ -324,8 +324,8 @@ def test_a_round_refused_at_its_save_puts_its_scorecard_back(sb):
     run = sb.run("round")
     assert run.code == 2, run
     assert (
-        "; the saved one is kept and the other file this command changed is put "
-        f"back as it was. Next: tell the user; {KEEP_ROUND_ITEMS}"
+        "; the saved one is kept and the 2 other files this command changed are put "
+        f"back as they were. Next: tell the user; {KEEP_ROUND_ITEMS}"
     ) in run.last, run
     assert files_of(folder) == before
     on.clear()
@@ -606,7 +606,7 @@ def test_cut_diff_keeps_a_body_at_the_limit():
 
 
 def test_a_long_change_is_cut_in_the_delta(sb):
-    sb.two_judges()
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rules off: growth\n")
     sb.start_build()
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1

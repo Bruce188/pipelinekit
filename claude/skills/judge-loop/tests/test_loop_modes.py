@@ -317,7 +317,7 @@ def test_a_second_brief_keeps_the_modes(sb):
     assert modes(sb) == {"general": "changes", "tests": "changes"}
     assert "----- brief general r2 -----" not in run.lines
     assert run.last.startswith(
-        "Open: round 2 of 5 is briefed already, 1 of 2 results kept (missing: tests)."
+        "Open: round 2 of 3 is briefed already, 1 of 2 results kept (missing: tests)."
     )
     assert sb.save("tests", 10).code == 0
     assert sb.run("round").code == 0
@@ -416,10 +416,20 @@ def test_a_missing_row_and_a_settled_item(sb, settle):
 
 
 def test_the_sentences_word_for_word():
-    assert loop.TEN_MINUS == (
-        "Your score is 10 minus named items: each lost point needs an item that says "
-        "where, what is wrong, the smallest fix and the check that proves it. No item, "
-        "no deduction."
+    assert loop.LABEL_RULE == (
+        'Label each item: "blocker" when an acceptance criterion is not met or the '
+        'change does not do what it is for; "should" for a real bug that callers will '
+        'hit; "nit" for everything else. A blocker goes in "blocking", a should or a '
+        'nit in "improvements". Each item says where, what is wrong, the smallest fix '
+        "and the check that proves it."
+    )
+    assert loop.NIT_RULE == (
+        "A request for a test is a nit unless you name a realistic regression and why "
+        "the existing checks miss it. Rare edge cases and polish are always nits."
+    )
+    assert loop.VERDICT_RULE == (
+        'End with "verdict": "APPROVE" when you raise no blocker and no should item, '
+        'else "CHANGES".'
     )
     assert (
         loop.EVERY_GAP == "List every gap you can find in this round, not the top few."
@@ -456,7 +466,15 @@ def test_the_sentences_word_for_word():
         assert "Judge only whether" not in path.read_text(), path.name
 
 
-EVERY_BRIEF = ("TEN_MINUS", "EVERY_GAP", "NO_MARK_DOWN", "NO_RAISE_AGAIN", "HALF_STEPS")
+EVERY_BRIEF = (
+    "LABEL_RULE",
+    "NIT_RULE",
+    "VERDICT_RULE",
+    "EVERY_GAP",
+    "NO_MARK_DOWN",
+    "NO_RAISE_AGAIN",
+    "HALF_STEPS",
+)
 
 
 def test_the_sentences_by_round_and_mode(sb):

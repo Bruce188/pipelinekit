@@ -42,7 +42,7 @@ def next_text(loop):
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
-        if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
+        if st.get("full_final") and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
@@ -73,6 +73,7 @@ def status_data(loop):
                 "tokens": r.get("tokens", {}),
                 "fix_tokens": r.get("fix_tokens"),
                 "items": r.get("items", {}),
+                "labels": r.get("labels"),
             }
             for r in st["rounds"]
         ],
@@ -133,8 +134,10 @@ def cmd_status(args):
             say(cost_line(st))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line in data["scorecard"]:
+    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        if labels_line(rnd):
+            say(labels_line(rnd))
     if waiting_line(st):
         say(waiting_line(st))
     if st["pending"]:

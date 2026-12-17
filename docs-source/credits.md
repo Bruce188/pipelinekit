@@ -20,6 +20,7 @@ pipelinekit v0.1.0 vendors one third-party skill: `frontend-design` from [anthro
 |---------|------|
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | The runtime that the hooks, skills and agent plug into |
 | [anthropics/skills](https://github.com/anthropics/skills) | Source of the `frontend-design` skill: `skills/frontend-design` at commit `41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f`, Apache-2.0, vendored unchanged |
+| [t3dotgg/tstack](https://github.com/t3dotgg/tstack) | Its `sol-loop` reviewer rules, MIT: the judge loop's blocker, should and nit labels, the verdict, and stopping after rounds with no real catch |
 | [serena](https://github.com/oraios/serena) | MCP server for symbol navigation, installed at a pinned commit |
 | [context7](https://github.com/upstash/context7) | Optional MCP server for library docs |
 | [gitleaks](https://github.com/gitleaks/gitleaks) | Secret scanner used by the repo's pre-commit hook |

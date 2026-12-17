@@ -33,7 +33,8 @@ CLOSED_CHANGES = (
 )
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
-    "improvement, counted in the 50 items. An improvement whose id is not one of "
+    "improvement, labelled should or nit, counted in the 50 items. An improvement "
+    "whose id is not one of "
     "your open items is a later item too. A later item never lowers your score; "
     'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
     "not."

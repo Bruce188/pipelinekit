@@ -85,9 +85,47 @@ def item(x, **extra):
     }
 
 
+def labelled(entries, label):
+    """Items with a label: this one unless an item names its own; an item whose
+    label is None has none."""
+    out = []
+    for x in entries:
+        entry = item(x)
+        if isinstance(entry, dict):
+            entry = dict(entry)
+            entry.setdefault("label", label)
+            if entry["label"] is None:
+                del entry["label"]
+        out.append(entry)
+    return out
+
+
+def with_labels(data):
+    """A judge answer as a dict, with a label on each item that names none and
+    a verdict that follows the labels unless it names one."""
+    entries = []
+    for name, label in (
+        ("blocking", "blocker"),
+        ("improvements", "should"),
+        ("later", "nit"),
+    ):
+        if isinstance(data.get(name), list):
+            for entry in data[name]:
+                if isinstance(entry, dict):
+                    entry.setdefault("label", label)
+                    entries.append(entry)
+    if "verdict" not in data:
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    return data
+
+
 def result(overall=10, blocking=(), improvements=(), **extra):
     """A judge answer. A score below 10 with no item gets one improvement; a 10
-    reads the work in full unless `read` is given (None leaves the field out)."""
+    reads the work in full unless `read` is given (None leaves the field out).
+    An item is a blocker in blocking, a should in improvements and a nit in later
+    unless it names its label; the verdict follows the labels unless it is given
+    (None leaves it out)."""
     if overall != 10 and not blocking and not improvements:
         improvements = [item("I1")]
     if overall == 10 and "read" not in extra:
@@ -95,12 +133,25 @@ def result(overall=10, blocking=(), improvements=(), **extra):
     data = {
         "overall": overall,
         "dimensions": {"fit": 10},
-        "blocking": [item(x) for x in blocking],
-        "improvements": [item(x) for x in improvements],
+        "blocking": labelled(blocking, "blocker"),
+        "improvements": labelled(improvements, "should"),
     }
+    if isinstance(extra.get("later"), list):
+        extra["later"] = labelled(extra["later"], "nit")
     data.update(extra)
-    if data.get("read", "") is None:
-        del data["read"]
+    if "verdict" not in data:
+        entries = [
+            e
+            for name in ("blocking", "improvements", "later")
+            if isinstance(data.get(name), list)
+            for e in data[name]
+            if isinstance(e, dict)
+        ]
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    for key in ("read", "verdict"):
+        if key in data and data[key] is None:
+            del data[key]
     return json.dumps(data).encode()
 
 

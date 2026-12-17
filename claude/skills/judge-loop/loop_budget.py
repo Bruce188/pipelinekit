@@ -50,26 +50,29 @@ def round_cost(judges, tokens_in, first) -> int:
     return sum(run_cost(tokens_in, is_combined(j), first) for j in judges)
 
 
-def plan_rounds(panel, n):
+def plan_rounds(panel, n, full_final=False):
     """[(judges, first read)] of a loop of n rounds: a full panel runs the
-    combined judges between round 1 and a final round of all six."""
+    combined judges after round 1, and with full_final a final round of all
+    six after them."""
     panel = list(panel)
     if n < 1:
         return []
     if set(panel) == set(FULL_PANEL) and n > 1:
-        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + [(panel, True)]
+        last = [(panel, True)] if full_final else []
+        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 
-def estimate(panel, n, tokens_in) -> int:
-    return sum(round_cost(j, tokens_in, first) for j, first in plan_rounds(panel, n))
+def estimate(panel, n, tokens_in, full_final=False) -> int:
+    rounds = plan_rounds(panel, n, full_final)
+    return sum(round_cost(j, tokens_in, first) for j, first in rounds)
 
 
-def round_cap(panel, rounds, tokens_in, limit) -> int:
+def round_cap(panel, rounds, tokens_in, limit, full_final=False) -> int:
     """The most rounds, up to `rounds`, whose estimate fits in `limit`; 0: none."""
     cap = 0
     for n in range(1, rounds + 1):
-        if estimate(panel, n, tokens_in) > limit:
+        if estimate(panel, n, tokens_in, full_final) > limit:
             break
         cap = n
     return cap
@@ -146,15 +149,36 @@ def token_limit(switches, given):
     return DEFAULT_TOKEN_BUDGET, "the default"
 
 
-def fit_rounds(panel, rounds, nbytes, switches, given):
+def rules_off(switches):
+    """The rules a project turned off with a "Judge rules off:" line: switch
+    entries as a dict by key or as the list a state keeps."""
+    entries = switches.values() if isinstance(switches, dict) else switches
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("key") == "Judge rules off":
+            value = entry.get("value") or []
+            return set(STOP_RULES) if "all" in value else set(value)
+    return set()
+
+
+def start_budget(switches, high_risk):
+    """The round cap of a new loop: a "Judge rounds:" line, else 3; at least 5
+    for a change that touches security, auth, permissions, data loss or
+    concurrency, and 5 when the project turned the cap rule off."""
+    off = "round-cap" in rules_off(switches)
+    entry = switches.get("Judge rounds")
+    budget = entry["value"] if entry else (HIGH_RISK_BUDGET if off else DEFAULT_BUDGET)
+    return max(budget, HIGH_RISK_BUDGET) if high_risk else budget
+
+
+def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):
     """The round cap and the token budget of a new loop: the most rounds, up to
     `rounds`, whose estimate fits. A budget that holds no round is a question
     for the user, or refused when it is the user's own --tokens."""
     tokens_in = nbytes // BYTES_PER_TOKEN
     limit, source = token_limit(switches, given)
-    cap = round_cap(panel, rounds, tokens_in, limit)
+    cap = round_cap(panel, rounds, tokens_in, limit, full_final)
     if not cap:
-        one = estimate(panel, 1, tokens_in)
+        one = estimate(panel, 1, tokens_in, full_final)
         need = limit_text(-(-one // (100 * KB)) * 100 * KB)
         if given is not None:
             raise Exit(
@@ -174,7 +198,7 @@ def fit_rounds(panel, rounds, nbytes, switches, given):
     return {"limit": limit, "input": tokens_in, "cap": cap, "source": source}
 
 
-def fit_lines(fit, panel, rounds, nbytes, assumed):
+def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
     """The lines of start about the round cap, the budget and the estimate."""
     cap = fit["cap"]
     lines = []
@@ -186,10 +210,13 @@ def fit_lines(fit, panel, rounds, nbytes, assumed):
     lines.append(
         f"Token budget: {limit_text(fit['limit'])} weighted tokens ({fit['source']})"
     )
-    final = " and the final round" if len(plan_rounds(panel, cap)) > cap else ""
+    final = ""
+    if len(plan_rounds(panel, cap, full_final)) > cap:
+        final = " and the final round"
     note = " (a plan not written yet, assumed)" if assumed else ""
+    cost = estimate(panel, cap, fit["input"], full_final)
     lines.append(
-        f"Estimate: about {amount_text(estimate(panel, cap, fit['input']))} weighted "
+        f"Estimate: about {amount_text(cost)} weighted "
         f"tokens ({FORMULA}) for at most {count(cap, 'round')}{final}, from "
         f"{bytes_text(nbytes)} of input{note}"
     )

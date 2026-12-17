@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from loop_fixtures import ends, item, loop, nine, result
+from loop_fixtures import ends, item, loop, nine, result, with_labels
 
 REL = "docs/loops/feat-1-x/build"
 SCOPE_CAP = (
@@ -26,7 +26,7 @@ def answer(overall, blocking=(), improvements=(), later=(), read=None):
         data["later"] = [item(x) for x in later]
     if read:
         data["read"] = read
-    return json.dumps(data).encode()
+    return json.dumps(with_labels(data)).encode()
 
 
 def write_map(sb, text):

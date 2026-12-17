@@ -160,7 +160,7 @@ def test_lockfiles_and_marked_files_are_left_out(sb, path, attributes):
 
 
 def test_a_delta_leaves_rendered_pages_out_and_is_cut(sb):
-    sb.two_judges("security, tests")
+    sb.on_base("CLAUDE.md", "Judges: security, tests\nJudge rules off: growth\n")
     sb.write("docs-source/guide.md", "# Guide\n")
     sb.start_build()
     assert sb.judge({"security": nine("I1"), "tests": nine("I1")}).code == 1

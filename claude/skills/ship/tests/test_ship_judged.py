@@ -702,9 +702,10 @@ def loop(sb, *args):
 FOLDER = Path("docs") / "loops" / SLUG / "build"
 
 
-def finding(x):
+def finding(x, label):
     return {
         "id": x,
+        "label": label,
         "problem": f"problem {x}",
         "evidence": f"app.py:1 evidence {x}",
         "fix": f"fix {x}",
@@ -713,9 +714,25 @@ def finding(x):
 
 
 ANSWERS = {
-    10: {"overall": 10, "blocking": [], "improvements": [], "read": "full"},
-    9: {"overall": 9, "blocking": [], "improvements": [finding("I1")]},
-    5: {"overall": 5, "blocking": [finding("B1")], "improvements": []},
+    10: {
+        "overall": 10,
+        "verdict": "APPROVE",
+        "blocking": [],
+        "improvements": [],
+        "read": "full",
+    },
+    9: {
+        "overall": 9,
+        "verdict": "CHANGES",
+        "blocking": [],
+        "improvements": [finding("I1", "should")],
+    },
+    5: {
+        "overall": 5,
+        "verdict": "CHANGES",
+        "blocking": [finding("B1", "blocker")],
+        "improvements": [],
+    },
 }
 
 

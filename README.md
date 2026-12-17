@@ -98,7 +98,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop for this project |
-| `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
+| `Judge rounds: N` | The round budget of a plan and of a build (3 by default; 5 when `start` gets `--high-risk`) |
+| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule |
+| `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
@@ -111,6 +113,15 @@ backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both a Fable and an Opus model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
+
+Judges label each item `blocker`, `should` or `nit` and end with a verdict,
+`APPROVE` or `CHANGES`. A loop stops early once a round leaves only nits, after
+two rounds in a row without a blocker or a should, when the fixes after a round
+changed only docs, comments or formatting, or when they added more than 400
+lines; what is open becomes follow-up issues. The rules, and how to turn each
+off, are in `claude/skills/judge-loop/references/stopping.md`. The reviewer
+brief follows the `sol-loop` reviewer rules of
+[t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT).
 
 `ship.py` merges a pull request only once its `judged` gate holds: the
 branch's build loop ended in 10, a used budget or your accept, or
