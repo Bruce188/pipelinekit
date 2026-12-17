@@ -401,8 +401,7 @@ def test_the_missing_model_sentence():
         "`<agent>` could not start because this account has no `<alias>` model; "
         "the judge loop needs both Fable and Opus. `Judge loop: off` in the "
         "project's CLAUDE.md on its base branch turns the rule off; the same line "
-        "in the user-level CLAUDE.md does too, until the next install replaces "
-        "that file."
+        "in the user-level CLAUDE.md does too, for every project."
     ) in flat(skill())
 
 
@@ -749,8 +748,8 @@ UPGRADE = (
     "Judge loop:",
     "Judge rounds:",
     "Judges:",
-    "names the backup",
-    "Keep such a line in the project's CLAUDE.md",
+    "names the line and names the backup",
+    "A line meant for one project belongs in the project's CLAUDE.md",
 )
 
 

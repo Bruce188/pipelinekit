@@ -29,12 +29,14 @@ install did not finish or a check failed; 2 = usage or tool error. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 # The checker is imported from the install; no cache file may appear there.
@@ -287,24 +289,45 @@ def installer_trouble(rc: int | None, home: str, remote: str) -> str:
 
 def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
     """The installer's exit code (None: it did not finish) and its output,
-    which is shown as it is."""
+    which is shown line by line as it comes."""
     sys.stdout.flush()
     try:
-        done = subprocess.run(
+        proc = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=dict(os.environ, CLAUDE_HOME=home),
-            timeout=INSTALL_TIMEOUT,
         )
-        rc, said = done.returncode, done.stdout
-    except subprocess.TimeoutExpired as exc:
-        rc, said = None, exc.output
     except OSError:
-        rc, said = None, b""
-    text = (said or b"").decode("utf-8", "replace")
-    sys.stdout.write(text if not text or text.endswith("\n") else text + "\n")
+        return None, ""
+    said: list[str] = []
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def show() -> None:
+        # Pieces, not lines: a line without its newline is shown too.
+        while piece := os.read(proc.stdout.fileno(), 65536):
+            said.append(decoder.decode(piece))
+            sys.stdout.write(said[-1])
+            sys.stdout.flush()
+
+    reader = threading.Thread(target=show, daemon=True)
+    reader.start()
+    try:
+        rc: int | None = proc.wait(timeout=INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        rc = None
+    # A child the installer left running can hold the pipe open.
+    reader.join(timeout=5)
+    if not reader.is_alive():
+        proc.stdout.close()
+        said.append(decoder.decode(b"", final=True))
+    text = "".join(said)
+    if text and not text.endswith("\n"):
+        text += "\n"
+        sys.stdout.write("\n")
     return rc, text
 
 

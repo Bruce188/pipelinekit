@@ -205,6 +205,8 @@ for c in subprocess.run(["git", "-C", repo, "rev-list", "--all", "--", path],
             sys.exit(0)
 PY
 )"
+[ -n "$oldline" ] ||
+  { echo "test_install: no line of an older template found; this test needs the full git history" >&2; exit 1; }
 python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$oldline" <<'PY'
 import sys
 src, dst, oldline = sys.argv[1:]
@@ -217,7 +219,7 @@ for line in open(src, encoding="utf-8").read().splitlines():
         out += ["", "Merges: ask first", ""]
     if line == "## Plan, build, judge":
         out += ["", "Judge to 10: the guard hooks"]
-    if line == "## Directories" and oldline:
+    if line == "## Directories":
         out += ["", oldline]
 out += ["", "## Mine", "", "```sh", "make check", "```"]
 open(dst, "w", encoding="utf-8").write("\n".join(out) + "\n")
@@ -227,10 +229,10 @@ python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 rendered = open(sys.argv[1], encoding="utf-8").read()
 new = open(sys.argv[2], encoding="utf-8").read()
-want = rendered + "\n## Local\n\nJudge to 10: the guard hooks\nMerges: ask first\n## Mine\n```sh\nmake check\n```\n"
+want = rendered + "\n## Local\n\nJudge to 10: the guard hooks\n\nMerges: ask first\n\n## Mine\n\n```sh\nmake check\n```\n"
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have under '## Local' at the end of the file: 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more; the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}$" \
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -249,8 +251,9 @@ cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
 if grep -qE 'backed up CLAUDE.md|CLAUDE.md: kept' "$T/install5.out"; then
   echo "test_install: a second install spoke about an unchanged CLAUDE.md" >&2; exit 1
 fi
-# A line the user puts under "## Local" is theirs as it is: kept, not named.
-printf 'Release files: CHANGELOG.md\n' >> "$CLAUDE_HOME/CLAUDE.md"
+# What the user puts under "## Local" is theirs as it is, a kit heading, a
+# bare fence and trailing spaces too: kept, not named.
+printf 'Release files: CHANGELOG.md  \n\n\n## Git\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
 cp "$CLAUDE_HOME/CLAUDE.md" "$T/merged.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install6.out" 2>&1
 cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
@@ -261,17 +264,23 @@ fi
 # no kit section. Every line is kept, without the mark, and named.
 printf '\xef\xbb\xbfJudge loop: off\n\n1. Judges: tests\n' > "$CLAUDE_HOME/CLAUDE.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
-[ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\nJudge loop: off\n1. Judges: tests' ] ||
+[ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\nJudge loop: off\n\n1. Judges: tests' ] ||
   { echo "test_install: the own file's lines were not kept under '## Local'" >&2; exit 1; }
-grep -qF "[install][warn] CLAUDE.md: kept 2 lines of yours that the kit's template does not have under '## Local' at the end of the file: 'Judge loop: off', '1. Judges: tests'; the old file is in " "$T/install7.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
 # A line that is not UTF-8 keeps its bytes; the warning shows them as '?'.
 printf 'caf\xe9 rules\n' > "$CLAUDE_HOME/CLAUDE.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1
 LC_ALL=C grep -qxF "$(printf 'caf\xe9 rules')" "$CLAUDE_HOME/CLAUDE.md" ||
   { echo "test_install: a line that is not UTF-8 lost its bytes" >&2; exit 1; }
-grep -qF "end of the file: 'caf? rules'; the old file" "$T/install8.out" ||
+grep -qF "): 'caf? rules'" "$T/install8.out" ||
   { echo "test_install: the line that is not UTF-8 was not named" >&2; exit 1; }
+# A fence that is never closed holds only its own line: the kit's lines after
+# it are not moved.
+{ printf '~~~\n'; cat "$T/rendered.md"; } > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install9.out" 2>&1
+[ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\n~~~' ] ||
+  { echo "test_install: an unclosed fence took the kit's lines with it" >&2; exit 1; }
 
 # verify notices a hook that is present but cannot start (CRLF checkout).
 G="$CLAUDE_HOME/hooks/bash-guard.py"

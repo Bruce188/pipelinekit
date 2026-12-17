@@ -252,15 +252,43 @@ def test_apply_names_the_installer_warning_on_its_last_line(kit):
         re.escape(
             f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy. Installer "
             "warning: CLAUDE.md: kept 1 line of yours that the kit's template does "
-            "not have under '## Local' at the end of the file: 'Merges: ask first'; "
-            f"the old file is in {kit.home}/CLAUDE.md.bak-"
+            "not have; they are now under '## Local' at the end of the file (the "
+            f"old file is in {kit.home}/CLAUDE.md.bak-"
         )
-        + r"\d{8}-\d{6}\.",
+        + r"\d{8}-\d{6}\): 'Merges: ask first'\.",
         last,
     ), last
     assert claude_md.read_text().endswith("\n## Local\n\nMerges: ask first\n")
     # The installer's own lines are shown above it.
     assert "[install] backed up CLAUDE.md -> CLAUDE.md.bak-" in out
+
+
+def test_a_partly_updated_line_names_the_installer_warning(kit):
+    def warn_and_fail(clone):
+        scripts = clone / "scripts"
+        (scripts / "install.sh").write_text(
+            "#!/bin/bash\necho '[install][warn] serena: not registered.'\nexit 3\n"
+        )
+
+    old = kit.head()
+    new = kit.push("feat: an installer that warns and fails", warn_and_fail)
+    rc, out, last = kit.update("apply", "--to", new)
+    assert rc == 1, out
+    assert last.endswith(" Installer warning: serena: not registered."), last
+    assert re.match(partly(old, new, "failed (exit 3)", r"[^.]+"), last), last
+
+
+def test_the_installer_output_is_kept_when_it_does_not_finish(monkeypatch, capsys):
+    monkeypatch.setattr(update_py, "INSTALL_TIMEOUT", 1)
+    rc, said = update_py.run_installer(
+        ["sh", "-c", "echo '[install][warn] slow.'; printf 'no newline'; sleep 30"],
+        "/nonexistent-home",
+    )
+    assert rc is None
+    assert said == "[install][warn] slow.\nno newline\n"
+    assert capsys.readouterr().out == said
+    assert update_py.installer_warnings(said) == " Installer warning: slow."
+    assert update_py.run_installer(["/nonexistent/install.sh"], "/h") == (None, "")
 
 
 def test_installer_warnings_are_named_on_one_line():

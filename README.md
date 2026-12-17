@@ -99,9 +99,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judges: correctness, tests` | The judges of the panel |
 
 A line counts once it is on the branch pull requests go to. The same lines in
-`~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
-backup), so put them in the project; the installer warns when the file it
-replaces held one. The loop needs both a Fable and an Opus model; an account
+`~/.claude/CLAUDE.md` count too, for every project; a reinstall keeps them
+under `## Local` at the end of that file. The loop needs both a Fable and an Opus model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 

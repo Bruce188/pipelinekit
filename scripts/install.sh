@@ -201,7 +201,8 @@ open(sys.argv[2], "w", encoding="utf-8").write(s)
 PY
 # The old file's lines that no version of the kit's template holds are the
 # user's own: they go under "## Local" at the end of the new file, and the
-# installer names the ones it moved there. That section is kept as it is.
+# installer names the ones it moved there. What is under "## Local" in the old
+# file is kept as it is, kit lines too.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
 MOVED="$(python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" <<'PY'
 import os, re, subprocess, sys
@@ -252,40 +253,45 @@ def kit(line):
     line = line.rstrip()
     return line in exact or any(p.fullmatch(line) for p in patterns)
 
-# Units: a fenced code block is one (the user's when any line of it is), a
-# blank line is one, every other line is one.
-units, at = [], 0
-while at < len(old):
+local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
+kept = old[local_at + 1:]
+while kept and not kept[0].strip():
+    kept.pop(0)
+while kept and not kept[-1].strip():
+    kept.pop()
+
+# Above "## Local", units: a fenced code block is one (the user's when any
+# line of it is; a fence that is never closed is a line of its own), every
+# other line is one. Moved units that were apart get a blank line between.
+moved, at, last = [], 0, None
+while at < local_at:
     line, end = old[at], at + 1
     if line.lstrip().startswith(("```", "~~~")):
-        fence = line.lstrip()[:3]
-        while end < len(old) and not old[end].lstrip().startswith(fence):
+        mark = line.lstrip()[0]
+        while end < local_at and not (len(old[end].strip()) >= 3 and set(old[end].strip()) == {mark}):
             end += 1
-        end = min(end + 1, len(old))
-    units.append((at, old[at:end]))
+        end = end + 1 if end < local_at else at + 1
+    lines = old[at:end]
+    if line.strip() and not all(kit(l) for l in lines):
+        if moved and last != at:
+            moved.append("")
+        moved.extend(l.rstrip() for l in lines)
+        last = end
     at = end
-local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
-kept, moved = [], []
-for at, lines in units:
-    if not lines[0].strip():
-        if at > local_at and kept and kept[-1]:
-            kept.append("")
-    elif not all(kit(line) for line in lines):
-        (kept if at > local_at else moved).extend(line.rstrip() for line in lines)
-while kept and not kept[-1]:
-    kept.pop()
-local = kept + moved
+local = kept + ([""] if kept and moved else []) + moved
 if local:
     with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
-if moved:
+named = [line for line in moved if line]
+if named:
     def shown(line):
         line = "".join(ch if ch.isprintable() else "?" for ch in line.strip())
         return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
-    names = ", ".join(shown(line) for line in moved[:5])
-    more = f" and {len(moved) - 5} more" if len(moved) > 5 else ""
-    print(f"CLAUDE.md: kept {len(moved)} line{'s' * (len(moved) != 1)} of yours that the kit's template "
-          f"does not have under '{LOCAL}' at the end of the file: {names}{more}; the old file is in {bak}")
+    names = ", ".join(shown(line) for line in named[:5])
+    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that the kit's template "
+          f"does not have; they are now under '{LOCAL}' at the end of the file (the old file is in "
+          f"{bak}): {names}{more}")
 PY
 )" || die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
 if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
