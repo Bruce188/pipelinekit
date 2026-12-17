@@ -121,6 +121,9 @@ grep -qx '## Design' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Plan, build, judge' "$CLAUDE_HOME/CLAUDE.md"
 # The helper starts from its installed place and says why it cannot go on.
 (cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep -q 'not inside a git repository')
+# Its modules come along, and running it leaves no cache file in the install.
+for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
+test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
 test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
@@ -148,7 +151,7 @@ if grep -qF 'kept your own' "$T/install2.out"; then
   echo "test_install: a second install backed up the kit's own agent" >&2; exit 1
 fi
 test ! -e "$CLAUDE_HOME/hooks/tests"
-test -x "$CLAUDE_HOME/git-hooks/pre-push"
+for h in commit-msg pre-commit pre-merge-commit pre-push; do test -x "$CLAUDE_HOME/git-hooks/$h"; done
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
 python3 - "$CLAUDE_HOME" "$REPO_ROOT" <<'PY'
 import json, subprocess, sys
@@ -158,10 +161,19 @@ head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=T
 assert m["commit"] == head, "manifest commit is not the checkout's HEAD"
 assert m["hooks_path"] == f"{home}/git-hooks", "manifest missed the hooks path set by this install"
 assert "skills/kit/check.py" in m["files"] and all(m["files"].values()), "manifest file list incomplete"
+assert "skills/ship/ship_gates.py" in m["files"], "manifest missed a module of ship.py"
+assert "skills/kit/check_core.py" in m["files"], "manifest missed a module of check.py"
 PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# The checker's modules are installed, and running it leaves no cache file there.
+for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
+test -f "$CLAUDE_HOME/hooks/filesize.py"
+test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
+# Its live probe has pre-commit refuse a file over the size limit, which logs
+# the refusal through kitlog.py: that leaves no cache file beside the hooks.
+test ! -e "$CLAUDE_HOME/hooks/__pycache__"
 
 # An installed agent edited by hand: the check lists it, an install restores it
 # without a backup.
@@ -215,13 +227,20 @@ fi
 # The session-start check names /kit once a hook is broken.
 echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the report'
 
-# Another CLAUDE_HOME: the judge-loop skill names the helper by that home's path,
-# and the self-check sees the rewritten file as the installed one.
+# Another CLAUDE_HOME: the judge-loop and ship skills name the helper by that
+# home's path, and the self-check sees the rewritten files as the installed ones.
 KH="$HOME/kit-home"
 CLAUDE_HOME="$KH" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-home.out" 2>&1
 grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *)" "$KH/skills/judge-loop/SKILL.md"
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
+fi
+grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py status*), Bash(python3 $KH/skills/judge-loop/loop.py skip *)" "$KH/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill does not name loop.py in this home" >&2; exit 1; }
+grep -qF "python3 $KH/skills/judge-loop/loop.py <command>" "$KH/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill's command form names another home" >&2; exit 1; }
+if grep -qF '.claude/skills/judge-loop' "$KH/skills/ship/SKILL.md"; then
+  echo "test_install: the ship skill still names the default home" >&2; exit 1
 fi
 report="$(CLAUDE_HOME="$KH" python3 "$KH/skills/kit/check.py" --no-remote --verbose || true)"
 grep -qF 'unchanged since install' <<<"$report" ||
@@ -243,6 +262,8 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: no warning for the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
     { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
+  cmp -s "$REPO_ROOT/claude/skills/ship/SKILL.md" "$2/skills/ship/SKILL.md" ||
+    { echo "test_install: the ship skill was rewritten for the $3 home" >&2; exit 1; }
 }
 odd_home "$HOME/kit home" "$HOME/kit home" space
 odd_home rel-home "$T/rel-home" relative
@@ -256,6 +277,8 @@ if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh
 fi
 grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *)" "$KB/skills/judge-loop/SKILL.md" ||
   { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
+grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status*), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
+  { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 
 # frontend-design: a folder of that name that the kit did not install. Each case
 # runs in its own throwaway home below $T.

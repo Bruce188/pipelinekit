@@ -1,18 +1,13 @@
 """The repair command at the end of the report, from an install that lost a module.
 
-The install comes from test_check.py.
+The install comes from conftest.py.
 """
 
 import shutil
 import subprocess
 import sys
 
-import test_check as base
-from test_check import KIT, REPO
-
-# The install of test_check.py, made once for this module too.
-installed = base.installed
-kit = base.kit
+from check_fixtures import KIT, REPO
 
 
 def test_without_installer_options_the_repair_command_names_the_choices(kit, tmp_path):
