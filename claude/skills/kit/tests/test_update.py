@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -289,6 +290,25 @@ def test_the_installer_output_is_kept_when_it_does_not_finish(monkeypatch, capsy
     assert capsys.readouterr().out == said
     assert update_py.installer_warnings(said) == " Installer warning: slow."
     assert update_py.run_installer(["/nonexistent/install.sh"], "/h") == (None, "")
+
+
+def test_an_interrupted_update_ends_the_installer(monkeypatch):
+    started = []
+
+    class Interrupted(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if timeout == update_py.INSTALL_TIMEOUT:
+                raise KeyboardInterrupt  # Ctrl-C while the installer runs
+            return super().wait(timeout)
+
+    monkeypatch.setattr(update_py.subprocess, "Popen", Interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        update_py.run_installer(["sleep", "30"], "/nonexistent-home")
+    assert started[0].wait(timeout=5) == -signal.SIGKILL
 
 
 def test_installer_warnings_are_named_on_one_line():
