@@ -98,8 +98,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop for this project |
-| `Judge rounds: N` | The round budget of a plan and of a build (3 by default; 5 when `start` gets `--high-risk`) |
-| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule |
+| `Judge rounds: N` | The round budget of a plan and of a build (3 by default; at least 5 when `start` gets `--high-risk`) |
+| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round |
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
