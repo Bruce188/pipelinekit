@@ -1,24 +1,19 @@
 """The Environment line about the Bash sandbox and gh's login file.
 
-check_sandbox.py; the install comes from test_check.py.
+check_sandbox.py; the install comes from conftest.py.
 """
 
 import importlib.util
 import os
 
 import pytest
-import test_check as base
-from test_check import KIT, check, edit_json
+from check_fixtures import KIT, check, edit_json
 
 _spec = importlib.util.spec_from_file_location(
     "check_sandbox", KIT / "check_sandbox.py"
 )
 sandbox = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sandbox)
-
-# The install of test_check.py, made once for this module too.
-installed = base.installed
-kit = base.kit
 
 
 @pytest.fixture
