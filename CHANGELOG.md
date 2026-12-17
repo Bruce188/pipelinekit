@@ -296,6 +296,18 @@ kit used to ship, so those parts are gone.
   since round 1 changed over 30% of the change. `start --no-sweep` skips
   it, `loop.py sweep save` and `sweep skip` drive it, and `status` shows it.
 
+- Judges label every item `blocker`, `should` or `nit` and end with a
+  verdict, `APPROVE` or `CHANGES`; a test request is a nit unless it names a
+  realistic regression. A loop stops early after a round that leaves only
+  nits, after two rounds in a row without a blocker or a should, when the
+  fixes after a round changed only docs, comments or formatting, or when they
+  added more than 400 lines (`Judge growth: N`). The round budget is 3, or 5
+  with `start --high-risk`; rounds after round 1 run three combined judges
+  (`start --full-final` brings back the full final round). `round` and
+  `status` show the open items per label with each round's cost, also kept in
+  `rounds.jsonl`. A `Judge rules off:` line turns rules off. The reviewer
+  brief follows the `sol-loop` rules of t3dotgg/tstack (MIT).
+
 ### File size limit
 
 - A hand-written file has at most 1,500 lines and 50,000 bytes, so one read
