@@ -99,6 +99,7 @@ ACTIVITY_LINES = 20
 # The update check: how long an answer of the remote is reused, in seconds.
 UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
+SESSION_WAIT = 6  # seconds the probe gives session-check.py; Claude Code gives 5
 BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/+-]{1,200}")
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
 
@@ -188,6 +189,38 @@ def run_group(argv: list[str], env: dict, timeout: int) -> tuple[int | None, str
         p.communicate()
         return None, ""
     return p.returncode, out
+
+
+def run_hook(
+    argv: list[str], stdin: str, env: dict, cwd: str, timeout: float
+) -> tuple[int | None, str, bool]:
+    """(exit code, stdout, timed out) of a hook; a timeout ends what it started too.
+
+    Exit code None: it did not start or did not finish in time.
+    """
+    try:
+        p = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            env=env,
+            cwd=cwd,
+            start_new_session=True,
+        )
+    except OSError:
+        return None, "", False
+    try:
+        out, _ = p.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.communicate(timeout=1)
+        return None, "", True
+    return p.returncode, out, False
 
 
 def git_value(*args: str) -> str:
