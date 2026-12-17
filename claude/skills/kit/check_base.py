@@ -12,6 +12,11 @@ import subprocess
 import time
 import unicodedata
 
+try:  # plain paths, the program of a hook command, the SessionStart entry
+    import check_wiring
+except ImportError:
+    check_wiring = None
+
 SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
@@ -68,7 +73,8 @@ PLAIN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
 PLAIN_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+@-]{0,79}")
 PLAIN_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 PLAIN_TIME = re.compile(r"[0-9TZ:.+-]{1,32}")
-MAX_PATH_SHOWN = 120
+# The fix of a line that the installer repairs: the command is shown once.
+REPAIR_FIX = "run the repair command at the end of the report"
 SAFE_REL = re.compile(r"[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*")
 WSL_NOTE = (
     "WSL: in Claude Code Desktop pick the WSL environment; "
@@ -303,6 +309,11 @@ def as_list(value: object) -> list:
 def without_credentials(url: str) -> str:
     """A remote URL can carry a token; keep scheme, host and path."""
     return re.sub(r"://[^/@]*@", "://", url)
+
+
+def shown_path(value: object) -> str:
+    """The value when it reads as a plain path, else "" (also without the module)."""
+    return check_wiring.shown_path(value) if check_wiring else ""
 
 
 def same_path(a: str, b: str) -> bool:

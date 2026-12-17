@@ -15,6 +15,7 @@ from check_fixtures import (
     check,
     check_py,
     edit_json,
+    git_config,
     replace_script,
     snapshot,
 )
@@ -583,17 +584,11 @@ def test_missing_settings_json(kit):
 # ---------------------------------------------------------------- git
 
 
-def git_config(kit, *args, cwd=None):
-    subprocess.run(
-        ["git", "config", *args], check=True, env=kit["env"], cwd=cwd or kit["root"]
-    )
-
-
 def test_hooks_path_changed_since_install(kit):
     git_config(kit, "--global", "core.hooksPath", "/elsewhere")
     rc, out = check(kit, "--quick")
     assert rc == 1
-    assert "pointed at the kit when it was installed, now '/elsewhere'" in out
+    assert "was the kit's when it was installed and is now /elsewhere" in out
     assert f"fix: git config --global core.hooksPath {kit['home']}/git-hooks" in out
 
 
@@ -602,7 +597,7 @@ def test_hooks_path_never_enabled_is_not_a_problem(kit):
     edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(hooks_path=""))
     rc, out = check(kit, "--quick")
     assert rc == 0, out
-    assert "[info] global core.hooksPath is 'unset' (kit git hooks inactive)" in out
+    assert "[info] global core.hooksPath is unset (kit git hooks inactive)" in out
 
 
 def test_repository_with_its_own_hooks_path(kit, tmp_path):
@@ -635,7 +630,7 @@ def test_json_report(kit):
     assert d["update"] == {"state": "off", "reason": "switched-off"}
     assert d["healthy"] is True and d["mode"] == "full"
     assert d["counts"]["fail"] == 0 and d["counts"]["pass"] > 20
-    assert d["kit"]["checkout"] == str(REPO)
+    assert "checkout" not in d["kit"], "the repair command names it"
     assert re.fullmatch(r"[0-9a-f]{40}", d["kit"]["commit"])
     assert all({"section", "level", "msg"} <= set(r) for r in d["results"])
     assert {r["section"] for r in d["results"]} == {

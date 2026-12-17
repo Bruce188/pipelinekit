@@ -10,6 +10,7 @@ import time
 import pytest
 from check_fixtures import (
     REPO,
+    add_hook,
     check,
     check_py,
     edit_json,
@@ -326,7 +327,8 @@ def test_session_check_names_kit_when_a_hook_is_gone(kit):
     out = session_check(kit)
     assert len(out.splitlines()) == 1, out
     said = json.loads(out)
-    line = r"pipelinekit: \d+ problems? in this install\. Run /kit for the report\."
+    line = r"pipelinekit: the quick check found \d+ problems? in this install\. "
+    line += r"Run /kit for the report\."
     assert re.fullmatch(line, said["systemMessage"]), said["systemMessage"]
     assert "bash-guard" not in out, "no text from the report in the line"
     assert said["hookSpecificOutput"]["hookEventName"] == "SessionStart"
@@ -402,14 +404,6 @@ def test_switched_off_session_check_is_mentioned(kit):
     assert rc == 0 and "session-start check is switched off" not in out
 
 
-def add_hook(kit, command):
-    def change(data):
-        entry = {"hooks": [{"type": "command", "command": command}]}
-        data["hooks"].setdefault("SessionStart", []).append(entry)
-
-    edit_json(kit, "settings.json", change)
-
-
 def test_a_kit_hook_wired_twice_is_a_warning(kit):
     add_hook(kit, f"python3 {kit['home'] / 'hooks' / 'session-check.py'}")
     rc, out = check(kit, "--quick")
@@ -417,7 +411,8 @@ def test_a_kit_hook_wired_twice_is_a_warning(kit):
     assert (
         "[warn] settings.json: session-check.py is wired 2 times under SessionStart"
     ) in out
-    assert out.rstrip().endswith("Result: working, 1 warning"), out
+    assert "SessionStart entry for session-check.py has no timeout" in out
+    assert "Result: working, 2 warnings" in out, out
 
 
 @pytest.mark.parametrize("gap", ["\xa0", "\t", "\u2003", "\n"])

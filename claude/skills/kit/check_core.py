@@ -133,8 +133,7 @@ def check_settings(c: Check) -> None:
                 first = os.path.expanduser(first)
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
-                    ok = clean(first) == first and len(first) <= MAX_PATH_SHOWN
-                    shown = first if ok else "a path that cannot be shown"
+                    shown = shown_path(first) or "a path that cannot be shown"
                     hooks_dir = os.path.normpath(c.path("hooks"))
                     in_kit = os.path.dirname(os.path.normpath(first)) == hooks_dir
                     if in_kit and os.path.basename(first) in HOOKS:
@@ -151,8 +150,10 @@ def check_settings(c: Check) -> None:
                 "warn",
                 f"settings.json: {name} is wired {n} times under "
                 f"{plain(event, PLAIN_EVENT) or 'one event'}, so it runs {n} times",
-                fix=repair_hint(c),
+                fix=REPAIR_FIX,
             )
+    if check_wiring:
+        check_wiring.check(c, REPAIR_FIX)
     a = c.settings.get("attribution")
     off = a is False or (as_dict(a).get("commit") == "" and as_dict(a).get("pr") == "")
     if not off:
@@ -174,6 +175,13 @@ def check_settings(c: Check) -> None:
         )
 
 
+def hooks_path_shown(value: str) -> str:
+    """A core.hooksPath value as the report names it: once, as a plain path."""
+    if not value:
+        return "unset"
+    return shown_path(value) or "set to a path that cannot be shown"
+
+
 def check_hooks_path(c: Check) -> None:
     want = c.path("git-hooks")
     cur = git_value("config", "--global", "--get", "core.hooksPath")
@@ -184,15 +192,16 @@ def check_hooks_path(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            f"git: global core.hooksPath pointed at the kit when it was installed, "
-            f"now '{cur or 'unset'}': the kit's git hooks do not run",
+            "git: the global git hooks folder was the kit's when it was installed "
+            f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
             fix=f"git config --global core.hooksPath {want}",
         )
     else:
         c.add(
             "install",
             "info",
-            f"global core.hooksPath is '{cur or 'unset'}' (kit git hooks inactive)",
+            f"global core.hooksPath is {hooks_path_shown(cur)} "
+            "(kit git hooks inactive)",
         )
 
 
@@ -901,7 +910,6 @@ def repair_hint(c: Check) -> str:
         keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
     else:  # without installer_options.py the choices cannot be read: name them
         unknown = UNKNOWN_OPTIONS
-    shown = clean(checkout) == checkout
-    if shown and os.path.isabs(script) and os.path.isfile(script):
+    if shown_path(script) and os.path.isabs(script) and os.path.isfile(script):
         return f"bash {shlex.quote(script)}{keep}{unknown}"
     return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"

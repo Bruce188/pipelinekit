@@ -3,8 +3,10 @@
 A command can start its script through an interpreter, as in
 `python3 ~/.claude/hooks/session-check.py`. check.py and the installer both
 need the script then: the installer to replace the kit's entries instead of
-adding a second one, check.py to find a file that is missing and a kit hook
-that is wired to run twice on one call. Stdlib only.
+adding a second one, check.py to find a file that is missing, the kit's
+SessionStart entry and a kit hook that is wired to run twice on one call. The
+command is read the way a shell reads it, so quotes and what follows a `;`,
+`&&` or `|` are not part of the script. Stdlib only.
 """
 
 from __future__ import annotations
@@ -12,25 +14,47 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 
 INTERPRETER = re.compile(r"python3?(\.\d+)?|bash|sh|env")
 # What comes between an interpreter and the script: options, env's NAME=value.
 BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
 # A group matcher that takes every call: every tool, or every SessionStart source.
 EVERY = ("", "*", ".*")
+# What a shell takes as the end of one command.
+OPERATOR = re.compile(r"[();<>|&]+")
+
+
+def words(command: str) -> list[str]:
+    """The words of the command's first part, quotes removed, as a shell splits them.
+
+    Any kind of space separates words. A command a shell cannot split (an open
+    quote) is split at spaces.
+    """
+    text = "".join(" " if ch.isspace() else ch for ch in command)
+    try:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        found = list(lexer)
+    except ValueError:
+        return [w.strip("'\"") for w in text.split()]
+    for i, w in enumerate(found):
+        if OPERATOR.fullmatch(w):
+            return found[:i]
+    return found
 
 
 def split(command: str) -> tuple[str, list[str]]:
-    """(the file the command runs, the words after it), quotes around a word dropped."""
-    words = [w.strip("'\"") for w in command.split()]
-    if not words:
+    """(the file the command runs, the words after it in its first part)."""
+    found = words(command)
+    if not found:
         return "", []
-    if INTERPRETER.fullmatch(os.path.basename(words[0])):
-        for i, w in enumerate(words[1:], 1):
+    if INTERPRETER.fullmatch(os.path.basename(found[0])):
+        for i, w in enumerate(found[1:], 1):
             if INTERPRETER.fullmatch(os.path.basename(w)) or BEFORE_SCRIPT.fullmatch(w):
                 continue
-            return w, words[i + 1 :]
-    return words[0], words[1:]
+            return w, found[i + 1 :]
+    return found[0], found[1:]
 
 
 def program(command: str) -> str:

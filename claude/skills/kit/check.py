@@ -147,11 +147,13 @@ def check_environment(c: Check) -> None:
             )
     local = git_value("config", "--local", "--get", "core.hooksPath")
     if local and not same_path(local, c.path("git-hooks")):
+        shown = shown_path(local)
         c.add(
             "environment",
             "warn",
-            f"this repository sets its own core.hooksPath ({local}): "
-            "the kit git hooks do not run here",
+            "this repository sets its own core.hooksPath"
+            + (f" ({shown})" if shown else "")
+            + ": the kit git hooks do not run here",
         )
 
 
@@ -414,7 +416,7 @@ def check_update(c: Check) -> None:
             "info",
             f"the checkout is at {head[:7]}, this install was made from "
             f"{installed[:7]}: the installer brings the install in line",
-            repair_hint(c),
+            REPAIR_FIX,
         )
     if branch_problem(branch):
         return skip("no-branch", branch_problem(branch))
@@ -489,9 +491,8 @@ def kit_info(c: Check) -> dict:
         "branch": PLAIN_BRANCH,
         "installed_at": PLAIN_TIME,
     }
-    info = {k: plain(m.get(k), p) for k, p in names_shown.items()}
-    info["checkout"] = clean(m.get("checkout") or "")
-    return info
+    # The checkout is named once, in the repair command.
+    return {k: plain(m.get(k), p) for k, p in names_shown.items()}
 
 
 def render_text(c: Check, verbose: bool) -> str:
@@ -520,11 +521,12 @@ def render_text(c: Check, verbose: bool) -> str:
     fails, warns = c.count("fail"), c.count("warn")
     if fails:
         lines.append(f"Result: {plural(fails, 'problem')}, {plural(warns, 'warning')}")
-        lines.append(f"Repair: {repair_hint(c)}")
     elif warns:
         lines.append(f"Result: working, {plural(warns, 'warning')}")
     else:
         lines.append("Result: healthy")
+    if fails or any(i.get("fix") == REPAIR_FIX for i in c.items):
+        lines.append(f"Repair: {repair_hint(c)}")
     return "\n".join(lines)
 
 
