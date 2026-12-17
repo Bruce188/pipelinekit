@@ -100,8 +100,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, for every project; a reinstall keeps them
-under `## Local` at the end of that file. The loop needs both a Fable and an Opus model; an account
-without one sets `Judge loop: off`. See
+under `## Local` at the end of that file. The loop needs both a Fable and an
+Opus model; an account without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 
 ### Agents

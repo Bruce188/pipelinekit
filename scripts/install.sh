@@ -204,7 +204,8 @@ PY
 # installer names the ones it moved there. What is under "## Local" in the old
 # file is kept as it is, kit lines too.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
-MOVED="$(python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" <<'PY'
+# No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
+if ! python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
 import os, re, subprocess, sys
 
 old_path, new_path, repo, bak = sys.argv[1:]
@@ -293,7 +294,12 @@ if named:
           f"does not have; they are now under '{LOCAL}' at the end of the file (the old file is in "
           f"{bak}): {names}{more}")
 PY
-)" || die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
+then
+  rm -f "$RENDERED" "$RENDERED.moved"
+  die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
+fi
+MOVED="$(cat "$RENDERED.moved")"
+rm -f "$RENDERED.moved"
 if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
   cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-$TS"
   log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"

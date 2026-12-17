@@ -308,8 +308,11 @@ def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
         # Pieces, not lines: a line without its newline is shown too.
         while piece := os.read(proc.stdout.fileno(), 65536):
             said.append(decoder.decode(piece))
-            sys.stdout.write(said[-1])
-            sys.stdout.flush()
+            try:
+                sys.stdout.write(said[-1])
+                sys.stdout.flush()
+            except (OSError, ValueError):
+                pass  # Keep reading: the warnings still count, the pipe drains.
 
     reader = threading.Thread(target=show, daemon=True)
     reader.start()
@@ -319,6 +322,9 @@ def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
         proc.kill()
         proc.wait()
         rc = None
+    except BaseException:
+        proc.kill()  # Ctrl-C ends the installer too, as it did before.
+        raise
     # A child the installer left running can hold the pipe open.
     reader.join(timeout=5)
     if not reader.is_alive():
@@ -334,7 +340,8 @@ def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
 def installer_warnings(said: str) -> str:
     """The installer's warnings, for the end of the last line; empty if none."""
     found = [
-        check.clean(line[len(WARN) :], 300).rstrip(".")
+        # The installer's longest warning names five lines and a path.
+        check.clean(line[len(WARN) :], 1000).rstrip(".")
         for line in said.splitlines()
         if line.startswith(WARN) and line[len(WARN) :].strip()
     ]

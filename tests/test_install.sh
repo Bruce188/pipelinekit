@@ -191,7 +191,7 @@ set -- "${CLAUDE_HOME}"/pipelinekit/backup/agents-*
 # A line of an older template version and an identity line with an old name
 # are the kit's: the new file has the current ones only.
 cp "$CLAUDE_HOME/CLAUDE.md" "$T/rendered.md"
-oldline="$(python3 - "$REPO_ROOT" <<'PY'
+python3 - "$REPO_ROOT" >"$T/oldline" <<'PY'
 import subprocess, sys
 repo = sys.argv[1]
 path = "claude/CLAUDE.md.template"
@@ -204,7 +204,7 @@ for c in subprocess.run(["git", "-C", repo, "rev-list", "--all", "--", path],
             print(line)
             sys.exit(0)
 PY
-)"
+oldline="$(cat "$T/oldline")"
 [ -n "$oldline" ] ||
   { echo "test_install: no line of an older template found; this test needs the full git history" >&2; exit 1; }
 python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$oldline" <<'PY'
@@ -260,6 +260,24 @@ cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
 if grep -qF 'CLAUDE.md: kept' "$T/install6.out"; then
   echo "test_install: a line already under '## Local' was named as moved" >&2; exit 1
 fi
+# A new line of the user's above "## Local" joins the end of that section, and
+# only it is named.
+python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+head = "## GitHub (when the repo has a GitHub remote)\n"
+assert text.count(head) == 1
+open(path, "w", encoding="utf-8").write(text.replace(head, head + "\nNew rule\n"))
+PY
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install6b.out" 2>&1
+python3 - "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
+import sys
+want = open(sys.argv[1], encoding="utf-8").read().rstrip("\n") + "\n\nNew rule\n"
+assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join the end of '## Local'"
+PY
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours .*\): 'New rule'$" "$T/install6b.out" ||
+  { echo "test_install: the new line above '## Local' was not named alone" >&2; exit 1; }
 # A file of the user's own: a byte order mark, switch lines (one numbered) and
 # no kit section. Every line is kept, without the mark, and named.
 printf '\xef\xbb\xbfJudge loop: off\n\n1. Judges: tests\n' > "$CLAUDE_HOME/CLAUDE.md"
