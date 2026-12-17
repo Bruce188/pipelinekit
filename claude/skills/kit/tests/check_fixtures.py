@@ -48,3 +48,7 @@ def snapshot(root):
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
+
+
+def state(kit):
+    return kit["user"] / ".local" / "state" / "pipelinekit"

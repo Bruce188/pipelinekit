@@ -38,6 +38,8 @@ class Check:
             f", session {session}" if session else ""
         )
         self.remote = True  # False: use a cached answer, do not ask the remote
+        self.refresh = False  # True: ask the remote, also with an answer stored
+        self.asking: tuple | None = None  # (thread, answer) of start_update
         self.update: dict = {}
         self.items: list[dict] = []
         self.activity: list[dict] = []  # one entry per rule that fired
