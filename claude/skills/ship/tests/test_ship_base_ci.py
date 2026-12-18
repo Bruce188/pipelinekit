@@ -96,3 +96,23 @@ def test_the_dry_run_reads_no_runs(sb):
     setup(sb, [run(2, "failure")])
     assert merge(sb, "--dry-run").returncode == 0
     assert sb.calls("run list") == []
+
+
+def test_a_run_that_shows_up_late_is_waited_for(sb):
+    setup(sb, [], base_runs_seq=[[run(1)], [run(1), run(2, "failure")]])
+    done = merge(sb)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert RUN.format(2) in done.stdout
+    assert len(sb.calls("run list")) >= 3
+
+
+def test_the_checkout_moves_to_the_base_before_the_wait(sb):
+    setup(sb, [run(2, "failure")], note_branch=True)
+    done = sb.ship("merge", "--grace", "0", "--timeout", "1")
+    assert done.returncode == 1, done.stdout + done.stderr
+    line = last_line(done)
+    assert line.startswith("Merged #7 into main ")
+    assert "Now on main" in line
+    assert line.endswith(" CI fails on main after the merge.")
+    seen = (sb.fake / "branch_at_run_list").read_text().split()
+    assert seen and set(seen) == {"main"}

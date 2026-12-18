@@ -69,17 +69,18 @@ def base_runs(repo, base, oid):
 
 def wait_for_runs(repo, base, oid, timeout):
     """(failed runs, note): once every run finished, or when the time is up."""
-    start, seen = time.monotonic(), -1
+    start, seen = time.monotonic(), None
     while True:
         waited = time.monotonic() - start
         runs, error = base_runs(repo, base, oid)
         if error:
             return [], f"cannot read the CI runs on {base}: {error}"
         left = [r for r in runs if r.get("status") != "completed"]
-        if runs and not left and (len(runs) == seen or waited >= timeout):
+        ids = sorted(str(r.get("databaseId")) for r in runs)
+        if runs and not left and (ids == seen or waited >= timeout):
             # The same runs, all done, twice in a row: a late one had its chance.
             return [r for r in runs if r.get("conclusion") in RED], ""
-        seen = len(runs) if runs and not left else -1
+        seen = ids if runs and not left else None
         if not runs and waited >= min(timeout, FIRST_RUN):
             return [], f"no CI run started on {base} at {oid[:7]} within {waited:.0f} s"
         if waited >= timeout:
@@ -101,7 +102,7 @@ def red_issue(repo, pr, oid, failed):
     if known:
         return f"#{known} already holds it", ""
     runs = [
-        f"- `{clean(r.get('workflowName') or 'workflow', 80).replace('`', '')}`: "
+        f"- `{clean(r.get('workflowName') or '', 80).replace('`', '') or 'workflow'}`: "
         f"{clean(r.get('url'), 200)}"
         for r in failed[:SHOWN]
     ]
