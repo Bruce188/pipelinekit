@@ -23,7 +23,7 @@ STACK_LIMIT = 10
 OPEN_LIMIT = 1000  # more open pull requests than this: the cleanup is not safe
 MERGED_LIMIT = 1000  # older merged pull requests are not read
 ORIGIN = re.compile(
-    r"(?:^|[@/])(?:ssh\.)?github\.com(?::\d+)?[:/]"  # host, port
+    r"^(?:[a-z][\w+.-]*://)?(?:[^@/\s]+@)?(?:ssh\.)?github\.com(?::\d+)?[:/]"
     r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?$",  # owner/name
     re.I,
 )
@@ -57,7 +57,7 @@ def pull_requests(repo: str, state: str, limit: int) -> tuple[list[dict], str]:
     fields = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
     data, error = gh(
         "pr", "list", "-R", repo, "--state", state, "--limit", str(limit),
-        "--json", fields,
+        "--json", fields, timeout=60,
     )  # fmt: skip
     if error:
         return [], error

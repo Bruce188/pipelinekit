@@ -249,7 +249,14 @@ def test_the_origin_names_the_repository():
         "ssh://git@ssh.github.com:443/o/r.git",
     ):
         assert check_repo.ORIGIN.search(url).groups() == ("o", "r"), url
-    for url in ("https://notgithub.com/o/r", "https://gitlab.com/o/r"):
+    for url in (
+        "https://notgithub.com/o/r",
+        "https://gitlab.com/o/r",
+        "https://git.corp/mirrors/github.com/o/r.git",
+        "/srv/github.com/o/r",
+        "file:///srv/github.com/o/r",
+        "https://github.com@evil.com/o/r",
+    ):
         assert check_repo.ORIGIN.search(url) is None, url
 
 
