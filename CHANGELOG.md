@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- kit: `/kit` warns when GitHub keeps the branches of merged pull requests,
+  when such branches are left, and when more open pull requests are stacked
+  on feature branches than `PIPELINEKIT_STACK_LIMIT` (10), naming the bottom
+  of the longest stack. `/kit tidy` deletes the left branches after asking.
 - ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
   `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
   `ship.py status` and `merge`.
