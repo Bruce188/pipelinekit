@@ -103,6 +103,25 @@ elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
     print(json.dumps(state.get("release_prs", [])))
+elif kind == ["issue", "view"] and "author,body,comments" in args:
+    if state.get("criteria_error"):
+        sys.exit(state["criteria_error"])
+    issue = state.get("criteria", {}).get(args[2], {})
+    print(json.dumps({"author": {"login": "me"}, "body": "", "comments": [], **issue}))
+elif kind == ["label", "create"]:
+    if state.get("label_exists"):
+        sys.exit("label with name needs-owner already exists")
+elif kind == ["pr", "edit"] and "--add-label" in args:
+    if state.get("label_error"):
+        sys.exit(state["label_error"])
+elif kind == ["issue", "list"]:
+    print(json.dumps(state.get("owner_issues", [])))
+elif kind == ["issue", "create"]:
+    if state.get("create_error"):
+        sys.exit(state["create_error"])
+    print("https://github.com/o/r/issues/99")
+elif kind == ["pr", "list"] and "--label" in args:
+    print(json.dumps(state.get("waiting", [])))
 elif kind == ["pr", "edit"]:
     if state.get("edit_error"):
         sys.exit(state["edit_error"])

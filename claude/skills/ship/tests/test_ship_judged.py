@@ -13,6 +13,7 @@ import ship_judged
 from ship_fixtures import BRANCH, SHIP, gates, last_line, refused, ship
 
 SLUG = "feat-1-thing"
+LOOP_DIR = f"docs/loops/{SLUG}/build"
 RECORD = f"docs/loops/{SLUG}/build/state.json"
 MOVE = f"move the folder docs/loops/{SLUG}/build away and judge again"
 UNREADABLE = f"not a readable judge record ({RECORD}): {MOVE}"
@@ -49,6 +50,14 @@ def stops(sb):
 
 def detail(sb, **env):
     return judged(sb, **env)["detail"]
+
+
+def filed(sb, line):
+    """An issue number for an item the loop left, as the user writes it."""
+    path = sb.work / LOOP_DIR / "leftovers" / "all.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(line + "\n")
 
 
 def short(sb, ref="HEAD"):
@@ -548,7 +557,10 @@ def test_a_record_against_another_base(sb, outcome, tail):
 @pytest.mark.parametrize(("outcome", "n"), [("open", 2), ("stalled", 1)])
 def test_an_unfinished_loop(sb, outcome, n):
     sb.judged(outcome=outcome)
-    assert detail(sb) == f"judge loop not finished (round {n} of 5): loop.py status"
+    assert (
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round {n} of 5): loop.py status"
+    )
     assert stops(sb) == (False, 1)
 
 
@@ -559,7 +571,8 @@ def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     assert stops(sb) == (True, 3)
     done = refused(sb, "judged", 3)
     assert last_line(done) == (
-        "STOP: judged: the judge loop is waiting for the user: loop.py status. "
+        f"STOP: judged: the judge loop {LOOP_DIR} is waiting for the user: "
+        "loop.py status. "
         "Ask the user."
     )
 
@@ -740,6 +753,8 @@ PASSES = {
 @pytest.mark.parametrize(("fields", "reason"), PASSES.values(), ids=PASSES.keys())
 def test_the_pass_reason(sb, fields, reason):
     sb.judged(**fields)
+    for name in ("I1", "I2", "B1"):
+        filed(sb, f"- [ ] {name}: filed as #50")
     gate = judged(sb)
     assert gate["state"] == "pass"
     assert gate["detail"] == reason.format(sha=short(sb))
@@ -846,7 +861,8 @@ def test_the_done_record_the_judge_loop_writes(real):
     start(sb, "--base", "origin/main")
     budget = record(sb)["budget"]
     assert (
-        detail(sb) == f"judge loop not finished (round 1 of {budget}): loop.py status"
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round 1 of {budget}): loop.py status"
     )
     assert judge_round(sb, 10) == 0
     assert record(sb)["outcome"] == "done"
@@ -863,6 +879,8 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     rewrite(sb, budget=1)
     judge_round(sb, 9)
     assert record(sb)["outcome"] == "budget"
+    assert "[general I1]" in detail(sb)
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == f"budget used, 1 item left, on {short(sb)}"
     more(sb, 1)
     start(sb)
@@ -870,7 +888,10 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
-    assert detail(sb) == "the judge loop is waiting for the user: loop.py status"
+    assert (
+        detail(sb)
+        == f"the judge loop {LOOP_DIR} is waiting for the user: loop.py status"
+    )
 
 
 def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
@@ -880,6 +901,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
     assert judge_round(sb, 9) == 1
     ok(loop(sb, "accept", "--note", "good enough"))
     assert record(sb)["outcome"] == "accepted"
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == (
         f"accepted by the user in round 1 of {budget} with 1 item left (0 blocking), "
         f"on {short(sb)}"
@@ -894,7 +916,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
         more(sb, rounds + 1)
     assert record(sb)["outcome"] == "stalled"
     assert detail(sb) == (
-        f"judge loop not finished (round {rounds} of 5): loop.py status"
+        f"judge loop {LOOP_DIR} not finished (round {rounds} of 5): loop.py status"
     )
 
 

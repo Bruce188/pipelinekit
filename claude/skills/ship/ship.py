@@ -7,6 +7,8 @@
   ship.py record --result pass|fail ...    store one round of the acceptance test
   ship.py wait [--timeout S] [--grace S]   return when CI on the head commit is done
   ship.py merge [--dry-run] [--stay]       check the gates, wait for CI, merge
+  ship.py park --reason TEXT [--open ID]   stop for the owner: label the pull
+                                           request, open an issue for the owner
 
 Exit codes: 0 ok; 1 a gate or a check failed; 2 usage or tool error; 3 stop and
 ask the user (a review, a release, someone else's pull request, a project that
@@ -20,6 +22,8 @@ Standard library only. Needs git and a signed-in gh.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import math
 import os
@@ -43,6 +47,7 @@ try:
     from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_gates import *
     from ship_links import after_merge
+    from ship_open_work import park, parked_refusal, waiting
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -103,10 +108,11 @@ def report(repo, pr, gates):
 def cmd_status(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks, args.base or "")
+    numbers, lines = waiting(repo)
     if args.json:
-        print(json.dumps(report(repo, pr, gates), indent=2))
+        print(json.dumps({**report(repo, pr, gates), "waiting": numbers}, indent=2))
     else:
-        print(render(repo, pr, gates))
+        print("\n".join([*lines, render(repo, pr, gates)]))
     return 0 if args.exit_zero else verdict(gates)
 
 
@@ -584,12 +590,47 @@ def build_parser():
         f"(default {SETTLE}; where a check is still to come, the --grace time "
         "when that is longer)",
     )
+    park = sub.add_parser(
+        "park",
+        help="stop for the owner: label the pull request needs-owner and open an "
+        "issue that names what is stuck",
+    )
+    park.add_argument("--reason", required=True, help="one line: what waits")
+    park.add_argument(
+        "--open", nargs="*", default=[], metavar="ID", help="the findings it holds"
+    )
     return parser
 
 
 def cmd_record_current(args, repo):
-    """Record a round; a pass only while the branch contains its base."""
-    return cmd_record(args, repo, behind=lambda: behind_refusal(repo, args.base or ""))
+    """Record a round: a pass only while the tester's report has no parked
+    finding and the branch contains its base. A stop goes to the owner."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cmd_record(
+            args,
+            repo,
+            behind=lambda: (
+                parked_refusal(repo) or behind_refusal(repo, args.base or "")
+            ),
+        )
+    lines = out.getvalue().splitlines()
+    if code == EXIT_STOP:
+        # The STOP line stays last: the agent reads it as the answer.
+        rounds = load_record(repo.record_file)["rounds"]
+        found = rounds[-1].get("open") or []
+        lines[-1:-1] = park(repo, stop_reason(rounds), found)
+    for line in lines:
+        print(line)
+    return code
+
+
+def cmd_park(args, repo):
+    """Stop for the owner: a product decision the criteria do not settle."""
+    for line in park(repo, args.reason, args.open):
+        print(line)
+    print(f"STOP: {args.reason.rstrip('.')}. Ask the user.")
+    return EXIT_STOP
 
 
 COMMANDS = {
@@ -598,14 +639,16 @@ COMMANDS = {
     "record": cmd_record_current,
     "wait": cmd_wait,
     "merge": cmd_merge,
+    "park": cmd_park,
 }
 
 
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cmd == "record":
+    if args.cmd in ("record", "park"):
         args.open = finding_ids(args.open)
+    if args.cmd == "record":
         if args.result == "pass" and args.open:
             parser.error("a passed round has no open findings; record it as fail")
         if args.result == "fail" and not args.open:

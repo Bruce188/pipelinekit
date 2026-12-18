@@ -1,0 +1,220 @@
+"""What a merge must not leave behind: unticked criteria, judge items without
+an issue, parked findings; and the owner stops that wait in a new session."""
+
+import json
+
+import pytest
+from ship_fixtures import gates, last_line, refused
+
+LOOP_DIR = "docs/loops/feat-1-thing/build"
+REPORT = "docs/uat/feat-1-thing.md"
+
+
+def gate(sb, name):
+    return gates(sb.ship("status", "--json"))[name]
+
+
+def criteria(sb, body, comments=(), **over):
+    sb.state(criteria={"1": {"body": body, "comments": list(comments)}}, **over)
+
+
+def comment(login, body):
+    return {"author": {"login": login}, "body": body}
+
+
+# ---------------------------------------------------------------- criteria
+
+
+def test_an_unticked_criterion_keeps_the_issue_open(sb):
+    sb.passed()
+    criteria(sb, "## Acceptance\n- [x] built\n- [ ] the other thing\n- [ ] more\n")
+    done = refused(sb, "criteria", 1)
+    assert last_line(done) == (
+        'Not merged: criteria: #1 has an unticked criterion: "the other thing" '
+        "(and 1 more): tick it once it is built, or write the number of its "
+        "follow-up issue (#M) on the line."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "- [x] built\n- [X] also built\n",
+        "- [x] built\n- [ ] the other thing: moved to #12\n",
+        "```\n- [ ] an example in code\n```\n<!-- - [ ] a comment -->\n",
+        "",
+    ],
+)
+def test_ticked_or_filed_criteria_pass(sb, body):
+    sb.passed()
+    criteria(sb, body)
+    assert gate(sb, "criteria")["state"] == "pass"
+    done = sb.ship("merge", "--grace", "0", "--timeout", "1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sb.calls("pr merge")
+
+
+def test_the_owner_adds_criteria_in_a_comment_and_others_do_not(sb):
+    criteria(sb, "- [x] built\n", [comment("someone", "- [ ] theirs")])
+    assert gate(sb, "criteria")["state"] == "pass"
+    criteria(sb, "- [x] built\n", [comment("me", "- [ ] mine")])
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail" and '"mine"' in found["detail"]
+
+
+def test_a_pull_request_that_names_no_issue_has_no_criteria(sb):
+    sb.state(
+        pr=sb.pr(headRefName="feat/thing", body="A change.", closingIssuesReferences=[])
+    )
+    found = gate(sb, "criteria")
+    assert found == {
+        **found,
+        "state": "pass",
+        "detail": "no issue named, so no criteria to read",
+    }
+
+
+def test_part_of_an_issue_leaves_its_criteria_open(sb):
+    sb.state(
+        pr=sb.pr(body="Part of #1", closingIssuesReferences=[]),
+        criteria={"1": {"body": "- [ ] later"}},
+    )
+    found = gate(sb, "criteria")
+    assert found["state"] == "pass" and found["detail"].startswith("part of #1")
+
+
+def test_an_unreadable_issue_fails_the_gate(sb):
+    sb.state(criteria_error="HTTP 502")
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail"
+    assert found["detail"].startswith("cannot read the criteria of #1: ")
+
+
+# ---------------------------------------------------------------- judge items
+
+
+def item(kind="should"):
+    return {"open": True, "kind": kind, "settled": {}}
+
+
+def notes(sb, name, text):
+    path = sb.work / LOOP_DIR / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_a_finished_loop_with_an_item_without_an_issue_is_not_merged(sb):
+    sb.passed()
+    sb.judged(items={"general:G2": item()})
+    done = refused(sb, "judged", 1)
+    assert f"the judge loop {LOOP_DIR} ended with 1 item that has no issue " in (
+        last_line(done)
+    )
+    assert "[general G2]" in last_line(done)
+    notes(sb, "leftovers/all.md", "- [ ] general G2: filed as #31\n")
+    assert gate(sb, "judged")["state"] == "pass"
+
+
+def test_an_owner_row_needs_an_issue(sb):
+    sb.judged()
+    notes(sb, "changes.md", "- r1 [security S1] owner: the user picks the cipher\n")
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[security S1]" in found["detail"]
+    notes(sb, "changes.md", "- r1 [security S1] owner: the user picks it, #40\n")
+    assert gate(sb, "judged")["state"] == "pass"
+
+
+def test_an_issue_for_another_item_does_not_count(sb):
+    sb.judged(items={"general:G2": item(), "general:G20": item()})
+    notes(sb, "leftovers/all.md", "- [ ] general G20 #31\n")
+    found = gate(sb, "judged")
+    assert found["state"] == "fail"
+    assert "[general G2])" in found["detail"]
+
+
+# ---------------------------------------------------------------- parked findings
+
+
+def report(sb, text):
+    path = sb.work / REPORT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+PARKED = "# Report\n\n## F3 (note)\nThe footer is grey.\n\n## Summary\nfine\n"
+
+
+@pytest.mark.parametrize(
+    "found",
+    [PARKED, "- F3: severity note. The footer is grey.\n", "- F3: out of scope\n"],
+)
+def test_a_parked_finding_blocks_the_pass(sb, found):
+    sb.judged()
+    report(sb, found)
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 1
+    assert (
+        f"ship: not recorded: F3 in {REPORT} is a note or out of scope" in done.stderr
+    )
+
+
+@pytest.mark.parametrize("line", ["F3: fixed", "F3: filed as #12"])
+def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
+    sb.judged()
+    report(sb, PARKED + line + "\n")
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_finding_not_fixed_stays_parked(sb):
+    sb.judged()
+    report(sb, PARKED + "F3: not fixed yet\n")
+    assert sb.ship("record", "--result", "pass", "--release", "no").returncode == 1
+
+
+# ---------------------------------------------------------------- owner stops
+
+
+def test_a_stop_labels_the_pull_request_and_opens_an_owner_issue(sb):
+    for n in range(2):
+        assert sb.ship("record", "--result", "fail", "--open", "F1").returncode == 0
+        sb.commit(f"fix: attempt {n}")
+    done = sb.ship("record", "--result", "fail", "--open", "F1")
+    assert done.returncode == 3
+    assert last_line(done).startswith("STOP: ")
+    assert ["pr", "edit", "7", "--add-label", "needs-owner"] in sb.all_calls()
+    [created] = sb.calls("issue create")
+    assert "--assignee" in created and created[created.index("--assignee") + 1] == "@me"
+    body = created[created.index("--body") + 1]
+    assert "Stuck findings: F1." in body
+    assert "Opened https://github.com/o/r/issues/99 for the owner." in done.stdout
+
+
+def test_an_open_owner_issue_is_not_opened_twice(sb):
+    sb.state(
+        owner_issues=[{"number": 8, "title": "Pull request #7 waits for the owner"}]
+    )
+    done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
+    assert done.returncode == 3
+    assert sb.calls("issue create") == []
+    assert "Issue #8 already asks the owner about it." in done.stdout
+    assert last_line(done) == "STOP: pick the colour. Ask the user."
+
+
+def test_park_names_the_findings_it_holds(sb):
+    done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
+    assert done.returncode == 3
+    [created] = sb.calls("issue create")
+    body = created[created.index("--body") + 1]
+    assert "pick the colour" in body and "Stuck findings: F2." in body
+
+
+def test_status_lists_the_pull_requests_that_wait(sb):
+    sb.state(waiting=[{"number": 5, "headRefName": "feat/5-colour"}])
+    done = sb.ship("status")
+    assert "Waiting for the owner: #5 feat/5-colour" in done.stdout
+    assert json.loads(sb.ship("status", "--json").stdout)["waiting"] == [5]
+
+
+def test_status_is_quiet_when_nothing_waits(sb):
+    assert "Waiting for the owner" not in sb.ship("status").stdout

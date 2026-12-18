@@ -1,0 +1,276 @@
+"""What a merge must not leave behind: criteria, parked findings, owner stops.
+
+The `criteria` gate reads the issues a pull request is for. Each `- [ ]` line
+of an issue (its body, and the comments of whoever opened it) is ticked, or
+names the follow-up issue that holds it (`#M`); otherwise the merge would close
+the issue with that criterion unbuilt.
+
+A passed test is not recorded while the tester's report holds a finding of
+`note` severity, or one called out of scope, that is neither fixed nor filed.
+
+When ship stops for the owner, the pull request gets the `needs-owner` label
+and an issue assigned to the owner names what is stuck, so that the stop does
+not live in one chat only. `status` lists the pull requests that wait.
+"""
+
+# ruff: noqa: F403, F405
+from __future__ import annotations
+
+import json
+import re
+
+from ship_base import *
+from ship_judged import clean, read_plain
+from ship_links import answer, links, numbers, prose, wanted
+
+UNTICKED = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
+FOLLOW_UP = re.compile(r"(?<![\w&])#\d{1,9}\b")
+SHOWN = 5
+NEEDS_OWNER = "needs-owner"
+MAX_REPORT = 1024 * 1024
+FINDING = re.compile(r"(?<![\w-])F\d{1,4}(?![\w-])")
+FINDING_START = re.compile(
+    r" {0,3}(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?(?:\*\*|__)?"
+    r"(F\d{1,4})(?![\w-])"
+)
+HEADING = re.compile(r" {0,3}#{1,6}[ \t]")
+PARKED = re.compile(
+    r"\bseverity\b\W{0,6}note\b|[(\[]note[)\]]"
+    r"|\bout of (?:the )?scope\b|\boutside (?:of )?(?:the )?(?:issue'?s? )?scope\b",
+    re.I,
+)
+FIXED = re.compile(r"(?<!not )(?<!n't )\bfixed\b", re.I)
+
+
+# ---------------------------------------------------------------- criteria
+
+
+def criteria(state, detail, hints=()):
+    return gate("criteria", state, detail, hints=hints)
+
+
+def login(item):
+    author = item.get("author") if isinstance(item, dict) else None
+    name = author.get("login") if isinstance(author, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def issue_texts(repo, n):
+    """(texts, error): the body of issue `n` and the comments of its author."""
+    rc, out, err = repo.gh("issue", "view", str(n), "--json", "author,body,comments")
+    if rc:
+        return [], answer(err or out, rc)
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return [], "unreadable answer from gh issue view"
+    who = login(data)
+    texts = [data.get("body")]
+    for item in data.get("comments") or []:
+        if who and login(item) == who:
+            texts.append(item.get("body"))
+    return [t for t in texts if isinstance(t, str)], ""
+
+
+def unticked(texts):
+    """The text of each `- [ ]` line that names no follow-up issue.
+
+    Lines in code and HTML comments do not count, as for the closing keywords.
+    """
+    out = []
+    for text in texts:
+        for line in prose(text).split("\n"):
+            m = UNTICKED.fullmatch(line.rstrip())
+            if m and not FOLLOW_UP.search(m.group(1)):
+                out.append(m.group(1))
+    return out
+
+
+def criteria_gate(repo, pr):
+    """Every criterion of the issues the pull request closes is ticked, or has
+    its own issue; or why not."""
+    number = pr.get("number")
+    data, error = links(repo, number)
+    if error:
+        return criteria("fail", f"cannot read the body of #{number}: {error}")
+    issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
+    if not issues:
+        if part:
+            return criteria("pass", f"part of #{part}: its criteria stay open with it")
+        return criteria("pass", "no issue named, so no criteria to read")
+    missing = []
+    for n in issues:
+        texts, error = issue_texts(repo, n)
+        if error:
+            return criteria("fail", f"cannot read the criteria of #{n}: {error}")
+        missing += [(n, line) for line in unticked(texts)]
+    if not missing:
+        return criteria(
+            "pass", f"every criterion of {numbers(issues)} is ticked or has an issue"
+        )
+    n, line = missing[0]
+    more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
+    detail = (
+        f'#{n} has an unticked criterion: "{clean(line, 120)}"{more}: tick it once '
+        "it is built, or write the number of its follow-up issue (#M) on the line"
+    )
+    hints = [f"#{k}: - [ ] {clean(text, 120)}" for k, text in missing[1:SHOWN]]
+    return criteria("fail", detail, hints)
+
+
+# ---------------------------------------------------------------- parked findings
+
+
+def report_file(repo):
+    return repo.record_file.with_suffix(".md")
+
+
+def parked_findings(text):
+    """The ids of the note and out-of-scope findings that are not fixed or filed.
+
+    A finding runs from the line that starts with its id to the next finding or
+    heading. It is cleared by any line that names its id and says `fixed` or
+    an issue number: `F3: fixed`, `F3: filed as #12`.
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    sections, order, current = {}, [], None
+    for line in lines:
+        m = FINDING_START.match(line)
+        if m:
+            current = m.group(1)
+            if current not in sections:
+                order.append(current)
+                sections[current] = []
+        elif HEADING.match(line):
+            current = None
+        if current:
+            sections[current].append(line)
+    cleared = set()
+    for line in lines:
+        if FOLLOW_UP.search(line) or FIXED.search(line):
+            cleared.update(FINDING.findall(line))
+    return [
+        i for i in order if i not in cleared and PARKED.search("\n".join(sections[i]))
+    ]
+
+
+def parked_refusal(repo):
+    """Why a pass cannot be recorded for the tester's parked findings, or ''."""
+    path = report_file(repo)
+    rel = path.relative_to(repo.root).as_posix()
+    data = read_plain(path, MAX_REPORT)
+    if data is None:
+        return ""
+    if data is False:
+        return f"{rel} is not a plain file of at most 1 MB: make it one"
+    left = parked_findings(data.decode("utf-8", errors="replace"))
+    if not left:
+        return ""
+    return (
+        f"{', '.join(left)} in {rel} {'is' if len(left) == 1 else 'are'} a note or "
+        "out of scope, and neither fixed nor filed: open an issue for each one and "
+        f"write `{left[0]}: filed as #N` in the report, or `{left[0]}: fixed` once "
+        "it is"
+    )
+
+
+# ---------------------------------------------------------------- owner stops
+
+
+def title_for(repo, pr):
+    if pr:
+        return f"Pull request #{pr.get('number')} waits for the owner"
+    return f"Branch {clean(repo.branch, 80)} waits for the owner"
+
+
+def open_owner_issue(repo, title):
+    """The number of the open needs-owner issue with this title, or None."""
+    rc, out, _ = repo.gh(
+        "issue", "list", "--state", "open", "--label", NEEDS_OWNER,
+        "--json", "number,title", "--limit", "100",
+    )  # fmt: skip
+    try:
+        found = json.loads(out) if rc == 0 else []
+    except ValueError:
+        found = []
+    for item in found if isinstance(found, list) else []:
+        if isinstance(item, dict) and item.get("title") == title:
+            return item.get("number")
+    return None
+
+
+def park(repo, reason, findings):
+    """Label the pull request and open an issue for the owner; lines to print."""
+    lines = []
+    try:
+        pr = repo.pr()
+    except ToolError as exc:
+        pr = None
+        lines.append(f"Could not read the pull request: {str(exc).rstrip('.')}.")
+    rc, out, err = repo.gh(
+        "label", "create", NEEDS_OWNER, "--color", "D93F0B",
+        "--description", "ship stopped: the owner decides",
+    )  # fmt: skip
+    labelled = rc == 0 or "already exists" in f"{err} {out}".lower()
+    if pr:
+        number = str(pr.get("number"))
+        rc, out, err = repo.gh("pr", "edit", number, "--add-label", NEEDS_OWNER)
+        if rc:
+            why = answer(err or out, rc).rstrip(".")
+            lines.append(f"Could not label #{number} {NEEDS_OWNER}: {why}.")
+        else:
+            lines.append(f"Labelled #{number} {NEEDS_OWNER}.")
+    title = title_for(repo, pr)
+    known = open_owner_issue(repo, title)
+    if known:
+        lines.append(f"Issue #{known} already asks the owner about it.")
+        return lines
+    where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
+    report = report_file(repo).relative_to(repo.root).as_posix()
+    body = "\n".join(
+        [
+            f"ship stopped on {where}: {clean(reason)}.",
+            "",
+            f"Stuck findings: {', '.join(findings) or 'none named'}. Their steps "
+            f"and evidence are in the local test report ({report}) of the "
+            "checkout that ran the test.",
+            "",
+            "The work waits for a decision. Once it is made, run the acceptance "
+            f"test again, and take the {NEEDS_OWNER} label off the pull request.",
+        ]
+    )
+    cmd = ["issue", "create", "--title", title, "--body", body]
+    cmd += ["--assignee", "@me"]
+    if labelled:
+        cmd += ["--label", NEEDS_OWNER]
+    rc, out, err = repo.gh(*cmd)
+    if rc:
+        why = answer(err or out, rc).rstrip(".")
+        lines.append(f"Could not open an issue for the owner: {why}. Tell the user.")
+    else:
+        lines.append(f"Opened {clean(out)} for the owner.")
+    return lines
+
+
+def waiting(repo):
+    """([pull request numbers], [lines]): your open pull requests that wait."""
+    rc, out, err = repo.gh(
+        "pr", "list", "--state", "open", "--label", NEEDS_OWNER, "--author", "@me",
+        "--json", "number,headRefName", "--limit", "50",
+    )  # fmt: skip
+    if rc:
+        why = answer(err or out, rc).rstrip(".")
+        return [], [f"Waiting for the owner: gh pr list failed: {why}."]
+    try:
+        found = json.loads(out)
+    except ValueError:
+        found = None
+    if not isinstance(found, list):
+        return [], ["Waiting for the owner: unreadable answer from gh pr list."]
+    rows = [p for p in found if isinstance(p, dict) and type(p.get("number")) is int]
+    return [p["number"] for p in rows], [
+        f"Waiting for the owner: #{p['number']} {clean(p.get('headRefName'), 80)}"
+        for p in rows
+    ]
