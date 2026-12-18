@@ -156,12 +156,14 @@ def report_file(repo):
 def parked_findings(text):
     """The ids of the note and out-of-scope findings that are not fixed or filed.
 
-    A finding runs from the line that starts with its id to the next finding or
-    heading. It is cleared by any line that names its id and says `fixed` or
-    an issue number: `F3: fixed`, `F3: filed as #12`.
+    A finding runs from the line that starts with its id (a heading, a list
+    item, a bold line or a table row) to the next finding, or to the next
+    heading of its own level or higher; a finding that is no heading takes the
+    level of the heading above it. It is cleared by a line of its own:
+    `F3: fixed`, `F3: fixed in <commit>`, `F3: filed as #12`.
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    sections, order, current, level = {}, [], None, 7
+    sections, order, current, level, above = {}, [], None, 7, 2
     cleared = set()
     for line in lines:
         done = CLEARED.match(line)
@@ -173,13 +175,14 @@ def parked_findings(text):
         if m:
             current = m.group(2)
             marks = (m.group(1) or "").strip()
-            # A finding that is no heading itself ends at a top-level heading.
-            level = len(marks) if marks.startswith("#") else 2
+            level = len(marks) if marks.startswith("#") else above
             if current not in sections:
                 order.append(current)
                 sections[current] = []
         elif heading and len(heading.group(1)) <= level:
             current, level = None, 7
+        if heading:
+            above = len(heading.group(1))
         if current:
             sections[current].append(line)
     return [

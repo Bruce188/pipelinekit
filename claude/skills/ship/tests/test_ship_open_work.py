@@ -213,6 +213,18 @@ def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
     assert done.returncode == 0, done.stderr
 
 
+def test_a_finding_ends_at_the_next_heading_of_its_group(sb):
+    sb.judged()
+    report(
+        sb,
+        "## Findings\n### Must fix\n- F1: the menu\nF1: fixed in abc1234\n"
+        "| F2 | blocker | the footer |\nF2: fixed\n"
+        "### Out of scope\n- F3: the header\nF3: filed as #12\n",
+    )
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+
+
 def test_a_finding_not_fixed_stays_parked(sb):
     sb.judged()
     report(sb, PARKED + "F3: not fixed yet\n")
