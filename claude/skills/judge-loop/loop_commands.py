@@ -465,11 +465,7 @@ def cmd_leftovers(args):
     if args.file:
         check_branch(loop)
         filed = file_follow_ups(loop, [])
-        then = (
-            "loop.py abandon, or go on with the loop"
-            if unfinished
-            else ("loop.py finish")
-        )
+        then = "loop.py abandon" if unfinished else end_step(st)
         if not filed:
             raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
         raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
@@ -496,7 +492,7 @@ def cmd_leftovers(args):
             if entry["kind"] != "item" or entry["key"] not in listed:
                 say(f"No issue yet: {entry['what']}")
     if not items and all(e["done"] and not e["issue"] for e in entries):
-        raise Exit(0, "Open: nothing left. Next: loop.py finish.")
+        raise Exit(0, f"Open: nothing left. Next: {end_step(st)}.")
     head = (
         f"Open: {count(k, 'item')} left ({b} blocking)"
         if items
@@ -506,9 +502,17 @@ def cmd_leftovers(args):
         raise Exit(
             0,
             f"{head}, {count(gaps, 'follow-up')} without an issue. Next: loop.py "
-            "leftovers --file opens an issue for each, then loop.py finish.",
+            f"leftovers --file opens an issue for each, then {end_step(st)}.",
         )
-    raise Exit(0, f"{head}, every follow-up has an issue. Next: loop.py finish.")
+    raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")
+
+
+def end_step(st):
+    """What ends the loop once its follow-ups have issues: finish, or for an
+    abandoned loop the closing report."""
+    if st["outcome"] == "abandoned":
+        return "list each issue above in the closing report"
+    return "loop.py finish"
 
 
 def write_item_files(ctx, loop, items):

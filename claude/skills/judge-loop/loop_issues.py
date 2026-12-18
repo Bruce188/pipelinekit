@@ -251,10 +251,11 @@ def settle_choice(args):
 
 def settle_follow_up(loop, role, item_id, note, done, issue):
     """Record done or an issue on a follow-up that is not an open item: an
-    owner row, a settled item or a later item. False when there is none."""
+    owner row, a settled item or a later item; an issue recorded before is
+    replaced. False when there is none."""
     st = loop.st
     key = f"{role}:{item_id}"
-    for entry in missing(loop):
+    for entry in follow_ups(loop):
         if entry["kind"] == "item" and entry["key"] == key:
             item = st["items"][key]
             if not item["settled"]:
@@ -265,6 +266,7 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
                     "raised_again": 0,
                 }
             item["settled"]["done"] = done
+            item.pop("issue", None)
             if issue:
                 item["issue"] = issue
             return True
@@ -272,6 +274,7 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
             later = st["later"][entry["index"]]
             if (later["role"], later["id"]) == (role, item_id):
                 later["done"] = done
+                later.pop("issue", None)
                 if issue:
                     later["issue"] = issue
                 return True
@@ -424,8 +427,10 @@ def unknown_issues(loop, numbers):
     out = []
     for number in numbers:
         _, why = run_gh(ctx, ["issue", "view", str(number), "--json", "number"])
-        if why:
+        if why and "could not resolve" in why.lower():
             out.append(f"issue #{number}: not found ({why})")
+        elif why:
+            out.append(f"issue #{number}: gh cannot check it ({why})")
     return out
 
 
@@ -433,10 +438,7 @@ def unknown_issues(loop, numbers):
 
 
 def hide_places(text, places):
-    for path, mark in places:
-        pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
-        text = re.sub(pattern, mark, text)
-    return text
+    return hide_local(text, places)
 
 
 def issue_body(loop, entry, parent, places):
@@ -544,13 +546,18 @@ def fresh_question(loop, entry):
 def filing_failed(todo, why):
     for entry in todo:
         say(f"No issue yet: {entry['what']}")
+    late = (
+        " (gh may have opened the first one anyway: look for it in the issues and "
+        "record it with loop.py settle or an Issue: line before you run it)"
+        if "no answer in" in why
+        else ""
+    )
     return Exit(
         3,
         f"STOP: {count(len(todo), 'follow-up')} could not be filed ({why}). Next: "
-        "fix gh (gh auth status), then the same command; or file each by hand and "
-        "record it: loop.py settle <role> <id> --issue N --note <why>, or Issue: #N "
-        "under the "
-        "question in questions.md.",
+        f"fix gh (gh auth status), then the same command{late}; or file each "
+        "by hand and record it: loop.py settle <role> <id> --issue N --note "
+        "<why>, or Issue: #N under the question in questions.md.",
     )
 
 
@@ -589,7 +596,8 @@ def cmd_finish(args):
             parts.append(count(len(problems), "problem"))
             steps.append(
                 "push each branch named above and open its pull request, and "
-                "correct each issue number named above with loop.py settle"
+                "correct each issue number named above (loop.py settle <role> <id> "
+                "--issue N --note <why>, or the Issue: line of a question)"
             )
         raise Exit(
             3,

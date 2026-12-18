@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 
+from loop_closed import hide_local
 from loop_fixtures import BRANCH, nine, plan_stage
 from loop_issues import LOOP_ISSUE
 
@@ -430,3 +431,47 @@ def test_finish_names_an_issue_number_gh_cannot_find(sb):
     assert "issue #21: not found" in run.out
     (sb.bin / "gh.gone").write_text("")
     assert sb.run("finish").code == 0
+
+
+def test_settle_replaces_an_issue_number_gh_cannot_find(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1")})
+    assert sb.run("accept", "--note", "good enough").code == 0
+    assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "21").code == 0
+    pushed_with_pr(sb)
+    (sb.bin / "gh.gone").write_text("21\n")
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "issue #21: not found" in run.out
+    run = sb.run("settle", "general", "I1", "--note", "typo", "--issue", "22")
+    assert run.code == 0, run
+    assert sb.state()["items"]["general:I1"]["issue"] == 22
+    assert sb.run("finish").code == 0
+
+
+def test_leftovers_after_abandon_ends_with_the_closing_report(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1")})
+    assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "5").code == 0
+    assert sb.run("abandon", "--note", "drop it").code == 0
+    run = sb.run("leftovers")
+    assert "loop.py finish" not in run.last, run
+    assert "closing report" in run.last
+
+
+def test_leftovers_file_on_an_open_loop_leads_to_abandon(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1")})
+    fake_gh(sb)
+    run = sb.run("leftovers", "--file")
+    assert run.code == 0, run
+    assert run.last.endswith("Next: loop.py abandon."), run
+
+
+def test_local_paths_are_hidden_in_their_share_and_url_forms():
+    places = [("/home/u/repo", "<repo>"), ("/home/u", "~")]
+    text = (
+        "see \\\\wsl.localhost\\Ubuntu\\home\\u\\repo\\a.py, "
+        "//wsl.localhost/Ubuntu/home/u/b.py and file:///home/u/c.py"
+    )
+    assert hide_local(text, places) == "see <repo>/a.py, ~/b.py and ~/c.py"
