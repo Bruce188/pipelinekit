@@ -352,6 +352,15 @@ insert_before "## Design" $'My notes\n```text'
 printf '\n## Local\n\n```sh\nmake\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
 reinstall install12b
 merged_is $'```sh\nmake\n```\n\nMy notes\n```text' "an unclosed fence ran into a fenced block under '## Local'"
+insert_before "## Design" $'My notes\n```text'
+printf '\n## Mine\n```sh\nmake\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
+reinstall install12c
+merged_is $'My notes\n```text\n\n## Mine\n```sh\nmake\n```' "an unclosed fence ran into a fenced block of a section of the user's"
+# A closed fenced block of the user's that quotes a kit section stays whole.
+gitline=$(awk 'g && NF { print; exit } /^## Git$/ { g = 1 }' "$T/rendered.md")
+insert_before "## Design" "$(printf '```markdown\n## Git\n%s\n```' "$gitline")"
+reinstall install12d
+merged_is "$(printf '```markdown\n## Git\n%s\n```' "$gitline")" "a fenced block quoting a kit section was cut"
 # A "## Local" line of the user's with kit sections after it, on its own or in
 # a fenced block, does not make those sections the user's.
 insert_before "## Working style" $'## Local\n\nMid rule'
