@@ -6,7 +6,6 @@ Its list of keys must match the keys the skill reads.
 from __future__ import annotations
 
 import ast
-import importlib.util
 import re
 from pathlib import Path
 
@@ -17,11 +16,15 @@ INSTALL = SKILL.parents[2] / "scripts" / "install.sh"
 
 
 def skill_keys():
-    path = SKILL / "loop_start.py"
-    spec = importlib.util.spec_from_file_location("loop_start_keys", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.KEYS
+    # Read KEYS from the source: importing loop_start here would load the
+    # helper's modules a second time for the tests that run after this one.
+    tree = ast.parse((SKILL / "loop_start.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(n, ast.Name) and n.id == "KEYS" for n in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError("KEYS is gone from loop_start.py")
 
 
 def install_lists():
