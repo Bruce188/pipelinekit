@@ -200,7 +200,7 @@ def test_once_per_prompt_then_again_after_growth(home, tmp_path):
         fh.write(json.dumps(prompt("p3")) + "\n" + json.dumps(call(176_000)) + "\n")
     out = run(home, path)
     assert "176k" in out["systemMessage"]
-    assert out["systemMessage"].endswith("Ask Claude for a hand-off to move to one.")
+    assert out["systemMessage"].endswith("hand-off to move to a fresh session.")
     assert "decision" not in out  # later lines go to the user only
 
 
@@ -210,6 +210,44 @@ def test_a_notification_turn_under_the_same_prompt_says_nothing(home, tmp_path):
     with path.open("a") as fh:
         fh.write(json.dumps(notification("x")) + "\n" + json.dumps(call(190_000)))
     assert run(home, path) is None
+
+
+def queued_entry(text):
+    return {
+        "type": "attachment",
+        "uuid": "q1",
+        "attachment": {"type": "queued_command", "prompt": text},
+    }
+
+
+def test_a_notification_queued_mid_turn_ends_the_task(home, tmp_path):
+    launched = "Async agent launched successfully."
+    note = "<task-notification> <tool-use-id>a1</tool-use-id> done"
+    path = large(
+        tmp_path,
+        call(80_000, agent("a1")),
+        result("a1", text=launched),
+        queued_entry(note),
+    )
+    assert run(home, path) is not None
+
+
+def test_a_prompt_queued_mid_turn_is_a_new_prompt(home, tmp_path):
+    path = large(tmp_path)
+    assert run(home, path) is not None
+    append(path, queued_entry("and fix the tests too"), call(180_000))
+    assert run(home, path) is not None
+
+
+def test_old_state_files_are_removed(home, tmp_path):
+    state = home.parent.parent / "state" / "fresh-session"
+    state.mkdir(parents=True)
+    old, new = state / "old.json", state / "new.json"
+    for f in (old, new):
+        f.write_text("{}")
+    os.utime(old, (1, 1))
+    assert run(home, large(tmp_path)) is not None
+    assert not old.exists() and new.exists()
 
 
 def append(path, *entries):

@@ -16,7 +16,7 @@ The suggestion comes at most once per task boundary, a prompt the user typed,
 and after one the context has to grow or shrink by REPEAT_GROWTH tokens before
 the next. A task started in the background (a background command or agent)
 counts as running until its notification arrives, or for STALE_HOURS (from
-the transcript's last timestamp, or its file time when it has none). Sessions
+the last timestamp the scan read, or the file time when there is none). Sessions
 run from the SDK or `claude -p` are left alone. It is on in every project that
 uses the kit; there is no switch. Stdlib only. It never holds up a turn: a
 transcript it cannot read, or one too long to scan in SCAN_SECONDS, means no
@@ -47,15 +47,15 @@ LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
 STALE_HOURS = 6  # a background task with no notification after this is over
 KEEP_DAYS = 30  # state files older than this are removed
 LAUNCHED = ("Async agent launched", "Command running in background")
-LATER = " Ask Claude for a hand-off to move to one."
+LATER = " Ask Claude for a hand-off to move to a fresh session."
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 OFFER = (
     "The pipelinekit Stop hook found this session's context large and showed "
     "the user this line: {line} Do not repeat the numbers. Unless a task is "
     "still running, ask the user in one sentence whether to go on in a fresh "
-    "session from a hand-off note (if your turn ended on a question to the "
-    "user, add it to that question), and end your turn. Only when the user "
+    "session from a hand-off note (if you just asked the user something, ask "
+    "both together in one message), and end your turn. Only when the user "
     "accepts, now or after a later line like it: write a short hand-off note to "
     "docs/loops/handoff-<name>.md in this checkout (the state of the work, the "
     "open pull requests, run ids and the next step; never stage it), then start "
@@ -237,13 +237,31 @@ def scan(path):
     return seen["first"], seen["prompt"], seen["compactions"], running
 
 
+def queued(entry):
+    """The text of a message queued while Claude was busy (a prompt the user
+    typed, or a task notification), or None."""
+    att = entry.get("attachment")
+    if isinstance(att, dict) and att.get("type") == "queued_command":
+        text = att.get("prompt")
+        return text if isinstance(text, str) else ""
+    return None
+
+
 def notified(entry):
-    """The tool ids a task notification names."""
-    message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str) and content.lstrip().startswith("<task-notif"):
-        return NOTIFIED.findall(content)
+    """The tool ids a task notification names, whether it came as a user
+    entry or queued while Claude was busy."""
+    text = queued(entry)
+    if text is None:
+        message = entry.get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+    if isinstance(text, str) and text.lstrip().startswith("<task-notif"):
+        return NOTIFIED.findall(text)
     return []
+
+
+def queued_prompt(entry):
+    text = queued(entry)
+    return bool(text) and not text.lstrip().startswith("<task-notif")
 
 
 def read_lines(numbered, seen, started, failed, done):
@@ -255,6 +273,7 @@ def read_lines(numbered, seen, started, failed, done):
             '"run_in_background":true' in squeezed
             or '"type":"user"' in squeezed
             or '"isCompactSummary":true' in squeezed
+            or '"queued_command"' in squeezed
         ):
             continue
         entry = parse(line)
@@ -263,7 +282,9 @@ def read_lines(numbered, seen, started, failed, done):
         seen["first"] = seen["first"] or context_of(entry)
         if entry.get("isCompactSummary") is True:
             seen["compactions"] += 1
-        if is_prompt(entry) and not entry.get("isCompactSummary"):
+        if queued_prompt(entry) or (
+            is_prompt(entry) and not entry.get("isCompactSummary")
+        ):
             uuid = entry.get("uuid")
             prompt = uuid if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid) else n
             seen["prompt"] = str(prompt)
