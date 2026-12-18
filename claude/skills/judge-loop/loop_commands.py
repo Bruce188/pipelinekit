@@ -385,7 +385,7 @@ def cmd_settle(args):
             raise Exit(
                 2,
                 f"Refused: {role} {item_id} is not an open item or a follow-up "
-                "without an issue. Next: loop.py status.",
+                "of this loop. Next: loop.py status.",
             )
         what = f"issue #{issue}" if issue else "done"
         add_note(st, "settle", f"{role} {item_id} ({what}): {note}")
@@ -407,6 +407,7 @@ def cmd_settle(args):
         "raised_again": 0,
         "done": done,
     }
+    item.pop("issue", None)
     if issue:
         item["issue"] = issue
     add_note(st, "settle", f"{role} {item_id}: {note}")
@@ -492,7 +493,8 @@ def cmd_leftovers(args):
             if entry["kind"] != "item" or entry["key"] not in listed:
                 say(f"No issue yet: {entry['what']}")
     if not items and all(e["done"] and not e["issue"] for e in entries):
-        raise Exit(0, f"Open: nothing left. Next: {end_step(st)}.")
+        last = "the closing report" if st["outcome"] == "abandoned" else end_step(st)
+        raise Exit(0, f"Open: nothing left. Next: {last}.")
     head = (
         f"Open: {count(k, 'item')} left ({b} blocking)"
         if items

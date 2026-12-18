@@ -581,8 +581,8 @@ def test_settle_refuses_an_unknown_or_closed_id(sb):
         run = sb.run("settle", "--done", "general", item_id, "--note", "x")
         assert (run.code, run.last) == (
             2,
-            f"Refused: general {item_id} is not an open item or a follow-up without "
-            "an issue. Next: loop.py status.",
+            f"Refused: general {item_id} is not an open item or a follow-up of "
+            "this loop. Next: loop.py status.",
         )
     assert state_bytes(sb) == before
 

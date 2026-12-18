@@ -475,3 +475,15 @@ def test_local_paths_are_hidden_in_their_share_and_url_forms():
         "//wsl.localhost/Ubuntu/home/u/b.py and file:///home/u/c.py"
     )
     assert hide_local(text, places) == "see <repo>/a.py, ~/b.py and ~/c.py"
+
+
+def test_finish_asks_to_fix_gh_when_gh_cannot_check_a_number(sb):
+    done_build(sb)
+    pushed_with_pr(sb)
+    (sb.loopdir() / "questions.md").write_text("Q: which way?\nIssue: #21\n")
+    (sb.bin / "gh.fail").write_text("")
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "issue #21: gh cannot check it" in run.out
+    assert "fix gh (gh auth status)" in run.last
+    assert "correct each issue number" not in run.last

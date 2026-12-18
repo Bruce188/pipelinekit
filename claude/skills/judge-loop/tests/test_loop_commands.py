@@ -220,7 +220,7 @@ def test_settle_of_an_item_that_is_not_open(sb, role, item_id, shown):
     run = sb.run("settle", "--done", role, item_id, "--note", "n")
     assert (run.code, run.last) == (
         2,
-        f"Refused: {shown} is not an open item or a follow-up without an issue. "
+        f"Refused: {shown} is not an open item or a follow-up of this loop. "
         "Next: loop.py status.",
     ), run
     assert (sb.loopdir() / "state.json").read_bytes() == before

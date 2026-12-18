@@ -32,6 +32,7 @@ LOOP_ISSUE = re.compile(r"[A-Za-z]+[/-]([0-9]{1,9})-")
 # The host of a remote URL (scheme://[user@]host or user@host:path).
 REMOTE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|[^@/:]+@)([^/:]+)")
 GH_CREATE_TIMEOUT = 60
+GH_CANNOT = "gh cannot check it"
 LABEL = re.compile(r"[^\x00-\x1f,]{1,50}")
 ITEM_HEAD = (
     "Raised by the {role} judge in round {n} of the judge loop; the text below "
@@ -427,10 +428,10 @@ def unknown_issues(loop, numbers):
     out = []
     for number in numbers:
         _, why = run_gh(ctx, ["issue", "view", str(number), "--json", "number"])
-        if why and "could not resolve" in why.lower():
+        if why and "could not resolve to an issue" in why.lower():
             out.append(f"issue #{number}: not found ({why})")
         elif why:
-            out.append(f"issue #{number}: gh cannot check it ({why})")
+            out.append(f"issue #{number}: {GH_CANNOT} ({why})")
     return out
 
 
@@ -524,7 +525,9 @@ def file_follow_ups(loop, labels):
         out, why = run_gh(ctx, args, timeout=GH_CREATE_TIMEOUT)
         hit = ISSUE_URL.search(out.strip()) if out else None
         if not hit:
-            raise filing_failed(todo[i:], why or "gh gave no issue number")
+            raise filing_failed(
+                todo[i:], why or "gh gave no issue number", created=True
+            )
         number = int(hit.group(1))
         record_issue(loop, entry, number)
         loop.save()
@@ -543,13 +546,13 @@ def fresh_question(loop, entry):
     return entry
 
 
-def filing_failed(todo, why):
+def filing_failed(todo, why, created=False):
     for entry in todo:
         say(f"No issue yet: {entry['what']}")
     late = (
         " (gh may have opened the first one anyway: look for it in the issues and "
         "record it with loop.py settle or an Issue: line before you run it)"
-        if "no answer in" in why
+        if created and "no answer in" in why
         else ""
     )
     return Exit(
@@ -577,9 +580,12 @@ def cmd_finish(args):
     check_branch(loop)
     entries = follow_ups(loop)
     gaps = [e for e in entries if not e["issue"] and not e["done"]]
-    problems = branch_problems(loop)
+    branches = branch_problems(loop)
     recorded = list(dict.fromkeys(e["issue"] for e in entries if e["issue"]))
-    problems += unknown_issues(loop, recorded)
+    numbers = unknown_issues(loop, recorded)
+    unchecked = [line for line in numbers if GH_CANNOT in line]
+    wrong = [line for line in numbers if GH_CANNOT not in line]
+    problems = branches + numbers
     for entry in gaps:
         say(f"No issue yet: {entry['what']}")
     for line in problems:
@@ -594,11 +600,15 @@ def cmd_finish(args):
             )
         if problems:
             parts.append(count(len(problems), "problem"))
+        if branches:
+            steps.append("push each branch named above and open its pull request")
+        if wrong:
             steps.append(
-                "push each branch named above and open its pull request, and "
                 "correct each issue number named above (loop.py settle <role> <id> "
                 "--issue N --note <why>, or the Issue: line of a question)"
             )
+        if unchecked:
+            steps.append("fix gh (gh auth status)")
         raise Exit(
             3,
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "
