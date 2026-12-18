@@ -39,7 +39,7 @@ def main(argv: list[str]) -> int:
         print(f"tidy.py: cannot list the branches: {why}", file=sys.stderr)
         return 2
     stale = found["stale"]
-    if not stale:
+    if not stale and argv == ["list"]:
         print("No branches of merged pull requests left on GitHub.")
         return 0
     if argv == ["list"]:

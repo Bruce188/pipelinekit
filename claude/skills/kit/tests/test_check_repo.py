@@ -228,6 +228,31 @@ def test_tidy_lists_then_deletes_only_safe_branches(repo):
     assert "Deleted feat/1-done (#1 merged)." in out
 
 
+def test_tidy_skips_a_protected_branch_and_a_name_gone_from_the_list(repo):
+    repo["set"](
+        merged=[pr(1, "feat/1-done")],
+        branches={"main": "f" * 40, "feat/1-done": tip(1)},
+        protected=["feat/1-done"],
+    )
+    rc, out = tidy(repo, "list")
+    assert rc == 0 and "No branches of merged pull requests left" in out
+    rc, out = tidy(repo, "delete", "feat/1-done", "it's-$x")
+    assert rc == 1 and "Skipped feat/1-done" in out and "Skipped it's-$x" in out
+    assert not [c for c in calls(repo) if "DELETE" in c]
+
+
+def test_the_origin_names_the_repository():
+    for url in (
+        "https://github.com/o/r",
+        "https://github.com/o/r.git/",
+        "git@GitHub.com:o/r.git",
+        "ssh://git@ssh.github.com:443/o/r.git",
+    ):
+        assert check_repo.ORIGIN.search(url).groups() == ("o", "r"), url
+    for url in ("https://notgithub.com/o/r", "https://gitlab.com/o/r"):
+        assert check_repo.ORIGIN.search(url) is None, url
+
+
 def test_tidy_says_what_it_could_not_delete(repo):
     repo["set"](merged=[pr(1, "locked")], branches={"locked": tip(1)})
     rc, out = tidy(repo, "delete", "locked")

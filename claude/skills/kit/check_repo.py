@@ -21,7 +21,10 @@ from check_base import run
 
 STACK_LIMIT = 10
 OPEN_LIMIT = 1000  # more open pull requests than this: the cleanup is not safe
-ORIGIN = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+MERGED_LIMIT = 1000  # older merged pull requests are not read
+ORIGIN = re.compile(
+    r"(?:^|[@/])(?:ssh\.)?github\.com(?::\d+)?[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I
+)
 PROTECTED = frozenset({"main", "master"})
 RELEASE = re.compile(r"(^|/)(release|hotfix)", re.I)
 SEPARATOR = "\t"
@@ -167,7 +170,7 @@ def survey() -> tuple[dict, str]:
     open_prs, error = pull_requests(repo, "open", OPEN_LIMIT)
     if not error and len(open_prs) >= OPEN_LIMIT:
         error = f"{OPEN_LIMIT} or more open pull requests, too many to read"
-    merged, error2 = pull_requests(repo, "merged", 300)
+    merged, error2 = pull_requests(repo, "merged", MERGED_LIMIT)
     tips, guarded, error3 = branches(repo)
     error = error or error2 or error3
     if error:
