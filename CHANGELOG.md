@@ -83,6 +83,16 @@ kit used to ship, so those parts are gone.
   owner's answer (`owner:` rows, empty `Answer:` lines in `questions.md`) and
   branches whose last ship round failed (`claude/hooks/openwork.py`). Counts
   only; nothing new is printed when nothing waits.
+- A Stop hook (`fresh-session.py`) suggests a fresh session when a turn ends
+  with the context over 100k tokens and nothing running in the background.
+  One line says how many tokens each call re-sends, where a session started
+  from a hand-off note would begin and what that saves over the next 100
+  calls, plus the share of the weekly limit when `PIPELINEKIT_WEEKLY_TOKENS`
+  gives it. The first time in a session, and after a compaction, Claude asks
+  whether to move; on a yes
+  it writes the note in `docs/loops/` and starts the new session with the
+  tools the session has. Once per prompt, and again only after the context
+  changed by 25k tokens; always on.
 
 ### Shipping
 
