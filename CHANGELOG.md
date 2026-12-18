@@ -328,8 +328,11 @@ kit used to ship, so those parts are gone.
 - A reinstall keeps the lines of the user-level `CLAUDE.md` that no version
   of the template has (`Merges: ask first`, say) under a `## Local` heading
   at the end of the new file and names the ones it moved there; what is
-  under `## Local` stays as it is. `/kit update` ends with a line that names
-  every warning the installer printed.
+  under `## Local` stays as it is. From a checkout without the template's
+  history (a shallow clone, a copy without `.git`) the warning says that
+  lines of older kit versions may be among those named. `/kit update` ends
+  with a line that names every warning the installer printed, and the error
+  it stopped on.
 
 ### Removed
 

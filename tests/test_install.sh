@@ -232,7 +232,7 @@ new = open(sys.argv[2], encoding="utf-8").read()
 want = rendered + "\n## Local\n\nJudge to 10: the guard hooks\n\nMerges: ask first\n\n## Mine\n\n```sh\nmake check\n```\n"
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that no version of the kit's template has; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -284,7 +284,7 @@ printf '\xef\xbb\xbfJudge loop: off\n\n1. Judges: tests\n' > "$CLAUDE_HOME/CLAUD
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\nJudge loop: off\n\n1. Judges: tests' ] ||
   { echo "test_install: the own file's lines were not kept under '## Local'" >&2; exit 1; }
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that no version of the kit's template has; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
 # A line that is not UTF-8 keeps its bytes; the warning shows them as '?'.
 printf 'caf\xe9 rules\n' > "$CLAUDE_HOME/CLAUDE.md"
@@ -300,6 +300,116 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install9.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\n~~~' ] ||
   { echo "test_install: an unclosed fence took the kit's lines with it" >&2; exit 1; }
 
+# Helpers for the cases below: a copy of the kit's file with lines put in
+# before one of its lines, and a check that the install made the kit's file
+# with just the given lines under "## Local".
+insert_before() { # insert_before <line> <lines to put before it>
+  python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$1" "$2" <<'PY'
+import sys
+src, dst, line, add = sys.argv[1:]
+text = open(src, encoding="utf-8").read()
+assert text.count(line + "\n") == 1, line
+open(dst, "w", encoding="utf-8").write(text.replace(line + "\n", add + "\n" + line + "\n"))
+PY
+}
+merged_is() { # merged_is <lines under "## Local"> <what went wrong otherwise>
+  python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$1" "$2" <<'PY'
+import sys
+rendered, path, local, case = sys.argv[1:]
+kit = open(rendered, encoding="utf-8").read()
+got = open(path, encoding="utf-8").read()
+if got != kit + "\n## Local\n\n" + local + "\n":
+    sys.exit(f"test_install: {case}; the file after the kit's lines:\n{got[len(kit):] if got.startswith(kit) else got}")
+PY
+}
+reinstall() { bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/$1.out" 2>&1; }
+# A line shaped like a placeholder line of an older template ("- Name: my
+# dog") is the user's; the same line with the name the installer fills in is
+# the kit's. Two lines of the user's with no blank line between stay together.
+{ cat "$T/rendered.md"; printf '\n## Mine\n- Name: my dog\n- Name: %s\n' "$USER_NAME"; } > "$CLAUDE_HOME/CLAUDE.md"
+reinstall install10
+merged_is $'## Mine\n- Name: my dog' "a line shaped like a placeholder line was dropped"
+# An edited line in the kit's own fenced block: the whole block is kept under
+# "## Local", and the kit's block stays where it is.
+python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$T/block" <<'PY'
+import sys
+src, dst, block = sys.argv[1:]
+lines = open(src, encoding="utf-8").read().splitlines()
+at = lines.index("```bash")
+end = lines.index("```", at)
+lines[at + 1] += " # mine"
+open(block, "w", encoding="utf-8").write("\n".join(lines[at:end + 1]))
+open(dst, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+PY
+reinstall install11
+merged_is "$(cat "$T/block")" "an edited line in the kit's fenced block did not keep its block"
+# A fence of the user's left open before a kit section ends there: the kit's
+# lines after it are not moved.
+insert_before "## Base branch detection" $'My notes\n```text'
+reinstall install12
+merged_is $'My notes\n```text' "an unclosed fence took the kit's section with it"
+insert_before "## Design" $'My notes\n```text'
+printf '\n## Local\n\n```sh\nmake\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
+reinstall install12b
+merged_is $'```sh\nmake\n```\n\nMy notes\n```text' "an unclosed fence ran into a fenced block under '## Local'"
+insert_before "## Design" $'My notes\n```text'
+printf '\n## Mine\n```sh\nmake\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
+reinstall install12c
+merged_is $'My notes\n```text\n\n## Mine\n```sh\nmake\n```' "an unclosed fence ran into a fenced block of a section of the user's"
+# A closed fenced block of the user's that quotes a kit section stays whole.
+gitline=$(awk 'g && NF { print; exit } /^## Git$/ { g = 1 }' "$T/rendered.md")
+insert_before "## Design" "$(printf '```markdown\n## Git\n%s\n```' "$gitline")"
+reinstall install12d
+merged_is "$(printf '```markdown\n## Git\n%s\n```' "$gitline")" "a fenced block quoting a kit section was cut"
+# A "## Local" line of the user's with kit sections after it, on its own or in
+# a fenced block, does not make those sections the user's.
+insert_before "## Working style" $'## Local\n\nMid rule'
+reinstall install13
+merged_is 'Mid rule' "a '## Local' line mid-file copied the kit's sections"
+insert_before "## Design" $'```md\n## Local\n```'
+reinstall install13b
+merged_is $'```md\n## Local\n```' "a '## Local' line in a fenced block copied the kit's sections"
+{ cat "$T/rendered.md"; printf '\n## Mine\n```md\n## Local\nbar\n```\nafter\n'; } > "$CLAUDE_HOME/CLAUDE.md"
+reinstall install13c
+merged_is $'## Mine\n```md\n## Local\nbar\n```\nafter' "a '## Local' line in a fenced block at the end was taken for the section"
+# A closed fence of the user's holding a kit heading stays whole.
+insert_before "## Design" $'```md\n## Git\nfoo\n```'
+reinstall install13d
+merged_is $'```md\n## Git\nfoo\n```' "a fenced block holding a kit heading was cut"
+# Under "## Local", a kit heading with the user's own lines under it is
+# theirs, also when the kit's section of that name is gone from above.
+{ grep -vx '## Design' "$T/rendered.md"; printf '\n## Local\n\n## Design\n\nMy design rule\n'; } > "$CLAUDE_HOME/CLAUDE.md"
+reinstall install13e
+merged_is $'## Design\n\nMy design rule' "a kit heading of the user's under '## Local' was not kept"
+# A CLAUDE.md the installer cannot read stops the install and stays as it is.
+if [ "$(id -u)" != 0 ]; then
+  cp "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md"
+  chmod 000 "$CLAUDE_HOME/CLAUDE.md"
+  if reinstall install14; then
+    echo "test_install: the install went on past a CLAUDE.md it cannot read" >&2; exit 1
+  fi
+  chmod 644 "$CLAUDE_HOME/CLAUDE.md"
+  grep -qF "[install][error] cannot read $CLAUDE_HOME/CLAUDE.md" "$T/install14.out" &&
+    grep -qF '[install][error] the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched.' "$T/install14.out" ||
+    { echo "test_install: no error for a CLAUDE.md it cannot read" >&2; tail -5 "$T/install14.out" >&2; exit 1; }
+  cmp "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md"
+fi
+# Output in an encoding that cannot hold a moved line: the line is named all
+# the same.
+printf 'caf\xc3\xa9 rules\n' > "$CLAUDE_HOME/CLAUDE.md"
+PYTHONIOENCODING=ascii reinstall install15 ||
+  { echo "test_install: a line the output encoding cannot hold stopped the install" >&2; tail -5 "$T/install15.out" >&2; exit 1; }
+grep -qF "$(printf "): 'caf\xc3\xa9 rules'")" "$T/install15.out" ||
+  { echo "test_install: a line the output encoding cannot hold was not named" >&2; exit 1; }
+# From a copy of the kit without its git history, lines of an older template
+# cannot be told from the user's: the warning says so.
+mkdir "$T/copy" "$T/copyhome"
+tar -C "$REPO_ROOT" --exclude=.git --exclude=.venv --exclude=node_modules -cf - . | tar -C "$T/copy" -xf -
+{ cat "$T/rendered.md"; printf '\n%s\n' "$oldline"; } > "$T/copyhome/CLAUDE.md"
+CLAUDE_HOME="$T/copyhome" PIPELINEKIT_GIT_HOOKS=0 bash "$T/copy/scripts/install.sh" --no-serena >"$T/install16.out" 2>&1 ||
+  { echo "test_install: the install from a copy without .git failed" >&2; tail -5 "$T/install16.out" >&2; exit 1; }
+grep -qF "The kit's checkout has no history of its template" "$T/install16.out" ||
+  { echo "test_install: no warning that the template's history is missing" >&2; grep -F CLAUDE.md "$T/install16.out" >&2; exit 1; }
 # verify notices a hook that is present but cannot start (CRLF checkout).
 G="$CLAUDE_HOME/hooks/bash-guard.py"
 sed $'s/$/\r/' "$G" > "$T/crlf" && cat "$T/crlf" > "$G"
