@@ -815,9 +815,8 @@ def update_items(st, role, result, n):
         else:
             item.pop("label", None)
         if "owner_kind" in entry:
+            # Kept once given: a later round's "none" does not clear it.
             item["owner_kind"] = entry["owner_kind"]
-        else:
-            item.pop("owner_kind", None)
         if "pr" in entry:
             item["pr"] = entry["pr"]
         if combined:

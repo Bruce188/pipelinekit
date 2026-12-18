@@ -91,7 +91,11 @@ def stopped(sb, kind, line=LINE):
 
 WAITS = (
     "Waits for the owner: [general I1] (money), a kind the Owner decides: line "
-    "names; the pull request stays open until the owner settles each."
+    "names; the pull request stays open. Next: ask the owner (the question tool) "
+    "before anything is filed and record the answer with loop.py settle <role> "
+    "<id> --note <why> and --done (fixed) or --issue N (an issue opened for it, in "
+    "private if it must not be public), then loop.py leftovers --file, push the "
+    "branch, open its pull request, loop.py finish, then the acceptance test."
 )
 
 
@@ -99,7 +103,6 @@ def test_an_open_item_of_a_named_kind_waits_for_the_owner(sb):
     run = stopped(sb, "money")
     assert run.last.startswith("Stopped early by all-nits after round 1: "), run
     assert WAITS in run.last
-    assert run.last.endswith("loop.py finish, then the acceptance test."), run
     assert sb.state()["items"]["general:I1"]["owner_kind"] == "money"
     assert sb.run("status").last == run.last
 
@@ -123,7 +126,9 @@ def test_finish_names_and_records_what_waits(sb):
     run = sb.run("finish")
     assert run.code == 0, run
     assert "Waits for the owner: [general I1] (money): problem I1" in run.lines, run
-    assert "The pull request stays open" in run.last
+    assert "1 item named above waits for the owner" in run.last
+    assert run.last.count("Next:") == 1
+    assert "loop.py settle <role> <id> --note <why>" in run.last
     assert sb.state()["finished"]["waits"] == ["general:I1"]
 
 
@@ -132,3 +137,42 @@ def test_a_settled_item_no_longer_waits(sb):
     run = sb.run("settle", "general", "I1", "--issue", "5", "--note", "owner: later")
     assert run.code == 0, run
     assert "Waits for the owner" not in sb.run("status").last
+
+
+def test_a_later_item_of_a_named_kind_waits_until_settled():
+    st = {
+        "switches": [{"key": "Owner decides", "value": ["money"]}],
+        "items": {},
+        "panel": ["general"],
+        "rounds": [{"n": 1}],
+    }
+    loop.add_later(
+        st, "general", [{"id": "L1", "problem": "p", "owner_kind": "money"}], 2
+    )
+    assert st["later"][0]["owner_kind"] == "money"
+    assert [key for key, _ in loop.owner_waits(st)] == ["general:L1"]
+    st["later"][0]["decided"] = True
+    assert loop.owner_waits(st) == []
+
+
+def test_a_later_none_does_not_clear_the_kind(sb):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_build()
+    should = item("I1", label="should", owner_kind="money")
+    assert sb.judge({"general": result(9, improvements=[should])}).code == 1
+    (sb.loopdir() / "changes.md").write_text("- r1 [general I1] fixed: tried\n")
+    sb.change("app.py", 4, tag="r1")
+    sb.judge({"general": result(9, improvements=[nit("I1", "none")])})
+    assert sb.state()["items"]["general:I1"]["owner_kind"] == "money"
+
+
+def test_a_plan_loop_holds_nothing_for_the_owner(sb):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_plan()
+    run = sb.judge(
+        {"general": result(9, improvements=[nit("I1", "money")])},
+        kind="plan",
+        name="p1",
+    )
+    assert run.last.startswith("Stopped early"), run
+    assert "owner" not in run.last, run
