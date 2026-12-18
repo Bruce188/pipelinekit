@@ -330,7 +330,7 @@ def owner_waits(st):
     Owner decides: line names, as (key, item): the pull request waits for the
     owner while there is one."""
     kinds = owner_kinds(st["switches"])
-    if not kinds:
+    if not kinds or st.get("kind") == "plan":
         return []
     out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
     for entry in st.get("later") or []:
@@ -342,7 +342,7 @@ def owner_waits(st):
 def owner_text(st):
     """What the stop report says about the Owner decides: line; '' without it."""
     kinds = owner_kinds(st["switches"])
-    if not kinds:
+    if not kinds or st.get("kind") == "plan":
         return ""
     waits = owner_waits(st)
     if not waits:
@@ -357,9 +357,14 @@ def owner_text(st):
 
 
 OWNER_NEXT = (
+    "ask the owner (the question tool) before anything is filed and record the "
+    "answer with loop.py settle <role> <id> --note <why> and --done (fixed) or "
+    "--issue N (an issue opened for it, in private if it must not be public), then "
+)
+OWNER_AFTER = (
     "ask the owner (the question tool) and record the answer with loop.py settle "
-    "<role> <id> --note <why> and --issue N (its follow-up issue, to leave it for "
-    "later) or --done (fixed), then "
+    "<role> <id> --note <why> and --issue N (its issue above) or --done (fixed), "
+    "then "
 )
 
 
@@ -580,12 +585,12 @@ def done_line(st):
     head += settled_suffix(st)
     left = bool(k or st.get("later"))
     owner = owner_text(st)
-    steps = f"{finish_step(st, left)}{owner_next(st)}{after_next(st)}"
+    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
     return f"{head}.{owner} Next: {steps}"
 
 
 def leftovers_next(st):
-    return f"{finish_step(st, True)}{owner_next(st)}{after_next(st)}"
+    return f"{owner_next(st)}{finish_step(st, True)}{after_next(st)}"
 
 
 def budget_line(st):

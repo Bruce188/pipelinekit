@@ -636,7 +636,7 @@ def cmd_finish(args):
             f" The pull request stays open: {count(len(waits), 'item')} named "
             f"above {verb} for the owner, as the project's Owner decides: line asks."
         )
-        owner = OWNER_NEXT
+        owner = OWNER_AFTER
     loop.save()
     if not issues:
         raise Exit(
