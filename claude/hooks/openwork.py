@@ -6,24 +6,29 @@ checkout the session starts in for:
 - judge loops that stopped for the owner: a loop folder,
   docs/loops/<name>/<plan|build>, whose state.json says ask, blocked or stalled;
 - items that wait for the owner's answer, in loops not yet finished: an open
-  item whose last changes.md row is an `owner:` row, and an `Answer:` line in
-  questions.md with nothing after it;
+  item with an `owner:` row in changes.md from its role's last counted round or
+  later (judge-loop's own rule), and an `Answer:` line in questions.md with
+  nothing after it;
 - branches whose last ship round failed: a test record, docs/uat/<branch>.json,
-  whose last round has result fail, for a branch that still exists here.
+  whose last round has result fail, for a branch that still exists here (every
+  such record when git cannot list the branches).
 
 What it returns holds counts and fixed text only, never text from those files.
 It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
-a size limit; a file it cannot read, a link and a file over its limit are left
-out. Stdlib only.
+a size limit and MAX_TOTAL bytes in all; links, junctions, anything that is not
+a plain file and a file it cannot read are left out. Past the deadline
+summary() is given, or past MAX_TOTAL, it raises OutOfTime. Stdlib only.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
 import stat
 import subprocess
+import time
 
 KINDS = ("plan", "build")
 WAITING = ("ask", "blocked", "stalled")  # the loop stopped for the owner
@@ -39,7 +44,23 @@ MAX_RECORDS = 200
 MAX_STATE = 5 * 1024 * 1024  # as in judge-loop
 MAX_TEXT = 200_000  # changes.md and questions.md, as in judge-loop
 MAX_RECORD = 1_000_000
+MAX_TOTAL = 32 * 1024 * 1024  # bytes read in all
 GIT_WAIT = 1  # seconds for the list of branches
+REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a link or junction on Windows
+
+
+class OutOfTime(Exception):
+    """The deadline passed or MAX_TOTAL bytes were read."""
+
+
+class Budget:
+    end = float("inf")
+    left = MAX_TOTAL
+
+
+def in_time():
+    if time.monotonic() > Budget.end:
+        raise OutOfTime("deadline")
 
 
 def checkout_root(start):
@@ -54,20 +75,32 @@ def checkout_root(start):
         here = up
 
 
+def plain(st, test):
+    """st passes test and is no link, junction or other reparse point."""
+    return test(st.st_mode) and not getattr(st, "st_file_attributes", 0) & REPARSE_POINT
+
+
 def read(path, limit):
     """The bytes of a plain file of at most limit bytes, else None."""
+    in_time()
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        if not plain(os.lstat(path), stat.S_ISREG):
+            return None
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, os.O_RDONLY | flags)
     except OSError:
         return None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        data = os.read(fd, limit + 1)
+        data = os.read(fd, min(limit, Budget.left) + 1)
     except OSError:
         return None
     finally:
         os.close(fd)
+    Budget.left -= len(data)
+    if Budget.left < 0:
+        raise OutOfTime("too much to read")
     return data if len(data) <= limit else None
 
 
@@ -87,21 +120,20 @@ def read_text(path):
 
 def real_dir(path):
     try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
+        return plain(os.lstat(path), stat.S_ISDIR)
     except OSError:
         return False
 
 
 def entries(folder, limit):
-    """Up to limit entries of a folder that is not a link, by name."""
+    """Up to limit entries of a folder that is not a link."""
     if not real_dir(folder):
         return []
     try:
         with os.scandir(folder) as it:
-            found = sorted(it, key=lambda e: e.name)
+            return list(itertools.islice(it, limit))
     except OSError:
         return []
-    return found[:limit]
 
 
 def loop_folders(root):
@@ -127,18 +159,40 @@ def is_open(item):
     )
 
 
+def last_counted(st, role):
+    """judge-loop's last_counted: the latest round the role read in; 0 if none."""
+    rounds = st.get("rounds")
+    for rnd in reversed(rounds if isinstance(rounds, list) else []):
+        if not isinstance(rnd, dict):
+            continue
+        scores, modes = rnd.get("scores"), rnd.get("modes")
+        mode = modes.get(role) if isinstance(modes, dict) else None
+        if isinstance(scores, dict) and role in scores and mode != "skipped":
+            n = rnd.get("n")
+            return n if isinstance(n, int) else 0
+    return 0
+
+
 def owner_items(folder, st):
+    """Open items with an owner: row from their role's last counted round on."""
     items = st.get("items")
     if not isinstance(items, dict):
         return 0
-    last = {}
+    counted, waiting = {}, set()
     for line in read_text(os.path.join(folder, "changes.md")).splitlines():
         m = ROW.match(line)
-        if m:
-            last[f"{m.group(2)}:{m.group(3)}"] = m.group(4)
-    return sum(
-        1 for key, kind in last.items() if kind == "owner" and is_open(items.get(key))
-    )
+        if not m or m.group(4) != "owner":
+            continue
+        role, key = m.group(2), f"{m.group(2)}:{m.group(3)}"
+        if role not in counted:
+            counted[role] = last_counted(st, role)
+        if (
+            counted[role]
+            and int(m.group(1)) >= counted[role]
+            and is_open(items.get(key))
+        ):
+            waiting.add(key)
+    return len(waiting)
 
 
 def empty_answers(folder):
@@ -159,15 +213,38 @@ def loops(root):
     return waiting, answers
 
 
+def git_program(root):
+    """git from PATH, never from a folder inside the checkout or a relative one."""
+    names = ("git.exe", "git") if os.name == "nt" else ("git",)
+    inside = os.path.normcase(os.path.abspath(root))
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder or not os.path.isabs(folder):
+            continue
+        where = os.path.normcase(os.path.abspath(folder))
+        if where == inside or where.startswith(inside.rstrip(os.sep) + os.sep):
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
 def branches(root):
     """The local branch names; None when git cannot list them."""
+    git = git_program(root)
+    wait = min(GIT_WAIT, Budget.end - time.monotonic())
+    if git is None or wait <= 0:
+        return None
+    env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
     try:
         p = subprocess.run(
-            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+            [git, "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
             cwd=root,
+            env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=GIT_WAIT,
+            timeout=wait,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -189,9 +266,10 @@ def failed_ships(root):
         rounds = data.get("rounds") if data else None
         if not isinstance(rounds, list) or not rounds:
             continue
-        last = rounds[-1]
-        if isinstance(last, dict) and last.get("result") == "fail":
-            found.append(data.get("branch"))
+        last, branch = rounds[-1], data.get("branch")
+        failed = isinstance(last, dict) and last.get("result") == "fail"
+        if failed and isinstance(branch, str):
+            found.append(branch)
     if not found:
         return 0
     here = branches(root)
@@ -202,8 +280,10 @@ def count(n, word, plural=None):
     return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
 
 
-def summary(start):
+def summary(start, deadline=None):
     """(line for the user, note for Claude), or None when nothing is open."""
+    Budget.end = float("inf") if deadline is None else deadline
+    Budget.left = MAX_TOTAL
     root = checkout_root(start)
     if root is None:
         return None
@@ -218,10 +298,13 @@ def summary(start):
         verb = "waits" if answers == 1 else "wait"
         loop_parts.append(f"{count(answers, 'item')} {verb} for your answer")
     if loop_parts:
-        parts.append(", ".join(loop_parts) + " (loop.py status)")
+        where = "loop.py status, questions.md" if answers else "loop.py status"
+        parts.append(", ".join(loop_parts) + f" ({where})")
     if failed:
         branch = count(failed, "branch", "branches")
-        parts.append(f"the last ship round failed on {branch} (ship.py status)")
+        parts.append(
+            f"the last ship round failed on {branch} (docs/uat, ship.py status)"
+        )
     if not parts:
         return None
     found = "; ".join(parts)
@@ -229,7 +312,9 @@ def summary(start):
         f"pipelinekit: {found}.",
         f"The pipelinekit session-start hook found open work in this checkout: "
         f"{found}. `python3 ~/.claude/skills/judge-loop/loop.py status` shows the "
-        f"loops and `python3 ~/.claude/skills/ship/ship.py status` the ship "
-        f"record of the branch it runs on. Tell the user about it before you "
-        f"start new work.",
+        f"loops and their open items; questions wait in each loop's questions.md, "
+        f"under an empty `Answer:` line. docs/uat/<branch>.json holds each "
+        f"branch's ship record, and `python3 ~/.claude/skills/ship/ship.py status` "
+        f"shows the one of the branch it runs on. Tell the user about it before "
+        f"you start new work.",
     )

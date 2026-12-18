@@ -83,10 +83,13 @@ def said(out):
     return data["systemMessage"], data["hookSpecificOutput"]["additionalContext"]
 
 
-def loop(repo, name, kind, outcome, items=None, changes="", questions=None):
+def loop(
+    repo, name, kind, outcome, items=None, changes="", questions=None, rounds=None
+):
     folder = repo / "docs" / "loops" / name / kind
     folder.mkdir(parents=True)
     state = {"outcome": outcome, "branch": "feat/1-live", "items": items or {}}
+    state["rounds"] = rounds or [{"n": 1, "scores": {"judge": 6}}]
     (folder / "state.json").write_text(json.dumps(state))
     (folder / "changes.md").write_text(changes)
     if questions is not None:
@@ -131,6 +134,7 @@ def test_nothing_open_prints_nothing(home, repo):
         {"judge:B1": item()},
         "- r1 [judge B1] owner: decide\n- r2 [judge B1] fixed: done\n",
         "Q?\nAnswer: yes\n",
+        [{"n": 1, "scores": {"judge": 6}}, {"n": 2, "scores": {"judge": 9}}],
     )
     ship(repo, "feat/1-live", "fail", "pass")
     assert run(home, repo) == ""
@@ -156,11 +160,55 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     ship(repo, "feat/9-gone", "fail")
     message, context = said(run(home, repo))
     assert message == (
-        "pipelinekit: 1 judge loop waits for you, 3 items wait for your answer "
-        "(loop.py status); the last ship round failed on 1 branch (ship.py status)."
+        "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
+        "(loop.py status, questions.md); the last ship round failed on 1 branch "
+        "(docs/uat, ship.py status)."
     )
-    assert "3 items" in context and "ship.py status" in context
+    assert "4 items" in context and "ship.py status" in context
+    assert "questions.md" in context and "docs/uat/<branch>.json" in context
     assert "pick a name" not in message + context
+
+
+def test_owner_rows_count_from_the_roles_last_counted_round(home, repo):
+    rounds = [
+        {"n": 1, "scores": {"judge": 6, "tests": 6}},
+        {"n": 2, "scores": {"judge": 8, "tests": 9}, "modes": {"tests": "skipped"}},
+    ]
+    items = {
+        "judge:B1": item(settled={"raised_again": True}),
+        "judge:B2": item(),
+        "tests:T1": item(),
+    }
+    rows = (
+        "- r1 [judge B1] owner: old question\n"
+        "- r2 [judge B1] fixed: done\n"
+        "- r2 [judge B2] owner: new question\n"
+        "- r1 [tests T1] owner: tests did not read in r2\n"
+    )
+    loop(repo, "1-live", "build", "open", items, rows, rounds=rounds)
+    message, _ = said(run(home, repo))
+    assert message.startswith("pipelinekit: 2 items wait for your answer")
+
+
+def test_a_record_with_an_odd_branch_does_not_hide_the_rest(home, repo):
+    loop(repo, "1-live", "build", "blocked")
+    uat = repo / "docs" / "uat"
+    uat.mkdir(parents=True)
+    record = {"branch": ["feat/1-live"], "rounds": [{"result": "fail"}]}
+    (uat / "odd.json").write_text(json.dumps(record))
+    message, _ = said(run(home, repo))
+    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_named_pipe_does_not_hold_the_hook_up(home, repo):
+    loop(repo, "1-live", "build", "blocked")
+    uat = repo / "docs" / "uat"
+    uat.mkdir(parents=True)
+    os.mkfifo(uat / "pipe.json")
+    os.mkfifo(repo / "docs" / "loops" / "1-live" / "build" / "questions.md")
+    message, _ = said(run(home, repo))
+    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
 
 
 def test_a_subfolder_of_the_checkout_finds_it(home, repo):
