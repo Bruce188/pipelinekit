@@ -94,7 +94,7 @@ number on their own line:
 The first builder works before `start build` makes the loop folder, so it
 lists its rows in its answer; add them to `changes.md` after `start build`.
 
-`finish` exits 3 on a loop that ended at its budget or was accepted while a
+A loop that ends at its budget names such lines; `finish` exits 3 on a loop that ended at its budget or was accepted while a
 line or row has no number; for a plan it reads the plan that was judged
 (`plan.r<N>.md`), so an unfiled plan cannot be built. The heading may be at
 any level and carry more words (`### Left out (later)`); rows may be numbered,

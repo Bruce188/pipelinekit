@@ -103,7 +103,9 @@ def test_finish_refuses_a_loop_that_ended_at_its_budget_with_an_unfiled_row(sb):
     sb.start_build()
     (sb.loopdir() / "changes.md").write_text("- followup: blank rows vanish\n")
     nit = item("I1", label="nit")
-    assert sb.judge({"general": result(9, improvements=[nit])}).code == 0
+    run = sb.judge({"general": result(9, improvements=[nit])})
+    assert run.code == 0, run
+    assert "Follow-up without an issue: - followup: blank rows vanish" in run.out
     assert sb.state()["outcome"] == "budget"
     run = sb.run("finish")
     assert run.code == 3, run

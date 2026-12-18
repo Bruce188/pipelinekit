@@ -983,6 +983,8 @@ def cmd_round(args):
         n = count(len(unfiled), "line")
         raise Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel))
     if outcome in ("done", "budget"):
+        if outcome == "budget":
+            say_unfiled(loop, unfiled_work(loop))
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled", "spent"):
         say(averages_line(st))
