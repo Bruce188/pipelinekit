@@ -222,7 +222,7 @@ def test_linked_names_the_release_pull_request_that_closes_the_issue(sb):
         "request #12 (feat/2-base -> main) will: ship adds the `Closes` lines to it "
         "after the merge",
     )
-    asked = sb.calls("pr list")[-1]
+    asked = [row for row in sb.calls("pr list") if "--head" in row][-1]
     assert "--base" not in asked
     assert asked[asked.index("--head") + 1] == TEAM
     assert asked[asked.index("--state") + 1] == "open"
@@ -282,16 +282,21 @@ def test_merge_refuses_when_github_cannot_list_release_pull_requests(sb):
 # ---------------------------------------------------------------- after the merge
 
 
+def state_views(sb):
+    """The issue reads after the merge; the criteria gate reads before it."""
+    return [row for row in sb.calls("issue view") if row[-1] == "state"]
+
+
 def test_merge_into_the_default_branch_checks_the_issue_closed(sb):
     out = merged(sb)
     assert out[-2] == "Closed: #1."
-    assert sb.calls("issue view") == [["issue", "view", "1", "--json", "state"]]
+    assert state_views(sb) == [["issue", "view", "1", "--json", "state"]]
 
 
 def test_merge_waits_a_moment_for_github_to_close_the_issue(sb):
     out = merged(sb, issues={"1": ["OPEN", "CLOSED"]})
     assert out[-2] == "Closed: #1."
-    assert len(sb.calls("issue view")) == 2
+    assert len(state_views(sb)) == 2
 
 
 def test_merge_says_which_issues_are_still_open(sb):
@@ -302,7 +307,7 @@ def test_merge_says_which_issues_are_still_open(sb):
         "#2 was not closed within 0.05 s of the merge; check again with gh issue "
         "view 2, and close it with gh issue close 2 if GitHub does not.",
     ]
-    assert [row[2] for row in sb.calls("issue view")] == ["1"] + ["2"] * 5
+    assert [row[2] for row in state_views(sb)] == ["1"] + ["2"] * 5
 
 
 def test_merge_says_which_issues_it_could_not_read(sb):

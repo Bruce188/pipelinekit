@@ -518,6 +518,65 @@ def base_mismatch(st, base):
     return f"{head}: /judge-loop (loop.py start build --base {now})"
 
 
+# A row of changes.md, as the judge loop writes it; and an issue number.
+ROW = re.compile(
+    r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
+    r"(fixed|answered|owner): \S.*"
+)
+ISSUE_NUMBER = re.compile(r"(?<![\w&])#\d{1,9}\b")
+NOTES = ("changes.md", "leftovers/all.md")
+
+
+def unfiled(root, folder, st):
+    """([(role, id)], problem): the leftovers and owner rows of a finished loop
+    that have no issue number.
+
+    A leftover is an item still open when the loop ended; an owner row is the
+    last row of an item in changes.md, and leaves the item to the user. Either
+    one is filed when a line of changes.md or leftovers/all.md names it
+    (`[role id]` or `role id`) next to an issue number.
+    """
+    lines = []
+    for name in NOTES:
+        data = read_plain(root / folder / name, MAX_TEXT_FILE)
+        if data is False:
+            return [], f"{folder}/{name} is not a readable file: {READ_FIX}"
+        text = (data or b"").decode("utf-8", errors="replace")
+        lines += text.replace("\r\n", "\n").split("\n") if data else []
+    last = {}
+    for line in lines:
+        m = ROW.fullmatch(line.rstrip())
+        if m:
+            last[(m.group(2), m.group(3))] = m.group(4)
+    keys = []
+    for key, item in st["items"].items():
+        settled = item["settled"]
+        if item["open"] and (not settled or settled["raised_again"]):
+            role, _, item_id = key.rpartition(":")
+            keys.append((role, item_id))
+    keys += [k for k, kind in last.items() if kind == "owner" and k not in keys]
+    numbered = [line for line in lines if ISSUE_NUMBER.search(line)]
+    left = []
+    for role, item_id in sorted(keys):
+        said = f"{role} {item_id}" if role else item_id
+        name = re.compile(rf"(?<![\w-]){re.escape(said)}(?![\w-])")
+        if not any(name.search(line) for line in numbered):
+            left.append((role, item_id))
+    return left, ""
+
+
+def unfiled_detail(folder, left):
+    names = ", ".join(
+        f"[{role} {item_id}]".replace("[ ", "[") for role, item_id in left
+    )
+    return (
+        f"the judge loop {folder} ended with {count(len(left), 'item')} that "
+        f"{'has' if len(left) == 1 else 'have'} no issue ({names}): file each one, "
+        f"then write its number (#N) next to it in {folder}/changes.md or "
+        "leftovers/all.md"
+    )
+
+
 # Each of these changes how git reads a pathspec; GIT_LITERAL_PATHSPECS turns
 # the :(icase) magic off, so a tracked record would go unseen.
 PATHSPEC_VARS = (
@@ -605,23 +664,28 @@ def judged_gate(repo, head, base):
     why = base_mismatch(st, base)
     if why:
         return judged("fail", why)
-    return outcome_gate(repo, st, head, base, unreadable)
+    return outcome_gate(repo, st, head, base, unreadable, folder)
 
 
-def outcome_gate(repo, st, head, base, unreadable):
+def outcome_gate(repo, st, head, base, unreadable, folder):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
         return judged(
             "fail",
-            f"judge loop not finished (round {n} of {st['budget']}): loop.py status",
+            f"judge loop {folder} not finished (round {n} of {st['budget']}): "
+            "loop.py status",
         )
     if outcome in ("ask", "blocked"):
         return judged(
-            "fail", "the judge loop is waiting for the user: loop.py status", stop=True
+            "fail",
+            f"the judge loop {folder} is waiting for the user: loop.py status",
+            stop=True,
         )
     if outcome == "abandoned":
-        return judged("fail", "abandoned: /judge-loop (loop.py start build)")
+        return judged(
+            "fail", f"judge loop {folder} abandoned: /judge-loop (loop.py start build)"
+        )
     if outcome not in OUTCOMES or not COMMIT.fullmatch(st["commit"]):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
@@ -635,6 +699,9 @@ def outcome_gate(repo, st, head, base, unreadable):
                 "start build), or skip again if there is still nothing to judge",
             )
         return judged("pass", pass_reason(st, sha, 0))
+    left, problem = unfiled(repo.root, folder, st)
+    if problem or left:
+        return judged("fail", problem or unfiled_detail(folder, left))
     gone = (
         f"the judged commit {short(sha)} is no longer on this branch (rebased or "
         "amended): judge again"

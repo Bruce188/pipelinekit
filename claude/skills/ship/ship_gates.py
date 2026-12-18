@@ -22,6 +22,7 @@ from ship_behind import base_gate
 from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
 from ship_judged import READ_FIX, cannot_read, judged_gate, read_policy, user_file
 from ship_links import linked_gate
+from ship_open_work import criteria_gate
 
 # ---------------------------------------------------------------- gates
 
@@ -1009,6 +1010,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
             policy_gate(repo),
             skipped("release"),
             skipped("linked"),
+            skipped("criteria"),
             skipped("review"),
             skipped("current"),
             base_gate(repo, pr, base),
@@ -1027,6 +1029,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         policy_gate(repo, pr),
         release_gate(repo, pr),
         linked_gate(repo, pr),
+        criteria_gate(repo, pr),
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,

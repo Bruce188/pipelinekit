@@ -179,7 +179,17 @@ def github_closes(data, name_with_owner):
 
 
 def links(repo, number):
-    """(data, error): the body of a pull request and the issues GitHub links."""
+    """(data, error): the body of a pull request and the issues GitHub links.
+
+    Read once for all the gates that need it; `after_merge` reads it afresh.
+    """
+    cache = repo.__dict__.setdefault("_links", {})
+    if str(number) not in cache:
+        cache[str(number)] = read_links(repo, number)
+    return cache[str(number)]
+
+
+def read_links(repo, number):
     rc, out, err = repo.gh(
         "pr", "view", str(number), "--json", "body,closingIssuesReferences"
     )
@@ -507,6 +517,7 @@ def after_merge(repo, pr):
     """
     number, base = pr.get("number"), pr.get("baseRefName") or ""
     head = pr.get("headRefName")
+    repo.__dict__.pop("_links", None)
     try:
         default = default_of(repo)
         data, error = links(repo, number)
