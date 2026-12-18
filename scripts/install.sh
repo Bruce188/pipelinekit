@@ -205,12 +205,16 @@ PY
 # file is kept as it is, kit lines too.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
 # No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
-if ! python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
+if ! CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 - \
+  "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
 import os, re, subprocess, sys
 
 old_path, new_path, repo, bak = sys.argv[1:]
 LOCAL = "## Local"
 TEMPLATE = "claude/CLAUDE.md.template"
+FILLED = r"\$\{(CLAUDE_HOME|USER_NAME|USER_EMAIL)\}"
+# The message names a line as it is, whatever the locale can show.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if not os.path.isfile(old_path):
     sys.exit(0)
 try:
@@ -220,17 +224,21 @@ except OSError as exc:
     sys.exit(f"[install][error] cannot read {old_path} ({exc.strerror}); it is untouched")
 rendered = open(new_path, encoding="utf-8").read()
 
-# Every committed version of the template, and the one being installed. A
-# value the installer fills in (${USER_NAME}, ...) matches any text.
+# Every committed version of the template, and the one being installed.
+# Without the history (a shallow clone, a copy without .git) only the
+# installed one counts, and the message says so.
 texts = [open(os.path.join(repo, TEMPLATE), encoding="utf-8").read()]
 try:
+    shallow = subprocess.run(["git", "-C", repo, "rev-parse", "--is-shallow-repository"],
+                             capture_output=True, text=True, timeout=60)
     objs = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects", "--", TEMPLATE],
                           capture_output=True, text=True, timeout=60).stdout.split("\n")
     blobs = sorted({o.split(" ", 1)[0] for o in objs if o.endswith(" " + TEMPLATE)})
     data = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="\n".join(blobs).encode() + b"\n",
                           capture_output=True, timeout=60).stdout if blobs else b""
+    blind = shallow.returncode != 0 or shallow.stdout.strip() != "false" or not data
 except (OSError, subprocess.SubprocessError):
-    data = b""
+    data, blind = b"", True
 at = 0
 while at < len(data):
     nl = data.find(b"\n", at)
@@ -240,45 +248,87 @@ while at < len(data):
     size = int(head[2])
     texts.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
     at = nl + 1 + size + 1
-exact, patterns = {LOCAL}, set()
+
+
+def fence(line):
+    """The fence a line opens ("```", "~~~~", ...); empty if none."""
+    m = re.match(r"`{3,}|~{3,}", line.strip())
+    return m.group(0) if m else ""
+
+
+def units(lines, stops):
+    """(start, end) of each unit: a fenced code block is one; a fence that is
+    not closed before the end or a line in stops is a line of its own, as is
+    every other line."""
+    out, at = [], 0
+    while at < len(lines):
+        end, mark = at + 1, fence(lines[at])
+        if mark:
+            close = at + 1
+            while close < len(lines) and lines[close].rstrip() not in stops and not (
+                    len(lines[close].strip()) >= len(mark) and set(lines[close].strip()) == {mark[0]}):
+                close += 1
+            if close < len(lines) and lines[close].rstrip() not in stops:
+                end = close + 1
+        out.append((at, end))
+        at = end
+    return out
+
+
+# A value the installer fills in matches the one it fills in now. In a line
+# with two of them (the identity line) they match any name and address, so an
+# identity line with an old name is the kit's too.
+ANY = {"CLAUDE_HOME": r"\S+", "USER_NAME": r"[^<>]*", "USER_EMAIL": r"(?:[^\s<>]+@[^\s<>]+)?"}
+exact, patterns, headings = {LOCAL}, set(), set()
 for text in texts:
-    for line in text.splitlines():
-        parts = re.split(r"\$\{(?:CLAUDE_HOME|USER_NAME|USER_EMAIL)\}", line.rstrip())
-        if len(parts) == 1:
-            exact.add(parts[0])
+    lines = text.splitlines()
+    for line in lines:
+        parts = re.split(FILLED, line.rstrip())
+        if len(parts) == 3:
+            exact.add((parts[0] + os.environ[parts[1]] + parts[2]).rstrip())
+        elif len(parts) > 3:
+            patterns.add("".join(ANY[p] if i % 2 else re.escape(p) for i, p in enumerate(parts)))
         else:
-            patterns.add(".*".join(map(re.escape, parts)))
+            exact.add(parts[0])
+    # The template's headings, outside its fenced blocks.
+    headings.update(lines[a].rstrip() for a, b in units(lines, ()) if b == a + 1 and lines[a].startswith("#"))
 patterns = [re.compile(p) for p in patterns]
+
 
 def kit(line):
     line = line.rstrip()
     return line in exact or any(p.fullmatch(line) for p in patterns)
 
-local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
+
+# "## Local" is the first such line after which no kit heading comes that is
+# not also before it: one the user wrote mid-file, or in a fenced block, with
+# the kit's sections after it, is a line like any other.
+local_at = len(old)
+seen = set()
+for i, line in enumerate(old):
+    line = line.rstrip()
+    if line == LOCAL and {l.rstrip() for l in old[i + 1:]} & headings <= seen:
+        local_at = i
+        break
+    if line in headings:
+        seen.add(line)
 kept = old[local_at + 1:]
 while kept and not kept[0].strip():
     kept.pop(0)
 while kept and not kept[-1].strip():
     kept.pop()
 
-# Above "## Local", units: a fenced code block is one (the user's when any
-# line of it is; a fence that is never closed is a line of its own), every
-# other line is one. Moved units that were apart get a blank line between.
-moved, at, last = [], 0, None
-while at < local_at:
-    line, end = old[at], at + 1
-    if line.lstrip().startswith(("```", "~~~")):
-        mark = line.lstrip()[0]
-        while end < local_at and not (len(old[end].strip()) >= 3 and set(old[end].strip()) == {mark}):
-            end += 1
-        end = end + 1 if end < local_at else at + 1
-    lines = old[at:end]
-    if line.strip() and not all(kit(l) for l in lines):
-        if moved and last != at:
+# Above "## Local", a unit is the user's when any line of it is. A fence the
+# user left open ends at the next kit heading. Moved units that were apart
+# get a blank line between.
+moved, last = [], None
+for a, b in units(old[:local_at], headings):
+    lines = old[a:b]
+    if lines[0].strip() and not all(kit(l) for l in lines):
+        if moved and last != a:
             moved.append("")
         moved.extend(l.rstrip() for l in lines)
-        last = end
-    at = end
+        last = b
 local = kept + ([""] if kept and moved else []) + moved
 if local:
     with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
@@ -290,12 +340,13 @@ if named:
         return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
     names = ", ".join(shown(line) for line in named[:5])
     more = f" and {len(named) - 5} more" if len(named) > 5 else ""
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that the kit's template "
-          f"does not have; they are now under '{LOCAL}' at the end of the file (the old file is in "
-          f"{bak}): {names}{more}")
+    blind = (". The kit's checkout has no history of its template (a shallow clone or a copy without "
+             ".git), so lines of older kit versions may be among them" if blind else "")
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that no version of the "
+          f"kit's template has; they are now under '{LOCAL}' at the end of the file (the old file is in "
+          f"{bak}): {names}{more}{blind}")
 PY
-then
-  rm -f "$RENDERED" "$RENDERED.moved"
+then  rm -f "$RENDERED" "$RENDERED.moved"
   die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
 fi
 MOVED="$(cat "$RENDERED.moved")"
