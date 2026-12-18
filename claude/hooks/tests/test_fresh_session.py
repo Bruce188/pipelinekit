@@ -54,11 +54,24 @@ def background(tool_id):
     }
 
 
-def result(tool_id, error=False):
-    block = {"type": "tool_result", "tool_use_id": tool_id, "content": "started"}
+def agent(tool_id):
+    return {
+        "type": "tool_use",
+        "id": tool_id,
+        "name": "Agent",
+        "input": {"description": "review", "prompt": "review the change"},
+    }
+
+
+def result(tool_id, error=False, text="started", at=None):
+    content = [{"type": "text", "text": text}]
+    block = {"type": "tool_result", "tool_use_id": tool_id, "content": content}
     if error:
         block["is_error"] = True
-    return {"type": "user", "message": {"role": "user", "content": [block]}}
+    entry = {"type": "user", "message": {"role": "user", "content": [block]}}
+    if at:
+        entry["timestamp"] = at
+    return entry
 
 
 def notification(tool_id):
@@ -117,8 +130,8 @@ def test_a_large_context_gets_one_line_and_an_offer(home, tmp_path):
     line = out["systemMessage"]
     assert line == (
         "pipelinekit: each call re-sends 150k tokens; a fresh session from a "
-        "hand-off note would start near 22k, 12.8M tokens fewer over the next "
-        "100 calls."
+        "hand-off note would start near 22k, 12.8M fewer tokens re-sent over "
+        "the next 100 calls."
     )
     assert out["decision"] == "block"
     reason = out["reason"]
@@ -126,6 +139,9 @@ def test_a_large_context_gets_one_line_and_an_offer(home, tmp_path):
     for tool in ("start_session", "hand_off_to_session", "spawn_task"):
         assert tool in reason
     assert "full path" in reason and "claude " in reason
+    ask = reason.index("ask the user")
+    assert ask < reason.index("Only when the user accepts") < reason.index("docs/")
+    assert "declines" in reason
 
 
 def test_the_weekly_share_when_the_limit_is_known(home, tmp_path):
@@ -154,15 +170,71 @@ def test_a_finished_or_failed_background_task_does_not_count(home, tmp_path):
     assert run(home, path) is not None
 
 
+def test_a_background_agent_counts_until_its_notification(home, tmp_path):
+    launched = "Async agent launched successfully.\nagentId: a1"
+    path = large(tmp_path, call(80_000, agent("a1")), result("a1", text=launched))
+    assert run(home, path) is None
+    with path.open("a") as fh:
+        fh.write(json.dumps(notification("a1")) + "\n" + json.dumps(call(150_000)))
+    assert run(home, path) is not None
+
+
+def test_a_launch_never_notified_stops_counting_after_hours(home, tmp_path):
+    old = "2020-01-01T00:00:00.000Z"
+    path = large(
+        tmp_path,
+        call(80_000, agent("a1")),
+        result("a1", text="Async agent launched successfully.", at=old),
+    )
+    assert run(home, path) is not None
+
+
 def test_once_per_prompt_then_again_after_growth(home, tmp_path):
     path = large(tmp_path)
-    assert run(home, path) is not None
+    assert run(home, path)["decision"] == "block"
     assert run(home, path) is None  # same prompt
     with path.open("a") as fh:
         fh.write(json.dumps(prompt("p2")) + "\n" + json.dumps(call(160_000)) + "\n")
     assert run(home, path) is None  # a new prompt, but only 10k more
     with path.open("a") as fh:
         fh.write(json.dumps(prompt("p3")) + "\n" + json.dumps(call(176_000)) + "\n")
+    out = run(home, path)
+    assert "176k" in out["systemMessage"]
+    assert "decision" not in out  # later lines go to the user only
+
+
+def test_after_a_compaction_claude_asks_again(home, tmp_path):
+    path = large(tmp_path)
+    assert run(home, path)["decision"] == "block"
+    with path.open("a") as fh:
+        fh.write(json.dumps(prompt("p2")) + "\n" + json.dumps(call(120_000)) + "\n")
+    assert run(home, path)["decision"] == "block"
+
+
+def test_an_interrupt_is_not_a_prompt(home, tmp_path):
+    path = large(tmp_path)
+    assert run(home, path) is not None
+    with path.open("a") as fh:
+        stop = prompt("p2", "[Request interrupted by user]")
+        fh.write(json.dumps(stop) + "\n" + json.dumps(call(180_000)) + "\n")
+    assert run(home, path) is None
+
+
+def test_a_broken_state_file_starts_over(home, tmp_path):
+    state = home.parent.parent / "state" / "fresh-session"
+    path = large(tmp_path)
+    assert run(home, path) is not None
+    (f,) = state.iterdir()
+    f.write_text('{"prompt": "x", "tokens": "lots"}')
+    assert run(home, path)["decision"] == "block"
+    assert [p.name for p in state.iterdir()] == [f.name]
+
+
+def test_a_huge_line_is_skipped(home, tmp_path):
+    path = large(tmp_path)
+    with path.open("a") as fh:
+        fh.write('{"type":"user","x":"' + "a" * (5 * 1024 * 1024) + '"}\n')
+        fh.write(json.dumps(call(150_000)) + "\n")
     assert run(home, path) is not None
 
 

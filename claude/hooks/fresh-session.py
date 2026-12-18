@@ -6,17 +6,20 @@ running in the background and the last call sent more than LIMIT tokens, the
 user sees one line: the tokens each call re-sends now, what a fresh session
 started from a short hand-off note would start at, and what that saves over
 the next CALLS calls (also as a share of the weekly limit when
-PIPELINEKIT_WEEKLY_TOKENS gives that limit in weighted tokens). Claude then
-goes on once, to write the hand-off note and offer the new session with the
-tools the session has (OFFER).
+PIPELINEKIT_WEEKLY_TOKENS gives that limit in weighted tokens). The first time
+in a session, and again after the context shrank (a compaction may have
+dropped it), Claude goes on once with OFFER: ask the user, and only when the
+user accepts write the hand-off note and start the new session with the tools
+the session has. Later lines go to the user only.
 
 The suggestion comes at most once per task boundary, a prompt the user typed,
 and after one the context has to grow or shrink by REPEAT_GROWTH tokens before
-the next. Sessions run from the SDK or `claude -p` are left alone. It is on in
-every project that uses the kit; there is no switch. Stdlib only. It never
-holds up a turn: a transcript it cannot read, or one too long to scan in
-SCAN_SECONDS, means no suggestion, and its own failures go to the event log as
-`fresh-session.failed`.
+the next. A task started in the background (a background command or agent)
+counts as running until its notification arrives, or for STALE_HOURS. Sessions
+run from the SDK or `claude -p` are left alone. It is on in every project that
+uses the kit; there is no switch. Stdlib only. It never holds up a turn: a
+transcript it cannot read, or one too long to scan in SCAN_SECONDS, means no
+suggestion, and its own failures go to the event log as `fresh-session.failed`.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 
 HOOK = "fresh-session"
 LIMIT = 100_000  # tokens one call sends before the suggestion comes
@@ -37,22 +41,26 @@ TAIL = 4 * 1024 * 1024  # bytes read from the end for the last call
 MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 SCAN_SECONDS = 4  # settings.json gives the hook 10
 MAX_INPUT = 1_000_000
-CHECK_EVERY = 1000  # lines between two looks at the clock
+LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
+STALE_HOURS = 6  # a background task with no notification after this is over
+LAUNCHED = ("Async agent launched", "Command running in background")
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 OFFER = (
     "The pipelinekit Stop hook found this session's context large and showed "
-    "the user this line: {line} Do not repeat it. Unless the user said to keep "
-    "working here, or a task is still running: write a short hand-off note to "
+    "the user this line: {line} Do not repeat the numbers. Unless a task is "
+    "still running, ask the user in one sentence whether to go on in a fresh "
+    "session from a hand-off note, and end your turn. Only when the user "
+    "accepts, now or after a later line like it: write a short hand-off note to "
     "docs/loops/handoff-<name>.md in this checkout (the state of the work, the "
-    "open pull requests, run ids and the next step; never stage it). Then offer "
+    "open pull requests, run ids and the next step; never stage it), then start "
     "the new session with what this session has. A tool that starts or hands "
-    "off to a session (start_session, hand_off_to_session): offer it with a "
+    "off to a session (start_session, hand_off_to_session): use it, with a "
     "first message that gives the note's full path. Else spawn_task, with the "
     "note's text as its prompt, so the user gets a chip to click. Else tell the "
     "user the note's full path and the command to run in this checkout: "
     'claude "Read <the note\'s full path> and go on from it." '
-    "Then end your turn; the user accepts by starting that session."
+    "If the user declines, go on here."
 )
 
 
@@ -151,9 +159,53 @@ def is_prompt(entry):
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
-        return not content.lstrip().startswith("<task-notification>")
+        text = content.lstrip()
+        return not text.startswith(("<task-notification>", "[Request interrupted"))
     kinds = {b.get("type") for b in blocks(entry)}
+    texts = [b.get("text") for b in blocks(entry) if b.get("type") == "text"]
+    if any(isinstance(t, str) and t.startswith("[Request interrupted") for t in texts):
+        return False
     return "text" in kinds and "tool_result" not in kinds
+
+
+def result_text(block):
+    """The start of a tool result's text."""
+    content = block.get("content")
+    if isinstance(content, list):
+        content = next(
+            (b.get("text") for b in content if isinstance(b, dict) and "text" in b),
+            "",
+        )
+    return content.lstrip()[:100] if isinstance(content, str) else ""
+
+
+def epoch(value):
+    """Seconds since 1970 for a transcript timestamp; None if it has none."""
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def lines(fh, end):
+    """(number, text) of each line up to LINE_CAP bytes; longer lines are
+    skipped. Raises TimeoutError past end."""
+    n = 0
+    while True:
+        if time.monotonic() > end:
+            raise TimeoutError
+        raw = fh.readline(LINE_CAP)
+        if not raw:
+            return
+        if len(raw) == LINE_CAP and not raw.endswith(b"\n"):
+            while raw and not raw.endswith(b"\n"):  # the rest of a long line
+                if time.monotonic() > end:
+                    raise TimeoutError
+                raw = fh.readline(LINE_CAP)
+            n += 1
+            continue
+        yield n, raw.decode("utf-8", "replace")
+        n += 1
 
 
 def scan(path):
@@ -163,34 +215,54 @@ def scan(path):
         return None
     end = time.monotonic() + SCAN_SECONDS
     first, prompt = 0, ""
-    started, failed, done = set(), set(), set()
+    started, failed, done = {}, set(), set()
     with open(path, "rb") as fh:
-        for n, raw in enumerate(fh):
-            if n % CHECK_EVERY == 0 and time.monotonic() > end:
-                return None
-            line = raw.decode("utf-8", "replace")
-            if "<tool-use-id>" in line:
-                done.update(NOTIFIED.findall(line))
-            squeezed = line.replace(" ", "") if first else ""
-            if first and not (
-                '"run_in_background":true' in squeezed or '"type":"user"' in squeezed
-            ):
-                continue
-            entry = parse(line)
-            if entry is None:
-                continue
-            first = first or context_of(entry)
-            if is_prompt(entry):
-                prompt = str(entry.get("uuid") or n)
-            for block in blocks(entry):
-                kind = block.get("type")
-                args = block.get("input")
-                if kind == "tool_use" and isinstance(args, dict):
-                    if args.get("run_in_background") is True:
-                        started.add(str(block.get("id")))
-                elif kind == "tool_result" and block.get("is_error"):
-                    failed.add(str(block.get("tool_use_id")))
-    return first, prompt, started - failed - done
+        try:
+            first, prompt = read_lines(lines(fh, end), started, failed, done)
+        except TimeoutError:
+            return None
+    since = time.time() - STALE_HOURS * 3600
+    running = {
+        tid
+        for tid, at in started.items()
+        if tid not in failed and tid not in done and (at is None or at > since)
+    }
+    return first, prompt, running
+
+
+def read_lines(numbered, started, failed, done):
+    """Fill started (id: launch time), failed and done; (first, prompt)."""
+    first, prompt = 0, ""
+    for n, line in numbered:
+        if "<tool-use-id>" in line:
+            done.update(NOTIFIED.findall(line))
+        squeezed = line.replace(" ", "") if first else ""
+        if first and not (
+            '"run_in_background":true' in squeezed or '"type":"user"' in squeezed
+        ):
+            continue
+        entry = parse(line)
+        if entry is None:
+            continue
+        first = first or context_of(entry)
+        if is_prompt(entry):
+            uuid = entry.get("uuid")
+            prompt = uuid if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid) else n
+            prompt = str(prompt)
+        at = epoch(entry.get("timestamp"))
+        for block in blocks(entry):
+            kind = block.get("type")
+            args = block.get("input")
+            if kind == "tool_use" and isinstance(args, dict):
+                if args.get("run_in_background") is True:
+                    started[str(block.get("id"))] = at
+            elif kind == "tool_result":
+                tid = str(block.get("tool_use_id"))
+                if block.get("is_error"):
+                    failed.add(tid)
+                elif result_text(block).startswith(LAUNCHED):
+                    started.setdefault(tid, at)
+    return first, prompt
 
 
 def state_file(session):
@@ -212,9 +284,13 @@ def last_suggestion(path):
 def remember(path, prompt, tokens):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"prompt": prompt, "tokens": tokens}, fh)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"prompt": prompt, "tokens": tokens}, fh)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def size(n):
@@ -245,7 +321,7 @@ def suggestion(tokens, first):
     return (
         f"pipelinekit: each call re-sends {size(tokens)} tokens; a fresh session "
         f"from a hand-off note would start near {size(fresh)}, {size(saved)} "
-        f"tokens fewer over the next {CALLS} calls{weekly_share(saved)}."
+        f"fewer tokens re-sent over the next {CALLS} calls{weekly_share(saved)}."
     )
 
 
@@ -259,30 +335,28 @@ def main():
     tokens, entrypoint = last_call(path)
     if tokens <= LIMIT or entrypoint.startswith("sdk"):
         return
-    found = scan(path)
-    if found is None:
-        return
-    first, prompt, running = found
-    if running or not first:
-        return
     state = state_file(data.get("session_id"))
     if state is None:
         return
     seen = last_suggestion(state)
-    if seen and (
-        seen.get("prompt") == prompt
-        or abs(tokens - int(seen.get("tokens") or 0)) < REPEAT_GROWTH
-    ):
+    before = seen.get("tokens") if seen else None
+    if not isinstance(before, int):
+        seen = before = None
+    if seen and abs(tokens - before) < REPEAT_GROWTH:
+        return  # before the scan, which can take seconds
+    found = scan(path)
+    if found is None:
+        return
+    first, prompt, running = found
+    if running or not first or (seen and seen.get("prompt") == prompt):
         return
     line = suggestion(tokens, first)
     if not line:
         return
     remember(state, prompt, tokens)
-    out = {
-        "decision": "block",
-        "reason": OFFER.format(line=line),
-        "systemMessage": line,
-    }
+    out = {"systemMessage": line}
+    if not seen or tokens < before:  # first time, or the context was compacted
+        out.update(decision="block", reason=OFFER.format(line=line))
     print(json.dumps(out))
 
 

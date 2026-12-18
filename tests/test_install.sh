@@ -89,7 +89,8 @@ p = d["permissions"]
 assert p["allow"] == ["Bash(ls *)"], "user allow rules changed"
 assert p["deny"] == ["Read(secret.txt)"] + t["permissions"]["deny"], "deny merge wrong"
 assert p["ask"] == t["permissions"]["ask"]
-assert "Stop" not in d["hooks"], "stale hook not pruned"
+stop = [h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"]]
+assert [c.rsplit("/", 1)[-1] for c in stop] == ["fresh-session.py"], "stale hook not pruned"
 hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
