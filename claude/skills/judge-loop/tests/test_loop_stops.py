@@ -195,7 +195,10 @@ def test_a_round_of_nits_alone_stops_the_loop(sb):
     line = stop_line("all-nits", "round 1 raised only nits")
     assert line in run.lines, run
     assert run.last.startswith("Stopped early by all-nits after round 1: 1 round"), run
-    assert "Next: loop.py leftovers, file each as an issue" in run.last
+    assert run.last.endswith(
+        "Next: loop.py leftovers --file, push the branch, open its pull request, "
+        "loop.py finish, then the acceptance test."
+    ), run
     st = sb.state()
     assert st["outcome"] == "budget"
     assert st["stop"] == {"rule": "all-nits", "round": 1, "why": st["stop"]["why"]}

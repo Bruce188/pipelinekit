@@ -473,8 +473,9 @@ BLOCKED = (
     "options for blocked); then loop.py resume --rounds N, accept or abandon."
 )
 ABANDONED = (
-    "Abandoned: nothing counts as judged. "
-    "Next: loop.py start when the work is to be judged again."
+    "Abandoned: nothing counts as judged. Next: loop.py leftovers lists the "
+    "follow-up issues for the closing report; loop.py start when the work is to "
+    "be judged again."
 )
 
 
@@ -495,18 +496,17 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
-def later_step(st):
-    """The step that opens the later items as issues, or ''."""
-    n = len(st.get("later") or [])
-    if not n:
-        return ""
-    rel = f"docs/loops/{st['name']}/{st['kind']}"
-    return f"open the {count(n, 'later item')} in {rel}/followups.md as issues, "
-
-
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
+
+
+def finish_step(st, left):
+    """The steps that end a finished loop: file what is left, push, finish."""
+    step = "loop.py leftovers --file, " if left else ""
+    if st["kind"] == "plan":
+        return f"{step}loop.py finish, then "
+    return f"{step}push the branch, open its pull request, loop.py finish, then "
 
 
 def done_line(st):
@@ -516,22 +516,12 @@ def done_line(st):
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
-    later = later_step(st)
-    if k:
-        return (
-            f"{head}. Next: loop.py leftovers, file each as an issue, {later}"
-            f"then {after_next(st)}"
-        )
-    if later:
-        return f"{head}. Next: {later}then {after_next(st)}"
-    return f"{head}. Next: {after_next(st)}"
+    left = bool(k or st.get("later"))
+    return f"{head}. Next: {finish_step(st, left)}{after_next(st)}"
 
 
 def leftovers_next(st):
-    later = later_step(st)
-    if st["kind"] == "plan":
-        return f"loop.py leftovers, file each as an issue, {later}{plan_handover(st)}"
-    return f"loop.py leftovers, file each as an issue, {later}then the acceptance test."
+    return f"{finish_step(st, True)}{after_next(st)}"
 
 
 def budget_line(st):

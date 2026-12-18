@@ -121,12 +121,12 @@ PUT_BACK = re.compile(
     r"put back as they were\. Next: "
 )
 KEEP_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items, then "
+    "loop.py leftovers --dir to keep the open items, file each as an issue, then "
     f"move the folder {FOLDER} away and loop.py start again."
 )
 KEEP_ROUND_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items (the "
-    f"refused round's results stay in {FOLDER}/judge/), then move the folder "
+    "loop.py leftovers --dir to keep the open items (the refused round's results "
+    f"stay in {FOLDER}/judge/), file each as an issue, then move the folder "
     f"{FOLDER} away and loop.py start again."
 )
 COPY_ITEMS = (
@@ -190,7 +190,7 @@ def test_a_settle_too_big_to_save_writes_nothing(sb):
     folder = sb.loopdir()
     before = files_of(folder)
     limit_state(sb, len(before["state.json"]))
-    run = sb.run("settle", "general", "I1", "--note", "not needed")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "not needed")
     assert run.code == 2, run
     assert run.last.endswith(f"; {NOTHING_ELSE}. Next: tell the user; {KEEP_ITEMS}")
     assert "refused round" not in run.last, run
@@ -239,7 +239,6 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
     assert sb.run("status").code == 0
     assert f" (the refused round's results stay in {FOLDER}/judge/), " in run.last
     assert (sb.loopdir() / "judge" / "r2_general.json").is_file()
-    assert sb.run("abandon", "--note", "too big").code == 0
     run = sb.run("leftovers", "--dir")
     assert run.code == 0, run
     assert (sb.loopdir() / "leftovers" / "general-I1.md").is_file()
@@ -249,6 +248,7 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
 
 def test_an_abandon_too_big_to_save_points_to_status(sb):
     one_round(sb)
+    sb.filed()
     state = sb.loopdir() / "state.json"
     before = state.read_bytes()
     limit_state(sb, len(before))
@@ -480,7 +480,7 @@ EMPTY = [
     ("ask", ("resume", "--note", " "), "the user's answer"),
     ("ask", ("accept", "--note", " "), "the user's answer"),
     ("open", ("abandon", "--note", " "), "the user's answer"),
-    ("open", ("settle", "general", "I1", "--note", " "), "the user's answer"),
+    ("open", ("settle", "--done", "general", "I1", "--note", " "), "the user's answer"),
 ]
 
 
@@ -524,6 +524,7 @@ def test_round_and_status_on_an_ascii_terminal(sb):
     assert run.code == 1, run
     assert "Traceback" not in run.err
     assert "\\u2192" in run.out
+    sb.filed()
     run = sb.command("abandon", "--note", "na\u00efve \u2192 done")
     assert run.code == 0, run
     run = sb.command("status")
@@ -736,10 +737,14 @@ def test_a_brief_that_waits_for_the_user_says_so_last(sb, row, first):
     )
     sb.change("app.py", 4, tag="r2")
     run = sb.run("brief")
+    if first:
+        assert run.code == 3, run
+        assert run.lines[0] == "waits for the user: owner row [general G1]", run
+        assert run.last.startswith("STOP: 1 decision waits for the user. "), run
+        return
     assert run.code == 0, run
-    lead = "ask the user first (the note above), then " if first else ""
     assert run.last.endswith(
-        f"Next: {lead}start each judge, write its answer to its answer file, "
+        "Next: start each judge, write its answer to its answer file, "
         "loop.py save <role>."
     ), run
 

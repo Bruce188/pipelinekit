@@ -1,0 +1,54 @@
+# Follow-ups: what a loop leaves open gets an issue
+
+A judge loop does not end while something it leaves open lives only in a notes
+file. Each follow-up needs an issue number, or, where nothing is left to do,
+`settle --done`. `loop.py` holds this; this page says what counts and how to
+clear it.
+
+## What counts
+
+| Follow-up | Where it lives | Cleared by |
+|---|---|---|
+| owner row: an item whose last row in `changes.md` is `owner:` | `changes.md`, `state.json` | `settle <role> <id> --done` or `--issue N`, or a later `fixed:` row |
+| open item | `state.json` | an issue (`leftovers --file`, or `settle ... --issue N`) |
+| settled item | `settled.md` | `--done` or `--issue N` when it was settled |
+| later item (a closed list's late catch) | `followups.md` | `settle <role> <id> --issue N` |
+| question for the owner | `questions.md` | an `A:` line, or `Issue: #N` |
+| approved but unbuilt decision | `questions.md`, a `Later:` line | `Issue: #N` |
+
+`questions.md` holds one entry per `Q:` line, with its answer on an `A:` line,
+an approved decision for later on a `Later:` line and its issue on an
+`Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Text before
+the first `Q:` line counts as one question without an answer.
+
+## Where the loop stops
+
+- `brief` exits 3 while an owner row or a question has neither an answer nor
+  an issue. Ask the user with the question tool, one batch, never only in a
+  notes file; record each answer as the table says; then `brief` again.
+- `abandon` exits 3 while any follow-up has no issue.
+- `finish` exits 3 while any follow-up has no issue, and, for a build, while a
+  branch of the loop (its own and the other branches of its stack) is not
+  pushed, has commits not pushed, or has no open or merged pull request. A gh
+  that cannot answer counts as no pull request. Without a remote no branch is
+  checked.
+
+## Filing
+
+`loop.py leftovers --file` opens one issue per follow-up with `gh issue
+create`: the title starts `Follow-up of #N`, where N is the issue in the loop's
+name or branch; the body file under `leftovers/` starts `Follow-up of #N.`; the
+labels are that issue's; a question is assigned to the owner (`@me`). Each
+number is recorded at once (`state.json`, or `Issue: #N` under the question),
+so a second run files only what is left. When gh fails the command exits 3 and
+lists what has no issue yet; file those by hand and record each with
+`settle <role> <id> --issue N` or an `Issue: #N` line.
+
+Without a GitHub remote, list the follow-ups in the closing report instead.
+
+## Closing report and pull request
+
+`loop.py finish` prints one `Follow-up: #N <what>` line per issue and records
+them in the state. List each number in the closing report and in the pull
+request body. `leftovers` prints the same list afterwards, also for an
+abandoned loop.

@@ -360,6 +360,13 @@ class Sandbox:
     def put_state(self, st, kind="build", name=None):
         (self.loopdir(kind, name) / "state.json").write_text(json.dumps(st))
 
+    def filed(self, kind="build", name=None, number=99):
+        """Give every item and later item an issue, as leftovers --file would."""
+        st = self.state(kind, name)
+        for entry in [*st["items"].values(), *(st.get("later") or [])]:
+            entry.setdefault("issue", number)
+        self.put_state(st, kind, name)
+
     def rounds(self, kind="build", name=None):
         return len(self.state(kind, name)["rounds"])
 

@@ -330,6 +330,9 @@ def cmd_abandon(args):
     if st["outcome"] not in UNFINISHED:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
+    gaps = missing(loop)
+    if gaps:
+        raise gaps_exit(loop, gaps, "abandon")
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
     loop.save(
@@ -372,13 +375,24 @@ def cmd_settle(args):
     loop = pick(ctx, args, "settle")
     st = loop.st
     check_branch(loop)
+    done, issue = settle_choice(args)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
     if item is None or not effective_open(item):
-        raise Exit(
-            2, f"Refused: {role} {item_id} is not an open item. Next: loop.py status."
-        )
+        note = given(args.note, "--note")
+        if not settle_follow_up(loop, args.role, args.id, note, done, issue):
+            raise Exit(
+                2,
+                f"Refused: {role} {item_id} is not an open item or a follow-up "
+                "without an issue. Next: loop.py status.",
+            )
+        what = f"issue #{issue}" if issue else "done"
+        add_note(st, "settle", f"{role} {item_id} ({what}): {note}")
+        loop.check_size()
+        write_settled(loop)
+        loop.save()
+        raise Exit(0, f"Settled: {role} {item_id} ({what}). Next: {next_text(loop)}")
     if item["kind"] == "blocking" and not args.user_ok:
         raise Exit(
             3,
@@ -391,10 +405,13 @@ def cmd_settle(args):
         "user_ok": bool(args.user_ok),
         "note": note,
         "raised_again": 0,
+        "done": done,
     }
+    if issue:
+        item["issue"] = issue
     add_note(st, "settle", f"{role} {item_id}: {note}")
     loop.check_size()
-    loop.write("settled.md", settled_text(st))
+    write_settled(loop)
     loop.save()
     n, b = settled_counts(st)
     head = f"Settled: {role} {item_id} ({n} settled, {b} blocking)."
@@ -427,6 +444,8 @@ def configure_settle(sub):
     add_which(sub)
     sub.add_argument("--note", required=True, help=NOTE_HELP)
     sub.add_argument("--user-ok", dest="user_ok", action="store_true", help=OK_HELP)
+    sub.add_argument("--done", action="store_true", help="the work is done")
+    sub.add_argument("--issue", metavar="N", help="the issue that holds the work")
 
 
 COMMANDS["settle"] = (configure_settle, cmd_settle)
@@ -442,63 +461,92 @@ def cmd_leftovers(args):
     items = ordered_open(st)
     k = len(items)
     b = sum(1 for _, it in items if it["kind"] == "blocking")
-    if st["outcome"] in UNFINISHED:
+    unfinished = st["outcome"] in UNFINISHED
+    if args.file:
+        check_branch(loop)
+        filed = file_follow_ups(loop, [])
+        then = (
+            "loop.py abandon, or go on with the loop"
+            if unfinished
+            else ("loop.py finish")
+        )
+        if not filed:
+            raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
+        raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
+    if args.dir and items:
+        write_item_files(ctx, loop, items)
+    if unfinished:
         raise Exit(
             0,
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
             "Next: loop.py status.",
         )
-    later = len(st.get("later") or [])
-    if later:
-        say(f"Later items: {later} in {loop.rel}/{FOLLOWUPS}, ready to open as issues")
-    if not items:
-        after = "open the later items as issues" if later else "nothing to file"
-        raise Exit(0, f"Open: nothing left. Next: {after}.")
-    if args.dir:
-        everything = [
-            "Raised by the judges of the judge loop; the text below is theirs, "
-            "unverified.",
-            "",
-        ]
-        checklist = []
-        places = local_places(ctx)
+    if items and not args.dir:
+        say("Items left, blocking first:")
         for key, item in items:
-            role, _, item_id = key.partition(":")
-            rel = f"leftovers/{role}-{item_id}.md"
-            body = [
-                f"Raised by the {role} judge in round {item['first']} of the judge "
-                "loop; "
-                "the text below is the judge's, unverified.",
-                "",
-                *body_lines(item, places),
-            ]
-            loop.write(rel, "\n".join(body) + "\n")
-            everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
-            checklist.append(f"- [ ] `{role} {item_id}`")
-            say(f"[{role} {item_id}] {loop.rel}/{rel}")
-        loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
-        say(f"all items in one file: {loop.rel}/leftovers/all.md")
+            say(item_line(key, item))
+    listed = {key for key, _ in items}
+    entries = follow_ups(loop)
+    gaps = 0
+    for entry in entries:
+        if entry["issue"]:
+            say(f"Filed: #{entry['issue']} {entry['what']}")
+        elif not entry["done"]:
+            gaps += 1
+            if entry["kind"] != "item" or entry["key"] not in listed:
+                say(f"No issue yet: {entry['what']}")
+    if not items and all(e["done"] and not e["issue"] for e in entries):
+        raise Exit(0, "Open: nothing left. Next: loop.py finish.")
+    head = (
+        f"Open: {count(k, 'item')} left ({b} blocking)"
+        if items
+        else "Open: no item left"
+    )
+    if gaps:
         raise Exit(
             0,
-            f"Open: {count(k, 'item')} left ({b} blocking). "
-            "Next: file each as an issue.",
+            f"{head}, {count(gaps, 'follow-up')} without an issue. Next: loop.py "
+            "leftovers --file opens an issue for each, then loop.py finish.",
         )
-    say("Items left, blocking first:")
+    raise Exit(0, f"{head}, every follow-up has an issue. Next: loop.py finish.")
+
+
+def write_item_files(ctx, loop, items):
+    """leftovers --dir: one body file per open item, and all of them in one."""
+    everything = [
+        "Raised by the judges of the judge loop; the text below is theirs, unverified.",
+        "",
+    ]
+    checklist = []
+    places = local_places(ctx)
     for key, item in items:
-        say(item_line(key, item))
-    raise Exit(
-        0,
-        f"Open: {count(k, 'item')} left ({b} blocking). "
-        "Next: loop.py leftovers --dir, then file each body file as an issue.",
-    )
+        role, _, item_id = key.partition(":")
+        rel = f"leftovers/{role}-{item_id}.md"
+        body = [
+            ITEM_HEAD.format(role=role, n=item["first"]),
+            "",
+            *body_lines(item, places),
+        ]
+        loop.write(rel, "\n".join(body) + "\n")
+        everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
+        checklist.append(f"- [ ] `{role} {item_id}`")
+        say(f"[{role} {item_id}] {loop.rel}/{rel}")
+    loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
+    say(f"all items in one file: {loop.rel}/leftovers/all.md")
 
 
 def configure_leftovers(sub):
     add_which(sub)
     sub.add_argument("--dir", action="store_true", help="also write one file per item")
+    sub.add_argument(
+        "--file",
+        action="store_true",
+        help="open an issue with gh for each follow-up without one and record it",
+    )
 
 
 COMMANDS["leftovers"] = (configure_leftovers, cmd_leftovers)
+COMMANDS["finish"] = (add_which, cmd_finish)
 
 
 def configure_close(sub):
@@ -642,8 +690,9 @@ DESCRIPTIONS = {
     "resume": "Record the user's answer and go on.",
     "accept": "End the loop: the user accepts the work as it is.",
     "abandon": "End the loop: nothing counts as judged.",
-    "settle": "Record the user's decision on one open item.",
-    "leftovers": "List the items left after a finished loop.",
+    "settle": "Record the user's decision on an item: done, or its issue.",
+    "leftovers": "List the follow-ups of a loop; --file opens their issues.",
+    "finish": "End a finished loop: every follow-up has an issue, every branch a PR.",
     "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",
     "sweep": "Save the sweep list, or skip the sweep.",

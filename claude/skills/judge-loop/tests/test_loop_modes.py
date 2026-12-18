@@ -28,10 +28,6 @@ MAP_LINE = (
     "Refused: map.md line {n} is not an area line. "
     "Next: write it as name | paths | roles, then loop.py brief."
 )
-WAIT_ONE = (
-    "note: 1 item waits for the user. Ask in one batch and record the answers "
-    "(questions.md, loop.py settle) before the judges run."
-)
 
 
 def write_map(sb, text, kind="build", name=None, encoding=None):
@@ -232,6 +228,8 @@ def test_a_finished_loop_gives_no_area_note(sb, end):
     one_round(sb)
     write_map(sb, "code | app.py | all\n")
     assert area_notes(sb.run("status")) == [area_note("code")]
+    if end == "abandon":
+        sb.filed()
     run = sb.run(end, "--note", "the user ends it here")
     assert run.code == 0, run
     run = sb.run("status")
@@ -296,7 +294,9 @@ def test_the_guard_when_every_judge_is_skipped(sb):
     rnd["scores"]["tests"] = 10
     rnd["average"] = 10.0
     sb.put_state(st)
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     run = sb.run("brief")
     assert (run.code, run.last) == (
         2,
@@ -350,10 +350,12 @@ def test_the_rows_that_count_for_each_judge(sb):
     )
     sb.change("app.py", 4, tag="r2")
     run = sb.run("brief")
+    assert run.code == 3, run
+    assert run.lines[0] == "waits for the user: owner row [general G1]", run
+    sb.filed()
+    run = sb.run("brief")
     assert run.code == 0, run
     assert not [line for line in run.lines if line.startswith("note: no changes.md")]
-    assert WAIT_ONE in run.lines
-    assert run.lines.index(WAIT_ONE) < run.lines.index("----- brief tests r2 -----")
     prompt = brief_of(run, "tests", 2)[1]
     assert f"The author's change log: {FOLDER}/changes.md" in prompt
     assert sb.save("tests", nine("T1")).code == 0
@@ -377,7 +379,6 @@ def test_the_rows_that_count_for_each_judge(sb):
         "fixed|answered|owner: <text>)"
     ) in run.lines
     assert "note: no changes.md row for [general G1]" not in run.lines
-    assert WAIT_ONE in run.lines
     general = brief_of(run, "general", 3)[1]
     assert (
         f"Your last counted result (round 1): {FOLDER}/judge/r1_general.json" in general
@@ -399,7 +400,10 @@ def test_the_rows_that_count_for_each_judge(sb):
 def test_a_missing_row_and_a_settled_item(sb, settle):
     one_round(sb)
     if settle:
-        assert sb.run("settle", "general", "I1", "--note", "fine as it is").code == 0
+        assert (
+            sb.run("settle", "--done", "general", "I1", "--note", "fine as it is").code
+            == 0
+        )
     sb.change("app.py", 5, tag="r2")
     run = sb.run("brief")
     assert run.code == 0, run

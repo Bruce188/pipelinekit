@@ -838,7 +838,13 @@ def judged_plan(ctx, name):
             f"Refused: plan loop {name} has no judged plan ({why}). "
             "Next: finish that loop, or start without --plan-loop.",
         )
-    return data, plan.read("criteria.md") or b"", sha256(data)
+    return (
+        data,
+        plan.read("criteria.md") or b"",
+        sha256(data),
+        plan.read("questions.md"),
+        plan.read("settled.md"),
+    )
 
 
 def new_state(**fields):
@@ -975,6 +981,11 @@ def cmd_start(args):
         if plan:
             loop.write("plan.md", plan[0])
             loop.write("criteria.md", plan[1])
+            if plan[3]:
+                loop.write("questions.md", plan[3])
+            if plan[4]:
+                loop.write("plan-settled.md", plan[4])
+                loop.write("settled.md", plan[4])
         loop.save()
     except OSError:
         loop.put_back()

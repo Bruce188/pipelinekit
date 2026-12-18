@@ -33,10 +33,6 @@ NAME_NOTE = (
     "write areas/<new name>.md"
 )
 AREA_NAME = re.compile(r"[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*")
-WAIT_NOTE = (
-    "note: {items} {verb} for the user. Ask in one batch and record the answers "
-    "(questions.md, loop.py settle) before the judges run."
-)
 
 
 def work_id(pending):
@@ -308,9 +304,7 @@ def counting_rows(st, rows, role):
 
 
 def print_notes(st, rows):
-    """The notes before the first brief of a round: missing rows, waiting items.
-    True when items wait for the user."""
-    waiting = set()
+    """The notes before the first brief of a round: the missing rows."""
     form = ROW_FORM
     for key, item in st["items"].items():
         if not effective_open(item):
@@ -322,14 +316,6 @@ def print_notes(st, rows):
             row = form.format(n=len(st["rounds"]), key=key_text)
             say(f"note: no changes.md row for [{key_text}]{row}")
             form = ""
-        if any(r[3] == "owner" for r in mine):
-            waiting.add(key)
-    if waiting:
-        k = len(waiting)
-        say(
-            WAIT_NOTE.format(items=count(k, "item"), verb="waits" if k == 1 else "wait")
-        )
-    return bool(waiting)
 
 
 # Diffs ------------------------------------------------------------------------

@@ -483,6 +483,32 @@ def later_ok(entry, rounds):
     )
 
 
+def is_issue(value):
+    return is_type(value, int) and value > 0
+
+
+def issue_fields_ok(st):
+    """The issue numbers of items and later items, settled done, and the
+    finished record; each optional."""
+    for item in st["items"].values():
+        if "issue" in item and not is_issue(item["issue"]):
+            return False
+        if not is_type(item["settled"].get("done", False), bool):
+            return False
+    for entry in st.get("later") or []:
+        if "issue" in entry and not is_issue(entry["issue"]):
+            return False
+        if not is_type(entry.get("done", False), bool):
+            return False
+    finished = st.get("finished", {"commit": "", "issues": []})
+    return (
+        isinstance(finished, dict)
+        and is_type(finished.get("commit"), str)
+        and isinstance(finished.get("issues"), list)
+        and all(is_issue(n) for n in finished["issues"])
+    )
+
+
 def closed_fields_ok(st):
     """The closed list, its later items and the loop's scope; each optional."""
     rounds = len(st["rounds"])
@@ -758,6 +784,7 @@ def state_ok(st, kind, name, git):
         and budget_fields_ok(st)
         and sweep_fields_ok(st)
         and stop_fields_ok(st)
+        and issue_fields_ok(st)
     )
 
 
@@ -910,8 +937,9 @@ class Loop:
         rel = show_path(self.rel)
         kept = f" (the refused round's results stay in {rel}/judge/)" if results else ""
         return (
-            "loop.py abandon, then loop.py leftovers --dir to keep the open items"
-            f"{kept}, then move the folder {rel} away and loop.py start again."
+            "loop.py leftovers --dir to keep the open items"
+            f"{kept}, file each as an issue, then move the folder {rel} away and "
+            "loop.py start again."
         )
 
     def check_size(self, after=None):
@@ -1048,7 +1076,7 @@ def pick(ctx, args, command):
             f"Refused: more than one loop is open ({names}). "
             "Next: the same command with --kind and --name.",
         )
-    elif command in ("status", "leftovers") and found:
+    elif command in ("status", "leftovers", "settle", "finish") and found:
         # the branch's own build first: a file time moves with a copied folder
         # or a clock that steps back, so it decides only among the rest
         loop = max(own or found, key=lambda lp: lp.mtime())
@@ -1074,7 +1102,7 @@ def chosen(loop):
 
 QUALIFIED = re.compile(
     r"(loop\.py (?:brief|save|round|status|diagnosed|resume|accept|abandon|settle"
-    r"|leftovers|close))"
+    r"|leftovers|close|finish))"
     r"(?![\w-])"
 )
 

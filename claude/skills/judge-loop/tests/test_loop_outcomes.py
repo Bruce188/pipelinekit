@@ -145,8 +145,9 @@ def test_the_outcome_rows(sb):
     assert run.lines[0] == (
         "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full"
     )
-    assert (
-        run.last == "Done: 10 from every judge in 2 rounds. Next: the acceptance test."
+    assert run.last == (
+        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "request, loop.py finish, then the acceptance test."
     )
 
 
@@ -187,7 +188,9 @@ def test_done_with_two_improvements_left(sb):
     assert run.code == 0
     assert run.last == (
         "Done: 10 from every judge in 1 round, 2 improvements left. Next: loop.py "
-        "leftovers, file each as an issue, then the acceptance test."
+        "leftovers --file, "
+        "push the branch, open its pull request, loop.py finish, then the acceptance "
+        "test."
     )
 
 
@@ -199,8 +202,9 @@ HANDOVER = (
 
 def test_the_closing_lines_of_a_plan(sb):
     run = plan_stage(sb)
-    assert run.last == "Done: 10 from every judge in 1 round. Next: " + HANDOVER.format(
-        n=1
+    assert run.last == (
+        "Done: 10 from every judge in 1 round. Next: loop.py finish, then "
+        + HANDOVER.format(n=1)
     )
     assert sb.run("start", "plan", "--name", "p2").code == 0
     sb.criteria("plan", "p2")
@@ -211,7 +215,7 @@ def test_the_closing_lines_of_a_plan(sb):
     assert run.code == 0
     assert run.last == (
         "Budget used: 1 round, average 9.0, 1 item left. Next: loop.py leftovers "
-        "--kind plan --name p2, file each as an issue, "
+        "--kind plan --name p2 --file, loop.py finish --kind plan --name p2, then "
         + HANDOVER.format(n=1).replace("p1", "p2")
     )
     assert sb.run("start", "plan", "--name", "p3").code == 0
@@ -223,8 +227,8 @@ def test_the_closing_lines_of_a_plan(sb):
     assert run.code == 0
     assert run.last == (
         "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). Next: "
-        "loop.py leftovers --kind plan --name p3, file each as an issue, "
-        + HANDOVER.format(n=1).replace("p1", "p3")
+        "loop.py leftovers --kind plan --name p3 --file, loop.py finish --kind plan "
+        "--name p3, then " + HANDOVER.format(n=1).replace("p1", "p3")
     )
 
 
@@ -233,7 +237,8 @@ def test_the_closing_lines_of_a_plan(sb):
 
 ACCEPTED_LINE = (
     "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). "
-    "Next: loop.py leftovers, file each as an issue, then the acceptance test."
+    "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
+    "finish, then the acceptance test."
 )
 
 
@@ -272,6 +277,7 @@ def test_accept_after_a_missing_score(sb):
 def test_abandon_from_an_unfinished_state(sb, outcome):
     one_round(sb)
     sb.set_state(outcome=outcome)
+    sb.filed()
     run = sb.run("abandon", "--note", "the user stops")
     assert (run.code, run.last) == (0, loop.ABANDONED)
     assert sb.run("skip", "--reason", "nothing to judge after all").code == 0
@@ -287,9 +293,9 @@ NOT_FITTING = [
         "accept",
         ("--note", "x"),
         "done",
-        "loop.py leftovers, file each as an issue, then",
+        "loop.py leftovers --file, push the branch",
     ),
-    ("abandon", ("--note", "x"), "budget", "loop.py leftovers, file each"),
+    ("abandon", ("--note", "x"), "budget", "loop.py leftovers --file, push the branch"),
 ]
 
 
@@ -375,7 +381,10 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
     flags = ("--kind", "plan", "--name", "p1") if kind == "plan" else ()
     two_rounds(sb, kind)
     sb.set_state(*which, outcome=outcome)
-    assert sb.run("settle", "general", "N1", "--note", "leave it", *flags).code == 0
+    assert (
+        sb.run("settle", "--done", "general", "N1", "--note", "leave it", *flags).code
+        == 0
+    )
     run = sb.run(command, "--note", "the user said go on", *flags)
     assert run.code == 0, run
     assert items_block(run) == [line_of("B1"), line_of("C1")]
@@ -396,7 +405,9 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
 def test_nothing_open_after_a_stop(sb, command, outcome):
     one_round(sb)
     sb.set_state(outcome=outcome)
-    assert sb.run("settle", "general", "I1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "I1", "--note", "fine as it is").code == 0
+    )
     run = sb.run(command, "--note", "go on")
     assert run.code == 0
     assert "Items to fix:" not in run.out
@@ -457,7 +468,9 @@ def test_a_build_round_reads_the_changes(sb):
 
 def test_an_unchanged_plan_skips_its_ten(sb):
     which = ten_and_nine(sb, "plan")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     run = sb.run("brief", "--kind", "plan", "--name", "p1")
     assert run.code == 0, run
     assert "general: skipped, 10 in round 1, the work is unchanged" in run.lines
@@ -480,7 +493,9 @@ def test_a_changed_plan_gets_a_delta(sb):
 
 def test_an_unchanged_plan_ends_without_a_final_round(sb):
     which = ten_and_nine(sb, "plan")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     run = sb.judge({"tests": 10}, *which)
     assert run.code == 0, run
     assert sb.stored("tests", *which, n=2, ext="delta.diff").read_bytes() == b""
@@ -529,7 +544,7 @@ def state_bytes(sb):
 def test_settle_an_open_item(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2")}).code == 1
-    run = sb.run("settle", "general", "I1", "--note", "keep it as it is")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "keep it as it is")
     assert run.code == 0
     assert items_block(run) == [line_of("I2")]
     assert run.last == "Settled: general I1 (1 settled, 0 blocking). " + FIX_BUILD
@@ -538,7 +553,7 @@ def test_settle_an_open_item(sb):
     )
     item = sb.state()["items"]["general:I1"]["settled"]
     assert (item["round"], item["user_ok"]) == (1, False)
-    run = sb.run("settle", "general", "I2", "--note", "also fine")
+    run = sb.run("settle", "--done", "general", "I2", "--note", "also fine")
     assert (
         run.last == "Settled: general I2 (2 settled, 0 blocking). Next: loop.py brief"
         " --usage-left N --usage-reset <time>."
@@ -546,13 +561,13 @@ def test_settle_an_open_item(sb):
     assert len(settled_md(sb).splitlines()) == 2
     assert sb.run("accept", "--note", "content").code == 0
     run = sb.run("leftovers")
-    assert run.last == "Open: nothing left. Next: nothing to file."
+    assert run.last == "Open: nothing left. Next: loop.py finish."
 
 
 def test_settle_a_plan_item(sb):
     sb.start_plan()
     assert sb.judge({"general": nine("I1", "I2")}, "plan", "p1").code == 1
-    run = sb.run("settle", "general", "I1", "--note", "fine")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "fine")
     assert run.last == "Settled: general I1 (1 settled, 0 blocking). " + FIX_PLAN
 
 
@@ -563,10 +578,11 @@ def test_settle_refuses_an_unknown_or_closed_id(sb):
     assert sb.judge({"general": nine("I2")}).code == 1
     before = state_bytes(sb)
     for item_id in ("I9", "I1"):
-        run = sb.run("settle", "general", item_id, "--note", "x")
+        run = sb.run("settle", "--done", "general", item_id, "--note", "x")
         assert (run.code, run.last) == (
             2,
-            f"Refused: general {item_id} is not an open item. Next: loop.py status.",
+            f"Refused: general {item_id} is not an open item or a follow-up without "
+            "an issue. Next: loop.py status.",
         )
     assert state_bytes(sb) == before
 
@@ -575,14 +591,16 @@ def test_settle_a_blocking_item_needs_the_users_yes(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", blocking=["B1"])}).code == 1
     before = state_bytes(sb)
-    run = sb.run("settle", "general", "B1", "--note", "x")
+    run = sb.run("settle", "--done", "general", "B1", "--note", "x")
     assert (run.code, run.last) == (
         3,
         "STOP: ask the user before settling a blocking item. "
         "Next: with their yes, the same command with --user-ok.",
     )
     assert state_bytes(sb) == before
-    run = sb.run("settle", "general", "B1", "--note", "the user agrees", "--user-ok")
+    run = sb.run(
+        "settle", "--done", "general", "B1", "--note", "the user agrees", "--user-ok"
+    )
     assert run.code == 0
     assert run.last == "Settled: general B1 (1 settled, 1 blocking). " + FIX_BUILD
     assert sb.state()["items"]["general:B1"]["settled"]["user_ok"] is True
@@ -591,7 +609,7 @@ def test_settle_a_blocking_item_needs_the_users_yes(sb):
 def test_a_settled_item_raised_again(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2")}).code == 1
-    assert sb.run("settle", "general", "I1", "--note", "leave it").code == 0
+    assert sb.run("settle", "--done", "general", "I1", "--note", "leave it").code == 0
     sb.change("app.py", 6)
     run = sb.judge({"general": nine("I1")})
     assert run.code == 1
@@ -606,7 +624,7 @@ def test_a_settled_item_raised_again(sb):
         .rstrip("\n")
         .endswith("| note: leave it | raised again in round 2")
     )
-    run = sb.run("settle", "general", "I1", "--note", "still leave it")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "still leave it")
     assert run.code == 0
     assert run.last.startswith("Settled: general I1 (1 settled, 0 blocking). Next: ")
 
@@ -614,12 +632,13 @@ def test_a_settled_item_raised_again(sb):
 def test_every_ten_with_a_settled_item_is_done(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1")}).code == 1
-    assert sb.run("settle", "general", "I1", "--note", "fine").code == 0
+    assert sb.run("settle", "--done", "general", "I1", "--note", "fine").code == 0
     sb.change("app.py", 6)
     run = sb.judge({"general": 10})
     done = (
         "Done: 10 from every judge in 2 rounds, 1 settled (0 blocking). "
-        "Next: the acceptance test."
+        "Next: push the branch, open its pull request, loop.py finish, then the "
+        "acceptance test."
     )
     assert (run.code, run.last) == (0, done)
     run = sb.run("status")
@@ -659,8 +678,9 @@ def test_leftovers_lists_blocking_first(sb):
         "Items left, blocking first:",
         line_of("B1"),
         line_of("I1"),
-        "Open: 2 items left (1 blocking). Next: loop.py leftovers --dir, then file "
-        "each body file as an issue.",
+        "Open: 2 items left (1 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
 
 
@@ -681,8 +701,9 @@ def test_leftovers_after_done(sb):
     assert run.lines[1:] == [
         line_of("I1"),
         line_of("I2"),
-        "Open: 2 items left (0 blocking). Next: loop.py leftovers --dir, then file "
-        "each body file as an issue.",
+        "Open: 2 items left (0 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
 
 
@@ -690,7 +711,7 @@ def test_leftovers_with_nothing_left(sb):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
     run = sb.run("leftovers")
-    assert (run.code, run.lines) == (0, ["Open: nothing left. Next: nothing to file."])
+    assert (run.code, run.lines) == (0, ["Open: nothing left. Next: loop.py finish."])
 
 
 def test_leftovers_on_an_unfinished_loop(sb):
@@ -715,7 +736,9 @@ def test_leftovers_writes_body_files(sb):
         f"[general B1] {rel}/leftovers/general-B1.md",
         f"[general I1] {rel}/leftovers/general-I1.md",
         f"all items in one file: {rel}/leftovers/all.md",
-        "Open: 2 items left (1 blocking). Next: file each as an issue.",
+        "Open: 2 items left (1 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
     folder = sb.loopdir() / "leftovers"
     for x in ("B1", "I1"):
@@ -925,6 +948,7 @@ def test_skip_replaces_a_skip(sb):
 
 def test_skip_after_abandoned(sb):
     one_round(sb)
+    sb.filed()
     assert sb.run("abandon", "--note", "stop").code == 0
     run = sb.run("skip", "--reason", "x")
     assert run.code == 0, run
