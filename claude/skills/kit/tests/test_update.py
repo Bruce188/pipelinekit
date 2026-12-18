@@ -352,9 +352,12 @@ def test_a_warning_after_output_without_a_newline_is_named():
 
 
 def test_a_stopped_installer_names_its_error():
-    said = "[install] start\n[install][error] python3 is required\n"
+    said = (
+        "[install] start\n[install][error] cannot read CLAUDE.md (Permission denied)\n"
+        "[install][error] the install stopped before writing CLAUDE.md.\n"
+    )
     assert update_py.installer_trouble(1, "/h", "abc", said) == (
-        "failed (exit 1): python3 is required"
+        "failed (exit 1): cannot read CLAUDE.md (Permission denied)"
     )
     said = "[install] start\n"
     assert update_py.installer_trouble(7, "/h", "abc", said) == "failed (exit 7)"

@@ -256,20 +256,21 @@ def fence(line):
     return m.group(0) if m else ""
 
 
-def units(lines, stops):
+def units(lines, stops=(), kit=None):
     """(start, end) of each unit: a fenced code block is one; a fence that is
-    not closed before the end or a line in stops is a line of its own, as is
-    every other line."""
+    never closed is a line of its own, as is every other line. So is a fence
+    left open: one whose block runs from a line in stops to its end in kit
+    lines only."""
     out, at = [], 0
     while at < len(lines):
         end, mark = at + 1, fence(lines[at])
         if mark:
-            close = at + 1
-            while close < len(lines) and lines[close].rstrip() not in stops and not (
-                    len(lines[close].strip()) >= len(mark) and set(lines[close].strip()) == {mark[0]}):
-                close += 1
-            if close < len(lines) and lines[close].rstrip() not in stops:
-                end = close + 1
+            close = next((j for j in range(at + 1, len(lines)) if len(lines[j].strip()) >= len(mark)
+                          and set(lines[j].strip()) == {mark[0]}), None)
+            if close is not None:
+                stop = next((j for j in range(at + 1, close) if lines[j].rstrip() in stops), None)
+                if stop is None or not all(kit(l) for l in lines[stop:close + 1]):
+                    end = close + 1
         out.append((at, end))
         at = end
     return out
@@ -278,8 +279,8 @@ def units(lines, stops):
 # A value the installer fills in matches the one it fills in now. In a line
 # with two of them (the identity line) they match any name and address, so an
 # identity line with an old name is the kit's too.
-ANY = {"CLAUDE_HOME": r"\S+", "USER_NAME": r"[^<>]*", "USER_EMAIL": r"(?:[^\s<>]+@[^\s<>]+)?"}
-exact, patterns, headings = {LOCAL}, set(), set()
+ANY = {"CLAUDE_HOME": r"\S+", "USER_NAME": r"[^<>]*", "USER_EMAIL": r"(?:[^\s<>@]+@[^\s<>]+)?"}
+exact, patterns, headings, current = {LOCAL}, set(), set(), None
 for text in texts:
     lines = text.splitlines()
     for line in lines:
@@ -291,7 +292,9 @@ for text in texts:
         else:
             exact.add(parts[0])
     # The template's headings, outside its fenced blocks.
-    headings.update(lines[a].rstrip() for a, b in units(lines, ()) if b == a + 1 and lines[a].startswith("#"))
+    found = {lines[a].rstrip() for a, b in units(lines) if b == a + 1 and lines[a].startswith("#")}
+    headings |= found
+    current = found if current is None else current
 patterns = [re.compile(p) for p in patterns]
 
 
@@ -300,29 +303,37 @@ def kit(line):
     return line in exact or any(p.fullmatch(line) for p in patterns)
 
 
-# "## Local" is the first such line after which no kit heading comes that is
-# not also before it: one the user wrote mid-file, or in a fenced block, with
-# the kit's sections after it, is a line like any other.
-local_at = len(old)
-seen = set()
-for i, line in enumerate(old):
-    line = line.rstrip()
-    if line == LOCAL and {l.rstrip() for l in old[i + 1:]} & headings <= seen:
+# A fence the user left open ends at the next kit heading.
+parts = units(old, headings, kit)
+alone = [a for a, b in parts if b == a + 1]
+
+
+def kit_section(i, seen):
+    """Whether line i starts a section of the installed template that is not
+    above it: its heading, then a kit line."""
+    after = next((l for l in old[i + 1:] if l.strip()), None)
+    return old[i].rstrip() in current - seen and after is not None and kit(after)
+
+
+# "## Local" is the first such line, outside a fenced block, with no kit
+# section after it that is not also above it. One the user wrote mid-file, or
+# in a fenced block, is a line like any other.
+local_at, seen = len(old), set()
+for n, i in enumerate(alone):
+    if old[i].rstrip() == LOCAL and not any(kit_section(j, seen) for j in alone[n + 1:]):
         local_at = i
         break
-    if line in headings:
-        seen.add(line)
+    seen.add(old[i].rstrip())
 kept = old[local_at + 1:]
 while kept and not kept[0].strip():
     kept.pop(0)
 while kept and not kept[-1].strip():
     kept.pop()
 
-# Above "## Local", a unit is the user's when any line of it is. A fence the
-# user left open ends at the next kit heading. Moved units that were apart
-# get a blank line between.
+# Above "## Local", a unit is the user's when any line of it is. Moved units
+# that were apart get a blank line between.
 moved, last = [], None
-for a, b in units(old[:local_at], headings):
+for a, b in (p for p in parts if p[0] < local_at):
     lines = old[a:b]
     if lines[0].strip() and not all(kit(l) for l in lines):
         if moved and last != a:
@@ -340,13 +351,14 @@ if named:
         return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
     names = ", ".join(shown(line) for line in named[:5])
     more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    which = "the kit's template does not have" if blind else "no version of the kit's template has"
     blind = (". The kit's checkout has no history of its template (a shallow clone or a copy without "
              ".git), so lines of older kit versions may be among them" if blind else "")
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that no version of the "
-          f"kit's template has; they are now under '{LOCAL}' at the end of the file (the old file is in "
-          f"{bak}): {names}{more}{blind}")
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that {which}; they are "
+          f"now under '{LOCAL}' at the end of the file (the old file is in {bak}): {names}{more}{blind}")
 PY
-then  rm -f "$RENDERED" "$RENDERED.moved"
+then
+  rm -f "$RENDERED" "$RENDERED.moved"
   die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
 fi
 MOVED="$(cat "$RENDERED.moved")"

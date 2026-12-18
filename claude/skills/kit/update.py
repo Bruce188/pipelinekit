@@ -279,8 +279,8 @@ def self_check(home: str) -> tuple[str, bool | None]:
 
 
 def installer_trouble(rc: int | None, home: str, remote: str, said: str = "") -> str:
-    """How the installer fell short, with the error it stopped on; empty when
-    it finished."""
+    """How the installer fell short, with the first error it printed (the
+    cause; a later one says it stopped); empty when it finished."""
     if rc is None:
         return "did not finish"
     if rc != 0:
@@ -289,7 +289,7 @@ def installer_trouble(rc: int | None, home: str, remote: str, said: str = "") ->
             for line in said.splitlines()
             if ERROR in line and line[line.find(ERROR) + len(ERROR) :].strip()
         ]
-        return f"failed (exit {rc})" + (f": {why[-1]}" if why else "")
+        return f"failed (exit {rc})" + (f": {why[0]}" if why else "")
     if installed_commit(home) != remote:
         return f"exit 0, but the install manifest is not at {remote[:7]}"
     return ""

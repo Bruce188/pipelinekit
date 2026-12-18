@@ -356,6 +356,18 @@ merged_is 'Mid rule' "a '## Local' line mid-file copied the kit's sections"
 insert_before "## Design" $'```md\n## Local\n```'
 reinstall install13b
 merged_is $'```md\n## Local\n```' "a '## Local' line in a fenced block copied the kit's sections"
+{ cat "$T/rendered.md"; printf '\n## Mine\n```md\n## Local\nbar\n```\nafter\n'; } > "$CLAUDE_HOME/CLAUDE.md"
+reinstall install13c
+merged_is $'## Mine\n```md\n## Local\nbar\n```\nafter' "a '## Local' line in a fenced block at the end was taken for the section"
+# A closed fence of the user's holding a kit heading stays whole.
+insert_before "## Design" $'```md\n## Git\nfoo\n```'
+reinstall install13d
+merged_is $'```md\n## Git\nfoo\n```' "a fenced block holding a kit heading was cut"
+# Under "## Local", a kit heading with the user's own lines under it is
+# theirs, also when the kit's section of that name is gone from above.
+{ grep -vx '## Design' "$T/rendered.md"; printf '\n## Local\n\n## Design\n\nMy design rule\n'; } > "$CLAUDE_HOME/CLAUDE.md"
+reinstall install13e
+merged_is $'## Design\n\nMy design rule' "a kit heading of the user's under '## Local' was not kept"
 # A CLAUDE.md the installer cannot read stops the install and stays as it is.
 if [ "$(id -u)" != 0 ]; then
   cp "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md"
