@@ -306,13 +306,9 @@ def base_blob(repo, spec):
     return done.stdout if done.returncode == 0 else None
 
 
-def off_line(repo, base):
-    """Where `Judge loop: off` stands, or ''.
-
-    The project's files count on the base branch as the remote has it, never in
-    the checkout, so a branch cannot switch the judge off for its own pull
-    request; without a base only the user-level file is read.
-    """
+def switch_sources(repo, base):
+    """The texts switch lines count in, as (file, text, where): the project's
+    files on the base branch as the remote has it, then the user-level file."""
     sources = []
     if base:
         ref = f"refs/remotes/{repo.remote}/{base}"
@@ -325,7 +321,17 @@ def off_line(repo, base):
     data = read_plain(path, MAX_TEXT_FILE)
     if data:
         sources.append((shown, data.decode("utf-8", "replace"), ""))
-    for rel, text, on in sources:
+    return sources
+
+
+def off_line(repo, base):
+    """Where `Judge loop: off` stands, or ''.
+
+    The project's files count on the base branch as the remote has it, never in
+    the checkout, so a branch cannot switch the judge off for its own pull
+    request; without a base only the user-level file is read.
+    """
+    for rel, text, on in switch_sources(repo, base):
         for key, value, number, _ in parse_switches(text):
             if key == "Judge loop" and value == "off":
                 return f"{rel}:{number}{on}"
@@ -404,20 +410,46 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
-def owner_waits(st):
-    """The open items of a kind the project's Owner decides: line names."""
-    kinds = []
+def loop_owner_kinds(st):
+    """The kinds of the loop's Owner decides: line; None when the entry is not
+    a list of text."""
     for entry in st["switches"]:
-        if entry.get("key") == "Owner decides" and isinstance(entry.get("value"), list):
-            kinds = [k for k in entry["value"] if isinstance(k, str)]
-            break
+        if entry.get("key") == "Owner decides":
+            value = entry.get("value")
+            ok = isinstance(value, list) and all(isinstance(k, str) for k in value)
+            return value if ok else None
+    return []
+
+
+def base_owner_kinds(repo, base):
+    """The kinds the Owner decides: lines name where the switch lines count."""
+    kinds = []
+    for _, text, _ in switch_sources(repo, base):
+        for key, value, _, _ in parse_switches(text):
+            if key == "Owner decides" and value:
+                kinds += [k for k in value if k not in kinds]
+    return kinds
+
+
+def owner_waits(st, kinds, every=False):
+    """The open items and the later items not settled of a kind in kinds; with
+    every, all of them, for a loop that started before the line."""
     out = []
     for key, it in sorted(st["items"].items()):
         settled = it["settled"]
         still = it["open"] and (not settled or settled["raised_again"])
-        if still and it.get("owner_kind") in kinds:
+        if still and (every or it.get("owner_kind") in kinds):
             role, _, item_id = key.partition(":")
-            out.append(f"[{clean(role)} {clean(item_id)}] ({clean(it['owner_kind'])})")
+            kind = clean(it.get("owner_kind") or "untagged")
+            out.append(f"[{clean(role)} {clean(item_id)}] ({kind})")
+    for entry in st.get("later") or []:
+        if not isinstance(entry, dict) or entry.get("decided"):
+            continue
+        if every or entry.get("owner_kind") in kinds:
+            kind = clean(entry.get("owner_kind") or "untagged")
+            out.append(
+                f"[{clean(entry.get('role'))} {clean(entry.get('id'))}] ({kind})"
+            )
     return out
 
 
@@ -658,13 +690,21 @@ def outcome_gate(repo, st, head, base, unreadable):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
-    waits = owner_waits(st) if outcome in ("done", "budget") else []
+    kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
+    if kinds is None:
+        return judged("fail", unreadable)
+    stale = outcome in ("done", "budget") and any(
+        k not in kinds for k in base_owner_kinds(repo, base)
+    )
+    waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
     if waits:
+        why = " and this loop started before it" if stale else ""
         return judged(
             "fail",
-            f"waits for the owner: {', '.join(waits)}, a kind the project's Owner "
-            "decides: line names: ask the owner, then record it with /judge-loop "
-            "(loop.py settle <role> <id> --issue N or --done)",
+            f"waits for the owner, as the project's Owner decides: line asks{why}: "
+            f"{', '.join(waits)}: ask the owner, then record the answer with "
+            "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or "
+            "--done)",
             stop=True,
         )
     sha = st["commit"]

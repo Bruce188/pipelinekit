@@ -357,7 +357,7 @@ A project sets its own terms with one of these lines, on a line of its own:
 | `Stacks: off` | One loop per pull request, each on the base branch, instead of stacks |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the budget |
 | `Judge to the cap: <paths or kinds>` | Work that keeps to the budget, as with no line |
-| `Owner decides: money, security` | Kinds of item that wait for the owner: the judges tag each item with one, or `none`; an open item of one keeps the pull request open when the loop stops below 10, and without one the open items become issues and it merges |
+| `Owner decides: money, security` | Kinds of item that wait for the owner: the judges tag each item with one, or `none`; an open item of one keeps the pull request open when the loop ends with items left; the other open items become issues and it merges |
 
 A line counts in the project's `CLAUDE.md` or `.claude/CLAUDE.md` once it is on the base branch (the branch pull requests go to), and in `~/.claude/CLAUDE.md`; the first one found wins, in that order. A line only in your checkout is named and not used. `~/.claude/CLAUDE.md` is read through a link, as Claude Code reads it, so one kept in a dotfiles repository counts; it is opened without waiting, and one that cannot be read (a named pipe, a folder, a link to nothing, over 1 MB) is named in one line and not used. The loop's own files are never read through a link. The installer replaces `~/.claude/CLAUDE.md` after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.
 

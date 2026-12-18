@@ -111,8 +111,9 @@ def add_later(st, judge, entries, n):
         have.add((role, entry["problem"]))
         new = {"round": n, "judge": judge, "role": role, "id": bare}
         new.update({field: entry.get(field, "") for field in ITEM_FIELDS})
-        if "pr" in entry:
-            new["pr"] = entry["pr"]
+        for field in ("pr", "owner_kind"):
+            if field in entry:
+                new[field] = entry[field]
         later.append(new)
 
 

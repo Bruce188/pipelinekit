@@ -275,6 +275,7 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
             later = st["later"][entry["index"]]
             if (later["role"], later["id"]) == (role, item_id):
                 later["done"] = done
+                later["decided"] = True
                 later.pop("issue", None)
                 if issue:
                     later["issue"] = issue
@@ -620,7 +621,7 @@ def cmd_finish(args):
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
             if entry["issue"] not in issues:
                 issues.append(entry["issue"])
-    waits = owner_waits(st)
+    waits = owner_waits(st) if st["outcome"] in ("done", "budget") else []
     for key, item in waits:
         say(
             f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
@@ -632,8 +633,8 @@ def cmd_finish(args):
         st["finished"]["waits"] = [key for key, _ in waits]
         held = (
             f" The pull request stays open: {count(len(waits), 'item')} named "
-            "above wait for the owner (Owner decides:); ask the owner, then loop.py "
-            "settle <role> <id> --issue N or --done records the decision."
+            "above wait for the owner, as the project's Owner decides: line asks. "
+            f"Next: {OWNER_NEXT.rstrip('; ')}."
         )
     loop.save()
     if not issues:

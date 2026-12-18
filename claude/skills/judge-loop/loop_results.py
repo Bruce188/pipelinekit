@@ -326,12 +326,17 @@ def item_tag(key):
 
 
 def owner_waits(st):
-    """The open items of a kind the project's Owner decides: line names, as
-    (key, item): the pull request waits for the owner while there is one."""
+    """The open items, and the later items not settled, of a kind the project's
+    Owner decides: line names, as (key, item): the pull request waits for the
+    owner while there is one."""
     kinds = owner_kinds(st["switches"])
     if not kinds:
         return []
-    return [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
+    out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
+    for entry in st.get("later") or []:
+        if entry.get("owner_kind") in kinds and not entry.get("decided"):
+            out.append((f"{entry['role']}:{entry['id']}", entry))
+    return out
 
 
 def owner_text(st):
@@ -341,12 +346,26 @@ def owner_text(st):
         return ""
     waits = owner_waits(st)
     if not waits:
+        if not (open_counts(st)[0] or st.get("later")):
+            return ""
         return f" No open item waits for the owner (Owner decides: {', '.join(kinds)})."
     tags = ", ".join(f"{item_tag(k)} ({it['owner_kind']})" for k, it in waits)
     return (
         f" Waits for the owner: {tags}, a kind the Owner decides: line names; the "
-        "pull request stays open until the owner settles each."
+        "pull request stays open."
     )
+
+
+OWNER_NEXT = (
+    "ask the owner (the question tool), then loop.py settle <role> <id> --note "
+    "<why> with --issue N (its follow-up issue, to leave it for later) or --done "
+    "(fixed) records the answer; "
+)
+
+
+def owner_next(st):
+    """The first step of Next: while an item waits for the owner; else ''."""
+    return OWNER_NEXT if owner_waits(st) else ""
 
 
 def field_text(text):
@@ -560,8 +579,9 @@ def done_line(st):
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
     left = bool(k or st.get("later"))
-    owner = owner_text(st) if k else ""
-    return f"{head}.{owner} Next: {finish_step(st, left)}{after_next(st)}"
+    owner = owner_text(st)
+    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
+    return f"{head}.{owner} Next: {steps}"
 
 
 def leftovers_next(st):
@@ -578,7 +598,7 @@ def budget_line(st):
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}.{owner_text(st)} "
-        f"Next: {leftovers_next(st)}"
+        f"Next: {owner_next(st)}{leftovers_next(st)}"
     )
 
 
