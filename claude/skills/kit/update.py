@@ -14,7 +14,8 @@ Usage:
 on since. Its last line is one of
   Updated <old> -> <new>. Self-check: healthy.
   Partly updated <old> -> <new>: ...   the checkout moved, but the installer
-                                       failed or the self-check did not run
+                                       failed (named with the error it
+                                       stopped on) or the self-check did not run
   Up to date: ...
   Not updated: <reason>.
 When the installer printed warnings, the Updated and Partly updated lines end
@@ -62,6 +63,7 @@ FETCH_TIMEOUT = 60
 INSTALL_TIMEOUT = 900
 MAX_WARNINGS = 5  # installer warnings named on the last line
 WARN = "[install][warn] "
+ERROR = "[install][error] "
 # What `git rev-parse` prints: a SHA-1 or a SHA-256 id, nothing in between.
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # A branch name a By hand line may carry without check.py to vet it.
@@ -276,12 +278,18 @@ def self_check(home: str) -> tuple[str, bool | None]:
     return "healthy", True
 
 
-def installer_trouble(rc: int | None, home: str, remote: str) -> str:
-    """How the installer fell short; empty when it finished."""
+def installer_trouble(rc: int | None, home: str, remote: str, said: str = "") -> str:
+    """How the installer fell short, with the error it stopped on; empty when
+    it finished."""
     if rc is None:
         return "did not finish"
     if rc != 0:
-        return f"failed (exit {rc})"
+        why = [
+            check.clean(line[line.find(ERROR) + len(ERROR) :], 300).rstrip(".")
+            for line in said.splitlines()
+            if ERROR in line and line[line.find(ERROR) + len(ERROR) :].strip()
+        ]
+        return f"failed (exit {rc})" + (f": {why[-1]}" if why else "")
     if installed_commit(home) != remote:
         return f"exit 0, but the install manifest is not at {remote[:7]}"
     return ""
@@ -340,10 +348,11 @@ def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
 def installer_warnings(said: str) -> str:
     """The installer's warnings, for the end of the last line; empty if none."""
     found = [
-        # The installer's longest warning names five lines and a path.
-        check.clean(line[len(WARN) :], 1000).rstrip(".")
+        # The installer's longest warning names five lines and a path. Output
+        # of a child without its newline can come before the mark.
+        check.clean(line[line.find(WARN) + len(WARN) :], 1000).rstrip(".")
         for line in said.splitlines()
-        if line.startswith(WARN) and line[len(WARN) :].strip()
+        if WARN in line and line[line.find(WARN) + len(WARN) :].strip()
     ]
     if not found:
         return ""
@@ -380,7 +389,7 @@ def apply(home: str, target: str) -> int:
     command = ["bash", script, *installer_args(kit, home)]
     rc, said = run_installer(command, home)
     warned = installer_warnings(said)
-    trouble = installer_trouble(rc, home, remote)
+    trouble = installer_trouble(rc, home, remote, said)
     result, ok = self_check(home)
     span = f"{kit['commit'][:7]} -> {remote[:7]}"
     if trouble or ok is None:

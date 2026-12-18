@@ -252,8 +252,8 @@ def test_apply_names_the_installer_warning_on_its_last_line(kit):
     assert re.fullmatch(
         re.escape(
             f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy. Installer "
-            "warning: CLAUDE.md: kept 1 line of yours that the kit's template does "
-            "not have; they are now under '## Local' at the end of the file (the "
+            "warning: CLAUDE.md: kept 1 line of yours that no version of the kit's "
+            "template has; they are now under '## Local' at the end of the file (the "
             f"old file is in {kit.home}/CLAUDE.md.bak-"
         )
         + r"\d{8}-\d{6}\): 'Merges: ask first'\.",
@@ -320,6 +320,44 @@ def test_installer_warnings_are_named_on_one_line():
         " Installer warnings (7): warning 1; warning 2; warning 3; warning 4; "
         "warning 5; and 2 more above."
     )
+
+
+def test_a_child_that_keeps_the_pipe_open_does_not_hold_the_update(tmp_path):
+    pid = tmp_path / "pid"
+    started = time.monotonic()
+    rc, said = update_py.run_installer(
+        [
+            "sh",
+            "-c",
+            'echo "[install][warn] left a child."; sleep 60 & echo $! > "$0"',
+            str(pid),
+        ],
+        "/nonexistent-home",
+    )
+    try:
+        assert rc == 0
+        assert time.monotonic() - started < 30
+        warned = update_py.installer_warnings(said)
+        assert warned == " Installer warning: left a child."
+    finally:
+        os.kill(int(pid.read_text()), signal.SIGKILL)
+
+
+def test_a_warning_after_output_without_a_newline_is_named():
+    said = "uv: resolve failed[install][warn] serena install failed.\n"
+    assert (
+        update_py.installer_warnings(said)
+        == " Installer warning: serena install failed."
+    )
+
+
+def test_a_stopped_installer_names_its_error():
+    said = "[install] start\n[install][error] python3 is required\n"
+    assert update_py.installer_trouble(1, "/h", "abc", said) == (
+        "failed (exit 1): python3 is required"
+    )
+    said = "[install] start\n"
+    assert update_py.installer_trouble(7, "/h", "abc", said) == "failed (exit 7)"
 
 
 def test_apply_after_a_pull_by_hand(kit):
