@@ -827,11 +827,19 @@ def judged_plan(ctx, name):
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
         why = f"that loop is {outcome_text(st)}"
+    elif not st.get("finished"):
+        why = "loop.py finish has not run on it"
     else:
         n = st["rounds"][-1]["n"]
         data = plan.read(f"plan.r{n}.md")
         if not data or sha256(data) != st["rounds"][-1]["plan_sha256"]:
             why = f"plan.r{n}.md is not the plan that was judged"
+    if why == "loop.py finish has not run on it":
+        raise Exit(
+            2,
+            f"Refused: plan loop {name} is not finished ({why}). Next: loop.py "
+            f"finish --kind plan --name {name}, then the same command.",
+        )
     if why:
         raise Exit(
             2,

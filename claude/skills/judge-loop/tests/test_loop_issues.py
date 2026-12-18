@@ -6,6 +6,7 @@ import json
 import sys
 
 from loop_fixtures import BRANCH, nine, plan_stage
+from loop_issues import LOOP_ISSUE
 
 FAKE_GH = """#!PYTHON
 import json, os, sys
@@ -20,6 +21,10 @@ if args[:2] == ["pr", "list"]:
     path = os.path.join(here, "gh.prs")
     print(open(path).read() if os.path.exists(path) else "[]")
 elif args[:2] == ["issue", "view"]:
+    gone = os.path.join(here, "gh.gone")
+    if os.path.exists(gone) and args[2] in open(gone).read().split():
+        sys.stderr.write("Could not resolve to an issue\\n")
+        sys.exit(1)
     print(json.dumps({"labels": [{"name": "enhancement"}]}))
 elif args[:2] == ["issue", "create"]:
     path = os.path.join(here, "gh.next")
@@ -230,6 +235,17 @@ def test_a_build_after_a_plan_loop_gets_its_settled_and_questions_files(sb):
     assert "[general I9]" in (build / "settled.md").read_text()
 
 
+def test_a_build_waits_for_its_plan_loop_to_finish(sb):
+    sb.start_plan("p2")
+    assert sb.judge({"general": 10}, "plan", "p2").code == 0
+    sb.change("app.py", 3)
+    run = sb.run("start", "build", "--plan-loop", "p2")
+    assert run.code == 2, run
+    assert "Next: loop.py finish --kind plan --name p2," in run.last
+    assert sb.run("finish", "--kind", "plan", "--name", "p2").code == 0
+    assert sb.run("start", "build", "--plan-loop", "p2").code == 0
+
+
 # abandon -------------------------------------------------------------------------
 
 
@@ -346,3 +362,71 @@ def test_leftovers_file_fails_with_the_list_when_gh_fails(sb):
     assert run.code == 3, run
     assert "open item [general I1]" in run.out
     assert "issue" not in sb.state()["items"]["general:I1"]
+
+
+def test_two_questions_each_get_their_issue_line_under_them(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    (sb.loopdir() / "questions.md").write_text("Q: which way?\n\nQ: how fast?\n")
+    fake_gh(sb)
+    assert sb.run("leftovers", "--file").code == 0
+    text = (sb.loopdir() / "questions.md").read_text()
+    assert text == "Q: which way?\nIssue: #100\n\nQ: how fast?\nIssue: #101\n"
+    body = creates(sb)[1]
+    with open(body[body.index("--body-file") + 1]) as fh:
+        assert "how fast?" in fh.read()
+
+
+def test_the_settled_note_is_quoted_in_the_issue(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1")})
+    st = sb.state()
+    st["items"]["general:I1"]["settled"] = {
+        "round": 1,
+        "user_ok": False,
+        "note": f"ask @someone, see {sb.root}/notes",
+        "raised_again": 0,
+    }
+    st["outcome"] = "accepted"
+    sb.put_state(st)
+    fake_gh(sb)
+    assert sb.run("leftovers", "--file").code == 0
+    body = creates(sb)[0]
+    with open(body[body.index("--body-file") + 1]) as fh:
+        text = fh.read()
+    assert "\n    ask @someone" in text
+    assert str(sb.root) not in text
+
+
+def test_the_loop_issue_comes_only_from_a_branch_with_a_type():
+    assert LOOP_ISSUE.match("feat/395-open").group(1) == "395"
+    assert LOOP_ISSUE.match("fix-12-x").group(1) == "12"
+    assert LOOP_ISSUE.match("2026-12-export") is None
+
+
+def test_a_merged_branch_passes_without_its_remote_branch(sb):
+    done_build(sb)
+    fake_gh(sb, prs=[pr(3, "MERGED")])
+    assert sb.run("finish").code == 0
+
+
+def test_a_remote_off_github_skips_the_pull_request_check(sb):
+    done_build(sb)
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    sb.git("remote", "set-url", "origin", "git@gitlab.example.com:o/r.git")
+    run = sb.run("finish")
+    assert run.code == 0, run
+    assert "not on GitHub" in run.out
+
+
+def test_finish_names_an_issue_number_gh_cannot_find(sb):
+    done_build(sb)
+    pushed_with_pr(sb)
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: which way?\nIssue: #21\n")
+    (sb.bin / "gh.gone").write_text("21\n")
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "issue #21: not found" in run.out
+    (sb.bin / "gh.gone").write_text("")
+    assert sb.run("finish").code == 0

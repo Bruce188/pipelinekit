@@ -288,6 +288,7 @@ def test_a_loop_never_takes_another_loops_to_10(sb):
         "matches this plan loop)"
     ) in run.lines
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    assert sb.run("finish", "--kind", "plan", "--name", "p1").code == 0
     sb.change("app.py", 3)
     run = sb.run("start", "build", "--plan-loop", "p1")
     assert run.code == 0, run

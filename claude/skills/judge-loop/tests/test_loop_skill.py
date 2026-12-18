@@ -149,7 +149,7 @@ def test_plan_and_build_go_through_the_agents_step():
 ROWS = {
     "a plan ends in `ask`": [
         (
-            "settle <role> <id> --note <summary>`",
+            "settle <role> <id> --note <summary> --done`",
             "(`--user-ok` for a blocking item",
             "resume --note <summary>`",
             "(with `--rounds N` when no round is left)",
@@ -160,7 +160,7 @@ ROWS = {
     ],
     "`blocked`": [
         (
-            "settle <role> <id> --note <summary> --user-ok`",
+            "settle <role> <id> --note <summary> --done --user-ok`",
             "resume --note <summary> --rounds N`",
         ),
         ("accept --note <summary>`",),
@@ -169,7 +169,7 @@ ROWS = {
     ],
     "a build is `stalled`": [
         (
-            "settle <role> <id> --note <summary>`",
+            "settle <role> <id> --note <summary> --done`",
             "(`--user-ok` for a blocking item",
             "diagnosed --note <summary>`",
         ),
@@ -198,7 +198,10 @@ ROWS = {
         ("start build`",),
     ],
     "a settled item is raised again": [
-        ("settle <role> <id> --note <summary>`", "(`--user-ok` for a blocking item)"),
+        (
+            "settle <role> <id> --note <summary> --done`",
+            "(`--user-ok` for a blocking item)",
+        ),
         (),
     ],
     "a loop is `spent`": [

@@ -802,6 +802,8 @@ def test_an_accepted_plan_edited_later(sb):
     sb.start_plan()
     assert sb.judge({"general": nine("I1")}, "plan", "p1").code == 1
     assert sb.run("accept", "--note", "ok").code == 0
+    assert sb.run("settle", "general", "I1", "--note", "ok", "--done").code == 0
+    assert sb.run("finish", "--kind", "plan", "--name", "p1").code == 0
     plan = sb.loopdir("plan", "p1")
     (plan / "plan.md").write_text("# Changed later\n")
     sb.change()

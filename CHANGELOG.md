@@ -316,8 +316,9 @@ kit used to ship, so those parts are gone.
   `abandon` exits 3 while a follow-up has no issue; and the new `finish` ends a
   finished loop only once every follow-up has an issue and every branch of the
   loop is pushed with a pull request, then lists the issues for the closing
-  report and the pull request. `start build --plan-loop` also copies the plan
-  loop's `questions.md` and `settled.md`.
+  report and the pull request. `finish` also checks each recorded issue number
+  with gh. `start build --plan-loop` needs a plan loop `finish` has passed, and
+  copies its `questions.md` and `settled.md`.
 
 ### File size limit
 

@@ -437,6 +437,7 @@ def plan_stage(sb, name="p1"):
     sb.start_plan(name)
     run = sb.judge({"general": 10}, "plan", name)
     assert run.code == 0, run
+    assert sb.run("finish", "--kind", "plan", "--name", name).code == 0
     return run
 
 

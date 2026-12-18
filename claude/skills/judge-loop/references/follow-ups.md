@@ -9,10 +9,10 @@ clear it.
 
 | Follow-up | Where it lives | Cleared by |
 |---|---|---|
-| owner row: an item whose last row in `changes.md` is `owner:` | `changes.md`, `state.json` | `settle <role> <id> --done` or `--issue N`, or a later `fixed:` row |
-| open item | `state.json` | an issue (`leftovers --file`, or `settle ... --issue N`) |
-| settled item | `settled.md` | `--done` or `--issue N` when it was settled |
-| later item (a closed list's late catch) | `followups.md` | `settle <role> <id> --issue N` |
+| owner row: an item whose last row in `changes.md` is `owner:` | `changes.md`, `state.json` | `settle <role> <id> --note <why>` with `--done` or `--issue N`, or a later `fixed:` row |
+| open item | `state.json` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
+| settled item | `settled.md` | `--done` or `--issue N` when it was settled; `settle` again with `--issue N` later |
+| later item (a closed list's late catch) | `followups.md` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
 | question for the owner | `questions.md` | an `A:` line, or `Issue: #N` |
 | approved but unbuilt decision | `questions.md`, a `Later:` line | `Issue: #N` |
 
@@ -29,9 +29,12 @@ the first `Q:` line counts as one question without an answer.
 - `abandon` exits 3 while any follow-up has no issue.
 - `finish` exits 3 while any follow-up has no issue, and, for a build, while a
   branch of the loop (its own and the other branches of its stack) is not
-  pushed, has commits not pushed, or has no open or merged pull request. A gh
-  that cannot answer counts as no pull request. Without a remote no branch is
-  checked.
+  pushed, has commits not pushed, or has no open or merged pull request (a
+  branch with a merged pull request passes, also when its remote branch is
+  deleted), and while gh cannot find a recorded issue number. A gh that cannot
+  answer counts as no pull request. Without a remote no branch is checked; with
+  a remote off GitHub only the push is.
+- `start build --plan-loop` refuses a plan loop that `finish` has not passed.
 
 ## Filing
 
