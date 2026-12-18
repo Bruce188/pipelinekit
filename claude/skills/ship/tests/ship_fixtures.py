@@ -115,7 +115,11 @@ elif kind == ["pr", "edit"] and "--add-label" in args:
     if state.get("label_error"):
         sys.exit(state["label_error"])
 elif kind == ["issue", "list"]:
+    if state.get("owner_list_error"):
+        sys.exit(state["owner_list_error"])
     print(json.dumps(state.get("owner_issues", [])))
+elif kind == ["issue", "comment"]:
+    print("https://github.com/o/r/issues/8#issuecomment-1")
 elif kind == ["issue", "create"]:
     if state.get("create_error"):
         sys.exit(state["create_error"])

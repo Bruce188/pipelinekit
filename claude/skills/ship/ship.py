@@ -617,9 +617,12 @@ def cmd_record_current(args, repo):
     lines = out.getvalue().splitlines()
     if code == EXIT_STOP:
         # The STOP line stays last: the agent reads it as the answer.
-        rounds = load_record(repo.record_file)["rounds"]
-        found = rounds[-1].get("open") or []
-        lines[-1:-1] = park(repo, stop_reason(rounds), found)
+        try:
+            rounds = load_record(repo.record_file)["rounds"]
+            found = [f for f in rounds[-1].get("open") or [] if isinstance(f, str)]
+            lines[-1:-1] = park(repo, stop_reason(rounds), found)
+        except (ToolError, OSError, ValueError, KeyError, IndexError) as exc:
+            lines[-1:-1] = [f"Could not hand the stop to the owner: {exc}"]
     for line in lines:
         print(line)
     return code

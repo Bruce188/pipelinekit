@@ -683,7 +683,9 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             stop=True,
         )
     if outcome == "abandoned":
-        return judged("fail", "abandoned: /judge-loop (loop.py start build)")
+        return judged(
+            "fail", f"judge loop {folder} abandoned: /judge-loop (loop.py start build)"
+        )
     if outcome not in OUTCOMES or not COMMIT.fullmatch(st["commit"]):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:

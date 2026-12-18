@@ -62,16 +62,44 @@ def test_the_owner_adds_criteria_in_a_comment_and_others_do_not(sb):
     assert found["state"] == "fail" and '"mine"' in found["detail"]
 
 
-def test_a_pull_request_that_names_no_issue_has_no_criteria(sb):
+def test_a_pull_request_that_names_no_issue_is_not_merged(sb):
+    sb.passed()
     sb.state(
         pr=sb.pr(headRefName="feat/thing", body="A change.", closingIssuesReferences=[])
     )
+    done = refused(sb, "criteria", 1)
+    assert last_line(done) == (
+        "Not merged: criteria: the pull request names no issue it closes, so no "
+        "criteria to check: add `Closes #N` for the issue that holds them, or "
+        "`Part of #N`."
+    )
+
+
+def test_an_issue_github_closes_has_its_criteria_read(sb):
+    sb.state(
+        pr=sb.pr(
+            headRefName="feat/thing",
+            body="A change.",
+            closingIssuesReferences=[{"number": 1}],
+        ),
+        criteria={"1": {"body": "- [ ] still to do\n"}},
+    )
     found = gate(sb, "criteria")
-    assert found == {
-        **found,
-        "state": "pass",
-        "detail": "no issue named, so no criteria to read",
-    }
+    assert found["state"] == "fail" and '"still to do"' in found["detail"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "- [x] top\n    - [ ] nested\n",
+        "> - [ ] quoted\n",
+        "- [ ] same as #1\n",
+        "- [ ] see #7\n",
+    ],
+)
+def test_nested_quoted_and_self_named_criteria_count(sb, body):
+    criteria(sb, body)
+    assert gate(sb, "criteria")["state"] == "fail"
 
 
 def test_part_of_an_issue_leaves_its_criteria_open(sb):
@@ -146,7 +174,20 @@ PARKED = "# Report\n\n## F3 (note)\nThe footer is grey.\n\n## Summary\nfine\n"
 
 @pytest.mark.parametrize(
     "found",
-    [PARKED, "- F3: severity note. The footer is grey.\n", "- F3: out of scope\n"],
+    [
+        PARKED,
+        "- F3: severity note. The footer is grey.\n",
+        "- F3: out of scope\n",
+        "| id | severity | what |\n|----|----|----|\n| F3 | note | grey footer |\n",
+        "**F3:** note - the footer is grey\n",
+        "F3: note - the footer is grey\n",
+        "### F3 grey footer\n#### Severity\nnote\n",
+        PARKED + "F3 (note): the body of #409 lists the wrong file\n",
+        PARKED + "F1 fixed, F2 fixed; F3 still open\n",
+        PARKED + "F3: not yet fixed\n",
+        "F3 [note]: the fixed-width font is grey\n",
+        "F3 (out of scope): came in with #210\n",
+    ],
 )
 def test_a_parked_finding_blocks_the_pass(sb, found):
     sb.judged()
@@ -158,7 +199,9 @@ def test_a_parked_finding_blocks_the_pass(sb, found):
     )
 
 
-@pytest.mark.parametrize("line", ["F3: fixed", "F3: filed as #12"])
+@pytest.mark.parametrize(
+    "line", ["F3: fixed", "F3: filed as #12", "- **F3:** fixed in 1a2b3c", "f3: Fixed."]
+)
 def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
     sb.judged()
     report(sb, PARKED + line + "\n")
@@ -197,8 +240,19 @@ def test_an_open_owner_issue_is_not_opened_twice(sb):
     done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
     assert done.returncode == 3
     assert sb.calls("issue create") == []
-    assert "Issue #8 already asks the owner about it." in done.stdout
+    assert "Issue #8 already asks the owner; added this stop to it." in done.stdout
+    [said] = sb.calls("issue comment")
+    assert said[:3] == ["issue", "comment", "8"]
+    assert "pick the colour" in said[-1] and "F2" in said[-1]
     assert last_line(done) == "STOP: pick the colour. Ask the user."
+
+
+def test_no_owner_issue_is_opened_when_the_list_fails(sb):
+    sb.state(owner_list_error="HTTP 503")
+    done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
+    assert done.returncode == 3
+    assert sb.calls("issue create") == []
+    assert "Could not look for an open issue for the owner: HTTP 503" in done.stdout
 
 
 def test_park_names_the_findings_it_holds(sb):

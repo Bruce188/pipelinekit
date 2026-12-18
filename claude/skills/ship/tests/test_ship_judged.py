@@ -579,7 +579,9 @@ def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
 
 def test_an_abandoned_loop(sb):
     sb.judged(outcome="abandoned")
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 def test_a_skip_on_the_head_passes(sb):
@@ -931,7 +933,9 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     assert done.returncode == 0, done.stdout + done.stderr
     done = loop(sb, "abandon", "--note", "not needed")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 # ---------------------------------------------------------------- the docs

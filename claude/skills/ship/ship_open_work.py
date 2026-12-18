@@ -21,25 +21,40 @@ import re
 
 from ship_base import *
 from ship_judged import clean, read_plain
-from ship_links import answer, links, numbers, prose, wanted
+from ship_links import (
+    answer,
+    default_of,
+    github_closes,
+    links,
+    numbers,
+    prose,
+    wanted,
+)
 
-UNTICKED = re.compile(r" {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
-FOLLOW_UP = re.compile(r"(?<![\w&])#\d{1,9}\b")
+UNTICKED = re.compile(r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
+FOLLOW_UP = re.compile(r"(?<![\w&])#(\d{1,9})\b")
 SHOWN = 5
 NEEDS_OWNER = "needs-owner"
 MAX_REPORT = 1024 * 1024
 FINDING = re.compile(r"(?<![\w-])F\d{1,4}(?![\w-])")
 FINDING_START = re.compile(
-    r" {0,3}(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?(?:\*\*|__)?"
-    r"(F\d{1,4})(?![\w-])"
+    r" {0,3}(?:\|[ \t]*)?(#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?"
+    r"(?:\*\*|__)?(F\d{1,4})(?![\w-])"
 )
-HEADING = re.compile(r" {0,3}#{1,6}[ \t]")
+HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
 PARKED = re.compile(
-    r"\bseverity\b\W{0,6}note\b|[(\[]note[)\]]"
+    r"\bseverity\b\W{0,6}note\b|[(\[]note[)\]]|\bF\d{1,4}\W{1,6}note\b"
+    r"|\|[ \t]*note[ \t]*\|"
     r"|\bout of (?:the )?scope\b|\boutside (?:of )?(?:the )?(?:issue'?s? )?scope\b",
     re.I,
 )
-FIXED = re.compile(r"(?<!not )(?<!n't )\bfixed\b", re.I)
+# What clears a finding: a line of its own that says `F3: fixed` or
+# `F3: filed as #12`, not a word in the finding's own text.
+CLEARED = re.compile(
+    r"\W{0,6}(F\d{1,4})[*_]{0,2}[ \t]*:[*_]{0,2}[ \t]*"
+    r"(?:fixed(?:[\W]*$|[ \t]+(?:in|by|at|with)\b)|filed as #\d{1,9}\b)",
+    re.I,
+)
 
 
 # ---------------------------------------------------------------- criteria
@@ -74,16 +89,18 @@ def issue_texts(repo, n):
     return [t for t in texts if isinstance(t, str)], ""
 
 
-def unticked(texts):
+def unticked(texts, own=()):
     """The text of each `- [ ]` line that names no follow-up issue.
 
-    Lines in code and HTML comments do not count, as for the closing keywords.
+    The issue's own number and the pull request's are no follow-up. Lines in
+    code and HTML comments do not count, as for the closing keywords.
     """
+    own = {str(x) for x in own}
     out = []
     for text in texts:
         for line in prose(text).split("\n"):
             m = UNTICKED.fullmatch(line.rstrip())
-            if m and not FOLLOW_UP.search(m.group(1)):
+            if m and not set(FOLLOW_UP.findall(m.group(1))) - own:
                 out.append(m.group(1))
     return out
 
@@ -96,16 +113,23 @@ def criteria_gate(repo, pr):
     if error:
         return criteria("fail", f"cannot read the body of #{number}: {error}")
     issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
+    if pr.get("baseRefName") == default_of(repo):  # only there GitHub closes them
+        closes = github_closes(data, repo.info().get("nameWithOwner") or "")
+        issues += [n for n in closes if n not in issues]
     if not issues:
         if part:
             return criteria("pass", f"part of #{part}: its criteria stay open with it")
-        return criteria("pass", "no issue named, so no criteria to read")
+        return criteria(
+            "fail",
+            "the pull request names no issue it closes, so no criteria to check: "
+            "add `Closes #N` for the issue that holds them, or `Part of #N`",
+        )
     missing = []
     for n in issues:
         texts, error = issue_texts(repo, n)
         if error:
             return criteria("fail", f"cannot read the criteria of #{n}: {error}")
-        missing += [(n, line) for line in unticked(texts)]
+        missing += [(n, line) for line in unticked(texts, (n, number))]
     if not missing:
         return criteria(
             "pass", f"every criterion of {numbers(issues)} is ticked or has an issue"
@@ -135,22 +159,26 @@ def parked_findings(text):
     an issue number: `F3: fixed`, `F3: filed as #12`.
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    sections, order, current = {}, [], None
+    sections, order, current, level = {}, [], None, 7
+    cleared = set()
     for line in lines:
+        done = CLEARED.match(line)
+        if done:
+            cleared.add(done.group(1).upper())
+            continue
         m = FINDING_START.match(line)
+        heading = HEADING.match(line)
         if m:
-            current = m.group(1)
+            current = m.group(2)
+            marks = (m.group(1) or "").strip()
+            level = len(marks) if marks.startswith("#") else 7
             if current not in sections:
                 order.append(current)
                 sections[current] = []
-        elif HEADING.match(line):
-            current = None
+        elif heading and len(heading.group(1)) <= level:
+            current, level = None, 7
         if current:
             sections[current].append(line)
-    cleared = set()
-    for line in lines:
-        if FOLLOW_UP.search(line) or FIXED.search(line):
-            cleared.update(FINDING.findall(line))
     return [
         i for i in order if i not in cleared and PARKED.search("\n".join(sections[i]))
     ]
@@ -186,19 +214,23 @@ def title_for(repo, pr):
 
 
 def open_owner_issue(repo, title):
-    """The number of the open needs-owner issue with this title, or None."""
-    rc, out, _ = repo.gh(
-        "issue", "list", "--state", "open", "--label", NEEDS_OWNER,
+    """(number, error): the open issue with this title, labelled or not."""
+    rc, out, err = repo.gh(
+        "issue", "list", "--state", "open", "--search", f'"{title}" in:title',
         "--json", "number,title", "--limit", "100",
     )  # fmt: skip
+    if rc:
+        return None, answer(err or out, rc).rstrip(".")
     try:
-        found = json.loads(out) if rc == 0 else []
+        found = json.loads(out)
     except ValueError:
-        found = []
-    for item in found if isinstance(found, list) else []:
+        found = None
+    if not isinstance(found, list):
+        return None, "unreadable answer from gh issue list"
+    for item in found:
         if isinstance(item, dict) and item.get("title") == title:
-            return item.get("number")
-    return None
+            return item.get("number"), ""
+    return None, ""
 
 
 def park(repo, reason, findings):
@@ -223,9 +255,26 @@ def park(repo, reason, findings):
         else:
             lines.append(f"Labelled #{number} {NEEDS_OWNER}.")
     title = title_for(repo, pr)
-    known = open_owner_issue(repo, title)
+    known, error = open_owner_issue(repo, title)
+    stuck = ", ".join(clean(str(f), 20) for f in findings) or "none named"
+    if error:
+        lines.append(
+            f"Could not look for an open issue for the owner: {error}. None "
+            "opened: tell the user."
+        )
+        return lines
     if known:
-        lines.append(f"Issue #{known} already asks the owner about it.")
+        note = f"ship stopped again: {clean(reason)}. Stuck findings: {stuck}."
+        rc, out, err = repo.gh("issue", "comment", str(known), "--body", note)
+        if rc:
+            why = answer(err or out, rc).rstrip(".")
+            lines.append(
+                f"Issue #{known} already asks the owner; adding to it failed: {why}."
+            )
+        else:
+            lines.append(
+                f"Issue #{known} already asks the owner; added this stop to it."
+            )
         return lines
     where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
     report = report_file(repo).relative_to(repo.root).as_posix()
@@ -233,12 +282,13 @@ def park(repo, reason, findings):
         [
             f"ship stopped on {where}: {clean(reason)}.",
             "",
-            f"Stuck findings: {', '.join(findings) or 'none named'}. Their steps "
+            f"Stuck findings: {stuck}. Their steps "
             f"and evidence are in the local test report ({report}) of the "
             "checkout that ran the test.",
             "",
-            "The work waits for a decision. Once it is made, run the acceptance "
-            f"test again, and take the {NEEDS_OWNER} label off the pull request.",
+            "The work waits for a decision. Once it is made, take the "
+            f"{NEEDS_OWNER} label off the pull request, close this issue and run "
+            "the acceptance test again.",
         ]
     )
     cmd = ["issue", "create", "--title", title, "--body", body]
@@ -262,13 +312,16 @@ def waiting(repo):
     )  # fmt: skip
     if rc:
         why = answer(err or out, rc).rstrip(".")
-        return [], [f"Waiting for the owner: gh pr list failed: {why}."]
+        return [], [f"Could not list the pull requests that wait for the owner: {why}."]
     try:
         found = json.loads(out)
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return [], ["Waiting for the owner: unreadable answer from gh pr list."]
+        return [], [
+            "Could not list the pull requests that wait for the owner: unreadable "
+            "answer from gh pr list."
+        ]
     rows = [p for p in found if isinstance(p, dict) and type(p.get("number")) is int]
     return [p["number"] for p in rows], [
         f"Waiting for the owner: #{p['number']} {clean(p.get('headRefName'), 80)}"
