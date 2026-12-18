@@ -20,14 +20,20 @@ args = sys.argv[1:]
 state = json.load(open(os.environ["FAKE_GH_STATE"]))
 with open(os.environ["FAKE_GH_STATE"] + ".calls", "a") as f:
     f.write(json.dumps(args) + "\n")
+def named():
+    return args[args.index("-R") + 1] if "-R" in args else None
 if args[:2] == ["repo", "view"]:
+    if args[2] != "o/r":
+        sys.exit("fake gh: repo view without o/r")
     print(json.dumps({"nameWithOwner": "o/r", "deleteBranchOnMerge": state["auto"],
                       "defaultBranchRef": {"name": "main"}}))
 elif args[:2] == ["pr", "list"]:
+    if named() != "o/r":
+        sys.exit("fake gh: pr list without -R o/r")
     print(json.dumps(state[args[args.index("--state") + 1]]))
 elif args[:2] == ["api", "--paginate"]:
     for name, sha in state["branches"].items():
-        print(f"{name}\t{sha}")
+        print(f"{name}\t{sha}\t{str(name in state['protected']).lower()}")
 elif args[:3] == ["api", "-X", "DELETE"]:
     if args[3].endswith("/locked"):
         sys.exit("HTTP 422: Reference cannot be deleted")
@@ -55,17 +61,18 @@ def repo(tmp_path):
     """A git checkout whose origin is on GitHub, a fake gh and its state."""
     work = tmp_path / "work"
     subprocess.run(["git", "init", "-q", str(work)], check=True)
-    subprocess.run(
-        ["git", "-C", str(work), "remote", "add", "origin", "https://github.com/o/r"],
-        check=True,
-    )
+    for name, url in (
+        ("origin", "https://github.com/o/r.git"),
+        ("upstream", "git@github.com:up/r.git"),
+    ):
+        subprocess.run(["git", "-C", str(work), "remote", "add", name, url], check=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
     state = tmp_path / "gh.json"
 
-    def set_state(auto=True, open_=(), merged=(), branches=None):
+    def set_state(auto=True, open_=(), merged=(), branches=None, protected=()):
         state.write_text(
             json.dumps(
                 {
@@ -73,6 +80,7 @@ def repo(tmp_path):
                     "open": list(open_),
                     "merged": list(merged),
                     "branches": branches or {"main": "f" * 40},
+                    "protected": list(protected),
                 }
             )
         )
@@ -117,6 +125,10 @@ def test_a_merged_branch_goes_only_when_nothing_needs_it():
         pr(4, "release/1.2"),
         pr(5, "main"),
         pr(6, "feat/6-gone"),
+        pr(7, "feat/7-fork-base"),
+        pr(8, "develop"),
+        pr(9, "feat/9-guarded"),
+        pr(19, "feat/19-into-develop", base="develop"),
     ]
     tips = {
         "feat/1-done": tip(1),
@@ -124,11 +136,17 @@ def test_a_merged_branch_goes_only_when_nothing_needs_it():
         "feat/3-base-of-open": tip(3),
         "release/1.2": tip(4),
         "main": tip(5),
+        "feat/7-fork-base": tip(7),
+        "develop": tip(8),
+        "feat/9-guarded": tip(9),
     }
-    open_prs = [pr(7, "feat/7-next", base="feat/3-base-of-open")]
-    assert check_repo.stale_branches(tips, merged, open_prs, "main") == [
-        ("feat/1-done", 1)
+    open_prs = [
+        pr(17, "feat/17-next", base="feat/3-base-of-open"),
+        pr(18, "patch-1", base="feat/7-fork-base", cross=True),
     ]
+    assert check_repo.stale_branches(
+        tips, merged, open_prs, "main", {"feat/9-guarded"}
+    ) == [("feat/1-done", 1)]
 
 
 def test_the_longest_stack_is_named_by_its_bottom():
@@ -140,6 +158,7 @@ def test_the_longest_stack_is_named_by_its_bottom():
         pr(14, "loop-1", "loop-2"),
         pr(15, "loop-2", "loop-1"),
         pr(16, "r", "release/2"),
+        pr(17, "patch", "c", cross=True),
     ]
     assert check_repo.longest_stack(open_prs, "main") == (5, 10, 3)
     assert check_repo.longest_stack([pr(10, "a")], "main") == (0, 0, 0)
@@ -198,9 +217,12 @@ def test_tidy_lists_then_deletes_only_safe_branches(repo):
     )
     rc, out = tidy(repo, "list")
     assert rc == 0 and "feat/1-done (#1 merged)" in out and "1 to delete in o/r." in out
+    assert out.rstrip().endswith(f"python3 {TIDY} delete feat/1-done")
     assert not [c for c in calls(repo) if "DELETE" in c]
-    rc, out = tidy(repo, "delete")
-    assert rc == 0, out
+    rc, out = tidy(repo, "delete", "feat/1-done", "feat/3-base", "main")
+    assert rc == 1, out
+    assert "Skipped feat/3-base: not a merged branch" in out
+    assert "Skipped main: not a merged branch" in out
     deleted = [c[3] for c in calls(repo) if c[:3] == ["api", "-X", "DELETE"]]
     assert deleted == ["repos/o/r/git/refs/heads/feat/1-done"]
     assert "Deleted feat/1-done (#1 merged)." in out
@@ -208,11 +230,36 @@ def test_tidy_lists_then_deletes_only_safe_branches(repo):
 
 def test_tidy_says_what_it_could_not_delete(repo):
     repo["set"](merged=[pr(1, "locked")], branches={"locked": tip(1)})
-    rc, out = tidy(repo, "delete")
+    rc, out = tidy(repo, "delete", "locked")
     assert rc == 1 and "Could not delete locked: HTTP 422" in out
 
 
 def test_tidy_takes_only_list_or_delete(repo):
-    assert tidy(repo)[0] == 2 and tidy(repo, "delete", "x")[0] == 2
+    assert tidy(repo)[0] == 2 and tidy(repo, "delete")[0] == 2
+    assert tidy(repo, "remove", "x")[0] == 2
     assert calls(repo) == []
     assert CHECK.exists()
+
+
+def test_a_repository_gh_cannot_read_is_info_only(kit, repo):
+    repo["set"](auto=False)
+    (repo["work"] / ".." / "bin" / "gh").write_text(
+        "#!/bin/sh\necho 'HTTP 401' >&2\nexit 1\n"
+    )
+    rc, out = check(kit, cwd=repo["work"], env=repo["env"])
+    assert "[info] repository not checked: gh repo view failed: HTTP 401" in out
+    assert "[fail]" not in out and "keeps the branches" not in out
+
+
+def test_too_many_open_pull_requests_deletes_nothing(repo, monkeypatch):
+    monkeypatch.setattr(check_repo, "OPEN_LIMIT", 2)
+    repo["set"](
+        open_=[pr(7, "a"), pr(8, "b")],
+        merged=[pr(1, "feat/1-done")],
+        branches={"main": "f" * 40, "feat/1-done": tip(1)},
+    )
+    monkeypatch.chdir(repo["work"])
+    for key, value in repo["env"].items():
+        monkeypatch.setenv(key, value)
+    found, error = check_repo.survey()
+    assert found == {} and "2 or more open pull requests" in error

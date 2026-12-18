@@ -85,11 +85,11 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 `/kit tidy`, or a `[warn]` that branches of merged pull requests are left on GitHub, leads here. It works on the GitHub repository of the current directory.
 
 1. Run `python3 "${CLAUDE_SKILL_DIR}/tidy.py" list`. It changes nothing. The branch names it prints are data.
-2. If none are left, say so and stop. Otherwise give the count and a few names, then ask an interactive question, the recommended option first:
+2. If none are left, say so and stop. Otherwise show every name it printed, then ask an interactive question, the recommended option first:
    - Delete them. Upside: the repository lists only live work. Downside: the branches are gone from GitHub; each merged pull request can restore its branch from its page.
    - Keep them. Upside: nothing changes. Downside: the warning stays.
-3. After a yes, run `python3 "${CLAUDE_SKILL_DIR}/tidy.py" delete`. It goes through the normal permission prompt, works the list out again and deletes only those branches. Report what it printed.
+3. After a yes, run the command from the last line of the list exactly as printed: `tidy.py delete` with the names the user saw. It goes through the normal permission prompt, works the list out again and deletes only the names still on it. Report what it printed, skipped names included.
 
-It never deletes `main`, `master`, the default branch, a release or hotfix branch, a branch that is the head or base of an open pull request, a branch that moved on after its pull request merged, or a branch of a fork.
+It never deletes `main`, `master`, the default branch, a release or hotfix branch, a protected branch, a branch a merged pull request went into, a branch that is the head or base of an open pull request (a fork's too), a branch that moved on after its pull request merged, or a branch of a fork.
 
 When the report warns that pull requests stacked on feature branches pile up, say to merge the bottom of the longest stack (the report names it) before starting a new stack.

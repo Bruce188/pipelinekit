@@ -4,8 +4,8 @@
 
 - kit: `/kit` warns when GitHub keeps the branches of merged pull requests,
   when such branches are left, and when more open pull requests are stacked
-  on feature branches than `PIPELINEKIT_STACK_LIMIT` (10), naming the bottom
-  of the longest stack. `/kit tidy` deletes the left branches after asking.
+  on feature branches than `PIPELINEKIT_STACK_LIMIT` (default 10), naming the bottom
+  of the longest stack. `/kit tidy` deletes the left branches you agree to.
 - ship: after a merge, `ship.py merge` waits for CI on the base branch at
   the merge commit (`--base-timeout`, 900 seconds; 0 skips it). A failed run
   opens an issue assigned to you that links it, and `merge` exits 1.
