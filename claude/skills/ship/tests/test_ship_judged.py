@@ -981,7 +981,7 @@ def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):
     assert gate["state"] == "fail"
     assert gate["detail"] == (
         "waits for the owner, as the project's Owner decides: line asks: "
-        "[general I1] (money): ask the owner, then record the answer with "
+        "[general I1] (money). Ask the owner, then record the answer with "
         "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or --done)"
     )
     assert stops(sb)[0]
@@ -1010,6 +1010,13 @@ def test_a_loop_started_before_the_line_holds_its_open_items(sb):
     gate = judged(sb)
     assert gate["state"] == "fail"
     assert "this loop started before it: [general I1] (untagged)" in gate["detail"]
+
+
+def test_a_loop_started_with_the_line_lets_other_kinds_merge(sb):
+    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    other = {**item("improvement"), "owner_kind": "none"}
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": other})
+    assert judged(sb)["state"] == "pass"
 
 
 def test_an_owner_line_that_is_not_a_list_is_unreadable(sb):

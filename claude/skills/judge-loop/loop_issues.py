@@ -628,20 +628,23 @@ def cmd_finish(args):
             f"{field_text(item['problem'])}"
         )
     st["finished"] = {"commit": ctx.head() or "", "issues": issues}
-    held = ""
+    held = owner = ""
     if waits:
         st["finished"]["waits"] = [key for key, _ in waits]
+        verb = "waits" if len(waits) == 1 else "wait"
         held = (
             f" The pull request stays open: {count(len(waits), 'item')} named "
-            "above wait for the owner, as the project's Owner decides: line asks. "
-            f"Next: {OWNER_NEXT.rstrip('; ')}."
+            f"above {verb} for the owner, as the project's Owner decides: line asks."
         )
+        owner = OWNER_NEXT
     loop.save()
     if not issues:
-        raise Exit(0, f"Finished: no follow-up issue.{held} Next: {after_next(st)}")
+        raise Exit(
+            0, f"Finished: no follow-up issue.{held} Next: {owner}{after_next(st)}"
+        )
     raise Exit(
         0,
         f"Finished: {count(len(issues), 'follow-up issue')} listed above.{held} Next: "
         "list each by number in the closing report and the pull request body, "
-        f"then {after_next(st)}",
+        f"then {owner}{after_next(st)}",
     )

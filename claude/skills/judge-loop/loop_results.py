@@ -357,9 +357,9 @@ def owner_text(st):
 
 
 OWNER_NEXT = (
-    "ask the owner (the question tool), then loop.py settle <role> <id> --note "
-    "<why> with --issue N (its follow-up issue, to leave it for later) or --done "
-    "(fixed) records the answer; "
+    "ask the owner (the question tool) and record the answer with loop.py settle "
+    "<role> <id> --note <why> and --issue N (its follow-up issue, to leave it for "
+    "later) or --done (fixed), then "
 )
 
 
@@ -580,12 +580,12 @@ def done_line(st):
     head += settled_suffix(st)
     left = bool(k or st.get("later"))
     owner = owner_text(st)
-    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
+    steps = f"{finish_step(st, left)}{owner_next(st)}{after_next(st)}"
     return f"{head}.{owner} Next: {steps}"
 
 
 def leftovers_next(st):
-    return f"{finish_step(st, True)}{after_next(st)}"
+    return f"{finish_step(st, True)}{owner_next(st)}{after_next(st)}"
 
 
 def budget_line(st):
@@ -598,7 +598,7 @@ def budget_line(st):
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}.{owner_text(st)} "
-        f"Next: {owner_next(st)}{leftovers_next(st)}"
+        f"Next: {leftovers_next(st)}"
     )
 
 

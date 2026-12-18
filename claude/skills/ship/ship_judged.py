@@ -422,13 +422,13 @@ def loop_owner_kinds(st):
 
 
 def base_owner_kinds(repo, base):
-    """The kinds the Owner decides: lines name where the switch lines count."""
-    kinds = []
+    """The kinds of the Owner decides: line where the switch lines count; the
+    first valid line wins, as it does when a loop starts."""
     for _, text, _ in switch_sources(repo, base):
         for key, value, _, _ in parse_switches(text):
-            if key == "Owner decides" and value:
-                kinds += [k for k in value if k not in kinds]
-    return kinds
+            if key == "Owner decides" and value is not None:
+                return list(value)
+    return []
 
 
 def owner_waits(st, kinds, every=False):
@@ -702,7 +702,7 @@ def outcome_gate(repo, st, head, base, unreadable):
         return judged(
             "fail",
             f"waits for the owner, as the project's Owner decides: line asks{why}: "
-            f"{', '.join(waits)}: ask the owner, then record the answer with "
+            f"{', '.join(waits)}. Ask the owner, then record the answer with "
             "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or "
             "--done)",
             stop=True,

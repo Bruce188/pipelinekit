@@ -70,6 +70,10 @@ any other, so keep a path rule for the files that matter most as well
 `none` does not clear it. A loop started before the line has no tags; the
 ship gate then holds every open item of it for the owner.
 
+`leftovers --file` files these items too, so `--issue N` has a number; in a
+public repository the item is then public before the owner answers. For a kind
+such as security, file its issue by hand where it can stay private.
+
 ## Filing
 
 `loop.py leftovers --file` opens one issue per follow-up with `gh issue

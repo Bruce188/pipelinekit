@@ -91,8 +91,10 @@ def stopped(sb, kind, line=LINE):
 
 WAITS = (
     "Waits for the owner: [general I1] (money), a kind the Owner decides: line "
-    "names; the pull request stays open. Next: ask the owner (the question tool), "
-    "then loop.py settle <role> <id> --note <why> with --issue N"
+    "names; the pull request stays open. Next: loop.py leftovers --file, push the "
+    "branch, open its pull request, loop.py finish, then ask the owner (the "
+    "question tool) and record the answer with loop.py settle <role> <id> --note "
+    "<why> and --issue N"
 )
 
 
@@ -100,7 +102,7 @@ def test_an_open_item_of_a_named_kind_waits_for_the_owner(sb):
     run = stopped(sb, "money")
     assert run.last.startswith("Stopped early by all-nits after round 1: "), run
     assert WAITS in run.last
-    assert run.last.endswith("loop.py finish, then the acceptance test."), run
+    assert run.last.endswith("or --done (fixed), then the acceptance test."), run
     assert sb.state()["items"]["general:I1"]["owner_kind"] == "money"
     assert sb.run("status").last == run.last
 
@@ -124,7 +126,8 @@ def test_finish_names_and_records_what_waits(sb):
     run = sb.run("finish")
     assert run.code == 0, run
     assert "Waits for the owner: [general I1] (money): problem I1" in run.lines, run
-    assert "The pull request stays open" in run.last
+    assert "1 item named above waits for the owner" in run.last
+    assert run.last.count("Next:") == 1
     assert "loop.py settle <role> <id> --note <why>" in run.last
     assert sb.state()["finished"]["waits"] == ["general:I1"]
 
