@@ -964,3 +964,55 @@ def test_the_docs_state_the_limits_of_the_judge_record(rel):
     text = repo_text(rel).lower()
     for words in LIMITS:
         assert words in text, (rel, words)
+
+
+# ---------------------------------------------------------------- Owner decides
+
+OWNER = [{"key": "Owner decides", "value": ["money"], "where": "CLAUDE.md:1"}]
+
+
+def owned(kind="money", **over):
+    return {**item("improvement", **over), "owner_kind": kind}
+
+
+def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": owned()})
+    gate = judged(sb)
+    assert gate["state"] == "fail"
+    assert gate["detail"] == (
+        "waits for the owner: [general I1] (money), a kind the project's Owner "
+        "decides: line names: ask the owner, then record it with /judge-loop "
+        "(loop.py settle <role> <id> --issue N or --done)"
+    )
+    assert stops(sb)[0]
+
+
+WAITS_NOT = {
+    "settled": {
+        "outcome": "budget",
+        "switches": OWNER,
+        "items": {"general:I1": owned(settled=SETTLED)},
+    },
+    "another kind": {
+        "outcome": "budget",
+        "switches": [{**OWNER[0], "value": ["security"]}],
+        "items": {"general:I1": owned()},
+    },
+    "no line": {"outcome": "budget", "items": {"general:I1": owned()}},
+    "accepted": {
+        "outcome": "accepted",
+        "switches": OWNER,
+        "items": {"general:I1": owned()},
+    },
+}
+
+
+@pytest.mark.parametrize("fields", WAITS_NOT.values(), ids=WAITS_NOT.keys())
+def test_what_does_not_wait_for_the_owner(sb, fields):
+    sb.judged(**fields)
+    assert judged(sb)["state"] == "pass"
+
+
+def test_an_owner_kind_that_is_not_text_is_unreadable(sb):
+    sb.judged(outcome="budget", items={"general:I1": owned(kind=3)})
+    assert detail(sb) == UNREADABLE

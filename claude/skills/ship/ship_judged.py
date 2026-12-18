@@ -90,7 +90,7 @@ def show_branch(name):
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|stacks):[ \t]*(.*?)[ \t]*",
+    r"|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -101,7 +101,11 @@ KEYS = {
     "judge growth": "Judge growth",
     "judges": "Judges",
     "stacks": "Stacks",
+    "owner decides": "Owner decides",
 }
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
 # 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
 BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
@@ -156,7 +160,11 @@ def switch_value(key, value):
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in names:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -344,6 +352,8 @@ def items_ok(items):
             return False
         if settled and not is_int(settled.get("raised_again")):
             return False
+        if not isinstance(item.get("owner_kind", ""), str):
+            return False
     return True
 
 
@@ -392,6 +402,23 @@ def open_counts(st):
         if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
     ]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
+
+
+def owner_waits(st):
+    """The open items of a kind the project's Owner decides: line names."""
+    kinds = []
+    for entry in st["switches"]:
+        if entry.get("key") == "Owner decides" and isinstance(entry.get("value"), list):
+            kinds = [k for k in entry["value"] if isinstance(k, str)]
+            break
+    out = []
+    for key, it in sorted(st["items"].items()):
+        settled = it["settled"]
+        still = it["open"] and (not settled or settled["raised_again"])
+        if still and it.get("owner_kind") in kinds:
+            role, _, item_id = key.partition(":")
+            out.append(f"[{clean(role)} {clean(item_id)}] ({clean(it['owner_kind'])})")
+    return out
 
 
 def settled_counts(st):
@@ -631,6 +658,15 @@ def outcome_gate(repo, st, head, base, unreadable):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
+    waits = owner_waits(st) if outcome in ("done", "budget") else []
+    if waits:
+        return judged(
+            "fail",
+            f"waits for the owner: {', '.join(waits)}, a kind the project's Owner "
+            "decides: line names: ask the owner, then record it with /judge-loop "
+            "(loop.py settle <role> <id> --issue N or --done)",
+            stop=True,
+        )
     sha = st["commit"]
     if outcome == "skip":
         if sha != head:

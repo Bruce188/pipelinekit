@@ -106,6 +106,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
+| `Owner decides: money` | Kinds of item that wait for the owner: an open one keeps the pull request of a loop that stopped below 10 open; without one, the open items become issues and it merges |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a

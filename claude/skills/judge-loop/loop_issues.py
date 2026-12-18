@@ -620,13 +620,27 @@ def cmd_finish(args):
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
             if entry["issue"] not in issues:
                 issues.append(entry["issue"])
+    waits = owner_waits(st)
+    for key, item in waits:
+        say(
+            f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
+            f"{field_text(item['problem'])}"
+        )
     st["finished"] = {"commit": ctx.head() or "", "issues": issues}
+    held = ""
+    if waits:
+        st["finished"]["waits"] = [key for key, _ in waits]
+        held = (
+            f" The pull request stays open: {count(len(waits), 'item')} named "
+            "above wait for the owner (Owner decides:); ask the owner, then loop.py "
+            "settle <role> <id> --issue N or --done records the decision."
+        )
     loop.save()
     if not issues:
-        raise Exit(0, f"Finished: no follow-up issue. Next: {after_next(st)}")
+        raise Exit(0, f"Finished: no follow-up issue.{held} Next: {after_next(st)}")
     raise Exit(
         0,
-        f"Finished: {count(len(issues), 'follow-up issue')} listed above. Next: "
+        f"Finished: {count(len(issues), 'follow-up issue')} listed above.{held} Next: "
         "list each by number in the closing report and the pull request body, "
         f"then {after_next(st)}",
     )

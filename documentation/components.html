@@ -1442,7 +1442,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>judged</code></td>
-<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
+<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks, as does an open item of a kind the <code>Owner decides:</code> line names; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
 </tr>
 <tr>
 <td><code>tested</code></td>
@@ -1571,6 +1571,10 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <tr>
 <td><code>Judge to the cap: &lt;paths or kinds&gt;</code></td>
 <td>Work that keeps to the budget, as with no line</td>
+</tr>
+<tr>
+<td><code>Owner decides: money, security</code></td>
+<td>Kinds of item that wait for the owner: the judges tag each item with one, or <code>none</code>; an open item of one keeps the pull request open when the loop stops below 10, and without one the open items become issues and it merges</td>
 </tr>
 </tbody>
 </table>
