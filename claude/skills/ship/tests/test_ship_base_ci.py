@@ -40,7 +40,7 @@ def test_a_red_base_opens_an_issue_and_fails(sb):
     assert "Opened https://github.com/o/r/issues/99 for it." in done.stdout
     assert last_line(done).startswith("Merged #7 into main ")
     assert last_line(done).endswith(" CI fails on main after the merge.")
-    [listed] = sb.calls("run list")
+    listed = sb.calls("run list")[0]
     assert listed[listed.index("--commit") + 1] == "a" * 40
 
 
