@@ -319,6 +319,12 @@ kit used to ship, so those parts are gone.
   report and the pull request. `finish` also checks each recorded issue number
   with gh. `start build --plan-loop` needs a plan loop `finish` has passed, and
   copies its `questions.md` and `settled.md`.
+- An `Owner decides: <kinds>` line in a project's `CLAUDE.md` names the kinds
+  of judge loop item that wait for the owner, such as `money`. The judges tag
+  each item with one of them or `none`. A loop that ends with an open item of a
+  named kind keeps its pull request open: the stop report and
+  `finish` name the item and its kind, and the ship `judged` gate asks the
+  user. Without such an item the open items become issues and it merges.
 
 ### File size limit
 

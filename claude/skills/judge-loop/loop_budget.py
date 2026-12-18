@@ -160,6 +160,16 @@ def rules_off(switches):
     return set()
 
 
+def owner_kinds(switches):
+    """The kinds of item an "Owner decides:" line names, in its order: switch
+    entries as a dict by key or as the list a state keeps."""
+    entries = switches.values() if isinstance(switches, dict) else switches
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("key") == "Owner decides":
+            return list(entry.get("value") or [])
+    return []
+
+
 def start_budget(switches, high_risk):
     """The round cap of a new loop: a "Judge rounds:" line, else 3; at least 5
     for a change that touches security, auth, permissions, data loss or

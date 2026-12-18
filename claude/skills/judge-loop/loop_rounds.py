@@ -183,6 +183,9 @@ def judge_prompt(loop, role, n, mode, agents, rows):
     if n >= 3:
         lines.append(REAL_DEFECT)
     lines.append(SCHEMA_TEXT)
+    kinds = owner_kinds(st["switches"])
+    if kinds:
+        lines.append(OWNER_KIND_RULE.format(kinds=", ".join(kinds)))
     if closed:
         lines.append(LATER_SCHEMA)
     if is_combined(role):
@@ -529,6 +532,9 @@ FIRST_MISS = {
         "such as criterion 2"
     ),
     NOT_A_VERDICT: 'have that judge end with "verdict": "APPROVE" or "CHANGES"',
+    NOT_AN_OWNER_KIND: (
+        'have that judge give each item "owner_kind": "none" or a kind the brief names'
+    ),
     NOT_A_LABEL: (
         'have that judge give each item a "label": "blocker", "should" or "nit"'
     ),
@@ -616,7 +622,8 @@ def cmd_save(args):
     try:
         closed = bool(st.get("closed"))
         ids = open_ids(st, role)
-        result = check_result(data, role, ids, mode, stack_prs(st), closed)
+        kinds = owner_kinds(st["switches"])
+        result = check_result(data, role, ids, mode, stack_prs(st), closed, kinds=kinds)
         reason = why = ""
     except NoScore as err:
         result, reason, why = None, err.reason, err.why
@@ -754,7 +761,16 @@ def stored_results(loop, n):
             old = not meta.get("labels")
             out[role] = (
                 data,
-                check_result(data, role, ids, mode, prs, closed, legacy=old),
+                check_result(
+                    data,
+                    role,
+                    ids,
+                    mode,
+                    prs,
+                    closed,
+                    legacy=old,
+                    kinds=owner_kinds(st["switches"]),
+                ),
             )
         except NoScore as err:
             raise no_score(role, err.reason) from None
@@ -798,6 +814,9 @@ def update_items(st, role, result, n):
             item["label"] = entry["label"]
         else:
             item.pop("label", None)
+        if "owner_kind" in entry:
+            # Kept once given: a later round's "none" does not clear it.
+            item["owner_kind"] = entry["owner_kind"]
         if "pr" in entry:
             item["pr"] = entry["pr"]
         if combined:

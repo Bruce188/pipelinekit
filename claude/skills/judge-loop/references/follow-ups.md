@@ -36,6 +36,45 @@ the first `Q:` line counts as one question without an answer.
   a remote off GitHub only the push is.
 - `start build --plan-loop` refuses a plan loop that `finish` has not passed.
 
+## Items that wait for the owner
+
+A project names the kinds of item its owner decides with one line in its
+`CLAUDE.md` or `.claude/CLAUDE.md` on the base branch, read at `start` like the
+other judge lines:
+
+```
+Owner decides: money, security
+```
+
+A kind is one word of letters, digits and `-`. With the line, the brief names
+the kinds and every judge tags each item `"owner_kind"`: one of them, or
+`"none"`; `save` refuses an item without the tag. When the loop ends below 10
+(its budget or an early stop), or at 10 with improvements left:
+
+- No open item of a named kind: the stop report says `No open item waits for
+  the owner`, each open item becomes an issue as above, and the pull request
+  merges like any other.
+- An open item of a named kind, or a later item of one not settled yet: the
+  stop report and `finish` name the item and its kind, `finish` records it
+  (`finished.waits` in the state), and the ship `judged` gate fails and asks
+  the user, so the pull request stays open. Ask the owner; `settle <role> <id>
+  --note <why>` with `--issue N` (its follow-up issue, to leave it for later)
+  or `--done` (fixed) records the answer and lets it merge.
+
+Without the line nothing waits beyond the release rules and `Merges: ask
+first`. A loop the user accepted (`accept`) does not wait either.
+
+The kind is each judge's call: a money item a judge tags `none` merges like
+any other, so keep a path rule for the files that matter most as well
+(`Judge to 10:`, or a release path). Once an item has a kind, a later round's
+`none` does not clear it. A loop started before the line has no tags; the
+ship gate then holds every open item of it for the owner.
+
+Ask the owner before `leftovers --file`, which files every open item: settled
+first, with `--done` or with `--issue N` for an issue opened in private, an
+item of a kind such as security stays out of a public repository. A plan loop
+holds nothing for the owner; its build loop does.
+
 ## Filing
 
 `loop.py leftovers --file` opens one issue per follow-up with `gh issue

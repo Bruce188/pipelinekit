@@ -51,6 +51,16 @@ def _label(item, name, field):
     return label
 
 
+def _owner_kind(item, field, kinds):
+    """The owner kind of one item: "none" or a kind of the Owner decides: line."""
+    if "owner_kind" not in item:
+        raise NoScore(f"{field}.owner_kind", MISSING)
+    kind = item["owner_kind"]
+    if not isinstance(kind, str) or (kind != "none" and kind not in kinds):
+        raise NoScore(f"{field}.owner_kind", NOT_AN_OWNER_KIND)
+    return kind
+
+
 def _verdict(data, entries):
     """APPROVE or CHANGES; APPROVE holds no blocker and no should item."""
     if "verdict" not in data:
@@ -78,6 +88,7 @@ def check_result(
     prs=(),
     closed=False,
     legacy=False,
+    kinds=(),
 ) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
@@ -89,7 +100,8 @@ def check_result(
     closed: an improvement whose id is not open and each entry of "later" is a
     later item, which does not lower the counted score; "given" keeps the score
     the judge wrote. Each item carries a label and the result a verdict;
-    `legacy` reads a result stored before labels, which may lack both.
+    `legacy` reads a result stored before labels, which may lack both. With
+    `kinds`, the project's Owner decides: line, each item carries "owner_kind".
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -167,6 +179,8 @@ def check_result(
                 raise NoScore(f"{field}.evidence", NO_PLACE)
             if not legacy or "label" in item:
                 entry["label"] = _label(item, name, field)
+            if kinds and _owner_kind(item, field, kinds) != "none":
+                entry["owner_kind"] = item["owner_kind"]
             if "needed_for_10" in item:
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
@@ -304,6 +318,59 @@ def ordered_open(st):
     carried = [x for x in items if x[1]["kind"] != "blocking" and x[1]["first"] < last]
     new = [x for x in items if x[1]["kind"] != "blocking" and x[1]["first"] >= last]
     return blocking + carried + new
+
+
+def item_tag(key):
+    role, _, item_id = key.partition(":")
+    return f"[{role} {item_id}]"
+
+
+def owner_waits(st):
+    """The open items, and the later items not settled, of a kind the project's
+    Owner decides: line names, as (key, item): the pull request waits for the
+    owner while there is one."""
+    kinds = owner_kinds(st["switches"])
+    if not kinds or st.get("kind") == "plan":
+        return []
+    out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
+    for entry in st.get("later") or []:
+        if entry.get("owner_kind") in kinds and not entry.get("decided"):
+            out.append((f"{entry['role']}:{entry['id']}", entry))
+    return out
+
+
+def owner_text(st):
+    """What the stop report says about the Owner decides: line; '' without it."""
+    kinds = owner_kinds(st["switches"])
+    if not kinds or st.get("kind") == "plan":
+        return ""
+    waits = owner_waits(st)
+    if not waits:
+        if not (open_counts(st)[0] or st.get("later")):
+            return ""
+        return f" No open item waits for the owner (Owner decides: {', '.join(kinds)})."
+    tags = ", ".join(f"{item_tag(k)} ({it['owner_kind']})" for k, it in waits)
+    return (
+        f" Waits for the owner: {tags}, a kind the Owner decides: line names; the "
+        "pull request stays open."
+    )
+
+
+OWNER_NEXT = (
+    "ask the owner (the question tool) before anything is filed and record the "
+    "answer with loop.py settle <role> <id> --note <why> and --done (fixed) or "
+    "--issue N (an issue opened for it, in private if it must not be public), then "
+)
+OWNER_AFTER = (
+    "ask the owner (the question tool) and record the answer with loop.py settle "
+    "<role> <id> --note <why> and --issue N (its issue above) or --done (fixed), "
+    "then "
+)
+
+
+def owner_next(st):
+    """The first step of Next: while an item waits for the owner; else ''."""
+    return OWNER_NEXT if owner_waits(st) else ""
 
 
 def field_text(text):
@@ -517,11 +584,13 @@ def done_line(st):
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
     left = bool(k or st.get("later"))
-    return f"{head}. Next: {finish_step(st, left)}{after_next(st)}"
+    owner = owner_text(st)
+    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
+    return f"{head}.{owner} Next: {steps}"
 
 
 def leftovers_next(st):
-    return f"{finish_step(st, True)}{after_next(st)}"
+    return f"{owner_next(st)}{finish_step(st, True)}{after_next(st)}"
 
 
 def budget_line(st):
@@ -533,7 +602,8 @@ def budget_line(st):
         head = f"Stopped early by {stop['rule']} after round {stop['round']}: "
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
-        f"{count(k, 'item')} left{settled_suffix(st)}. Next: {leftovers_next(st)}"
+        f"{count(k, 'item')} left{settled_suffix(st)}.{owner_text(st)} "
+        f"Next: {leftovers_next(st)}"
     )
 
 

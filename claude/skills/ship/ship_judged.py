@@ -90,7 +90,7 @@ def show_branch(name):
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|stacks):[ \t]*(.*?)[ \t]*",
+    r"|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -101,7 +101,11 @@ KEYS = {
     "judge growth": "Judge growth",
     "judges": "Judges",
     "stacks": "Stacks",
+    "owner decides": "Owner decides",
 }
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
 # 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
 BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
@@ -156,7 +160,11 @@ def switch_value(key, value):
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in names:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -298,13 +306,9 @@ def base_blob(repo, spec):
     return done.stdout if done.returncode == 0 else None
 
 
-def off_line(repo, base):
-    """Where `Judge loop: off` stands, or ''.
-
-    The project's files count on the base branch as the remote has it, never in
-    the checkout, so a branch cannot switch the judge off for its own pull
-    request; without a base only the user-level file is read.
-    """
+def switch_sources(repo, base):
+    """The texts switch lines count in, as (file, text, where): the project's
+    files on the base branch as the remote has it, then the user-level file."""
     sources = []
     if base:
         ref = f"refs/remotes/{repo.remote}/{base}"
@@ -317,7 +321,17 @@ def off_line(repo, base):
     data = read_plain(path, MAX_TEXT_FILE)
     if data:
         sources.append((shown, data.decode("utf-8", "replace"), ""))
-    for rel, text, on in sources:
+    return sources
+
+
+def off_line(repo, base):
+    """Where `Judge loop: off` stands, or ''.
+
+    The project's files count on the base branch as the remote has it, never in
+    the checkout, so a branch cannot switch the judge off for its own pull
+    request; without a base only the user-level file is read.
+    """
+    for rel, text, on in switch_sources(repo, base):
         for key, value, number, _ in parse_switches(text):
             if key == "Judge loop" and value == "off":
                 return f"{rel}:{number}{on}"
@@ -343,6 +357,8 @@ def items_ok(items):
         ):
             return False
         if settled and not is_int(settled.get("raised_again")):
+            return False
+        if not isinstance(item.get("owner_kind", ""), str):
             return False
     return True
 
@@ -392,6 +408,49 @@ def open_counts(st):
         if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
     ]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
+
+
+def loop_owner_kinds(st):
+    """The kinds of the loop's Owner decides: line; None when the entry is not
+    a list of text."""
+    for entry in st["switches"]:
+        if entry.get("key") == "Owner decides":
+            value = entry.get("value")
+            ok = isinstance(value, list) and all(isinstance(k, str) for k in value)
+            return value if ok else None
+    return []
+
+
+def base_owner_kinds(repo, base):
+    """The kinds of the Owner decides: line where the switch lines count; the
+    first valid line wins, as it does when a loop starts."""
+    for _, text, _ in switch_sources(repo, base):
+        for key, value, _, _ in parse_switches(text):
+            if key == "Owner decides" and value is not None:
+                return list(value)
+    return []
+
+
+def owner_waits(st, kinds, every=False):
+    """The open items and the later items not settled of a kind in kinds; with
+    every, all of them, for a loop that started before the line."""
+    out = []
+    for key, it in sorted(st["items"].items()):
+        settled = it["settled"]
+        still = it["open"] and (not settled or settled["raised_again"])
+        if still and (every or it.get("owner_kind") in kinds):
+            role, _, item_id = key.partition(":")
+            kind = clean(it.get("owner_kind") or "untagged")
+            out.append(f"[{clean(role)} {clean(item_id)}] ({kind})")
+    for entry in st.get("later") or []:
+        if not isinstance(entry, dict) or entry.get("decided"):
+            continue
+        if every or entry.get("owner_kind") in kinds:
+            kind = clean(entry.get("owner_kind") or "untagged")
+            out.append(
+                f"[{clean(entry.get('role'))} {clean(entry.get('id'))}] ({kind})"
+            )
+    return out
 
 
 def settled_counts(st):
@@ -631,6 +690,23 @@ def outcome_gate(repo, st, head, base, unreadable):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
+    kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
+    if kinds is None:
+        return judged("fail", unreadable)
+    stale = outcome in ("done", "budget") and any(
+        k not in kinds for k in base_owner_kinds(repo, base)
+    )
+    waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
+    if waits:
+        why = " and this loop started before it" if stale else ""
+        return judged(
+            "fail",
+            f"waits for the owner, as the project's Owner decides: line asks{why}: "
+            f"{', '.join(waits)}. Ask the owner, then record the answer with "
+            "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or "
+            "--done)",
+            stop=True,
+        )
     sha = st["commit"]
     if outcome == "skip":
         if sha != head:

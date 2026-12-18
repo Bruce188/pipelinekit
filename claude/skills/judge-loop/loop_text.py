@@ -172,8 +172,14 @@ NOT_A_VERDICT = "not APPROVE or CHANGES"
 NOT_A_LABEL = "not blocker, should or nit"
 WRONG_LIST = "a blocker goes in blocking, should and nit in improvements"
 APPROVE_WITH_CATCH = "APPROVE with a blocker or should item"
+NOT_AN_OWNER_KIND = "not none or a kind of the Owner decides: line"
+OWNER_KIND_RULE = (
+    "This project's owner decides items of these kinds: {kinds}. Give each item "
+    '"owner_kind": the kind it touches, or "none".'
+)
 WHY_PHRASES = (
     MISSING,
+    NOT_AN_OWNER_KIND,
     WRONG_TYPE,
     NOT_A_NUMBER,
     OUT_OF_RANGE,

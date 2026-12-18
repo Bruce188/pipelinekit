@@ -20,7 +20,7 @@ from loop_state import *
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|stacks):[ \t]*(.*?)[ \t]*",
+    r"|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -31,7 +31,11 @@ KEYS = {
     "judge growth": "Judge growth",
     "judges": "Judges",
     "stacks": "Stacks",
+    "owner decides": "Owner decides",
 }
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -68,7 +72,11 @@ def switch_value(key, value):
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in names:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -218,7 +226,9 @@ def read_switches(ctx, base):
     for rel, text, on in sources:
         for key, value, number, dropped in parse_switches(text):
             where = f"{rel}:{number}{on}"
-            what = "a rule" if key == "Judge rules off" else "a role"
+            what = {"Judge rules off": "a rule", "Owner decides": "a kind"}.get(
+                key, "a role"
+            )
             for name in dropped:
                 said.append(
                     f"{where}: {show_name(name, 'a name')} is not {what}: dropped"

@@ -964,3 +964,93 @@ def test_the_docs_state_the_limits_of_the_judge_record(rel):
     text = repo_text(rel).lower()
     for words in LIMITS:
         assert words in text, (rel, words)
+
+
+# ---------------------------------------------------------------- Owner decides
+
+OWNER = [{"key": "Owner decides", "value": ["money"], "where": "CLAUDE.md:1"}]
+
+
+def owned(kind="money", **over):
+    return {**item("improvement", **over), "owner_kind": kind}
+
+
+def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": owned()})
+    gate = judged(sb)
+    assert gate["state"] == "fail"
+    assert gate["detail"] == (
+        "waits for the owner, as the project's Owner decides: line asks: "
+        "[general I1] (money). Ask the owner, then record the answer with "
+        "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or --done)"
+    )
+    assert stops(sb)[0]
+
+
+def test_an_item_raised_again_after_it_was_settled_waits_again(sb):
+    again = {**SETTLED, "raised_again": 2}
+    sb.judged(
+        outcome="budget", switches=OWNER, items={"general:I1": owned(settled=again)}
+    )
+    assert judged(sb)["state"] == "fail"
+
+
+def test_a_later_item_of_an_owner_kind_waits_until_it_is_settled(sb):
+    later = {"round": 1, "judge": "general", "role": "general", "id": "L1"}
+    later["owner_kind"] = "money"
+    sb.judged(outcome="done", switches=OWNER, later=[later])
+    assert "[general L1] (money)" in judged(sb)["detail"]
+    sb.judged(outcome="done", switches=OWNER, later=[{**later, "decided": True}])
+    assert judged(sb)["state"] == "pass"
+
+
+def test_a_loop_started_before_the_line_holds_its_open_items(sb):
+    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    sb.judged(outcome="budget", items={"general:I1": item("improvement")})
+    gate = judged(sb)
+    assert gate["state"] == "fail"
+    assert "this loop started before it: [general I1] (untagged)" in gate["detail"]
+
+
+def test_a_loop_started_with_the_line_lets_other_kinds_merge(sb):
+    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    other = {**item("improvement"), "owner_kind": "none"}
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": other})
+    assert judged(sb)["state"] == "pass"
+
+
+def test_an_owner_line_that_is_not_a_list_is_unreadable(sb):
+    bad = [{**OWNER[0], "value": "money"}]
+    sb.judged(outcome="budget", switches=bad, items={"general:I1": owned()})
+    assert detail(sb) == UNREADABLE
+
+
+WAITS_NOT = {
+    "settled": {
+        "outcome": "budget",
+        "switches": OWNER,
+        "items": {"general:I1": owned(settled=SETTLED)},
+    },
+    "another kind": {
+        "outcome": "budget",
+        "switches": [{**OWNER[0], "value": ["security"]}],
+        "items": {"general:I1": owned()},
+    },
+    "no line": {"outcome": "budget", "items": {"general:I1": owned()}},
+    "accepted": {
+        "outcome": "accepted",
+        "switches": OWNER,
+        "items": {"general:I1": owned()},
+    },
+}
+
+
+@pytest.mark.parametrize("fields", WAITS_NOT.values(), ids=WAITS_NOT.keys())
+def test_what_does_not_wait_for_the_owner(sb, fields):
+    sb.judged(**fields)
+    assert judged(sb)["state"] == "pass"
+
+
+def test_an_owner_kind_that_is_not_text_is_unreadable(sb):
+    sb.judged(outcome="budget", items={"general:I1": owned(kind=3)})
+    assert detail(sb) == UNREADABLE
