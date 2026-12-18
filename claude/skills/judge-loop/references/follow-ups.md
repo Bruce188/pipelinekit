@@ -75,6 +75,36 @@ first, with `--done` or with `--issue N` for an issue opened in private, an
 item of a kind such as security stays out of a public repository. A plan loop
 holds nothing for the owner; its build loop does.
 
+## Work left out
+
+Two kinds of left-out work are not judge items, so they need their issue
+number on their own line:
+
+- A plan's `## Left out` section: one entry per line (an indented line goes
+  with the entry above), each with `(#N)` once its issue is open; `None.`
+  passes. A plan loop whose judges all give 10 while an entry has no number
+  stays open: `round` names each entry and exits 1; add the numbers, then
+  `brief` judges the changed plan again.
+- A builder's side finding (a check it could not run, an unrelated failing
+  test, a bug next to the change): a row `- followup: <what> (#N)` in the build
+  loop's `changes.md`. A round that would end the loop done while a row has no
+  number exits 2, names the row and counts nothing; add the number, then run
+  `round` again.
+
+The first builder works before `start build` makes the loop folder, so it
+lists its rows in its answer; add them to `changes.md` after `start build`.
+
+A loop that ends at its budget names such lines; `finish` exits 3 on a loop that ended at its budget or was accepted while a
+line or row has no number; for a plan it reads the plan that was judged
+(`plan.r<N>.md`), so an unfiled plan cannot be built. The heading may be at
+any level and carry more words (`### Left out (later)`); rows may be numbered,
+indented or bold, and spell it `follow-up`. A plan held at its last round gets
+one more round, as only the numbers are missing.
+
+`status` lists each plan loop that ended done, at its budget or accepted while
+no build loop names it: `plan <name>: judged, not built`. `start build
+--plan-loop <name>` removes the line.
+
 ## Filing
 
 `loop.py leftovers --file` opens one issue per follow-up with `gh issue

@@ -957,6 +957,11 @@ def cmd_round(args):
         stop_after_round(st)
     if stop_at_budget(loop):
         final_line = ""
+    unfiled = unfiled_work(loop) if st["outcome"] == "done" else []
+    if unfiled:
+        hold_unfiled(loop, unfiled)
+        st["outcome"], st["final"] = "open", False
+        st["budget"] = max(st["budget"], rnd["n"] + 1)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
@@ -969,11 +974,17 @@ def cmd_round(args):
     outcome = st["outcome"]
     if st.get("closed") and not was_closed and outcome in UNFINISHED:
         say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
-    if st["budget"] != budget:
+    if st["budget"] != budget and not unfiled:
         say(PAST_BUDGET.format(n=st["budget"]))
     if stop_now(st):
         say(stop_line(st))
+    if unfiled:
+        say_unfiled(loop, unfiled)
+        n = count(len(unfiled), "line")
+        raise Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel))
     if outcome in ("done", "budget"):
+        if outcome == "budget":
+            say_unfiled(loop, unfiled_work(loop))
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled", "spent"):
         say(averages_line(st))

@@ -157,6 +157,8 @@ def cmd_status(args):
         say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
+    for line in unbuilt_plans(ctx):
+        say(line)
     if stop_now(st):
         say(stop_line(st))
     if st["outcome"] != "open":

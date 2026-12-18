@@ -1020,7 +1020,16 @@ def lenient(loop):
     outcome, branch = st.get("outcome"), st.get("branch")
     if not (is_type(outcome, str) and outcome in OUTCOMES and is_type(branch, str)):
         return None
-    return {"outcome": outcome, "branch": branch}
+    plan_loop = st.get("plan_loop")
+    name = plan_loop.get("name") if isinstance(plan_loop, dict) else None
+    plan_loop = name if is_type(name, str) else ""
+    finished = isinstance(st.get("finished"), dict)
+    return {
+        "outcome": outcome,
+        "branch": branch,
+        "plan_loop": plan_loop,
+        "finished": finished,
+    }
 
 
 def left_out(loops, args):
