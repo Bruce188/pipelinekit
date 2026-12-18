@@ -187,6 +187,9 @@ PARKED = "# Report\n\n## F3 (note)\nThe footer is grey.\n\n## Summary\nfine\n"
         PARKED + "F3: not yet fixed\n",
         "F3 [note]: the fixed-width font is grey\n",
         "F3 (out of scope): came in with #210\n",
+        "**F3 grey footer**\n#### Severity\nnote\n",
+        PARKED + "F3: fixed in a later pull request\n",
+        PARKED + "F3: fixed at 200% zoom the menu overlaps\n",
     ],
 )
 def test_a_parked_finding_blocks_the_pass(sb, found):
@@ -200,7 +203,8 @@ def test_a_parked_finding_blocks_the_pass(sb, found):
 
 
 @pytest.mark.parametrize(
-    "line", ["F3: fixed", "F3: filed as #12", "- **F3:** fixed in 1a2b3c", "f3: Fixed."]
+    "line",
+    ["F3: fixed", "F3: filed as #12", "- **F3:** fixed in 1a2b3c4", "f3: Fixed."],
 )
 def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
     sb.judged()

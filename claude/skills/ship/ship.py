@@ -621,8 +621,11 @@ def cmd_record_current(args, repo):
             rounds = load_record(repo.record_file)["rounds"]
             found = [f for f in rounds[-1].get("open") or [] if isinstance(f, str)]
             lines[-1:-1] = park(repo, stop_reason(rounds), found)
-        except (ToolError, OSError, ValueError, KeyError, IndexError) as exc:
-            lines[-1:-1] = [f"Could not hand the stop to the owner: {exc}"]
+        except Exception as exc:  # the STOP line must still be printed
+            from ship_judged import clean
+
+            why = clean(str(exc) or type(exc).__name__, 200)
+            lines[-1:-1] = [f"Could not hand the stop to the owner: {why}"]
     for line in lines:
         print(line)
     return code

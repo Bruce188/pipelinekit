@@ -52,7 +52,9 @@ PARKED = re.compile(
 # `F3: filed as #12`, not a word in the finding's own text.
 CLEARED = re.compile(
     r"\W{0,6}(F\d{1,4})[*_]{0,2}[ \t]*:[*_]{0,2}[ \t]*"
-    r"(?:fixed(?:[\W]*$|[ \t]+(?:in|by|at|with)\b)|filed as #\d{1,9}\b)",
+    r"(?:fixed(?:[ \t]+(?:in|by)[ \t]+(?:[0-9a-f]{7,40}|#\d{1,9})\b)?"
+    r"|filed as #\d{1,9}\b)"
+    r"[\W]*$",
     re.I,
 )
 
@@ -171,7 +173,8 @@ def parked_findings(text):
         if m:
             current = m.group(2)
             marks = (m.group(1) or "").strip()
-            level = len(marks) if marks.startswith("#") else 7
+            # A finding that is no heading itself ends at a top-level heading.
+            level = len(marks) if marks.startswith("#") else 2
             if current not in sections:
                 order.append(current)
                 sections[current] = []
@@ -199,8 +202,8 @@ def parked_refusal(repo):
     return (
         f"{', '.join(left)} in {rel} {'is' if len(left) == 1 else 'are'} a note or "
         "out of scope, and neither fixed nor filed: open an issue for each one and "
-        f"write `{left[0]}: filed as #N` in the report, or `{left[0]}: fixed` once "
-        "it is"
+        f"write `{left[0]}: filed as #N` on a line of its own in the report, or "
+        f"`{left[0]}: fixed` once it is"
     )
 
 
@@ -214,10 +217,10 @@ def title_for(repo, pr):
 
 
 def open_owner_issue(repo, title):
-    """(number, error): the open issue with this title, labelled or not."""
+    """(number, error): your open issue with this title, labelled or not."""
     rc, out, err = repo.gh(
-        "issue", "list", "--state", "open", "--search", f'"{title}" in:title',
-        "--json", "number,title", "--limit", "100",
+        "issue", "list", "--state", "open", "--author", "@me",
+        "--json", "number,title", "--limit", "200",
     )  # fmt: skip
     if rc:
         return None, answer(err or out, rc).rstrip(".")

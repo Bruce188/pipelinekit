@@ -83,7 +83,7 @@ Run it through Bash in these forms only. The only text you add is finding ids an
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" prepare` | before the test: adds `docs/uat/` to `.git/info/exclude` and prints the report and screenshot paths for this branch; needs no `gh` |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" record --result pass --release no` | the test passed for the current commit, and the pull request is not a release (`--release yes`: it is one) |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" record --result fail --open F1 F3` | the test failed; these findings are open |
-| `python3 "${CLAUDE_SKILL_DIR}/ship.py" park --reason "..." --open F2` | stop for the owner: label the pull request `needs-owner` and open an issue that names what waits; exits 3 |
+| `python3 "${CLAUDE_SKILL_DIR}/ship.py" park --reason "..." --open F2` | stop for the owner: label the pull request `needs-owner` and open an issue assigned to you (or comment on the open one) that names what waits; exits 3 |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" wait` | wait until every CI check has a conclusion |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge; `--dry-run` checks the same and shows the command instead of running it |
 
