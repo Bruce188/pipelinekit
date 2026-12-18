@@ -468,10 +468,10 @@ def finish(args, repo, pr):
         print(line)
     from ship_base_ci import base_ci
 
+    done = done if args.stay else f"{done} {update_base(repo, base)}"
     lines, red = base_ci(repo, pr, args.base_timeout)
     for line in lines:
         print(line)
-    done = done if args.stay else f"{done} {update_base(repo, base)}"
     if red:
         print(f"{done} CI fails on {base} after the merge.")
         return EXIT_FAIL

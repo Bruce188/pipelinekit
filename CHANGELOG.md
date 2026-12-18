@@ -6,6 +6,14 @@
   when such branches are left, and when more open pull requests are stacked
   on feature branches than `PIPELINEKIT_STACK_LIMIT` (10), naming the bottom
   of the longest stack. `/kit tidy` deletes the left branches after asking.
+- ship: after a merge, `ship.py merge` waits for CI on the base branch at
+  the merge commit (`--base-timeout`, 900 seconds; 0 skips it). A failed run
+  opens an issue assigned to you that links it, and `merge` exits 1.
+- deploy: a failed health check, errors in the logs or a rollback left to the
+  user open an issue that names the deployment ID.
+- hooks: a commit made while gitleaks is missing is logged as
+  `pre-commit.no-gitleaks`, and the session-start line counts those commits
+  and the overrides logged since the last session.
 - ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
   `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
   `ship.py status` and `merge`.
