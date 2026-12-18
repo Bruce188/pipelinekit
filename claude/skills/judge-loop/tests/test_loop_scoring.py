@@ -106,7 +106,7 @@ def test_save_of_a_skipped_role(sb):
 
 
 def test_a_final_round_with_a_judge_below_ten(sb):
-    sb.two_judges(FIVE)
+    sb.on_base("CLAUDE.md", f"Judges: {FIVE}\nJudge rounds: 5\n")
     sb.start_build()
     tens = {"correctness": 10, "security": 10, "operations": 10, "scope": 10}
     assert sb.judge({**tens, "tests": half("T1")}).code == 1
@@ -330,7 +330,7 @@ def test_the_token_numbers(sb):
         "r1: average 9.0 | general 9 full | items: 1 open, 0 closed, 1 new | "
         "judge tokens: 1000000000 | fix tokens: 0"
     )
-    assert run.lines[:2] == ["Round 1 of 5: average 9.0; general 9 full", line]
+    assert run.lines[:2] == ["Round 1 of 3: average 9.0; general 9 full", line]
     assert (sb.loopdir() / "scorecard.md").read_text() == line + "\n"
 
 

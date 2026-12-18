@@ -39,6 +39,30 @@ def _text(item, key, field):
     return value
 
 
+def _label(item, name, field):
+    """The label of one item: blocker in blocking, should or nit elsewhere."""
+    if "label" not in item:
+        raise NoScore(f"{field}.label", MISSING)
+    label = item["label"]
+    if not isinstance(label, str) or label not in LABELS:
+        raise NoScore(f"{field}.label", NOT_A_LABEL)
+    if (label == "blocker") != (name == "blocking"):
+        raise NoScore(f"{field}.label", WRONG_LIST)
+    return label
+
+
+def _verdict(data, entries):
+    """APPROVE or CHANGES; APPROVE holds no blocker and no should item."""
+    if "verdict" not in data:
+        raise NoScore("verdict", MISSING)
+    verdict = data["verdict"]
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
+        raise NoScore("verdict", NOT_A_VERDICT)
+    if verdict == "APPROVE" and any(e.get("label") in REAL_LABELS for e in entries):
+        raise NoScore("verdict", APPROVE_WITH_CATCH)
+    return verdict
+
+
 def names_a_place(text):
     """True when evidence names a file:line or a section of the plan."""
     if SECTION.search(text):
@@ -47,7 +71,13 @@ def names_a_place(text):
 
 
 def check_result(
-    raw: bytes, role: str, open_ids=(), mode="full", prs=(), closed=False
+    raw: bytes,
+    role: str,
+    open_ids=(),
+    mode="full",
+    prs=(),
+    closed=False,
+    legacy=False,
 ) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
@@ -58,7 +88,8 @@ def check_result(
     item <role>:<id>, with one of its two roles. `closed` says the list is
     closed: an improvement whose id is not open and each entry of "later" is a
     later item, which does not lower the counted score; "given" keeps the score
-    the judge wrote.
+    the judge wrote. Each item carries a label and the result a verdict;
+    `legacy` reads a result stored before labels, which may lack both.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -134,6 +165,8 @@ def check_result(
             }
             if not names_a_place(entry["evidence"]):
                 raise NoScore(f"{field}.evidence", NO_PLACE)
+            if not legacy or "label" in item:
+                entry["label"] = _label(item, name, field)
             if "needed_for_10" in item:
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
@@ -142,6 +175,10 @@ def check_result(
                 entry["pr"] = item_pr(item, f"{field}.pr", prs)
             seen[item_id] = entry
             items[name].append(entry)
+
+    verdict = None
+    if not legacy or "verdict" in data:
+        verdict = _verdict(data, seen.values())
 
     later = items["later"]
     if closed:
@@ -203,6 +240,8 @@ def check_result(
     }
     if closed:
         out.update(later=later, given=given)
+    if verdict:
+        out["verdict"] = verdict
     return out
 
 
@@ -439,6 +478,18 @@ ABANDONED = (
 )
 
 
+def blocked_line(st):
+    stop = stop_now(st)
+    if not stop:
+        return BLOCKED
+    return (
+        f"STOP: stopped early by {stop['rule']} after round {stop['round']}; the "
+        "fixes since that round are not judged. Next: ask the user (the skill's "
+        "options for blocked); then loop.py resume --note to judge them, accept, or "
+        "abandon to split the work."
+    )
+
+
 def open_counts(st):
     items = [it for it in st["items"].values() if effective_open(it)]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
@@ -486,8 +537,12 @@ def leftovers_next(st):
 def budget_line(st):
     k, _ = open_counts(st)
     avg = average_text(st["rounds"][-1]["average"])
+    head = "Budget used: "
+    stop = stop_now(st)
+    if stop:
+        head = f"Stopped early by {stop['rule']} after round {stop['round']}: "
     return (
-        f"Budget used: {count(len(st['rounds']), 'round')}, average {avg}, "
+        f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
         f"{count(k, 'item')} left{settled_suffix(st)}. Next: {leftovers_next(st)}"
     )
 
@@ -512,6 +567,8 @@ def skipped_line(st):
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
+    if outcome == "blocked" and stop_now(loop.st):
+        return Exit(3, blocked_line(loop.st))
     if outcome == "stalled":
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
@@ -520,7 +577,7 @@ def state_exit(loop):
         return Exit(3, spent_line(loop.st))
     return Exit(
         2,
-        f"Refused: this loop ended ({outcome_words(outcome)}). Next: loop.py status.",
+        f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
     )
 
 
@@ -532,6 +589,7 @@ def closing_line(loop):
         "accepted": accepted_line,
         "skip": skipped_line,
         "spent": spent_line,
+        "blocked": blocked_line,
     }
     if st["outcome"] in lines:
         return lines[st["outcome"]](st)
@@ -539,5 +597,4 @@ def closing_line(loop):
         "abandoned": ABANDONED,
         "stalled": STALLED,
         "ask": ASK,
-        "blocked": BLOCKED,
     }[st["outcome"]]

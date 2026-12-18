@@ -321,7 +321,10 @@ def test_the_judge_reads_what_its_brief_names():
         "by its heading, number or quoted name (`plan.md ## Steps`, `criterion 2`). "
         "An answer with an item that names none of these is refused.",
         'Before you give a 10, read the whole work again and answer "read": "full".',
-        "Your score is 10 minus named items",
+        "Label every item. `blocker`: an acceptance criterion is not met",
+        "A request for a test is a nit. It is a should only when you name a "
+        "realistic regression",
+        'End with `"verdict"`: `APPROVE` when you raise no blocker and no should',
         "List every gap you can find in this round, not the top few.",
         "Score in steps of 0.5.",
         "When your brief names the last counted results for your roles, they are "
@@ -395,8 +398,10 @@ def test_the_judge_answer():
         "improvements",
         "still_open",
         "read",
+        "verdict",
     }
+    assert answer["verdict"] in ("APPROVE", "CHANGES")
     assert 0 <= answer["overall"] < 10
     assert answer["overall"] * 2 == int(answer["overall"] * 2)
     for item in answer["blocking"] + answer["improvements"]:
-        assert {"id", "problem", "evidence", "fix", "check"} <= set(item)
+        assert {"id", "label", "problem", "evidence", "fix", "check"} <= set(item)

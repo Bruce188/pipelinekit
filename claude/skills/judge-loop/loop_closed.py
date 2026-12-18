@@ -21,10 +21,13 @@ BLOCKING_KINDS = (
 )
 CLOSED_HEAD = (
     "The list is closed since round {k}: re-check only your open items below and "
-    f"raise a new blocking item only for {BLOCKING_KINDS}."
+    f'raise a new blocking item (label "blocker") only for {BLOCKING_KINDS}.'
 )
 OPEN_LIST = "Your open items, word for word:"
-EMPTY_LIST = "Your open list is empty: give 10 unless you find a new blocking item."
+EMPTY_LIST = (
+    "Your open list is empty: give 10 unless you find a new blocking item (label "
+    '"blocker").'
+)
 CLOSED_CHANGES = (
     "Start from your open items and the delta. Read the delta once and what it "
     "touches; for a single fact outside it, search first and read those lines. A 10 "
@@ -33,7 +36,8 @@ CLOSED_CHANGES = (
 )
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
-    "improvement, counted in the 50 items. An improvement whose id is not one of "
+    "improvement, labelled should or nit, counted in the 50 items. An improvement "
+    "whose id is not one of "
     "your open items is a later item too. A later item never lowers your score; "
     'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
     "not."
@@ -52,7 +56,8 @@ def closed_asks(path):
         "Answer three things:",
         "1. Which of these items are still open: raise each again under its id and "
         'name it in "still_open"; an item you do not raise again is closed.',
-        f'2. New blocking items, under "blocking": only {BLOCKING_KINDS}.',
+        f'2. New blocking items, under "blocking" with the label "blocker": only '
+        f"{BLOCKING_KINDS}.",
         f'3. Later items, under "later": every other gap. They go to {path} as '
         "follow-ups; they do not lower your score and do not keep the loop open. Do "
         "not repeat what that file holds.",
@@ -204,8 +209,7 @@ def cmd_close(args):
     if st["outcome"] not in UNFINISHED:
         raise Exit(
             2,
-            f"Refused: the loop is {outcome_words(st['outcome'])}. "
-            "Next: loop.py status.",
+            f"Refused: the loop is {outcome_text(st)}. Next: loop.py status.",
         )
     if st.get("closed"):
         raise Exit(

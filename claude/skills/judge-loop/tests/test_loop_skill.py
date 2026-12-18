@@ -646,7 +646,7 @@ def test_a_stack_fix_pass_starts_one_fixer_per_pull_request():
         assert words in text, words
     # The fix step points to it, and the sweep's fixes follow it too.
     steps = flat(section(skill(), "Steps"))
-    assert "In a stack: one fixer per pull request (\"Stacks\")." in steps
+    assert 'In a stack: one fixer per pull request ("Stacks").' in steps
     assert (
         "A builder that returns with items left (at about 150 tool calls, or "
         "with a fix that changes more than 200 lines of one file) is followed "
@@ -655,7 +655,7 @@ def test_a_stack_fix_pass_starts_one_fixer_per_pull_request():
     ) in steps
     sweep = flat(section(skill(), "The sweep"))
     assert (
-        "In a stack: one fixer per pull request, as in a fix pass (\"Stacks\"); "
+        'In a stack: one fixer per pull request, as in a fix pass ("Stacks"); '
         "each gets the path of `sweep.md` and the numbers of its own pull "
         "request's items (marked `pr N`), and fixes and records only those."
     ) in sweep
@@ -682,9 +682,10 @@ def test_the_one_fixer_per_pull_request_rule_is_repeated_with_the_stack_rules(re
 def test_the_builder_fix_prompt_hands_on_what_is_left():
     lines = fenced(skill())
     assert lines.count(CALL_CAP) == 1
-    fix = lines.index("Fix these lines and nothing else; then run the project's "
-                      "checks and commit.")
-    assert CALL_CAP in lines[fix:fix + 12]
+    fix = lines.index(
+        "Fix these lines and nothing else; then run the project's checks and commit."
+    )
+    assert CALL_CAP in lines[fix : fix + 12]
     assert lines[lines.index(CALL_CAP) + 1] == (
         "That stop is the one exception to the whole list: an item you return "
         "keeps its place in the order for the fresh fixer."
@@ -722,7 +723,8 @@ CRITERION_3 = (
     "build it on Opus (`kit-builder`)",
     "judged by a fresh Fable agent that did not write it (`kit-judge`)",
     "10 out of 10 with nothing blocking",
-    "at most five judge rounds for a plan and five for a build",
+    "at most three judge rounds for a plan and three for a build, five each for a "
+    "change that touches security, auth, permissions, data loss or concurrency",
     "ask the user every open question in one batch",
     "say in one line what the loop is expected to cost",
     "Small fixes are exempt",

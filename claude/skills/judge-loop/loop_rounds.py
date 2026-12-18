@@ -7,6 +7,7 @@ import json
 import os
 
 import loop_state
+from loop_stops import *
 from loop_sweep import *
 from loop_usage import *
 
@@ -16,10 +17,12 @@ SCHEMA_TEXT = f"""\
 Your whole answer is one JSON object, with no code fence and no text before or
 after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   "judge": your role (optional); "overall": a number from 0 to 10 in steps of 0.5;
+  "verdict": "APPROVE" (no blocker and no should item) or "CHANGES";
   "dimensions": an object of at most 20 names, each a number from 0 to 10 in
   steps of 0.5;
   "blocking" and "improvements": lists, together at most 50 items, each with
   "id" (a capital letter, then at most 19 letters, digits, "_" or "-"; unique),
+  "label" ("blocker" in "blocking", "should" or "nit" in "improvements"),
   "problem", "evidence", "fix" and "check" (strings, not empty, at most 2000
   characters; "check" is the check that proves the fix; "evidence" names a
   place: a file:line such as app.py:42, a plan section such as plan.md ## Steps,
@@ -191,7 +194,8 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
     if closed:
         lines += closed_prompt(loop, role)
-    lines += [TEN_MINUS, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN, HALF_STEPS]
+    lines += [LABEL_RULE, NIT_RULE, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN]
+    lines += [HALF_STEPS, VERDICT_RULE]
     if n >= 3:
         lines.append(REAL_DEFECT)
     lines.append(SCHEMA_TEXT)
@@ -374,6 +378,11 @@ def cmd_brief(args):
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
+    if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
+        write_followups(loop)
+        log_stop(loop)
+        loop.save()
+        raise stopped_exit(loop)
     if not st["pending"]:
         sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
@@ -535,6 +544,18 @@ FIRST_MISS = {
         "such as app.py:42, a plan section such as plan.md ## Steps, or a criterion "
         "such as criterion 2"
     ),
+    NOT_A_VERDICT: 'have that judge end with "verdict": "APPROVE" or "CHANGES"',
+    NOT_A_LABEL: (
+        'have that judge give each item a "label": "blocker", "should" or "nit"'
+    ),
+    WRONG_LIST: (
+        'have that judge put each blocker in "blocking" and each should or nit in '
+        '"improvements"'
+    ),
+    APPROVE_WITH_CATCH: (
+        'have that judge answer "verdict": "CHANGES", since it raised a blocker or '
+        "a should item"
+    ),
 }
 
 
@@ -623,6 +644,7 @@ def cmd_save(args):
         "sha256": sha256(data),
         "misses": misses,
         "mode": mode,
+        "labels": 1,
     }
     if result is not None:
         meta["read"] = result["read"]
@@ -745,7 +767,11 @@ def stored_results(loop, n):
         try:
             prs, closed = stack_prs(st), bool(st.get("closed"))
             ids = open_ids(st, role)
-            out[role] = (data, check_result(data, role, ids, mode, prs, closed))
+            old = not meta.get("labels")
+            out[role] = (
+                data,
+                check_result(data, role, ids, mode, prs, closed, legacy=old),
+            )
         except NoScore as err:
             raise no_score(role, err.reason) from None
         tokens = meta.get("tokens")
@@ -784,6 +810,10 @@ def update_items(st, role, result, n):
             needed=entry["kind"] == "blocking"
             or entry.get("needed_for_10") is not False,
         )
+        if "label" in entry:
+            item["label"] = entry["label"]
+        else:
+            item.pop("label", None)
         if "pr" in entry:
             item["pr"] = entry["pr"]
         if combined:
@@ -878,7 +908,8 @@ def count_round(loop, results):
         st["closed"] = n
     ten = scope_ten(st)
     last = n >= st["budget"] and not ten
-    if not below and not open_blocking and kind == "combined":
+    full_final = wants_full_final(st)
+    if not below and not open_blocking and kind == "combined" and full_final:
         st["outcome"] = "open"
         st["final"] = True
         return COMBINED_FINAL
@@ -915,21 +946,30 @@ def cmd_round(args):
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]
+    was_final = st.get("final")
     final_line = count_round(loop, results)
+    rnd = st["rounds"][-1]
+    rnd["labels"] = label_counts(st)
+    if not final_line and not was_final:
+        stop_after_round(st)
     if stop_at_budget(loop):
         final_line = ""
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
     write_followups(loop)
+    log_round(loop, rnd)
     loop.save(after)
     say(progress_line(st))
-    say(scorecard_line(st, st["rounds"][-1]))
+    say(scorecard_line(st, rnd))
+    say(labels_line(rnd))
     outcome = st["outcome"]
     if st.get("closed") and not was_closed and outcome in UNFINISHED:
         say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
     if st["budget"] != budget:
         say(PAST_BUDGET.format(n=st["budget"]))
+    if stop_now(st):
+        say(stop_line(st))
     if outcome in ("done", "budget"):
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled", "spent"):

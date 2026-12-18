@@ -19,6 +19,7 @@ from loop_fixtures import (
     play,
     result,
     scored,
+    with_labels,
 )
 
 # Outcomes ---------------------------------------------------------------------
@@ -221,7 +222,7 @@ def test_the_closing_lines_of_a_plan(sb):
     run = sb.run("accept", "--note", "good enough", *which)
     assert run.code == 0
     assert run.last == (
-        "Accepted: by the user in round 1 of 5 with 1 item left (0 blocking). Next: "
+        "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). Next: "
         "loop.py leftovers --kind plan --name p3, file each as an issue, "
         + HANDOVER.format(n=1).replace("p1", "p3")
     )
@@ -231,7 +232,7 @@ def test_the_closing_lines_of_a_plan(sb):
 
 
 ACCEPTED_LINE = (
-    "Accepted: by the user in round 1 of 5 with 1 item left (0 blocking). "
+    "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). "
     "Next: loop.py leftovers, file each as an issue, then the acceptance test."
 )
 
@@ -382,7 +383,7 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
     head = (
         "Open: the cause is recorded. "
         if command == "diagnosed"
-        else "Open: the user's answer is recorded, 3 rounds left. "
+        else "Open: the user's answer is recorded, 1 round left. "
     )
     assert run.last == head + fix
     st = sb.state(*which)
@@ -411,8 +412,12 @@ def test_a_blocked_round_shows_its_blocking_item(sb):
         "r1: average 9.0 | general 9 full | items: 2 open, 0 closed, 2 new | "
         "judge tokens: not given | fix tokens: not given"
     )
-    assert run.lines[2] == "Averages: round 1 9.0"
-    assert run.lines[3] == "Judges below 10: general 9"
+    assert run.lines[2] == (
+        "Labels r1: 1 blocker, 1 should, 0 nit; cost: judge tokens unknown, "
+        "fix tokens unknown"
+    )
+    assert run.lines[3] == "Averages: round 1 9.0"
+    assert run.lines[4] == "Judges below 10: general 9"
     assert items_block(run) == [line_of("B1"), line_of("I1")]
 
 
@@ -633,12 +638,14 @@ def accepted_with_items(sb, b=("B1",), i=("I1",), problem=None):
         for entry in blocking + improvements:
             entry.update(problem=problem, evidence=f"{problem} app.py:1", fix=problem)
     data = json.dumps(
-        {
-            "overall": 9,
-            "dimensions": {"fit": 9},
-            "blocking": blocking,
-            "improvements": improvements,
-        }
+        with_labels(
+            {
+                "overall": 9,
+                "dimensions": {"fit": 9},
+                "blocking": blocking,
+                "improvements": improvements,
+            }
+        )
     ).encode()
     assert sb.judge({"general": data}).code == 1
     assert sb.run("accept", "--note", "content").code == 0

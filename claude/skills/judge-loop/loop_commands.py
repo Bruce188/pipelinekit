@@ -42,7 +42,7 @@ def next_text(loop):
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
-        if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
+        if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
@@ -73,6 +73,7 @@ def status_data(loop):
                 "tokens": r.get("tokens", {}),
                 "fix_tokens": r.get("fix_tokens"),
                 "items": r.get("items", {}),
+                "labels": r.get("labels"),
             }
             for r in st["rounds"]
         ],
@@ -96,6 +97,7 @@ def status_data(loop):
         "next": qualify_next(next_text(loop)),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
+        "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
     }
 
@@ -133,8 +135,10 @@ def cmd_status(args):
             say(cost_line(st))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line in data["scorecard"]:
+    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        if labels_line(rnd):
+            say(labels_line(rnd))
     if waiting_line(st):
         say(waiting_line(st))
     if st["pending"]:
@@ -153,6 +157,8 @@ def cmd_status(args):
         say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
+    if stop_now(st):
+        say(stop_line(st))
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
     judges = round_judges(st)
@@ -179,7 +185,7 @@ COMMANDS["status"] = (configure_status, cmd_status)
 def not_apply(loop, command):
     return Exit(
         2,
-        f"Refused: the loop is {outcome_words(loop.st['outcome'])}; {command} does "
+        f"Refused: the loop is {outcome_text(loop.st)}; {command} does "
         "not apply. "
         f"Next: {next_text(loop)}",
     )
@@ -239,7 +245,8 @@ def cmd_resume(args):
         held = lift_wait(loop, args, given(args.note, "--note"))
         tokens = "" if held is None else f" (give the next brief --fix-tokens {held})"
         raise Exit(0, f"Open: the wait is lifted{tokens}. Next: {next_text(loop)}")
-    if st["outcome"] not in ("ask", "blocked", "spent"):
+    stopped = stop_now(st)
+    if st["outcome"] not in ("ask", "blocked", "spent") and not stopped:
         raise not_apply(loop, "resume")
     more = token_amount(args.tokens) if args.tokens is not None else 0
     if more and not st.get("token_budget"):
@@ -270,6 +277,10 @@ def cmd_resume(args):
         st["outcome"] = "open"
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if stopped:
+        passed = st.setdefault("passed_stops", [])
+        if stopped["rule"] not in passed:
+            passed.append(stopped["rule"])
     if over_budget(st):
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
@@ -526,7 +537,7 @@ def cmd_skip(args):
         raise Exit(
             2,
             "Refused: this branch is already judged "
-            f"({outcome_words(old['outcome'])}). "
+            f"({outcome_text(old)}). "
             "Next: the acceptance test.",
         )
     if not size.exempt and not args.user_ok:
