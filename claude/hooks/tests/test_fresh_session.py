@@ -200,14 +200,33 @@ def test_once_per_prompt_then_again_after_growth(home, tmp_path):
         fh.write(json.dumps(prompt("p3")) + "\n" + json.dumps(call(176_000)) + "\n")
     out = run(home, path)
     assert "176k" in out["systemMessage"]
+    assert out["systemMessage"].endswith("Ask Claude for a hand-off to move to one.")
     assert "decision" not in out  # later lines go to the user only
 
 
-def test_after_a_compaction_claude_asks_again(home, tmp_path):
+def test_a_notification_turn_under_the_same_prompt_says_nothing(home, tmp_path):
     path = large(tmp_path)
-    assert run(home, path)["decision"] == "block"
+    assert run(home, path) is not None
     with path.open("a") as fh:
-        fh.write(json.dumps(prompt("p2")) + "\n" + json.dumps(call(120_000)) + "\n")
+        fh.write(json.dumps(notification("x")) + "\n" + json.dumps(call(190_000)))
+    assert run(home, path) is None
+
+
+def append(path, *entries):
+    with path.open("a") as fh:
+        fh.write("".join(json.dumps(e) + "\n" for e in entries))
+
+
+def test_after_a_compaction_claude_asks_again(home, tmp_path):
+    path = transcript(tmp_path, prompt("p1"), call(20_000), call(101_000))
+    assert run(home, path)["decision"] == "block"
+    summary = dict(prompt("c1", "This session is being continued"))
+    summary["isCompactSummary"] = True
+    append(path, summary, prompt("p2"), call(40_000))
+    assert run(home, path) is None  # under the limit
+    append(path, call(105_000))
+    assert run(home, path) is None  # within 25k of the last line
+    append(path, prompt("p3"), call(130_000))
     assert run(home, path)["decision"] == "block"
 
 
