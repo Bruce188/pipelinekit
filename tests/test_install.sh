@@ -348,6 +348,10 @@ merged_is "$(cat "$T/block")" "an edited line in the kit's fenced block did not 
 insert_before "## Base branch detection" $'My notes\n```text'
 reinstall install12
 merged_is $'My notes\n```text' "an unclosed fence took the kit's section with it"
+insert_before "## Design" $'My notes\n```text'
+printf '\n## Local\n\n```sh\nmake\n```\n' >> "$CLAUDE_HOME/CLAUDE.md"
+reinstall install12b
+merged_is $'```sh\nmake\n```\n\nMy notes\n```text' "an unclosed fence ran into a fenced block under '## Local'"
 # A "## Local" line of the user's with kit sections after it, on its own or in
 # a fenced block, does not make those sections the user's.
 insert_before "## Working style" $'## Local\n\nMid rule'

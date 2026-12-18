@@ -259,8 +259,8 @@ def fence(line):
 def units(lines, stops=(), kit=None):
     """(start, end) of each unit: a fenced code block is one; a fence that is
     never closed is a line of its own, as is every other line. So is a fence
-    left open: one whose block runs from a line in stops to its end in kit
-    lines only."""
+    left open: one whose block holds a line in stops with lines after it, from
+    which it runs in kit lines only to its end or to a "## Local" line."""
     out, at = [], 0
     while at < len(lines):
         end, mark = at + 1, fence(lines[at])
@@ -268,8 +268,10 @@ def units(lines, stops=(), kit=None):
             close = next((j for j in range(at + 1, len(lines)) if len(lines[j].strip()) >= len(mark)
                           and set(lines[j].strip()) == {mark[0]}), None)
             if close is not None:
-                stop = next((j for j in range(at + 1, close) if lines[j].rstrip() in stops), None)
-                if stop is None or not all(kit(l) for l in lines[stop:close + 1]):
+                upto = next((j for j in range(at + 1, close) if lines[j].rstrip() == LOCAL), close + 1)
+                stop = [j for j in range(at + 1, min(upto, close)) if lines[j].rstrip() in stops
+                        and any(l.strip() for l in lines[j + 1:min(upto, close)])]
+                if not stop or not all(kit(l) for l in lines[stop[-1]:upto]):
                     end = close + 1
         out.append((at, end))
         at = end
@@ -288,6 +290,7 @@ for text in texts:
         if len(parts) == 3:
             exact.add((parts[0] + os.environ[parts[1]] + parts[2]).rstrip())
         elif len(parts) > 3:
+            exact.add("".join(os.environ[p] if i % 2 else p for i, p in enumerate(parts)).rstrip())
             patterns.add("".join(ANY[p] if i % 2 else re.escape(p) for i, p in enumerate(parts)))
         else:
             exact.add(parts[0])
