@@ -124,11 +124,14 @@ def write_settled(loop):
 
 # Work left out ------------------------------------------------------------------
 
-LEFT_OUT = re.compile(r"#{1,2}\s+left out\b.*", re.I)
-HEADING = re.compile(r"#{1,2}\s")
+LEFT_OUT = re.compile(r"left out\b.*", re.I)
+HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 FILED = re.compile(r"\(#[1-9][0-9]*\)")
 NOTHING = re.compile(r"(?:[-*]\s+)?(?:none|nothing(?: is left out)?)\.?", re.I)
-FOLLOWUP_ROW = re.compile(r"\s*[-*]\s+(?:r[0-9]{1,4}\s+)?followup:\s*\S.*", re.I)
+FOLLOWUP_ROW = re.compile(
+    r"\s*(?:[-*+]|[0-9]{1,3}[.)])\s+(?:r[0-9]{1,4}\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    re.I,
+)
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
 LEFT_OUT_HOLD = (
@@ -141,9 +144,7 @@ FOLLOWUP_HOLD = (
     "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
     "then loop.py round."
 )
-NOT_BUILT = (
-    "plan {name}: judged, not built. Next: loop.py start build --plan-loop {name}"
-)
+NOT_BUILT = "plan {name}: judged, not built. Next: loop.py {step}"
 UNFILED_FINISH = (
     "Refused: {n} left out without an issue. Next: open an issue for each (gh "
     "issue create), add (#N) to the line, then loop.py finish."
@@ -153,13 +154,15 @@ UNFILED_FINISH = (
 def left_out_lines(text):
     """The entries under the plan's `## Left out` heading without an issue
     number, by their first line; an indented line goes with the entry above."""
-    entries, inside = [], False
+    entries, inside, level = [], False, 0
     for raw in text.split("\n"):
         line = raw.rstrip("\r")
-        if HEADING.match(line):
-            inside = bool(LEFT_OUT.fullmatch(line.strip()))
+        head = HEADING.fullmatch(line)
+        if head and not (inside and len(head[1]) > level):
+            inside = bool(LEFT_OUT.fullmatch(head[2].strip()))
+            level = len(head[1])
             continue
-        if not inside or not line.strip() or line.lstrip().startswith("#"):
+        if not inside or not line.strip() or head:
             continue
         if line[0] in " \t" and entries:
             entries[-1][1] += " " + line.strip()
@@ -184,7 +187,9 @@ def unfiled_work(loop):
     """What the loop leaves out without an issue: the plan's left-out lines of
     a plan loop, the followup: rows of a build loop."""
     if loop.kind == "plan":
-        return left_out_lines(loop.text("plan.md"))
+        rounds = loop.st.get("rounds") or []
+        judged = loop.text(f"plan.r{rounds[-1]['n']}.md") if rounds else ""
+        return left_out_lines(judged or loop.text("plan.md"))
     return followup_lines(loop.text("changes.md"))
 
 
@@ -206,16 +211,23 @@ def hold_unfiled(loop, lines):
 def unbuilt_plans(ctx):
     """The plan loops that ended done, at their budget or accepted, that no
     build loop names as its plan loop."""
-    plans, built = [], set()
+    plans, built = {}, set()
     for lp in scan(ctx, load=False):
         st = loop_state.lenient(lp)
         if st is None:
             continue
         if lp.kind == "plan" and st["outcome"] in ("done", "budget", "accepted"):
-            plans.append(lp.name)
-        elif lp.kind == "build":
+            plans[lp.name] = st["finished"]
+        elif lp.kind == "build" and st["outcome"] != "abandoned":
             built.add(st["plan_loop"])
-    return [NOT_BUILT.format(name=name) for name in plans if name not in built]
+    out = []
+    for name, finished in plans.items():
+        if name not in built:
+            step = f"finish --kind plan --name {name}"
+            if finished:
+                step = f"start build --plan-loop {name}"
+            out.append(NOT_BUILT.format(name=name, step=step))
+    return out
 
 
 # Follow-ups ---------------------------------------------------------------------
@@ -678,7 +690,7 @@ def cmd_finish(args):
     unfiled = unfiled_work(loop)
     if unfiled:
         say_unfiled(loop, unfiled)
-        raise Exit(2, UNFILED_FINISH.format(n=count(len(unfiled), "line")))
+        raise Exit(3, UNFILED_FINISH.format(n=count(len(unfiled), "line")))
     entries = follow_ups(loop)
     gaps = [e for e in entries if not e["issue"] and not e["done"]]
     branches = branch_problems(loop)

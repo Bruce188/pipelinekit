@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from loop_fixtures import item, plan_stage, result
@@ -76,7 +77,7 @@ def test_the_scope_role_and_the_builder_ask_for_filed_work():
     planner = (HERE.parents[2] / "agents" / "kit-planner.md").read_text()
     assert "`## Left out`" in planner
     skill = (HERE.parent / "SKILL.md").read_text()
-    assert "followup: rows in <loop>/changes.md" in skill
+    assert "Side findings: answer with followup: <what> (#N)." in skill
 
 
 def test_a_row_written_another_way_is_held_too(sb):
@@ -105,7 +106,7 @@ def test_finish_refuses_a_loop_that_ended_at_its_budget_with_an_unfiled_row(sb):
     assert sb.judge({"general": result(9, improvements=[nit])}).code == 0
     assert sb.state()["outcome"] == "budget"
     run = sb.run("finish")
-    assert run.code == 2, run
+    assert run.code == 3, run
     assert "Follow-up without an issue: - followup: blank rows vanish" in run.out
     assert "then loop.py finish" in run.last
 
@@ -113,3 +114,53 @@ def test_finish_refuses_a_loop_that_ended_at_its_budget_with_an_unfiled_row(sb):
 def test_status_says_how_to_build_an_unbuilt_plan(sb):
     plan_stage(sb, "p1")
     assert "Next: loop.py start build --plan-loop p1" in sb.run("status").out
+
+
+ROWS = [
+    "- follow-up: blank rows vanish",
+    "1. Follow up: blank rows vanish",
+    "+ **followup:** blank rows vanish",
+]
+
+
+def test_rows_a_builder_is_likely_to_write_are_held():
+    import loop_issues
+
+    assert loop_issues.followup_lines("\n".join(ROWS)) == ROWS
+
+
+def test_a_left_out_heading_at_any_level_counts():
+    import loop_issues
+
+    plan = "## Scope\n\n### Left out\n\n- the export page\n\n## Risks\n\n- slow\n"
+    assert loop_issues.left_out_lines(plan) == ["- the export page"]
+
+
+def test_finish_reads_the_plan_that_was_judged(sb):
+    sb.start_plan("p1", plan=PLAN)
+    nit = item("I1", label="nit")
+    assert sb.judge({"general": result(9, improvements=[nit])}, "plan", "p1").code == 0
+    (sb.loopdir("plan", "p1") / "plan.md").write_text("# Plan\n\nstep one\n")
+    run = sb.run("finish", "--kind", "plan", "--name", "p1")
+    assert run.code == 3, run
+    assert "Left out without an issue: - the export page" in run.out
+
+
+def test_a_plan_held_at_its_last_round_gets_one_more(sb):
+    sb.start_plan("p1", plan=PLAN)
+    path = sb.loopdir("plan", "p1") / "state.json"
+    st = json.loads(path.read_text())
+    st["budget"] = 1
+    path.write_text(json.dumps(st))
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 1, run
+    assert "Past the budget" not in run.out
+    assert sb.state("plan", "p1")["budget"] == 2
+
+
+def test_status_asks_to_finish_a_plan_first(sb):
+    sb.start_plan("p1", plan="# Plan\n\nstep one\n\n## Left out\n\nNone.\n")
+    nit = item("I1", label="nit")
+    assert sb.judge({"general": result(9, improvements=[nit])}, "plan", "p1").code == 0
+    out = sb.run("status", "--kind", "plan", "--name", "p1").out
+    assert "Next: loop.py finish --kind plan --name p1" in out

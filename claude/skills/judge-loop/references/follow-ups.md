@@ -91,10 +91,14 @@ number on their own line:
   number exits 2, names the row and counts nothing; add the number, then run
   `round` again.
 
-`finish` refuses a loop that ended at its budget or was accepted while a line
-or row still has no number, so an unfiled plan cannot be built either.
-Headings may carry more words (`## Left out (later)`); rows may be indented,
-start with `*` or capitalise `Followup:`. A plan held at its last round gets
+The first builder works before `start build` makes the loop folder, so it
+lists its rows in its answer; add them to `changes.md` after `start build`.
+
+`finish` exits 3 on a loop that ended at its budget or was accepted while a
+line or row has no number; for a plan it reads the plan that was judged
+(`plan.r<N>.md`), so an unfiled plan cannot be built. The heading may be at
+any level and carry more words (`### Left out (later)`); rows may be numbered,
+indented or bold, and spell it `follow-up`. A plan held at its last round gets
 one more round, as only the numbers are missing.
 
 `status` lists each plan loop that ended done, at its budget or accepted while

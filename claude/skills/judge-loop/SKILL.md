@@ -85,7 +85,7 @@ Start: kit-builder
 Repository: <absolute root>
 Build the plan docs/loops/<name>/plan/plan.r<N>.md on the checked-out work branch.
 Acceptance criteria: docs/loops/<name>/plan/criteria.md. Run the project's checks and commit. Do not push.
-Side findings: followup: rows in <loop>/changes.md.
+Side findings: answer with followup: <what> (#N).
 <in a wave with a runner: A runner runs the full suite and watches CI for the wave.>
 
 Start: kit-builder

@@ -974,7 +974,7 @@ def cmd_round(args):
     outcome = st["outcome"]
     if st.get("closed") and not was_closed and outcome in UNFINISHED:
         say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
-    if st["budget"] != budget:
+    if st["budget"] != budget and not unfiled:
         say(PAST_BUDGET.format(n=st["budget"]))
     if stop_now(st):
         say(stop_line(st))
