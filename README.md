@@ -38,7 +38,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
 | `fresh-session.py` | Stop | When a turn ends with the context over 100k tokens and nothing running in the background: one line with the tokens each call re-sends, where a fresh session from a hand-off note would start and what that saves over the next 100 calls (with the share of the weekly limit when `PIPELINEKIT_WEEKLY_TOKENS` gives it). Claude then writes the note in `docs/loops/` and offers the new session: a session tool when there is one, else a task chip, else the note's path and a command. At most once per prompt; always on. |
-| `session-check.py` | SessionStart `startup` | Quick self-check when a session starts: silent when the install is healthy, one line naming `/kit` when something is broken. One more line counts what waits in the checkout: judge loops that stopped for you, items waiting for your answer and branches whose last ship round failed (`openwork.py`). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
+| `session-check.py` | SessionStart `startup` | Quick self-check when a session starts: silent when the install is healthy, one line naming `/kit` when something is broken. When something waits in the checkout, one more line counts it: judge loops that stopped for you, items waiting for your answer and branches whose last ship round failed (`openwork.py`). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
 
 ### Git hooks
 

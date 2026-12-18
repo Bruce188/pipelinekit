@@ -919,7 +919,7 @@ footer {
 <tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code></td>
-<td>Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names <code>/kit</code>. Never blocks a session. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it off</td>
+<td>Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names <code>/kit</code>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the items waiting for your answer (open <code>owner:</code> items, empty <code>Answer:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>). Never blocks a session. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it off</td>
 </tr>
 </tbody>
 </table>
@@ -1140,7 +1140,7 @@ footer {
 <td><code>session-check.failed</code></td>
 <td><code>session-check</code></td>
 <td>error</td>
-<td>The session-start check could not run: <code>check.py</code> is missing, gave no report or printed more than 1 MB</td>
+<td>The session-start check could not run: <code>check.py</code> is missing, gave no report or printed more than 1 MB; or the open-work count failed or ran out of time</td>
 </tr>
 <tr>
 <td><code>session-check.stopped</code></td>

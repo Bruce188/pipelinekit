@@ -78,7 +78,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 - A `permissions.deny` match and a prompt the user declined leave no trace, so they are not in the report.
 - Activity covers the kit's own hooks, from the first refusal after this version was installed. `PIPELINEKIT_LOG=0` switches the log off; `--quick` leaves the section out.
 - The update check asks the remote at most once a day, while the other checks run, and gives it 5 seconds; offline it says `not checked` and how long ago it asked, and asks again after an hour or with `--refresh`. `PIPELINEKIT_UPDATE_CHECK=0` switches it off; `--quick` leaves it out.
-- `session-check.py` runs this checker with `--quick` when a session starts and prints one line only when something fails, plus one line counting the judge loops, owner questions and failed ship rounds that wait in the checkout (`openwork.py`). `PIPELINEKIT_SESSION_CHECK=0` switches that off.
+- `session-check.py` runs this checker with `--quick` when a session starts and prints one line only when something fails, plus, when something waits, one line counting the judge loops, owner questions and failed ship rounds that wait in the checkout (`openwork.py`). `PIPELINEKIT_SESSION_CHECK=0` switches that off.
 - `fresh-session.py` (Stop) suggests a fresh session from a hand-off note when a turn ends with the context over 100k tokens, and says how many tokens that saves. It has no switch.
 - The Bash sandbox line is part of `--quick` too. Being a `[warn]` at most, it never makes the session-start check speak.
 - The report describes the session it runs in. Another environment (a different WSL distro, an SSH host, a sandboxed session) can differ; run the check there.

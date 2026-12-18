@@ -38,6 +38,7 @@ import time
 
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
+WORK_UNTIL = 4.0  # seconds after the start by which the open-work count ends
 INPUT_WAIT = 1  # seconds for Claude Code's input to end; it is sent at once
 MAX_INPUT = 1_000_000  # bytes; the input is a few hundred
 MAX_OUTPUT = 1_000_000  # bytes; check.py --quick --json prints a few thousand
@@ -177,14 +178,16 @@ def flush():
     print(json.dumps(out))
 
 
-def open_work(data):
-    """openwork.summary() for the folder the session starts in; None on failure."""
+def open_work(data, deadline):
+    """openwork.summary() for the folder the session starts in, by deadline;
+    None on failure."""
     try:
         sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
         import openwork
 
         cwd = data.get("cwd")
-        return openwork.summary(cwd if isinstance(cwd, str) and cwd else os.getcwd())
+        start = cwd if isinstance(cwd, str) and cwd else os.getcwd()
+        return openwork.summary(start, deadline)
     except Stopped:
         raise
     except Exception as exc:
@@ -266,15 +269,16 @@ def main():
         return
     for name in STOP_SIGNALS:
         signal.signal(getattr(signal, name), on_stop_signal)
+    started = time.monotonic()
     data = {}
     try:
         data = hook_input()
         source = data.get("source")
         if isinstance(source, str) and source != "startup":
             return  # a resume, /clear or a compaction: no session starts
-        work = open_work(data)
         adopt_orphans()
         check(data)
+        work = open_work(data, started + WORK_UNTIL)
         if work:
             say(*work)
         flush()
