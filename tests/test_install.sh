@@ -260,7 +260,7 @@ run_preload() { # run_preload <home> <skill>: the skill's !`...` line
 }
 for h in "$CLAUDE_HOME" "$KH"; do
   # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
-  grep -qxF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)' "$h/skills/kit/SKILL.md" ||
+  grep -qxF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan), Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" list)' "$h/skills/kit/SKILL.md" ||
     { echo "test_install: the kit skill's rules changed in $h" >&2; exit 1; }
   # shellcheck disable=SC2016
   grep -qF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), ' "$h/skills/ship/SKILL.md" ||

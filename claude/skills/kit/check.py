@@ -8,9 +8,11 @@ Usage:
 
 Sections: install, changes since install (against the install manifest), a
 live probe of every hook (must block, must allow), the environment, whether
-the remote has a newer kit (asked once a day, never a failure), and the
-activity of the hooks: what they blocked, asked about or failed on in the
-last N days (default 7), read from their event log.
+the remote has a newer kit (asked once a day, never a failure), the GitHub
+repository it runs in (merged branches left behind, stacks of pull requests
+that pile up; warnings at most), and the activity of the hooks: what they
+blocked, asked about or failed on in the last N days (default 7), read from
+their event log.
 `--quick` skips the probes, the update check, the activity and everything slow.
 
 Exit 0 = healthy, 1 = problems found, 2 = the checker itself failed.
@@ -37,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from check_core import *
+    from check_repo import check_repo
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"check.py: cannot load its modules ({e}); install the kit again",
@@ -565,6 +568,7 @@ def run_checks(
     check_environment(c)
     if not quick:
         check_update(c)
+        check_repo(c)
         check_activity(c)
     return c
 

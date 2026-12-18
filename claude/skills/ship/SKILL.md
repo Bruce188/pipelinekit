@@ -116,6 +116,7 @@ The issues of a pull request are the number in its branch name (`<type>/<issue#>
 - A pull request into a branch other than the default one does not close its issue when it merges. GitHub closes issues only on a merge into the default branch.
 - The release pull request, from that branch into the default one, carries the `Closes` lines.
 - In a stack (`feat/5-b -> feat/4-a -> release/1 -> main`), when no pull request from the base into the default branch is open, the next pull request up the stack carries the `Closes` lines on, one hop per merge; only the last one, into the default branch, closes the issues.
+- When `/kit` warns that pull requests stacked on feature branches pile up, merge the bottom of the longest stack (the warning names it) before starting a new stack.
 - A pull request that does only part of its branch's issue says `Part of #N` (or `Refs #N`) instead of `Closes #N`. The `linked` gate passes and says the merge does not close it, and the helper carries no `Closes` line for it.
 
 Into the default branch, the `linked` gate fails until GitHub lists every issue named, and says why for each one; after the merge the helper reads each one again for up to 15 seconds and names those still open. Into another branch, a misspelt keyword fails the gate too; after the merge the helper adds the missing `Closes` lines to the open release pull request when you opened it, and prints them for the user to add when someone else did or when none is open. It never merges, approves or marks that pull request ready.
