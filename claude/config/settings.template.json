@@ -230,6 +230,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/fresh-session.py",
+            "args": [],
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
