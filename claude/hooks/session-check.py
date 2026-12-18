@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""SessionStart hook: check the kit install, speak only when something is wrong.
+"""SessionStart hook: check the kit install and name the open work.
 
 Runs the self-check in quick mode (no probes, well under a second). A healthy
-install, warnings included, prints nothing. Problems print one JSON object: a
-line for the user and a short note for Claude, both naming /kit. Both carry
-the number of problems and no text from the report, so nothing a file holds
-can end up in them.
+install, warnings included, adds nothing. Problems add a line for the user and
+a short note for Claude, both naming /kit. Both carry the number of problems
+and no text from the report, so nothing a file holds can end up in them.
+
+Then openwork.py counts what waits in the checkout the session starts in:
+judge loops that stopped for the owner, items that wait for the owner's answer
+and branches whose last ship round failed. Those counts add one more line.
+With nothing to say it prints nothing; otherwise one JSON object holds every
+line.
 
 It never holds up a session: every path exits 0, a check that takes too long
 is dropped without a word, together with every process it started (on Linux
@@ -152,15 +157,39 @@ def hook_input():
     return data if isinstance(data, dict) else {}
 
 
+NOTES = []  # (line for the user, note for Claude), printed together at the end
+
+
 def say(message, context):
+    NOTES.append((message, context))
+
+
+def flush():
+    if not NOTES:
+        return
     out = {
-        "systemMessage": message,
+        "systemMessage": "\n".join(m for m, _ in NOTES),
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": context,
+            "additionalContext": " ".join(c for _, c in NOTES),
         },
     }
     print(json.dumps(out))
+
+
+def open_work(data):
+    """openwork.summary() for the folder the session starts in; None on failure."""
+    try:
+        sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+        import openwork
+
+        cwd = data.get("cwd")
+        return openwork.summary(cwd if isinstance(cwd, str) and cwd else os.getcwd())
+    except Stopped:
+        raise
+    except Exception as exc:
+        record("session-check.failed", f"open work: {type(exc).__name__}", data)
+        return None
 
 
 def could_not_run(reason, advice, data):
@@ -243,8 +272,12 @@ def main():
         source = data.get("source")
         if isinstance(source, str) and source != "startup":
             return  # a resume, /clear or a compaction: no session starts
+        work = open_work(data)
         adopt_orphans()
         check(data)
+        if work:
+            say(*work)
+        flush()
     except Stopped as exc:
         record("session-check.stopped", f"ended from outside by {exc.name}", data)
 
