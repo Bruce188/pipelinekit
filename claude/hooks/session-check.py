@@ -7,6 +7,12 @@ line for the user and a short note for Claude, both naming /kit. Both carry
 the number of problems and no text from the report, so nothing a file holds
 can end up in them.
 
+It also counts, from the kit's event log, the commits made without a secret
+scan (gitleaks missing) and the guard overrides logged since the last session
+that got this far, and adds them to that line; with none it says nothing. A
+mark in the state directory keeps each one from being counted twice; a first
+run looks back a week.
+
 It never holds up a session: every path exits 0 and a check that takes too
 long is dropped without a word. Its own failures go to the event log as
 `session-check.timeout` and `session-check.failed`, where /kit shows them.
@@ -22,10 +28,14 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
 REPAIR = "The kit's installer is the repair path and the user runs it."
+UNSCANNED = "pre-commit.no-gitleaks"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+LOOK_BACK = 7 * 86400  # seconds a first run looks back
 
 
 def record(rule, reason, data=None):
@@ -47,6 +57,74 @@ def hook_input():
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def logged_events(path):
+    """The unscanned-commit and override events in one log file."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        return
+    for line in lines:
+        if "override" not in line and UNSCANNED not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(event, dict) and isinstance(event.get("ts"), str):
+            yield event
+
+
+def since_last():
+    """(unscanned commits, overrides) logged since the mark; moves the mark on."""
+    try:
+        sys.dont_write_bytecode = True
+        import kitlog
+
+        now = time.strftime(STAMP, time.gmtime())
+        mark_file = os.path.join(kitlog.state_dir(), "seen-by-session-check")
+        try:
+            with open(mark_file, encoding="utf-8") as f:
+                mark = f.read(40).strip()
+            time.strptime(mark, STAMP)
+        except (OSError, ValueError):
+            mark = time.strftime(STAMP, time.gmtime(time.time() - LOOK_BACK))
+        unscanned = overrides = 0
+        newest = mark
+        log = kitlog.log_path()
+        for event in [*logged_events(log + ".1"), *logged_events(log)]:
+            ts = event["ts"]
+            try:
+                time.strptime(ts, STAMP)
+            except ValueError:
+                continue
+            if not mark < ts <= now:
+                continue
+            newest = max(newest, ts)
+            if event.get("rule") == UNSCANNED:
+                unscanned += 1
+            elif event.get("kind") == "override":
+                overrides += 1
+        if newest != mark:
+            fd = os.open(mark_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(newest + "\n")
+        return unscanned, overrides
+    except Exception:
+        return 0, 0
+
+
+def since_text(unscanned, overrides):
+    parts = []
+    if unscanned:
+        commits = "1 commit" if unscanned == 1 else f"{unscanned} commits"
+        parts.append(f"{commits} went in without a secret scan")
+    if overrides:
+        guards = "1 guard was" if overrides == 1 else f"{overrides} guards were"
+        parts.append(f"{guards} overridden")
+    return "since the last session, " + " and ".join(parts) if parts else ""
 
 
 def say(message, context):
@@ -126,14 +204,21 @@ def main():
         reason = f"check.py gave no report, exit {code}"
         could_not_run(reason, "Run /kit to see why.", data)
         return
+    since = since_text(*since_last())
+    logged = (
+        f" The kit's event log shows that, {since}; /kit lists them." if since else ""
+    )
     if not fails:
+        if since:
+            say(f"pipelinekit: {since}. Run /kit for the log.", logged.strip())
         return
     found = "1 problem" if len(fails) == 1 else f"{len(fails)} problems"
+    also = f"; {since}" if since else ""
     say(
-        f"pipelinekit: {found} in this install. Run /kit for the report.",
+        f"pipelinekit: {found} in this install{also}. Run /kit for the report.",
         f"The pipelinekit session-start check found {found} in the kit install, "
         f"so some of its guard hooks may not be working. /kit gives the report. "
-        f"{REPAIR}",
+        f"{REPAIR}{logged}",
     )
 
 

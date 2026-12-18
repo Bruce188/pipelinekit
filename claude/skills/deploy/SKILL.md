@@ -29,6 +29,7 @@ Read only the reference for the detected provider. If more than one matches, or 
    2. Hit the health endpoint, `/health` or `/healthz`, rather than `/`.
    3. Read the error logs since the deploy started.
    4. Report the URL, the deployment ID and the status.
+   5. If the health check failed, the logs show errors, or a rollback is left for the user to do by hand, open an issue so it is not lost when the chat ends: `gh issue create --assignee @me --title "Deploy <deployment ID> to <environment>: <what failed>"`, with the URL, the deployment ID, what failed (no secrets or env values from the logs) and the rollback steps. Name the issue in the report. A clean deploy opens none. Without a GitHub remote, say in the report that nothing tracks the problem.
 7. **Rollback** means returning to a known-good deployment or image, never a force push. Some providers only offer rollback in the dashboard. When that is the case, say so and give the user the steps.
 
 ## 3. Trading bots: never run two at once

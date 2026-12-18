@@ -54,6 +54,23 @@ elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
         rows = [json.loads(x) for x in open(log)]
         bodies += [row for row in rows if row["number"] == args[2]]
     print(json.dumps({"body": bodies[-1]["body"]}))
+elif kind == ["pr", "view"] and args[-2:] == ["--json", "mergeCommit"]:
+    print(json.dumps({"mergeCommit": {"oid": state.get("merge_oid", "a" * 40)}}))
+elif kind == ["run", "list"]:
+    if state.get("run_list_error"):
+        sys.exit(state["run_list_error"])
+    green = {"databaseId": 1, "status": "completed", "conclusion": "success"}
+    if state.get("note_branch"):
+        import subprocess
+        now = subprocess.run(["git", "branch", "--show-current"], capture_output=True)
+        with open(os.path.join(d, "branch_at_run_list"), "ab") as f:
+            f.write(now.stdout)
+    counter = os.path.join(d, "run_lists")
+    n = int(open(counter).read()) if os.path.exists(counter) else 0
+    with open(counter, "w") as f:
+        f.write(str(n + 1))
+    seq = state.get("base_runs_seq") or [state.get("base_runs", [green])]
+    print(json.dumps(seq[min(n, len(seq) - 1)]))
 elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
@@ -273,6 +290,7 @@ class Sandbox:
         (self.fake / "state.json").write_text(json.dumps(state))
         # A new state starts its sequence of pull request views again.
         (self.fake / "views").unlink(missing_ok=True)
+        (self.fake / "run_lists").unlink(missing_ok=True)
 
     def ship(self, *args, timeout=300, **env):
         """Run ship.py; a merge settles in 0.2 s here unless the test says more."""
