@@ -122,6 +122,89 @@ def write_settled(loop):
     loop.write("settled.md", text)
 
 
+# Work left out ------------------------------------------------------------------
+
+LEFT_OUT = re.compile(r"##\s+left out", re.I)
+HEADING = re.compile(r"#{1,2}\s")
+FILED = re.compile(r"\(#[1-9][0-9]*\)")
+NOTHING = re.compile(r"(?:[-*]\s+)?(?:none|nothing(?: is left out)?)\.?", re.I)
+FOLLOWUP_ROW = re.compile(r"- (?:r[0-9]{1,4} )?followup: \S.*")
+LEFT_OUT_LINE = "Left out without an issue: {line}"
+FOLLOWUP_LINE = "Follow-up without an issue: {line}"
+LEFT_OUT_HOLD = (
+    "Not done: {n} of the plan's left-out work has no issue ({rel}/plan.md, "
+    "## Left out). Next: open an issue for each (gh issue create), add (#N) to "
+    "the line, then loop.py brief."
+)
+FOLLOWUP_HOLD = (
+    "Refused: {n} of {rel}/changes.md has no issue, so the loop cannot end "
+    "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
+    "then loop.py round."
+)
+NOT_BUILT = "plan {name}: judged, not built"
+
+
+def left_out_lines(text):
+    """The entries under the plan's `## Left out` heading without an issue
+    number, by their first line; an indented line goes with the entry above."""
+    entries, inside = [], False
+    for raw in text.split("\n"):
+        line = raw.rstrip("\r")
+        if HEADING.match(line):
+            inside = bool(LEFT_OUT.fullmatch(line.strip()))
+            continue
+        if not inside or not line.strip():
+            continue
+        if line[0] in " \t" and entries:
+            entries[-1][1] += " " + line.strip()
+        else:
+            entries.append([line.strip(), line.strip()])
+    return [
+        first
+        for first, whole in entries
+        if not FILED.search(whole) and not NOTHING.fullmatch(whole)
+    ]
+
+
+def followup_lines(text):
+    """The followup: rows of changes.md without an issue number."""
+    rows = (line.rstrip("\r") for line in text.split("\n"))
+    return [r for r in rows if FOLLOWUP_ROW.fullmatch(r) and not FILED.search(r)]
+
+
+def unfiled_work(loop):
+    """What the loop leaves out without an issue: the plan's left-out lines of
+    a plan loop, the followup: rows of a build loop."""
+    if loop.kind == "plan":
+        return left_out_lines(loop.text("plan.md"))
+    return followup_lines(loop.text("changes.md"))
+
+
+def hold_unfiled(loop, lines):
+    """Name each line; a build loop stops here, before its round is counted."""
+    form = LEFT_OUT_LINE if loop.kind == "plan" else FOLLOWUP_LINE
+    for line in lines:
+        say(form.format(line=clean(line)))
+    if loop.kind == "build":
+        rows = count(len(lines), "followup: row")
+        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel))
+
+
+def unbuilt_plans(ctx):
+    """The plan loops that ended done, at their budget or accepted, that no
+    build loop names as its plan loop."""
+    plans, built = [], set()
+    for lp in scan(ctx, load=False):
+        st = loop_state.lenient(lp)
+        if st is None:
+            continue
+        if lp.kind == "plan" and st["outcome"] in ("done", "budget", "accepted"):
+            plans.append(lp.name)
+        elif lp.kind == "build":
+            built.add(st["plan_loop"])
+    return [NOT_BUILT.format(name=name) for name in plans if name not in built]
+
+
 # Follow-ups ---------------------------------------------------------------------
 
 

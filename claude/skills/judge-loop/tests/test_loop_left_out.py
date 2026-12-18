@@ -1,0 +1,79 @@
+"""Work a plan or a builder leaves out needs an issue before the loop ends done."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from loop_fixtures import plan_stage
+
+HERE = Path(__file__).resolve().parent
+PLAN = """# Plan
+
+step one
+
+## Left out
+
+- the export page, which the
+  importer needs first
+- the importer (#12)
+
+## Risks
+
+- none
+"""
+
+
+def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
+    sb.start_plan("p1", plan=PLAN)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 1, run
+    assert "Left out without an issue: - the export page, which the" in run.out
+    assert "importer (#12)" not in run.out
+    assert "add (#N) to the line" in run.last
+    assert sb.state("plan", "p1")["outcome"] == "open"
+    plan = sb.loopdir("plan", "p1") / "plan.md"
+    plan.write_text(PLAN.replace("needs first\n", "needs first (#13)\n"))
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 0, run
+    assert sb.state("plan", "p1")["outcome"] == "done"
+
+
+def test_a_plan_that_leaves_nothing_out_ends_done(sb):
+    sb.start_plan("p1", plan="# Plan\n\nstep one\n\n## Left out\n\nNone.\n")
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    assert sb.state("plan", "p1")["outcome"] == "done"
+
+
+def test_a_build_with_a_followup_row_without_an_issue_does_not_end_done(sb):
+    sb.start_build()
+    changes = sb.loopdir() / "changes.md"
+    changes.write_text("- followup: the importer drops blank rows\n")
+    run = sb.judge({"general": 10})
+    assert run.code == 2, run
+    assert "Follow-up without an issue: - followup: the importer drops" in run.out
+    assert "changes.md" in run.last
+    assert sb.state()["outcome"] == "open"
+    changes.write_text("- followup: the importer drops blank rows (#21)\n")
+    run = sb.run("round")
+    assert run.code == 0, run
+    assert sb.state()["outcome"] == "done"
+
+
+def test_status_names_a_plan_that_was_judged_but_not_built(sb):
+    plan_stage(sb, "p1")
+    assert "plan p1: judged, not built" in sb.run("status").out
+    sb.change("app.py", 3)
+    assert sb.run("start", "build", "--plan-loop", "p1").code == 0
+    assert "judged, not built" not in sb.run("status").out
+
+
+def test_the_scope_role_and_the_builder_ask_for_filed_work():
+    scope = (HERE.parent / "roles" / "scope.md").read_text()
+    assert "`follow_ups`: work left out is filed" in scope
+    builder = (HERE.parents[2] / "agents" / "kit-builder.md").read_text()
+    assert "- followup: <what> (#N)" in builder
+    assert "`changes.md`" in builder
+    planner = (HERE.parents[2] / "agents" / "kit-planner.md").read_text()
+    assert "`## Left out`" in planner
+    skill = (HERE.parent / "SKILL.md").read_text()
+    assert "followup: rows in <loop>/changes.md" in skill

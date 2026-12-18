@@ -325,6 +325,12 @@ kit used to ship, so those parts are gone.
   item of a named kind keeps its pull request open: the stop report and
   `finish` name the item and its kind, and the ship `judged` gate asks the
   user. Without such an item the open items become issues and it merges.
+- Left-out work needs an issue too. A plan loop does not end done while an
+  entry of the plan's `## Left out` section has no `(#N)`, nor a build loop
+  while a `- followup:` row of its `changes.md` has none; `round` names each.
+  The planner and builder prompts name both places, the scope judge scores
+  `follow_ups` on filed work, and `status` lists a plan loop that was judged
+  but has no build loop as `plan <name>: judged, not built`.
 
 ### File size limit
 

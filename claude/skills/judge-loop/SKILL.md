@@ -85,6 +85,7 @@ Start: kit-builder
 Repository: <absolute root>
 Build the plan docs/loops/<name>/plan/plan.r<N>.md on the checked-out work branch.
 Acceptance criteria: docs/loops/<name>/plan/criteria.md. Run the project's checks and commit. Do not push.
+Side findings: followup: rows in <loop>/changes.md.
 <in a wave with a runner: A runner runs the full suite and watches CI for the wave.>
 
 Start: kit-builder
@@ -160,7 +161,7 @@ The table is read twice: by the expected change when the work starts, and by the
 `start` checks that the four agent files and the role files are installed, else exits 2 (`Next: run /kit.`).
 
 - `--agents kit` (the default): start `kit-planner`, `kit-builder`, `kit-judge` and `kit-sweeper` by name. An agent file in the project wins over the user's of the same name, so `start` and every `brief` stop (exit 3) when a file under the project's `.claude/agents/` has a kit agent's name, or cannot be checked (a link, over 64 kB, or a file or folder that cannot be read).
-- `--agents fallback`: for a session whose agent list does not show the `kit-*` agents. Judge: the general agent with model `fable`; planner and builder: the general agent with model `opus`; the sweep: the general agent on the builder's model. Each prompt starts with the line that names the installed agent file; `brief` writes it into the judges' and the sweep's prompts itself. A project agent named `general-purpose` (by file name or `name:` in its front matter) would take the fallback's place, so `start` and `brief` stop (exit 3) and ask the user to rename it. A project agent file or folder that cannot be read is passed over with a note naming its path.
+- `--agents fallback`: for a session whose agent list does not show the `kit-*` agents. Judge: the general agent with model `fable`; planner and builder: with model `opus`; the sweep: on the builder's model. Each prompt starts with the line that names the installed agent file; `brief` writes it into the judges' and the sweep's prompts itself. A project agent named `general-purpose` (by file name or `name:` in its front matter) would take the fallback's place, so `start` and `brief` stop (exit 3) and ask the user to rename it. A project agent file or folder that cannot be read is passed over with a note naming its path.
 
 Agents load at session start: after an install, start a new session.
 
