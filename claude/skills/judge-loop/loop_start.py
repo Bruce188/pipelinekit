@@ -827,18 +827,32 @@ def judged_plan(ctx, name):
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
         why = f"that loop is {outcome_text(st)}"
+    elif not st.get("finished"):
+        why = "loop.py finish has not run on it"
     else:
         n = st["rounds"][-1]["n"]
         data = plan.read(f"plan.r{n}.md")
         if not data or sha256(data) != st["rounds"][-1]["plan_sha256"]:
             why = f"plan.r{n}.md is not the plan that was judged"
+    if why == "loop.py finish has not run on it":
+        raise Exit(
+            2,
+            f"Refused: plan loop {name} is not finished ({why}). Next: loop.py "
+            f"finish --kind plan --name {name}, then the same command.",
+        )
     if why:
         raise Exit(
             2,
             f"Refused: plan loop {name} has no judged plan ({why}). "
             "Next: finish that loop, or start without --plan-loop.",
         )
-    return data, plan.read("criteria.md") or b"", sha256(data)
+    return (
+        data,
+        plan.read("criteria.md") or b"",
+        sha256(data),
+        plan.read("questions.md"),
+        plan.read("settled.md"),
+    )
 
 
 def new_state(**fields):
@@ -975,6 +989,11 @@ def cmd_start(args):
         if plan:
             loop.write("plan.md", plan[0])
             loop.write("criteria.md", plan[1])
+            if plan[3]:
+                loop.write("questions.md", plan[3])
+            if plan[4]:
+                loop.write("plan-settled.md", plan[4])
+                loop.write("settled.md", plan[4])
         loop.save()
     except OSError:
         loop.put_back()

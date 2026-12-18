@@ -315,6 +315,7 @@ def test_every_option_has_help():
 
 def test_a_blank_reason_moves_no_folder(sb):
     one_round(sb)
+    sb.filed()
     assert sb.run("abandon", "--note", "again").code == 0
     run = sb.run("skip", "--reason", " ", "--user-ok")
     assert run.code == 2, run
@@ -346,7 +347,12 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
     sb.start_plan()
     assert sb.judge({"general": 10, "tests": nine("T1")}, "plan", "p1").code == 1
     flags = ("--kind", "plan", "--name", "p1")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is", *flags).code == 0
+    assert (
+        sb.run(
+            "settle", "--done", "tests", "T1", "--note", "fine as it is", *flags
+        ).code
+        == 0
+    )
     assert sb.run("brief").code == 0
     run = sb.save("general", 10, "plan", "p1")
     which = "--kind plan --name p1"

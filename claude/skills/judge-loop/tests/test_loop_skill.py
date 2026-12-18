@@ -92,7 +92,7 @@ def test_every_command_of_the_helper_is_named():
         cwd=HERE,
     ).stdout
     names = re.search(r"\{([a-z,]+)\}", out).group(1).split(",")
-    assert len(names) == 16, names
+    assert len(names) == 17, names
     text = skill()
     for name in names:
         assert f"{LOOP} {name}" in text, name
@@ -149,7 +149,7 @@ def test_plan_and_build_go_through_the_agents_step():
 ROWS = {
     "a plan ends in `ask`": [
         (
-            "settle <role> <id> --note <summary>`",
+            "settle <role> <id> --note <summary> --done`",
             "(`--user-ok` for a blocking item",
             "resume --note <summary>`",
             "(with `--rounds N` when no round is left)",
@@ -160,7 +160,7 @@ ROWS = {
     ],
     "`blocked`": [
         (
-            "settle <role> <id> --note <summary> --user-ok`",
+            "settle <role> <id> --note <summary> --done --user-ok`",
             "resume --note <summary> --rounds N`",
         ),
         ("accept --note <summary>`",),
@@ -169,7 +169,7 @@ ROWS = {
     ],
     "a build is `stalled`": [
         (
-            "settle <role> <id> --note <summary>`",
+            "settle <role> <id> --note <summary> --done`",
             "(`--user-ok` for a blocking item",
             "diagnosed --note <summary>`",
         ),
@@ -198,7 +198,10 @@ ROWS = {
         ("start build`",),
     ],
     "a settled item is raised again": [
-        ("settle <role> <id> --note <summary>`", "(`--user-ok` for a blocking item)"),
+        (
+            "settle <role> <id> --note <summary> --done`",
+            "(`--user-ok` for a blocking item)",
+        ),
         (),
     ],
     "a loop is `spent`": [
@@ -417,12 +420,10 @@ def test_a_miss_asks_for_what_the_refusal_names():
     assert "ask that same judge once for the JSON object alone" not in text
 
 
-def test_the_closing_report_files_each_issue_from_its_file():
+def test_the_closing_report_lists_each_follow_up_issue():
     text = flat(section(skill(), "Closing report"))
-    assert (
-        "Each issue is filed with `--body-file` from its file under `leftovers/`; "
-        "the title is your own short words, never text copied from the item."
-    ) in text
+    assert "each follow-up issue by number, as `loop.py finish` lists them" in text
+    assert "[references/follow-ups.md](references/follow-ups.md)" in text
 
 
 def test_one_fix_order_rule_in_the_same_words():
@@ -833,9 +834,9 @@ def test_the_leftovers_row_names_the_flag():
         for line in skill().splitlines()
         if line.startswith(f"| `{LOOP} leftovers`")
     )
-    assert "prints the items left" in row
+    assert "`--file` opens the issues with gh" in row
     assert "`--dir`" in row
-    assert "`leftovers/all.md`" in row
+    assert "the follow-ups and their issues" in row
 
 
 def test_what_you_get_names_the_agents():

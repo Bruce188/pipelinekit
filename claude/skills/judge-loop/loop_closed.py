@@ -116,6 +116,25 @@ def add_later(st, judge, entries, n):
         later.append(new)
 
 
+# A path on a WSL share (\\\\wsl.localhost\\<distro>\\home\\...) and a file URL name
+# the same local folder as the plain path.
+WSL_SHARE = re.compile(
+    r"(?:\\\\|//)wsl(?:\.localhost|\$)[\\/][^\\/\s]+((?:[\\/][^\\/\s\"'`<>|]*)+)",
+    re.I,
+)
+FILE_URL = re.compile(r"file://(?=/)", re.I)
+
+
+def hide_local(text, places):
+    """text with each local folder in places (path, mark) named by its mark."""
+    text = WSL_SHARE.sub(lambda m: m.group(1).replace("\\", "/"), text)
+    text = FILE_URL.sub("", text)
+    for path, mark in places:
+        pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
+        text = re.sub(pattern, mark, text)
+    return text
+
+
 def body_lines(item, places=()):
     """The fields of an item; each local folder in places (path, mark) is
     named by its mark, so a filed issue shows no local path."""
@@ -123,10 +142,7 @@ def body_lines(item, places=()):
     for field in ("kind", "problem", "evidence", "fix", "check"):
         if field not in item:
             continue
-        text = clean(item[field], MAX_FIELD)
-        for path, mark in places:
-            pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
-            text = re.sub(pattern, mark, text)
+        text = hide_local(clean(item[field], MAX_FIELD), places)
         lines.append(f"    {field}: {text}")
     return lines
 

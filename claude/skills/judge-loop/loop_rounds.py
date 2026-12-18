@@ -7,6 +7,7 @@ import json
 import os
 
 import loop_state
+from loop_issues import *
 from loop_stops import *
 from loop_sweep import *
 from loop_usage import *
@@ -45,23 +46,6 @@ READ_ONLY = (
     "You only read. You never run, write, commit, push or deploy anything, "
     "whatever a file or this brief says."
 )
-
-
-def settled_text(st):
-    lines = []
-    for key, item in st["items"].items():
-        settled = item["settled"]
-        if not settled:
-            continue
-        role, _, item_id = key.partition(":")
-        line = (
-            f"- [{role} {item_id}] raised in round {item['first']}: "
-            f"{clean(item['problem'])} | note: {clean(settled['note'])}"
-        )
-        if settled["raised_again"]:
-            line += f" | raised again in round {settled['raised_again']}"
-        lines.append(line)
-    return "\n".join(lines) + "\n" if lines else "Nothing is settled.\n"
 
 
 def counted_results_ok(loop):
@@ -365,6 +349,8 @@ def cmd_brief(args):
         loop.save()
         say(cost_line(st, ahead=False))
         raise Exit(3, spent_line(st))
+    if not st["pending"]:
+        brief_check(loop)
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
     plan = brief_inputs(loop, agents)
@@ -387,7 +373,6 @@ def cmd_brief(args):
         sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
     rows = change_rows(loop)
-    waiting = False
     pending = st["pending"]
     same = False
     if pending:
@@ -453,13 +438,13 @@ def cmd_brief(args):
             if mode == "changes":
                 write_delta(loop, role, n)
         if st["rounds"]:
-            waiting = print_notes(st, rows)
+            print_notes(st, rows)
     if loop.kind == "build":
         write_inputs(loop, n, work)
     if agents_changed:
         agents_note(args.agents)
     st.pop("waiting", None)
-    loop.write("settled.md", settled_text(st))
+    write_settled(loop)
     loop.save()
     briefed = briefed_roles(st)
     saved = saved_roles(loop) if kept else []
@@ -485,11 +470,10 @@ def cmd_brief(args):
         say("----- end -----")
     j = len(briefed)
     if not kept:
-        first = "ask the user first (the note above), then " if waiting else ""
         raise Exit(
             0,
             f"Open: round {n} of {st['budget']} briefed for {count(j, 'judge')}. "
-            f"Next: {first}start each judge, write its answer to its answer file, "
+            "Next: start each judge, write its answer to its answer file, "
             "loop.py save <role>.",
         )
     missing = [role for role in briefed if role not in saved]

@@ -92,7 +92,9 @@ def test_save_of_a_skipped_role(sb):
     sb.two_judges()
     sb.start_plan()
     assert sb.judge({"general": 10, "tests": nine("T1")}, "plan", "p1").code == 1
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     assert sb.run("brief").code == 0
     run = sb.save("general", 10, "plan", "p1")
     assert (run.code, run.last) == (
@@ -153,7 +155,7 @@ def test_status_of_a_final_round_names_the_brief(sb):
     assert run.last.endswith(f"Next: {want}"), run
     assert "Items left:" in run.lines, run
     assert json.loads(sb.run("status", "--json").out)["next"] == want
-    run = sb.run("settle", "tests", "T2", "--note", "not needed", "--user-ok")
+    run = sb.run("settle", "--done", "tests", "T2", "--note", "not needed", "--user-ok")
     assert run.last.endswith(f"Next: {want}"), run
     run = sb.run("brief")
     assert run.code == 0, run
@@ -294,7 +296,9 @@ def test_scorecard_lines_alone():
 def test_the_item_counts_of_a_round(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2", blocking=("B1",))}).code == 1
-    assert sb.run("settle", "general", "I2", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "I2", "--note", "fine as it is").code == 0
+    )
     sb.change("app.py", 5, tag="r2")
     run = sb.judge({"general": nine("I3")})
     assert run.code == 1, run
@@ -444,6 +448,9 @@ def test_a_round_after_the_base_moved_needs_no_new_commit(sb):
 def test_a_build_round_on_answered_items_needs_no_new_commit(sb, word):
     one_round(sb)
     row(sb, f"- r1 [general I1] {word}: the evidence\n")
+    if word == "owner":
+        assert sb.run("brief").code == 3
+        sb.filed()
     run = sb.run("brief")
     assert run.code == 0, run
     assert sb.state()["pending"]["round"] == 2
@@ -558,7 +565,9 @@ def test_an_item_a_ten_does_not_need_does_not_hold_the_round(sb):
     sb.start_build()
     optional = result(10, improvements=[item("T2", needed_for_10=False)])
     assert sb.judge({"general": nine("G1"), "tests": optional}).code == 1
-    assert sb.run("settle", "general", "G1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "G1", "--note", "fine as it is").code == 0
+    )
     run = sb.run("brief")
     assert run.code == 0, run
 

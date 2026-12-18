@@ -307,6 +307,18 @@ kit used to ship, so those parts are gone.
   `status` show the open items per label with each round's cost, also kept in
   `rounds.jsonl`. A `Judge rules off:` line turns rules off. The reviewer
   brief follows the `sol-loop` rules of t3dotgg/tstack (MIT).
+- What a loop leaves open needs an issue number before it ends. `brief`
+  exits 3 while an `owner:` row or a question in `questions.md` has neither a
+  decision nor an issue; `settle` takes `--done` or `--issue N` and also
+  records an owner row, a settled item or a later item; `leftovers --file`
+  opens an issue with gh for each follow-up without one (labelled like the
+  loop's issue, a question assigned to the owner) and records its number;
+  `abandon` exits 3 while a follow-up has no issue; and the new `finish` ends a
+  finished loop only once every follow-up has an issue and every branch of the
+  loop is pushed with a pull request, then lists the issues for the closing
+  report and the pull request. `finish` also checks each recorded issue number
+  with gh. `start build --plan-loop` needs a plan loop `finish` has passed, and
+  copies its `questions.md` and `settled.md`.
 
 ### File size limit
 

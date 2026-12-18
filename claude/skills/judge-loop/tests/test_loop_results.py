@@ -83,21 +83,22 @@ def test_messages_walk_a_build_loop(sb):
         "Round 2 of 3: average 10.0 (round before: 9.0); general 10 changes, read full"
     )
     assert run.code == 0
-    assert (
-        run.last == "Done: 10 from every judge in 2 rounds. Next: the acceptance test."
+    assert run.last == (
+        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "request, loop.py finish, then the acceptance test."
     )
     ends(sb.run("status"), 0, "Done: 10 from every judge in 2 rounds.")
     ends(sb.run("round"), 2, "Refused: no loop is open here.")
     ended = "Refused: this loop ended (done). Next: loop.py status."
     ends(sb.run("round", *WHICH), 2, ended)
     ends(sb.run("brief", *WHICH), 2, ended)
-    ends(sb.run("leftovers"), 0, "Open: nothing left. Next: nothing to file.")
+    ends(sb.run("leftovers"), 0, "Open: nothing left. Next: loop.py finish.")
     for command in ("diagnosed", "resume", "accept", "abandon"):
         ends(
             sb.run(command, "--note", "x", *WHICH),
             2,
             f"Refused: the loop is done; {command} does not apply.",
-            "Next: the acceptance test.",
+            "loop.py finish, then the acceptance test.",
         )
 
 
@@ -109,9 +110,10 @@ def test_the_five_outcome_lines_in_full(sb):
     run = sb.judge({"general": nine("I1", "I2")})
     assert run.code == 0
     assert run.last == (
-        "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers, "
-        "file each as an issue, open the 1 later item in "
-        "docs/loops/feat-1-x/build/followups.md as issues, then the acceptance test."
+        "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers "
+        "--file, "
+        "push the branch, open its pull request, loop.py finish, then the acceptance "
+        "test."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
@@ -122,8 +124,9 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         "Accepted: by the user in round 1 of 2 with 1 item left (0 blocking). "
-        "Next: loop.py leftovers --kind build --name feat-2-y, file each as an "
-        "issue, then the acceptance test."
+        "Next: loop.py leftovers --kind build --name feat-2-y --file, push the "
+        "branch, open its pull request, loop.py finish --kind build --name "
+        "feat-2-y, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/3-z", "main")
     sb.change("c.py", 2)
@@ -140,10 +143,11 @@ def test_the_five_outcome_lines_in_full(sb):
         "abandon", "--note", "dropped", "--kind", "build", "--name", "feat-4-w"
     )
     assert run.code == 0
-    assert run.last == loop.ABANDONED
     assert run.last == (
-        "Abandoned: nothing counts as judged. "
-        "Next: loop.py start when the work is to be judged again."
+        "Abandoned: nothing counts as judged. Next: loop.py leftovers --kind build "
+        "--name feat-4-w lists the "
+        "follow-up issues for the closing report; loop.py start when the work is "
+        "to be judged again."
     )
 
 
