@@ -47,6 +47,8 @@ MAX_TEXT = 200_000  # changes.md and questions.md, as in judge-loop
 MAX_RECORD = 1_000_000
 MAX_TOTAL = 32 * 1024 * 1024  # bytes read in all
 GIT_WAIT = 1  # seconds for the list of branches
+PARSE_RATE = 2_000_000  # bytes of JSON a second, slow side; json.loads cannot stop
+CHECK_EVERY = 1024  # steps between clock checks in the longer loops
 REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a link or junction on Windows
 
 
@@ -107,6 +109,8 @@ def read(path, limit):
 
 def read_json(path, limit):
     data = read(path, limit)
+    if data and time.monotonic() + len(data) / PARSE_RATE > Budget.end:
+        raise OutOfTime("no time to parse")
     try:
         value = json.loads(data.decode("utf-8")) if data else None
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -142,6 +146,7 @@ def loop_folders(root):
     if not real_dir(os.path.join(root, "docs")):
         return
     for entry in entries(folder, MAX_LOOPS):
+        in_time()
         if not NAME.fullmatch(entry.name) or not real_dir(entry.path):
             continue
         for kind in KINDS:
@@ -164,15 +169,17 @@ def last_counted(st):
     """judge-loop's last_counted for every role in one pass: the latest round
     each role read in (not skipped), 0 when that round has no number."""
     rounds = st.get("rounds")
-    counted = {}
-    for i, rnd in enumerate(rounds if isinstance(rounds, list) else []):
-        if i % 1024 == 0:
-            in_time()
+    counted, steps = {}, 0
+    for rnd in rounds if isinstance(rounds, list) else []:
+        steps += 1
         if not isinstance(rnd, dict) or not isinstance(rnd.get("scores"), dict):
             continue
         modes, n = rnd.get("modes"), rnd.get("n")
         modes = modes if isinstance(modes, dict) else {}
         for role in rnd["scores"]:
+            steps += 1
+            if steps % CHECK_EVERY == 0:
+                in_time()
             if modes.get(role) != "skipped":
                 counted[role] = n if isinstance(n, int) else 0
     return counted
@@ -186,7 +193,7 @@ def owner_items(folder, st):
     counted, waiting = last_counted(st), set()
     lines = read_text(os.path.join(folder, "changes.md")).splitlines()
     for i, line in enumerate(lines):
-        if i % 1024 == 0:
+        if i % CHECK_EVERY == 0:
             in_time()
         m = ROW.match(line)
         if not m or m.group(4) != "owner":
@@ -198,8 +205,13 @@ def owner_items(folder, st):
 
 
 def empty_answers(folder):
-    text = read_text(os.path.join(folder, "questions.md"))
-    return sum(1 for line in text.splitlines() if EMPTY_ANSWER.fullmatch(line))
+    lines = read_text(os.path.join(folder, "questions.md")).splitlines()
+    found = 0
+    for i, line in enumerate(lines):
+        if i % CHECK_EVERY == 0:
+            in_time()
+        found += bool(EMPTY_ANSWER.fullmatch(line))
+    return found
 
 
 def loops(root):
@@ -286,6 +298,7 @@ def summary(start, deadline=None):
     """(line for the user, note for Claude), or None when nothing is open."""
     Budget.end = float("inf") if deadline is None else deadline
     Budget.left = MAX_TOTAL
+    in_time()
     root = checkout_root(start)
     if root is None:
         return None
@@ -310,13 +323,20 @@ def summary(start, deadline=None):
     if not parts:
         return None
     found = "; ".join(parts)
-    return (
-        f"pipelinekit: {found}.",
-        f"The pipelinekit session-start hook found open work in this checkout: "
-        f"{found}. `python3 ~/.claude/skills/judge-loop/loop.py status` shows the "
-        f"loops and their open items; questions wait in each loop's questions.md, "
-        f"under an empty `Answer:` line. docs/uat/<branch>.json holds each "
-        f"branch's ship record; `python3 ~/.claude/skills/ship/ship.py status` "
-        f"shows the record of the checked-out branch. Tell the user about it "
-        f"before you start new work.",
-    )
+    note = [
+        f"The pipelinekit session-start hook found open work in this checkout: {found}."
+    ]
+    if loop_parts:
+        note.append(
+            "`python3 ~/.claude/skills/judge-loop/loop.py status` shows the loops "
+            "and their open items; questions wait in each loop's questions.md, "
+            "under an empty `Answer:` line."
+        )
+    if failed:
+        note.append(
+            "docs/uat/<branch>.json holds each branch's ship record; "
+            "`python3 ~/.claude/skills/ship/ship.py status` shows the record of "
+            "the checked-out branch."
+        )
+    note.append("Tell the user about it before you start new work.")
+    return f"pipelinekit: {found}.", " ".join(note)

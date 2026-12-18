@@ -156,16 +156,19 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
         "- r1 [judge B4] owner: settled since\n"
     )
     loop(repo, "1-live", "build", "open", items, rows, "1. Which?\n   Answer:\n")
-    loop(repo, "3-plan", "plan", "ask", questions="- Q?\n- **Answer:**\n")
+    one = {"judge:B1": item()}
+    asked = "- Q?\n- **Answer:**\n- R?\nAnswer:\n"
+    loop(repo, "3-plan", "plan", "ask", one, "- r1 [judge B1] owner: x\n", asked)
     ship(repo, "feat/1-live", "pass", "fail")
+    git(repo, "tag", "feat/1-live")  # the branch is listed by its full name
     ship(repo, "feat/9-gone", "fail")
     message, context = said(run(home, repo))
     assert message == (
-        "pipelinekit: 1 judge loop waits for you, 3 items wait for your answer "
+        "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
         "(loop.py status, questions.md); the last ship round failed on 1 branch "
         "(docs/uat, ship.py status)."
     )
-    assert "3 items" in context and "ship.py status" in context
+    assert "4 items" in context and "ship.py status" in context
     assert "questions.md" in context and "docs/uat/<branch>.json" in context
     assert "pick a name" not in message + context
 
@@ -230,7 +233,8 @@ def test_many_roles_and_rounds_are_counted_in_one_pass(repo):
 
 
 def test_a_past_deadline_stops_the_count(repo):
-    loop(repo, "1-live", "build", "blocked")
+    for i in range(3):
+        (repo / "docs" / "loops" / f"l{i}" / "x").mkdir(parents=True)
     module = openwork()
     with pytest.raises(module.OutOfTime):
         module.summary(str(repo), time.monotonic() - 1)
@@ -242,6 +246,13 @@ def test_more_than_the_read_cap_stops_the_count(repo, monkeypatch):
     monkeypatch.setattr(module, "MAX_TOTAL", 1000)
     with pytest.raises(module.OutOfTime):
         module.summary(str(repo))
+
+
+def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
+    ship(repo, "feat/1-live", "fail")
+    message, context = said(run(home, repo))
+    assert message.endswith("failed on 1 branch (docs/uat, ship.py status).")
+    assert "ship.py status" in context and "loop.py" not in context
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
