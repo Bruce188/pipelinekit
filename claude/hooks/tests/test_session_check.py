@@ -42,7 +42,7 @@ def home(tmp_path):
     root = tmp_path / "claude"
     (root / "hooks").mkdir(parents=True)
     (root / "skills" / "kit").mkdir(parents=True)
-    for name in ("session-check.py", "kitlog.py"):
+    for name in ("session-check.py", "kitlog.py", "openwork.py"):
         shutil.copy(HOOKS / name, root / "hooks" / name)
     return root
 
@@ -348,4 +348,4 @@ def test_leaves_nothing_beside_the_hooks(home):
     run(home)
     run(home, checker(("fail", "broken")))
     names = sorted(f.name for f in (home / "hooks").iterdir())
-    assert names == ["kitlog.py", "session-check.py"]
+    assert names == ["kitlog.py", "openwork.py", "session-check.py"]

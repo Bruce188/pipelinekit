@@ -78,6 +78,11 @@ kit used to ship, so those parts are gone.
   left its process group with `setsid` (Linux). The hook records
   `session-check.stopped` when it is ended from outside, and does nothing
   on a resume, `/clear` or a compaction, also when wired without a matcher.
+- A new session also hears what waits in its checkout, in one line: judge
+  loops that stopped to ask, are blocked or stalled, items waiting for the
+  owner's answer (`owner:` rows, empty `Answer:` lines in `questions.md`) and
+  branches whose last ship round failed (`claude/hooks/openwork.py`). Counts
+  only; nothing new is printed when nothing waits.
 
 ### Shipping
 
