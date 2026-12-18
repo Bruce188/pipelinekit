@@ -38,7 +38,7 @@ import time
 
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
-WORK_UNTIL = 4.6  # seconds after the start by which the open-work count ends
+WORK_UNTIL = 4.4  # seconds after the start by which the open-work count ends
 INPUT_WAIT = 1  # seconds for Claude Code's input to end; it is sent at once
 MAX_INPUT = 1_000_000  # bytes; the input is a few hundred
 MAX_OUTPUT = 1_000_000  # bytes; check.py --quick --json prints a few thousand

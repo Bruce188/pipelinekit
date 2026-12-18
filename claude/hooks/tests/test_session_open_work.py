@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -160,11 +161,11 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     ship(repo, "feat/9-gone", "fail")
     message, context = said(run(home, repo))
     assert message == (
-        "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
+        "pipelinekit: 1 judge loop waits for you, 3 items wait for your answer "
         "(loop.py status, questions.md); the last ship round failed on 1 branch "
         "(docs/uat, ship.py status)."
     )
-    assert "4 items" in context and "ship.py status" in context
+    assert "3 items" in context and "ship.py status" in context
     assert "questions.md" in context and "docs/uat/<branch>.json" in context
     assert "pick a name" not in message + context
 
@@ -198,6 +199,49 @@ def test_a_record_with_an_odd_branch_does_not_hide_the_rest(home, repo):
     (uat / "odd.json").write_text(json.dumps(record))
     message, _ = said(run(home, repo))
     assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+
+
+def openwork():
+    sys.path.insert(0, str(HOOKS))
+    try:
+        import openwork as module
+    finally:
+        sys.path.remove(str(HOOKS))
+    return module
+
+
+def role(i):
+    letters = ""
+    while True:
+        letters, i = chr(97 + i % 26) + letters, i // 26
+        if not i:
+            return "r" + letters
+
+
+def test_many_roles_and_rounds_are_counted_in_one_pass(repo):
+    roles = [role(i) for i in range(5000)]
+    rounds = [{"n": 1, "scores": {"judge": 6}}] + [{}] * 200_000
+    rows = "".join(f"- r1 [{r} B1] owner: x\n" for r in roles)
+    loop(repo, "1-live", "build", "blocked", {}, rows, rounds=rounds)
+    began = time.monotonic()
+    found = openwork().summary(str(repo), began + 30)
+    assert time.monotonic() - began < 3
+    assert found[0] == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+
+
+def test_a_past_deadline_stops_the_count(repo):
+    loop(repo, "1-live", "build", "blocked")
+    module = openwork()
+    with pytest.raises(module.OutOfTime):
+        module.summary(str(repo), time.monotonic() - 1)
+
+
+def test_more_than_the_read_cap_stops_the_count(repo, monkeypatch):
+    loop(repo, "1-live", "build", "blocked", {}, "x" * 5000)
+    module = openwork()
+    monkeypatch.setattr(module, "MAX_TOTAL", 1000)
+    with pytest.raises(module.OutOfTime):
+        module.summary(str(repo))
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")

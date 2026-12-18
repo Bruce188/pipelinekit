@@ -8,7 +8,8 @@ checkout the session starts in for:
 - items that wait for the owner's answer, in loops not yet finished: an open
   item with an `owner:` row in changes.md from its role's last counted round or
   later (judge-loop's own rule), and an `Answer:` line in questions.md with
-  nothing after it;
+  nothing after it; the larger of the two for each loop, as an owner's question
+  is often in both;
 - branches whose last ship round failed: a test record, docs/uat/<branch>.json,
   whose last round has result fail, for a branch that still exists here (every
   such record when git cannot list the branches).
@@ -159,18 +160,22 @@ def is_open(item):
     )
 
 
-def last_counted(st, role):
-    """judge-loop's last_counted: the latest round the role read in; 0 if none."""
+def last_counted(st):
+    """judge-loop's last_counted for every role in one pass: the latest round
+    each role read in (not skipped), 0 when that round has no number."""
     rounds = st.get("rounds")
-    for rnd in reversed(rounds if isinstance(rounds, list) else []):
-        if not isinstance(rnd, dict):
+    counted = {}
+    for i, rnd in enumerate(rounds if isinstance(rounds, list) else []):
+        if i % 1024 == 0:
+            in_time()
+        if not isinstance(rnd, dict) or not isinstance(rnd.get("scores"), dict):
             continue
-        scores, modes = rnd.get("scores"), rnd.get("modes")
-        mode = modes.get(role) if isinstance(modes, dict) else None
-        if isinstance(scores, dict) and role in scores and mode != "skipped":
-            n = rnd.get("n")
-            return n if isinstance(n, int) else 0
-    return 0
+        modes, n = rnd.get("modes"), rnd.get("n")
+        modes = modes if isinstance(modes, dict) else {}
+        for role in rnd["scores"]:
+            if modes.get(role) != "skipped":
+                counted[role] = n if isinstance(n, int) else 0
+    return counted
 
 
 def owner_items(folder, st):
@@ -178,19 +183,16 @@ def owner_items(folder, st):
     items = st.get("items")
     if not isinstance(items, dict):
         return 0
-    counted, waiting = {}, set()
-    for line in read_text(os.path.join(folder, "changes.md")).splitlines():
+    counted, waiting = last_counted(st), set()
+    lines = read_text(os.path.join(folder, "changes.md")).splitlines()
+    for i, line in enumerate(lines):
+        if i % 1024 == 0:
+            in_time()
         m = ROW.match(line)
         if not m or m.group(4) != "owner":
             continue
-        role, key = m.group(2), f"{m.group(2)}:{m.group(3)}"
-        if role not in counted:
-            counted[role] = last_counted(st, role)
-        if (
-            counted[role]
-            and int(m.group(1)) >= counted[role]
-            and is_open(items.get(key))
-        ):
+        last, key = counted.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
+        if last and int(m.group(1)) >= last and is_open(items.get(key)):
             waiting.add(key)
     return len(waiting)
 
@@ -209,7 +211,7 @@ def loops(root):
         if outcome not in UNFINISHED:
             continue
         waiting += outcome in WAITING
-        answers += owner_items(folder, st) + empty_answers(folder)
+        answers += max(owner_items(folder, st), empty_answers(folder))
     return waiting, answers
 
 
@@ -239,7 +241,7 @@ def branches(root):
     env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
     try:
         p = subprocess.run(
-            [git, "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+            [git, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"],
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -254,7 +256,7 @@ def branches(root):
 
 
 def failed_ships(root):
-    """Branches here whose last ship round failed (a stopped loop included)."""
+    """Branches here whose last ship round failed."""
     folder = os.path.join(root, "docs", "uat")
     if not real_dir(os.path.join(root, "docs")):
         return 0
@@ -314,7 +316,7 @@ def summary(start, deadline=None):
         f"{found}. `python3 ~/.claude/skills/judge-loop/loop.py status` shows the "
         f"loops and their open items; questions wait in each loop's questions.md, "
         f"under an empty `Answer:` line. docs/uat/<branch>.json holds each "
-        f"branch's ship record, and `python3 ~/.claude/skills/ship/ship.py status` "
-        f"shows the one of the branch it runs on. Tell the user about it before "
-        f"you start new work.",
+        f"branch's ship record; `python3 ~/.claude/skills/ship/ship.py status` "
+        f"shows the record of the checked-out branch. Tell the user about it "
+        f"before you start new work.",
     )
