@@ -979,8 +979,7 @@ def cmd_round(args):
     if stop_now(st):
         say(stop_line(st))
     if unfiled:
-        for line in unfiled:
-            say(LEFT_OUT_LINE.format(line=clean(line)))
+        say_unfiled(loop, unfiled)
         n = count(len(unfiled), "line")
         raise Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel))
     if outcome in ("done", "budget"):

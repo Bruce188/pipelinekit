@@ -91,6 +91,12 @@ number on their own line:
   number exits 2, names the row and counts nothing; add the number, then run
   `round` again.
 
+`finish` refuses a loop that ended at its budget or was accepted while a line
+or row still has no number, so an unfiled plan cannot be built either.
+Headings may carry more words (`## Left out (later)`); rows may be indented,
+start with `*` or capitalise `Followup:`. A plan held at its last round gets
+one more round, as only the numbers are missing.
+
 `status` lists each plan loop that ended done, at its budget or accepted while
 no build loop names it: `plan <name>: judged, not built`. `start build
 --plan-loop <name>` removes the line.

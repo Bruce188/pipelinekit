@@ -124,11 +124,11 @@ def write_settled(loop):
 
 # Work left out ------------------------------------------------------------------
 
-LEFT_OUT = re.compile(r"##\s+left out", re.I)
+LEFT_OUT = re.compile(r"#{1,2}\s+left out\b.*", re.I)
 HEADING = re.compile(r"#{1,2}\s")
 FILED = re.compile(r"\(#[1-9][0-9]*\)")
 NOTHING = re.compile(r"(?:[-*]\s+)?(?:none|nothing(?: is left out)?)\.?", re.I)
-FOLLOWUP_ROW = re.compile(r"- (?:r[0-9]{1,4} )?followup: \S.*")
+FOLLOWUP_ROW = re.compile(r"\s*[-*]\s+(?:r[0-9]{1,4}\s+)?followup:\s*\S.*", re.I)
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
 LEFT_OUT_HOLD = (
@@ -141,7 +141,13 @@ FOLLOWUP_HOLD = (
     "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
     "then loop.py round."
 )
-NOT_BUILT = "plan {name}: judged, not built"
+NOT_BUILT = (
+    "plan {name}: judged, not built. Next: loop.py start build --plan-loop {name}"
+)
+UNFILED_FINISH = (
+    "Refused: {n} left out without an issue. Next: open an issue for each (gh "
+    "issue create), add (#N) to the line, then loop.py finish."
+)
 
 
 def left_out_lines(text):
@@ -153,7 +159,7 @@ def left_out_lines(text):
         if HEADING.match(line):
             inside = bool(LEFT_OUT.fullmatch(line.strip()))
             continue
-        if not inside or not line.strip():
+        if not inside or not line.strip() or line.lstrip().startswith("#"):
             continue
         if line[0] in " \t" and entries:
             entries[-1][1] += " " + line.strip()
@@ -169,7 +175,9 @@ def left_out_lines(text):
 def followup_lines(text):
     """The followup: rows of changes.md without an issue number."""
     rows = (line.rstrip("\r") for line in text.split("\n"))
-    return [r for r in rows if FOLLOWUP_ROW.fullmatch(r) and not FILED.search(r)]
+    return [
+        r.strip() for r in rows if FOLLOWUP_ROW.fullmatch(r) and not FILED.search(r)
+    ]
 
 
 def unfiled_work(loop):
@@ -180,12 +188,17 @@ def unfiled_work(loop):
     return followup_lines(loop.text("changes.md"))
 
 
-def hold_unfiled(loop, lines):
-    """Name each line; a build loop stops here, before its round is counted."""
+def say_unfiled(loop, lines):
     form = LEFT_OUT_LINE if loop.kind == "plan" else FOLLOWUP_LINE
     for line in lines:
         say(form.format(line=clean(line)))
+
+
+def hold_unfiled(loop, lines):
+    """A build loop stops here, before its round is counted; a plan loop's
+    round names the lines once it is saved."""
     if loop.kind == "build":
+        say_unfiled(loop, lines)
         rows = count(len(lines), "followup: row")
         raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel))
 
@@ -662,6 +675,10 @@ def cmd_finish(args):
             "Next: loop.py status.",
         )
     check_branch(loop)
+    unfiled = unfiled_work(loop)
+    if unfiled:
+        say_unfiled(loop, unfiled)
+        raise Exit(2, UNFILED_FINISH.format(n=count(len(unfiled), "line")))
     entries = follow_ups(loop)
     gaps = [e for e in entries if not e["issue"] and not e["done"]]
     branches = branch_problems(loop)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from loop_fixtures import plan_stage
+from loop_fixtures import item, plan_stage, result
 
 HERE = Path(__file__).resolve().parent
 PLAN = """# Plan
@@ -77,3 +77,39 @@ def test_the_scope_role_and_the_builder_ask_for_filed_work():
     assert "`## Left out`" in planner
     skill = (HERE.parent / "SKILL.md").read_text()
     assert "followup: rows in <loop>/changes.md" in skill
+
+
+def test_a_row_written_another_way_is_held_too(sb):
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_text("  * Followup: blank rows vanish\n")
+    run = sb.judge({"general": 10})
+    assert run.code == 2, run
+    assert "Follow-up without an issue: * Followup: blank rows vanish" in run.out
+
+
+def test_a_heading_with_more_words_still_counts(sb):
+    plan = (
+        "# Plan\n\nstep one\n\n## Left out (later)\n\n### Notes\n\n- the export page\n"
+    )
+    sb.start_plan("p1", plan=plan)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 1, run
+    assert run.out.count("Left out without an issue: - the export page") == 1
+    assert "### Notes" not in run.out
+
+
+def test_finish_refuses_a_loop_that_ended_at_its_budget_with_an_unfiled_row(sb):
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_text("- followup: blank rows vanish\n")
+    nit = item("I1", label="nit")
+    assert sb.judge({"general": result(9, improvements=[nit])}).code == 0
+    assert sb.state()["outcome"] == "budget"
+    run = sb.run("finish")
+    assert run.code == 2, run
+    assert "Follow-up without an issue: - followup: blank rows vanish" in run.out
+    assert "then loop.py finish" in run.last
+
+
+def test_status_says_how_to_build_an_unbuilt_plan(sb):
+    plan_stage(sb, "p1")
+    assert "Next: loop.py start build --plan-loop p1" in sb.run("status").out
