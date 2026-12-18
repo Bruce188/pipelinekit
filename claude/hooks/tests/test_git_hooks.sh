@@ -36,6 +36,17 @@ commit() { # commit <repo> <message>
   git -C "$1" add f.txt && git -C "$1" commit -q -m "$2"
 }
 
+# A clean stub gitleaks, so commits here log no missing scanner.
+STUB="$TMP/stub"; mkdir -p "$STUB"
+cat >"$STUB/gitleaks" <<EOF
+#!/bin/sh
+if [ "\$1" = version ]; then echo "\${STUB_VERSION:-8.24.2}"; exit 0; fi
+echo "\$*" >>"$TMP/gitleaks.argv"
+exit "\${STUB_EXIT:-0}"
+EOF
+chmod +x "$STUB/gitleaks"
+KEEP_PATH=$PATH; export PATH="$STUB:$PATH"
+
 # ---------------- commit-msg
 R="$TMP/repo"; mkrepo "$R"
 for m in "feat: add x" "fix: x" "feat(api)!: drop v1" "fix(ui/nav): y" "revert: undo x" \
@@ -84,18 +95,12 @@ check "no self-recursion via symlink" ok commit "$R" "feat: self link"
 rm "$R/.git/hooks/commit-msg"
 
 # ---------------- pre-commit (gitleaks stubbed so the argv is checked)
-STUB="$TMP/stub"; mkdir -p "$STUB"
-cat >"$STUB/gitleaks" <<EOF
-#!/bin/sh
-if [ "\$1" = version ]; then echo "\${STUB_VERSION:-8.24.2}"; exit 0; fi
-echo "\$*" >>"$TMP/gitleaks.argv"
-exit "\${STUB_EXIT:-0}"
-EOF
-chmod +x "$STUB/gitleaks"
+export PATH="$KEEP_PATH"
 
 if ! command -v gitleaks >/dev/null 2>&1; then
   check "gitleaks missing: allow" ok commit "$R" "feat: no scanner"
   check "gitleaks missing: warns" ok grep -q "gitleaks not installed" "$TMP/last"
+  check "log: pre-commit.no-gitleaks" ok logged pre-commit error pre-commit.no-gitleaks
 fi
 # Run the stubbed cases through a helper so PATH and STUB_* reach the hook.
 cat >"$TMP/fns" <<'EOF'

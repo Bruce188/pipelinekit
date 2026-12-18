@@ -136,6 +136,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `pre-commit.secret` | `pre-commit` | block | gitleaks found a secret in the staged changes |
 | `pre-commit.gitleaks-failed` | `pre-commit` | error | gitleaks itself failed |
 | `pre-commit.allow-secret` | `pre-commit` | override | `PIPELINEKIT_ALLOW_SECRET=1` skipped the scan |
+| `pre-commit.no-gitleaks` | `pre-commit` | error | gitleaks is not installed, so the staged changes were not scanned |
 | `pre-commit.file-size` | `pre-commit`, `pre-merge-commit` | block | The commit or merge adds a file over the [file size limit](file-size.html) or takes one past it |
 | `pre-commit.file-size-over` | `pre-commit`, `pre-merge-commit` | warning, not logged | A file already over the limit changed; the commit or merge goes on |
 | `pre-commit.file-size-failed` | `pre-commit`, `pre-merge-commit` | error | The file size check failed, so file sizes were not checked |

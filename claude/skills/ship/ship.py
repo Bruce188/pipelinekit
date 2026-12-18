@@ -466,7 +466,16 @@ def finish(args, repo, pr):
     print(f"{done[:-1]}; checking its issues...", flush=True)
     for line in after_merge(repo, pr):
         print(line)
-    print(done if args.stay else f"{done} {update_base(repo, base)}")
+    from ship_base_ci import base_ci
+
+    lines, red = base_ci(repo, pr, args.base_timeout)
+    for line in lines:
+        print(line)
+    done = done if args.stay else f"{done} {update_base(repo, base)}"
+    if red:
+        print(f"{done} CI fails on {base} after the merge.")
+        return EXIT_FAIL
+    print(done)
     return 0
 
 
@@ -580,6 +589,14 @@ def build_parser():
     merge.add_argument("--dry-run", action="store_true", help="gates only, no merge")
     merge.add_argument(
         "--stay", action="store_true", help="do not switch to the base afterwards"
+    )
+    merge.add_argument(
+        "--base-timeout",
+        type=seconds,
+        default=900,
+        metavar="S",
+        help="how long to wait for CI on the base after the merge; 0 skips it "
+        "(default 900)",
     )
     merge.add_argument(
         "--settle",

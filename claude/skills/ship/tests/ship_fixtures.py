@@ -54,6 +54,13 @@ elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
         rows = [json.loads(x) for x in open(log)]
         bodies += [row for row in rows if row["number"] == args[2]]
     print(json.dumps({"body": bodies[-1]["body"]}))
+elif kind == ["pr", "view"] and args[-2:] == ["--json", "mergeCommit"]:
+    print(json.dumps({"mergeCommit": {"oid": state.get("merge_oid", "a" * 40)}}))
+elif kind == ["run", "list"]:
+    if state.get("run_list_error"):
+        sys.exit(state["run_list_error"])
+    green = {"databaseId": 1, "status": "completed", "conclusion": "success"}
+    print(json.dumps(state.get("base_runs", [green])))
 elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
