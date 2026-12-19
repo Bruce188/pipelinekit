@@ -21,7 +21,13 @@ HOOKS = (
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py", "shellwords.py", "ghguard.py")
+HELPERS = (
+    "kitlog.py",
+    "filesize.py",
+    "shellwords.py",
+    "ghguard.py",
+    "mergeguard.py",
+)
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "filesize.py": (
@@ -33,6 +39,10 @@ HELPER_LOSS = {
         "and commits and merges are not checked against the never-stage list"
     ),
     "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
+    "mergeguard.py": (
+        "bash-guard.py refuses every gh, curl and wget command, as it cannot "
+        "check one for a merge"
+    ),
 }
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.

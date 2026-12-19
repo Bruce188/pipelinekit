@@ -48,6 +48,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: shellwords.py",
         "[pass] hook helper: ghguard.py",
+        "[pass] hook helper: mergeguard.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
         "[pass] settings.json: 13 kit hook entries wired",

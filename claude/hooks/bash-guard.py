@@ -40,6 +40,7 @@ Groups:
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
   gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
+         A pull request merged other than through ship.py merge (mergeguard.py).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -1314,8 +1315,14 @@ def walk(
                 later(ctx, check_docker, argv, run_cwd)
             elif name == "gh" and "gh" in groups:
                 import ghguard  # beside this file; only a gh command loads it
+                import mergeguard
 
+                mergeguard.check(name, argv, Block, cmd.wrappers)
                 ghguard.check(argv, Block, cmd.wrappers)
+            elif name in ("curl", "wget") and "fetch" in groups:
+                import mergeguard  # beside this file, as ghguard.py
+
+                mergeguard.check(name, argv, Block, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):

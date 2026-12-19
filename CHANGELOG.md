@@ -297,6 +297,7 @@ kit used to ship, so those parts are gone.
   installer.
 - docs-writer browser test (`tests/test_interactive.py`) that drives every
   widget in headless Chromium; prints SKIP without playwright.
+- `bash-guard.py` refuses a pull request merge typed into the Bash tool (`gh.pr-merge`, `fetch.pr-merge`): `gh pr merge` in any form, the merge API through `gh api`, curl or wget, and gh aliases that merge. A pull request merges only through `ship.py merge`, which runs the merge checks first. The check is in `mergeguard.py`.
 
 ### Changed
 
