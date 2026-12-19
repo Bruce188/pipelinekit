@@ -158,3 +158,17 @@ def test_a_folder_named_like_a_source_file_is_left_alone(tmp_path, root):
     folder = root / "conf.json"
     folder.mkdir()
     assert run_hook(tmp_path, edit(folder))[0] == []
+
+
+def test_a_hanging_prettier_leaves_no_process_behind(tmp_path, root):
+    """A prettier behind a wrapper that does not exec: the whole group stops."""
+    pidfile = tmp_path / "child.pid"
+    fake_prettier(root, f'sleep 30 &\necho $! > "{pidfile}"\nwait')
+    src = source(root)
+    _, out, err, took = run_hook(tmp_path, edit(src))
+    assert out == "" and err == ""
+    assert 4 < took < 15, took
+    pid = int(pidfile.read_text())
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

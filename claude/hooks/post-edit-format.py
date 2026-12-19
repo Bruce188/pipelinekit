@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 
@@ -58,15 +59,21 @@ def main() -> None:
     prettier = path and prettier_for(path)
     if not prettier:
         return
-    subprocess.run(
+    # Its own process group, so a prettier behind a wrapper that does not
+    # exec is stopped with all its children when the limit is reached.
+    proc = subprocess.Popen(
         [prettier, "--write", "--", path],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=LIMIT,
-        check=False,
+        start_new_session=True,
     )
-
+    try:
+        proc.wait(timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 if __name__ == "__main__":
     with contextlib.suppress(BaseException):  # a format hook never fails the edit
