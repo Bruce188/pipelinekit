@@ -216,6 +216,7 @@ def single(cmd: str, i: int, out: list[str]) -> int:
     out.append(QUOTE + masked(body))
     return end + 1
 
+
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, and the
@@ -376,6 +377,7 @@ def split_words(text: str) -> list[str]:
         return shlex.split(text)
     except ValueError as exc:
         raise ParseError(f"could not parse the command ({exc})") from None
+
 
 # ---------------------------------------------------------------- commands
 
@@ -1205,7 +1207,7 @@ def reads_stdin_code(argv: list[str]) -> bool:
     name = name_of(argv)
     if name in SHELLS:
         for a in argv[1:]:
-            if a == "-c":
+            if a in ("-c", "--version", "--help"):
                 return False
             if a in ("-s", "--"):
                 return True
@@ -1213,8 +1215,11 @@ def reads_stdin_code(argv: list[str]) -> bool:
                 return False
         return True
     if INTERP.match(name):
+        info = {"--version", "-V", "--help", "-h"}
+        if name in ("node", "perl"):
+            info.add("-v")
         for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
+            if a in ("-c", "-e", "-m", "-E", "--eval", "-p") or a in info:
                 return False
             if a == "-":
                 return True

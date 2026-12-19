@@ -45,9 +45,14 @@ STEP = (
     "gates and CI, then merges. Release pull requests stay with the owner: "
     "leave those to the user."
 )
-STEP_UNKNOWN = "write the gh command out in full, without $, backticks or xargs."
+STEP_UNKNOWN = (
+    "write the gh command out in full, without $, backticks, globs (* ? [) or xargs."
+)
 STEP_ALIAS = "define the alias with gh alias set, written out in full."
 STEP_OPEN = "give the alias its whole subcommand, such as `pr checkout`."
+STEP_FETCH = (
+    "write the URL and the body out in full, or use gh api with the query written out."
+)
 STEP_FED = (
     "write the code out in full: no printf formats, $(...) or decoders, and "
     "quote the heredoc delimiter (<<'EOF')."
@@ -83,14 +88,51 @@ PR_COMMANDS = {
 # shell fills in at run time.
 INTERP = re.compile(r"^(python3?(\.\d+)?|perl|ruby|node)$")
 CODE_FLAG = re.compile(r"^(-[A-Za-z]*[ceE]|-p|--eval|--print)$")
+# A shell or interpreter in command position (after a wrapper or two) that
+# runs <(...); `jq . <(...)` is no such command.
 PROC_CODE = re.compile(
-    r"(^|[;&|(\s])(source|\.|eval|(ba|z|da|k)?sh|python3?|perl|ruby|node)"
-    r"\s+(-\S+\s+)*<\(([^)]*)\)"
+    r"(?:^|[;&|(\n])\s*(?:(?:sudo|env|command|exec|nohup|time)\s+(?:-\S+\s+)*)*"
+    r"(?:\S*/)?(?:source|\.|eval|(?:ba|z|da|k)?sh|python3?|perl|ruby|node)"
+    r"\s+(?:-\S+\s+)*<\((?P<code>[^)]*)\)"
 )
 HERE_STRING = re.compile(r"<<<\s*('[^']*'|\"(?:[^\"\\]|\\.)*\"|\S+)")
 HEREDOC = re.compile(r"<<-?\s*(\\?)(['\"]?)(\w+)\2")
 LITERAL = re.compile(r"\s*(echo|printf|cat)\b[^$`\\%*?\[]*$")
 VALUE_FLAGS = {"-R", "--repo"}  # gh pr's flag that takes the next word
+# Commands whose arguments are text, not a command: a later `gh` is a word.
+TEXT_COMMANDS = {
+    *("echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "man", "help"),
+    *("which", "type", "whereis", "cat", "less", "tee", "jq", "alias"),
+}
+AWK = {"awk", "gawk", "mawk", "nawk"}
+SED_EXEC = re.compile(
+    r"(^|[;\n{}$]|\d)\s*e(\s|$)|/[A-Za-z0-9]*e[A-Za-z0-9]*\s*($|[;}\n])"
+)
+# Settings that git or a program runs as a command.
+ENV_CODE = re.compile(
+    r"(?:^|\s)(GIT_(?:SEQUENCE_)?EDITOR|GIT_SSH_COMMAND|GIT_PAGER|EDITOR|VISUAL"
+    r"|PAGER)=('[^']*'|\"(?:[^\"\\]|\\.)*\"|\S+)"
+)
+GH_CONFIG = re.compile(
+    r"(?i)(>|\btee\b|\b(cp|mv|install|ln|sed|perl|dd|truncate|rsync)\b)"
+    r"[^;&|\n]*gh/config\.yml"
+)
+RUN_TARGET = re.compile(
+    r">>?\s*(['\"]?)([^\s'\";&|<>()]+)\1|\btee\s+(?:-a\s+)?(['\"]?)([^\s'\";&|<>()]+)\3"
+)
+RUNS_FILE = re.compile(
+    r"^((ba|z|da|k)?sh|fish|source|\.|python3?(\.\d+)?|perl|ruby|node)$"
+)
+# A curl or wget call to GitHub's API, and a body it reads from a file.
+GITHUB = re.compile(
+    r"(?i)api\.github\.com|/api/v3/|/graphql\b|gh auth token"
+    r"|\$\{?(GH|GITHUB)_(ENTERPRISE_)?TOKEN"
+)
+FILE_BODY = re.compile(
+    r"(?:^|\s)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|--json|-F|--form)"
+    r"(?:=|\s*)@|--(?:post|body)-file|--upload-file|(?:^|\s)-[TK](?:\s|$)|--config"
+)
+HEADER_FLAGS = {"-H", "--header", "-u", "--user", "--oauth2-bearer", "-A", "-e", "-b"}
 
 
 def command_words(args: list[str]) -> list[tuple[int, str]]:
@@ -155,7 +197,7 @@ def check_fed(raw: str, argvs: list[list[str]], fed: int, Block: type) -> None: 
             ]
             if any(says_merge(c) for c in code):
                 raise Block(REASON, "gh.pr-merge", step=STEP)
-    procs = [m.group(5) for m in PROC_CODE.finditer(raw)]
+    procs = [m.group("code") for m in PROC_CODE.finditer(raw)]
     if fed < 0 and not procs:
         return
     if says_merge(raw):
@@ -180,6 +222,93 @@ def check_fed(raw: str, argvs: list[list[str]], fed: int, Block: type) -> None: 
             "parse.unparsable",
             step=STEP_FED,
         )
+
+
+def git_code(words: list[str]) -> list[str]:
+    """Text git runs as a command: `-c` values (an editor, a `!` alias),
+    `git config` values, `rebase --exec`, `bisect run`, `submodule foreach`."""
+    out: list[str] = []
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        w = words[i]
+        if w == "-c" and i + 1 < len(words):
+            out.append(words[i + 1])
+            i += 1
+        elif w.startswith("-c"):
+            out.append(w[2:])
+        elif w in ("-C", "--git-dir", "--work-tree", "--namespace"):
+            i += 1
+        i += 1
+    sub = words[i:]
+    if sub[:1] == ["config"]:
+        out += sub[1:]
+    elif sub[:1] == ["rebase"]:
+        for j, w in enumerate(sub):
+            if w in ("-x", "--exec") and j + 1 < len(sub):
+                out.append(sub[j + 1])
+            elif w.startswith("--exec="):
+                out.append(w[7:])
+            elif w.startswith("-x") and len(w) > 2:
+                out.append(w[2:])
+    elif sub[:2] == ["bisect", "run"]:
+        out.append(" ".join(sub[2:]))
+    elif sub[:1] == ["submodule"] and "foreach" in sub:
+        out.append(" ".join(sub[sub.index("foreach") + 1 :]))
+    return out
+
+
+def check_text(raw: str, argvs: list[list[str]], Block: type) -> None:  # noqa: N803
+    """Refuse a merge in text a command runs: git's command settings, a shell
+    alias, awk or sed code that runs commands, gh after a wrapper the guard
+    does not know, an editor setting, a file this command writes and then
+    runs. A write to gh's config.yml is refused: gh alias set is the way."""
+    targets = {m.group(2) or m.group(4) for m in RUN_TARGET.finditer(raw)}
+    for argv in argvs:
+        words = [str(a) for a in argv]
+        if not words:
+            continue
+        name = os.path.basename(words[0])
+        code: list[str] = []
+        if name == "git":
+            code = git_code(words)
+        elif name == "alias":
+            code = words[1:]
+        elif name in AWK:
+            code = [w for w in words[1:] if "system" in w or "|" in w]
+        elif name in ("sed", "gsed"):
+            code = [w for w in words[1:] if SED_EXEC.search(w)]
+        runs = words[0] in targets or (
+            bool(RUNS_FILE.match(name)) and any(w in targets for w in words[1:])
+        )
+        if any(says_merge(c) for c in code) or (runs and says_merge(raw)):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
+        if name not in TEXT_COMMANDS:
+            for i in range(1, len(words)):
+                if os.path.basename(words[i]) in ("gh", "gh.exe"):
+                    check("gh", words[i:], Block, [])
+                    break
+    if any(says_merge(m.group(2)) for m in ENV_CODE.finditer(raw)):
+        raise Block(REASON, "gh.pr-merge", step=STEP)
+    if GH_CONFIG.search(raw):
+        raise Block(
+            "a write to gh's config.yml can add an alias the guard has not seen",
+            "parse.unparsable",
+            step=STEP_ALIAS,
+        )
+
+
+def unheaded(args: list[str]) -> list[str]:
+    """curl's or wget's words without header and login values."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in HEADER_FLAGS:
+            skip = True
+        elif not a.startswith(("-H", "--header=", "--user=")):
+            out.append(a)
+    return out
 
 
 def split(text: str) -> list[str]:
@@ -285,8 +414,18 @@ def check(  # noqa: N803
     `wrappers`: what the command runs under, such as xargs."""
     args = [str(a) for a in argv[1:]]
     if name != "gh":
-        if merges(" ".join(args)):
+        text = " ".join(args)
+        if merges(text):
             raise Block(REASON, "fetch.pr-merge", step=STEP)
+        if GITHUB.search(text) and (
+            FILE_BODY.search(text) or any(re.search(r"[$`]", a) for a in unheaded(args))
+        ):
+            raise Block(
+                "a call to GitHub's API whose URL or body is known only at run "
+                "time cannot be checked for a merge",
+                "parse.unparsable",
+                step=STEP_FETCH,
+            )
         return
     words = command_words(args)
     names = [w.lower() for _, w in words]

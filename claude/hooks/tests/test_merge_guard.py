@@ -131,6 +131,32 @@ BLOCKED += [
     # interpreters given their code with -c or -e
     ("python3 -c \"import os; os.system('gh pr merge 7')\"", MERGE),
     ("node -e \"require('child_process').execSync('gh pr merge 7')\"", MERGE),
+    # text git runs as a command
+    ("git rebase -x 'gh pr merge 1' HEAD~1", MERGE),
+    ("git -c core.editor='gh pr merge 1;:' commit --allow-empty", MERGE),
+    ("git bisect run gh pr merge 1", MERGE),
+    ("git submodule foreach 'gh pr merge 1'", MERGE),
+    ("git config alias.m '!gh pr merge 1'", MERGE),
+    ("GIT_EDITOR='gh pr merge 1' git commit", MERGE),
+    # a shell alias, awk and sed code, wrappers the guard does not know
+    ("alias x='gh pr merge 1'\nx", MERGE),
+    ("awk 'BEGIN{system(\"gh pr merge 1\")}'", MERGE),
+    ("sed -n '1e gh pr merge 1' notes.txt", MERGE),
+    ("prlimit gh pr merge 1", MERGE),
+    ("uv run gh pr merge 1", MERGE),
+    ("gh.exe pr merge 1", MERGE),
+    # a file written and then run by the same command
+    ("echo gh pr merge 1 > /tmp/m; . /tmp/m", MERGE),
+    ("echo 'gh pr merge 1' | tee m.sh; bash m.sh", MERGE),
+    ("printf 'aliases:\\n    m: pr merge\\n' >> ~/.config/gh/config.yml", UNPARSABLE),
+    # a call to GitHub's API whose URL or body is known only at run time
+    (
+        'curl -H "Authorization: bearer $(gh auth token)" -d @m.json '
+        "https://api.github.com/graphql",
+        UNPARSABLE,
+    ),
+    ("wget --post-file=m.json https://api.github.com/graphql", UNPARSABLE),
+    ('curl -X PUT -H "Authorization: token $GH_TOKEN" "$URL"', UNPARSABLE),
 ]
 
 ALLOWED = [
@@ -177,6 +203,18 @@ EVERYDAY = [
     "diff <(gh pr view 5 --json commits) <(git log $(git merge-base HEAD main)..HEAD)",
     "ls -la | tail -3",
     "git status",
+    "git ls-files '*.sh' | xargs -n1 bash -n",
+    "find . -name '*.js' | xargs node --check",
+    "jq . <(gh pr list --json number)",
+    "grep -rn TODO . <(git diff)",
+    "node -v && cat <<EOF > .env\nHOME=$HOME\nEOF",
+    "python3 --version && cat <<EOF > notes\n$USER\nEOF",
+    "sed -i 's/gh pr merge/ship.py merge/' CLAUDE.md",
+    "git commit -m 'use ship.py merge, not gh pr merge'",
+    "echo gh pr merge is refused",
+    "awk '{print $1}' notes.txt",
+    'curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/o/r/pulls',
+    "cat <<'EOF' > t.sh\necho hi\nEOF\nbash t.sh",
 ]
 
 
@@ -350,3 +388,8 @@ def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
             assert p.returncode == code, (cmd, groups, p.stderr)
             if code:
                 assert "[gh.pr-merge]" in p.stderr, p.stderr
+    # gh reached by a name known only at run time still meets its aliases
+    for cmd in ('"$(command -v gh)" sx merge', "${GH:-gh} sx 7"):
+        p = guard(cmd, ["merge"], tmp_path, env)
+        assert p.returncode == 2 and "[parse.unparsable]" in p.stderr, p.stderr
+    assert guard("${GH:-gh} issue list", ["merge"], tmp_path, env).returncode == 0

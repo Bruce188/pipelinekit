@@ -57,18 +57,11 @@ refusal later in it wins.
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import json
-import os
 import re
-import shlex
-import stat
-import subprocess
 import sys
-from collections.abc import Callable, Iterator
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
     # Group merge runs for every Bash command: most need no parse at all.
     import io
@@ -87,6 +80,14 @@ if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
         ):
             sys.exit(0)
     sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
+import fnmatch  # noqa: E402
+import os  # noqa: E402
+import shlex  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+from collections.abc import Callable, Iterator  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADD_SAFE,
@@ -1121,15 +1122,25 @@ def mount_source(flag: str, val: str) -> str:
 
 
 MERGE_WORDS = re.compile(r"(?i)merge|graphql|enqueue|^(pr|api)$")
+MERGE_TEXT = re.compile(r"(?i)gh|merge|graphql|enqueue")
+
+
+def via_xargs(seg: list[str], argv: list[str]) -> bool:
+    """Does xargs run the command, giving it file names, not code?"""
+    return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])
 
 
 def name_checked(groups: set[str], argv: list[str]) -> bool:
     """Is a command name known only at run time refused? Under group merge
     alone, only when the arguments could make up a merge."""
-    return groups != {"merge"} or any(
+    if groups != {"merge"} or any(
         runtime(a) >= 0 or isinstance(a, Glob) or MERGE_WORDS.search(str(a))
         for a in argv[1:]
-    )
+    ):
+        return True
+    import mergeguard  # a gh alias saved earlier: `$GH m 5`
+
+    return len(argv) > 1 and bool(mergeguard.alias(str(argv[1])))
 
 
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
@@ -1297,11 +1308,21 @@ def walk(
             check_fetch(pipe, raw)
         if groups & MERGES:
             argvs = [strip_wrappers(s) for s in pipe]
-            fed = [i for i, a in enumerate(argvs) if fed_code(a)]
-            if fed or "<(" in raw or any(INTERP.match(name_of(a)) for a in argvs):
+            fed = [
+                i
+                for i, a in enumerate(argvs)
+                if fed_code(a) and not via_xargs(pipe[i], a)
+            ]
+            if (
+                fed
+                or "<(" in raw
+                or any(INTERP.match(name_of(a)) for a in argvs)
+                or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
+            ):
                 import mergeguard  # beside this file, as ghguard.py
 
                 mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
+                mergeguard.check_text(raw, argvs, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
@@ -1330,11 +1351,11 @@ def walk(
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
-            elif name == "gh" and groups & MERGES:
+            elif name in ("gh", "gh.exe") and groups & MERGES:
                 import ghguard  # beside this file; only a gh command loads it
                 import mergeguard
 
-                mergeguard.check(name, argv, Block, cmd.wrappers)
+                mergeguard.check("gh", argv, Block, cmd.wrappers)
                 if "gh" in groups:
                     ghguard.check(argv, Block, cmd.wrappers)
             elif name in ("curl", "wget") and groups & MERGES:

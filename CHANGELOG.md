@@ -304,7 +304,11 @@ kit used to ship, so those parts are gone.
   `-c` or `-e`. Code fed to a shell that is made at run time (`printf '%s'`,
   `$(...)`, `base64 -d`) is refused as unparsable. The rule runs for every Bash
   command, as a merge can hide its words from an `if` pattern; a command with
-  no word of a merge passes without a parse. A pull request merges only through
+  no word of a merge passes without a parse. Text git runs (`-c` values,
+  `rebase --exec`, `bisect run`, `submodule foreach`), shell aliases, awk and
+  sed code, gh after a wrapper the guard does not know, and a file written and
+  run by the same command are checked too; a write to gh's `config.yml` and a
+  curl call to GitHub's API with a run-time URL or body are refused. A pull request merges only through
   `ship.py merge`, which runs the merge checks first. The check is in
   `mergeguard.py`.
 
