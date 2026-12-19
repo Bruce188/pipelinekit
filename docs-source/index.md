@@ -55,6 +55,7 @@ The complete user-facing documentation for pipelinekit \(autonomous `/pipeline` 
 ## Cost + observability
 
 - [`/review` cost profile](review-cost.html) — token + cost characteristics of the multi-agent review surface.
+- [Agent swarms](swarms.html) — when to swarm, model roles, tiered review escalation, hardware sizing.
 
 ## Reference standards \(vendored\)
 
