@@ -67,6 +67,18 @@ def run_hook(tmp_path, stdin):
     return calls, r.stdout.decode(), r.stderr.decode(), took
 
 
+def gone(pid, wait=2.0):
+    """Has process `pid` ended (and been reaped) within `wait` seconds?"""
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def edit(path, tool="Edit"):
     return dict(tool_name=tool, tool_input=dict(file_path=str(path)))
 
@@ -170,12 +182,10 @@ def test_a_hanging_prettier_leaves_no_process_behind(tmp_path, root):
     assert out == "" and err == ""
     assert 4 < took < 15, took
     pid = int(pidfile.read_text())
-    time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert gone(pid)
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
     """Claude Code stopping the hook (a cancel or its own timeout) does not
     leave a hanging prettier running without a limit."""
@@ -191,13 +201,14 @@ def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
     hook.stdin.write(json.dumps(edit(source(root))).encode())
     hook.stdin.close()
     deadline = time.monotonic() + 4
-    while not pidfile.exists() and time.monotonic() < deadline:
+    while not (pidfile.exists() and pidfile.read_text().strip()):
+        assert time.monotonic() < deadline, "prettier did not start"
         time.sleep(0.05)
     pid = int(pidfile.read_text())
+    start = time.monotonic()
     hook.send_signal(sig)
     hook.wait(timeout=10)
+    assert time.monotonic() - start < 3, "the hook waited for the limit"
     out, err = hook.stdout.read(), hook.stderr.read()
     assert hook.returncode == 0 and out == b"" and err == b""
-    time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert gone(pid)

@@ -66,20 +66,27 @@ def main() -> None:
     # Its own process group, so a prettier behind a wrapper that does not
     # exec is stopped with all its children: at the limit, and when Claude
     # Code stops this hook first.
-    for sig in (signal.SIGTERM, signal.SIGHUP):
+    signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    for sig in signals[:2]:
         signal.signal(sig, stop)
+    # Held while prettier starts and while it is stopped, so a signal cannot
+    # land between the two and leave it running.
+    signal.pthread_sigmask(signal.SIG_BLOCK, signals)
     proc = subprocess.Popen(
         [prettier, "--write", "--", path],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
+        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, signals),
     )
     try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
         proc.wait(timeout=LIMIT)
     except subprocess.TimeoutExpired:
         pass
     finally:
+        signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
