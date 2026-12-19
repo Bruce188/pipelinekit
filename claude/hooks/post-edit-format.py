@@ -54,13 +54,20 @@ def prettier_for(path: str) -> str | None:
     return None
 
 
+def stop(signum: int, frame: object) -> None:
+    raise SystemExit(0)  # runs main's cleanup, which stops prettier
+
+
 def main() -> None:
     path = edited_file(sys.stdin.buffer.read())
     prettier = path and prettier_for(path)
     if not prettier:
         return
     # Its own process group, so a prettier behind a wrapper that does not
-    # exec is stopped with all its children when the limit is reached.
+    # exec is stopped with all its children: at the limit, and when Claude
+    # Code stops this hook first.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
     proc = subprocess.Popen(
         [prettier, "--write", "--", path],
         stdin=subprocess.DEVNULL,
@@ -71,9 +78,13 @@ def main() -> None:
     try:
         proc.wait(timeout=LIMIT)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+        pass
+    finally:
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
 
 if __name__ == "__main__":
     with contextlib.suppress(BaseException):  # a format hook never fails the edit

@@ -368,7 +368,7 @@ kit used to ship, so those parts are gone.
 - `post-edit-format` is a Python hook now, `post-edit-format.py`, and runs
   prettier on stock macOS, which has no `timeout`: Python stops a prettier
   that runs longer than 5 s. A reinstall removes the old
-  `post-edit-format.sh` and its `settings.json` entry.
+  `post-edit-format.sh` (kept if you edited it) and its `settings.json` entry.
 - Event log: a URL in a reason loses a password that holds a `/`, path
   parameters such as `;tok=`, and a query or fragment written as `%3F` or
   `%23`; the Hangul fillers, the Mongolian vowel separator and the blank

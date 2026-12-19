@@ -6,6 +6,7 @@ prettier that hangs is stopped after 5 s.
 
 import json
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -169,6 +170,34 @@ def test_a_hanging_prettier_leaves_no_process_behind(tmp_path, root):
     assert out == "" and err == ""
     assert 4 < took < 15, took
     pid = int(pidfile.read_text())
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
+    """Claude Code stopping the hook (a cancel or its own timeout) does not
+    leave a hanging prettier running without a limit."""
+    pidfile = tmp_path / "child.pid"
+    fake_prettier(root, f'sleep 30 &\necho $! > "{pidfile}"\nwait')
+    hook = subprocess.Popen(
+        [str(HOOK)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=dict(os.environ, FORMAT_LOG=str(tmp_path / "format.log")),
+    )
+    hook.stdin.write(json.dumps(edit(source(root))).encode())
+    hook.stdin.close()
+    deadline = time.monotonic() + 4
+    while not pidfile.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    pid = int(pidfile.read_text())
+    hook.send_signal(sig)
+    hook.wait(timeout=10)
+    out, err = hook.stdout.read(), hook.stderr.read()
+    assert hook.returncode == 0 and out == b"" and err == b""
     time.sleep(0.2)
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
