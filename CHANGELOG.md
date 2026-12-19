@@ -297,9 +297,16 @@ kit used to ship, so those parts are gone.
   installer.
 - docs-writer browser test (`tests/test_interactive.py`) that drives every
   widget in headless Chromium; prints SKIP without playwright.
-- `bash-guard.py` refuses a pull request merge typed into the Bash tool (`gh.pr-merge`, `fetch.pr-merge`): `gh pr merge` in any form, the merge API through `gh api`, curl or wget, gh aliases that merge, and the same
-  fed to a shell through a pipe or heredoc. It runs for every Bash command, as a
-  merge can hide its words from an `if` pattern. A pull request merges only through `ship.py merge`, which runs the merge checks first. The check is in `mergeguard.py`.
+- `bash-guard.py` refuses a pull request merge typed into the Bash tool
+  (`gh.pr-merge`, `fetch.pr-merge`): `gh pr merge` in any form, the merge API
+  through `gh api`, curl or wget, gh aliases that merge, and the same fed to a
+  shell through a pipe, heredoc or `<(...)`, or given to an interpreter with
+  `-c` or `-e`. Code fed to a shell that is made at run time (`printf '%s'`,
+  `$(...)`, `base64 -d`) is refused as unparsable. The rule runs for every Bash
+  command, as a merge can hide its words from an `if` pattern; a command with
+  no word of a merge passes without a parse. A pull request merges only through
+  `ship.py merge`, which runs the merge checks first. The check is in
+  `mergeguard.py`.
 
 ### Changed
 

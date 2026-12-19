@@ -69,6 +69,24 @@ from collections.abc import Callable, Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
+    # Group merge runs for every Bash command: most need no parse at all.
+    import io
+
+    # Inline, not in mergeguard: hooks run without bytecode caches, and
+    # compiling that module would cost every command its time.
+    _input = sys.stdin.buffer.read()
+    with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
+        _cmd = json.loads(_input.decode("utf-8"))["tool_input"]["command"]
+        if not (
+            not isinstance(_cmd, str)
+            or re.search(r"[$`\\*?\[{|<]", _cmd)
+            or re.search(
+                r"(?i)gh|merge|graphql|enqueue|curl|wget", re.sub(r"['\"]", "", _cmd)
+            )
+        ):
+            sys.exit(0)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADD_SAFE,
@@ -83,6 +101,7 @@ from shellwords import (  # noqa: E402
     CONFIG_VALUE,
     CONFIG_WRITES,
     GIT_COMMON,
+    INTERP,
     PUSH_LONG,
     PUSH_VALUE,
     RUNTIME_VALUES,
@@ -96,11 +115,13 @@ from shellwords import (  # noqa: E402
     Glob,
     ParseError,
     expand,
+    fed_code,
     inner_command,
     name_of,
     names_set,
     pick,
     pipelines,
+    reads_stdin_code,
     rebase_execs,
     runs,
     runtime,
@@ -252,6 +273,7 @@ def never_stage(path: str, patterns: list[str], fold: bool = False) -> str | Non
             hit = pat
     return hit
 
+
 # ---------------------------------------------------------------- pre-commit
 
 # The list installed beside the git hooks: <kit>/hooks/../config/never-stage.txt
@@ -296,9 +318,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
         hits = [
-            (p, pat)
-            for p in staged_paths()
-            if (pat := never_stage(p, patterns, fold))
+            (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         print(f"{hook}: {str(exc).removesuffix(DENY)}", file=sys.stderr)
@@ -328,8 +348,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         file=sys.stderr,
     )
     step = (
-        f"git merge --abort, take {what} out of the branch you merge, then "
-        "merge again."
+        f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge
         else f"git restore --staged -- {what}, then commit without -a or "
         f"{'that path' if len(paths) == 1 else 'those paths'}."
@@ -600,6 +619,7 @@ def check_git(
         )
     elif sub and sub not in GIT_COMMON:
         check_alias(sub, args, gcwd, ctx, defs)
+
 
 def in_worktree(cwd: str) -> bool:
     rc, top = run_git(cwd, "rev-parse", "--show-toplevel")
@@ -990,6 +1010,7 @@ def check_push(args: list[str], cwd: str) -> None:
             "git.force-push",
         )
 
+
 # ---------------------------------------------------------------- docker
 
 SENSITIVE_EXACT = {
@@ -1099,27 +1120,16 @@ def mount_source(flag: str, val: str) -> str:
 # ---------------------------------------------------------------- fetch / sql
 
 
-def reads_stdin_code(argv: list[str]) -> bool:
-    name = name_of(argv)
-    if name in SHELLS:
-        for a in argv[1:]:
-            if a == "-c":
-                return False
-            if a in ("-s", "--"):
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    if re.match(r"^(python3?(\.\d+)?|perl|ruby|node)$", name):
-        for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
-                return False
-            if a == "-":
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    return name == "source" or name == "."
+MERGE_WORDS = re.compile(r"(?i)merge|graphql|enqueue|^(pr|api)$")
+
+
+def name_checked(groups: set[str], argv: list[str]) -> bool:
+    """Is a command name known only at run time refused? Under group merge
+    alone, only when the arguments could make up a merge."""
+    return groups != {"merge"} or any(
+        runtime(a) >= 0 or isinstance(a, Glob) or MERGE_WORDS.search(str(a))
+        for a in argv[1:]
+    )
 
 
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
@@ -1285,17 +1295,18 @@ def walk(
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw)
-        if groups & MERGES and (
-            "<(" in raw or any(reads_stdin_code(strip_wrappers(s)) for s in pipe)
-        ):
-            import mergeguard  # beside this file, as ghguard.py
+        if groups & MERGES:
+            argvs = [strip_wrappers(s) for s in pipe]
+            fed = [i for i, a in enumerate(argvs) if fed_code(a)]
+            if fed or "<(" in raw or any(INTERP.match(name_of(a)) for a in argvs):
+                import mergeguard  # beside this file, as ghguard.py
 
-            mergeguard.check_fed(raw, Block)
+                mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
             argv = cmd.argv
-            if argv and isinstance(argv[0], Glob):
+            if argv and isinstance(argv[0], Glob) and name_checked(groups, argv):
                 raise Block(
                     "a command name with *, ? or [ cannot be checked",
                     "parse.unparsable",
@@ -1306,7 +1317,7 @@ def walk(
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 if name == "alias":
                     check_shell_alias(argv, run_cwd, ctx)
-            if argv and runtime(argv[0]) >= 0:
+            if argv and runtime(argv[0]) >= 0 and name_checked(groups, argv):
                 raise Block(
                     "a command name known only at run time cannot be checked",
                     "parse.unparsable",

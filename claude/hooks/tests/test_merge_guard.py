@@ -115,6 +115,22 @@ BLOCKED += [
     ),
     ("wget --method=PUT https://api.github.com/repos/o/r/pulls/7/merge", FETCH),
     ("bash -c 'curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge'", FETCH),
+    ("gh api -X POST repositories/123/merges -f base=main -f head=f", MERGE),
+    ("curl -X POST https://api.github.com/repositories/123/merges -d x", FETCH),
+    # what the guard cannot read: a glob, xargs, an endpoint made at run time
+    ("gh pr merg? 7", UNPARSABLE),
+    ("echo merge | xargs -I% gh pr % 7", UNPARSABLE),
+    ("echo pr | xargs -I% gh % merge 7", UNPARSABLE),
+    ("echo PUT | xargs gh api repos/o/r/pulls/7/merge -X", UNPARSABLE),
+    ("'gh' api -X PUT \"repos/o/r/pulls/7/$(echo merge)\"", UNPARSABLE),
+    ("'gh' api graphql --input - <<< x", UNPARSABLE),
+    # shell aliases whose $1 completes a merge
+    ("gh alias set -s x 'gh pr mer\"$1\"ge 7'", MERGE),
+    ("gh alias set -s y 'gh pr \"$1$2\" 7'", MERGE),
+    ("gh alias set z '!gh $1 merge'", MERGE),
+    # interpreters given their code with -c or -e
+    ("python3 -c \"import os; os.system('gh pr merge 7')\"", MERGE),
+    ("node -e \"require('child_process').execSync('gh pr merge 7')\"", MERGE),
 ]
 
 ALLOWED = [
@@ -144,12 +160,32 @@ ALLOWED = [
     "cd repo && python3 ~/.claude/skills/ship/ship.py merge 7",
     "curl -s https://api.github.com/repos/o/r/pulls/7",
     "curl -s https://api.github.com/repos/o/r/pulls/7/merged-files",
+    "echo pr | xargs gh pr view",
+    "gh api -X POST repos/{owner}/{repo}/issues -f title=merge",
+    "python3 -c 'print(1)'",
+]
+
+# Group merge runs for every Bash command, so commands no rule looked at
+# before must pass: names known only at run time, globs, sourced files.
+EVERYDAY = [
+    "$EDITOR notes.txt",
+    '"$VIRTUAL_ENV/bin/python" -m pytest',
+    "${PYTHON:-python3} -m pytest -q",
+    '$SHELL -lc "echo hi"',
+    "./build/*/bin/tool --help",
+    'source .venv/bin/activate; gh pr edit 5 --title "fix merge order"',
+    "diff <(gh pr view 5 --json commits) <(git log $(git merge-base HEAD main)..HEAD)",
+    "ls -la | tail -3",
+    "git status",
 ]
 
 
 def guard(cmd: str, groups: list[str], cwd: Path, extra: dict | None = None):
     payload = json.dumps(dict(tool_input=dict(command=cmd), cwd=str(cwd)))
-    e = dict(os.environ, PIPELINEKIT_LOG="0", **(extra or {}))
+    # gh's config in `cwd`, which has none: the developer's own aliases
+    # must not change the results.
+    e = {**os.environ, "PIPELINEKIT_LOG": "0", "GH_CONFIG_DIR": str(cwd)}
+    e.update(extra or {})
     return subprocess.run(
         [str(GUARD), *groups], input=payload, capture_output=True, text=True, env=e
     )
@@ -221,6 +257,16 @@ FED = [
     "echo 'gh api -X PUT repos/o/r/pulls/7/merge' | bash",
     "cat <<'EOF' | sh\ngh pr me\"\"rge 7\nEOF",
     "python3 <<'EOF'\nimport os; os.system('gh pr merge 7')\nEOF",
+    "bash /dev/stdin <<< 'gh pr merge 7'",
+    "bash /dev/fd/3 3<<< 'gh pr merge 7'",
+]
+# Code fed to a shell that is made at run time: the guard cannot read it.
+FED_MADE = [
+    "printf 'gh pr m%sge 7' er | bash",
+    "bash <<< \"$(printf 'gh pr m%sge 7' er)\"",
+    "echo Z2ggcHIgbWVyZ2UgNw== | base64 -d | bash",
+    "bash <<EOF\n$(printf x)\nEOF",
+    "bash <(printf 'gh pr m%sge' er)",
 ]
 FED_FINE = [
     "bash <<'EOF'\ngh pr view 7\nEOF",
@@ -236,6 +282,16 @@ def test_a_merge_fed_to_a_shell_is_refused(cmd, tmp_path):
     assert verdict(cmd, [], tmp_path) == MERGE
 
 
+@pytest.mark.parametrize("cmd", FED_MADE)
+def test_code_made_at_run_time_for_a_shell_is_refused(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == UNPARSABLE
+
+
+@pytest.mark.parametrize("cmd", EVERYDAY)
+def test_the_merge_group_alone_passes_everyday_commands(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == "allow"
+
+
 @pytest.mark.parametrize("cmd", FED_FINE)
 def test_other_code_fed_to_a_shell_passes(cmd, tmp_path):
     assert verdict(cmd, ["merge"], tmp_path) == "allow"
@@ -243,9 +299,7 @@ def test_other_code_fed_to_a_shell_passes(cmd, tmp_path):
 
 # settings.json runs the guard with group "merge" for every Bash command, as
 # a merge can hide its words from any `if` pattern (`me""rge`, eval, bash -c).
-@pytest.mark.parametrize(
-    "cmd,expected", [c for c in BLOCKED if c[1] != UNPARSABLE or "graphql" not in c[0]]
-)
+@pytest.mark.parametrize("cmd,expected", BLOCKED, ids=[c for c, _ in BLOCKED])
 def test_the_merge_group_alone_refuses_each_form(cmd, expected, tmp_path):
     assert verdict(cmd, ["merge"], tmp_path) == expected
 
@@ -274,7 +328,7 @@ def test_settings_run_the_merge_group_on_every_bash_command():
 def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
     (tmp_path / "config.yml").write_text(
         "aliases:\n    p: pr\n    x: pr $1 7\n    a: api\n    co: pr checkout\n"
-        "    sx: '!gh pr $1 7'\n"
+        "    sx: '!gh pr $1 7'\n    sy: '!gh pr \"$1$2\" 7'\n"
     )
     env = dict(GH_CONFIG_DIR=str(tmp_path))
     for cmd, code in [
@@ -283,6 +337,7 @@ def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
         ("gh x merge", 2),
         ("gh a -X PUT repos/o/r/pulls/7/merge", 2),
         ("gh sx merge", 2),
+        ("gh sy mer ge", 2),
         ("bash -c 'gh p merge 7'", 2),
         ("gh a repos/o/r/pulls/7/merge", 0),
         ("gh p view 7", 0),

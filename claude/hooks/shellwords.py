@@ -1195,3 +1195,42 @@ def rebase_execs(args: list[str]) -> list[str]:
                         out.append(val)
                     break
     return out
+
+
+INTERP = re.compile(r"^(python3?(\.\d+)?|perl|ruby|node)$")
+STDIN_PATH = re.compile(r"^/(dev/stdin|dev/fd/\d+|proc/self/fd/\d+)$")
+
+
+def reads_stdin_code(argv: list[str]) -> bool:
+    name = name_of(argv)
+    if name in SHELLS:
+        for a in argv[1:]:
+            if a == "-c":
+                return False
+            if a in ("-s", "--"):
+                return True
+            if not a.startswith("-"):
+                return False
+        return True
+    if INTERP.match(name):
+        for a in argv[1:]:
+            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
+                return False
+            if a == "-":
+                return True
+            if not a.startswith("-"):
+                return False
+        return True
+    return name == "source" or name == "."
+
+
+def fed_code(argv: list[str]) -> bool:
+    """Does the command run code it reads from stdin or /dev/fd/N?"""
+    name = name_of(argv)
+    if name in ("source", "."):
+        return len(argv) < 2 or bool(STDIN_PATH.match(str(argv[1])))
+    if (name in SHELLS or INTERP.match(name)) and any(
+        STDIN_PATH.match(str(a)) for a in argv[1:]
+    ):
+        return True
+    return reads_stdin_code(argv)
