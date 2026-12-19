@@ -28,7 +28,8 @@ KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md)
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
   validate-commit-msg.sh pre-edit-protect.sh scan-tool-output.sh commit-msg-wrapper.sh
-  scan-secrets-staged.sh _pathguard.py _promptguard.py _never_stage_match.py denial_tracker.py __init__.py)
+  scan-secrets-staged.sh _pathguard.py _promptguard.py _never_stage_match.py denial_tracker.py __init__.py
+  post-edit-format.sh)
 RETIRED_AGENTS=(docs-writer.md)
 
 log()  { printf '[install] %s\n' "$*"; }
@@ -83,7 +84,7 @@ kit_file() {
 # Hooks: copy runtime files only (tests stay in the repo).
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
   -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
-chmod +x "$CLAUDE_HOME"/hooks/*.sh "$CLAUDE_HOME"/hooks/*.py
+chmod +x "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*
 # frontend-design is a public skill name, so a user may already have a folder of
@@ -250,7 +251,8 @@ KIT_SCRIPTS = {os.path.basename(h["command"]) for gs in tmpl["hooks"].values() f
 # Hooks and helpers that earlier kit versions wired into settings.json.
 REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sensitive.sh", "env-scrub.py",
            "validate-commit-msg.sh", "pre-edit-protect.sh", "scan-tool-output.sh", "denial_tracker.py",
-           "_pathguard.py", "_promptguard.py", "_never_stage_match.py"}
+           "_pathguard.py", "_promptguard.py", "_never_stage_match.py",
+           "post-edit-format.sh"}
 
 prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
 

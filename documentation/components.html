@@ -673,7 +673,7 @@ footer {
   {"name": "Claude Code hooks", "color": "#f59e0b", "count": "4 scripts",
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
-             {"label": "post-edit-format.sh", "tip": "PostToolUse Edit/Write: prettier"},
+             {"label": "post-edit-format.py", "tip": "PostToolUse Edit/Write: prettier"},
              {"label": "session-check.py", "tip": "SessionStart: quick self-check, silent when healthy"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
@@ -911,7 +911,7 @@ footer {
 <td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down</td>
 </tr>
 <tr>
-<td><code>post-edit-format.sh</code></td>
+<td><code>post-edit-format.py</code></td>
 <td>PostToolUse <code>Edit\|Write</code></td>
 <td>Runs the project's own prettier on ts/js/json/yaml</td>
 </tr>

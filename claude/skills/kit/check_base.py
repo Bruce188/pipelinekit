@@ -16,7 +16,7 @@ SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
     "block-bare-repo-markers.py",
-    "post-edit-format.sh",
+    "post-edit-format.py",
     "session-check.py",
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
