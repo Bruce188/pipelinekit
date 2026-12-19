@@ -37,7 +37,7 @@ def test_verbose_lists_every_probe(kit):
     for line in (
         "[pass] bash-guard.py: 5 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
-        "[pass] post-edit-format.sh: 1 probe as expected",
+        "[pass] post-edit-format.py: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
@@ -689,7 +689,7 @@ def test_json_report(kit):
 
 
 def test_json_report_of_a_broken_install(kit):
-    (kit["home"] / "hooks" / "post-edit-format.sh").unlink()
+    (kit["home"] / "hooks" / "post-edit-format.py").unlink()
     rc, out = check(kit, "--json", "--quick")
     d = json.loads(out)
     assert rc == 1 and d["healthy"] is False and d["mode"] == "quick"

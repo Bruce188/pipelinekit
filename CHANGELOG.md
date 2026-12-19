@@ -8,7 +8,7 @@ kit used to ship, so those parts are gone.
 ### Kept
 
 - Claude Code hooks: `bash-guard.py`, `block-bare-repo-markers.py`,
-  `post-edit-format.sh` and `config/never-stage.txt`, with their tests.
+  `post-edit-format.py` and `config/never-stage.txt`, with their tests.
 - Global git hooks: `commit-msg`, `pre-commit`, `pre-push`.
 - Skills: `dotnet-conventions`, `deploy`, `exchange-api-keys`, `docs-writer`
   (with its render lib), `mobile`.
@@ -365,9 +365,10 @@ kit used to ship, so those parts are gone.
 - `/kit` Activity: an unreadable or unrotated log is a `[warn]`, skipped lines
   and events dated after now are counted, a large log is read from its end,
   and `--days` and `--session` refuse values such as ` 7 `, `+7` and `''`.
-- `post-edit-format.sh` runs prettier on stock macOS, which has no `timeout`:
-  it uses `gtimeout` when that is there and otherwise relies on the hook's
-  own timeout in `settings.json`.
+- `post-edit-format` is a Python hook now, `post-edit-format.py`, and runs
+  prettier on stock macOS, which has no `timeout`: Python stops a prettier
+  that runs longer than 5 s. A reinstall removes the old
+  `post-edit-format.sh` and its `settings.json` entry.
 - Event log: a URL in a reason loses a password that holds a `/`, path
   parameters such as `;tok=`, and a query or fragment written as `%3F` or
   `%23`; the Hangul fillers, the Mongolian vowel separator and the blank

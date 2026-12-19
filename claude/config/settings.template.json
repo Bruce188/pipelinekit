@@ -211,7 +211,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_HOME}/hooks/post-edit-format.sh",
+            "command": "${CLAUDE_HOME}/hooks/post-edit-format.py",
             "args": [],
             "timeout": 15
           }

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""PostToolUse hook for Edit|Write: run the project's own prettier.
+
+Formats ts/tsx/js/jsx/json/yaml files with node_modules/.bin/prettier from
+the nearest folder upward that holds a package.json. Files under
+node_modules, .git, dist or build are left alone, and so is a project without
+its own prettier. A prettier that runs longer than 5 s is stopped.
+
+Formatting never blocks an edit: the hook prints nothing and always exits 0.
+Python and .NET are left to their own tooling (ruff/black and dotnet format
+were slow here: a PATH scan per edit and up to 5 s per .cs edit).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml")
+SKIPPED = {"node_modules", ".git", "dist", "build"}
+LIMIT = 5  # seconds
+
+
+def edited_file(raw: bytes) -> str | None:
+    """The edited file's path when the hook should format it, else None."""
+    try:
+        event = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    given = event.get("tool_input") if isinstance(event, dict) else None
+    path = given.get("file_path") if isinstance(given, dict) else None
+    if not isinstance(path, str) or not path.endswith(EXTENSIONS):
+        return None
+    if SKIPPED.intersection(path.replace(os.sep, "/").split("/")[:-1]):
+        return None
+    return path if os.path.isfile(path) else None
+
+
+def prettier_for(path: str) -> str | None:
+    """node_modules/.bin/prettier beside the nearest package.json upward."""
+    folder = os.path.dirname(os.path.abspath(path))
+    while not os.path.isfile(os.path.join(folder, "package.json")):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    prettier = os.path.join(folder, "node_modules", ".bin", "prettier")
+    if os.path.isfile(prettier) and os.access(prettier, os.X_OK):
+        return prettier
+    return None
+
+
+def main() -> None:
+    path = edited_file(sys.stdin.buffer.read())
+    prettier = path and prettier_for(path)
+    if not prettier:
+        return
+    subprocess.run(
+        [prettier, "--write", "--", path],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=LIMIT,
+        check=False,
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException:  # noqa: BLE001 - formatting must never fail the edit
+        pass
+    sys.exit(0)

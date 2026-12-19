@@ -1,91 +1,160 @@
-"""post-edit-format.sh runs the project's prettier whichever time limit the
-machine has: timeout, gtimeout (Homebrew coreutils on macOS) or none at all."""
+"""post-edit-format.py runs the project's own prettier after an Edit or Write.
+
+It never blocks the edit: it exits 0 and prints nothing whatever happens, and a
+prettier that hangs is stopped after 5 s.
+"""
 
 import json
 import os
-import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-HOOK = Path(__file__).resolve().parents[1] / "post-edit-format.sh"
+HOOK = Path(__file__).resolve().parents[1] / "post-edit-format.py"
 
-# The only commands the hook needs from PATH; bash comes from its shebang.
-TOOLS = ("cat", "grep", "python3", "dirname")
-
-STUB = """#!/bin/sh
-echo "{name} $*" >> "$FORMAT_LOG"
+FAKE = """#!/bin/sh
+echo "$*" >> "$FORMAT_LOG"
 {tail}
 """
 
 
-def stub(path, name, tail=""):
-    path.write_text(STUB.format(name=name, tail=tail))
+def fake_prettier(root, tail=""):
+    path = root / "node_modules" / ".bin" / "prettier"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(FAKE.format(tail=tail))
     path.chmod(0o755)
+    return path
 
 
 @pytest.fixture
-def project(tmp_path):
-    root = tmp_path / "app"
-    (root / "node_modules" / ".bin").mkdir(parents=True)
-    (root / "package.json").write_text("{}\n")
-    stub(root / "node_modules" / ".bin" / "prettier", "prettier")
-    src = root / "src" / "index.ts"
-    src.parent.mkdir()
-    src.write_text("const a=1\n")
-    return src
+def root(tmp_path):
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "package.json").write_text("{}\n")
+    return app
 
 
-def run_hook(tmp_path, src, limits):
-    """Run the hook with a PATH holding only TOOLS and the named stubs."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for tool in TOOLS:
-        found = shutil.which(tool)
-        assert found, f"{tool} not found on this machine"
-        (bin_dir / tool).symlink_to(found)
-    for name in limits:
-        stub(bin_dir / name, name, 'shift\nexec "$@"')
+def source(root, rel="src/index.ts"):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("const a=1\n")
+    return path
+
+
+def run_hook(tmp_path, stdin):
+    """Run the hook the way a PostToolUse event does.
+
+    Returns (prettier calls, stdout, stderr, seconds taken)."""
     log = tmp_path / "format.log"
-    payload = {"tool_name": "Edit", "tool_input": {"file_path": str(src)}}
-    env = dict(os.environ, PATH=str(bin_dir), FORMAT_LOG=str(log))
+    if not isinstance(stdin, (str, bytes)):
+        stdin = json.dumps(stdin)
+    if isinstance(stdin, str):
+        stdin = stdin.encode()
+    start = time.monotonic()
     r = subprocess.run(
         [str(HOOK)],
-        input=json.dumps(payload),
-        env=env,
+        input=stdin,
+        env=dict(os.environ, FORMAT_LOG=str(log)),
         capture_output=True,
-        text=True,
         timeout=30,
     )
+    took = time.monotonic() - start
     assert r.returncode == 0, r.stderr
-    return log.read_text().splitlines() if log.exists() else []
+    calls = log.read_text().splitlines() if log.exists() else []
+    return calls, r.stdout.decode(), r.stderr.decode(), took
 
 
-def test_runs_prettier_without_timeout_or_gtimeout(tmp_path, project):
-    calls = run_hook(tmp_path, project, [])
-    assert calls == [f"prettier --write -- {project}"]
+def edit(path, tool="Edit"):
+    return dict(tool_name=tool, tool_input=dict(file_path=str(path)))
 
 
-def test_uses_gtimeout_when_there_is_no_timeout(tmp_path, project):
-    calls = run_hook(tmp_path, project, ["gtimeout"])
-    prettier = project.parents[1] / "node_modules" / ".bin" / "prettier"
-    assert calls == [
-        f"gtimeout 5 {prettier} --write -- {project}",
-        f"prettier --write -- {project}",
-    ]
+@pytest.mark.parametrize("ext", ["ts", "tsx", "js", "jsx", "json", "yaml", "yml"])
+def test_formats_a_matching_file(tmp_path, root, ext):
+    fake_prettier(root)
+    src = source(root, f"src/index.{ext}")
+    calls, out, err, _ = run_hook(tmp_path, edit(src, "Write"))
+    assert calls == [f"--write -- {src}"]
+    assert out == "" and err == ""
 
 
-def test_prefers_timeout(tmp_path, project):
-    calls = run_hook(tmp_path, project, ["timeout", "gtimeout"])
-    prettier = project.parents[1] / "node_modules" / ".bin" / "prettier"
-    assert calls == [
-        f"timeout 5 {prettier} --write -- {project}",
-        f"prettier --write -- {project}",
-    ]
+def test_uses_the_nearest_package_json(tmp_path, root):
+    fake_prettier(root)
+    inner = root / "packages" / "web"
+    inner.mkdir(parents=True)
+    (inner / "package.json").write_text("{}\n")
+    src = source(inner)
+    # The nearest package.json has no prettier of its own: nothing runs.
+    assert run_hook(tmp_path, edit(src))[0] == []
+    fake_prettier(inner, 'echo inner >> "$FORMAT_LOG"')
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}", "inner"]
 
 
-def test_leaves_other_files_alone(tmp_path, project):
-    other = project.with_suffix(".md")
-    other.write_text("# x\n")
-    assert run_hook(tmp_path, other, []) == []
+@pytest.mark.parametrize("name", ["README.md", "main.py", "notes.txt", "Makefile"])
+def test_skips_other_extensions(tmp_path, root, name):
+    fake_prettier(root)
+    calls, out, err, _ = run_hook(tmp_path, edit(source(root, name)))
+    assert calls == [] and out == "" and err == ""
+
+
+@pytest.mark.parametrize("folder", ["node_modules/pkg", ".git", "dist", "build/out"])
+def test_skips_generated_and_vendored_folders(tmp_path, root, folder):
+    fake_prettier(root)
+    calls, _, _, _ = run_hook(tmp_path, edit(source(root, f"{folder}/x.js")))
+    assert calls == []
+
+
+def test_does_nothing_without_prettier(tmp_path, root):
+    calls, out, err, _ = run_hook(tmp_path, edit(source(root)))
+    assert calls == [] and out == "" and err == ""
+
+
+def test_does_nothing_without_package_json(tmp_path):
+    loose = tmp_path / "loose"
+    fake_prettier(loose)
+    assert run_hook(tmp_path, edit(source(loose)))[0] == []
+
+
+def test_survives_a_hanging_prettier(tmp_path, root):
+    fake_prettier(root, "exec sleep 30")
+    src = source(root)
+    calls, out, err, took = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"]
+    assert out == "" and err == ""
+    assert 4 < took < 15, took
+
+
+def test_a_failing_prettier_stays_quiet(tmp_path, root):
+    fake_prettier(root, 'echo "SyntaxError: boom" >&2\necho noise\nexit 2')
+    src = source(root)
+    calls, out, err, _ = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"]
+    assert out == "" and err == ""
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        "",
+        "not json",
+        "[]",
+        "null",
+        b"\xff\xfe{",
+        dict(tool_input=None),
+        dict(tool_input=dict(file_path=5)),
+        dict(tool_input=dict(file_path="")),
+        dict(tool_input=dict(file_path="/no/such/dir/index.ts")),
+    ],
+)
+def test_always_exits_zero_and_quietly(tmp_path, root, stdin):
+    fake_prettier(root)
+    calls, out, err, _ = run_hook(tmp_path, stdin)
+    assert calls == [] and out == "" and err == ""
+
+
+def test_a_folder_named_like_a_source_file_is_left_alone(tmp_path, root):
+    fake_prettier(root)
+    folder = root / "conf.json"
+    folder.mkdir()
+    assert run_hook(tmp_path, edit(folder))[0] == []
