@@ -40,6 +40,7 @@ Groups:
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
   gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
+         A pull request merged other than through ship.py merge (mergeguard.py).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -56,17 +57,36 @@ refusal later in it wins.
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import json
-import os
 import re
-import shlex
-import stat
-import subprocess
 import sys
-from collections.abc import Callable, Iterator
 
 sys.dont_write_bytecode = True
+if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
+    # Group merge runs for every Bash command: most need no parse at all.
+    import io
+
+    # Inline, not in mergeguard: hooks run without bytecode caches, and
+    # compiling that module would cost every command its time.
+    _input = sys.stdin.buffer.read()
+    with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
+        _cmd = json.loads(_input.decode("utf-8"))["tool_input"]["command"]
+        if not (
+            not isinstance(_cmd, str)
+            or re.search(r"[$`\\*?\[{|<]", _cmd)
+            or re.search(
+                r"(?i)gh|merge|graphql|enqueue|curl|wget", re.sub(r"['\"]", "", _cmd)
+            )
+        ):
+            sys.exit(0)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
+import fnmatch  # noqa: E402
+import os  # noqa: E402
+import shlex  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+from collections.abc import Callable, Iterator  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
     ADD_LONG,
@@ -82,6 +102,7 @@ from shellwords import (  # noqa: E402
     CONFIG_VALUE,
     CONFIG_WRITES,
     GIT_COMMON,
+    INTERP,
     PUSH_LONG,
     PUSH_VALUE,
     RUNTIME_VALUES,
@@ -95,11 +116,13 @@ from shellwords import (  # noqa: E402
     Glob,
     ParseError,
     expand,
+    fed_code,
     inner_command,
     name_of,
     names_set,
     pick,
     pipelines,
+    reads_stdin_code,
     rebase_execs,
     runs,
     runtime,
@@ -251,6 +274,7 @@ def never_stage(path: str, patterns: list[str], fold: bool = False) -> str | Non
             hit = pat
     return hit
 
+
 # ---------------------------------------------------------------- pre-commit
 
 # The list installed beside the git hooks: <kit>/hooks/../config/never-stage.txt
@@ -295,9 +319,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
         hits = [
-            (p, pat)
-            for p in staged_paths()
-            if (pat := never_stage(p, patterns, fold))
+            (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         print(f"{hook}: {str(exc).removesuffix(DENY)}", file=sys.stderr)
@@ -327,8 +349,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         file=sys.stderr,
     )
     step = (
-        f"git merge --abort, take {what} out of the branch you merge, then "
-        "merge again."
+        f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge
         else f"git restore --staged -- {what}, then commit without -a or "
         f"{'that path' if len(paths) == 1 else 'those paths'}."
@@ -599,6 +620,7 @@ def check_git(
         )
     elif sub and sub not in GIT_COMMON:
         check_alias(sub, args, gcwd, ctx, defs)
+
 
 def in_worktree(cwd: str) -> bool:
     rc, top = run_git(cwd, "rev-parse", "--show-toplevel")
@@ -989,6 +1011,7 @@ def check_push(args: list[str], cwd: str) -> None:
             "git.force-push",
         )
 
+
 # ---------------------------------------------------------------- docker
 
 SENSITIVE_EXACT = {
@@ -1098,27 +1121,26 @@ def mount_source(flag: str, val: str) -> str:
 # ---------------------------------------------------------------- fetch / sql
 
 
-def reads_stdin_code(argv: list[str]) -> bool:
-    name = name_of(argv)
-    if name in SHELLS:
-        for a in argv[1:]:
-            if a == "-c":
-                return False
-            if a in ("-s", "--"):
-                return True
-            if not a.startswith("-"):
-                return False
+MERGE_WORDS = re.compile(r"(?i)merge|graphql|enqueue|^(pr|api)$")
+MERGE_TEXT = re.compile(r"(?i)gh|merge|graphql|enqueue")
+
+
+def via_xargs(seg: list[str], argv: list[str]) -> bool:
+    """Does xargs run the command, giving it file names, not code?"""
+    return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])
+
+
+def name_checked(groups: set[str], argv: list[str]) -> bool:
+    """Is a command name known only at run time refused? Under group merge
+    alone, only when the arguments could make up a merge."""
+    if groups != {"merge"} or any(
+        runtime(a) >= 0 or isinstance(a, Glob) or MERGE_WORDS.search(str(a))
+        for a in argv[1:]
+    ):
         return True
-    if re.match(r"^(python3?(\.\d+)?|perl|ruby|node)$", name):
-        for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
-                return False
-            if a == "-":
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    return name == "source" or name == "."
+    import mergeguard  # a gh alias saved earlier: `$GH m 5`
+
+    return len(argv) > 1 and bool(mergeguard.alias(str(argv[1])))
 
 
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
@@ -1284,11 +1306,28 @@ def walk(
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw)
+        if groups & MERGES:
+            argvs = [strip_wrappers(s) for s in pipe]
+            fed = [
+                i
+                for i, a in enumerate(argvs)
+                if fed_code(a) and not via_xargs(pipe[i], a)
+            ]
+            if (
+                fed
+                or "<(" in raw
+                or any(INTERP.match(name_of(a)) for a in argvs)
+                or MERGE_TEXT.search(re.sub(r"['\"\\]", "", raw))
+            ):
+                import mergeguard  # beside this file, as ghguard.py
+
+                mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
+                mergeguard.check_text(raw, argvs, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
             argv = cmd.argv
-            if argv and isinstance(argv[0], Glob):
+            if argv and isinstance(argv[0], Glob) and name_checked(groups, argv):
                 raise Block(
                     "a command name with *, ? or [ cannot be checked",
                     "parse.unparsable",
@@ -1299,7 +1338,7 @@ def walk(
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 if name == "alias":
                     check_shell_alias(argv, run_cwd, ctx)
-            if argv and runtime(argv[0]) >= 0:
+            if argv and runtime(argv[0]) >= 0 and name_checked(groups, argv):
                 raise Block(
                     "a command name known only at run time cannot be checked",
                     "parse.unparsable",
@@ -1312,10 +1351,17 @@ def walk(
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
-            elif name == "gh" and "gh" in groups:
+            elif name in ("gh", "gh.exe") and groups & MERGES:
                 import ghguard  # beside this file; only a gh command loads it
+                import mergeguard
 
-                ghguard.check(argv, Block, cmd.wrappers)
+                mergeguard.check("gh", argv, Block, cmd.wrappers)
+                if "gh" in groups:
+                    ghguard.check(argv, Block, cmd.wrappers)
+            elif name in ("curl", "wget") and groups & MERGES:
+                import mergeguard
+
+                mergeguard.check(name, argv, Block, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
@@ -1351,7 +1397,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         raise ctx["ask"]
 
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh"}
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh", "merge"}
+MERGES = {"gh", "fetch", "merge"}  # the groups that run mergeguard.py
 
 
 def record(

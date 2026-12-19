@@ -89,7 +89,10 @@ def test_template_shape():
                 assert "timeout" in h
     pre = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert all(h.get("onFailure") == "block" for h in pre)
-    assert all(h.get("if") for h in pre if h["command"].endswith("bash-guard.py"))
+    # Each bash-guard.py entry runs only for the commands its `if` matches,
+    # except the merge rule: a merge can hide its words from any pattern.
+    guards = [h for h in pre if h["command"].endswith("bash-guard.py")]
+    assert all(h.get("if") for h in guards if h.get("args") != ["merge"])
     handlers = [json.dumps(h, sort_keys=True) for h in pre]
     assert len(handlers) == len(set(handlers))
 

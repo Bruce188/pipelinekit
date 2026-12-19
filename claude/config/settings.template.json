@@ -200,6 +200,15 @@
             "if": "Bash(gh *)",
             "timeout": 15,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
+            "args": [
+              "merge"
+            ],
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },
