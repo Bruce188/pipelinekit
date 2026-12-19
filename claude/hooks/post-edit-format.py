@@ -13,6 +13,7 @@ were slow here: a PATH scan per edit and up to 5 s per .cs edit).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -68,8 +69,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
+    with contextlib.suppress(BaseException):  # a format hook never fails the edit
         main()
-    except BaseException:  # noqa: BLE001 - formatting must never fail the edit
-        pass
     sys.exit(0)
