@@ -205,10 +205,8 @@
             "type": "command",
             "command": "${CLAUDE_HOME}/hooks/bash-guard.py",
             "args": [
-              "gh",
-              "fetch"
+              "merge"
             ],
-            "if": "Bash(*merge*)",
             "timeout": 15,
             "onFailure": "block"
           }

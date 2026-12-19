@@ -16,7 +16,7 @@ MERGE = "block gh.pr-merge"
 FETCH = "block fetch.pr-merge"
 UNPARSABLE = "block parse.unparsable"
 PUT = "gh api -X PUT repos/o/r/pulls/7/merge"
-MUTATION = "mutation {{ {}(input: {{pullRequestId: \"x\"}}) {{ clientMutationId }} }}"
+MUTATION = 'mutation {{ {}(input: {{pullRequestId: "x"}}) {{ clientMutationId }} }}'
 
 BLOCKED = [
     # gh pr merge in every form
@@ -94,6 +94,12 @@ BLOCKED += [
     (f"gh alias set pm '{PUT[3:]}'", MERGE),
     ("gh alias set pm '!gh pr $(echo m)erge'", UNPARSABLE),
     ("gh alias import aliases.yml", UNPARSABLE),
+    ("gh alias set p pr", MERGE),
+    ("gh alias set x 'pr $1 7'", MERGE),
+    ("gh alias set a api", MERGE),
+    ("gh alias set a 'api $1'", MERGE),
+    ("gh alias set g 'api graphql'", MERGE),
+    ("gh alias set m 'api repos/o/r/pulls/7/merge'", MERGE),
     # curl and wget to the same endpoints
     (
         "curl -X PUT -H 'Authorization: token x' "
@@ -104,7 +110,7 @@ BLOCKED += [
     ("curl -X POST https://api.github.com/repos/o/r/merges -d x", FETCH),
     (
         "curl https://api.github.com/graphql -d "
-        f"'{{\"query\": \"{MUTATION.format('mergePullRequest')}\"}}'",
+        f'\'{{"query": "{MUTATION.format("mergePullRequest")}"}}\'',
         FETCH,
     ),
     ("wget --method=PUT https://api.github.com/repos/o/r/pulls/7/merge", FETCH),
@@ -122,10 +128,13 @@ ALLOWED = [
     "gh repo view --json mergeCommitAllowed",
     "gh api repos/o/r/pulls/7/merge",  # GET: is it merged?
     "gh api repos/o/r/pulls/7 --jq .merged",
-    "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") "
+    'gh api graphql -f query=\'query { repository(owner: "o", name: "r") '
     "{ pullRequest(number: 7) { mergeable merged } } }'",
     "gh alias set co 'pr checkout'",
     "gh alias set st 'pr view --json mergeable,mergedAt'",
+    "gh alias set mine 'pr list --author @me'",
+    "gh alias set issues 'api repos/{owner}/{repo}/issues'",
+    "gh alias set --shell co2 'gh pr checkout $1'",
     "git commit -m 'docs: never run gh pr merge directly'",
     "git merge --ff-only origin/main",
     "echo 'gh pr merge 7'",
@@ -198,3 +207,91 @@ def test_an_alias_set_earlier_that_merges_is_refused(tmp_path):
         assert p.returncode == code, (cmd, p.stderr)
         if code:
             assert "[gh.pr-merge]" in p.stderr, p.stderr
+
+
+# A shell or interpreter that reads its code from stdin or <(...): the
+# guard cannot split that code, so it reads the command's text.
+FED = [
+    "bash <<'EOF'\ngh pr merge 7 --squash\nEOF",
+    "echo 'gh pr merge 7' | bash",
+    "bash -s <<< 'gh pr merge 7'",
+    "printf 'gh pr merge 7\\n' | sh",
+    ". <(echo gh pr merge 7)",
+    "bash <(echo gh pr merge 7)",
+    "echo 'gh api -X PUT repos/o/r/pulls/7/merge' | bash",
+    "cat <<'EOF' | sh\ngh pr me\"\"rge 7\nEOF",
+    "python3 <<'EOF'\nimport os; os.system('gh pr merge 7')\nEOF",
+]
+FED_FINE = [
+    "bash <<'EOF'\ngh pr view 7\nEOF",
+    "echo 'gh pr checks 7' | bash",
+    "bash scripts/check.sh merge",
+    "source .venv/bin/activate && python3 ~/.claude/skills/ship/ship.py merge 7",
+]
+
+
+@pytest.mark.parametrize("cmd", FED)
+def test_a_merge_fed_to_a_shell_is_refused(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == MERGE
+    assert verdict(cmd, [], tmp_path) == MERGE
+
+
+@pytest.mark.parametrize("cmd", FED_FINE)
+def test_other_code_fed_to_a_shell_passes(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == "allow"
+
+
+# settings.json runs the guard with group "merge" for every Bash command, as
+# a merge can hide its words from any `if` pattern (`me""rge`, eval, bash -c).
+@pytest.mark.parametrize(
+    "cmd,expected", [c for c in BLOCKED if c[1] != UNPARSABLE or "graphql" not in c[0]]
+)
+def test_the_merge_group_alone_refuses_each_form(cmd, expected, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == expected
+
+
+@pytest.mark.parametrize("cmd", ALLOWED)
+def test_the_merge_group_alone_passes_look_alikes(cmd, tmp_path):
+    assert verdict(cmd, ["merge"], tmp_path) == "allow"
+
+
+def test_settings_run_the_merge_group_on_every_bash_command():
+    settings = json.loads(
+        (HOOKS.parent / "config" / "settings.template.json").read_text()
+    )
+    entries = [
+        h
+        for m in settings["hooks"]["PreToolUse"]
+        if m.get("matcher") == "Bash"
+        for h in m["hooks"]
+        if h.get("args") == ["merge"]
+    ]
+    assert len(entries) == 1 and "if" not in entries[0], entries
+    assert entries[0]["command"].endswith("/bash-guard.py")
+    assert entries[0]["onFailure"] == "block"
+
+
+def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
+    (tmp_path / "config.yml").write_text(
+        "aliases:\n    p: pr\n    x: pr $1 7\n    a: api\n    co: pr checkout\n"
+        "    sx: '!gh pr $1 7'\n"
+    )
+    env = dict(GH_CONFIG_DIR=str(tmp_path))
+    for cmd, code in [
+        ("gh p merge 7", 2),
+        ("gh p --repo o/r merge 7", 2),
+        ("gh x merge", 2),
+        ("gh a -X PUT repos/o/r/pulls/7/merge", 2),
+        ("gh sx merge", 2),
+        ("bash -c 'gh p merge 7'", 2),
+        ("gh a repos/o/r/pulls/7/merge", 0),
+        ("gh p view 7", 0),
+        ("gh x view", 0),
+        ("gh co 7", 0),
+        ("gh sx view", 0),
+    ]:
+        for groups in (["gh", "gh"], ["merge"]):
+            p = guard(cmd, groups, tmp_path, env)
+            assert p.returncode == code, (cmd, groups, p.stderr)
+            if code:
+                assert "[gh.pr-merge]" in p.stderr, p.stderr

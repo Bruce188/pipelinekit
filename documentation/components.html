@@ -902,7 +902,7 @@ footer {
 </tr>
 <tr>
 <td><code>bash-guard.py</code></td>
-<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, gh, and any command with <code>merge</code> in it)</td>
+<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, gh; with group <code>merge</code>, every Bash command)</td>
 <td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>bash-guard.py</code> loads for a <code>gh</code> command), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE</td>
 </tr>
 <tr>
@@ -1168,7 +1168,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>gh.pr-merge</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>gh pr merge</code> in any form, <code>--auto</code> and <code>--admin</code> included; a <code>gh api</code> write to <code>pulls/&lt;n&gt;/merge</code> or to <code>merges</code>; a GraphQL <code>mergePullRequest</code>, <code>enablePullRequestAutoMerge</code>, <code>enqueuePullRequest</code> or <code>mergeBranch</code> mutation; a <code>gh alias set</code> that merges. A pull request merges only through <code>ship.py merge</code>, which runs the merge checks first</td>
+<td><code>gh pr merge</code> in any form, <code>--auto</code> and <code>--admin</code> included; a <code>gh api</code> write to <code>pulls/&lt;n&gt;/merge</code> or to <code>merges</code>; a GraphQL <code>mergePullRequest</code>, <code>enablePullRequestAutoMerge</code>, <code>enqueuePullRequest</code> or <code>mergeBranch</code> mutation; a gh alias that merges or leaves its subcommand open (<code>pr</code>, <code>api $1</code>), set now or read from gh's <code>config.yml</code>; any of these in code a shell reads from stdin or <code>&lt;(...)</code>. <code>gh alias import</code> is refused as <code>parse.unparsable</code>. A pull request merges only through <code>ship.py merge</code>, which runs the merge checks first</td>
 </tr>
 <tr>
 <td><code>fetch.pr-merge</code></td>

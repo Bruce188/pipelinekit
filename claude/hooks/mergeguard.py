@@ -11,11 +11,15 @@ refused:
   straight into another), and a GraphQL call that names `mergePullRequest`,
   `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch`;
 - a gh alias that merges, whether set now or earlier (read from gh's
-  config.yml), and `gh alias import`, whose file the guard cannot read;
+  config.yml), one that leaves its subcommand open (`pr`, `api $1`), and
+  `gh alias import`, whose file the guard cannot read;
+- such a command in code a shell reads from stdin (a pipe, heredoc or
+  here-string) or from <(...);
 - curl or wget sent to those endpoints or naming those mutations.
 
 bash-guard.py finds the command inside `bash -c`, `eval` and `$(...)`, and
-after `&&`, `;` or `|`, and imports this file only for gh, curl and wget.
+after `&&`, `;` or `|`. settings.json runs it with group `merge` for every
+Bash command, as a merge can hide its words from any `if` pattern.
 Stdlib only.
 """
 
@@ -24,6 +28,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import shlex
 from urllib.parse import unquote
 
 import ghguard  # beside this file; reads gh api's flags the same way
@@ -39,6 +44,7 @@ STEP = (
 )
 STEP_UNKNOWN = "write the gh command out in full, without $, backticks or xargs."
 STEP_ALIAS = "define the alias with gh alias set, written out in full."
+STEP_OPEN = "give the alias its whole subcommand, such as `pr checkout`."
 
 PULL_MERGE = re.compile(r"(?i)(^|/)pulls/[^/]+/merge$")
 BRANCH_MERGE = re.compile(r"(?i)(^|/)repos/[^/]+/[^/]+/merges$")
@@ -50,6 +56,8 @@ MUTATIONS = re.compile(
     r"(?i)\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest"
     r"|mergeBranch)\b"
 )
+# A merge in code a shell reads from stdin or <(...).
+GH_PR_MERGE = re.compile(r"(?i)\bgh\b[^\n;&|]*\bpr\b[^\n;&|]*\bmerge\b")
 RUNTIME = re.compile(r"[$`]|\{\}")
 VALUE_FLAGS = {"-R", "--repo"}  # gh pr's flag that takes the next word
 
@@ -83,6 +91,50 @@ def merges(text: str) -> bool:
     return bool(IN_TEXT.search(text) or MUTATIONS.search(text))
 
 
+def check_fed(raw: str, Block: type) -> None:  # noqa: N803
+    """Refuse a merge in code a shell or interpreter reads from stdin (a pipe,
+    heredoc or here-string) or from <(...); bash-guard.py calls this only for
+    such a command line, `raw`."""
+    plain = re.sub(r"['\"\\]", "", raw)
+    if GH_PR_MERGE.search(plain) or merges(plain):
+        raise Block(REASON, "gh.pr-merge", step=STEP)
+
+
+def split(text: str) -> list[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def expand(expansion: str, rest: list[str]) -> list[str]:
+    """gh's words for a call to an alias: $1, $2 ... filled in from `rest`,
+    and the arguments not used appended."""
+    used: set[int] = set()
+
+    def arg(m: re.Match) -> str:
+        n = int(m.group(1))
+        used.add(n)
+        return rest[n - 1] if n <= len(rest) else ""
+
+    words = [re.sub(r"\$(\d+)", arg, w) for w in split(expansion)]
+    return words + [a for i, a in enumerate(rest, 1) if i not in used]
+
+
+def left_open(words: list[str]) -> bool:
+    """Can this alias expansion end in a merge with the arguments given to it,
+    such as `pr`, `pr $1` or `api $1`?"""
+    names = [w.lower() for _, w in command_words(words)]
+    if not names or names[0] not in ("pr", "api"):
+        return False
+    if len(names) < 2 or "$" in names[1]:
+        return True
+    path = api_path(names[1])
+    return names[0] == "api" and bool(
+        PULL_MERGE.search(path) or BRANCH_MERGE.search(path) or path in ghguard.GRAPHQL
+    )
+
+
 def gh_config() -> str:
     """gh's config.yml, where `gh alias set` keeps the aliases."""
     if os.environ.get("GH_CONFIG_DIR"):
@@ -108,6 +160,8 @@ def alias(name: str) -> str:
         key, sep, value = line.strip().partition(":")
         if inside and sep and key.strip("'\"") == name:
             value = value.strip()
+            if len(value) > 1 and value[0] in "'\"" and value[-1] == value[0]:
+                value = value[1:-1]  # a quoted YAML scalar
             return "merge" if not value or value[0] in "|>" else value
     return ""
 
@@ -118,7 +172,9 @@ def alias_merges(expansion: str) -> bool:
     return bool(re.search(r"(?i)\bmerges?\b", plain) or MUTATIONS.search(plain))
 
 
-def check(name: str, argv: list[str], Block: type, wrappers: list[str]) -> None:  # noqa: N803
+def check(  # noqa: N803
+    name: str, argv: list[str], Block: type, wrappers: list[str], depth: int = 0
+) -> None:
     """Refuse a gh, curl or wget command that merges a pull request.
     `wrappers`: what the command runs under, such as xargs."""
     args = [str(a) for a in argv[1:]]
@@ -139,10 +195,17 @@ def check(name: str, argv: list[str], Block: type, wrappers: list[str]) -> None:
             "parse.unparsable",
             step=STEP_UNKNOWN,
         )
-    if names[:2] == ["pr", "merge"] or (
-        words and alias_merges(alias(words[0][1]))
-    ):
+    if names[:2] == ["pr", "merge"]:
         raise Block(REASON, "gh.pr-merge", step=STEP)
+    expansion = alias(words[0][1]) if words and not depth else ""
+    if expansion:  # an alias set earlier: check what it runs
+        rest = args[words[0][0] + 1 :]
+        shell = expansion.startswith("!")
+        if alias_merges(" ".join([expansion, *rest]) if shell else expansion):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
+        if not shell:
+            check(name, ["gh", *expand(expansion, rest)], Block, wrappers, 1)
+        return
     if first == "api":
         method, endpoint, fields, _ = ghguard.read_api(args[words[0][0] + 1 :])
         if not method or method in ghguard.READS:
@@ -170,3 +233,16 @@ def check(name: str, argv: list[str], Block: type, wrappers: list[str]) -> None:
             )
         if alias_merges(expansion):
             raise Block(REASON, "gh.pr-merge", step=STEP)
+        given = [a for a in args[words[1][0] + 1 :] if not a.startswith("-")]
+        shell = {"-s", "--shell"} & set(args)
+        if (
+            len(given) > 1
+            and not shell
+            and not given[1].startswith("!")
+            and left_open(split(given[1]))
+        ):
+            raise Block(
+                "a gh alias that leaves its subcommand open can end in a merge",
+                "gh.pr-merge",
+                step=STEP_OPEN,
+            )

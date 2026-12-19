@@ -1285,6 +1285,12 @@ def walk(
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw)
+        if groups & MERGES and (
+            "<(" in raw or any(reads_stdin_code(strip_wrappers(s)) for s in pipe)
+        ):
+            import mergeguard  # beside this file, as ghguard.py
+
+            mergeguard.check_fed(raw, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
@@ -1313,14 +1319,15 @@ def walk(
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
-            elif name == "gh" and "gh" in groups:
+            elif name == "gh" and groups & MERGES:
                 import ghguard  # beside this file; only a gh command loads it
                 import mergeguard
 
                 mergeguard.check(name, argv, Block, cmd.wrappers)
-                ghguard.check(argv, Block, cmd.wrappers)
-            elif name in ("curl", "wget") and "fetch" in groups:
-                import mergeguard  # beside this file, as ghguard.py
+                if "gh" in groups:
+                    ghguard.check(argv, Block, cmd.wrappers)
+            elif name in ("curl", "wget") and groups & MERGES:
+                import mergeguard
 
                 mergeguard.check(name, argv, Block, cmd.wrappers)
             inner = inner_command(argv)
@@ -1358,7 +1365,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         raise ctx["ask"]
 
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh"}
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh", "merge"}
+MERGES = {"gh", "fetch", "merge"}  # the groups that run mergeguard.py
 
 
 def record(

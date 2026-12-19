@@ -140,6 +140,16 @@ one pattern per line. Only the staged list counts.
 [File size limit](file-size.html) lists the default exemptions
 and how the patterns match.
 
+## Merges only through ship.py merge
+
+`bash-guard.py` now refuses a pull request merge typed into the Bash tool:
+`gh pr merge` in any form, the merge API through `gh api`, curl or wget, and gh
+aliases that merge. Before you reinstall, check each project's instructions,
+skills and scripts that Claude runs: one that merges with `gh pr merge` is
+blocked afterwards. Switch it to
+`python3 ~/.claude/skills/ship/ship.py merge <pr>`, which runs the merge checks
+and then merges. Merges made in a terminal or by CI are not affected.
+
 ## New merge gates
 
 `ship.py merge` checks three more gates. A pull request that was open before
