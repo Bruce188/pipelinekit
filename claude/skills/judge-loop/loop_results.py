@@ -654,9 +654,15 @@ def closing_line(loop):
         "blocked": blocked_line,
     }
     if st["outcome"] in lines:
-        return lines[st["outcome"]](st)
-    return {
-        "abandoned": ABANDONED,
-        "stalled": STALLED,
-        "ask": ASK,
-    }[st["outcome"]]
+        line = lines[st["outcome"]](st)
+    else:
+        line = {
+            "abandoned": ABANDONED,
+            "stalled": STALLED,
+            "ask": ASK,
+        }[st["outcome"]]
+    if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
+        # The owner's items still wait behind whatever else stopped the loop.
+        head, sep, tail = line.partition(" Next: ")
+        line = f"{head}{owner_text(st)}{sep}{tail}"
+    return line

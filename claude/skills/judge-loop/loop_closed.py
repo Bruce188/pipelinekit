@@ -96,11 +96,17 @@ def closed_prompt(loop, judge):
 
 
 def add_later(st, judge, entries, n):
-    """Keep separate IDs for the same problem and new problems under a reused ID."""
+    """Keep separate IDs for the same problem and new problems under a reused ID.
+
+    A new problem under an ID a later item already has gets the next free
+    `<id>-N`, so that settle and the reports name each one apart; `raised_as`
+    keeps the judge's ID to match a repeat of it.
+    """
     if not entries:
         return
     later = st.setdefault("later", [])
-    have = {(e["role"], e["id"], e["problem"]): e for e in later}
+    have = {(e["role"], e.get("raised_as", e["id"]), e["problem"]): e for e in later}
+    taken = {(e["role"], e["id"]) for e in later}
     for entry in entries:
         if is_combined(judge):
             role, _, bare = entry["id"].partition(":")
@@ -110,6 +116,14 @@ def add_later(st, judge, entries, n):
         saved = have.get(key)
         if saved is None:
             saved = {"round": n, "judge": judge, "role": role, "id": bare}
+            k = 1
+            while (role, saved["id"]) in taken:
+                k += 1
+                suffix = f"-{k}"
+                saved["id"] = bare[: 20 - len(suffix)] + suffix
+            if saved["id"] != bare:
+                saved["raised_as"] = bare
+            taken.add((role, saved["id"]))
             saved.update({field: entry.get(field, "") for field in ITEM_FIELDS})
             if "pr" in entry:
                 saved["pr"] = entry["pr"]

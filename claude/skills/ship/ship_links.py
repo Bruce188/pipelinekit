@@ -338,8 +338,11 @@ def linked_gate(repo, pr, followups=()):
         )
     body = data.get("body")
     if followups:
-        listed = listed_issues(body, repo.info().get("nameWithOwner") or "")
-        missing = [n for n in followups if n not in listed]
+        here = repo.info().get("nameWithOwner") or ""
+        listed = listed_issues(body, here)
+        # A follow-up after a keyword closes on this merge or on the release one.
+        closing = set(named(body)) | set(github_closes(data, here))
+        missing = [n for n in followups if n not in listed or n in closing]
         if missing:
             return gate(
                 "linked",

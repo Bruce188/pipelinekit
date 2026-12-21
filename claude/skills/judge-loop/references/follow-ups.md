@@ -16,6 +16,9 @@ clear it.
 | question for the owner | `questions.md` | an `A:` line, or `Issue: #N` |
 | approved but unbuilt decision | `questions.md`, a `Later:` line | `Issue: #N` |
 
+A later item whose judge reuses an ID for a new problem is kept as `<id>-2`,
+`<id>-3` and so on, so that each has its own `settle` and issue.
+
 `questions.md` holds one entry per `Q:` line, with its answer on an `A:` line,
 an approved decision for later on a `Later:` line and its issue on an
 `Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Text before

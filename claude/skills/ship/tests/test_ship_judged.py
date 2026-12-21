@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 import ship_judged
-from ship_fixtures import BRANCH, SHIP, gates, last_line, refused, ship
+from ship_fixtures import BRANCH, SHIP, gates, last_line, ref, refused, ship
 
 SLUG = "feat-1-thing"
 RECORD = f"docs/loops/{SLUG}/build/state.json"
@@ -1135,6 +1135,34 @@ def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped
     ok(sb.ship("merge", "--grace", "0"))
     assert len(sb.calls("pr merge")) == 1
     assert [call[2] for call in sb.calls("issue view") if call[-1] == "state"] == ["1"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Closes #1\nCloses #101\nCloses #102",
+        "Closes #1\nFollow-ups: #101\nFixes #102",
+        "Closes #1, #102\nFollow-ups: #101",
+    ],
+)
+def test_a_follow_up_listed_with_a_closing_keyword_is_refused(stopped, body):
+    sb = stopped
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    sb.state(pr=sb.pr(body=body))
+    why = last_line(refused(sb, "linked", 1))
+    assert "#102" in why and "without a closing keyword" in why
+    assert not sb.calls("pr merge")
+
+
+def test_a_follow_up_github_would_close_is_refused(stopped):
+    sb = stopped
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    pr = sb.pr(body="Closes #1\nFollow-ups: #101, #102")
+    pr["closingIssuesReferences"] = [ref(1), ref(102)]
+    sb.state(pr=pr)
+    assert "#102" in last_line(refused(sb, "linked", 1))
 
 
 def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):

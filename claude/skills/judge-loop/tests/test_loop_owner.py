@@ -194,3 +194,30 @@ def test_a_plan_loop_holds_nothing_for_the_owner(sb):
     )
     assert run.last.startswith("Stopped early"), run
     assert "owner" not in run.last, run
+
+
+def test_a_blocked_loop_still_names_what_waits_for_the_owner(sb):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_build()
+    sb.set_state(budget=1)
+    blocker = item("B1", label="blocker", owner_kind="none")
+    run = sb.judge(
+        {"general": result(8, blocking=[blocker], improvements=[nit("I1", "money")])}
+    )
+    assert sb.state()["outcome"] == "blocked", run
+    assert run.last.startswith("STOP: blocking items left after the last round.")
+    assert "Waits for the owner: [general I1] (money)" in run.last, run
+    assert run.last.count("Next:") == 1
+    assert sb.run("status").last == run.last
+
+
+def test_a_new_problem_under_a_reused_later_id_gets_its_own_id(sb):
+    st = {}
+    loop.add_later(st, "general", [item("L1", problem="first")], 2)
+    loop.add_later(st, "general", [item("L1", problem="second", owner_kind="money")], 3)
+    loop.add_later(st, "general", [item("L1", problem="second")], 4)
+    assert [(e["id"], e["problem"]) for e in st["later"]] == [
+        ("L1", "first"),
+        ("L1-2", "second"),
+    ]
+    assert st["later"][1]["owner_kind"] == "money"
