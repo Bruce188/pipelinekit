@@ -307,25 +307,31 @@ def installed_home(text):
 previous = previous_template()
 fields = set()
 # Recognize fields only in the sections that generated them. A rule above
-# the title may shift the header, and the identity may have changed.
+# the title may shift the header, and the identity may have changed. Only
+# the first such header is the kit's; a later copy is the user's own.
+identity = pair = False
 for i in range(local_at):
-    if old[i:i+2] == ["# User-Level Instructions", ""] and old[i+3:i+5] == ["", "## Git"]:
-        if re.fullmatch(r"Identity: [^<>]+ <[^<>\s]*>\.", old[i+2]):
-            fields.add(i + 2)
-    if old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:
+    if (not identity and old[i:i+2] == ["# User-Level Instructions", ""]
+            and old[i+3:i+5] == ["", "## Git"]
+            and re.fullmatch(r"Identity: [^<>]+ <[^<>\s]*>\.", old[i+2])):
+        fields.add(i + 2)
+        identity = True
+    if not pair and old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:
         if ("- Name: ${USER_NAME}\n- Email: ${USER_EMAIL}" in previous
                 and re.fullmatch(r"- Name: .+", old[i+2])
                 and re.fullmatch(r"- Email: \S+@\S+", old[i+3])):
             fields.update((i + 2, i + 3))
+            pair = True
 
 # Include literal placeholders for a raw template copy. Render one line at
-# a time so a replacement can never contribute extra matches. The old name
-# and email fields are handled as a pair above, never as standalone rules.
+# a time so a replacement can never contribute extra matches. Today's
+# identity line is the kit's wherever it is; the old name and email fields
+# are handled as a pair above, never as standalone rules.
 exact = set()
 for text, base in ((template, home), (previous, installed_home(previous))):
     for line in text.splitlines():
         exact.add(line.rstrip())
-        if "${USER_NAME}" not in line and "${USER_EMAIL}" not in line:
+        if text is template or ("${USER_NAME}" not in line and "${USER_EMAIL}" not in line):
             exact.add(render(line, base).rstrip())
 
 # Above "## Local", units: a fenced code block is one (the user's when any

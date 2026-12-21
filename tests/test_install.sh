@@ -331,6 +331,29 @@ EOF
   reinstall
   { printf '## Local\n\n'; cat "$T/example"; } >"$T/want-local"
   sed -n '/^## Local$/,$p' "$md" | diff -u "$T/want-local" -
+
+  # The kit's own identity line is the kit's even when a rule sits right
+  # under it, and even when it renders empty.
+  rm "$md"
+  USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  awk '{ print } /^Identity: Ann <a@x.test>\.$/ { print "Merges: ask first" }' "$md" >"$T/edited"
+  mv "$T/edited" "$md"
+  USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nMerges: ask first' ]
+  rm "$md"
+  for _ in 1 2 3; do USER='' USER_NAME='' USER_EMAIL='' reinstall; done
+  grep -qxF 'Identity:  <>.' "$md"
+  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+    echo "test_install: an empty kit identity was kept as a user line" >&2; exit 1
+  fi
+
+  # A second header the user appended is theirs: its identity is kept.
+  rm "$md"
+  USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  printf '\n# User-Level Instructions\n\nIdentity: Release Team <release@example.test>.\n\n## Git\n' >>"$md"
+  USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nIdentity: Release Team <release@example.test>.' ]
+  grep -qF "): 'Identity: Release Team <release@example.test>.'" "$T/merge.out"
 )
 
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two
