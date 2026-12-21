@@ -135,6 +135,15 @@ def protection(bwrap: str | None) -> str:
     return ""
 
 
+def setup_failed() -> str:
+    """Why the last run's outer bwrap could not set up its mounts, for a day
+    after (astra.py setup_fails); a run that sets them up clears it."""
+    rec = read_json(state_path("astra-protect.json"))
+    until, why = rec.get("until"), rec.get("reason")
+    ok = isinstance(until, (int, float)) and until > time.time()
+    return why if ok and isinstance(why, str) else ""
+
+
 def usage_line(usage: dict) -> str:
     limits = usage.get("rate_limits") if isinstance(usage, dict) else None
     parts = []
@@ -249,7 +258,7 @@ def status(wt: str | None = None) -> dict:
         out.update(
             kind="limit", reason=f"ChatGPT usage window used up until {when(limit)}"
         )
-    elif why := protection(out["bwrap"]):
+    elif why := protection(out["bwrap"]) or setup_failed():
         out.update(kind="protect", reason=why)
     elif wt and (why := ineligible(wt)):
         out.update(kind="project", reason=why)
@@ -339,8 +348,16 @@ def agents_md(
         have = read_regular(dst, follow=False)
     except OSError:
         return 2, "a link or not a regular file; left as it is"
-    if text is None:
-        return 0, "no CLAUDE.md"
+    if text is None:  # a generated AGENTS.md outlives its CLAUDE.md: remove it
+        if have is None or not have.startswith(HEADER_START):
+            return 0, "no CLAUDE.md"
+        if check:
+            return 1, "generated from a CLAUDE.md that is gone"
+        try:
+            os.unlink(dst)
+        except OSError:
+            return 2, "generated from a CLAUDE.md that is gone; cannot remove it"
+        return 0, "removed, its CLAUDE.md is gone"
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     want = HEADER.format(digest) + "\n\n" + text
     if have is not None and not have.startswith(HEADER_START):

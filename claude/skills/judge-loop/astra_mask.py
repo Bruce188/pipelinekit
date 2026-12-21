@@ -48,7 +48,14 @@ RUN_SOCKETS = ("/run/docker.sock", "/var/run/docker.sock")
 NET_FILES = ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/gai.conf")
 CRED = re.compile(r"(://)[^/@\s]+@")  # https://user:token@host
 HEADER = re.compile(r"^\s*extraheader\s*=.*$", re.I | re.M)
-SECRET_SECTION = re.compile(r"secret|credential", re.I)
+# Never-stage patterns that are not secrets: workflow notes the loop's
+# agents read, Claude's runtime state (held back, not refused) and caches.
+# Every other pattern is a secret, whatever its comment says.
+NOT_SECRET = re.compile(r"^!?(docs/|whats-next\.md$|\.claude/)")
+CACHES = (
+    *("__pycache__/", "*.pyc", ".agentmemory/", ".understand-anything/"),
+    *(".codegraph/", ".graphify/", ".serena/"),
+)
 
 
 def _guard():
@@ -83,30 +90,18 @@ def list_path() -> str | None:
     return None
 
 
-def is_note(pattern: str) -> bool:
-    """Local workflow notes: never committed, but the loop's agents read them."""
-    pattern = pattern.lstrip("!")
-    return pattern.startswith("docs/") or pattern == "whats-next.md"
-
-
 def patterns(secret: bool = False) -> list[str]:
-    """The never-stage list; with secret, only its secrets and credentials
-    sections (a list without such sections: everything but the notes)."""
+    """The never-stage list; with secret, all of it but NOT_SECRET and CACHES:
+    a pattern added anywhere in the list is protected by default."""
     path = list_path()
     if not path:
         return []
-    rows, section = [], ""
     with open(path, encoding="utf-8") as f:
-        for ln in f:
-            ln = ln.strip()
-            if ln.startswith("#"):
-                section = ln
-            elif ln:
-                rows.append((section, ln))
+        rows = [ln.strip() for ln in f]
+    rows = [ln for ln in rows if ln and not ln.startswith("#")]
     if not secret:
-        return [p for _, p in rows]
-    hits = [p for s, p in rows if SECRET_SECTION.search(s)]
-    return hits or [p for _, p in rows if not is_note(p)]
+        return rows
+    return [p for p in rows if not NOT_SECRET.match(p) and p.lstrip("!") not in CACHES]
 
 
 def _mask(path: str, out: list[str]) -> None:
@@ -279,6 +274,9 @@ def outer_args(
     if main and main != wt:
         args += ["--ro-bind", main, main]  # back after /tmp, for a checkout there
     args += ["--bind", wt, wt]
+    if os.path.isfile(os.path.join(wt, ".git")):  # a linked worktree's pointer:
+        dotgit = os.path.join(wt, ".git")  # Codex must not point it elsewhere
+        args += ["--ro-bind", dotgit, dotgit]
     for d in dict.fromkeys(os.path.realpath(d) for d in git_dirs(wt) if d):
         args += ["--ro-bind", d, d]  # .git of a plain checkout is in wt
     for f in keep:  # not through a link: its target would be bound instead

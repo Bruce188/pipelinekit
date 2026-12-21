@@ -1,5 +1,5 @@
 # ruff: noqa: F811  (box, the fixture, is imported from test_astra)
-"""What astra.py does once Codex has run: held dot paths, carried paths,
+"""What astra.py does once Codex has run: held dot paths, files left for review,
 gitleaks:allow, submodules, the .astra folder, the Built by line, and the
 outer bwrap's session, /dev and name resolution. Fixtures in test_astra.py."""
 
@@ -198,47 +198,40 @@ def test_a_secret_under_a_dot_path_is_refused_not_copied_to_a_patch(box):
     assert not list((box["wt"] / ".astra").glob("held-*.patch"))
 
 
-# ---------------------------------------------------------------- carried
+# ---------------------------------------------------------------- left for review
 
 
-def test_a_retry_after_a_timeout_commits_both_runs_files(box):
+def test_a_timed_out_runs_files_are_left_for_review_not_committed_later(box):
+    """No later run commits what a run that stopped left: the session may
+    have edited those files since, and the commit would name them Codex's."""
+    wt = box["wt"]
     first = 'write("a.txt", "a\\n")\ntime.sleep(30)\n'
     code, out = build(box, "--timeout", "2", mode="none", FAKE_SCRIPT=first)
     assert code == 4 and "timed out" in out, out
-    second = 'write("b.txt", "b\\n")\nmsg("feat: add a and b\\n")\n'
+    assert "left uncommitted for review" in out and "a.txt" in out, out
+    (wt / "a.txt").write_text("a\nmine\n")  # the session edits it
+    second = 'write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
     code, out = build(box, mode="none", FAKE_SCRIPT=second)
     assert code == 0, out
-    assert sorted(files_in_head(box["wt"])) == ["a.txt", "b.txt"]
-    assert not list(state(box).glob("astra-carry-*.json"))  # cleared on commit
+    assert files_in_head(wt) == ["b.txt"]
+    assert (wt / "a.txt").read_text() == "a\nmine\n"
+    args = json.loads((box["tmp"] / "bwrap.jsonl").read_text().splitlines()[-1])
+    at = args.index(str(wt / "a.txt"))  # Codex cannot overwrite it either
+    assert args[at - 1] == "--ro-bind"
 
 
-def test_a_retry_after_a_missing_message_commits_the_first_runs_files(box):
+def test_a_run_without_a_message_leaves_its_files_for_review(box):
     code, out = build(box, mode="nomsg")
     assert code == 4 and "no commit message" in out, out
+    assert "left uncommitted for review" in out and "hello.txt" in out, out
     code, out = build(box, mode="none", FAKE_SCRIPT='msg("feat: add hello\\n")\n')
-    assert code == 0, out
-    assert files_in_head(box["wt"]) == ["hello.txt"]
+    assert code == 4 and "no change" in out, out
+    assert "hello.txt" not in files_in_head(box["wt"])
 
 
-def test_carried_paths_lapse_once_someone_commits(box):
-    """After exit 4 the session commits the file itself and edits it again:
-    the next run does not take that edit for Codex's."""
-    wt = box["wt"]
-    assert build(box, mode="nomsg")[0] == 4
-    git(wt, "add", "hello.txt")
-    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat: hello")
-    (wt / "hello.txt").write_text("mine\n")
-    code, out = build(
-        box, mode="none", FAKE_SCRIPT='write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
-    )
-    assert code == 0, out
-    assert files_in_head(wt) == ["b.txt"]
-    assert (wt / "hello.txt").read_text() == "mine\n"
-
-
-def test_a_killed_runs_changes_are_carried_and_its_dot_paths_held(box):
-    """status after a killed run treats what it changed as a finished run
-    would: dot paths held back, the rest committed by the next run."""
+def test_a_killed_runs_changes_are_named_and_its_dot_paths_held(box):
+    """status after a killed run holds its dot paths back and names the rest
+    for review: a file edited after the kill may be the user's."""
     wt = box["wt"]
     pin = astra.pinned(str(wt))
     roots = astra.hook_roots(str(wt))
@@ -255,10 +248,12 @@ def test_a_killed_runs_changes_are_carried_and_its_dot_paths_held(box):
     code, out = run(box, "status")
     assert code == 0, out
     assert "held back" in out and ".claude/settings.json" in out
+    assert "left uncommitted for review" in out and "half.txt" in out, out
     assert not (wt / ".claude" / "settings.json").exists()
     code, out = build(box)
     assert code == 0, out
-    assert sorted(files_in_head(wt)) == ["half.txt", "hello.txt"]
+    assert files_in_head(wt) == ["hello.txt"]
+    assert (wt / "half.txt").read_text() == "half\n"
 
 
 def test_status_takes_the_worktree_of_the_run(box):

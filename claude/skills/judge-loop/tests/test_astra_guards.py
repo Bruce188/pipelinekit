@@ -1,7 +1,7 @@
 # ruff: noqa: F811  (box, the fixture, is imported from test_astra)
 """What keeps the runner's own steps safe around Codex: PATH, the projects it
-refuses, the model it names, the user's index and edits, carried and held
-files, git-ignored writes. Fixtures in test_astra.py."""
+refuses, the model it names, the user's index and edits, held files,
+git-ignored writes. Fixtures in test_astra.py."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import sys
 
 import pytest
 from test_astra import ASTRA_PY, astra, box, build, git, mask, run, state  # noqa: F401
-from test_astra_after import built_by, commit_ignore, files_in_head, opus_commit
+from test_astra_after import built_by, commit_ignore, files_in_head
 
 ag = sys.modules["astra_git"]
 B = 'write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
@@ -133,21 +133,9 @@ def test_partial_staging_and_edits_from_before_the_run_are_kept(box):
     assert git(wt, "diff", "--cached", "--name-only") == "README.md"
     assert git(wt, "show", ":README.md") == "readme\nstaged"
     assert (wt / "README.md").read_text() == "readme\nstaged\nunstaged\n"
-    script = 'write("README.md", "codex\\n")\n' + B
-    code, out = build(box, mode="none", FAKE_SCRIPT=script)
-    assert code == 0, out
-    assert files_in_head(wt) == ["b.txt"]
-    assert "left uncommitted, they held edits from before the run: README.md" in out
-
-
-def test_a_carried_file_someone_edited_is_not_committed_as_codexs(box):
-    wt = box["wt"]
-    assert build(box, mode="nomsg")[0] == 4
-    (wt / "hello.txt").write_text("mine\n")
-    code, out = build(box, mode="none", FAKE_SCRIPT=B)
-    assert code == 0, out
-    assert files_in_head(wt) == ["b.txt"]
-    assert "changed since the last run left them" in out and "hello.txt" in out
+    args = outer(box)  # a file with the user's edits is read-only to Codex
+    at = args.index(str(wt / "README.md"))
+    assert args[at - 1 : at + 2] == ["--ro-bind", *[str(wt / "README.md")] * 2]
 
 
 def test_a_run_after_a_hook_refusal_does_not_commit_the_refused_runs_files(box):
@@ -155,7 +143,6 @@ def test_a_run_after_a_hook_refusal_does_not_commit_the_refused_runs_files(box):
     common = git(box["wt"], "rev-parse", "--path-format=absolute", "--git-common-dir")
     code, out = build(box, mode="commonhook", FAKE_MARK=str(mark), FAKE_COMMON=common)
     assert code == 5, out
-    assert not list(state(box).glob("astra-carry-*.json"))
     code, out = build(box, mode="none", FAKE_SCRIPT=B)
     assert code == 0, out
     assert files_in_head(box["wt"]) == ["b.txt"]
@@ -177,7 +164,7 @@ def test_a_failed_git_step_holds_nothing_back_and_removes_nothing(box, monkeypat
 
     monkeypatch.setattr(ag, "git", broken)
     line, files = ag.hold_back(wt, ag.pinned(wt), [".mcp.json"], {})
-    assert "could not hold back" in line and files == []
+    assert "could not hold back" in line and files == {}
     assert (box["wt"] / ".mcp.json").read_text() == "{}"
     assert not list((box["wt"] / ".astra").glob("held-*.patch"))
 
@@ -188,7 +175,7 @@ def test_a_held_file_with_the_users_edits_keeps_them(box):
     pin = ag.pinned(str(wt))
     before = ag.dirty(str(wt), pin)
     line, files = ag.hold_back(str(wt), pin, ["CLAUDE.md"], before)
-    assert files == ["CLAUDE.md"] and "left on disk" in line, line
+    assert list(files) == ["CLAUDE.md"] and "left on disk" in line, line
     assert (wt / "CLAUDE.md").read_text() == "# Mine\n"
     assert build(box, mode="none", FAKE_SCRIPT=B)[0] == 0
     args = outer(box)
@@ -205,10 +192,12 @@ def test_a_held_patch_the_session_commits_counts_as_astras(box):
     git(wt, "apply", str(patch))
     git(wt, "add", ".github/workflows/x.yml")
     git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "ci: x")
-    opus_commit(box)
-    assert built_by(box) == (
-        "Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus"
-    )
+    astra_only = "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
+    assert built_by(box) == astra_only  # Codex's run and its applied patch
+    (wt / ".github" / "workflows" / "x.yml").write_text("on: pull_request\n")
+    git(wt, "add", ".github/workflows/x.yml")
+    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "ci: mine")
+    assert built_by(box) == astra_only + " and Claude Opus"  # not the held blob
 
 
 def test_status_json_stays_one_object_after_a_killed_run_with_held_files(box):

@@ -45,7 +45,7 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 
 ## Plan, build, judge
 
-- A change that is more than a small fix: plan and build it through the `judge-loop` skill, on GPT-6.3 Astra through Codex when `astra.py status` says it is available, else on Opus (`kit-planner`, `kit-builder`); fix the judges' items on Opus (`kit-builder`). Have each judged by a fresh Fable agent that did not write it (`kit-judge`); only the judges run on Fable. The skill's helper keeps the state and says what comes next.
+- A change that is more than a small fix: plan and build it through the `judge-loop` skill: the first plan and the build on GPT-6.3 Astra through Codex when `astra.py status` says it is available, else on Opus (`kit-planner`, `kit-builder`); fix the judges' items of a plan or a build on Opus (`kit-planner`, `kit-builder`). Have each judged by a fresh Fable agent that did not write it (`kit-judge`); only the judges run on Fable. The skill's helper keeps the state and says what comes next.
 - The target is 10 out of 10 with nothing blocking, in at most five judge rounds for a plan and five for a build. What is left after the last round becomes follow-up issues; with a blocking item left, stop and ask.
 - Before the first round, ask the user every open question in one batch, and say in one line what the loop is expected to cost.
 - No score back from a judge: stop. Never fix without a score.

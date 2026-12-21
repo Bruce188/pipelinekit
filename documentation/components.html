@@ -1155,6 +1155,12 @@ footer {
 <td>Codex added or changed a git hook path (the git directory's <code>hooks/</code>, an in-tree <code>core.hooksPath</code>, the <code>.git</code> file), so nothing is committed and what changed is disarmed; also checked by <code>astra.py status</code> after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
 </tr>
 <tr>
+<td><code>astra.codex-config</code></td>
+<td><code>astra.py</code> (judge-loop)</td>
+<td>block</td>
+<td>Codex changed its own config in <code>~/.codex</code> (a <code>*.toml</code> the next Codex run reads), so nothing is committed and the files are put back as they were; also checked by <code>astra.py status</code> after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
+</tr>
+<tr>
 <td><code>astra.gitleaks-allow</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
@@ -1353,7 +1359,7 @@ footer {
 </tr>
 <tr>
 <td>Codex</td>
-<td>Whether the judge loop can build on GPT-6.3 Astra through Codex, and why not (not installed, not signed in, usage window used up until a time, or never-stage files cannot be hidden here); the last usage Codex reported; which roles run on it. A generated <code>AGENTS.md</code> that no longer matches its <code>CLAUDE.md</code>, in the current project or in <code>~/.codex/</code>, is a <code>[warn]</code>; everything else is <code>[info]</code>. Not part of <code>--quick</code>. See <a href="model-roles.html">Model roles</a></td>
+<td>Whether the judge loop can build on GPT-6.3 Astra through Codex, and why not: not installed, not signed in, usage window used up until a time, never-stage files cannot be hidden here or <code>bwrap</code> cannot set up a run's sandbox, or this project stays on Opus (it has submodules, its git config includes a file in the worktree, or it has a <code>.astra/</code> folder the runner did not make); the last usage Codex reported; which roles run on it. These are <code>[info]</code> lines, and <code>/kit</code> always reports them. <code>[warn]</code>: a Codex run in this worktree that was stopped before its checks (also with <code>--quick</code>, the only line of the section there); a generated <code>AGENTS.md</code> that no longer matches its <code>CLAUDE.md</code>, or whose <code>CLAUDE.md</code> is gone, in the current project or in <code>~/.codex/</code>. With <code>--no-remote</code> (the installer's check) Codex is not asked for its login. See <a href="model-roles.html">Model roles</a></td>
 </tr>
 <tr>
 <td>Updates</td>

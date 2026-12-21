@@ -508,8 +508,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
-    astra = (REPO / "claude" / "skills" / "judge-loop" / "astra.py").read_text()
-    rules |= set(re.findall(r'"(astra\.[a-z-]+)"', astra))
+    for f in (REPO / "claude" / "skills" / "judge-loop").glob("astra*.py"):
+        rules |= set(re.findall(r'"(astra\.[a-z-]+)"', f.read_text()))
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
     missing = sorted(rules - listed)

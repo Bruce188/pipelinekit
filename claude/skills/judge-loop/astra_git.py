@@ -304,11 +304,19 @@ def changed_since(wt: str, pin: dict, before: dict) -> list[str]:
     return sorted(p for p, v in dirty(wt, pin).items() if before.get(p, "") != v)
 
 
+# Dot files that only list names or set an editor's whitespace: they run
+# nothing and steer no agent, so the commit holds them.
+PLAIN_DOTS = (".gitignore", ".dockerignore", ".prettierignore", ".eslintignore")
+PLAIN_DOTS += (".editorconfig",)
+
+
 def held(path: str) -> bool:
     """A path something other than the build reads or runs: a component that
-    starts with a dot, a CLAUDE*.md or AGENTS.md, or a nested repository
-    (ends in /)."""
+    starts with a dot (but a PLAIN_DOTS file outside dot folders), a
+    CLAUDE*.md or AGENTS.md, or a nested repository (ends in /)."""
     parts = path.rstrip("/").split("/")
+    if parts[-1] in PLAIN_DOTS and not path.endswith("/"):
+        parts = parts[:-1]
     return path.endswith("/") or steering(path) or any(p.startswith(".") for p in parts)
 
 
@@ -366,13 +374,12 @@ def write_astra(wt: str, name: str, data: bytes) -> str:
     return os.path.join(top, name)
 
 
-def hold_back(
-    wt: str, pin: dict, paths: list[str], before: dict
-) -> tuple[str, list[str]]:
+def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, dict]:
     """Keep what Codex changed at these paths in .astra/held-<time>.patch
-    (against HEAD) and take it off the disk: (the line that names them, the
-    files held). Only once the patch is written and reverses cleanly; else
-    every file stays as it is, out of the commit. A path that held edits
+    (against HEAD) and take it off the disk: (the line that names them, each
+    file held with the blob Codex wrote, which built_by() matches). Only
+    once the patch is written and reverses cleanly; else every file stays
+    as it is, out of the commit. A path that held edits
     before the run (in before) is put back as it was: removed if it was
     gone, else left (Codex could not change it: outer_args binds it
     read-only). A nested repository is only named: it stays, untracked, out
@@ -380,7 +387,7 @@ def hold_back(
     files = [p for p in paths if not p.endswith("/")]
     shown = ", ".join(paths[:8]) + (", ..." if len(paths) > 8 else "")
     if not files:
-        return f"astra: held back for review, not committed: {shown}", []
+        return f"astra: held back for review, not committed: {shown}", {}
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
     with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
         side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
@@ -391,12 +398,17 @@ def hold_back(
         diff = git(
             wt, "diff", "--cached", "--binary", *PATCH_FLAGS, pin=side, text=False
         )
-    if any(p.returncode for p in (*steps, diff)) or not diff.stdout:
-        return failed, []
+        raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", pin=side)
+    if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
+        return failed, {}
+    cells = raw.stdout.split("\0")
+    blobs = {
+        p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
+    }
     name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
     patch = write_astra(wt, name, diff.stdout)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
-        return failed + f" (the patch {os.path.relpath(patch, wt)} does not match)", []
+        return failed + f" (the patch {os.path.relpath(patch, wt)} does not match)", {}
     tracked = [
         p
         for p in files
@@ -406,7 +418,7 @@ def hold_back(
     if tracked:
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
-            return failed, []
+            return failed, {}
     kept = []
     for p in files:
         if p in tracked:
@@ -422,62 +434,5 @@ def hold_back(
         f"astra: held back for review in {where}, not committed: {shown} "
         "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "
         f"by hand once read){left if kept else ''}",
-        files,
+        {p: blobs.get(p, "") for p in files},
     )
-
-
-def built_by(cwd: str, base: str, rows: list[dict]) -> str:
-    """The Built by line of a pull request: the branch's commits in
-    base..HEAD against the runs that committed on this branch, by SHA or by
-    the patch id a rebase keeps."""
-    branch = git_out(cwd, "branch", "--show-current")
-    ran = [
-        r
-        for r in rows
-        if r.get("exit") == 0
-        and r.get("role") != "planner"
-        and r.get("branch") == branch
-    ]
-    rows = [r for r in ran if r.get("head_after") != r.get("head_before")]
-    commits = git_out(cwd, "log", "--no-merges", "--format=%H", f"{base}..HEAD").split()
-    log = git(cwd, "log", "-p", "--no-merges", *PATCH_FLAGS, f"{base}..HEAD").stdout
-    ids = {}
-    for line in git(cwd, "patch-id", "--stable", input=log).stdout.splitlines():
-        pid, _, sha = line.partition(" ")
-        ids[sha] = pid
-    found = [
-        next(
-            (
-                r
-                for r in rows
-                if r.get("head_after") == c
-                or (r.get("patch_id") and r.get("patch_id") == ids.get(c))
-            ),
-            None,
-        )
-        for c in commits
-    ]
-    # A held patch the session applied and committed: Astra wrote it.
-    others = "".join(f"{c}\n" for c, r in zip(commits, found, strict=True) if not r)
-    touched = set(
-        git(
-            cwd,
-            "diff-tree",
-            "-r",
-            "--name-only",
-            "--no-commit-id",
-            "--stdin",
-            input=others,
-        ).stdout.splitlines()
-        if others
-        else ()
-    )
-    applied = [r for r in ran if touched & set(r.get("held") or ())]
-    labels = dict.fromkeys(
-        f"{r.get('model')} through Codex ({r.get('effort')} effort)"
-        for r in [*(r for r in found if r), *applied]
-    )
-    if not labels:
-        return "Built by: Claude Opus"
-    opus = " and Claude Opus" if not all(found) else ""
-    return f"Built by: {', '.join(labels)}{opus}"

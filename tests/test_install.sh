@@ -63,6 +63,12 @@ for a in kit-planner kit-builder kit-judge; do
   grep -qF "$a" <<<"$help"
 done
 
+# A codex on PATH that records every call: the installer's check runs
+# check.py --no-remote, which must not ask Codex for its login.
+mkdir "$T/codexbin"
+printf '#!/bin/sh\necho "$*" >> "%s/codex-calls"\nexit 1\n' "$T" > "$T/codexbin/codex"
+chmod +x "$T/codexbin/codex"
+export PATH="$T/codexbin:$PATH"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
 grep -qF '[install] copied 9 skills' "$T/install2.out"
@@ -162,6 +168,9 @@ assert "skills/ship/ship_gates.py" in m["files"], "manifest missed a module of s
 assert "skills/kit/check_core.py" in m["files"], "manifest missed a module of check.py"
 PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
+if [ -e "$T/codex-calls" ]; then
+  echo "test_install: the install called codex: $(head -3 "$T/codex-calls")" >&2; exit 1
+fi
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
 # The checker's modules are installed, and running it leaves no cache file there.

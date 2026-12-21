@@ -67,9 +67,9 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## The judge loop
 
-The `judge-loop` skill plans and builds a change on Opus and has fresh Fable judges score both; see [Plan, build, judge](components.html#plan-build-judge).
+The `judge-loop` skill plans and builds a change and has fresh Fable judges score both; see [Plan, build, judge](components.html#plan-build-judge). The first plan and the build run on GPT-6.3 Astra through Codex when the Codex CLI is installed and signed in, and on Opus otherwise; every fix runs on Opus (see [Model roles](model-roles.html)).
 
-- **Models.** The loop needs both a Fable and an Opus model. An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
+- **Models.** The loop needs both a Fable and an Opus model; Codex is optional. An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
 - **Switch lines.** `Judge loop: off`, `Judge rounds: N` and `Judges: ...` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` work only until the next install replaces that file.
 - **Another `CLAUDE_HOME`.** The skill names `loop.py` by its path. With `CLAUDE_HOME` set to another folder, the installer writes that folder into the installed `SKILL.md`, as long as it is an absolute path that holds only letters, digits and `. _ / @ + -`; otherwise it warns, and the skill keeps `~/.claude`. Keep `CLAUDE_HOME` set in the environment the session runs in; the helper reads the user-level switch lines from `$CLAUDE_HOME/CLAUDE.md`, else from `~/.claude/CLAUDE.md`.
 - **Permissions.** The session writes one answer file per judge with the Write tool. In the default permission mode each write may ask; "allow edits for this session" avoids one prompt per file.

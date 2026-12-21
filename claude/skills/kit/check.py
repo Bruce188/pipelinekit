@@ -13,6 +13,7 @@ the remote has a newer kit (asked once a day, never a failure), and the
 activity of the hooks: what they blocked, asked about or failed on in the
 last N days (default 7), read from their event log.
 `--quick` skips the probes, the update check, the activity and everything slow.
+`--no-remote` asks neither the remote for updates nor Codex for its login.
 
 Exit 0 = healthy, 1 = problems found, 2 = the checker itself failed.
 Stdlib only. Reads $CLAUDE_HOME (default ~/.claude) and changes nothing in it.
@@ -589,7 +590,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; an answer from today is still shown",
+        help="do not ask the remote for updates (an answer from today is still "
+        "shown) or Codex for its login",
     )
     ap.add_argument("--write-manifest", metavar="REPO_ROOT", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)

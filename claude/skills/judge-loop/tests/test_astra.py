@@ -165,6 +165,9 @@ while args[i] != "--":
     else:
         i += 1
 cmd = args[i + 1:]
+if os.environ.get("FAKE_BWRAP_NO_SETUP") and cmd == ["true"]:
+    print("bwrap: Can't mount proc on /newroot/proc", file=sys.stderr)
+    sys.exit(1)
 if os.environ.get("FAKE_BWRAP_BROKEN"):
     print("bwrap: No permissions to create new namespace", file=sys.stderr)
     sys.exit(1)
@@ -331,7 +334,13 @@ def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
     kit = box["tmp"] / "kit"
     (kit / "skills" / "judge-loop").mkdir(parents=True)
     (kit / "hooks").mkdir()
-    for name in ("astra.py", "astra_mask.py", "astra_git.py", "astra_status.py"):
+    for name in (
+        "astra.py",
+        "astra_mask.py",
+        "astra_git.py",
+        "astra_status.py",
+        "astra_commit.py",
+    ):
         shutil.copy(ASTRA_PY.parent / name, kit / "skills" / "judge-loop" / name)
     (kit / "hooks" / "bash-guard.py").write_text(guard)
     p = subprocess.run(
@@ -387,7 +396,9 @@ def test_run_commits_what_codex_built(box):
     assert row["tokens"] == {"in": 100, "out": 20, "cached": 40}
     assert row["head_after"] != row["head_before"]
     prompt = (box["tmp"] / "prompt.txt").read_text()
-    assert prompt.startswith("Build the plan.")
+    assert prompt.startswith(astra.ROLE_NOTE)
+    assert "You are the builder of a judge loop." in prompt
+    assert "Your brief:\n\nBuild the plan.\n" in prompt
     assert (
         "write a conventional commit message (no AI attribution) to "
         ".astra/commit-msg" in prompt

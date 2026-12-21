@@ -97,8 +97,10 @@ def test_the_builder_model_section():
         "Exit 4",
         "never switch",
         "judges stay on Claude",
-        "`planner` for a plan and for a plan loop's fix of `plan.md`",
-        "a plan fix never runs as `fixer`",
+        "`planner` for the first plan, `builder` for a build",
+        "a plan loop's fix of `plan.md` runs on Opus (`kit-planner`)",
+        "the runner puts the role file of `kit-planner` or `kit-builder` before "
+        "the brief",
         "run `python3 ~/.claude/skills/judge-loop/astra.py status --worktree "
         "<worktree>` before anything else commits in that worktree, the Opus "
         "fallback included",
@@ -106,9 +108,11 @@ def test_the_builder_model_section():
         "Exit 5 (from `run` or `status`)",
         "the builder at xhigh effort",
         "the fixer of a build loop runs on Opus (`kit-builder`)",
-        "Opus does all three when Codex is missing or at its limit",
+        "Opus does all of it when Codex is missing or at its limit",
         "`astra: the repository's own commit hooks were not run`",
-        "run them yourself before you push",
+        f"`{ASTRA} hooks --commit <sha>`",
+        "No later run commits what a stopped one left",
+        "`bwrap` cannot set up the run's sandbox",
     ):
         assert words in text, words
     assert "docs/loops/<loop>" not in text  # <loop> is already the folder
@@ -512,10 +516,10 @@ def test_the_sizes_match_the_helper():
 # The template rule ------------------------------------------------------------
 
 CRITERION_3 = (
-    "plan and build it through the `judge-loop` skill, on GPT-6.3 Astra through "
-    "Codex when `astra.py status` says it is available, else on Opus "
-    "(`kit-planner`, `kit-builder`)",
-    "fix the judges' items on Opus (`kit-builder`)",
+    "plan and build it through the `judge-loop` skill: the first plan and the "
+    "build on GPT-6.3 Astra through Codex when `astra.py status` says it is "
+    "available, else on Opus (`kit-planner`, `kit-builder`)",
+    "fix the judges' items of a plan or a build on Opus (`kit-planner`, `kit-builder`)",
     "judged by a fresh Fable agent that did not write it (`kit-judge`)",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",

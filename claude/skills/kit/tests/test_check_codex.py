@@ -8,10 +8,11 @@ import pytest
 from check_fixtures import check, check_py
 
 
-def lines(tmp_path, monkeypatch, st, cwd=None, quick=False):
+def lines(tmp_path, monkeypatch, st, cwd=None, quick=False, remote=True):
     monkeypatch.setattr(check_codex.astra, "status", lambda *a, **k: st)
     monkeypatch.chdir(cwd or tmp_path)
     c = check_py.Check(str(tmp_path / ".claude"), quick=quick)
+    c.remote = remote
     check_codex.check_codex(c)
     return [(i["level"], i["msg"]) for i in c.items if i["section"] == "codex"]
 
@@ -90,6 +91,60 @@ def test_a_stale_agents_md_is_a_warning(tmp_path, monkeypatch):
         x for x in lines(tmp_path, monkeypatch, state("ok"), proj) if x[0] == "warn"
     ]
     assert warns == [("warn", "AGENTS.md differs from CLAUDE.md in this project")]
+
+
+def test_an_agents_md_whose_claude_md_is_gone_is_a_warning(tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    (proj / "CLAUDE.md").write_text("rules\n")
+    check_codex.astra.agents_md(str(proj / "CLAUDE.md"), str(proj / "AGENTS.md"))
+    (proj / "CLAUDE.md").unlink()
+    got = lines(tmp_path, monkeypatch, state("ok"), proj)
+    assert (
+        "warn",
+        "AGENTS.md is left from a CLAUDE.md in this project that is gone",
+    ) in got
+    check_codex.astra.agents_md(str(proj / "CLAUDE.md"), str(proj / "AGENTS.md"))
+    assert not (proj / "AGENTS.md").exists()
+    (proj / "AGENTS.md").write_text("hand-written\n")  # never removed
+    check_codex.astra.agents_md(str(proj / "CLAUDE.md"), str(proj / "AGENTS.md"))
+    assert (proj / "AGENTS.md").read_text() == "hand-written\n"
+    assert not [
+        x for x in lines(tmp_path, monkeypatch, state("ok"), proj) if x[0] == "warn"
+    ]
+
+
+def test_no_remote_never_asks_codex(tmp_path, monkeypatch):
+    """The installer's verify.sh runs check.py --no-remote: no codex login call."""
+
+    def asked(*a, **k):
+        raise AssertionError("status() ran")
+
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    monkeypatch.setattr(check_codex.astra, "status", asked)
+    c = check_py.Check(str(tmp_path / ".claude"), quick=False)
+    c.remote = False
+    check_codex.check_codex(c)
+    assert got[0] == (
+        "info",
+        "Codex not asked (--no-remote); /kit says if it can build",
+    )
+
+
+def test_the_skill_always_reports_the_codex_section():
+    """A healthy report still says whether Codex is available, the roles, the
+    usage and the reason it is not: the user asked /kit for them."""
+    text = check_codex.__file__.rsplit("/", 1)[0] + "/SKILL.md"
+    with open(text, encoding="utf-8") as f:
+        doc = " ".join(f.read().split())
+    assert "the `Codex` section: always" in doc
+    assert (
+        "always give the `Codex` section in one or two sentences: whether Codex "
+        "is available (and if not, the reason it gives, such as why read "
+        "protection failed), which roles run on Astra and which on Opus, and the "
+        "usage line when there is one"
+    ) in doc
 
 
 def test_a_stale_global_agents_md_is_a_warning(tmp_path, monkeypatch):

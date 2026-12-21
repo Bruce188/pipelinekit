@@ -205,38 +205,43 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
-- With the Codex CLI installed and signed in, the planner and the builder
+- With the Codex CLI installed and signed in, the first plan and the build
   (at xhigh effort) run on GPT-6.3 Astra through Codex
-  (`claude/skills/judge-loop/astra.py`), named with `-m`; the fixer runs on
-  Opus and judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
+  (`claude/skills/judge-loop/astra.py`), named with `-m`, with the role file
+  of `kit-planner` or `kit-builder` in the prompt; every fix runs on Opus
+  and judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
   on every run, `/kit` has a Codex section, and `astra.py built-by` prints
   the pull request's `Built by:` line, matching commits by SHA or patch id,
-  so it survives a rebase. See the new Model roles page.
+  so it survives a rebase, and a held patch the session commits by the
+  content Codex wrote. See the new Model roles page.
 - Codex runs in the task's worktree with no network and cannot write outside
   it or push. An outer `bwrap` makes the root and the git directory
-  read-only and hides the ordinary folders of the home directory (except the
+  (also a linked worktree's `.git` file) read-only, keeps every file with
+  uncommitted edits read-only to Codex, and hides the ordinary folders of the home directory (except the
   install folders of `PATH` entries), `/mnt`, home's dot files, `~/.claude`,
   the usual login folders (`~/.config/gh`, gcloud, docker, kube), a token in
   a git remote URL, the sockets under `/run` that start a process outside
-  the sandbox (session bus, docker, WSL interop), and the never-stage
-  secrets at any depth in the worktree, the main checkout and home's dot
+  the sandbox (session bus, docker, WSL interop), and every never-stage
+  pattern but the notes and caches at any depth in the worktree, the main checkout and home's dot
   folders, `node_modules` included. Codex gets an allowlisted environment
   without tokens, and the runner drops `PATH` entries Codex could write.
 - The runner commits, from an index of its own, only the paths that changed
-  during the run and those an earlier run left uncommitted and nobody has
-  touched since; a file that held the user's edits before the run, and the
-  user's staged changes, stay as they were. After a run it executes nothing
+  during the run; what a stopped run left is named for review and never
+  committed by a later run, and the user's edits and staged changes stay as
+  they were. After a run it executes nothing
   the repository controls (its hooks, filters, diff drivers, fsmonitor,
   submodules). It leaves never-stage caches and notes out of the commit,
   holds Codex's changes to dot paths, `CLAUDE*.md` and `AGENTS.md` back in a
   patch under `.astra/` for review, names git-ignored files Codex changed
-  and the repository's own commit hooks it did not run, and refuses a
+  and the repository's own commit hooks it did not run (`astra.py hooks
+  --commit <sha>` runs them on that commit once read), and refuses a
   secret (`astra.never-stage`), an added `gitleaks:allow`
-  (`astra.gitleaks-allow`) or a changed git hook (`astra.git-hook`), also
+  (`astra.gitleaks-allow`), a changed git hook (`astra.git-hook`) or a
+  change to Codex's own config (`astra.codex-config`, put back), also
   one a killed run left: `astra.py status --worktree` and the next run check
   it, and `/kit` warns while it is unchecked.
 - Without Codex, signed out, out of the ChatGPT usage window, without a
-  working `bwrap`, or in a repository with submodules, a git config file in
+  working `bwrap` (or one that cannot set up the run's mounts), or in a repository with submodules, a git config file in
   the worktree or a `.astra/` folder of its own, the work stays on Opus and
   the session says why in one line; a task that runs out of the window
   continues on Opus from its last commit.

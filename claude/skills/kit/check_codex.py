@@ -2,9 +2,10 @@
 
 Reads the judge-loop skill's astra_status.py, next to this skill in the repo
 and in the install. Only informs, except for an AGENTS.md that no longer
-matches its CLAUDE.md and the marker of a killed Codex run whose git hooks
-were not checked, which are warnings. Never a failure: Opus works without
-Codex.
+matches its CLAUDE.md (or outlives it) and the marker of a killed Codex run
+whose git hooks were not checked, which are warnings. Never a failure: Opus
+works without Codex. With --no-remote (the installer's check) Codex is not
+asked: no codex login status, no bwrap probe.
 """
 
 from __future__ import annotations
@@ -74,8 +75,16 @@ def check_codex(c) -> None:
         )
     if c.quick:
         return
-    st = astra.status(top or None)  # the project's checks too, as `run` does
-    if st["available"]:
+    if c.remote:
+        st = astra.status(top or None)  # the project's checks too, as `run` does
+    else:  # the installer's check: no codex login call, no bwrap probe
+        codex = astra.find_codex(astra.safe_path(top or None))
+        st = {"available": False, "kind": "skipped", "codex": codex, "usage": ""}
+    if st["kind"] == "skipped":
+        c.add(
+            "codex", "info", "Codex not asked (--no-remote); /kit says if it can build"
+        )
+    elif st["available"]:
         c.add(
             "codex",
             "info",
@@ -106,10 +115,15 @@ def check_codex(c) -> None:
             ),
         )
     for src, dst, shown, source, flag in pairs:
-        if not os.path.isfile(src):
-            continue
-        code, _ = astra.agents_md(src, dst, check=True)
-        if code == 1 and os.path.exists(dst):
+        code, word = astra.agents_md(src, dst, check=True)
+        if code == 1 and word.startswith("generated from"):  # CLAUDE.md is gone
+            c.add(
+                "codex",
+                "warn",
+                f"{shown} is left from a {source} that is gone",
+                FIX + flag,
+            )
+        elif code == 1 and os.path.exists(dst):
             c.add("codex", "warn", f"{shown} differs from {source}", FIX + flag)
         elif code == 1 and st["codex"]:
             c.add("codex", "info", f"no {shown} yet; the next Astra run writes it")
