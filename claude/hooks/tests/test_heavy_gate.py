@@ -253,12 +253,12 @@ def test_nested_calls_stdio_argv_priority_and_exit_status(low_load):
         sys.executable,
         "-c",
         code,
-        "private $*",
+        "private-argument $*",
         input="from stdin\n",
     )
     assert result.returncode == 23 and result.stderr == ""
-    assert result.stdout == "19 private $* from stdin\n"
-    assert "private" not in Path("state/events.jsonl").read_text()
+    assert result.stdout == "19 private-argument $* from stdin\n"
+    assert "private-argument" not in Path("state/events.jsonl").read_text()
     assert run("--", "no-such-command-here").returncode == 127
     assert run("--").returncode == 2
 
@@ -377,10 +377,10 @@ def test_sandbox_bypass_logged_without_arguments(config):
     mode(config, 1, 45)
     Path("state").mkdir()
     Path("state/heavy").write_text("cannot create locks")
-    result = run("--", sys.executable, "-c", "print('private')")
+    result = run("--", sys.executable, "-c", "print('private-argument')")
     assert result.returncode == 0
     assert events()[-1]["rule"] == "gate.bypass"
-    assert "private" not in Path("state/events.jsonl").read_text()
+    assert "private-argument" not in Path("state/events.jsonl").read_text()
 
 
 def test_waiters_with_same_pid_in_separate_sandboxes(low_load, config, tmp_path):
