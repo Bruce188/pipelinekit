@@ -26,7 +26,7 @@ def _load():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    except (OSError, ImportError, AttributeError):
+    except (Exception, SystemExit):  # a broken astra.py must not end the check
         return None
 
 

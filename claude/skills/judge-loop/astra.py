@@ -113,7 +113,7 @@ def _guard():
 
 try:
     never_stage = _guard().never_stage
-except (OSError, ImportError):  # reported by status as not enforceable
+except (Exception, SystemExit):  # a missing or broken guard: status says so
     never_stage = None
 
 
@@ -211,7 +211,7 @@ def find_codex() -> str | None:
 def protection() -> str:
     """Why never-stage files cannot be hidden from Codex here; '' when they can."""
     if never_stage is None:
-        return "bash-guard.py not found, so never-stage paths cannot be matched"
+        return "bash-guard.py did not load, so never-stage paths cannot be matched"
     if not list_path():
         return "the never-stage list is missing"
     if not shutil.which("bwrap"):

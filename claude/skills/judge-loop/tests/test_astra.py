@@ -255,6 +255,26 @@ def test_status_json(box):
     assert code == 0 and data["available"] is True and data["kind"] == "ok"
 
 
+@pytest.mark.parametrize(
+    "guard", ["import sys\nsys.exit(0)\n", "raise RuntimeError\n", "x = 1\n"]
+)
+def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
+    kit = box["tmp"] / "kit"
+    (kit / "skills" / "judge-loop").mkdir(parents=True)
+    (kit / "hooks").mkdir()
+    shutil.copy(ASTRA_PY, kit / "skills" / "judge-loop" / "astra.py")
+    (kit / "hooks" / "bash-guard.py").write_text(guard)
+    p = subprocess.run(
+        [sys.executable, str(kit / "skills" / "judge-loop" / "astra.py"), "status"],
+        capture_output=True,
+        text=True,
+        cwd=box["wt"],
+        env=dict(os.environ, FAKE_MODE="build"),
+    )
+    assert p.returncode == 3, p.stdout + p.stderr
+    assert "never-stage paths cannot be matched" in p.stdout
+
+
 def test_without_bwrap_the_machine_stays_on_opus(box):
     bare = box["tmp"] / "bare-bin"
     bare.mkdir()
