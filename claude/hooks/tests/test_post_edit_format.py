@@ -84,10 +84,11 @@ def edit(path, tool="Edit"):
 
 
 @pytest.mark.parametrize("ext", ["ts", "tsx", "js", "jsx", "json", "yaml", "yml"])
-def test_formats_a_matching_file(tmp_path, root, ext):
+@pytest.mark.parametrize("tool", ["Edit", "Write"])
+def test_formats_a_matching_file(tmp_path, root, ext, tool):
     fake_prettier(root)
     src = source(root, f"src/index.{ext}")
-    calls, out, err, _ = run_hook(tmp_path, edit(src, "Write"))
+    calls, out, err, _ = run_hook(tmp_path, edit(src, tool))
     assert calls == [f"--write -- {src}"]
     assert out == "" and err == ""
 
@@ -112,10 +113,24 @@ def test_skips_other_extensions(tmp_path, root, name):
 
 
 @pytest.mark.parametrize("folder", ["node_modules/pkg", ".git", "dist", "build/out"])
-def test_skips_generated_and_vendored_folders(tmp_path, root, folder):
+@pytest.mark.parametrize("tool", ["Edit", "Write"])
+def test_skips_generated_and_vendored_folders(tmp_path, root, folder, tool):
     fake_prettier(root)
-    calls, _, _, _ = run_hook(tmp_path, edit(source(root, f"{folder}/x.js")))
-    assert calls == []
+    src = source(root, f"{folder}/x.js")
+    link = root / "linked"
+    link.symlink_to(src.parent, target_is_directory=True)
+    for path in (src, link / src.name):
+        assert run_hook(tmp_path, edit(path, tool))[0] == []
+
+
+def test_checks_the_link_name_as_well_as_its_target(tmp_path, root):
+    fake_prettier(root)
+    src = source(root)
+    for name in ("dist", "linked"):
+        (root / name).symlink_to(src.parent, target_is_directory=True)
+    assert run_hook(tmp_path, edit(root / "dist" / src.name))[0] == []
+    linked = root / "linked" / src.name
+    assert run_hook(tmp_path, edit(linked))[0] == [f"--write -- {linked}"]
 
 
 def test_does_nothing_without_prettier(tmp_path, root):

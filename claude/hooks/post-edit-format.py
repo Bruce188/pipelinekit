@@ -35,8 +35,10 @@ def edited_file(raw: bytes) -> str | None:
     path = given.get("file_path") if isinstance(given, dict) else None
     if not isinstance(path, str) or not path.endswith(EXTENSIONS):
         return None
-    if SKIPPED.intersection(path.replace(os.sep, "/").split("/")[:-1]):
-        return None
+    # A symlink can lead into or out of a skipped folder.
+    for candidate in (path, os.path.realpath(path)):
+        if SKIPPED.intersection(candidate.split(os.sep)[:-1]):
+            return None
     return path if os.path.isfile(path) else None
 
 
