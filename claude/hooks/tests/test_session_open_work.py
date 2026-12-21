@@ -141,6 +141,22 @@ def test_nothing_open_prints_nothing(home, repo):
     assert run(home, repo) == ""
 
 
+def test_unrelated_question_and_owner_row_in_one_loop_both_count(home, repo):
+    loop(
+        repo,
+        "1-live",
+        "plan",
+        "ask",
+        {"judge:B1": item()},
+        "- r1 [judge B1] owner: Pick a port\n",
+        "1. Which language should we use?\n   Answer:\n",
+    )
+    message, context = said(run(home, repo))
+    assert "2 items wait for your answer" in message
+    assert "2 items wait for your answer" in context
+    assert "port" not in message + context and "language" not in message + context
+
+
 def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     items = {
         "judge:B1": item(),
@@ -155,10 +171,10 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
         "- r1 [judge B3] owner: closed since\n"
         "- r1 [judge B4] owner: settled since\n"
     )
-    loop(repo, "1-live", "build", "open", items, rows, "1. Which?\n   Answer:\n")
+    loop(repo, "1-live", "build", "open", items, rows, "1. pick a name\n   Answer:\n")
     one = {"judge:B1": item()}
     asked = "- Q?\n- **Answer:**\n- R?\nAnswer:\n"
-    loop(repo, "3-plan", "plan", "ask", one, "- r1 [judge B1] owner: x\n", asked)
+    loop(repo, "3-plan", "plan", "ask", one, "- r1 [judge B1] owner: Q?\n", asked)
     ship(repo, "feat/1-live", "pass", "fail")
     git(repo, "tag", "feat/1-live")  # the branch is listed by its full name
     ship(repo, "feat/9-gone", "fail")

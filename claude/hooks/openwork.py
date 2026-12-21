@@ -8,8 +8,7 @@ checkout the session starts in for:
 - items that wait for the owner's answer, in loops not yet finished: an open
   item with an `owner:` row in changes.md from its role's last counted round or
   later (judge-loop's own rule), and an `Answer:` line in questions.md with
-  nothing after it; the larger of the two for each loop, as an owner's question
-  is often in both;
+  nothing after it. A question repeated in both files counts once;
 - branches whose last ship round failed: a test record, docs/uat/<branch>.json,
   whose last round has result fail, for a branch that still exists here (every
   such record when git cannot list the branches).
@@ -30,6 +29,7 @@ import re
 import stat
 import subprocess
 import time
+from collections import Counter
 
 KINDS = ("plan", "build")
 WAITING = ("ask", "blocked", "stalled")  # the loop stopped for the owner
@@ -37,9 +37,10 @@ UNFINISHED = ("open", *WAITING)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 ROW = re.compile(
     r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
-    r"(fixed|answered|owner): \S"
+    r"(fixed|answered|owner): (\S.*)"
 )
-EMPTY_ANSWER = re.compile(r"\s*(?:[-*+]\s+|[0-9]+[.)]\s+)?(\*\*|__)?Answer:\1?\s*")
+LIST_MARKER = re.compile(r"^(?:[-*+]|[0-9]+[.)])\s+")
+EMPTY_ANSWER = re.compile(r"(\*\*|__)?Answer:\1?")
 MAX_LOOPS = 200
 MAX_RECORDS = 200
 MAX_STATE = 5 * 1024 * 1024  # as in judge-loop
@@ -186,11 +187,11 @@ def last_counted(st):
 
 
 def owner_items(folder, st):
-    """Open items with an owner: row from their role's last counted round on."""
+    """The latest qualifying owner: text for each open item, keyed by role and id."""
     items = st.get("items")
     if not isinstance(items, dict):
-        return 0
-    counted, waiting = last_counted(st), set()
+        return {}
+    counted, waiting = last_counted(st), {}
     lines = read_text(os.path.join(folder, "changes.md")).splitlines()
     for i, line in enumerate(lines):
         if i % CHECK_EVERY == 0:
@@ -200,17 +201,30 @@ def owner_items(folder, st):
             continue
         last, key = counted.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
         if last and int(m.group(1)) >= last and is_open(items.get(key)):
-            waiting.add(key)
-    return len(waiting)
+            waiting[key] = m.group(5).rstrip()
+    return waiting
 
 
-def empty_answers(folder):
+def waiting_items(folder, st):
+    """Count each owner item and any extra unanswered questions in this loop."""
+    owners = owner_items(folder, st)
+    unmatched = Counter(owners.values())
+    found = len(owners)
+    question = ""
     lines = read_text(os.path.join(folder, "questions.md")).splitlines()
-    found = 0
     for i, line in enumerate(lines):
         if i % CHECK_EVERY == 0:
             in_time()
-        found += bool(EMPTY_ANSWER.fullmatch(line))
+        text = LIST_MARKER.sub("", line.strip())
+        if EMPTY_ANSWER.fullmatch(text):
+            # Only pair an empty answer with one owner row of the same wording.
+            if unmatched[question]:
+                unmatched[question] -= 1
+            else:
+                found += 1
+            question = ""
+        elif text:
+            question = text
     return found
 
 
@@ -223,7 +237,7 @@ def loops(root):
         if outcome not in UNFINISHED:
             continue
         waiting += outcome in WAITING
-        answers += max(owner_items(folder, st), empty_answers(folder))
+        answers += waiting_items(folder, st)
     return waiting, answers
 
 
