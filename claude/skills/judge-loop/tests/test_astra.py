@@ -305,7 +305,7 @@ def test_status_with_a_limit_record(box):
         json.dumps({"until": time.time() + 3600})
     )
     code, out = run(box, "status")
-    assert code == 6 and "Opus" not in out
+    assert code == 3 and "run on Opus" in out
     assert "ChatGPT usage window used up until" in out
 
 

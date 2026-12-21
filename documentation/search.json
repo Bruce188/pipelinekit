@@ -32,7 +32,7 @@
   {
     "title": "Model roles",
     "slug": "model-roles",
-    "excerpt": "The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes…",
+    "excerpt": "The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the…",
     "quadrant": "explanation"
   },
   {

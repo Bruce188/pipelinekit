@@ -74,8 +74,8 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan, build and fix on GPT-6.3 Astra through Codex, wait by default '
-            "at its usage limit, and have a fresh Fable judge score each "
+            '"Plan, build and fix on GPT-6.3 Astra through Codex, go on with Opus '
+            "at its usage limit by default, and have a fresh Fable judge score each "
             "until 10 out of 10. Use for any change that is more than a small "
             'fix."'
         ),
@@ -522,8 +522,8 @@ def test_the_sizes_match_the_helper():
 CRITERION_3 = (
     "plan and build it through the `judge-loop` skill",
     "Plan, build and fix on GPT-6.3 Astra through Codex",
-    "wait for the reset by default",
-    "`Codex at limit: opus`",
+    "At the usage limit, go on with Opus by default",
+    "`Codex at limit: wait`",
     "judged by a fresh Fable agent that did not write it (`kit-judge`)",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",

@@ -11,8 +11,9 @@
 
 The planner, builder and fixer run here. `status` exits 0 when Codex can take
 the work, 6 when it must wait for a reset, and 3 for the Opus fallback.
-Use `Codex at limit: opus` on the project's base branch for that fallback
-even at the usage limit. `status --wait` waits up to an hour before rechecking.
+At the usage limit the work goes to Opus; `Codex at limit: wait` on the
+project's base branch makes it wait for the reset instead.
+`status --wait` waits up to an hour before rechecking.
 Codex is used only when it is installed and signed in, its usage window is
 not used up, and bwrap can hide the files of the never-stage list from it.
 First it checks the git hooks and Codex's config of a run in this worktree

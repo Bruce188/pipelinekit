@@ -19,6 +19,7 @@ from loop_state import *
 # Switch lines -----------------------------------------------------------------
 
 AT_LIMIT = "Codex at limit"
+AT_LIMIT_DEFAULT = "opus"  # project-only: `wait` holds the work for the reset
 KEYS = {k.lower(): k for k in ("Judge loop", "Judge rounds", "Judges", AT_LIMIT)}
 SWITCH = re.compile(r"(" + "|".join(KEYS) + r"):[ \t]*(.*?)[ \t]*", re.I | re.A)
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
@@ -44,7 +45,7 @@ def switch_value(key, value):
     if key == AT_LIMIT:
         if value.lower() in ("wait", "opus"):
             return value.lower(), []
-        return "wait", [value]
+        return AT_LIMIT_DEFAULT, [value]
     if key == "Judge loop":
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge rounds":
@@ -211,7 +212,7 @@ def read_switches(ctx, base, *, project_key=None):
                 if dropped and key not in used:
                     said.append(
                         f"{where}: unknown {key} value '{shown_value(dropped[0])}', "
-                        "using wait"
+                        f"using {AT_LIMIT_DEFAULT}"
                     )
                 dropped = []
             for name in dropped:

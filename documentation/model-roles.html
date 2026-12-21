@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Model roles</title>
-<meta name="description" content="The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out.…"><style>
+<meta name="description" content="The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the reset and resume on Astra instead. Opus also…"><style>
 /* === Reset + variables === */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
@@ -632,7 +632,7 @@ footer {
     <header class="page-header">
       <span class="diataxis-chip diataxis-explanation">explanation</span>
       <h1>Model roles</h1>
-      <p class="description">The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out.…</p>
+      <p class="description">The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the reset and resume on Astra instead. Opus also…</p>
       <div class="page-meta"></div>
     </header>
 
@@ -682,18 +682,18 @@ footer {
 <p>The main session stays Claude. It runs the project's checks after every Codex run, and it pushes and opens the pull request itself, so the kit's guard hooks and git hooks still cover everything that leaves the machine. The pull request body names the model that built the change on one line, <code>Built by: GPT-6.3 Astra through Codex (xhigh effort)</code> or <code>Built by: Claude Opus</code>, which <code>python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/&lt;base&gt;</code> prints. A commit counts as Astra's by its SHA or its patch id, so a rebase onto the base does not turn it into Opus's; a commit the session made of a held patch counts as Astra's when every file it changes holds the content Codex wrote (the run record keeps each held file's blob), and as Opus's otherwise; a planner run never counts. Commits carry no attribution.</p>
 <p>The runner names the model with <code>-m gpt-6.3-astra</code>, and the run record names the model it named. Codex cannot read <code>~/.claude</code>, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of <code>kit-planner.md</code> or <code>kit-builder.md</code>, then the brief. <code>astra.py run --effort &lt;level&gt;</code> overrides the effort. Plan fixes use <code>--role planner</code> and build fixes use <code>--role fixer</code>.</p>
 <h2 id="when-codex-reaches-its-usage-limit">When Codex reaches its usage limit</h2>
-<p>The default is <code>Codex at limit: wait</code>. To keep working on Opus at the limit, put this line in the project's <code>CLAUDE.md</code> on the base branch.</p>
-<div class="codehilite"><pre><span></span><code>Codex at limit: opus
+<p>The default is <code>Codex at limit: opus</code>: the plan, build or fix goes on with Opus, and the runner says so (<code>fallback: Opus: ChatGPT usage window used up …</code>). To wait for the Codex reset instead and resume on Astra, put this line in the project's <code>CLAUDE.md</code> on the base branch:</p>
+<div class="codehilite"><pre><span></span><code>Codex at limit: wait
 </code></pre></div>
 
-<p>The first matching line in <code>CLAUDE.md</code>, then <code>.claude/CLAUDE.md</code>, wins. This setting is project-only. An unknown value is reported and means <code>wait</code>. Remove the line or change <code>opus</code> to <code>wait</code> to restore the default. For a different pull request base, pass <code>--base &lt;branch&gt;</code> to both <code>astra.py status</code> and <code>astra.py run</code>.</p>
-<p>A failed run with a usage-limit error in a Codex <code>error</code> or <code>turn.failed</code> event records the limit in <code>~/.claude/state/astra-limit.json</code>. The runner takes the latest reset of the exhausted windows, including the weekly one. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.</p>
-<p>With <code>wait</code>, a known limit pauses the task before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. <code>/kit</code> and <code>astra.py status</code> show the last reported usage, the reset or retry time and the waiting tasks. No judge round is spent. The session runs <code>astra.py status --wait</code> in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.</p>
+<p>The first matching line in <code>CLAUDE.md</code>, then <code>.claude/CLAUDE.md</code>, wins. This setting is project-only. An unknown value is reported and means <code>opus</code>. Remove the line to restore the default. For a different pull request base, pass <code>--base &lt;branch&gt;</code> to both <code>astra.py status</code> and <code>astra.py run</code>.</p>
+<p>A failed run with a usage-limit error in a Codex <code>error</code> or <code>turn.failed</code> event records the limit in <code>~/.claude/state/astra-limit.json</code>. The runner takes the latest reset of the exhausted windows, including the weekly one, and a reset the error gives as a number or as text in UTC, such as <code>Resets at 2026-12-23 13:15 UTC</code>. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.</p>
+<p>When the task waits, a known limit pauses it before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. <code>/kit</code> and <code>astra.py status</code> show the last reported usage, the reset or retry time, the setting in force and the waiting tasks. No judge round is spent. The session runs <code>astra.py status --wait</code> in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.</p>
 <h2 id="when-the-work-falls-back-to-opus">When the work falls back to Opus</h2>
 <p>The session checks <code>python3 ~/.claude/skills/judge-loop/astra.py status</code> before each plan, build or fix. It reports the reason when Opus takes over.</p>
 <ul>
 <li>the Codex CLI is missing or <code>codex login status</code> fails, with either setting;</li>
-<li>the usage limit is reached and the project chose <code>Codex at limit: opus</code>;</li>
+<li>the usage limit is reached, with <code>Codex at limit: opus</code> (the default);</li>
 <li>the kit cannot hide the files of the never-stage list from Codex on this machine (below). Then the machine stays on Opus, and <code>/kit</code> says why;</li>
 <li><code>bwrap</code> cannot set up a run's own mounts in this worktree (the runner tries them before Codex starts). That run goes to Opus (exit 3); the next run in that worktree tries again, other worktrees are not touched, and <code>astra.py status</code> and <code>/kit</code> name the last failure for a day or until a run sets the mounts up;</li>
 <li>the repository has submodules (git would run code from a submodule's git directory), its git config includes a file inside the worktree, there yet or not (Codex could add a filter there), or it has a <code>.astra/</code> folder the runner did not make. <code>status --worktree</code> and <code>/kit</code> check this as <code>run</code> does.</li>
@@ -770,12 +770,12 @@ footer {
 </tr>
 <tr>
 <td>6</td>
-<td>a cached or new usage limit with <code>wait</code> (default)</td>
+<td>a cached or new usage limit with <code>wait</code></td>
 <td>waits for the reset and retries the same brief on Astra</td>
 </tr>
 <tr>
 <td>75</td>
-<td>the window ran out during a run with <code>opus</code> (<code>continue from &lt;sha&gt;</code>)</td>
+<td>the window ran out during a run with <code>opus</code>, the default (<code>continue from &lt;sha&gt;</code>)</td>
 <td>continues from that commit on <code>kit-planner</code> or <code>kit-builder</code></td>
 </tr>
 </tbody>

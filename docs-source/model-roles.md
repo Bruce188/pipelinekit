@@ -4,7 +4,7 @@ diataxis: explanation
 
 # Model roles
 
-The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out. Fable judges score the work.
+The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, Opus takes over by default; a project can have the loop wait for the reset and resume on Astra instead. Opus also takes over if Codex is missing or signed out. Fable judges score the work.
 
 ## The split
 
@@ -23,24 +23,24 @@ The runner names the model with `-m gpt-6.3-astra`, and the run record names the
 
 ## When Codex reaches its usage limit
 
-The default is `Codex at limit: wait`. To keep working on Opus at the limit, put this line in the project's `CLAUDE.md` on the base branch.
+The default is `Codex at limit: opus`: the plan, build or fix goes on with Opus, and the runner says so (`fallback: Opus: ChatGPT usage window used up …`). To wait for the Codex reset instead and resume on Astra, put this line in the project's `CLAUDE.md` on the base branch:
 
 ```text
-Codex at limit: opus
+Codex at limit: wait
 ```
 
-The first matching line in `CLAUDE.md`, then `.claude/CLAUDE.md`, wins. This setting is project-only. An unknown value is reported and means `wait`. Remove the line or change `opus` to `wait` to restore the default. For a different pull request base, pass `--base <branch>` to both `astra.py status` and `astra.py run`.
+The first matching line in `CLAUDE.md`, then `.claude/CLAUDE.md`, wins. This setting is project-only. An unknown value is reported and means `opus`. Remove the line to restore the default. For a different pull request base, pass `--base <branch>` to both `astra.py status` and `astra.py run`.
 
-A failed run with a usage-limit error in a Codex `error` or `turn.failed` event records the limit in `~/.claude/state/astra-limit.json`. The runner takes the latest reset of the exhausted windows, including the weekly one. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.
+A failed run with a usage-limit error in a Codex `error` or `turn.failed` event records the limit in `~/.claude/state/astra-limit.json`. The runner takes the latest reset of the exhausted windows, including the weekly one, and a reset the error gives as a number or as text in UTC, such as `Resets at 2026-12-23 13:15 UTC`. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.
 
-With `wait`, a known limit pauses the task before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. `/kit` and `astra.py status` show the last reported usage, the reset or retry time and the waiting tasks. No judge round is spent. The session runs `astra.py status --wait` in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.
+When the task waits, a known limit pauses it before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. `/kit` and `astra.py status` show the last reported usage, the reset or retry time, the setting in force and the waiting tasks. No judge round is spent. The session runs `astra.py status --wait` in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.
 
 ## When the work falls back to Opus
 
 The session checks `python3 ~/.claude/skills/judge-loop/astra.py status` before each plan, build or fix. It reports the reason when Opus takes over.
 
 - the Codex CLI is missing or `codex login status` fails, with either setting;
-- the usage limit is reached and the project chose `Codex at limit: opus`;
+- the usage limit is reached, with `Codex at limit: opus` (the default);
 - the kit cannot hide the files of the never-stage list from Codex on this machine (below). Then the machine stays on Opus, and `/kit` says why;
 - `bwrap` cannot set up a run's own mounts in this worktree (the runner tries them before Codex starts). That run goes to Opus (exit 3); the next run in that worktree tries again, other worktrees are not touched, and `astra.py status` and `/kit` name the last failure for a day or until a run sets the mounts up;
 - the repository has submodules (git would run code from a submodule's git directory), its git config includes a file inside the worktree, there yet or not (Codex could add a filter there), or it has a `.astra/` folder the runner did not make. `status --worktree` and `/kit` check this as `run` does.
@@ -103,5 +103,5 @@ Each run appends a line to `~/.claude/state/astra-runs.jsonl` (role, branch, com
 | 3 | Codex or the repository cannot take the work (`fallback: Opus: <reason>`) | starts the Opus agent and says the line |
 | 4 | no change, timed out, no commit message, no plan, Codex failed, a path needs a git filter, a git step failed, the git hooks refused the commit, or a run is still going in that worktree | reviews the files an `astra: left uncommitted for review` line names, then runs it once more or reports it; does not switch to Opus |
 | 5 | a changed path is on the never-stage list `[astra.never-stage]`, an added line says `gitleaks:allow` `[astra.gitleaks-allow]`, Codex (or a killed run) changed a git hook or the `.git` file `[astra.git-hook]`, or it changed its config in `~/.codex` `[astra.codex-config]`; nothing committed | tells the user |
-| 6 | a cached or new usage limit with `wait` (default) | waits for the reset and retries the same brief on Astra |
-| 75 | the window ran out during a run with `opus` (`continue from <sha>`) | continues from that commit on `kit-planner` or `kit-builder` |
+| 6 | a cached or new usage limit with `wait` | waits for the reset and retries the same brief on Astra |
+| 75 | the window ran out during a run with `opus`, the default (`continue from <sha>`) | continues from that commit on `kit-planner` or `kit-builder` |

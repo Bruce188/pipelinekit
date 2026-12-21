@@ -331,3 +331,35 @@ def test_last_limit_visible_offline_even_without_usage_counts(tmp_path, monkeypa
         f"Codex limit: usage window used up until {astra.when(until)}",
     ) in got
     assert not any("waiting" in msg for _, msg in got)
+
+
+def limit_state(at_limit="opus"):
+    return dict(
+        state("limit", "ChatGPT usage window used up until 2026-12-23 13:15 UTC"),
+        at_limit=at_limit,
+        settings=f"Codex at limit: {at_limit}",
+        until=time.time() + 3600,
+        waiting=[],
+    )
+
+
+@pytest.mark.parametrize("at_limit", ["opus", "wait"])
+def test_status_shows_the_setting_in_force(tmp_path, monkeypatch, at_limit):
+    got = lines(tmp_path, monkeypatch, limit_state(at_limit))
+    messages = [msg for _, msg in got]
+    on_opus = at_limit == "opus"
+    assert ("run on Opus" in messages[0]) == on_opus, messages
+    assert ("wait for the reset" in messages[0]) != on_opus, messages
+    assert f"Codex settings: Codex at limit: {at_limit}" in messages
+    assert not any("waiting for Codex" in msg for msg in messages)
+    assert not any("Claude" in msg and "usage" in msg for msg in messages)
+
+
+def test_offline_report_shows_the_default_and_a_cleared_limit(tmp_path, monkeypatch):
+    astra = check_codex.astra
+    until = time.time() - 60
+    astra.write_json(astra.state_path("astra-limit.json"), {"until": until})
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    assert ("info", "Codex settings: Codex at limit: opus (default)") in got
+    assert ("info", f"Codex limit: last reached, cleared {astra.when(until)}") in got
+    assert not any("waiting" in msg for _, msg in got)

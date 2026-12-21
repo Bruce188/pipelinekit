@@ -1,6 +1,8 @@
 # ruff: noqa: F811  (box, the fixture, is imported from test_astra)
-"""A Codex usage limit pauses just the tasks that would have used it."""
+"""With `Codex at limit: wait`, a usage limit pauses just the tasks that
+would have used it; without it they go on on Opus."""
 
+import calendar
 import json
 import os
 import shutil
@@ -21,6 +23,10 @@ def project(box, text):
     git(box["main"], "commit", "-qam", "chore: configure Codex")
 
 
+def waiting(box):
+    project(box, "Codex at limit: wait\n")
+
+
 def status(box, expected):
     code, out = run(box, "status", "--json")
     assert code == expected, out
@@ -29,6 +35,7 @@ def status(box, expected):
 
 @pytest.mark.parametrize("role", ["planner", "builder", "fixer"])
 def test_known_limit_waits_once_then_runs_the_same_brief(box, role):
+    waiting(box)
     until = time.time() + 3600
     limit(box, until)
     args = ("run", "--role", role, "--prompt-file", str(box["brief"]))
@@ -54,6 +61,7 @@ def test_known_limit_waits_once_then_runs_the_same_brief(box, role):
 
 
 def test_weekly_limit_during_a_run_preserves_work_and_marks_reset(box):
+    waiting(box)
     until = int(time.time()) + 6 * 86400
     script = f"""
 limits['primary'].update(used_percent=100, resets_at={until})
@@ -80,6 +88,7 @@ sys.exit(1)
 
 
 def test_limit_without_a_reset_reports_a_retry_not_a_known_reset(box):
+    waiting(box)
     script = """
 print(json.dumps({'type': 'error', 'message': "You've hit your usage limit."}))
 sys.exit(1)
@@ -89,27 +98,41 @@ sys.exit(1)
     assert "reset unknown" in status(box, 6)["reason"]
 
 
-@pytest.mark.parametrize("value", ["wait", "typo"])
-def test_limit_setting_fails_closed_and_reports_unknown_values(box, value):
-    project(box, f"Codex at limit: {value}\n")
+@pytest.mark.parametrize(
+    "text", ["", "Codex at limit: opus\n", "Codex at limit: typo\n"]
+)
+def test_by_default_the_limit_sends_the_work_to_opus(box, text):
+    if text:
+        project(box, text)
     limit(box, time.time() + 3600)
     code, out = build(box)
-    assert code == 6 and "Opus" not in out, out
-    assert ("unknown" in out and "typo" in out) == (value == "typo")
-    assert status(box, 6)["at_limit"] == "wait"
+    assert code == 3 and "fallback: Opus: ChatGPT usage window used up" in out, out
+    assert ("unknown" in out and "typo" in out) == ("typo" in text)
+    assert not (box["tmp"] / "argv.json").exists()
+    assert not list(state(box).glob("astra-wait-*.json"))
+    st = status(box, 3)
+    assert st["at_limit"] == "opus" and not st["waiting"]
+
+
+def test_an_unknown_value_is_reported_by_status_too(box):
+    project(box, "Codex at limit: later\n")
+    limit(box, time.time() + 3600)
+    code, out = run(box, "status")
+    assert code == 3 and "unknown Codex at limit value 'later', using opus" in out
+    assert "run on Opus" in out
 
 
 def test_project_switch_uses_only_real_lines_on_the_base_branch(box):
-    project(box, "```\nCodex at limit: opus\n```\n")
-    (box["wt"] / "CLAUDE.md").write_text("Codex at limit: opus\n")
-    (box["home"] / ".claude" / "CLAUDE.md").write_text("Codex at limit: opus\n")
+    project(box, "```\nCodex at limit: wait\n```\n")
+    (box["wt"] / "CLAUDE.md").write_text("Codex at limit: wait\n")
+    (box["home"] / ".claude" / "CLAUDE.md").write_text("Codex at limit: wait\n")
     limit(box, time.time() + 3600)
-    assert build(box)[0] == 6
-    project(box, "- Codex at limit: OPUS\n")
+    assert build(box)[0] == 3
+    project(box, "- Codex at limit: WAIT\n")
     code, out = build(box)
-    assert code == 3 and "fallback: Opus" in out
-    st = status(box, 3)
-    assert st["at_limit"] == "opus" and not st["waiting"]
+    assert code == 6 and "waiting" in out and "Opus" not in out, out
+    st = status(box, 6)
+    assert st["at_limit"] == "wait" and len(st["waiting"]) == 1
 
 
 @pytest.mark.parametrize("value", ["wait", "opus"])
@@ -131,6 +154,7 @@ def test_missing_or_signed_out_wins_over_the_cached_limit(box, value, missing):
 
 
 def test_wait_rechecks_after_reset_without_holding_the_worktree_lock(box, monkeypatch):
+    waiting(box)
     wt = str(box["wt"].resolve())
     now = 1900000000
     limit(box, now + 47)
@@ -153,6 +177,7 @@ def test_wait_rechecks_after_reset_without_holding_the_worktree_lock(box, monkey
 
 
 def test_an_error_can_give_a_reset_without_usage_windows(box):
+    waiting(box)
     reset = int(time.time()) + 86400
     script = f"""
 err = {{"code": "usage_limit_reached", "resets_at": {reset}}}
@@ -183,6 +208,7 @@ def test_a_partial_plan_waiting_for_codex_cannot_reach_the_judges(sb):
 
 
 def test_retry_clears_only_the_matching_wait(box):
+    waiting(box)
     limit(box, time.time() + 3600)
     assert build(box)[0] == 6
     other = box["tmp"] / "other.md"
@@ -201,22 +227,62 @@ def test_switch_on_a_nondefault_base_applies_to_both_status_and_run(box):
     main = box["main"]
     git(main, "switch", "-qc", "stable")
     (main / ".claude").mkdir()
-    (main / ".claude/CLAUDE.md").write_text("Codex at limit: opus\n")
+    (main / ".claude/CLAUDE.md").write_text("Codex at limit: wait\n")
     git(main, "add", ".claude/CLAUDE.md")
     git(main, "commit", "-qm", "chore: configure Codex on stable")
     limit(box, time.time() + 3600)
-    assert status(box, 6)["at_limit"] == "wait"
+    assert status(box, 3)["at_limit"] == "opus"
     for command in [
         ("status",),
         ("run", "--role", "fixer", "--prompt-file", str(box["brief"])),
     ]:
         code, out = run(box, *command, "--base", "stable")
-        assert code == 3 and "Opus" in out, out
+        assert code == 6 and "Opus" not in out, out
 
 
 def test_a_missing_brief_cannot_be_queued(box):
+    waiting(box)
     limit(box, time.time() + 3600)
     box["brief"].unlink()
     code, out = build(box)
     assert code == 2 and "prompt file" in out, out
     assert not list(state(box).glob("astra-wait-*.json"))
+
+
+def utc_text(stamp):
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp))
+
+
+@pytest.mark.parametrize(
+    "words", ["Resets at {}", "Try again at {}.", "resets {}"], ids=str
+)
+def test_a_reset_given_as_text_is_a_known_reset(words):
+    stamp = (int(time.time()) // 60 + 2 * 1440) * 60
+    message = f"You've hit your usage limit. {words.format(utc_text(stamp))}"
+    event = json.dumps({"type": "error", "message": message})
+    assert astra.parse_events(event)[2:] == (True, stamp)
+
+
+def test_the_example_reset_text_parses():
+    event = json.dumps(
+        {
+            "type": "turn.failed",
+            "error": {"message": "Usage limit reached. Resets at 2026-12-23 13:15 UTC"},
+        }
+    )
+    expected = calendar.timegm((2026, 12, 23, 13, 15, 0))
+    assert astra.parse_events(event)[2:] == (True, expected)
+
+
+def test_a_text_reset_reaches_the_wait_line(box):
+    waiting(box)
+    stamp = (int(time.time()) // 60 + 1440) * 60
+    script = f"""
+print(json.dumps({{'type': 'error',
+    'message': "You've hit your usage limit. Resets at {utc_text(stamp)}"}}))
+sys.exit(1)
+"""
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 6 and f"until {utc_text(stamp)}" in out, out
+    assert "reset unknown" not in out
+    assert status(box, 6)["until"] == stamp

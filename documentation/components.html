@@ -1365,7 +1365,7 @@ footer {
 </tr>
 <tr>
 <td>Codex</td>
-<td><code>[info]</code> lines show which roles can use Astra, the reason for any fallback, the last usage and reset Codex reported, each task waiting or ready to resume, and any recent sandbox failure in this worktree. <code>[warn]</code>: a Codex run in this worktree that was stopped before its checks (also with <code>--quick</code>, the only line of the section there); a generated <code>AGENTS.md</code> that no longer matches its <code>CLAUDE.md</code>, or whose <code>CLAUDE.md</code> is gone, in the current project or in <code>~/.codex/</code>. With <code>--no-remote</code> Codex is not asked for its login. See <a href="model-roles.html">Model roles</a></td>
+<td><code>[info]</code> lines show which roles can use Astra, the reason for any fallback, the last usage and limit Codex reported, the <code>Codex at limit</code> setting in force, each task waiting or ready to resume, and any recent sandbox failure in this worktree. <code>[warn]</code>: a Codex run in this worktree that was stopped before its checks (also with <code>--quick</code>, the only line of the section there); a generated <code>AGENTS.md</code> that no longer matches its <code>CLAUDE.md</code>, or whose <code>CLAUDE.md</code> is gone, in the current project or in <code>~/.codex/</code>. With <code>--no-remote</code> Codex is not asked for its login. See <a href="model-roles.html">Model roles</a></td>
 </tr>
 <tr>
 <td>Updates</td>
@@ -1560,8 +1560,8 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <td>The roles of the panel, from the seven above</td>
 </tr>
 <tr>
-<td><code>Codex at limit: opus</code></td>
-<td>Use Opus at the usage limit. The default <code>wait</code> resumes on Astra after reset. Project only</td>
+<td><code>Codex at limit: wait</code></td>
+<td>Wait for the Codex reset and resume on Astra. The default <code>opus</code> goes on with Opus. Project only</td>
 </tr>
 </tbody>
 </table>

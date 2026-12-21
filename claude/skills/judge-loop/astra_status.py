@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -25,6 +26,7 @@ from astra_git import ineligible  # noqa: E402
 from astra_mask import claude_home, list_path, never_stage, patterns  # noqa: E402
 from loop_start import (  # noqa: E402
     AT_LIMIT,
+    AT_LIMIT_DEFAULT,
     Ctx,
     Exit,
     GitFailed,
@@ -185,6 +187,12 @@ def usage_line(usage: dict) -> str:
 
 LIMIT_TEXT = re.compile(r"usage[ _-]?limit", re.I)  # only in Codex's error events
 LIMIT_HOURS = 5  # a used-up window without a reported reset time
+# A reset Codex gives only in its message: "Resets at 2026-12-23 13:15 UTC".
+RESET_TEXT = re.compile(
+    r"(?:resets?|try again)(?:[ \t]+(?:at|on))?[ \t]+"
+    r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?[ \t]*(?:UTC|GMT|Z)\b",
+    re.I,
+)
 
 
 def parse_events(text: str) -> tuple[dict, dict | None, bool, float | None]:
@@ -224,6 +232,10 @@ def parse_events(text: str) -> tuple[dict, dict | None, bool, float | None]:
                 used_up = True
                 if isinstance(err.get("resets_at"), (int, float)):
                     reset = err["resets_at"]
+                elif m := RESET_TEXT.search(said):
+                    with contextlib.suppress(ValueError):  # no such date
+                        parts = (int(g or 0) for g in m.groups())
+                        reset = datetime(*parts, tzinfo=timezone.utc).timestamp()
         if ev.get("type") == "turn.completed":
             u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
             for key, name in (
@@ -281,18 +293,23 @@ def record_limit(limits: dict | None, reset: float | None) -> dict:
     return limit
 
 
-def limit_setting(wt: str | None, base: str | None) -> tuple[str, str]:
-    """Use the loop's project switches without a network or working tree read."""
-    if not wt:
-        return "wait", ""
-    try:
-        ctx = Ctx(wt)
-        name, _ = find_base(ctx, base, local_only=True)
-        switches, notes = read_switches(ctx, name, project_key=AT_LIMIT)
-    except (Exit, GitFailed, OSError):
-        return "wait", "cannot read the base branch's Codex at limit, using wait"
-    value = switches.get(AT_LIMIT, {}).get("value", "wait")
-    return value, notes[0] if notes else ""
+def limit_setting(wt: str | None, base: str | None) -> dict:
+    """The project's `Codex at limit` from the loop's switch lines on the base
+    branch, without a network or working tree read."""
+    used, notes = {}, []
+    if wt:
+        try:
+            ctx = Ctx(wt)
+            name, _ = find_base(ctx, base, local_only=True)
+            used, notes = read_switches(ctx, name, project_key=AT_LIMIT)
+        except (Exit, GitFailed, OSError):
+            notes = [f"cannot read the base branch's {AT_LIMIT}, using the default"]
+    value = used.get(AT_LIMIT, {}).get("value", AT_LIMIT_DEFAULT)
+    return {
+        "at_limit": value,
+        "settings": f"{AT_LIMIT}: {value}" + ("" if AT_LIMIT in used else " (default)"),
+        "setting_note": "; ".join(notes),
+    }
 
 
 def limit_time(limit: dict) -> str:
@@ -302,7 +319,7 @@ def limit_time(limit: dict) -> str:
 
 
 def should_wait(st: dict) -> bool:
-    return st["kind"] == "limit" and st.get("at_limit", "wait") == "wait"
+    return st["kind"] == "limit" and st.get("at_limit", AT_LIMIT_DEFAULT) == "wait"
 
 
 def wait_path(job: dict) -> str:
@@ -344,7 +361,7 @@ def status(wt: str | None = None, base: str | None = None) -> dict:
     out["bwrap"] = shutil.which("bwrap", path=path)
     out.update(cached_usage())
     out["setup"] = setup_failed(wt)
-    out["at_limit"], out["setting_note"] = limit_setting(wt, base)
+    out.update(limit_setting(wt, base))
     if not out["codex"]:
         out.update(kind="missing", reason="Codex CLI not installed")
         return out

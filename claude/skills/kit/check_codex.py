@@ -81,7 +81,12 @@ def check_codex(c) -> None:
         st = astra.status(top or None)  # the project's checks too, as `run` does
     else:  # the installer's check: no codex login call, no bwrap probe
         codex = astra.find_codex(astra.safe_path(top or None))
-        st = {"kind": "skipped", "codex": codex, **astra.cached_usage()}
+        st = {
+            "kind": "skipped",
+            "codex": codex,
+            **astra.cached_usage(),
+            **astra.limit_setting(top or None, None),
+        }
     if st["kind"] == "skipped":
         c.add(
             "codex", "info", "Codex not asked (--no-remote); /kit says if it can build"
@@ -108,10 +113,17 @@ def check_codex(c) -> None:
         )
     if st.get("usage"):
         c.add("codex", "info", f"Codex usage: {st['usage']}")
-    if st["kind"] != "limit" and st.get("until", 0) > time.time():
+    until = st.get("until", 0)
+    if st["kind"] != "limit" and until > time.time():
         c.add(
             "codex", "info", f"Codex limit: usage window used up {astra.limit_time(st)}"
         )
+    elif until and until <= time.time():  # the last limit seen, already cleared
+        c.add(
+            "codex", "info", f"Codex limit: last reached, cleared {astra.when(until)}"
+        )
+    if st.get("settings"):
+        c.add("codex", "info", f"Codex settings: {st['settings']}")
     if st.get("setting_note"):
         c.add("codex", "info", st["setting_note"])
     for line in astra.waiting_lines(st):

@@ -16,8 +16,9 @@ the [CHANGELOG](CHANGELOG.md).
 
 For changes larger than a small fix, GPT-6.3 Astra plans, builds and fixes
 the work through Codex. Fresh Fable judges (`kit-judge`) score each pass
-until it reaches 10 out of 10. The loop waits for a Codex usage reset by
-default. If Codex is missing or signed out, Opus takes over. The
+until it reaches 10 out of 10. At the Codex usage limit Opus takes over by
+default; `Codex at limit: wait` makes the loop wait for the reset instead.
+If Codex is missing or signed out, Opus takes over. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 
@@ -99,7 +100,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
 | `Judges: correctness, tests` | The judges of the panel |
-| `Codex at limit: opus` | Use Opus at the usage limit. The default `wait` resumes on Astra after the reset. Project only |
+| `Codex at limit: wait` | Wait for the Codex reset and resume on Astra. The default `opus` goes on with Opus. Project only |
 
 A line counts once it is on the branch pull requests go to. The first three lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
