@@ -1,6 +1,6 @@
 ---
 name: judge-loop
-description: "Plan and build on Opus, and have a fresh Fable judge score each until 10 out of 10. Use for any change that is more than a small fix."
+description: "Plan and build on GPT-6.3 Astra through Codex when it can take the work, else on Opus, and have a fresh Fable judge score each until 10 out of 10. Use for any change that is more than a small fix."
 argument-hint: "[plan|build|status]"
 allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *), Bash(python3 ~/.claude/skills/judge-loop/astra.py *)
 ---
@@ -148,12 +148,12 @@ The choice is stored and shown by `status`; `brief --agents kit` or `brief --age
 
 Planner, builder and fixer run on GPT-6.3 Astra through Codex when it can take the work; judges stay on Claude. Before starting any of the three, run `python3 ~/.claude/skills/judge-loop/astra.py status`.
 
-- Exit 0: write the brief the kit agent would get to `<loop>/astra-<role>-r<N>.md` (`<role>` is `planner` for a plan and for a plan loop's fix of `plan.md`, `builder` for a build, `fixer` for a build loop's fix; the planner writes `plan.md` beside it and commits nothing, so a plan fix never runs as `fixer`) and run `python3 ~/.claude/skills/judge-loop/astra.py run --role <role> --prompt-file <that file>` in the background (Bash `run_in_background`, timeout 7200000), then wait for its notification: a foreground command is killed after minutes, and a run stops itself after 7000 seconds. A run that was killed anyway (no `astra` line at the end) left a marker: run `python3 ~/.claude/skills/judge-loop/astra.py status` again before anything else commits in that worktree, the Opus fallback included; it checks the git hooks, signed in or not, and exits 5 when they changed. It commits what Codex built (for the planner: exit 0 means `plan.md` is written, nothing is committed); then run the project's checks and go on as with the kit agent.
-- Exit 3 (from `status` or `run`): start the kit agent (Opus) as now, and tell the user the printed `fallback:` line, or the `unavailable:` reason, in one line.
+- Exit 0: write the brief the kit agent would get to `<loop>/astra-<role>-r<N>.md` (`<role>` is `planner` for a plan and for a plan loop's fix of `plan.md`, `builder` for a build, `fixer` for a build loop's fix; the planner writes `plan.md` beside it and commits nothing, so a plan fix never runs as `fixer`) and run `python3 ~/.claude/skills/judge-loop/astra.py run --role <role> --prompt-file <that file>` in the background (Bash `run_in_background`, timeout 7200000), then wait for its notification: a foreground command is killed after minutes, and a run stops itself after 7000 seconds. A run that was killed anyway (no `astra` line at the end) left a marker: run `python3 ~/.claude/skills/judge-loop/astra.py status --worktree <worktree>` before anything else commits in that worktree, the Opus fallback included; it checks the git hooks, signed in or not, and exits 5 when they changed. It commits what Codex built (for the planner: exit 0 means `plan.md` is written, nothing is committed). An `astra: held back for review` line names a patch under `.astra/` with Codex's changes to dot paths and `CLAUDE.md`, which were not committed: read it, and apply with `git apply` only what is sound. Then run the project's checks and go on as with the kit agent.
+- Exit 3 (from `status` or `run`, also for a repository with submodules): start the kit agent (Opus) as now, and tell the user the printed `fallback:` line, or the `unavailable:` reason, in one line.
 - Exit 75 in the middle of a task: the ChatGPT usage window ran out. Start `kit-builder` (or `kit-planner`) with the same brief and "continue from <sha>", the commit the line names.
-- Exit 4 (no change, no plan, timed out, Codex failed, a path needs a git filter): run it once more or report it; never switch a stuck task to Opus. Exit 5 (from `run` or `status`): a changed path is on the never-stage list, or Codex changed a git hook or the secret scan's settings; nothing was committed; tell the user, and start no agent in that worktree before they answer.
+- Exit 4 (no change, no plan, timed out, Codex failed, a path needs a git filter): run it once more or report it; never switch a stuck task to Opus. The next run commits what the earlier one left. Exit 5 (from `run` or `status`): a changed path is on the never-stage list, an added line says `gitleaks:allow`, or Codex changed a git hook; nothing was committed; tell the user, and start no agent in that worktree before they answer.
 
-The pull request body says which model built the change (the `Built by:` line of the ship skill).
+The pull request body says which model built the change: `python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>` prints its `Built by:` line. The kit's Model roles page has the details.
 
 ## Limits
 

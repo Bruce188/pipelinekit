@@ -80,6 +80,8 @@ def write(rel, text, mode=0o644):
     with open(path, "w") as f:
         f.write(text)
     os.chmod(path, mode)
+if os.environ.get("FAKE_SCRIPT"):  # a test's own steps, as Codex
+    exec(os.environ["FAKE_SCRIPT"])
 if mode == "limit":  # the 5-hour window is the one used up, not the 7-day one
     limits["secondary"] = {"used_percent": 100.0, "window_minutes": 300,
                            "resets_at": 1900000500}
@@ -105,8 +107,6 @@ if mode in ("hook", "commonhook"):
         os.chmod(os.path.join(common, "hooks", "commit-msg"), 0o755)
 if mode == "dotgit":
     write(".git", "gitdir: " + os.environ["FAKE_MARK"] + "\n")
-if mode == "filter":
-    write(".gitattributes", "*.txt filter=evil\n")
 if mode == "scan":  # an allowlist for a secret it adds in the same commit
     write(".gitleaks.toml", "[allowlist]\npaths = ['.*']\n")
 if mode == "msglink":
@@ -124,7 +124,7 @@ if mode == "plan":
     with open(os.environ["FAKE_PLAN"], "w") as f:
         f.write("# Plan\n")
 if mode in ("build", "secret", "notes", "nomsg", "hook", "commonhook", "dotgit",
-            "filter", "cache", "scan"):
+            "cache", "scan"):
     with open(os.path.join(wt, "hello.txt"), "w") as f:
         f.write("hello\n")
     if mode != "nomsg":
@@ -160,7 +160,7 @@ while args[i] != "--":
         if a == "--ro-bind" and args[i + 1] == "/dev/null":
             masked.add(args[i + 2])
         i += 3
-    elif a in ("--tmpfs", "--proc"):
+    elif a in ("--tmpfs", "--proc", "--dev"):
         i += 2
     else:
         i += 1
@@ -415,11 +415,11 @@ def test_the_codex_command_holds_every_sandbox_flag(box):
     assert head == [
         "--die-with-parent",
         "--unshare-pid",
+        "--new-session",
         "--ro-bind",
         "/",
         "/",
-        "--dev-bind",
-        "/dev",
+        "--dev",
         "/dev",
         "--proc",
         "/proc",
@@ -514,16 +514,17 @@ def test_workflow_notes_stay_out_of_the_commit(box):
 
 
 def test_a_hook_codex_writes_is_never_run(box):
+    """.githooks/ is a dot path: held back in a patch and taken off the disk,
+    so neither the runner's commit nor a later one runs it."""
     mark = box["tmp"] / "hook-ran"
-    head = git(box["wt"], "rev-parse", "HEAD")
     code, out = build(box, mode="hook", FAKE_MARK=str(mark))
-    assert code == 5, out
-    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert code == 0, out
+    assert "held back for review" in out and ".githooks/pre-commit" in out
     assert not mark.exists()
-    assert git(box["wt"], "rev-parse", "HEAD") == head
-    assert not os.access(box["wt"] / ".githooks" / "pre-commit", os.X_OK)
-    events = (box["tmp"] / "state" / "events.jsonl").read_text()
-    assert json.loads(events.splitlines()[-1])["rule"] == "astra.git-hook"
+    assert not (box["wt"] / ".githooks" / "pre-commit").exists()
+    assert git(box["wt"], "show", "--name-only", "--format=", "HEAD") == "hello.txt"
+    (patch,) = (box["wt"] / ".astra").glob("held-*.patch")
+    assert "+touch" in patch.read_text()
 
 
 def test_a_hook_codex_writes_into_the_git_dir_is_refused(box):
@@ -561,10 +562,13 @@ def test_a_rewritten_git_file_is_refused_and_restored(box):
 
 def test_a_filter_driver_never_runs(box):
     mark = box["tmp"] / "filter-ran"
+    (box["wt"] / ".gitattributes").write_text("*.txt filter=evil\n")
+    git(box["wt"], "add", ".gitattributes")
+    git(box["wt"], "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: a")
     git(box["wt"], "config", "filter.evil.clean", f"sh -c 'touch {mark}; cat'")
     git(box["wt"], "config", "filter.evil.required", "true")
     head = git(box["wt"], "rev-parse", "HEAD")
-    code, out = build(box, mode="filter")
+    code, out = build(box)
     assert code == 4, out
     assert "goes through the git filter 'evil'" in out
     assert not mark.exists()
@@ -649,6 +653,7 @@ def test_a_killed_run_has_its_hooks_checked_by_the_next(box):
     """A run killed before its hook check leaves a marker; the next run
     checks the hooks against it and disarms what changed."""
     mark = box["tmp"] / "hook-ran"
+    git(box["wt"], "config", "core.hooksPath", "hooks")
     fake = json.dumps(
         {
             **{k: v for k, v in os.environ.items() if k.startswith("FAKE_")},
@@ -671,7 +676,7 @@ def test_a_killed_run_has_its_hooks_checked_by_the_next(box):
     else:
         os.killpg(p.pid, 9)
         pytest.fail("no marker while the run was going")
-    hook = box["wt"] / ".githooks" / "pre-commit"
+    hook = box["wt"] / "hooks" / "pre-commit"
     hook.parent.mkdir()
     hook.write_text(f"#!/bin/sh\ntouch {mark}\n")
     hook.chmod(0o755)
@@ -680,7 +685,7 @@ def test_a_killed_run_has_its_hooks_checked_by_the_next(box):
     head = git(box["wt"], "rev-parse", "HEAD")
     code, out = build(box)
     assert code == 5, out
-    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert "[astra.git-hook]" in out and "hooks/pre-commit" in out
     assert not os.access(hook, os.X_OK) and not mark.exists()
     assert git(box["wt"], "rev-parse", "HEAD") == head
     assert not list(state(box).glob("astra-run-*.json"))
@@ -708,14 +713,15 @@ def killed_run(box):
 @pytest.mark.parametrize("login", ["0", "1"], ids=["available", "signed-out"])
 def test_status_checks_a_killed_runs_hooks_first(box, login):
     """Before the Opus fallback too: status checks the hooks, signed in or not."""
+    git(box["wt"], "config", "core.hooksPath", "hooks")
     killed_run(box)
-    hook = box["wt"] / ".githooks" / "pre-commit"
+    hook = box["wt"] / "hooks" / "pre-commit"
     hook.parent.mkdir()
     hook.write_text("#!/bin/sh\nexit 0\n")
     hook.chmod(0o755)
     code, out = run(box, "status", FAKE_LOGIN=login)
     assert code == 5, out
-    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert "[astra.git-hook]" in out and "hooks/pre-commit" in out
     assert not os.access(hook, os.X_OK)
     assert not list(state(box).glob("astra-run-*.json"))
     assert run(box, "status", FAKE_LOGIN=login)[0] == (0 if login == "0" else 3)
@@ -733,14 +739,13 @@ def test_a_git_file_turned_into_a_folder_is_put_back(box):
     assert (box["wt"] / ".git").read_text() == dotgit
 
 
-def test_the_secret_scans_settings_are_refused_and_moved_aside(box):
-    head = git(box["wt"], "rev-parse", "HEAD")
+def test_the_secret_scans_settings_are_held_back(box):
+    """The runner's commit and a later one scan without Codex's allowlist."""
     code, out = build(box, mode="scan")
-    assert code == 5, out
-    assert "[astra.git-hook]" in out and ".gitleaks.toml" in out
-    assert git(box["wt"], "rev-parse", "HEAD") == head
+    assert code == 0, out
+    assert "held back for review" in out and ".gitleaks.toml" in out
+    assert git(box["wt"], "show", "--name-only", "--format=", "HEAD") == "hello.txt"
     assert not (box["wt"] / ".gitleaks.toml").exists()
-    assert (box["wt"] / ".gitleaks.toml.astra-refused").is_file()
 
 
 def test_only_what_codex_changed_is_committed(box):

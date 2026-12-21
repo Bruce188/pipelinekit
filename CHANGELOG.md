@@ -218,13 +218,18 @@ kit used to ship, so those parts are gone.
   bus, docker, WSL interop), are hidden too; other files and the home's
   other dot folders stay readable. Codex gets an allowlisted environment,
   without tokens. The runner commits only the paths that changed during the
-  run, through the kit's git hooks with the repository's hooks and filters
-  off, leaves never-stage caches and notes out of the commit, and refuses a
-  secret (`astra.never-stage`) or a changed git hook or secret scan setting
-  (`astra.git-hook`), also one a killed run left: `astra.py status` and the
-  next run check it, and `/kit` warns while it is unchecked. Each run row
-  holds its commit's patch id, so the PR's `Built by:` line survives a
-  rebase.
+  run and those an earlier run left uncommitted, through the kit's git hooks;
+  after a run it executes nothing the repository controls (its hooks,
+  filters, diff drivers, fsmonitor, submodules) and writes under `.astra/`
+  without following links. It leaves never-stage caches and notes out of the
+  commit, holds Codex's changes to dot paths and `CLAUDE.md` back in a patch
+  under `.astra/` for review, and refuses a secret (`astra.never-stage`), an
+  added `gitleaks:allow` (`astra.gitleaks-allow`) or a changed git hook
+  (`astra.git-hook`), also one a killed run left: `astra.py status
+  --worktree` and the next run check it, and `/kit` warns while it is
+  unchecked. A repository with submodules stays on Opus. `astra.py built-by`
+  prints the PR's `Built by:` line, matching commits by SHA or patch id, so
+  it survives a rebase.
   A used-up window is read only from Codex's usage-limit error. Without Codex,
   signed out, out of the ChatGPT usage window, or without a working `bwrap`,
   the work stays on Opus and the session says why in one line; a task that

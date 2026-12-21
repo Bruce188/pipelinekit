@@ -78,16 +78,9 @@ def protection() -> str:
             p = subprocess.run(
                 [
                     "bwrap",
-                    *["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/"],
-                    *[
-                        "--dev-bind",
-                        "/dev",
-                        "/dev",
-                        "--proc",
-                        "/proc",
-                        "--ro-bind",
-                        "/dev/null",
-                    ],
+                    *["--die-with-parent", "--unshare-pid", "--new-session"],
+                    *["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"],
+                    *["--ro-bind", "/dev/null"],
                     probe,
                     *("--", "sh", "-c", 'cat "$1" 2>/dev/null; echo probe-ran'),
                     *("sh", probe),

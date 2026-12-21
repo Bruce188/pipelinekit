@@ -1152,7 +1152,13 @@ footer {
 <td><code>astra.git-hook</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
-<td>Codex added or changed a git hook path (<code>.githooks/</code>, an in-tree <code>core.hooksPath</code>, <code>.git</code>) or the secret scan's settings (<code>.gitleaks.toml</code>, <code>.gitleaksignore</code>), so nothing is committed and what changed is disarmed; also checked by <code>astra.py status</code> after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
+<td>Codex added or changed a git hook path (the git directory's <code>hooks/</code>, an in-tree <code>core.hooksPath</code>, the <code>.git</code> file), so nothing is committed and what changed is disarmed; also checked by <code>astra.py status</code> after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
+</tr>
+<tr>
+<td><code>astra.gitleaks-allow</code></td>
+<td><code>astra.py</code> (judge-loop)</td>
+<td>block</td>
+<td>A line Codex added contains <code>gitleaks:allow</code>, which would hide it from the secret scan, so nothing is committed (see <a href="model-roles.html">Model roles</a>)</td>
 </tr>
 <tr>
 <td><code>commit-msg.format</code></td>
@@ -1278,7 +1284,7 @@ footer {
 </tr>
 <tr>
 <td><code>judge-loop</code></td>
-<td>Run as <code>/judge-loop</code>: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. See <a href="#plan-build-judge">Plan, build, judge</a>. Its record lives in <code>docs/loops/</code> of the one checkout it runs in and is never committed; see <a href="installation.html#the-judge-loop">The judge loop</a>.</td>
+<td>Run as <code>/judge-loop</code>: plans and builds a change on GPT-6.3 Astra through Codex when it can take the work, else on Opus (see <a href="model-roles.html">Model roles</a>), and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. See <a href="#plan-build-judge">Plan, build, judge</a>. Its record lives in <code>docs/loops/</code> of the one checkout it runs in and is never committed; see <a href="installation.html#the-judge-loop">The judge loop</a>.</td>
 </tr>
 </tbody>
 </table>

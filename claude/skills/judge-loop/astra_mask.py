@@ -14,7 +14,8 @@ secret part of the never-stage list is hidden in the worktree, in the main
 checkout and three levels deep in home. A git config with a token in a remote
 URL or an http header is shown without it. The sockets under /run that can
 start a process outside the sandbox (the session bus and systemd --user,
-docker, WSL interop) are hidden.
+docker, WSL interop) are hidden. What Codex itself needs to reach the model
+(NET_FILES, wherever their links point) stays readable.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ import importlib.util
 import os
 import re
 import subprocess
+
+from astra_git import write_astra
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
@@ -44,6 +47,8 @@ HOME_EXTRA = (
 # Sockets a process can use to start one outside both sandboxes.
 RUN_DIRS = ("/run/user/{uid}", "/run/dbus", "/run/WSL")
 RUN_SOCKETS = ("/run/docker.sock", "/var/run/docker.sock")
+# Name resolution for the Codex process; on WSL resolv.conf links into /mnt/wsl.
+NET_FILES = ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/gai.conf")
 CRED = re.compile(r"(://)[^/@\s]+@")  # https://user:token@host
 HEADER = re.compile(r"^\s*extraheader\s*=.*$", re.I | re.M)
 SECRET_SECTION = re.compile(r"secret|credential", re.I)
@@ -218,6 +223,7 @@ def mask_args(wt: str, codex: str | None = None) -> list[str]:
         _walk(main, pats, out, wt, -1)
     home = os.path.realpath(os.path.expanduser("~"))
     keep = [k for k in (wt, main) if k]
+    keep += [os.path.realpath(f) for f in NET_FILES if os.path.exists(f)]
     if home != wt:
         _walk(home, pats, out, wt, HOME_DEPTH)
         out += hide_home(home, keep, tool_dirs(codex))
@@ -246,9 +252,11 @@ def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
     runner's git reads its config and hooks once Codex has run."""
     wt = os.path.realpath(wt)
     main = main_checkout(wt)
-    # A pid namespace: no process Codex starts outlives the run.
-    args = ["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/"]
-    args += ["--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    # A pid namespace: no process Codex starts outlives the run. A new
+    # session: no TIOCSTI into the terminal it was started from. A fresh /dev.
+    args = ["--die-with-parent", "--unshare-pid", "--new-session"]
+    args += ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    args += ["--tmpfs", "/tmp"]
     if main and main != wt:
         args += ["--ro-bind", main, main]  # back after /tmp, for a checkout there
     args += ["--bind", wt, wt]
@@ -289,9 +297,6 @@ def scrubbed_configs(wt: str) -> list[str]:
                 continue
             clean = HEADER.sub("", CRED.sub(r"\1", text))
             if clean != text:
-                copy = os.path.join(wt, ".astra", f"git-{n}-{name}")
-                os.makedirs(os.path.dirname(copy), exist_ok=True)
-                with open(copy, "w", encoding="utf-8") as f:
-                    f.write(clean)
+                copy = write_astra(wt, f"git-{n}-{name}", clean.encode())
                 args += ["--ro-bind", copy, path]
     return args

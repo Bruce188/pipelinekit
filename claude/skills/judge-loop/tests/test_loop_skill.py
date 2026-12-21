@@ -74,7 +74,8 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan and build on Opus, and have a fresh Fable judge score each '
+            '"Plan and build on GPT-6.3 Astra through Codex when it can take '
+            "the work, else on Opus, and have a fresh Fable judge score each "
             "until 10 out of 10. Use for any change that is more than a small "
             'fix."'
         ),
@@ -98,8 +99,10 @@ def test_the_builder_model_section():
         "judges stay on Claude",
         "`planner` for a plan and for a plan loop's fix of `plan.md`",
         "a plan fix never runs as `fixer`",
-        "run `python3 ~/.claude/skills/judge-loop/astra.py status` again before "
-        "anything else commits in that worktree, the Opus fallback included",
+        "run `python3 ~/.claude/skills/judge-loop/astra.py status --worktree "
+        "<worktree>` before anything else commits in that worktree, the Opus "
+        "fallback included",
+        "`astra: held back for review`",
         "Exit 5 (from `run` or `status`)",
     ):
         assert words in text, words

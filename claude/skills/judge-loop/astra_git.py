@@ -1,32 +1,38 @@
 """How astra.py runs git once Codex has run. Stdlib only.
 
-Codex can write anything in the worktree, so after a run nothing it could
-have written may run outside its sandbox: no repo hook (.githooks/, a
-core.hooksPath in the tree, the pre-commit framework's .git/hooks), no filter
-or diff driver, no fsmonitor, no git dir that a rewritten .git file points to,
-and no file read through a link it laid.
+Codex can write anything in the worktree, so after a run the runner executes
+nothing the repository controls: no repo hook, filter or diff driver, no
+fsmonitor, no submodule, no git dir that a rewritten .git file points to, and
+no file read or written through a link it laid. What Codex changed under a
+dot path (.claude/, .mcp.json, .githooks/, .husky/, .gitleaks.toml, .github/)
+or in a CLAUDE.md is configuration something else runs or reads: it is left
+out of the commit, kept in a patch under .astra/ and taken off the disk.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
 import stat
 import subprocess
+import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
-# The kit's pre-commit runs gitleaks from the top of the worktree, which reads
-# these: Codex could allowlist a secret it adds.
-SCAN_FILES = (".gitleaks.toml", ".gitleaksignore")
+# The flags of every diff the runner reads: no textconv or external diff.
+PATCH_FLAGS = ("--no-color", "--no-textconv", "--no-ext-diff")
+SPEC = ("--pathspec-from-file=-", "--pathspec-file-nul")
 
 
 def git(cwd: str, *args: str, pin: dict | None = None, **kw):
     """git in cwd; with pin, the way git runs once Codex has run (pinned())."""
     env, flags = (pin["env"], pin["flags"]) if pin else (None, [])
+    kw.setdefault("text", True)
     return subprocess.run(
-        ["git", *flags, *args], cwd=cwd, capture_output=True, text=True, env=env, **kw
+        ["git", *flags, *args], cwd=cwd, capture_output=True, env=env, **kw
     )
 
 
@@ -44,6 +50,9 @@ def pinned(wt: str) -> dict:
     cfg = [
         f"core.hooksPath={hooks if os.path.isdir(hooks) else os.devnull}",
         "core.fsmonitor=false",
+        "submodule.recurse=false",
+        "diff.ignoreSubmodules=all",
+        "status.submoduleSummary=false",
     ]
     drivers = git_out(
         wt,
@@ -68,13 +77,21 @@ def pinned(wt: str) -> dict:
     }
 
 
+def has_submodules(wt: str) -> bool:
+    """git would run code from a submodule's own git dir: such a repo stays
+    on Opus."""
+    if os.path.lexists(os.path.join(wt, ".gitmodules")):
+        return True
+    stage = git_out(wt, "ls-files", "--stage")
+    return any(line.startswith("160000 ") for line in stage.splitlines())
+
+
 def hook_roots(wt: str) -> list[str]:
-    """Where the hooks a later commit or push runs come from, and the
-    settings of its secret scan."""
+    """Where the hooks a later commit or push runs come from, outside the dot
+    paths that held() keeps out: the .git file, the git dir's hooks and a
+    configured core.hooksPath."""
     common = git_out(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    roots = [os.path.join(wt, ".git"), os.path.join(wt, ".githooks")]
-    roots += [os.path.join(wt, name) for name in SCAN_FILES]
-    roots.append(os.path.join(common, "hooks"))
+    roots = [os.path.join(wt, ".git"), os.path.join(common, "hooks")]
     configured = git_out(wt, "config", "core.hooksPath")
     if configured:  # relative to the worktree; join keeps an absolute one
         roots.append(os.path.join(wt, os.path.expanduser(configured)))
@@ -110,10 +127,8 @@ def snapshot(roots: list[str]) -> dict:
 
 def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
     """Make the hooks Codex added or changed harmless: links go, files lose
-    their execute bits, a scan setting is moved aside (<name>.astra-refused),
-    and a .git file gets its old content back, also when Codex made it a
-    folder."""
-    scan = {os.path.join(wt, name) for name in SCAN_FILES}
+    their execute bits, and a .git file gets its old content back, also when
+    Codex made it a folder."""
     for path in changed:
         try:
             if path == os.path.join(wt, ".git") and dotgit is not None:
@@ -123,8 +138,6 @@ def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
                     os.unlink(path)
                 with open(path, "wb") as f:
                     f.write(dotgit)
-            elif path in scan and os.path.lexists(path):
-                os.replace(path, path + ".astra-refused")
             elif os.path.islink(path):
                 os.unlink(path)
             elif os.path.isfile(path):
@@ -153,6 +166,7 @@ def dirty(wt: str, pin: dict) -> dict:
     p = git(
         wt,
         *("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"),
+        "--ignore-submodules=all",
         pin=pin,
     )
     return {e[3:]: on_disk(os.path.join(wt, e[3:])) for e in p.stdout.split("\0") if e}
@@ -177,3 +191,136 @@ def read_msg(wt: str) -> str:
             return f.read(65536).decode("utf-8", "replace")
     except OSError:
         return ""
+
+
+def changed_since(wt: str, pin: dict, before: dict) -> list[str]:
+    """The paths whose state on disk differs from before (dirty())."""
+    return sorted(p for p, v in dirty(wt, pin).items() if before.get(p, "") != v)
+
+
+def held(path: str) -> bool:
+    """A path something other than the build reads or runs: a component that
+    starts with a dot, a CLAUDE.md, or a nested repository (ends in /)."""
+    parts = path.rstrip("/").split("/")
+    return (
+        path.endswith("/")
+        or parts[-1] == "CLAUDE.md"
+        or any(p.startswith(".") for p in parts)
+    )
+
+
+def literal(paths: list[str]) -> str:
+    """Paths for --pathspec-from-file, never read as pathspec magic."""
+    return "".join(f":(literal){p}\0" for p in paths)
+
+
+def fresh_astra(wt: str) -> None:
+    """.astra/ as a real folder with only the held patches of earlier runs:
+    nothing Codex left there (a link, a commit message) outlives a run."""
+    top = os.path.join(wt, ".astra")
+    if os.path.islink(top) or (os.path.lexists(top) and not os.path.isdir(top)):
+        os.unlink(top)
+    os.makedirs(top, exist_ok=True)
+    for name in os.listdir(top):
+        path = os.path.join(top, name)
+        patch = name.startswith("held-") and name.endswith(".patch")
+        if patch and os.path.isfile(path) and not os.path.islink(path):
+            continue
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+
+
+def write_astra(wt: str, name: str, data: bytes) -> str:
+    """Write .astra/<name> as a new file, never through a link Codex laid."""
+    top = os.path.join(wt, ".astra")
+    if os.path.islink(top) or (os.path.lexists(top) and not os.path.isdir(top)):
+        os.unlink(top)
+    os.makedirs(top, exist_ok=True)
+    d = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=d)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o600, dir_fd=d)
+    finally:
+        os.close(d)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return os.path.join(top, name)
+
+
+def hold_back(wt: str, pin: dict, paths: list[str]) -> str:
+    """Keep what Codex changed at these paths in .astra/held-<time>.patch
+    (against HEAD) and take it off the disk; the line that names them. A
+    nested repository is only named: it stays, untracked, out of the commit."""
+    files = [p for p in paths if not p.endswith("/")]
+    where = ""
+    if files:
+        with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
+            side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
+            git(wt, "read-tree", "HEAD", pin=side)
+            git(wt, "add", "-A", *SPEC, pin=side, input=literal(files))
+            diff = git(
+                wt, "diff", "--cached", "--binary", *PATCH_FLAGS, pin=side, text=False
+            ).stdout
+        name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
+        where = " in " + os.path.relpath(write_astra(wt, name, diff), wt)
+        tracked = [
+            p
+            for p in files
+            if git(wt, "cat-file", "-e", f"HEAD:{p}", pin=pin).returncode == 0
+        ]
+        if tracked:
+            restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
+            git(wt, *restore, pin=pin, input=literal(tracked))
+        for p in files:
+            if p not in tracked and os.path.lexists(os.path.join(wt, p)):
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(wt, p))
+    shown = ", ".join(paths[:8]) + (", ..." if len(paths) > 8 else "")
+    return (
+        f"astra: held back for review{where}, not committed: {shown} "
+        "(configuration under a dot path or a CLAUDE.md; apply it by hand once "
+        "read)"
+    )
+
+
+def built_by(cwd: str, base: str, rows: list[dict]) -> str:
+    """The Built by line of a pull request: the branch's commits in
+    base..HEAD against the runs that committed on this branch, by SHA or by
+    the patch id a rebase keeps."""
+    branch = git_out(cwd, "branch", "--show-current")
+    rows = [
+        r
+        for r in rows
+        if r.get("exit") == 0
+        and r.get("role") != "planner"
+        and r.get("branch") == branch
+    ]
+    commits = git_out(cwd, "log", "--no-merges", "--format=%H", f"{base}..HEAD").split()
+    log = git(cwd, "log", "-p", "--no-merges", *PATCH_FLAGS, f"{base}..HEAD").stdout
+    ids = {}
+    for line in git(cwd, "patch-id", "--stable", input=log).stdout.splitlines():
+        pid, _, sha = line.partition(" ")
+        ids[sha] = pid
+    found = [
+        next(
+            (
+                r
+                for r in rows
+                if r.get("head_after") == c
+                or (r.get("patch_id") and r.get("patch_id") == ids.get(c))
+            ),
+            None,
+        )
+        for c in commits
+    ]
+    labels = dict.fromkeys(
+        f"{r.get('model')} through Codex ({r.get('effort')} effort)" for r in found if r
+    )
+    if not labels:
+        return "Built by: Claude Opus"
+    opus = " and Claude Opus" if not all(found) else ""
+    return f"Built by: {', '.join(labels)}{opus}"
