@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests claude/git-hooks/{commit-msg,pre-commit,pre-push} against throwaway
-# repos that point core.hooksPath at the kit's git-hooks directory.
-# pre-merge-commit is tested with real merges in test_filesize.py.
+# Tests claude/git-hooks/{commit-msg,pre-commit,pre-push,pre-merge-commit}
+# against throwaway repos that point core.hooksPath at the kit's git-hooks
+# directory. The file size check of pre-merge-commit is in test_filesize.py.
 set -uo pipefail
 
 KIT_HOOKS="$(cd "$(dirname "$0")/../../git-hooks" && pwd)"
@@ -127,6 +127,9 @@ check "opt-out never calls gitleaks" fail test -s "$TMP/gitleaks.argv"
 check "log: pre-commit.allow-secret" ok logged pre-commit override pre-commit.allow-secret
 printf '#!/bin/sh\nexit 1\n' >"$R/.git/hooks/pre-commit"; chmod +x "$R/.git/hooks/pre-commit"
 check "chains to .git/hooks/pre-commit" fail stubbed
+check "PIPELINEKIT_NO_REPO_HOOKS=1: pre-commit skips the repo hook" ok stubbed PIPELINEKIT_NO_REPO_HOOKS=1
+check "PIPELINEKIT_NO_REPO_HOOKS=1: pre-commit's secret scan still runs" fail stubbed STUB_EXIT=3 PIPELINEKIT_NO_REPO_HOOKS=1
+check "PIPELINEKIT_NO_REPO_HOOKS=1: the refusal names its rule" ok grep -q '\[pre-commit\.secret\]' "$TMP/last"
 rm "$R/.git/hooks/pre-commit"
 
 # ---------------- pre-push
@@ -151,6 +154,11 @@ EOF
 chmod +x "$R/.git/hooks/pre-push"
 check "chains to .git/hooks/pre-push" ok git -C "$R" push -q origin feat
 check "chained hook gets the refs on stdin" ok grep -q '^refs/heads/feat [0-9a-f]* refs/heads/feat ' "$TMP/prepush.stdin"
+check "a commit for the next push" ok commit "$R" "feat: one more"
+printf '#!/bin/sh\nexit 1\n' >"$R/.git/hooks/pre-push"
+check "PIPELINEKIT_NO_REPO_HOOKS=1 does not skip the repo's pre-push" fail env PIPELINEKIT_NO_REPO_HOOKS=1 git -C "$R" push -q origin feat
+check "PIPELINEKIT_NO_REPO_HOOKS=1: push to main still refused" fail env PIPELINEKIT_NO_REPO_HOOKS=1 ALLOW_MAIN_PUSH= git -C "$R" push -q origin feat:main
+rm "$R/.git/hooks/pre-push"
 
 # ---------------- the log never changes what a hook decides
 check "a new commit to push" ok commit "$R" "feat: ahead of main"
@@ -164,6 +172,17 @@ check "unwritable log: commit still refused" fail nolog bash "$TMP/fns" "$R" "up
 check "unwritable log: the refusal is the only output" fail grep -qiE 'traceback|kitlog|events\.jsonl' "$TMP/last"
 check "unwritable log: a good commit still works" ok nolog bash "$TMP/fns" "$R" "feat: fine"
 check "unwritable log: nothing recorded" ok test "$(events)" = "$n"
+
+# ---------------- pre-merge-commit: the switch does not skip the repo's hook
+git -C "$R" checkout -q -b side
+echo side >"$R/side.txt"; git -C "$R" add side.txt; git -C "$R" commit -q -m "feat: side"
+git -C "$R" checkout -q feat
+check "a commit on feat" ok commit "$R" "feat: before merge"
+printf '#!/bin/sh\nexit 1\n' >"$R/.git/hooks/pre-merge-commit"; chmod +x "$R/.git/hooks/pre-merge-commit"
+check "PIPELINEKIT_NO_REPO_HOOKS=1 does not skip the repo's pre-merge-commit" fail \
+  env PIPELINEKIT_NO_REPO_HOOKS=1 git -C "$R" merge -q --no-edit side
+git -C "$R" merge --abort 2>/dev/null
+rm "$R/.git/hooks/pre-merge-commit"
 
 echo "Results: $PASS PASS / $FAIL FAIL"
 [ "$FAIL" -eq 0 ]

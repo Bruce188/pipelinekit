@@ -208,14 +208,17 @@ kit used to ship, so those parts are gone.
 - With the Codex CLI installed and signed in, the planner, builder and fixer
   run on GPT-6.3 Astra through Codex (`claude/skills/judge-loop/astra.py`);
   judges stay on Claude. Codex runs in the task's worktree with no network,
-  cannot write outside it or push. An outer `bwrap` makes the root
-  read-only, hides the ordinary folders of the home directory and the
-  secrets on the never-stage list in the worktree, the main checkout, two
-  levels of home and `~/.config/gh`; other files and the home's dot folders
-  stay readable. The runner commits its work through the kit's git hooks
-  with the repository's hooks and filters off, and refuses a never-stage
-  path (`astra.never-stage`) or a changed git hook (`astra.git-hook`). A
-  used-up window is read only from Codex's usage-limit error. Without Codex,
+  cannot write outside it or push. An outer `bwrap` makes the root and the
+  git directory read-only, hides the ordinary folders of the home directory
+  (but the install folders of `PATH` entries), `/mnt`, and the secrets on
+  the never-stage list in the worktree, the main checkout, three levels of
+  home and `~/.config/gh`; other files and the home's dot folders stay
+  readable. Codex gets an allowlisted environment, without tokens. The
+  runner commits its work through the kit's git hooks with the repository's
+  hooks and filters off, leaves never-stage caches and notes out of the
+  commit, and refuses a secret (`astra.never-stage`) or a changed git hook
+  (`astra.git-hook`), also one a killed run left for the next run to find.
+  A used-up window is read only from Codex's usage-limit error. Without Codex,
   signed out, out of the ChatGPT usage window, or without a working `bwrap`,
   the work stays on Opus and the session says why in one line; a task that
   runs out of the window continues on Opus from its last commit.
@@ -267,6 +270,14 @@ kit used to ship, so those parts are gone.
   if gitleaks is missing), `pre-push` (refuses main/master from git's ref
   list). Each chains to the repo's own `.git/hooks/<name>` or
   `.githooks/<name>`.
+- `PIPELINEKIT_NO_REPO_HOOKS=1` makes the global `commit-msg` and
+  `pre-commit` hooks skip the repository's own hooks and run only the kit's
+  checks. `astra.py` sets it for the commit after a Codex run; `bash-guard.py`
+  refuses the assignment for Claude. `pre-push` and `pre-merge-commit` have
+  no such switch.
+- Fixed: `commit-msg` runs its Python with `python3 -I`, so a module file in
+  the repository (a planted `subprocess.py`, for one) is no longer imported
+  in place of the standard library's.
 
 ### Added
 

@@ -40,7 +40,7 @@ Stop and ask, with an interactive question, when any of these is true. The helpe
 
 A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything.
 
-The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers. It also gets one line that names the model that built the change: `Built by: GPT-6.3 Astra through Codex (high effort)` when the judge loop built it with `astra.py run` (the rows of `~/.claude/state/astra-runs.jsonl` for the branch's worktree; another effort or model is named as it was run), else `Built by: Claude Opus`. That line is in the pull request body only; commits carry no attribution.
+The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers. It also gets one line that names the model that built the change. Take the branch's own commits (`git log --no-merges --format=%H origin/<base>..HEAD`) and the rows of `~/.claude/state/astra-runs.jsonl` with `exit` 0 and the branch's name in `branch`: a commit is Astra's when it is the `head_after` of such a row. Every commit Astra's: `Built by: GPT-6.3 Astra through Codex (high effort)` (another effort or model is named as it was run); none: `Built by: Claude Opus`; some of them: `Built by: GPT-6.3 Astra through Codex (high effort) and Claude Opus`. That line is in the pull request body only; commits carry no attribution.
 
 ## Up to date with the base
 

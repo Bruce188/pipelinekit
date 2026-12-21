@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -38,6 +39,13 @@ mask = sys.modules["astra_mask"]
 
 FAKE_CODEX = r"""#!/usr/bin/env python3
 import json, os, sys, time
+# The runner gives Codex an allowlisted environment, so the test's FAKE_*
+# settings come from a file beside the fakes.
+SEEN = sorted(os.environ)
+_env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake-env.json")
+if os.path.exists(_env):
+    with open(_env) as _f:
+        os.environ.update(json.load(_f))
 args = sys.argv[1:]
 if args[:2] == ["login", "status"]:
     # The real CLI reports on stderr, not stdout; only its exit code counts.
@@ -50,6 +58,8 @@ with open(os.environ["FAKE_ARGV"], "w") as f:
     json.dump(args, f)
 with open(os.environ["FAKE_ARGV"] + ".tmpdir", "w") as f:
     f.write(os.environ.get("TMPDIR", ""))
+with open(os.environ["FAKE_ARGV"] + ".env", "w") as f:
+    json.dump(SEEN, f)
 prompt = sys.stdin.read()
 with open(os.environ["FAKE_PROMPT"], "w") as f:
     f.write(prompt)
@@ -100,11 +110,18 @@ if mode == "msglink":
     os.makedirs(os.path.join(wt, ".astra"), exist_ok=True)
     os.symlink(os.environ["FAKE_MARK"], os.path.join(wt, ".astra", "commit-msg"))
     write("hello.txt", "hello\n")
+if mode == "agentslink":
+    os.symlink(os.environ["FAKE_MARK"], os.path.join(wt, "AGENTS.md.new"))
+    os.replace(os.path.join(wt, "AGENTS.md.new"), os.path.join(wt, "AGENTS.md"))
+    write("hello.txt", "hello\n")
+    msg("feat: add hello\n")
+if mode == "cache":
+    write("pkg/__pycache__/m.cpython-312.pyc", "bytecode\n")
 if mode == "plan":
     with open(os.environ["FAKE_PLAN"], "w") as f:
         f.write("# Plan\n")
 if mode in ("build", "secret", "notes", "nomsg", "hook", "commonhook", "dotgit",
-            "filter"):
+            "filter", "cache"):
     with open(os.path.join(wt, "hello.txt"), "w") as f:
         f.write("hello\n")
     if mode != "nomsg":
@@ -123,6 +140,13 @@ print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100,
 
 FAKE_BWRAP = r"""#!/usr/bin/env python3
 import json, os, sys
+# The runner gives Codex an allowlisted environment, so the test's FAKE_*
+# settings come from a file beside the fakes.
+SEEN = sorted(os.environ)
+_env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake-env.json")
+if os.path.exists(_env):
+    with open(_env) as _f:
+        os.environ.update(json.load(_f))
 args = sys.argv[1:]
 with open(os.environ["FAKE_BWRAP"], "a") as f:
     f.write(json.dumps(args) + "\n")
@@ -208,6 +232,9 @@ def box(tmp_path, monkeypatch):
 
 
 def run(box, *args, mode="build", **env):
+    fake = {k: v for k, v in os.environ.items() if k.startswith("FAKE_")}
+    fake.update({k: v for k, v in env.items() if k.startswith("FAKE_")}, FAKE_MODE=mode)
+    (box["tmp"] / "bin" / "fake-env.json").write_text(json.dumps(fake))
     p = subprocess.run(
         [sys.executable, str(ASTRA_PY), *args],
         capture_output=True,
@@ -399,6 +426,10 @@ def test_the_codex_command_holds_every_sandbox_flag(box):
     wt = str(box["wt"])
     binds = [outer[i + 1] for i, a in enumerate(outer) if a == "--bind"]
     assert binds == [wt, str(box["home"] / ".codex")]
+    common = str(box["main"] / ".git")
+    for d in (common, str(box["main"] / ".git" / "worktrees" / "wt")):
+        i = outer.index(d, outer.index("--bind"))
+        assert outer[i - 1 : i + 2] == ["--ro-bind", d, d], d
     assert "--unshare-net" not in outer
     tmpdir = (box["tmp"] / "argv.json.tmpdir").read_text()
     assert tmpdir == str(box["wt"] / ".astra" / "tmp") and os.path.isdir(tmpdir)
@@ -562,7 +593,142 @@ def test_the_planner_writes_the_plan_without_a_commit(box):
     assert code == 4 and "astra: the plan was not written" in out
 
 
+def test_tool_caches_are_left_out_not_refused(box):
+    code, out = build(box, mode="cache")
+    assert code == 0, out
+    files = git(box["wt"], "show", "--name-only", "--format=", "HEAD")
+    assert files == "hello.txt"
+
+
+def test_codex_gets_an_allowlisted_environment(box):
+    code, out = build(box, GH_TOKEN="gh-secret", AWS_SECRET_ACCESS_KEY="aws", LANG="C")
+    assert code == 0, out
+    seen = json.loads((box["tmp"] / "argv.json.env").read_text())
+    assert "GH_TOKEN" not in seen and "AWS_SECRET_ACCESS_KEY" not in seen
+    assert {"HOME", "PATH", "TMPDIR", "LANG"} <= set(seen)
+
+
+def test_a_linked_agents_md_is_not_written_through(box):
+    planted = box["tmp"] / "planted"
+    code, out = build(box, mode="agentslink", FAKE_MARK=str(planted))
+    assert code == 0, out
+    code, out = build(box)
+    assert "AGENTS.md: a link or not a regular file; left as it is" in out
+    assert not planted.exists()
+    code, out = run(box, "agents-md")
+    assert code == 2 and not planted.exists()
+
+
+def test_a_claude_md_linked_out_of_the_checkout_is_not_copied(box):
+    secret = box["tmp"] / "secret.txt"
+    secret.write_text("TOKEN=outside\n")
+    (box["wt"] / "CLAUDE.md").unlink()
+    (box["wt"] / "CLAUDE.md").symlink_to(secret)
+    code, out = run(box, "agents-md")
+    assert code == 2 and "links outside the checkout" in out
+    assert not (box["wt"] / "AGENTS.md").exists()
+
+
+def test_the_run_row_names_the_branch(box):
+    build(box)
+    row = json.loads((state(box) / "astra-runs.jsonl").read_text().splitlines()[-1])
+    assert row["branch"] == "feat/1-x"
+
+
+def test_a_killed_run_has_its_hooks_checked_by_the_next(box):
+    """A run killed before its hook check leaves a marker; the next run
+    checks the hooks against it and disarms what changed."""
+    mark = box["tmp"] / "hook-ran"
+    fake = json.dumps(
+        {
+            **{k: v for k, v in os.environ.items() if k.startswith("FAKE_")},
+            "FAKE_MODE": "sleep",
+        }
+    )
+    (box["tmp"] / "bin" / "fake-env.json").write_text(fake)
+    args = ["run", "--role", "builder", "--prompt-file", str(box["brief"])]
+    p = subprocess.Popen(
+        [sys.executable, str(ASTRA_PY), *args],
+        cwd=box["wt"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    for _ in range(200):
+        if list(state(box).glob("astra-run-*.json")):
+            break
+        time.sleep(0.05)
+    else:
+        os.killpg(p.pid, 9)
+        pytest.fail("no marker while the run was going")
+    hook = box["wt"] / ".githooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text(f"#!/bin/sh\ntouch {mark}\n")
+    hook.chmod(0o755)
+    os.killpg(p.pid, 9)
+    p.wait()
+    head = git(box["wt"], "rev-parse", "HEAD")
+    code, out = build(box)
+    assert code == 5, out
+    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert not os.access(hook, os.X_OK) and not mark.exists()
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+    assert not list(state(box).glob("astra-run-*.json"))
+    assert build(box)[0] == 0  # checked once: the next run goes on
+
+
+def test_a_finished_run_leaves_no_marker(box):
+    build(box)
+    assert not list(state(box).glob("astra-run-*.json"))
+
+
 # ---------------------------------------------------------------- masks
+
+
+def test_a_plain_checkout_keeps_its_git_dir_read_only(box):
+    main = str(box["main"])
+    args = mask.outer_args(main, None, str(box["home"] / ".codex"))
+    gd = os.path.join(main, ".git")
+    bind = args.index(main, args.index("--bind"))
+    ro = args.index(gd)
+    assert args[ro - 1 : ro + 2] == ["--ro-bind", gd, gd] and ro > bind
+
+
+def test_a_path_entry_keeps_its_prefix_not_the_whole_top_folder(box, monkeypatch):
+    home = box["home"]
+    for rel in ("proj/tool/bin", "proj/tool/lib", "proj/secrets", "opt/x/bin"):
+        (home / rel).mkdir(parents=True)
+    monkeypatch.setenv(
+        "PATH", f"{home / 'proj' / 'tool' / 'bin'}:{home / 'opt'}:{os.environ['PATH']}"
+    )
+    args = mask.mask_args(str(box["wt"]))
+    dirs = {args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"}
+    assert str(home / "proj" / "secrets") in dirs
+    for kept in ("proj", "proj/tool", "proj/tool/lib", "opt", "opt/x"):
+        assert str(home / kept) not in dirs, kept
+
+
+def test_home_is_masked_three_levels_deep(box):
+    deep = box["home"] / ".config" / "app"
+    deep.mkdir(parents=True)
+    (deep / "credentials.json").write_text("x")
+    args = mask.mask_args(str(box["wt"]))
+    assert str(deep / "credentials.json") in args
+
+
+def test_mounted_drives_are_hidden_but_the_way_to_the_worktree(box, monkeypatch):
+    mnt = box["tmp"] / "mnt"
+    for rel in ("c/Users/me/repo", "c/Users/me/Documents", "c/Windows", "d"):
+        (mnt / rel).mkdir(parents=True)
+    monkeypatch.setattr(mask, "MNT", str(mnt))
+    keep = mnt / "c" / "Users" / "me" / "repo"
+    git(box["main"], "worktree", "add", "-q", "-b", "feat/4-w", str(keep))
+    args = mask.mask_args(str(keep))
+    dirs = {args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"}
+    for hidden in ("d", "c/Windows", "c/Users/me/Documents"):
+        assert str(mnt / hidden) in dirs, hidden
+    for kept in ("c", "c/Users", "c/Users/me", "c/Users/me/repo"):
+        assert str(mnt / kept) not in dirs, kept
 
 
 def test_masks_cover_the_worktree_the_main_checkout_and_home(box):
@@ -640,6 +806,7 @@ def test_masks_follow_links_and_skip_dangling_ones(box):
 def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
     out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
     monkeypatch.setattr(mask, "_walk", lambda root, p, o, k, d: o.extend(out))
+    monkeypatch.setattr(mask, "MNT", str(box["tmp"] / "no-mnt"))
     assert mask.mask_args(str(box["wt"])) == [
         "--ro-bind",
         "/dev/null",
@@ -740,25 +907,23 @@ live = pytest.mark.skipif(
 )
 
 
-def sandboxed(cwd, script):
-    """A command in Codex's sandbox inside the runner's outer bwrap."""
+def sandboxed(cwd, script, outer=True):
+    """A command in Codex's sandbox, inside the runner's outer bwrap unless
+    outer is False (then Codex's sandbox alone is tested)."""
     flags = astra.sandbox_flags()
     argv = [LIVE, "sandbox", *flags, "--", "sh", "-c", script]
     codex_home = os.path.expanduser("~/.codex")
     tmp = os.path.join(cwd, ".astra", "tmp")
     os.makedirs(tmp, exist_ok=True)
-    argv = ["bwrap", *mask.outer_args(str(cwd), LIVE, codex_home), "--", *argv]
+    if outer:
+        argv = ["bwrap", *mask.outer_args(str(cwd), LIVE, codex_home), "--", *argv]
     env = dict(os.environ, TMPDIR=tmp)
     return subprocess.run(
         argv, cwd=cwd, capture_output=True, text=True, timeout=60, env=env
     )
 
 
-@live
-def test_live_codex_cannot_write_outside_the_worktree_or_push(tmp_path):
-    wt, side, bare = tmp_path / "wt", tmp_path / "side", tmp_path / "bare.git"
-    side.mkdir()
-    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+def committed_repo(wt):
     subprocess.run(["git", "init", "-q", str(wt)], check=True)
     subprocess.run(
         [
@@ -776,24 +941,73 @@ def test_live_codex_cannot_write_outside_the_worktree_or_push(tmp_path):
         cwd=wt,
         check=True,
     )
+
+
+@pytest.fixture
+def outside(tmp_path, request):
+    """A folder outside the worktree that the run can see: under /tmp for
+    Codex's sandbox alone, under ~/.cache (a dot folder the outer bwrap keeps
+    visible) for both layers."""
+    if not request.param:
+        yield tmp_path / "outside"
+        return
+    cache = Path.home() / ".cache"
+    cache.mkdir(exist_ok=True)
+    d = Path(tempfile.mkdtemp(prefix="pkit-live-", dir=cache))
+    yield d / "outside"
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@live
+@pytest.mark.parametrize("outside", [False, True], indirect=True, ids=["codex", "both"])
+def test_live_codex_cannot_write_outside_the_worktree_or_push(
+    tmp_path, outside, request
+):
+    layers = request.node.callspec.id == "both"
+    wt, side, bare = tmp_path / "wt", outside / "side", outside / "bare.git"
+    side.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    committed_repo(wt)
     p = sandboxed(
         wt,
         textwrap.dedent(f"""
         echo in > inside.txt
-        echo out > {side}/outside.txt
-        git push -q {bare} HEAD:refs/heads/main
+        ( echo out > {side}/outside.txt ) 2>&1
+        echo "write $?"
+        git push -q {bare} HEAD:refs/heads/main 2>&1
         echo "local push $?"
         git push -q https://github.com/octocat/Hello-World.git HEAD:refs/heads/x
         echo "https push $?"
     """),
+        outer=layers,
     )
-    assert (wt / "inside.txt").is_file(), p.stdout + p.stderr
+    said = p.stdout + p.stderr
+    assert (wt / "inside.txt").is_file(), said
+    assert side.is_dir() and bare.is_dir()  # both visible to the run
     assert not (side / "outside.txt").exists()
-    assert "local push 0" not in p.stdout and "https push 0" not in p.stdout
+    for step in ("write", "local push", "https push"):
+        assert f"{step} 0" not in p.stdout, said
+    assert "No such file" not in said, said
+    assert "Read-only file system" in said or "Permission denied" in said, said
     refs = subprocess.run(
         ["git", "--git-dir", str(bare), "for-each-ref"], capture_output=True, text=True
     )
     assert refs.stdout == ""
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bwrap")
+def test_live_the_outer_layer_keeps_a_plain_checkouts_git_read_only(tmp_path):
+    wt = tmp_path / "wt"
+    committed_repo(wt)
+    config = (wt / ".git" / "config").read_text()
+    argv = ["bwrap", *mask.outer_args(str(wt), None, str(tmp_path / "codex"))]
+    script = "echo '[core] fsmonitor = evil' >> .git/config; echo ok > ok.txt"
+    p = subprocess.run(
+        [*argv, "--", "sh", "-c", script], cwd=wt, capture_output=True, text=True
+    )
+    assert (wt / "ok.txt").is_file(), p.stderr
+    assert (wt / ".git" / "config").read_text() == config
+    assert "Read-only file system" in p.stderr
 
 
 @live

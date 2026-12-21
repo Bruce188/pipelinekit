@@ -88,7 +88,8 @@ def test_the_builder_model_section():
     for words in (
         f"`{ASTRA} status`",
         f"`{ASTRA} run --role <role> --prompt-file <that file>`",
-        "docs/loops/<loop>/astra-<role>-r<N>.md",
+        "`<loop>/astra-<role>-r<N>.md`",
+        "in the background",
         "the printed `fallback:` line",
         "Exit 75",
         "continue from <sha>",
@@ -97,6 +98,7 @@ def test_the_builder_model_section():
         "judges stay on Claude",
     ):
         assert words in text, words
+    assert "docs/loops/<loop>" not in text  # <loop> is already the folder
 
 
 def test_every_command_of_the_helper_is_named():

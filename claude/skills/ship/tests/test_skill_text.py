@@ -147,3 +147,10 @@ def test_the_pr_body_names_the_model_that_built_the_change():
         assert "`Built by: GPT-6.3 Astra through Codex (high effort)`" in text
         assert "`Built by: Claude Opus`" in text
         assert "commits carry no attribution" in text
+        assert (
+            "`Built by: GPT-6.3 Astra through Codex (high effort) and Claude Opus`"
+            in text
+        )
+    skill = SKILL.read_text(encoding="utf-8")
+    assert "`branch`" in skill and "`head_after`" in skill
+    assert "git log --no-merges --format=%H origin/<base>..HEAD" in skill

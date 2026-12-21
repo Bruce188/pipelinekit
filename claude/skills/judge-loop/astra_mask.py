@@ -1,13 +1,15 @@
 """What the outer bwrap of astra.py hides from Codex. Stdlib only.
 
 The root is mounted read-only and /tmp is a private, empty tmpfs; only the
-worktree and ~/.codex can be written. In the home directory the default is
-deny: its ordinary (not dot) folders and files are hidden, except the ones on
-the way to the worktree and the main checkout and the ones that hold a PATH
-entry, and beside those folders every other entry is hidden as well. Dot
-folders stay (tools and their settings), with the secrets in them hidden.
-The secret part of the never-stage list is hidden in the worktree, in the
-main checkout and two levels deep in home, and ~/.config/gh (the gh token).
+worktree and ~/.codex can be written, and the worktree's git dir stays
+read-only. In the home directory the default is deny: its ordinary (not dot)
+folders and files are hidden, except the ones on the way to the worktree, the
+main checkout and the install prefix of a PATH entry (~/go for ~/go/bin), and
+beside those folders every other entry is hidden as well. Dot folders stay
+(tools and their settings), with the secrets in them hidden. /mnt (Windows
+drives on WSL) is hidden the same way. The secret part of the never-stage
+list is hidden in the worktree, in the main checkout and three levels deep in
+home, and ~/.config/gh (the gh token).
 """
 
 from __future__ import annotations
@@ -22,7 +24,10 @@ KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
 # Never walked: git's own files, and package trees too big to walk each run.
 # ponytail: a secret inside node_modules stays readable; mask it if that matters.
 SKIP_DIRS = {".git", "node_modules"}
-HOME_DEPTH = 2  # ~/.ssh, ~/.netrc, ~/.claude/.credentials.json, ~/.kube/config
+# ponytail: a secret deeper than this in a dot folder stays readable; a full
+# walk of home is too slow to run on every run.
+HOME_DEPTH = 3  # ~/.ssh, ~/.netrc, ~/.config/<app>/credentials.json
+MNT = "/mnt"  # Windows drives on WSL, other disks elsewhere
 HOME_EXTRA = (".config/gh",)  # secrets that are not on the never-stage list
 SECRET_SECTION = re.compile(r"secret|credential", re.I)
 
@@ -121,8 +126,20 @@ def _under(child: str, parent: str) -> bool:
     return child == parent or child.startswith(parent + "/")
 
 
-def hide_home(home: str, keep: list[str], tools: list[str]) -> list[str]:
-    """Deny by default: home's ordinary entries the task does not need."""
+def hide_home(
+    home: str, keep: list[str], tools: list[str], dots: bool = True
+) -> list[str]:
+    """Deny by default: the entries under home the task does not need. keep
+    and the install prefix of each tool folder (its parent when it is a bin
+    folder) are kept whole; on the way to them, what is beside is hidden.
+    With dots, home's own dot folders stay."""
+    prefixes = [
+        os.path.dirname(t)
+        if os.path.basename(t) == "bin" and os.path.dirname(t) != home
+        else t
+        for t in tools
+    ]
+    keep = keep + prefixes
     out: list[str] = []
     stack = [home]
     while stack:
@@ -132,11 +149,9 @@ def hide_home(home: str, keep: list[str], tools: list[str]) -> list[str]:
         except OSError:
             continue
         for name in names:
-            if cur == home and name.startswith("."):
+            if dots and cur == home and name.startswith("."):
                 continue  # dot folders: tools and settings; secrets masked apart
             real = os.path.realpath(os.path.join(cur, name))
-            if any(_under(t, real) for t in tools):
-                continue  # holds a PATH entry: kept whole
             if any(_under(k, real) for k in keep):
                 if real not in keep:
                     stack.append(real)  # on the way: hide what is beside it
@@ -147,14 +162,21 @@ def hide_home(home: str, keep: list[str], tools: list[str]) -> list[str]:
     return out
 
 
-def main_checkout(wt: str) -> str | None:
+def git_dirs(wt: str) -> list[str]:
+    """The worktree's git dir and the common one, absolute."""
     p = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ["git", "rev-parse", "--path-format=absolute", "--git-dir"]
+        + ["--git-common-dir"],
         cwd=wt,
         capture_output=True,
         text=True,
     )
-    common = p.stdout.strip() if p.returncode == 0 else ""
+    return p.stdout.split("\n")[:2] if p.returncode == 0 else []
+
+
+def main_checkout(wt: str) -> str | None:
+    dirs = git_dirs(wt)
+    common = dirs[1].strip() if len(dirs) == 2 else ""
     if common and os.path.basename(common) == ".git":
         return os.path.realpath(os.path.dirname(common))
     return None
@@ -178,9 +200,12 @@ def mask_args(wt: str, codex: str | None = None) -> list[str]:
     if main and main != wt:
         _walk(main, pats, out, wt, -1)
     home = os.path.realpath(os.path.expanduser("~"))
+    keep = [k for k in (wt, main) if k]
     if home != wt:
         _walk(home, pats, out, wt, HOME_DEPTH)
-        out += hide_home(home, [k for k in (wt, main) if k], tool_dirs(codex))
+        out += hide_home(home, keep, tool_dirs(codex))
+    if os.path.isdir(MNT):
+        out += hide_home(os.path.realpath(MNT), keep, [], dots=False)
     for extra in HOME_EXTRA:
         _mask(os.path.join(home, extra), out)
     # Files first, then directories deepest first: a mount under a directory
@@ -198,7 +223,8 @@ def mask_args(wt: str, codex: str | None = None) -> list[str]:
 def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
     """The whole outer bwrap: read-only root, the worktree and ~/.codex
     writable, a private /tmp, then the masks. Codex itself, not only the
-    commands it runs, can write nowhere else."""
+    commands it runs, can write nowhere else, and not in the git dir: the
+    runner's git reads its config and hooks once Codex has run."""
     wt = os.path.realpath(wt)
     main = main_checkout(wt)
     # A pid namespace: no process Codex starts outlives the run.
@@ -207,6 +233,8 @@ def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
     if main and main != wt:
         args += ["--ro-bind", main, main]  # back after /tmp, for a checkout there
     args += ["--bind", wt, wt]
+    for d in dict.fromkeys(os.path.realpath(d) for d in git_dirs(wt) if d):
+        args += ["--ro-bind", d, d]  # .git of a plain checkout is in wt
     os.makedirs(codex_home, exist_ok=True)
     args += ["--bind", os.path.realpath(codex_home), os.path.realpath(codex_home)]
     return args + mask_args(wt, codex)

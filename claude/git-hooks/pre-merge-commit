@@ -23,7 +23,6 @@ committed() { # committed <path in repo> <file>: the file is the executable one 
 
 chain() {
   local name=$1 self h top; shift
-  [ "${PIPELINEKIT_NO_REPO_HOOKS:-}" = 1 ] && return 0  # no repo hook: astra.py after a Codex run
   self=$(realpath "$0")
   top=$(git rev-parse --show-toplevel 2>/dev/null)
   for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$top/.githooks/$name"; do

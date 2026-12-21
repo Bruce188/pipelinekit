@@ -78,7 +78,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 ## Git hooks
 
-`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. With `PIPELINEKIT_NO_REPO_HOOKS=1` (set by `astra.py` for the commit after a Codex run; bash-guard refuses it for Claude) the repository's hooks are skipped and only the kit's checks run. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. With `PIPELINEKIT_NO_REPO_HOOKS=1` (set by `astra.py` for the commit after a Codex run; bash-guard refuses it for Claude) `commit-msg` and `pre-commit` skip the repository's hooks and run only the kit's checks; `pre-push` and `pre-merge-commit` have no such switch, since `astra.py` never pushes or merges. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
 
 | Hook | What it does |
 |------|--------------|
