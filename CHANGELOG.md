@@ -208,9 +208,14 @@ kit used to ship, so those parts are gone.
 - With the Codex CLI installed and signed in, the planner, builder and fixer
   run on GPT-6.3 Astra through Codex (`claude/skills/judge-loop/astra.py`);
   judges stay on Claude. Codex runs in the task's worktree with no network,
-  cannot write outside it or push, and an outer `bwrap` hides the
-  never-stage files from it. The runner commits its work through the git
-  hooks and refuses a never-stage path (`astra.never-stage`). Without Codex,
+  cannot write outside it or push. An outer `bwrap` makes the root
+  read-only, hides the ordinary folders of the home directory and the
+  secrets on the never-stage list in the worktree, the main checkout, two
+  levels of home and `~/.config/gh`; other files and the home's dot folders
+  stay readable. The runner commits its work through the kit's git hooks
+  with the repository's hooks and filters off, and refuses a never-stage
+  path (`astra.never-stage`) or a changed git hook (`astra.git-hook`). A
+  used-up window is read only from Codex's usage-limit error. Without Codex,
   signed out, out of the ChatGPT usage window, or without a working `bwrap`,
   the work stays on Opus and the session says why in one line; a task that
   runs out of the window continues on Opus from its last commit.

@@ -126,6 +126,8 @@ BLOCK = [
     "git config --global --unset core.hooksPath",
     "ALLOW_MAIN_PUSH=1 git push origin main",
     "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
+    "PIPELINEKIT_NO_REPO_HOOKS=1 git commit -m 'feat: x'",
+    "env PIPELINEKIT_NO_REPO_HOOKS=1 git push origin feat",
     "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/x'\" git commit -m 'feat: x'",
     # staging
     "git add .env",

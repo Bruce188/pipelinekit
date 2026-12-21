@@ -148,10 +148,10 @@ The choice is stored and shown by `status`; `brief --agents kit` or `brief --age
 
 Planner, builder and fixer run on GPT-6.3 Astra through Codex when it can take the work; judges stay on Claude. Before starting any of the three, run `python3 ~/.claude/skills/judge-loop/astra.py status`.
 
-- Exit 0: write the brief the kit agent would get to `docs/loops/<loop>/astra-<role>-r<N>.md` (`<role>` is `planner`, `builder` or `fixer`) and run `python3 ~/.claude/skills/judge-loop/astra.py run --role <role> --prompt-file <that file>`. It commits what Codex built; then run the project's checks and go on as with the kit agent.
+- Exit 0: write the brief the kit agent would get to `docs/loops/<loop>/astra-<role>-r<N>.md` (`<role>` is `planner`, `builder` or `fixer`) and run `python3 ~/.claude/skills/judge-loop/astra.py run --role <role> --prompt-file <that file>`. It commits what Codex built (for the planner: exit 0 means `plan.md` is written, nothing is committed); then run the project's checks and go on as with the kit agent.
 - Exit 3 (from `status` or `run`): start the kit agent (Opus) as now, and tell the user the printed `fallback:` line, or the `unavailable:` reason, in one line.
 - Exit 75 in the middle of a task: the ChatGPT usage window ran out. Start `kit-builder` (or `kit-planner`) with the same brief and "continue from <sha>", the commit the line names.
-- Exit 4 (no change, timed out, Codex failed): run it once more or report it; never switch a stuck task to Opus. Exit 5: a changed path is on the never-stage list; nothing was committed; tell the user.
+- Exit 4 (no change, no plan, timed out, Codex failed, a path needs a git filter): run it once more or report it; never switch a stuck task to Opus. Exit 5: a changed path is on the never-stage list, or Codex changed a git hook; nothing was committed; tell the user.
 
 The pull request body says which model built the change (the `Built by:` line of the ship skill).
 

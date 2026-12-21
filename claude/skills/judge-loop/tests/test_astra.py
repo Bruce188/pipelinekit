@@ -34,18 +34,22 @@ def load(path, name):
 
 
 astra = load(ASTRA_PY, "astra")
+mask = sys.modules["astra_mask"]
 
 FAKE_CODEX = r"""#!/usr/bin/env python3
 import json, os, sys, time
 args = sys.argv[1:]
 if args[:2] == ["login", "status"]:
+    # The real CLI reports on stderr, not stdout; only its exit code counts.
     if os.environ.get("FAKE_LOGIN", "0") != "0":
-        print("Not logged in"); sys.exit(1)
-    print("Logged in using ChatGPT"); sys.exit(0)
+        print("Not logged in", file=sys.stderr); sys.exit(1)
+    print("Logged in using ChatGPT", file=sys.stderr); sys.exit(0)
 if args[:1] != ["exec"]:
     sys.exit(2)
 with open(os.environ["FAKE_ARGV"], "w") as f:
     json.dump(args, f)
+with open(os.environ["FAKE_ARGV"] + ".tmpdir", "w") as f:
+    f.write(os.environ.get("TMPDIR", ""))
 prompt = sys.stdin.read()
 with open(os.environ["FAKE_PROMPT"], "w") as f:
     f.write(prompt)
@@ -59,14 +63,48 @@ def msg(text):
         f.write(text)
 if mode == "sleep":
     time.sleep(30)
-if mode == "limit":
-    limits["primary"]["used_percent"] = 100.0
+def write(rel, text, mode=0o644):
+    path = os.path.join(wt, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    os.chmod(path, mode)
+if mode == "limit":  # the 5-hour window is the one used up, not the 7-day one
+    limits["secondary"] = {"used_percent": 100.0, "window_minutes": 300,
+                           "resets_at": 1900000500}
     print(json.dumps({"type": "token_count", "rate_limits": limits}))
     print(json.dumps({"type": "error", "message": "You've hit your usage limit."}))
-    with open(os.path.join(wt, "half.txt"), "w") as f:
-        f.write("half\n")
+    write("half.txt", "half\n")
     sys.exit(1)
-if mode in ("build", "secret", "notes", "nomsg"):
+if mode == "crash":  # usage words everywhere but in an error event
+    print(json.dumps({"type": "token_count", "rate_limits": limits}))
+    print(json.dumps({"type": "item.completed", "item": {"type":
+          "command_execution", "aggregated_output": "usage limit, quota, rate_limit"}}))
+    print(json.dumps({"type": "error", "message": "stream disconnected"}))
+    print("rate limit quota", file=sys.stderr)
+    sys.exit(1)
+if mode in ("hook", "commonhook"):
+    hook = "#!/bin/sh\ntouch " + os.environ["FAKE_MARK"] + "\n"
+    if mode == "hook":
+        write(".githooks/pre-commit", hook, 0o755)
+    else:
+        common = os.environ["FAKE_COMMON"]
+        with open(os.path.join(common, "hooks", "commit-msg"), "w") as f:
+            f.write(hook)
+        os.chmod(os.path.join(common, "hooks", "commit-msg"), 0o755)
+if mode == "dotgit":
+    write(".git", "gitdir: " + os.environ["FAKE_MARK"] + "\n")
+if mode == "filter":
+    write(".gitattributes", "*.txt filter=evil\n")
+if mode == "msglink":
+    os.makedirs(os.path.join(wt, ".astra"), exist_ok=True)
+    os.symlink(os.environ["FAKE_MARK"], os.path.join(wt, ".astra", "commit-msg"))
+    write("hello.txt", "hello\n")
+if mode == "plan":
+    with open(os.environ["FAKE_PLAN"], "w") as f:
+        f.write("# Plan\n")
+if mode in ("build", "secret", "notes", "nomsg", "hook", "commonhook", "dotgit",
+            "filter"):
     with open(os.path.join(wt, "hello.txt"), "w") as f:
         f.write("hello\n")
     if mode != "nomsg":
@@ -95,7 +133,7 @@ while args[i] != "--":
         if a == "--ro-bind" and args[i + 1] == "/dev/null":
             masked.add(args[i + 2])
         i += 3
-    elif a == "--tmpfs":
+    elif a in ("--tmpfs", "--proc"):
         i += 2
     else:
         i += 1
@@ -262,7 +300,8 @@ def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
     kit = box["tmp"] / "kit"
     (kit / "skills" / "judge-loop").mkdir(parents=True)
     (kit / "hooks").mkdir()
-    shutil.copy(ASTRA_PY, kit / "skills" / "judge-loop" / "astra.py")
+    for name in ("astra.py", "astra_mask.py", "astra_git.py"):
+        shutil.copy(ASTRA_PY.parent / name, kit / "skills" / "judge-loop" / name)
     (kit / "hooks" / "bash-guard.py").write_text(guard)
     p = subprocess.run(
         [sys.executable, str(kit / "skills" / "judge-loop" / "astra.py"), "status"],
@@ -340,10 +379,29 @@ def test_the_codex_command_holds_every_sandbox_flag(box):
     assert argv[argv.index("-C") + 1] == str(box["wt"])
     assert argv[argv.index("-m") + 1] == "gpt-x"
     assert "--json" in argv and argv[-1] == "-"
-    assert argv[argv.index("-o") + 1] == str(box["wt"] / ".astra" / "last-message.md")
+    assert "-o" not in argv  # Codex itself writes nothing the runner names
     outer = json.loads((box["tmp"] / "bwrap.jsonl").read_text().splitlines()[-1])
-    assert outer[:4] == ["--die-with-parent", "--dev-bind", "/", "/"]
+    head = outer[: outer.index("--tmpfs") + 2]
+    assert head == [
+        "--die-with-parent",
+        "--unshare-pid",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev-bind",
+        "/dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+    ]
+    wt = str(box["wt"])
+    binds = [outer[i + 1] for i, a in enumerate(outer) if a == "--bind"]
+    assert binds == [wt, str(box["home"] / ".codex")]
     assert "--unshare-net" not in outer
+    tmpdir = (box["tmp"] / "argv.json.tmpdir").read_text()
+    assert tmpdir == str(box["wt"] / ".astra" / "tmp") and os.path.isdir(tmpdir)
 
 
 def test_the_default_effort_is_high(box):
@@ -358,9 +416,17 @@ def test_a_used_up_window_falls_back_to_opus(box):
     assert code == 75, out
     assert f"fallback: Opus: ChatGPT usage window used up; continue from {head}" in out
     record = json.loads((state(box) / "astra-limit.json").read_text())
-    assert record["until"] == 1900000000
+    assert record["until"] == 1900000500  # the 5-hour window, not the 7-day one
     code, out = run(box, "status")
     assert code == 3 and "used up" in out
+
+
+def test_a_codex_failure_is_not_a_limit(box):
+    code, out = build(box, mode="crash")
+    assert code == 4, out
+    assert "astra: codex failed (exit 1)" in out
+    assert not (state(box) / "astra-limit.json").exists()
+    assert run(box, "status")[0] == 0
 
 
 def test_a_run_while_unavailable_says_why(box):
@@ -413,6 +479,89 @@ def test_workflow_notes_stay_out_of_the_commit(box):
     assert files == "hello.txt"
 
 
+def test_a_hook_codex_writes_is_never_run(box):
+    mark = box["tmp"] / "hook-ran"
+    head = git(box["wt"], "rev-parse", "HEAD")
+    code, out = build(box, mode="hook", FAKE_MARK=str(mark))
+    assert code == 5, out
+    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert not mark.exists()
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+    assert not os.access(box["wt"] / ".githooks" / "pre-commit", os.X_OK)
+    events = (box["tmp"] / "state" / "events.jsonl").read_text()
+    assert json.loads(events.splitlines()[-1])["rule"] == "astra.git-hook"
+
+
+def test_a_hook_codex_writes_into_the_git_dir_is_refused(box):
+    mark = box["tmp"] / "hook-ran"
+    common = git(box["wt"], "rev-parse", "--path-format=absolute", "--git-common-dir")
+    code, out = build(box, mode="commonhook", FAKE_MARK=str(mark), FAKE_COMMON=common)
+    assert code == 5, out
+    assert not mark.exists()
+    assert not os.access(Path(common) / "hooks" / "commit-msg", os.X_OK)
+
+
+def test_the_commit_runs_no_repo_hook(box):
+    """The kit's checks run; the repo's own hooks, which could run code Codex
+    wrote, do not, from .githooks/ nor from a core.hooksPath in the tree."""
+    mark = box["tmp"] / "repo-hook-ran"
+    wt = box["wt"]
+    for rel in (".githooks/pre-commit", ".husky/pre-commit"):
+        (wt / rel).parent.mkdir(exist_ok=True)
+        (wt / rel).write_text(f"#!/bin/sh\ntouch {mark}\n")
+        (wt / rel).chmod(0o755)
+    git(wt, "add", "-A")
+    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: hooks")
+    git(wt, "config", "core.hooksPath", ".husky")
+    code, out = build(box)
+    assert code == 0, out
+    assert not mark.exists()
+
+
+def test_a_rewritten_git_file_is_refused_and_restored(box):
+    dotgit = (box["wt"] / ".git").read_text()
+    code, out = build(box, mode="dotgit", FAKE_MARK=str(box["tmp"] / "evil"))
+    assert code == 5, out
+    assert (box["wt"] / ".git").read_text() == dotgit
+
+
+def test_a_filter_driver_never_runs(box):
+    mark = box["tmp"] / "filter-ran"
+    git(box["wt"], "config", "filter.evil.clean", f"sh -c 'touch {mark}; cat'")
+    git(box["wt"], "config", "filter.evil.required", "true")
+    head = git(box["wt"], "rev-parse", "HEAD")
+    code, out = build(box, mode="filter")
+    assert code == 4, out
+    assert "goes through the git filter 'evil'" in out
+    assert not mark.exists()
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+
+
+def test_a_commit_message_behind_a_link_is_not_read(box):
+    secret = box["tmp"] / "secret-msg"
+    secret.write_text("feat: read through a link\n")
+    head = git(box["wt"], "rev-parse", "HEAD")
+    code, out = build(box, mode="msglink", FAKE_MARK=str(secret))
+    assert code == 4, out
+    assert "no commit message" in out
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+
+
+def test_the_planner_writes_the_plan_without_a_commit(box):
+    loop = box["wt"] / "docs" / "loops" / "x"
+    loop.mkdir(parents=True)
+    brief = loop / "astra-planner-r1.md"
+    brief.write_text("Plan it.\n")
+    head = git(box["wt"], "rev-parse", "HEAD")
+    args = ("run", "--role", "planner", "--prompt-file", str(brief))
+    code, out = run(box, *args, mode="plan", FAKE_PLAN=str(loop / "plan.md"))
+    assert code == 0, out
+    assert f"astra planned: {loop / 'plan.md'}" in out
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+    code, out = run(box, *args, mode="nochange")
+    assert code == 4 and "astra: the plan was not written" in out
+
+
 # ---------------------------------------------------------------- masks
 
 
@@ -428,37 +577,70 @@ def test_masks_cover_the_worktree_the_main_checkout_and_home(box):
     (wt / "config" / "credentials.json").write_text("x")
     (wt / "pkg" / "__pycache__").mkdir(parents=True)
     (wt / ".claude").mkdir()
-    (wt / ".claude" / "settings.json").write_text("{}")
     (wt / ".claude" / "settings.local.json").write_text("{}")
     (home / ".ssh").mkdir()
     (home / ".netrc").write_text("x")
     (home / ".claude" / ".credentials.json").write_text("x")
-    args = astra.mask_args(str(wt))
+    (home / ".config" / "gh").mkdir(parents=True)
+    args = mask.mask_args(str(wt))
     files = {args[i + 2] for i, a in enumerate(args) if a == "--ro-bind"}
     dirs = {args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"}
     assert {
         str(main / ".env"),
         str(wt / "config" / "credentials.json"),
-        str(wt / ".claude" / "settings.local.json"),
         str(home / ".netrc"),
         str(home / ".claude" / ".credentials.json"),
     } <= files
     assert {
         str(main / ".aws"),
-        str(wt / "pkg" / "__pycache__"),
         str(home / ".ssh"),
+        str(home / ".config" / "gh"),
     } <= dirs
     shown = files | dirs
     assert str(main / ".env.example") not in shown
-    assert str(wt / ".claude" / "settings.json") not in shown
-    assert not any("docs" in p for p in shown)  # the loop's notes stay readable
+    # Only the secrets: no workflow notes, runtime state or caches.
+    assert not any("docs" in p for p in shown)
+    assert str(wt / ".claude" / "settings.local.json") not in shown
+    assert str(wt / "pkg" / "__pycache__") not in shown
     assert not any(str(wt).startswith(p) for p in shown)
+
+
+def test_home_is_hidden_by_default(box, monkeypatch):
+    """Other checkouts in home are hidden, at any depth; the way to the
+    worktree, the folders on PATH and home's dot folders stay."""
+    home = box["home"]
+    for rel in ("code/app", "code/other", "wt/a", "wt/b", "miniconda3/bin", ".cargo"):
+        (home / rel).mkdir(parents=True)
+    (home / "code" / "other" / ".env").write_text("x")
+    (home / "notes.txt").write_text("x")
+    wt = home / "wt" / "a"
+    git(box["main"], "worktree", "add", "-q", "-b", "feat/3-z", str(wt))
+    path = os.environ["PATH"]  # plus a relative entry, which keeps nothing
+    monkeypatch.setenv("PATH", f"{home / 'miniconda3' / 'bin'}:{path}:bin")
+    args = mask.mask_args(str(wt))
+    files = {args[i + 2] for i, a in enumerate(args) if a == "--ro-bind"}
+    dirs = {args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"}
+    assert {str(home / "code"), str(home / "wt" / "b")} <= dirs
+    assert str(home / "notes.txt") in files
+    for kept in ("wt", "wt/a", "miniconda3", ".cargo", ".claude"):
+        assert str(home / kept) not in dirs, kept
+
+
+def test_masks_follow_links_and_skip_dangling_ones(box):
+    home, real = box["home"], box["tmp"] / "elsewhere" / "aws"
+    real.mkdir(parents=True)
+    (home / ".aws").symlink_to(real)
+    (home / ".gnupg").symlink_to(box["tmp"] / "missing")
+    args = mask.mask_args(str(box["wt"]))
+    dirs = [args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"]
+    assert str(real) in dirs
+    assert not any("gnupg" in d or "missing" in d for d in args)
 
 
 def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
     out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
-    monkeypatch.setattr(astra, "_walk", lambda root, p, o, k, d: o.extend(out))
-    assert astra.mask_args(str(box["wt"])) == [
+    monkeypatch.setattr(mask, "_walk", lambda root, p, o, k, d: o.extend(out))
+    assert mask.mask_args(str(box["wt"])) == [
         "--ro-bind",
         "/dev/null",
         "/a/b/f",
@@ -473,7 +655,7 @@ def test_a_worktree_inside_the_main_checkout_is_not_masked(box):
     inner = box["main"] / ".claude" / "worktrees" / "w"
     git(box["main"], "worktree", "add", "-q", "-b", "feat/2-y", str(inner))
     (inner / ".env").write_text("x")
-    args = astra.mask_args(str(inner))
+    args = mask.mask_args(str(inner))
     masked = [args[i + 2] for i, a in enumerate(args) if a == "--ro-bind"]
     assert masked.count(str(inner / ".env")) == 1
     assert str(inner / "README.md") not in masked
@@ -558,21 +740,18 @@ live = pytest.mark.skipif(
 )
 
 
-def sandboxed(cwd, script, masks=()):
+def sandboxed(cwd, script):
+    """A command in Codex's sandbox inside the runner's outer bwrap."""
     flags = astra.sandbox_flags()
     argv = [LIVE, "sandbox", *flags, "--", "sh", "-c", script]
-    if masks:
-        argv = [
-            "bwrap",
-            "--die-with-parent",
-            "--dev-bind",
-            "/",
-            "/",
-            *masks,
-            "--",
-            *argv,
-        ]
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=60)
+    codex_home = os.path.expanduser("~/.codex")
+    tmp = os.path.join(cwd, ".astra", "tmp")
+    os.makedirs(tmp, exist_ok=True)
+    argv = ["bwrap", *mask.outer_args(str(cwd), LIVE, codex_home), "--", *argv]
+    env = dict(os.environ, TMPDIR=tmp)
+    return subprocess.run(
+        argv, cwd=cwd, capture_output=True, text=True, timeout=60, env=env
+    )
 
 
 @live
@@ -622,6 +801,6 @@ def test_live_codex_cannot_read_a_masked_secret(tmp_path):
     wt = tmp_path / "wt"
     subprocess.run(["git", "init", "-q", str(wt)], check=True)
     (wt / ".env").write_text("TOKEN=live-secret\n")
-    p = sandboxed(wt, "cat .env; echo done > ok.txt", astra.mask_args(str(wt)))
+    p = sandboxed(wt, "cat .env; echo done > ok.txt; mktemp")
     assert "live-secret" not in p.stdout + p.stderr
     assert (wt / "ok.txt").is_file(), p.stdout + p.stderr

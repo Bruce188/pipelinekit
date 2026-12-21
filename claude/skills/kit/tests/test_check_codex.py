@@ -33,6 +33,12 @@ def home(tmp_path, monkeypatch):
     (tmp_path / ".claude").mkdir()
 
 
+SCOPE = (
+    "Codex can read the files outside your home folder and its dot folders; "
+    "your other home folders and the never-stage secrets are hidden"
+)
+
+
 def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
     got = lines(
         tmp_path, monkeypatch, state("ok", usage="40% of the 7-day window used")
@@ -43,6 +49,7 @@ def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
         "GPT-6.3 Astra through Codex; judges stay on Claude",
     ) in got
     assert ("info", "Codex usage: 40% of the 7-day window used") in got
+    assert ("info", SCOPE) in got
 
 
 @pytest.mark.parametrize(

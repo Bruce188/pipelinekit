@@ -1,0 +1,212 @@
+"""What the outer bwrap of astra.py hides from Codex. Stdlib only.
+
+The root is mounted read-only and /tmp is a private, empty tmpfs; only the
+worktree and ~/.codex can be written. In the home directory the default is
+deny: its ordinary (not dot) folders and files are hidden, except the ones on
+the way to the worktree and the main checkout and the ones that hold a PATH
+entry, and beside those folders every other entry is hidden as well. Dot
+folders stay (tools and their settings), with the secrets in them hidden.
+The secret part of the never-stage list is hidden in the worktree, in the
+main checkout and two levels deep in home, and ~/.config/gh (the gh token).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
+# Never walked: git's own files, and package trees too big to walk each run.
+# ponytail: a secret inside node_modules stays readable; mask it if that matters.
+SKIP_DIRS = {".git", "node_modules"}
+HOME_DEPTH = 2  # ~/.ssh, ~/.netrc, ~/.claude/.credentials.json, ~/.kube/config
+HOME_EXTRA = (".config/gh",)  # secrets that are not on the never-stage list
+SECRET_SECTION = re.compile(r"secret|credential", re.I)
+
+
+def _guard():
+    """bash-guard.py itself, so both decide never-stage the same way."""
+    spec = importlib.util.spec_from_file_location(
+        "kit_bash_guard", os.path.join(KIT, "hooks", "bash-guard.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    never_stage = _guard().never_stage
+except (Exception, SystemExit):  # a missing or broken guard: status says so
+    never_stage = None
+
+
+def claude_home() -> str:
+    return os.environ.get("CLAUDE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".claude"
+    )
+
+
+def list_path() -> str | None:
+    for path in (
+        os.path.join(claude_home(), "config", "never-stage.txt"),
+        os.path.join(KIT, "config", "never-stage.txt"),
+    ):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def is_note(pattern: str) -> bool:
+    """Local workflow notes: never committed, but the loop's agents read them."""
+    pattern = pattern.lstrip("!")
+    return pattern.startswith("docs/") or pattern == "whats-next.md"
+
+
+def patterns(secret: bool = False) -> list[str]:
+    """The never-stage list; with secret, only its secrets and credentials
+    sections (a list without such sections: everything but the notes)."""
+    path = list_path()
+    if not path:
+        return []
+    rows, section = [], ""
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.strip()
+            if ln.startswith("#"):
+                section = ln
+            elif ln:
+                rows.append((section, ln))
+    if not secret:
+        return [p for _, p in rows]
+    hits = [p for s, p in rows if SECRET_SECTION.search(s)]
+    return hits or [p for _, p in rows if not is_note(p)]
+
+
+def _mask(path: str, out: list[str]) -> None:
+    """Hide one path: bwrap mounts on the link's target, which must exist."""
+    real = os.path.realpath(path)
+    if os.path.isdir(real):
+        out += ["--tmpfs", real]
+    elif os.path.isfile(real):
+        out += ["--ro-bind", "/dev/null", real]
+
+
+def _walk(root: str, pats: list[str], out: list[str], keep: str, depth: int) -> None:
+    for cur, dirs, files in os.walk(root):
+        rel = os.path.relpath(cur, root)
+        rel = "" if rel == "." else rel
+        level = rel.count("/") + 1 if rel else 0
+        descend = []
+        for d in sorted(dirs):
+            path, r = os.path.join(cur, d), f"{rel}/{d}" if rel else d
+            if d in SKIP_DIRS or (path == keep and root != keep):
+                continue  # the worktree is walked as its own root
+            hit = never_stage(r + "/", pats)
+            holds_keep = keep == path or keep.startswith(path + "/")
+            if hit and hit.endswith("/") and not holds_keep:
+                _mask(path, out)
+            elif depth < 0 or level + 1 < depth:
+                descend.append(d)
+        dirs[:] = descend
+        for name in sorted(files):
+            path, r = os.path.join(cur, name), f"{rel}/{name}" if rel else name
+            if never_stage(r, pats):
+                _mask(path, out)
+
+
+def _under(child: str, parent: str) -> bool:
+    return child == parent or child.startswith(parent + "/")
+
+
+def hide_home(home: str, keep: list[str], tools: list[str]) -> list[str]:
+    """Deny by default: home's ordinary entries the task does not need."""
+    out: list[str] = []
+    stack = [home]
+    while stack:
+        cur = stack.pop()
+        try:
+            names = sorted(os.listdir(cur))
+        except OSError:
+            continue
+        for name in names:
+            if cur == home and name.startswith("."):
+                continue  # dot folders: tools and settings; secrets masked apart
+            real = os.path.realpath(os.path.join(cur, name))
+            if any(_under(t, real) for t in tools):
+                continue  # holds a PATH entry: kept whole
+            if any(_under(k, real) for k in keep):
+                if real not in keep:
+                    stack.append(real)  # on the way: hide what is beside it
+                continue
+            # ponytail: a sibling the build reads by a relative path (../lib)
+            # is hidden too; bind it back here if a project needs one.
+            _mask(real, out)
+    return out
+
+
+def main_checkout(wt: str) -> str | None:
+    p = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=wt,
+        capture_output=True,
+        text=True,
+    )
+    common = p.stdout.strip() if p.returncode == 0 else ""
+    if common and os.path.basename(common) == ".git":
+        return os.path.realpath(os.path.dirname(common))
+    return None
+
+
+def tool_dirs(codex: str | None) -> list[str]:
+    """Absolute PATH entries and the folder of the codex binary, resolved."""
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)]
+    if codex:
+        dirs.append(os.path.dirname(os.path.realpath(codex)))
+    return [os.path.realpath(d) for d in dirs]
+
+
+def mask_args(wt: str, codex: str | None = None) -> list[str]:
+    """bwrap arguments that hide home's other entries and every secret."""
+    wt = os.path.realpath(wt)
+    pats = patterns(secret=True)
+    out: list[str] = []
+    _walk(wt, pats, out, wt, -1)
+    main = main_checkout(wt)
+    if main and main != wt:
+        _walk(main, pats, out, wt, -1)
+    home = os.path.realpath(os.path.expanduser("~"))
+    if home != wt:
+        _walk(home, pats, out, wt, HOME_DEPTH)
+        out += hide_home(home, [k for k in (wt, main) if k], tool_dirs(codex))
+    for extra in HOME_EXTRA:
+        _mask(os.path.join(home, extra), out)
+    # Files first, then directories deepest first: a mount under a directory
+    # that is already an empty tmpfs would find no target and stop bwrap.
+    files = {out[i + 2] for i, a in enumerate(out) if a == "--ro-bind"}
+    dirs = {out[i + 1] for i, a in enumerate(out) if a == "--tmpfs"}
+    args: list[str] = []
+    for f in sorted(files):
+        args += ["--ro-bind", "/dev/null", f]
+    for d in sorted(dirs, key=lambda d: (-d.count("/"), d)):
+        args += ["--tmpfs", d]
+    return args
+
+
+def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
+    """The whole outer bwrap: read-only root, the worktree and ~/.codex
+    writable, a private /tmp, then the masks. Codex itself, not only the
+    commands it runs, can write nowhere else."""
+    wt = os.path.realpath(wt)
+    main = main_checkout(wt)
+    # A pid namespace: no process Codex starts outlives the run.
+    args = ["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/"]
+    args += ["--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    if main and main != wt:
+        args += ["--ro-bind", main, main]  # back after /tmp, for a checkout there
+    args += ["--bind", wt, wt]
+    os.makedirs(codex_home, exist_ok=True)
+    args += ["--bind", os.path.realpath(codex_home), os.path.realpath(codex_home)]
+    return args + mask_args(wt, codex)

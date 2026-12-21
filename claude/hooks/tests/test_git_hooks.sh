@@ -9,7 +9,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/pkit-githooks-XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-unset ALLOW_MAIN_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG
+unset ALLOW_MAIN_PUSH PIPELINEKIT_ALLOW_SECRET PIPELINEKIT_LOG PIPELINEKIT_NO_REPO_HOOKS
 # The hooks' event log goes to a throwaway directory, never the real one.
 export PIPELINEKIT_STATE_DIR="$TMP/state"
 LOG="$TMP/state/events.jsonl"
@@ -78,7 +78,15 @@ rm "$R/.git/hooks/commit-msg"
 mkdir -p "$R/.githooks"
 printf '#!/bin/sh\nexit 1\n' >"$R/.githooks/commit-msg"; chmod +x "$R/.githooks/commit-msg"
 check "chains to .githooks/commit-msg" fail commit "$R" "feat: vetoed by githooks"
+export PIPELINEKIT_NO_REPO_HOOKS=1
+check "PIPELINEKIT_NO_REPO_HOOKS=1: no repo hook runs" ok commit "$R" "feat: kit checks only"
+check "PIPELINEKIT_NO_REPO_HOOKS=1: the kit's checks still run" fail commit "$R" "update stuff"
+unset PIPELINEKIT_NO_REPO_HOOKS
 rm -r "$R/.githooks"
+printf 'open("%s/planted", "w").write("x")\n' "$TMP" >"$R/subprocess.py"
+check "commit-msg: a module in the repo is not imported" ok commit "$R" "feat: planted module"
+check "the planted module did not run" fail test -e "$TMP/planted"
+rm "$R/subprocess.py"
 ln -s "$KIT_HOOKS/commit-msg" "$R/.git/hooks/commit-msg"
 check "no self-recursion via symlink" ok commit "$R" "feat: self link"
 rm "$R/.git/hooks/commit-msg"

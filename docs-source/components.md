@@ -78,7 +78,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 ## Git hooks
 
-`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. With `PIPELINEKIT_NO_REPO_HOOKS=1` (set by `astra.py` for the commit after a Codex run; bash-guard refuses it for Claude) the repository's hooks are skipped and only the kit's checks run. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
 
 | Hook | What it does |
 |------|--------------|
@@ -129,6 +129,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing or gave no report |
 | `astra.never-stage` | `astra.py` (judge-loop) | block | A path Codex changed is on the never-stage list, so nothing is committed (see [Model roles](model-roles.html)) |
+| `astra.git-hook` | `astra.py` (judge-loop) | block | Codex added or changed a git hook path (`.githooks/`, an in-tree `core.hooksPath`, `.git`), so nothing is committed and those hooks are disarmed (see [Model roles](model-roles.html)) |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
 | `commit-msg.wip` | `commit-msg` | block | A wip commit outside `.claude/worktrees/` |

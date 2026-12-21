@@ -12,6 +12,10 @@ import os
 import subprocess
 
 ROLES = "planner, builder and fixer"
+SCOPE = (
+    "Codex can read the files outside your home folder and its dot folders; "
+    "your other home folders and the never-stage secrets are hidden"
+)
 FIX = "python3 ~/.claude/skills/judge-loop/astra.py agents-md"
 
 
@@ -60,6 +64,7 @@ def check_codex(c) -> None:
             f"Codex available: {ROLES} run on {astra.MODEL_NAME} through Codex; "
             "judges stay on Claude",
         )
+        c.add("codex", "info", SCOPE)
     elif st["kind"] == "protect":
         c.add("codex", "info", f"this machine stays on Opus: {st['reason']}")
     else:
