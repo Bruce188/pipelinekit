@@ -133,6 +133,42 @@ def test_part_of_an_issue_leaves_its_criteria_open(sb):
     assert [row[2] for row in sb.calls("issue view")] == ["2"]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "- [x] export \\` quoted\n- [ ] download CSV\n- [x] the \\` key\n",
+        "- [x] the ` key\n- [ ] download CSV\n- [x] then ` again\n",
+    ],
+)
+def test_a_stray_backtick_does_not_hide_a_criterion(sb, body):
+    sb.passed()
+    criteria(sb, body)
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail" and '"download CSV"' in found["detail"]
+    assert refused(sb, "criteria", 1).returncode == 1
+    assert not sb.calls("pr merge")
+
+
+@pytest.mark.parametrize(
+    ("body", "state", "read"),
+    [
+        ("Part of #1", "pass", []),
+        ("Part of #1\nCloses #2", "fail", ["2"]),
+        ("A change.", "fail", ["1"]),
+    ],
+)
+def test_into_another_branch_the_branch_and_body_issues_count(sb, body, state, read):
+    sb.state(
+        pr=sb.pr(baseRefName="release/1", body=body, closingIssuesReferences=[]),
+        criteria={str(n): {"body": "- [ ] later"} for n in (1, 2)},
+    )
+    found = gate(sb, "criteria")
+    assert found["state"] == state, found
+    assert [row[2] for row in sb.calls("issue view")] == read
+    if not read:
+        assert found["detail"].startswith("part of #1")
+
+
 def test_an_unreadable_issue_fails_the_gate(sb):
     sb.state(criteria_error="HTTP 502")
     found = gate(sb, "criteria")
@@ -217,6 +253,9 @@ PARKED = "# Report\n\n## F3 (note)\nThe footer is grey.\n\n## Summary\nfine\n"
         PARKED + "- [ ] F3: filed as #12\n",
         "## F3\n- [ ] # comment is preserved\n\nSeverity: note",
         "## F3\n- [ ] # F4 is a literal title\n\nSeverity: note",
+        "| F3 | Slow export | `note` |\n",
+        "| F3 | Slow export | **note** |\n",
+        "- F3 (`note`): slow export\n",
     ],
 )
 def test_a_parked_finding_blocks_the_pass(sb, found):

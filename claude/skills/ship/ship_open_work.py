@@ -44,8 +44,8 @@ FINDING_PREFIX = re.compile(
 FINDING_START = re.compile(rf"(?:\*\*|__)?{FINDING_ID}(?![\w-])")
 HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
 PARKED = re.compile(
-    r"\bseverity\b\W{0,6}note\b|[(\[]note[)\]]|\bF\d{1,4}\W{1,6}note\b"
-    r"|\|[ \t]*note[ \t]*\|"
+    r"\bseverity\b\W{0,6}note\b|[(\[][`*_]{0,2}note[`*_]{0,2}[)\]]"
+    r"|\bF\d{1,4}\W{1,6}note\b|\|[ \t]*[`*_]{0,2}note[`*_]{0,2}[ \t]*\|"
     r"|\bout of (?:the )?scope\b|\boutside (?:of )?(?:the )?(?:issue'?s? )?scope\b",
     re.I,
 )
