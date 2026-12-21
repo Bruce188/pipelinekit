@@ -769,13 +769,13 @@ def rewrite(sb, **fields):
     (sb.work / FOLDER / "state.json").write_text(json.dumps(st))
 
 
-def judge_round(sb, score):
+def judge_round(sb, score, **fields):
     """brief, the answer file, save, round: the loop's exit code."""
     ok(loop(sb, "brief"))
     n = record(sb)["pending"]["round"]
     folder = sb.work / FOLDER / "judge" / "in"
     folder.mkdir(parents=True, exist_ok=True)
-    data = dict(ANSWERS[score], dimensions={"fit": score})
+    data = dict(ANSWERS[score], dimensions={"fit": score}, **fields)
     (folder / f"r{n}_general.txt").write_text(json.dumps(data))
     ok(loop(sb, "save", "general"))
     return loop(sb, "round").returncode
@@ -900,6 +900,25 @@ def repo_text(rel):
     return repo_file(ROOT / rel).read_text()
 
 
+@pytest.mark.parametrize(
+    ("rel", "table"),
+    [
+        ("README.md", r"(?:^\|.*\n)+"),
+        ("docs-source/components.md", r"(?:^\|.*\n)+"),
+        ("documentation/components.html", r"<table\b[^>]*>[\s\S]*?</table>"),
+    ],
+)
+def test_owner_decides_is_listed_with_the_judge_and_merge_settings(rel, table):
+    settings = (
+        "Judge to 10:",
+        "Judge to the cap:",
+        "Owner decides:",
+        "Merges: ask first",
+    )
+    tables = re.findall(table, repo_text(rel), re.M)
+    assert any(all(setting in block for setting in settings) for block in tables)
+
+
 def test_the_components_page_says_where_an_off_line_counts():
     source = repo_text("docs-source/components.md")
     row = next(r for r in source.splitlines() if r.startswith("| `judged` |"))
@@ -973,6 +992,82 @@ OWNER = [{"key": "Owner decides", "value": ["money"], "where": "CLAUDE.md:1"}]
 
 def owned(kind="money", **over):
     return {**item("improvement", **over), "owner_kind": kind}
+
+
+@pytest.fixture
+def stopped(real):
+    sb = real
+    line = "Owner decides: money\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
+    start(sb, "--panel", "single")
+    nits = [dict(finding(i, "nit"), owner_kind="none") for i in ("I1", "I2")]
+    assert judge_round(sb, 9, improvements=nits) == 0
+    assert record(sb)["outcome"] == "budget"
+    ok(sb.ship("record", "--result", "pass", "--release", "no"))
+    return sb
+
+
+def test_merge_refuses_open_items_without_issues(stopped):
+    sb = stopped
+    assert "2 follow-ups without an issue" in ok(loop(sb, "finish"), 3).stdout
+    assert "leftovers --file" in last_line(refused(sb, "linked", 1))
+
+
+def test_listing_issues_does_not_replace_finishing_the_loop(stopped):
+    sb = stopped
+    ok(loop(sb, "leftovers", "--file"))
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    assert "loop.py finish" in last_line(refused(sb, "linked", 1))
+
+
+def test_finish_must_cover_each_open_item_and_later_item(sb):
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    sb.judged(
+        outcome="budget",
+        switches=OWNER,
+        items={"general:I1": dict(item("improvement"), issue=101)},
+        later=[{"role": "general", "id": "L1", "issue": 102}],
+        finished={"commit": sb.head(), "issues": [101]},
+    )
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    rewrite(sb, finished={"commit": sb.head(), "issues": [101, 102]})
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_follow_ups_can_link_to_issues_in_this_repository(sb):
+    sb.judged(
+        outcome="budget",
+        switches=OWNER,
+        items={
+            "general:I1": dict(item("improvement"), issue=101),
+            "general:I2": dict(item("improvement"), issue=102),
+        },
+        finished={"commit": sb.head(), "issues": [101, 102]},
+    )
+    body = "Closes #1\nFollow-ups: o/r#101, https://github.com/o/r/issues/102"
+    sb.state(pr=sb.pr(body=body.replace("o/r", "else/where")))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    sb.state(pr=sb.pr(body=body))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped):
+    sb = stopped
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Follow-up: #101 open item [general I1]" in report
+    assert "Follow-up: #102 open item [general I2]" in report
+    why = last_line(refused(sb, "linked", 1))
+    assert "#101" in why and "#102" in why
+
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #1020\n<!-- #102 -->"))
+    why = last_line(refused(sb, "linked", 1))
+    assert "#102" in why and "#101" not in why
+
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    ok(sb.ship("merge", "--grace", "0"))
+    assert len(sb.calls("pr merge")) == 1
+    assert [call[2] for call in sb.calls("issue view") if call[-1] == "state"] == ["1"]
 
 
 def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):

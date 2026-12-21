@@ -99,6 +99,9 @@ elif kind == ["pr", "merge"]:
     if state.get("on_merge"):
         import subprocess
         subprocess.run(state["on_merge"], check=True)
+elif kind == ["pr", "list"] and "--head" in args and "all" in args:
+    pr = state.get("pr")
+    print(json.dumps([pr] if pr and pr["headRefName"] in args else []))
 elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
@@ -118,6 +121,13 @@ elif kind == ["pr", "edit"]:
         body = f.read()
     with open(os.path.join(d, "edits.jsonl"), "a") as f:
         f.write(json.dumps({"number": args[2], "body": body}) + "\n")
+elif kind == ["issue", "create"]:
+    issues = state.setdefault("issues", {})
+    n = max([100, *map(int, issues)]) + 1
+    issues[str(n)] = "OPEN"
+    with open(os.path.join(d, "state.json"), "w") as f:
+        json.dump(state, f)
+    print(f"https://github.com/o/r/issues/{n}")
 elif kind == ["issue", "view"]:
     if state.get("issue_error"):
         sys.exit(state["issue_error"])

@@ -1426,7 +1426,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>linked</code></td>
-<td>GitHub closes every issue named on this merge, or another branch is the base: <a href="installation.html#issue-links">Issue links</a></td>
+<td>GitHub closes the issues this pull request resolves, or another branch is the base. When <code>Owner decides:</code> applies and the loop stops below 10, the pull request must also list the follow-up issues for open items. See <a href="installation.html#issue-links">Issue links</a></td>
 </tr>
 <tr>
 <td><code>review</code></td>
@@ -1574,11 +1574,15 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 </tr>
 <tr>
 <td><code>Owner decides: money, security</code></td>
-<td>Kinds of item that wait for the owner: the judges tag each item with one, or <code>none</code>; an open item of one keeps the pull request open when the loop ends with items left; the other open items become issues and it merges</td>
+<td>Judges tag each item with a named kind or <code>none</code>. An open item of a named kind keeps the pull request open for the owner. If only other items remain, file one issue per item and list each number in the closing report and pull request body before merging</td>
+</tr>
+<tr>
+<td><code>Merges: ask first</code></td>
+<td>Ask before merging any pull request. This setting also counts in the checkout. See <a href="#shipping-a-pull-request">Shipping a pull request</a></td>
 </tr>
 </tbody>
 </table>
-<p>A line counts in the project's <code>CLAUDE.md</code> or <code>.claude/CLAUDE.md</code> once it is on the base branch (the branch pull requests go to), and in <code>~/.claude/CLAUDE.md</code>; the first one found wins, in that order. A line only in your checkout is named and not used. <code>~/.claude/CLAUDE.md</code> is read through a link, as Claude Code reads it, so one kept in a dotfiles repository counts; it is opened without waiting, and one that cannot be read (a named pipe, a folder, a link to nothing, over 1 MB) is named in one line and not used. The loop's own files are never read through a link. The installer replaces <code>~/.claude/CLAUDE.md</code> after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.</p>
+<p>A judge or stack setting counts in the project's <code>CLAUDE.md</code> or <code>.claude/CLAUDE.md</code> once it is on the base branch (the branch pull requests go to), and in <code>~/.claude/CLAUDE.md</code>; the first one found wins, in that order. A line only in your checkout is named and not used. <code>~/.claude/CLAUDE.md</code> is read through a link, as Claude Code reads it, so one kept in a dotfiles repository counts; it is opened without waiting, and one that cannot be read (a named pipe, a folder, a link to nothing, over 1 MB) is named in one line and not used. The loop's own files are never read through a link. The installer replaces <code>~/.claude/CLAUDE.md</code> after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.</p>
 <p>The two scope lines count only in the project's file on the base branch and name paths in backticks or kinds of work (<code>plans</code>, <code>builds</code>); <code>loop.py start</code> prints which one applies and why. Without a matching line a loop keeps to the budget, and going past it asks the user. A loop never takes another loop's line as its own.</p>
 <p>Weighted tokens are 5 x output + fresh input + 0.1 x cache read. <code>loop.py start</code> estimates the judges' cost from the input's size, the panel and the rounds, and cuts the rounds to fit the token budget; <code>status</code> shows the cost so far. When the next round would pass the budget, the loop stops as <code>spent</code> and the skill asks whether to spend more (<code>loop.py resume --tokens N</code>), take the work or end it. A <code>start</code> on work already judged asks first what decision a new result would change (<code>--rejudge</code>). Given the plan usage, <code>brief</code> starts no wave that, at the last round of its panel plus a quarter, does not fit; the loop waits until a <code>brief</code> whose usage fits, or <code>resume --note</code>.</p>
 <p>Before round 1 the read-only <code>kit-sweeper</code>, on the builder's model, lists slips in <code>sweep.md</code> (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. <code>start --no-sweep</code> skips it.</p>

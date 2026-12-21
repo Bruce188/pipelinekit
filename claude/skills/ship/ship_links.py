@@ -44,7 +44,8 @@ KEYWORDS = (
 INFLECTED = re.compile(r"(?:clos|fix|resolv)(?:e|es|ed|ing|s)?")
 # ...or a near miss of one: same first letter, length within one, this alike.
 NEAR = 0.85
-ISSUE = r"#(?P<n>\d{1,9})(?![\w-])"
+ISSUE_NUMBER = r"(?P<n>\d{1,9})(?![\w-])"
+ISSUE = "#" + ISSUE_NUMBER
 # `Closes #4` and the issues listed after it, which GitHub does not close:
 # `Closes #4, #5` and `Fixes #4 and #5` close #4 alone.
 CLOSING = re.compile(
@@ -108,6 +109,17 @@ def prose(body):
     text = body if isinstance(body, str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     return HIDDEN.sub(" ", text)
+
+
+def listed_issues(body, name_with_owner):
+    """Local issue numbers, including owner/repo#N and links to the issue."""
+    here = re.escape(name_with_owner)
+    reference = re.compile(
+        rf"(?<![\w/.-])(?:(?:{here})?#|https://github\.com/{here}/issues/)"
+        + ISSUE_NUMBER,
+        re.I,
+    )
+    return {int(m["n"]) for m in reference.finditer(prose(body))}
 
 
 def named(body):
@@ -306,8 +318,15 @@ def release_note(repo, base, default, issues):
     )
 
 
-def linked_gate(repo, pr):
-    """The pull request closes its issues when it merges, or says what will."""
+def linked_gate(repo, pr, followups=()):
+    """The pull request lists its follow-ups and accounts for issues it closes."""
+    if followups is None:
+        return gate(
+            "linked",
+            "fail",
+            "each open item needs an issue in the closing report. "
+            "Run loop.py leftovers --file, then loop.py finish",
+        )
     number = pr.get("number")
     base, default = pr.get("baseRefName") or "", default_of(repo)
     if not default:
@@ -317,7 +336,18 @@ def linked_gate(repo, pr):
         return gate(
             "linked", "fail", f"cannot read the issues #{number} closes: {error}"
         )
-    issues, how, part = wanted(pr.get("headRefName"), data.get("body"))
+    body = data.get("body")
+    if followups:
+        listed = listed_issues(body, repo.info().get("nameWithOwner") or "")
+        missing = [n for n in followups if n not in listed]
+        if missing:
+            return gate(
+                "linked",
+                "fail",
+                f"list {numbers(missing)} in the pull request body as follow-ups "
+                "without a closing keyword",
+            )
+    issues, how, part = wanted(pr.get("headRefName"), body)
     if base == default:
         closes = github_closes(data, repo.info().get("nameWithOwner") or "")
         missing = [n for n in issues if n not in closes]

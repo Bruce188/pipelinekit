@@ -401,12 +401,14 @@ def load_state(data):
     return st
 
 
+def effective_open(item):
+    return item["open"] and (
+        not item["settled"] or bool(item["settled"]["raised_again"])
+    )
+
+
 def open_counts(st):
-    items = [
-        it
-        for it in st["items"].values()
-        if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
-    ]
+    items = [it for it in st["items"].values() if effective_open(it)]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
@@ -431,26 +433,42 @@ def base_owner_kinds(repo, base):
     return []
 
 
-def owner_waits(st, kinds, every=False):
-    """The open items and the later items not settled of a kind in kinds; with
-    every, all of them, for a loop that started before the line."""
-    out = []
+def open_follow_ups(st):
+    """Open items and later items the owner has not settled."""
     for key, it in sorted(st["items"].items()):
-        settled = it["settled"]
-        still = it["open"] and (not settled or settled["raised_again"])
-        if still and (every or it.get("owner_kind") in kinds):
+        if effective_open(it):
             role, _, item_id = key.partition(":")
+            yield role, item_id, it
+    for entry in st.get("later") or []:
+        if isinstance(entry, dict) and not entry.get("decided"):
+            yield entry.get("role"), entry.get("id"), entry
+
+
+def owner_waits(st, kinds, every=False):
+    """With every, hold even untagged items for a loop started before the line."""
+    out = []
+    for role, item_id, it in open_follow_ups(st):
+        if every or it.get("owner_kind") in kinds:
             kind = clean(it.get("owner_kind") or "untagged")
             out.append(f"[{clean(role)} {clean(item_id)}] ({kind})")
-    for entry in st.get("later") or []:
-        if not isinstance(entry, dict) or entry.get("decided"):
-            continue
-        if every or entry.get("owner_kind") in kinds:
-            kind = clean(entry.get("owner_kind") or "untagged")
-            out.append(
-                f"[{clean(entry.get('role'))} {clean(entry.get('id'))}] ({kind})"
-            )
     return out
+
+
+def follow_up_issues(st):
+    """Issues the pull request must list, or None until finish lists each one."""
+    issues = [it.get("issue") for _, _, it in open_follow_ups(st)]
+    if not issues:
+        return []
+    finished = st.get("finished")
+    reported = finished.get("issues") if isinstance(finished, dict) else None
+    if not isinstance(reported, list):
+        return None
+    if not all(is_int(n) and n > 0 for n in issues + reported):
+        return None
+    unique = set(issues)
+    if len(unique) != len(issues) or not unique.issubset(reported):
+        return None
+    return issues
 
 
 def settled_counts(st):
@@ -761,4 +779,7 @@ def outcome_gate(repo, st, head, base, unreadable):
         before = int(out)
         extra.append(size)
     reason = "; ".join([pass_reason(st, sha, before), *extra])
-    return judged("pass", reason)
+    result = judged("pass", reason)
+    if outcome == "budget" and kinds:
+        result["followups"] = follow_up_issues(st)
+    return result
