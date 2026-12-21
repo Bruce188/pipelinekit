@@ -373,12 +373,13 @@ def test_expired_load_wait_still_requires_capacity(gate, config, monkeypatch):
     assert f"pid {os.getpid()}," in force["reason"]
 
 
-def test_sandbox_bypass_logged_without_arguments(config):
+def test_sandbox_bypass_logged_without_arguments(low_load, config):
     mode(config, 1, 45)
     Path("state").mkdir()
     Path("state/heavy").write_text("cannot create locks")
     result = run("--", sys.executable, "-c", "print('private-argument')")
     assert result.returncode == 0
+    assert result.stdout == "private-argument\n"
     assert events()[-1]["rule"] == "gate.bypass"
     assert "private-argument" not in Path("state/events.jsonl").read_text()
 
