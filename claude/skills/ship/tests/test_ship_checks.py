@@ -83,6 +83,17 @@ def test_no_workflow_passes(sb):
     assert found["detail"] == "no CI workflow"
 
 
+def test_a_branch_that_deletes_its_workflow_still_needs_a_green_base(sb):
+    sb.on_main(".github/workflows/ci.yml", "on: [push, pull_request]\n")
+    sb.git("rm", "-q", ".github/workflows/ci.yml")
+    sb.git("commit", "-q", "-m", "ci: drop the workflow")
+    sb.git("push", "-q", "origin", BRANCH)
+    sb.state(runs={"main": []})
+    found = green(sb)
+    assert found["state"] == "fail", found
+    assert "gh workflow run ci.yml --ref main" in found["detail"]
+
+
 def test_a_green_base_passes(sb):
     sb.workflow()
     found = green(sb)

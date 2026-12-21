@@ -61,20 +61,32 @@ def off_checks(repo, base):
 # ---------------------------------------------------------------- green base
 
 
-def ci_workflow(repo):
+def ci_workflow(repo, base=""):
     """(file name, text) of the CI workflow, or None without one.
 
     `ci.yml` or `ci.yaml`; else the first workflow file that runs on pull
-    requests.
+    requests. The files on the base branch as the remote has it count first,
+    then the checkout's: a branch that deletes its workflow does not skip the
+    check for its own pull request.
     """
-    folder = repo.root / ".github" / "workflows"
-    files = sorted(p for p in folder.glob("*.y*ml") if p.is_file())
     texts = {}
-    for path in files:
+    folder = repo.root / ".github" / "workflows"
+    for path in sorted(p for p in folder.glob("*.y*ml") if p.is_file()):
         try:
             texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             texts[path.name] = ""
+    if base:
+        ref = f"refs/remotes/{repo.remote}/{base}"
+        rc, out, _ = repo.try_git(
+            "ls-tree", "--name-only", f"{ref}:.github/workflows"
+        )
+        for name in sorted(out.splitlines()) if not rc else ():
+            if name.endswith((".yml", ".yaml")):
+                data = base_blob(repo, f"{ref}:.github/workflows/{name}")
+                if data is not None and len(data) <= MAX_TEXT_FILE:
+                    texts[name] = data.decode("utf-8", "replace")
+    texts = dict(sorted(texts.items()))
     for name in ("ci.yml", "ci.yaml"):
         if name in texts:
             return name, texts[name]
@@ -133,7 +145,7 @@ def green_gate(repo, base, head_branch="", head_sha=""):
     where = off_checks(repo, base).get("green base")
     if where:
         return gate("green", "pass", f"off: {where}")
-    found = ci_workflow(repo)
+    found = ci_workflow(repo, base)
     if not found:
         return gate("green", "pass", "no CI workflow")
     if not base:
