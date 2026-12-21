@@ -1,5 +1,6 @@
 """check.py: a healthy install passes and each way it can break is reported."""
 
+import fnmatch
 import json
 import os
 import re
@@ -691,9 +692,14 @@ def test_the_kit_names_its_own_high_risk_paths():
         "claude/skills/ship/ship_judged.py",
         "claude/skills/ship/ship_base.py",
         "claude/agents/",
-        "claude/skills/judge-loop/loop_tiers.py",
+        "claude/skills/judge-loop/loop*.py",
     ):
         assert path in lines[0].removeprefix("High risk: ").split(", ")
+    # Every file that decides whether T3 runs or which model it starts on.
+    for name in ("tiers", "rounds", "start", "text", "state"):
+        path = f"claude/skills/judge-loop/loop_{name}.py"
+        assert (REPO / path).is_file()
+        assert fnmatch.fnmatchcase(path, "claude/skills/judge-loop/loop*.py")
 
 
 # ---------------------------------------------------------------- output

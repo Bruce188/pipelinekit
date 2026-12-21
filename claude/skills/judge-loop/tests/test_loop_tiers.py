@@ -46,6 +46,8 @@ def test_second_family_adds_codex_to_the_panel(sb):
     assert "switch used: Second family: codex (CLAUDE.md:1 on main)" in run.lines
     assert sb.state()["panel"] == ["general", "codex"]
     assert loop.CODEX_SENTENCE in run.lines
+    # The sandbox limits writes and network, not reads.
+    assert "can read any file the user can read" in loop.CODEX_SENTENCE
 
 
 def test_the_codex_brief_runs_codex_on_a_prompt_file(sb):
@@ -227,6 +229,19 @@ def test_a_medium_risk_ten_escalates_to_t3(sb):
     ends(run, 0, "Done")
     assert t3_line(run) == (
         "T3: on the panel since round 1 (medium or high risk: general M)."
+    )
+
+
+def test_a_fallback_t3_judge_starts_on_fable_with_the_strong_judge_text(sb):
+    sb.start_build("--agents", "fallback")
+    run = sb.judge({"general": result(10, risk="M")})
+    ends(run, 1, ESCALATED.format(why="medium or high risk: general M"))
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert block(run.out, "strongest", 2)[0] == "general-purpose, model fable"
+    first = between(run.out, "strongest", 2).splitlines()[0]
+    assert first.startswith("Read `") and first.endswith(
+        "kit-strong-judge.md` and follow it as your instructions."
     )
 
 

@@ -159,7 +159,7 @@ The choice is stored and shown by `status`; `brief --agents kit` or `brief --age
 ## Limits
 
 - `start` prints "fallback: the judge is not limited to reading by its tools" for a loop with `--agents fallback`, and `brief` when it switches a loop to fallback: the judge's read-only rule then rests on its role text alone.
-- `start` and each codex brief print "codex: the codex judge is not limited to reading by its tools; ..." when `Second family: codex` puts it on the panel: only the Codex sandbox (`--sandbox read-only`) holds it, and its commands can read anything in the checkout.
+- `start` and each codex brief print "codex: the codex judge is not limited to reading by its tools; ..." when `Second family: codex` puts it on the panel: only the Codex sandbox (`--sandbox read-only`) holds it, and its commands can read any file the user can read.
 - What the record proves: the record says results were saved, not that a judge ran or judged well. It is a local file the session can write or remove.
 - `accept`, `settle`, `skip` and `--user-ok` rest on the session's word, like `record --tester session` of the ship skill.
 - Coverage: a build needs no plan loop, and commits after the judged one are covered by the acceptance test.
