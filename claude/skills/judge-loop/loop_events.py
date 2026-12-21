@@ -8,12 +8,12 @@ from loop_state import Loop
 from loop_text import Exit, say, slug
 
 LOG = "agents.jsonl"
-EVENTS = ("start", "stall", "stop", "retry", "finished", "failed")
+EVENTS = ("start", "stall", "stop", "retry", "finished", "ended", "failed")
 
 
-def untracked(loop):
+def untracked(loop, name=LOG):
     """An ignore rule does not cover a file git already tracks."""
-    rel = f"{loop.rel}/{LOG}"
+    rel = f"{loop.rel}/{name}"
     if loop.ctx.git.run("ls-files", "-z", "--", rel).stdout:
         raise OSError(f"{rel} is tracked by git")
 

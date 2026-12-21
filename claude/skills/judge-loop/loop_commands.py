@@ -36,6 +36,18 @@ def next_text(loop):
     return "loop.py brief."
 
 
+def pending_stats(ctx):
+    """Runs before start build on this branch: the first builder, a tester."""
+    return loop_events.stats(loop_events.pending(ctx)) if ctx.branch else None
+
+
+def say_pending(counts):
+    if counts and counts["start"]:
+        say(
+            "Watchdog before build: " + ", ".join(f"{k} {v}" for k, v in counts.items())
+        )
+
+
 def status_data(loop):
     st = loop.st
     saved = saved_roles(loop)
@@ -43,12 +55,7 @@ def status_data(loop):
     return {
         "kind": loop.kind,
         "watchdog": loop_events.stats(loop),
-        # Runs before start build on this branch: the first builder, a tester.
-        "watchdog_pending": (
-            loop_events.stats(loop_events.pending(loop.ctx))
-            if loop.ctx.branch
-            else None
-        ),
+        "watchdog_pending": pending_stats(loop.ctx),
         "name": loop.name,
         "outcome": st["outcome"],
         "round": current_round(st),
@@ -89,9 +96,16 @@ def cmd_status(args):
     try:
         loop = pick(ctx, args, "status")
     except Exit:
+        # A run before any loop, such as a first builder, still shows.
+        if not args.json:
+            say_pending(pending_stats(ctx))
         if not args.json or scan(ctx, load=False):
             raise
-        none = {"outcome": "none", "next": loop_state.START_NEXT}
+        none = {
+            "outcome": "none",
+            "next": loop_state.START_NEXT,
+            "watchdog_pending": pending_stats(ctx),
+        }
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
@@ -116,11 +130,7 @@ def cmd_status(args):
         say("Watchdog statistics unavailable: check agents.jsonl")
     elif counts["start"]:
         say("Watchdog: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
-    counts = data["watchdog_pending"]
-    if counts and counts["start"]:
-        say(
-            "Watchdog before build: " + ", ".join(f"{k} {v}" for k, v in counts.items())
-        )
+    say_pending(data["watchdog_pending"])
     for line in data["scorecard"]:
         say(line)
     if st["pending"]:

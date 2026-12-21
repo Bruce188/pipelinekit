@@ -5,7 +5,9 @@
 - The judge loop and acceptance tests now watch each background agent for a
   stall: no transcript write and no CPU from its commands for 10 minutes
   (set in `.pipelinekit-stall-minutes`). A stalled agent that had answered
-  counts as finished; one that had not gets one retry. Loop status shows
+  counts as finished; one that had not gets one retry. On a stall, and when
+  the session stops the watcher after the agent ends, the watcher stops the
+  commands that agent started and what they left running. Loop status shows
   the counts from `agents.jsonl`.
 
 ## 0.1.0 — 2026-11-03
