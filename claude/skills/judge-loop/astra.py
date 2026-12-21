@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Run the judge loop's planner, builder or fixer on GPT-6.3 Astra through Codex.
 
-  astra.py status [--json] [--worktree DIR]
+  astra.py status [--json] [--wait] [--worktree DIR] [--base BRANCH]
   astra.py run --role planner|builder|fixer --prompt-file F [--worktree DIR]
                [--effort E (xhigh for the builder, else high)] [--model M]
-               [--timeout SECONDS (7000)]
+               [--timeout SECONDS (7000)] [--base BRANCH]
   astra.py hooks --commit SHA [--worktree DIR]
   astra.py built-by --base REF
   astra.py agents-md [--check] [--dir DIR] [--global]
 
-By default the planner and the builder run here and the fixer on Opus
-(astra_status.ON_ASTRA). `status` exits 0 when Codex can take the work and 3
-when the work stays on Opus, with the reason on one line (astra_status.py).
+The planner, builder and fixer run here. `status` exits 0 when Codex can take
+the work, 6 when it must wait for a reset, and 3 for the Opus fallback.
+Use `Codex at limit: opus` on the project's base branch for that fallback
+even at the usage limit. `status --wait` waits up to an hour before rechecking.
 Codex is used only when it is installed and signed in, its usage window is
 not used up, and bwrap can hide the files of the never-stage list from it.
 First it checks the git hooks and Codex's config of a run in this worktree
@@ -46,8 +47,8 @@ plan.md is a workflow note: it is checked, not committed. Exit codes: 0
 committed (or planned); 3 unavailable, the work goes to Opus; 4 no change,
 timed out, Codex failed or a run is still going here (do not switch models);
 5 refused [astra.never-stage], [astra.gitleaks-allow], [astra.git-hook],
-[astra.codex-config] or [astra.hold-back]; 75 Codex's error event says the
-ChatGPT usage limit was hit (continue on Opus from the printed commit).
+[astra.codex-config] or [astra.hold-back]; 6 waiting for Codex (retry the
+same brief after reset); 75 limit reached mid-run with the Opus fallback.
 
 `hooks` runs the repository's own commit hooks on a commit the runner made,
 as a commit of it would (run it once you read the hooks).
@@ -107,28 +108,33 @@ from astra_status import (  # noqa: E402
     EFFORT,
     MODEL_ID,
     MODEL_NAME,
+    ON_ASTRA,
+    WAIT,
     agents_md,
     codex_home,
     global_pair,
+    limit_time,
     lock,
     marker_path,
     markers,
     parse_events,
     read_json,
-    reset_time,
+    record_limit,
     rollout_limits,
     safe_path,
     setup_path,
+    should_wait,
     started,
     state_path,
     status,
     status_line,
+    wait_path,
+    waiting_lines,
     worktree_of,
     write_json,
 )
 
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
-ROLES = ("planner", "builder", "fixer")
 SANDBOX = (
     "sandbox_mode=workspace-write",
     "sandbox_workspace_write.network_access=false",
@@ -319,6 +325,19 @@ def index_state(wt: str, pin: dict | None = None) -> str:
 STILL_GOING = "astra: a run is still going in this worktree; nothing started"
 
 
+def mark_waiting(job: dict, limit: dict) -> tuple[int, str]:
+    if not os.path.isfile(job["prompt_file"]):
+        return 2, "astra: cannot wait without a prompt file"
+    write_json(
+        wait_path(job),
+        {**job, "until": limit["until"], "estimated": limit.get("estimated", False)},
+    )
+    return WAIT, (
+        f"astra: {job['role']} waiting for Codex ({limit_time(limit)}); "
+        "resume on Astra with the same brief"
+    )
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     """Holds the worktree's lock from before the killed-run check to the
     end, so two runs never prepare, run or commit in it at once."""
@@ -333,7 +352,22 @@ def cmd_run(a: argparse.Namespace) -> int:
     if not wt:
         print("astra: not inside a git worktree")
         return 2
-    st = status(wt)  # submodules, a git config in the worktree, .astra/
+    st = status(wt, a.base)
+    if st["setting_note"]:
+        print(f"astra: {st['setting_note']}", file=sys.stderr)
+    branch = git_out(wt, "branch", "--show-current")
+    job = dict(
+        worktree=wt,
+        branch=branch,
+        role=a.role,
+        prompt_file=os.path.abspath(a.prompt_file),
+    )
+    if should_wait(st):
+        code, line = mark_waiting(job, st)
+        print(line)
+        return code
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(wait_path(job))
     if not st["available"]:
         print(f"fallback: Opus: {st['reason']}")
         return 3
@@ -358,7 +392,6 @@ def cmd_run(a: argparse.Namespace) -> int:
     tmp = os.path.join(wt, ".astra", "tmp")  # Codex's sandbox leaves /tmp read-only
     os.makedirs(tmp)
     before = git_out(wt, "rev-parse", "HEAD")
-    branch = git_out(wt, "branch", "--show-current")
     pin, roots = pinned(wt), hook_roots(wt)
     hooks_before, files_before = snapshot(roots), dirty(wt, pin)
     pair = os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md")
@@ -443,7 +476,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             return b.decode(errors="replace") if isinstance(b, bytes) else b or ""
 
         out, err, rc, timed_out = text(e.stdout), text(e.stderr), -1, True
-    tokens, limits, used_up = parse_events(out)
+    tokens, limits, used_up, reset = parse_events(out)
     used_up = used_up and rc != 0 and not timed_out
     limits = limits or rollout_limits(ch, start - 2)
     if limits:
@@ -451,7 +484,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             state_path("astra-usage.json"), {"time": time.time(), "rate_limits": limits}
         )
     if used_up:
-        write_json(state_path("astra-limit.json"), {"until": reset_time(limits)})
+        limit = record_limit(limits, reset)
     print(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
     refused = hooks_changed(hooks_before, roots, wt, dotgit, "Codex")
     refused = configs_changed(cfg_before, ch, "Codex") or refused
@@ -489,6 +522,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         )
     elif timed_out:
         code, line = 4, "astra: timed out"
+    elif used_up and st["at_limit"] == "wait":
+        code, line = mark_waiting(job, limit)
     elif used_up:
         left = (
             " (its uncommitted changes are in the worktree)"
@@ -550,18 +585,35 @@ def cmd_run(a: argparse.Namespace) -> int:
     return code
 
 
-def cmd_status(a: argparse.Namespace) -> int:
-    """A killed run's hooks are checked first: the session runs status before
-    any planner, builder or fixer, on Codex or on Opus."""
+def probe(a: argparse.Namespace) -> tuple[dict, str | None]:
+    """Check stopped runs before probing Codex, including after a wait."""
     top = worktree_of(a.worktree or os.getcwd())
     # A run holding the lock is going: its marker is not a stopped run's.
     fd = lock(top) if top else None
-    refused = leftover(a.worktree or os.getcwd()) if fd is not None else None
-    st = status(top)
+    try:
+        refused = leftover(a.worktree or os.getcwd()) if fd is not None else None
+        return status(top, a.base), refused
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def cmd_status(a: argparse.Namespace) -> int:
+    st, refused = probe(a)
+    if a.wait and not refused and should_wait(st):
+        # A weekly reset can outlast the session. Leave the worktree unlocked
+        # and wake well before the background command's two-hour timeout.
+        time.sleep(min(3600, max(0, st["until"] - time.time())))
+        st, refused = probe(a)
     if a.json:
         print(json.dumps({**st, "refused": refused}))
     else:
         print(refused or status_line(st))
+        if not refused:
+            if st["setting_note"]:
+                print(f"astra: {st['setting_note']}")
+            for line in waiting_lines(st):
+                print(f"astra: {line}")
         if st["setup"] and not refused:
             print(
                 f"astra: the last run here fell back to Opus: {st['setup']}; "
@@ -569,7 +621,11 @@ def cmd_status(a: argparse.Namespace) -> int:
             )
         if st["usage"] and not refused:
             print(f"astra usage: {st['usage']}")
-    return 5 if refused else 0 if st["available"] else 3
+    if refused:
+        return 5
+    if should_wait(st):
+        return WAIT
+    return 0 if st["available"] else 3
 
 
 def cmd_built_by(a: argparse.Namespace) -> int:
@@ -608,9 +664,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="can Codex take the work")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--wait", action="store_true", help="wait up to an hour for reset")
+    s.add_argument("--base", help="base branch for project settings")
     s.add_argument("--worktree")
     r = sub.add_parser("run", help="run one role on Codex and commit its work")
-    r.add_argument("--role", choices=ROLES, required=True)
+    r.add_argument("--role", choices=ON_ASTRA, required=True)
+    r.add_argument("--base", help="base branch for project settings")
     r.add_argument("--prompt-file", required=True)
     r.add_argument("--worktree")
     r.add_argument(  # default: EFFORT, xhigh for the builder, else high

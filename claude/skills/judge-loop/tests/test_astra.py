@@ -305,7 +305,7 @@ def test_status_with_a_limit_record(box):
         json.dumps({"until": time.time() + 3600})
     )
     code, out = run(box, "status")
-    assert code == 3
+    assert code == 6 and "Opus" not in out
     assert "ChatGPT usage window used up until" in out
 
 
@@ -321,8 +321,8 @@ def test_status_available(box):
     code, out = run(box, "status")
     assert code == 0, out
     assert out.splitlines()[0] == (
-        "astra: available (planner and builder run on GPT-6.3 Astra through "
-        "Codex; the fixer runs on Opus)"
+        "astra: available (planner, builder and fixer run on GPT-6.3 Astra "
+        "through Codex)"
     )
 
 
@@ -345,6 +345,9 @@ def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
         "astra_git.py",
         "astra_status.py",
         "astra_commit.py",
+        "loop_start.py",
+        "loop_state.py",
+        "loop_text.py",
     ):
         shutil.copy(ASTRA_PY.parent / name, kit / "skills" / "judge-loop" / name)
     (kit / "hooks" / "bash-guard.py").write_text(guard)
@@ -500,7 +503,9 @@ def test_a_live_runs_marker_is_left_alone(box):
     assert len(astra.markers(wt)) == 1
 
 
-def test_a_used_up_window_falls_back_to_opus(box):
+def test_opus_setting_keeps_the_mid_run_handoff(box):
+    (box["main"] / "CLAUDE.md").write_text("Codex at limit: opus\n")
+    git(box["main"], "commit", "-qam", "chore: choose Opus at the limit")
     head = git(box["wt"], "rev-parse", "--short", "HEAD")
     code, out = build(box, mode="limit")
     assert code == 75, out

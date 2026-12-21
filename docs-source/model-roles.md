@@ -4,7 +4,7 @@ diataxis: explanation
 
 # Model roles
 
-The judge loop (`/judge-loop`) hands its work to three kinds of agent: a planner writes the plan, a builder builds it, and a fixer fixes what the judges found. Judges score the work. When the Codex CLI is installed and signed in, the first plan and the build run on GPT-6.3 Astra through Codex, and every fix (of a plan or of a build) runs on Claude Opus. Without Codex, or with its usage window used up, Opus does all of it.
+The judge loop (`/judge-loop`) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out. Fable judges score the work.
 
 ## The split
 
@@ -13,26 +13,39 @@ The judge loop (`/judge-loop`) hands its work to three kinds of agent: a planner
 | Main session (orchestrates, runs the checks, pushes, opens the pull request) | Claude | Claude |
 | Planner (the first plan) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-planner`) |
 | Builder | GPT-6.3 Astra through Codex, xhigh effort | Claude Opus (`kit-builder`) |
-| Fixer of a plan (judge items of `plan.md`) | Claude Opus (`kit-planner`) | Claude Opus (`kit-planner`) |
-| Fixer of a build (judge items of a build) | Claude Opus (`kit-builder`) | Claude Opus (`kit-builder`) |
+| Fixer of a plan (judge items of `plan.md`) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-planner`) |
+| Fixer of a build (judge items of a build) | GPT-6.3 Astra through Codex, high effort | Claude Opus (`kit-builder`) |
 | Judges | Claude (`kit-judge`) | Claude (`kit-judge`) |
 
 The main session stays Claude. It runs the project's checks after every Codex run, and it pushes and opens the pull request itself, so the kit's guard hooks and git hooks still cover everything that leaves the machine. The pull request body names the model that built the change on one line, `Built by: GPT-6.3 Astra through Codex (xhigh effort)` or `Built by: Claude Opus`, which `python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>` prints. A commit counts as Astra's by its SHA or its patch id, so a rebase onto the base does not turn it into Opus's; a commit the session made of a held patch counts as Astra's when every file it changes holds the content Codex wrote (the run record keeps each held file's blob), and as Opus's otherwise; a planner run never counts. Commits carry no attribution.
 
-The runner names the model with `-m gpt-6.3-astra`, and the run record names the model it named. Codex cannot read `~/.claude`, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of `kit-planner.md` or `kit-builder.md`, then the brief. `astra.py run --effort <level>` overrides the effort; `--role fixer` runs a fix on Astra when asked.
+The runner names the model with `-m gpt-6.3-astra`, and the run record names the model it named. Codex cannot read `~/.claude`, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of `kit-planner.md` or `kit-builder.md`, then the brief. `astra.py run --effort <level>` overrides the effort. Plan fixes use `--role planner` and build fixes use `--role fixer`.
+
+## When Codex reaches its usage limit
+
+The default is `Codex at limit: wait`. To keep working on Opus at the limit, put this line in the project's `CLAUDE.md` on the base branch.
+
+```text
+Codex at limit: opus
+```
+
+The first matching line in `CLAUDE.md`, then `.claude/CLAUDE.md`, wins. This setting is project-only. An unknown value is reported and means `wait`. Remove the line or change `opus` to `wait` to restore the default. For a different pull request base, pass `--base <branch>` to both `astra.py status` and `astra.py run`.
+
+A failed run with a usage-limit error in a Codex `error` or `turn.failed` event records the limit in `~/.claude/state/astra-limit.json`. The runner takes the latest reset of the exhausted windows, including the weekly one. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.
+
+With `wait`, a known limit pauses the task before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. `/kit` and `astra.py status` show the last reported usage, the reset or retry time and the waiting tasks. No judge round is spent. The session runs `astra.py status --wait` in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.
 
 ## When the work falls back to Opus
 
-Before it starts a planner or a builder, the session runs `python3 ~/.claude/skills/judge-loop/astra.py status`. The work goes to Opus when one of these holds, and the session says why in one line (`fallback: Opus: <reason>`):
+The session checks `python3 ~/.claude/skills/judge-loop/astra.py status` before each plan, build or fix. It reports the reason when Opus takes over.
 
-- the Codex CLI is not installed (looked for on `PATH`, without the entries Codex could write, then in `~/.local/bin`);
-- Codex is not signed in (`codex login status` fails);
-- the ChatGPT usage window is used up: a run that fails with Codex's usage-limit error (its `error` or `turn.failed` event, never a word in other output) writes `~/.claude/state/astra-limit.json`, which holds until the reset time of the window that ran out, or five hours when Codex reported none;
-- the kit cannot hide the files of the never-stage list from Codex on this machine (below), (below). Then the machine stays on Opus, and `/kit` says why;
+- the Codex CLI is missing or `codex login status` fails, with either setting;
+- the usage limit is reached and the project chose `Codex at limit: opus`;
+- the kit cannot hide the files of the never-stage list from Codex on this machine (below). Then the machine stays on Opus, and `/kit` says why;
 - `bwrap` cannot set up a run's own mounts in this worktree (the runner tries them before Codex starts). That run goes to Opus (exit 3); the next run in that worktree tries again, other worktrees are not touched, and `astra.py status` and `/kit` name the last failure for a day or until a run sets the mounts up;
 - the repository has submodules (git would run code from a submodule's git directory), its git config includes a file inside the worktree, there yet or not (Codex could add a filter there), or it has a `.astra/` folder the runner did not make. `status --worktree` and `/kit` check this as `run` does.
 
-A task that runs out of the usage window continues on Opus from the last commit (exit 75, `continue from <sha>`); what Codex had not committed stays in the worktree. A stuck task does not switch: no change, a timeout or a Codex error exits 4, and the session runs it once more or reports it. The paths a run changed and did not commit (a timeout, no commit message, a commit the hooks refused) are named on an `astra: left uncommitted for review` line and no later run commits them: by then you may have edited them, and the commit would call your edit Codex's. Review them, then commit or discard them; until then they are read-only to Codex, like every file with uncommitted edits.
+With `opus`, a task interrupted by the limit continues on Opus from the last commit (exit 75, `continue from <sha>`). With either setting, partial edits stay in the worktree for review before continuing. A stuck task does not switch: no change, a timeout or a Codex error exits 4, and the session runs it once more or reports it. The paths a run changed and did not commit (a timeout, no commit message, a commit the hooks refused) are named on an `astra: left uncommitted for review` line and no later run commits them: by then you may have edited them, and the commit would call your edit Codex's. Review them, then commit or discard them; until then they are read-only to Codex, like every file with uncommitted edits.
 
 ## How a Codex run is fenced in
 
@@ -48,7 +61,7 @@ A task that runs out of the usage window continues on Opus from the last commit 
   - **Refused.** When Codex changed a hook (the git directory's `hooks`, a `core.hooksPath` in the tree) or the `.git` file (also by making it a folder), the runner disarms what changed, commits nothing and refuses with `[astra.git-hook]`. When a changed path is on a secret section of the never-stage list, it commits nothing and refuses with `[astra.never-stage]`; the secret is never copied into a patch. When a line Codex added contains `gitleaks:allow`, which would hide it from the kit's secret scan, it commits nothing and refuses with `[astra.gitleaks-allow]`. When Codex changed its own config in `~/.codex` (a `*.toml` there, which the next Codex run reads: `notify`, MCP servers, a provider's URL; or its `rules/`, `skills/`, `prompts/`, `AGENTS.md`), the runner puts every such file back as it was, keeps the changed copies in `~/.claude/state/astra-codex-config-<time>/` and names that folder, commits nothing and refuses with `[astra.codex-config]`. When a path to hold back cannot be taken off the disk (Codex laid a link in its way), it commits nothing and refuses with `[astra.hold-back]`; the next `status` checks again until you removed it. All of these go to the kit's event log (the rule, never the content). Other never-stage paths (tool caches such as `__pycache__/`, workflow notes under `docs/`) are left out of the commit and stay in the worktree. A staged path that needs a git filter (Git LFS) is not committed: the runner exits 4 and says so.
   - `AGENTS.md` is never written through a link, and a `CLAUDE.md` that links out of the checkout is not copied into it.
   - A run that is killed before these checks (a Bash timeout, for one) leaves a marker in `~/.claude/state`. The next `astra.py status` or `astra.py run` in that worktree checks it first, whether Codex is available or not: it exits 5 with `[astra.git-hook]` when the hooks changed, holds back the dot paths the run changed, puts back Codex's config, and names the rest on an `astra: left uncommitted for review` line (changed by the run or by you since: it cannot tell, so it commits none of it). Codex's config is put back too, and what is there now is kept in the backup folder first, so a change you made since the kill is not lost. `/kit` warns while the marker is there, also with `--quick`. A run that is still going is left alone: each run, and `status`, holds a lock on the worktree, so a second `astra.py run` there exits 4 with `a run is still going`.
-- **The planner** writes `plan.md` in the loop folder and commits nothing; the run exits 0 when it changed `plan.md` or `changes.md` and 4 when neither changed. The skill runs only the first plan there; a plan loop's fix pass goes to `kit-planner` on Opus.
+- **The planner** writes `plan.md` in the loop folder and commits nothing; the run exits 0 when it changed `plan.md` or `changes.md` and 4 when neither changed. The same applies to a plan fix.
 
 The model's API calls come from the Codex process, not from the sandboxed commands, so Codex still reaches OpenAI. Anything Codex reads is sent to the model. That includes your global `~/.claude/CLAUDE.md`, which every run copies to `~/.codex/AGENTS.md` and which Codex sends to OpenAI as its instructions: the identity line with your name and e-mail address and every other rule in it. Keep out of that file what OpenAI should not see. What stays readable: the rest of the file system outside your home directory, your home's dot folders apart from the secrets and folders above (`~/.codex/auth.json` among them), and any secret under a name or in a place the kit does not know.
 
@@ -90,4 +103,5 @@ Each run appends a line to `~/.claude/state/astra-runs.jsonl` (role, branch, com
 | 3 | Codex or the repository cannot take the work (`fallback: Opus: <reason>`) | starts the Opus agent and says the line |
 | 4 | no change, timed out, no commit message, no plan, Codex failed, a path needs a git filter, a git step failed, the git hooks refused the commit, or a run is still going in that worktree | reviews the files an `astra: left uncommitted for review` line names, then runs it once more or reports it; does not switch to Opus |
 | 5 | a changed path is on the never-stage list `[astra.never-stage]`, an added line says `gitleaks:allow` `[astra.gitleaks-allow]`, Codex (or a killed run) changed a git hook or the `.git` file `[astra.git-hook]`, or it changed its config in `~/.codex` `[astra.codex-config]`; nothing committed | tells the user |
-| 75 | the ChatGPT usage window ran out (`continue from <sha>`) | starts `kit-builder` to continue from that commit |
+| 6 | a cached or new usage limit with `wait` (default) | waits for the reset and retries the same brief on Astra |
+| 75 | the window ran out during a run with `opus` (`continue from <sha>`) | continues from that commit on `kit-planner` or `kit-builder` |

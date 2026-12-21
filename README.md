@@ -14,10 +14,10 @@ Code covers most of that natively, so v0.1.0 drops those parts and keeps only
 what Claude Code does not ship. See [What was removed](#what-was-removed) and
 the [CHANGELOG](CHANGELOG.md).
 
-One thing it adds is the judge loop: a change that is more than a small fix is
-planned and built on GPT-6.3 Astra through Codex when it can take the work,
-else on Opus (`kit-planner`, `kit-builder`), its judge items fixed on Opus,
-and scored by fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
+For changes larger than a small fix, GPT-6.3 Astra plans, builds and fixes
+the work through Codex. Fresh Fable judges (`kit-judge`) score each pass
+until it reaches 10 out of 10. The loop waits for a Codex usage reset by
+default. If Codex is missing or signed out, Opus takes over. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 
@@ -72,7 +72,7 @@ off. Every rule id is in
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
 | `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on GPT-6.3 Astra through Codex when it can take the work, else on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `judge-loop` | Run as `/judge-loop`: plans, builds and fixes on Astra through Codex and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
 
 ### CLAUDE.md template
 
@@ -99,8 +99,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
 | `Judges: correctness, tests` | The judges of the panel |
+| `Codex at limit: opus` | Use Opus at the usage limit. The default `wait` resumes on Astra after the reset. Project only |
 
-A line counts once it is on the branch pull requests go to. The same lines in
+A line counts once it is on the branch pull requests go to. The first three lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both a Fable and an Opus model; an account

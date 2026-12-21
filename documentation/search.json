@@ -32,7 +32,7 @@
   {
     "title": "Model roles",
     "slug": "model-roles",
-    "excerpt": "The judge loop (/judge-loop) hands its work to three kinds of agent: a planner writes the plan, a builder builds it, and a fixer fixes what the judges found. Judges score the work. When the Codex CLI…",
+    "excerpt": "The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes…",
     "quadrant": "explanation"
   },
   {

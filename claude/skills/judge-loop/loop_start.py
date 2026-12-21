@@ -18,8 +18,9 @@ from loop_state import *
 
 # Switch lines -----------------------------------------------------------------
 
-SWITCH = re.compile(r"(judge loop|judge rounds|judges):[ \t]*(.*?)[ \t]*", re.I | re.A)
-KEYS = {"judge loop": "Judge loop", "judge rounds": "Judge rounds", "judges": "Judges"}
+AT_LIMIT = "Codex at limit"
+KEYS = {k.lower(): k for k in ("Judge loop", "Judge rounds", "Judges", AT_LIMIT)}
+SWITCH = re.compile(r"(" + "|".join(KEYS) + r"):[ \t]*(.*?)[ \t]*", re.I | re.A)
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -40,6 +41,10 @@ BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
+    if key == AT_LIMIT:
+        if value.lower() in ("wait", "opus"):
+            return value.lower(), []
+        return "wait", [value]
     if key == "Judge loop":
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge rounds":
@@ -153,8 +158,8 @@ def project_ref(ctx, base):
     return ""
 
 
-def read_switches(ctx, base):
-    """The switch lines that count, and the lines that say what was not used."""
+def read_switches(ctx, base, *, project_key=None):
+    """The switches and notes for start, or just one project setting for Astra."""
     used, said = {}, []
     ref = project_ref(ctx, base)
     if base and not ref and ctx.has_remote:
@@ -170,6 +175,8 @@ def read_switches(ctx, base):
             if proc.returncode == 0 and len(proc.stdout) <= MAX_TEXT_FILE:
                 text = proc.stdout.decode("utf-8", "replace")
         sources.append((rel, text, f" on {show_branch(base)}" if ref else ""))
+        if project_key:
+            continue
         local = read_plain(ctx.root / rel, MAX_TEXT_FILE)
         if local:
             on_base = {
@@ -183,18 +190,30 @@ def read_switches(ctx, base):
                     said.append(
                         f"line {number} of {rel} is not on {where} yet: not used"
                     )
-    home, shown = user_home()
-    try:
-        data = read_plain(home / "CLAUDE.md", MAX_TEXT_FILE)
-    except IsADirectoryError:
-        data = None
-        said.append(f"{shown} is a folder where a file was expected: not used")
-    if data is False:
-        said.append(f"{shown} is a link or over 1 MB: not used")
-    sources.append((shown, data.decode("utf-8", "replace") if data else "", ""))
+    if not project_key:
+        home, shown = user_home()
+        try:
+            data = read_plain(home / "CLAUDE.md", MAX_TEXT_FILE)
+        except IsADirectoryError:
+            data = None
+            said.append(f"{shown} is a folder where a file was expected: not used")
+        if data is False:
+            said.append(f"{shown} is a link or over 1 MB: not used")
+        sources.append((shown, data.decode("utf-8", "replace") if data else "", ""))
     for rel, text, on in sources:
         for key, value, number, dropped in parse_switches(text):
+            if project_key and key != project_key:
+                continue
             where = f"{rel}:{number}{on}"
+            if key == AT_LIMIT:
+                if not on:  # project policy, never a user-level default
+                    continue
+                if dropped and key not in used:
+                    said.append(
+                        f"{where}: unknown {key} value '{shown_value(dropped[0])}', "
+                        "using wait"
+                    )
+                dropped = []
             for name in dropped:
                 said.append(
                     f"{where}: {show_name(name, 'a name')} is not a role: dropped"
@@ -278,7 +297,7 @@ def gh_note(why):
     return None
 
 
-def find_base(ctx, given):
+def find_base(ctx, given, *, local_only=False):
     """(base, source); base '' when nothing was found. Raises on a bad --base."""
     if given is not None:
         base = plain_base(ctx, given)
@@ -289,7 +308,7 @@ def find_base(ctx, given):
                 "<branch>.",
             )
         return base, "--base"
-    base = gh_base(ctx)
+    base = None if local_only else gh_base(ctx)
     if base:
         return base, "the pull request"
     head = f"refs/remotes/{ctx.remote}/HEAD"

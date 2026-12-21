@@ -67,7 +67,7 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## The judge loop
 
-The `judge-loop` skill plans and builds a change and has fresh Fable judges score both; see [Plan, build, judge](components.html#plan-build-judge). The first plan and the build run on GPT-6.3 Astra through Codex when the Codex CLI is installed and signed in, and on Opus otherwise; every fix runs on Opus (see [Model roles](model-roles.html)).
+The `judge-loop` skill plans and builds a change and has fresh Fable judges score both; see [Plan, build, judge](components.html#plan-build-judge). GPT-6.3 Astra plans, builds and fixes through Codex. Missing or signed-out Codex sends the work to Opus. At the usage limit, the loop waits for the reset and resumes on Astra. To use Opus at the limit, put `Codex at limit: opus` on its own line in the project's `CLAUDE.md` on the base branch. Remove it or set `Codex at limit: wait` to restore the default. See [Model roles](model-roles.html).
 
 - **Models.** The loop needs both a Fable and an Opus model; Codex is optional. An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
 - **Switch lines.** `Judge loop: off`, `Judge rounds: N` and `Judges: ...` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` work only until the next install replaces that file.

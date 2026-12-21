@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Model roles</title>
-<meta name="description" content="The judge loop (/judge-loop) hands its work to three kinds of agent: a planner writes the plan, a builder builds it, and a fixer fixes what the judges found. Judges score the work. When the Codex CLI is installed and signed in, the first…"><style>
+<meta name="description" content="The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out.…"><style>
 /* === Reset + variables === */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#the-split">The split</a></li>
+      <li class="lvl-2"><a href="#when-codex-reaches-its-usage-limit">When Codex reaches its usage limit</a></li>
       <li class="lvl-2"><a href="#when-the-work-falls-back-to-opus">When the work falls back to Opus</a></li>
       <li class="lvl-2"><a href="#how-a-codex-run-is-fenced-in">How a Codex run is fenced in</a></li>
       <li class="lvl-2"><a href="#guarantees-and-best-effort">Guarantees and best effort</a></li>
@@ -631,7 +632,7 @@ footer {
     <header class="page-header">
       <span class="diataxis-chip diataxis-explanation">explanation</span>
       <h1>Model roles</h1>
-      <p class="description">The judge loop (/judge-loop) hands its work to three kinds of agent: a planner writes the plan, a builder builds it, and a fixer fixes what the judges found. Judges score the work. When the Codex CLI is installed and signed in, the first…</p>
+      <p class="description">The judge loop (/judge-loop) runs plans, builds and fixes on GPT-6.3 Astra through Codex. When Codex reaches its usage limit, the loop waits for the reset and resumes on Astra by default. Opus takes over if Codex is missing or signed out.…</p>
       <div class="page-meta"></div>
     </header>
 
@@ -663,12 +664,12 @@ footer {
 </tr>
 <tr>
 <td>Fixer of a plan (judge items of <code>plan.md</code>)</td>
-<td>Claude Opus (<code>kit-planner</code>)</td>
+<td>GPT-6.3 Astra through Codex, high effort</td>
 <td>Claude Opus (<code>kit-planner</code>)</td>
 </tr>
 <tr>
 <td>Fixer of a build (judge items of a build)</td>
-<td>Claude Opus (<code>kit-builder</code>)</td>
+<td>GPT-6.3 Astra through Codex, high effort</td>
 <td>Claude Opus (<code>kit-builder</code>)</td>
 </tr>
 <tr>
@@ -679,18 +680,25 @@ footer {
 </tbody>
 </table>
 <p>The main session stays Claude. It runs the project's checks after every Codex run, and it pushes and opens the pull request itself, so the kit's guard hooks and git hooks still cover everything that leaves the machine. The pull request body names the model that built the change on one line, <code>Built by: GPT-6.3 Astra through Codex (xhigh effort)</code> or <code>Built by: Claude Opus</code>, which <code>python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/&lt;base&gt;</code> prints. A commit counts as Astra's by its SHA or its patch id, so a rebase onto the base does not turn it into Opus's; a commit the session made of a held patch counts as Astra's when every file it changes holds the content Codex wrote (the run record keeps each held file's blob), and as Opus's otherwise; a planner run never counts. Commits carry no attribution.</p>
-<p>The runner names the model with <code>-m gpt-6.3-astra</code>, and the run record names the model it named. Codex cannot read <code>~/.claude</code>, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of <code>kit-planner.md</code> or <code>kit-builder.md</code>, then the brief. <code>astra.py run --effort &lt;level&gt;</code> overrides the effort; <code>--role fixer</code> runs a fix on Astra when asked.</p>
+<p>The runner names the model with <code>-m gpt-6.3-astra</code>, and the run record names the model it named. Codex cannot read <code>~/.claude</code>, so the runner hands it the role file itself: the prompt is a short note on the sandbox, the body of <code>kit-planner.md</code> or <code>kit-builder.md</code>, then the brief. <code>astra.py run --effort &lt;level&gt;</code> overrides the effort. Plan fixes use <code>--role planner</code> and build fixes use <code>--role fixer</code>.</p>
+<h2 id="when-codex-reaches-its-usage-limit">When Codex reaches its usage limit</h2>
+<p>The default is <code>Codex at limit: wait</code>. To keep working on Opus at the limit, put this line in the project's <code>CLAUDE.md</code> on the base branch.</p>
+<div class="codehilite"><pre><span></span><code>Codex at limit: opus
+</code></pre></div>
+
+<p>The first matching line in <code>CLAUDE.md</code>, then <code>.claude/CLAUDE.md</code>, wins. This setting is project-only. An unknown value is reported and means <code>wait</code>. Remove the line or change <code>opus</code> to <code>wait</code> to restore the default. For a different pull request base, pass <code>--base &lt;branch&gt;</code> to both <code>astra.py status</code> and <code>astra.py run</code>.</p>
+<p>A failed run with a usage-limit error in a Codex <code>error</code> or <code>turn.failed</code> event records the limit in <code>~/.claude/state/astra-limit.json</code>. The runner takes the latest reset of the exhausted windows, including the weekly one. If Codex gives no reset time, the runner retries after five hours. A percentage alone never stops a run.</p>
+<p>With <code>wait</code>, a known limit pauses the task before Codex starts. A limit reached during a run pauses it after the usual file checks. The brief stays in the loop folder. <code>/kit</code> and <code>astra.py status</code> show the last reported usage, the reset or retry time and the waiting tasks. No judge round is spent. The session runs <code>astra.py status --wait</code> in the background for up to an hour at a time, then retries the same role and brief on Astra once the limit clears. If the session ends, the next session can pick up the task from the report. No background service runs between sessions.</p>
 <h2 id="when-the-work-falls-back-to-opus">When the work falls back to Opus</h2>
-<p>Before it starts a planner or a builder, the session runs <code>python3 ~/.claude/skills/judge-loop/astra.py status</code>. The work goes to Opus when one of these holds, and the session says why in one line (<code>fallback: Opus: &lt;reason&gt;</code>):</p>
+<p>The session checks <code>python3 ~/.claude/skills/judge-loop/astra.py status</code> before each plan, build or fix. It reports the reason when Opus takes over.</p>
 <ul>
-<li>the Codex CLI is not installed (looked for on <code>PATH</code>, without the entries Codex could write, then in <code>~/.local/bin</code>);</li>
-<li>Codex is not signed in (<code>codex login status</code> fails);</li>
-<li>the ChatGPT usage window is used up: a run that fails with Codex's usage-limit error (its <code>error</code> or <code>turn.failed</code> event, never a word in other output) writes <code>~/.claude/state/astra-limit.json</code>, which holds until the reset time of the window that ran out, or five hours when Codex reported none;</li>
-<li>the kit cannot hide the files of the never-stage list from Codex on this machine (below), (below). Then the machine stays on Opus, and <code>/kit</code> says why;</li>
+<li>the Codex CLI is missing or <code>codex login status</code> fails, with either setting;</li>
+<li>the usage limit is reached and the project chose <code>Codex at limit: opus</code>;</li>
+<li>the kit cannot hide the files of the never-stage list from Codex on this machine (below). Then the machine stays on Opus, and <code>/kit</code> says why;</li>
 <li><code>bwrap</code> cannot set up a run's own mounts in this worktree (the runner tries them before Codex starts). That run goes to Opus (exit 3); the next run in that worktree tries again, other worktrees are not touched, and <code>astra.py status</code> and <code>/kit</code> name the last failure for a day or until a run sets the mounts up;</li>
 <li>the repository has submodules (git would run code from a submodule's git directory), its git config includes a file inside the worktree, there yet or not (Codex could add a filter there), or it has a <code>.astra/</code> folder the runner did not make. <code>status --worktree</code> and <code>/kit</code> check this as <code>run</code> does.</li>
 </ul>
-<p>A task that runs out of the usage window continues on Opus from the last commit (exit 75, <code>continue from &lt;sha&gt;</code>); what Codex had not committed stays in the worktree. A stuck task does not switch: no change, a timeout or a Codex error exits 4, and the session runs it once more or reports it. The paths a run changed and did not commit (a timeout, no commit message, a commit the hooks refused) are named on an <code>astra: left uncommitted for review</code> line and no later run commits them: by then you may have edited them, and the commit would call your edit Codex's. Review them, then commit or discard them; until then they are read-only to Codex, like every file with uncommitted edits.</p>
+<p>With <code>opus</code>, a task interrupted by the limit continues on Opus from the last commit (exit 75, <code>continue from &lt;sha&gt;</code>). With either setting, partial edits stay in the worktree for review before continuing. A stuck task does not switch: no change, a timeout or a Codex error exits 4, and the session runs it once more or reports it. The paths a run changed and did not commit (a timeout, no commit message, a commit the hooks refused) are named on an <code>astra: left uncommitted for review</code> line and no later run commits them: by then you may have edited them, and the commit would call your edit Codex's. Review them, then commit or discard them; until then they are read-only to Codex, like every file with uncommitted edits.</p>
 <h2 id="how-a-codex-run-is-fenced-in">How a Codex run is fenced in</h2>
 <p><code>astra.py run --role &lt;role&gt; --prompt-file &lt;file&gt;</code> runs <code>codex exec</code> in the task's worktree:</p>
 <ul>
@@ -704,7 +712,7 @@ footer {
 <li><strong>Refused.</strong> When Codex changed a hook (the git directory's <code>hooks</code>, a <code>core.hooksPath</code> in the tree) or the <code>.git</code> file (also by making it a folder), the runner disarms what changed, commits nothing and refuses with <code>[astra.git-hook]</code>. When a changed path is on a secret section of the never-stage list, it commits nothing and refuses with <code>[astra.never-stage]</code>; the secret is never copied into a patch. When a line Codex added contains <code>gitleaks:allow</code>, which would hide it from the kit's secret scan, it commits nothing and refuses with <code>[astra.gitleaks-allow]</code>. When Codex changed its own config in <code>~/.codex</code> (a <code>*.toml</code> there, which the next Codex run reads: <code>notify</code>, MCP servers, a provider's URL; or its <code>rules/</code>, <code>skills/</code>, <code>prompts/</code>, <code>AGENTS.md</code>), the runner puts every such file back as it was, keeps the changed copies in <code>~/.claude/state/astra-codex-config-&lt;time&gt;/</code> and names that folder, commits nothing and refuses with <code>[astra.codex-config]</code>. When a path to hold back cannot be taken off the disk (Codex laid a link in its way), it commits nothing and refuses with <code>[astra.hold-back]</code>; the next <code>status</code> checks again until you removed it. All of these go to the kit's event log (the rule, never the content). Other never-stage paths (tool caches such as <code>__pycache__/</code>, workflow notes under <code>docs/</code>) are left out of the commit and stay in the worktree. A staged path that needs a git filter (Git LFS) is not committed: the runner exits 4 and says so.</li>
 <li><code>AGENTS.md</code> is never written through a link, and a <code>CLAUDE.md</code> that links out of the checkout is not copied into it.</li>
 <li>A run that is killed before these checks (a Bash timeout, for one) leaves a marker in <code>~/.claude/state</code>. The next <code>astra.py status</code> or <code>astra.py run</code> in that worktree checks it first, whether Codex is available or not: it exits 5 with <code>[astra.git-hook]</code> when the hooks changed, holds back the dot paths the run changed, puts back Codex's config, and names the rest on an <code>astra: left uncommitted for review</code> line (changed by the run or by you since: it cannot tell, so it commits none of it). Codex's config is put back too, and what is there now is kept in the backup folder first, so a change you made since the kill is not lost. <code>/kit</code> warns while the marker is there, also with <code>--quick</code>. A run that is still going is left alone: each run, and <code>status</code>, holds a lock on the worktree, so a second <code>astra.py run</code> there exits 4 with <code>a run is still going</code>.</li>
-<li><strong>The planner</strong> writes <code>plan.md</code> in the loop folder and commits nothing; the run exits 0 when it changed <code>plan.md</code> or <code>changes.md</code> and 4 when neither changed. The skill runs only the first plan there; a plan loop's fix pass goes to <code>kit-planner</code> on Opus.</li>
+<li><strong>The planner</strong> writes <code>plan.md</code> in the loop folder and commits nothing; the run exits 0 when it changed <code>plan.md</code> or <code>changes.md</code> and 4 when neither changed. The same applies to a plan fix.</li>
 </ul>
 <p>The model's API calls come from the Codex process, not from the sandboxed commands, so Codex still reaches OpenAI. Anything Codex reads is sent to the model. That includes your global <code>~/.claude/CLAUDE.md</code>, which every run copies to <code>~/.codex/AGENTS.md</code> and which Codex sends to OpenAI as its instructions: the identity line with your name and e-mail address and every other rule in it. Keep out of that file what OpenAI should not see. What stays readable: the rest of the file system outside your home directory, your home's dot folders apart from the secrets and folders above (<code>~/.codex/auth.json</code> among them), and any secret under a name or in a place the kit does not know.</p>
 <h2 id="guarantees-and-best-effort">Guarantees and best effort</h2>
@@ -761,9 +769,14 @@ footer {
 <td>tells the user</td>
 </tr>
 <tr>
+<td>6</td>
+<td>a cached or new usage limit with <code>wait</code> (default)</td>
+<td>waits for the reset and retries the same brief on Astra</td>
+</tr>
+<tr>
 <td>75</td>
-<td>the ChatGPT usage window ran out (<code>continue from &lt;sha&gt;</code>)</td>
-<td>starts <code>kit-builder</code> to continue from that commit</td>
+<td>the window ran out during a run with <code>opus</code> (<code>continue from &lt;sha&gt;</code>)</td>
+<td>continues from that commit on <code>kit-planner</code> or <code>kit-builder</code></td>
 </tr>
 </tbody>
 </table>

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 
 import check_codex
 import pytest
@@ -49,8 +50,8 @@ def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
     )
     assert (
         "info",
-        "Codex available: planner and builder run on GPT-6.3 Astra "
-        "through Codex, the fixer on Opus; judges stay on Claude",
+        "Codex available: planner, builder and fixer run on GPT-6.3 Astra "
+        "through Codex; judges stay on Claude",
     ) in got
     assert ("info", "Codex usage: 40% of the 7-day window used") in got
     assert ("info", SCOPE) in got
@@ -68,7 +69,6 @@ def test_a_setup_failure_is_named_as_info(tmp_path, monkeypatch):
     [
         ("missing", "Codex CLI not installed"),
         ("login", "Codex is not signed in (codex login)"),
-        ("limit", "ChatGPT usage window used up until 2026-12-21 10:00 UTC"),
     ],
 )
 def test_unavailable_says_why_and_stays_info(tmp_path, monkeypatch, kind, reason):
@@ -78,6 +78,52 @@ def test_unavailable_says_why_and_stays_info(tmp_path, monkeypatch, kind, reason
         f"Codex unavailable: {reason}; planner, builder and fixer run on Opus",
     )
     assert all(level == "info" for level, _ in got)
+
+
+@pytest.mark.parametrize("policy", ["wait", "opus"])
+def test_limit_reports_policy_and_usage_without_inventing_work(
+    tmp_path, monkeypatch, policy
+):
+    reason = "ChatGPT usage window used up until 2026-12-21 10:00 UTC"
+    st = dict(state("limit", reason, "100% of the 7-day window used"), at_limit=policy)
+    got = lines(tmp_path, monkeypatch, st)
+    assert ("info", "Codex usage: 100% of the 7-day window used") in got
+    assert reason in got[0][1]
+    assert ("run on Opus" in got[0][1]) == (policy == "opus")
+    assert ("wait for" in got[0][1]) == (policy == "wait")
+    assert not any("waiting" in msg for _, msg in got)
+
+
+def test_codex_lists_each_waiting_task_and_bad_setting(tmp_path, monkeypatch):
+    st = dict(
+        state("limit", "used up"),
+        at_limit="wait",
+        setting_note="unknown Codex at limit value 'typo', using wait",
+        until=time.time() + 3600,
+        waiting=[
+            dict(
+                worktree="/project",
+                role="fixer",
+                branch="feat/1-x",
+                prompt_file="/project/fix.md",
+            ),
+            dict(
+                worktree="/other",
+                role="planner",
+                branch="main",
+                prompt_file="/other/plan.md",
+            ),
+        ],
+    )
+    got = lines(tmp_path, monkeypatch, st)
+    messages = [msg for level, msg in got if level == "info"]
+    assert st["setting_note"] in messages
+    waiting = [line for line in messages if "waiting" in line]
+    assert len(waiting) == 2
+    for job in st["waiting"]:
+        assert any(
+            all(word in line for word in (*job.values(), "UTC")) for line in waiting
+        )
 
 
 def test_no_read_protection_keeps_the_machine_on_opus(tmp_path, monkeypatch):
@@ -153,6 +199,7 @@ def test_the_skill_always_reports_the_codex_section():
         "protection failed), which roles run on Astra and which on Opus, and the "
         "usage line when there is one"
     ) in doc
+    assert "each task waiting" in doc
 
 
 def test_a_stale_global_agents_md_is_a_warning(tmp_path, monkeypatch):
@@ -254,3 +301,33 @@ def test_the_report_has_a_codex_section(kit):
     assert rc == 0, out
     assert "\nCodex\n" in out
     assert "[warn]" not in out
+
+
+def test_offline_report_includes_last_usage_and_waiting_work(tmp_path, monkeypatch):
+    astra = check_codex.astra
+    usage = {"primary": {"used_percent": 100, "window_minutes": 10080}}
+    astra.write_json(astra.state_path("astra-usage.json"), {"rate_limits": usage})
+    astra.write_json(
+        astra.state_path("astra-limit.json"), {"until": time.time() + 3600}
+    )
+    brief = tmp_path / "brief.md"
+    brief.write_text("Make the change")
+    job = dict(
+        worktree=str(tmp_path), role="builder", branch="x", prompt_file=str(brief)
+    )
+    astra.write_json(astra.wait_path(job), job)
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    assert ("info", "Codex usage: 100% of the 7-day window used") in got
+    assert any("waiting" in msg and "builder" in msg for _, msg in got)
+
+
+def test_last_limit_visible_offline_even_without_usage_counts(tmp_path, monkeypatch):
+    astra = check_codex.astra
+    until = time.time() + 86400
+    astra.write_json(astra.state_path("astra-limit.json"), {"until": until})
+    got = lines(tmp_path, monkeypatch, state("ok"), remote=False)
+    assert (
+        "info",
+        f"Codex limit: usage window used up until {astra.when(until)}",
+    ) in got
+    assert not any("waiting" in msg for _, msg in got)

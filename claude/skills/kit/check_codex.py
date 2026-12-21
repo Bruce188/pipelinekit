@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import subprocess
+import time
 
 ROLES = "planner, builder and fixer"
 SCOPE = (
@@ -80,7 +81,7 @@ def check_codex(c) -> None:
         st = astra.status(top or None)  # the project's checks too, as `run` does
     else:  # the installer's check: no codex login call, no bwrap probe
         codex = astra.find_codex(astra.safe_path(top or None))
-        st = {"available": False, "kind": "skipped", "codex": codex, "usage": ""}
+        st = {"kind": "skipped", "codex": codex, **astra.cached_usage()}
     if st["kind"] == "skipped":
         c.add(
             "codex", "info", "Codex not asked (--no-remote); /kit says if it can build"
@@ -89,18 +90,32 @@ def check_codex(c) -> None:
         c.add(
             "codex",
             "info",
-            f"Codex available: planner and builder run on {astra.MODEL_NAME} "
-            "through Codex, the fixer on Opus; judges stay on Claude",
+            f"Codex available: {ROLES} run on {astra.MODEL_NAME} "
+            "through Codex; judges stay on Claude",
         )
         c.add("codex", "info", SCOPE)
     elif st["kind"] == "protect":
         c.add("codex", "info", f"this machine stays on Opus: {st['reason']}")
+    elif astra.should_wait(st):
+        c.add(
+            "codex",
+            "info",
+            f"Codex unavailable: {st['reason']}; {ROLES} wait for the reset",
+        )
     else:
         c.add(
             "codex", "info", f"Codex unavailable: {st['reason']}; {ROLES} run on Opus"
         )
     if st.get("usage"):
         c.add("codex", "info", f"Codex usage: {st['usage']}")
+    if st["kind"] != "limit" and st.get("until", 0) > time.time():
+        c.add(
+            "codex", "info", f"Codex limit: usage window used up {astra.limit_time(st)}"
+        )
+    if st.get("setting_note"):
+        c.add("codex", "info", st["setting_note"])
+    for line in astra.waiting_lines(st):
+        c.add("codex", "info", line)
     if st.get("setup"):
         c.add("codex", "info", f"the last run here fell back to Opus: {st['setup']}")
     pairs = [
