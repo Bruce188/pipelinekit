@@ -3,17 +3,19 @@
 ## Unreleased
 
 - The judge loop and acceptance tests now watch each background agent for a
-  stall: no transcript write and no CPU from its commands for 10 minutes
-  (set in `.pipelinekit-stall-minutes`). A stalled agent that had answered
-  counts as finished; one that had not gets one retry. On a stall, and when
-  the session stops the watcher after the agent ends, the watcher stops the
-  processes that provably belong to that agent: its Bash calls' shells under
-  this Claude Code process, their sessions, and what they left running.
-  Processes it cannot prove are the agent's, such as what a shell that
-  exited before the watcher saw it left behind, are listed with pid and
-  command, not stopped. Commands that would not stop end the run with exit 5
-  and no retry. MCP and language servers the session started are left alone.
-  Loop status shows the counts from `agents.jsonl`.
+  stall: no transcript write, no foreground Bash call short of its timeout,
+  and no CPU from its background calls' commands for 10 minutes (1 to 240 in
+  `.pipelinekit-stall-minutes`). A stalled agent that had answered counts as
+  finished; one that had not gets one retry. On a stall, and when the session
+  runs `watch.py --done` after the agent ends, the watcher stops the
+  processes that provably belong to that agent: those writing to the output
+  file Claude Code named for one of its background calls, their sessions,
+  and what they left running. What a foreground call left running is not
+  proven; on Linux it is listed with pid and command and blocks a retry
+  (exit 5), on macOS it is not listed and a retry can run beside it.
+  Commands that would not stop also end the run with exit 5. MCP and
+  language servers the session started are left alone. Loop status shows the
+  counts from `agents.jsonl`.
 
 ## 0.1.0 — 2026-11-03
 

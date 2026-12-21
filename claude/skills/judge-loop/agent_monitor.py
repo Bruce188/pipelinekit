@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import signal
@@ -15,7 +16,9 @@ MAX_TAIL = 8 * 1024 * 1024
 # A command starts after the transcript line that asks for it; allow clock skew.
 SKEW = 2.0
 GRACE = 2.0
-# The result of a background Bash call names its shell's output file.
+SETTLE = 0.25
+DEFAULT_TIMEOUT = 120.0
+# Claude Code's answer to a background Bash call names its shell's output file.
 OUT = re.compile(r"written to: (\S+?\.output)\b")
 # Real transcripts end a final message with end_turn, rarely stop_sequence.
 FINAL = ("end_turn", "stop_sequence")
@@ -110,13 +113,6 @@ def processes():
     return ps_rows()
 
 
-def quoted(command):
-    """Claude Code runs each Bash call as eval '<command>' in a session of its
-    own, under the Claude Code process; a test holds this against a captured
-    process list."""
-    return "eval '" + command.replace("'", "'\"'\"'") + "'"
-
-
 def stamp(value):
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -124,16 +120,57 @@ def stamp(value):
         return 0.0
 
 
-def stdout_of(pid):
-    """Linux: the file a process writes its output to."""
-    with contextlib.suppress(OSError):
-        return os.readlink(f"/proc/{pid}/fd/1")
-    return None
+def call_timeout(value):
+    """Seconds Claude Code lets a foreground Bash call run before it ends it:
+    the call's own timeout, else the session's default, else 2 minutes."""
+    for ms in (value, os.environ.get("BASH_DEFAULT_TIMEOUT_MS")):
+        with contextlib.suppress(TypeError, ValueError):
+            seconds = float(ms) / 1000
+            if seconds > 0 and math.isfinite(seconds):
+                return seconds
+    return DEFAULT_TIMEOUT
+
+
+def writers(pids, paths):
+    """pid -> the file of paths it has open as stdout or stderr."""
+    if not os.path.isdir("/proc/self/fd"):
+        found = lsof_writers(paths)
+        return {pid: path for pid, path in found.items() if pid in pids}
+    found = {}
+    for pid in pids:
+        for fd in (1, 2):
+            with contextlib.suppress(OSError):
+                path = os.readlink(f"/proc/{pid}/fd/{fd}")
+                if path in paths:
+                    found[pid] = path
+                    break
+    return found
+
+
+def lsof_writers(paths):
+    """Systems without /proc (macOS): the same through lsof."""
+    try:
+        out = subprocess.run(
+            ["lsof", "-w", "-n", "-P", "-a", "-d", "1,2", "-F", "pn", "--", *paths],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found, pid = {}, None
+    for line in out.splitlines():
+        if line.startswith("p") and line[1:].isdecimal():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None and line[1:] in paths:
+            found[pid] = line[1:]
+    return found
 
 
 def claude_of(pid):
     """Linux: CLAUDE_PID from a process's environment, which every Bash call of
-    a Claude Code process and what it starts inherit."""
+    a Claude Code process and what it starts inherit (checked on Claude Code
+    2.1.322). Elsewhere None: nothing is listed."""
     with (
         contextlib.suppress(OSError, ValueError),
         open(f"/proc/{pid}/environ", "rb") as f,
@@ -154,22 +191,25 @@ class Transcript:
 
     def __init__(self, path):
         self.path, self.size, self.rest = path, -1, b""
-        # call id -> {key, began, ended, out}
+        # call id -> {began, ended, background, timeout, out}
         self.calls, self.usage = {}, {}
 
     def update(self):
-        """Read what was appended; return the size read so far, -1 for none."""
+        """Read what was appended; return the size read so far, -1 for none.
+
+        The position moves only after the lines are read: a stop signal in
+        between reads them again, and reading a line twice changes nothing."""
         try:
             with open(self.path, "rb") as stream:
                 stream.seek(max(self.size, 0))
                 data = stream.read()
         except OSError:
             return self.size
-        self.size = max(self.size, 0) + len(data)
-        *lines, self.rest = (self.rest + data).split(b"\n")
+        *lines, rest = (self.rest + data).split(b"\n")
         for line in lines:
             with contextlib.suppress(ValueError, RecursionError):
                 self.add(json.loads(line))
+        self.size, self.rest = max(self.size, 0) + len(data), rest
         return self.size
 
     def add(self, row):
@@ -190,9 +230,13 @@ class Transcript:
                 call = self.calls.get(part.get("tool_use_id"))
                 if part.get("type") == "tool_result" and call:
                     call["ended"] = when
-                    # A background call names the file its shell writes to.
-                    found = OUT.search(json.dumps(part.get("content")))
-                    call["out"] = found.group(1) if found else None
+                    # Claude Code's own answer to a background call names the
+                    # file its shell writes to; the command's output is not in it.
+                    found = call["background"] and OUT.search(
+                        json.dumps(part.get("content"))
+                    )
+                    if found:
+                        call["out"] = os.path.realpath(found.group(1))
             return
         if row.get("type") != "assistant":
             return
@@ -207,15 +251,33 @@ class Transcript:
                 part.get("type") == "tool_use"
                 and part.get("name") == "Bash"
                 and isinstance(call, dict)
-                and isinstance(call.get("command"), str)
             ):
-                self.calls[str(part.get("id", len(self.calls)))] = dict(
-                    key=quoted(call["command"]), began=when, ended=None, out=None
+                self.calls.setdefault(
+                    str(part.get("id", len(self.calls))),
+                    dict(
+                        began=when,
+                        ended=None,
+                        background=call.get("run_in_background") is True,
+                        timeout=call_timeout(call.get("timeout")),
+                        out=None,
+                    ),
                 )
 
+    def waiting(self, now):
+        """A foreground call is running, short of the timeout Claude Code
+        ends it at: a command that waits (a CI watch, a slow test) is no stall."""
+        return any(
+            c["ended"] is None and now < c["began"] + c["timeout"] + SKEW
+            for c in self.calls.values()
+        )
+
     @property
-    def open(self):
-        return any(call["ended"] is None for call in self.calls.values())
+    def unwatched(self):
+        """Background calls whose answer named no output file."""
+        return sum(
+            c["background"] and c["ended"] is not None and not c["out"]
+            for c in self.calls.values()
+        )
 
     @property
     def tokens(self):
@@ -225,27 +287,24 @@ class Transcript:
 class Monitor:
     """The processes that provably belong to the agent.
 
-    A Bash call's shell is the agent's when it is a session leader whose parent
-    is the Claude Code process above this watcher, its command line holds the
-    call, it started after the call, and either the call was still open when
-    the shell was seen (a foreground call's shell ends before its result) or
-    its output goes to the file the call's background result names. A call
-    with two such shells proves neither. The agent's processes are then the
-    members of those shells' sessions, which only their descendants can be,
-    including those left behind after the shell exits, the processes writing
-    to a background call's file, and the descendants of all of them.
-    Everything else that may be the agent's is only listed, never stopped.
+    A background Bash call's answer, written by Claude Code, names a file
+    only that call's shell writes to. A process with that file as stdout or
+    stderr that started after the call is the agent's; so is the session of
+    such a shell, once seen (the processes it started, also after the shell
+    exited and with their output elsewhere), and the descendants of all of
+    them. Nothing else is stopped: a foreground call's shell writes to a file
+    the transcript does not name, so its processes are not proven, and what
+    it left running is only listed.
     """
 
     def __init__(self, transcript):
         self.transcript = transcript
         self.claude = None
-        self.seen = {}  # call id -> {shell pid: start}
+        self.sessions = set()  # (leader pid, start) of proven shells
         self.ended = set()  # sessions found empty: their id may be reused
 
     def sample(self):
-        """(rows, the agent's pids); processes before the transcript, so a
-        call still open in it was open when the processes were read."""
+        """(rows, the agent's pids)."""
         rows = processes()
         self.transcript.update()
         me = os.getpid()
@@ -255,75 +314,51 @@ class Monitor:
             while pid in rows and rows[pid][1] == sid:
                 pid = rows[pid][0]
             self.claude = pid
-        shells = {
-            pid: row
-            for pid, row in rows.items()
-            if row[0] == self.claude and row[1] == pid
-        }
-        # ponytail: an open call's shell can be taken for another's with the
-        # same text that started between the call and its own shell; that one
-        # shows up later and makes the call prove neither, unless it ended
-        # between two samples. Without /proc (macOS), background calls prove
-        # nothing and their processes are only listed.
-        for cid, call in self.transcript.calls.items():
-            for pid, row in shells.items():
-                if call["key"] not in row[4] or row[2] < call["began"] - SKEW:
-                    continue
-                if call["ended"] is not None and (
-                    row[2] > call["ended"] + SKEW
-                    or not call["out"]
-                    or stdout_of(pid) != call["out"]
-                ):
-                    continue
-                self.seen.setdefault(cid, {})[pid] = row[2]
         return rows, self.find(rows)
 
     def find(self, rows):
-        sessions = {}
-        for found in self.seen.values():
-            if len(found) == 1:
-                ((pid, start),) = found.items()
-                if pid not in self.ended and (
-                    pid not in rows or same(rows[pid][2], start)
-                ):
-                    sessions[pid] = start
-        outs = {c["out"] for c in self.transcript.calls.values() if c["out"]}
-        found = {
-            pid
-            for pid, row in rows.items()
-            if (row[1] in sessions and row[2] >= sessions[row[1]] - SKEW)
-            or (row[1] not in rows and outs and stdout_of(pid) in outs)
+        outs = {
+            c["out"]: c["began"] for c in self.transcript.calls.values() if c["out"]
         }
-        self.ended |= sessions.keys() - {row[1] for row in rows.values()}
-        return descendants(rows, found) - mine(rows)
-
-    def unproven(self, rows, found):
-        """pid -> args of what may be the agent's but is not proven: the shells
-        of a call that matched more than one and their sessions, and processes
-        of this Claude Code process left in a session without its shell that
-        started during one of the agent's calls."""
-        shells = {
-            pid
-            for seen in self.seen.values()
-            if len(seen) > 1
-            for pid, start in seen.items()
+        found = set()
+        if outs:
+            low = min(outs.values()) - SKEW
+            pids = {pid for pid, row in rows.items() if row[2] >= low}
+            for pid, path in writers(pids, outs).items():
+                if rows[pid][2] >= outs[path] - SKEW:
+                    found.add(pid)
+                    if rows[pid][1] == pid:
+                        self.sessions.add((pid, rows[pid][2]))
+        live = {
+            pid: start
+            for pid, start in self.sessions - self.ended
             # A session outlives its shell; its id is not reused meanwhile.
             if pid not in rows or same(rows[pid][2], start)
         }
+        found |= {
+            pid
+            for pid, row in rows.items()
+            if row[1] in live and row[2] >= live[row[1]] - SKEW
+        }
+        used = {row[1] for row in rows.values()}
+        self.ended |= {(p, s) for p, s in live.items() if p not in used}
+        return descendants(rows, found) - mine(rows)
+
+    def unproven(self, rows, found):
+        """pid -> args of what may be the agent's but is not proven: processes
+        of this Claude Code process left in a session without its shell that
+        started during one of the agent's calls."""
+        now = time.time()
         spans = [
-            (c["began"] - SKEW, c["ended"] + SKEW)
+            (c["began"] - SKEW, (now if c["ended"] is None else c["ended"]) + SKEW)
             for c in self.transcript.calls.values()
-            if c["ended"] is not None
         ]
         maybe = {
             pid
             for pid, row in rows.items()
-            if row[1] in shells
-            or (
-                row[1] not in rows
-                and any(low <= row[2] <= high for low, high in spans)
-                and claude_of(pid) == self.claude
-            )
+            if row[1] not in rows
+            and any(low <= row[2] <= high for low, high in spans)
+            and claude_of(pid) == self.claude
         }
         maybe = descendants(rows, maybe) - found - mine(rows)
         return {pid: rows[pid][4] for pid in sorted(maybe)}
@@ -351,51 +386,68 @@ def mine(rows):
     return seen | {os.getpid(), os.getppid()}
 
 
-def wait_for_stall(monitor, window):
-    """Return once the transcript and the agent's commands were idle for window."""
-    interval = min(5, window / 5)
+def wait_for_stall(monitor, window, done=lambda: False):
+    """True once done() says the agent ended; False once the transcript and
+    the agent's commands were idle for window and no foreground call runs."""
+    interval = min(1, window / 5)
     last = active = time.monotonic()
     rows, found = monitor.sample()
     length = monitor.transcript.size
     cpu = {pid: rows[pid][3] for pid in found}
-    while True:
-        # An open call's shell is proven only while the call is open: look often.
-        time.sleep(min(interval, 1) if monitor.transcript.open else interval)
+    while not done():
+        time.sleep(interval)
         now = time.monotonic()
         rows, found = monitor.sample()
         grown = monitor.transcript.size
         used = {pid: rows[pid][3] for pid in found}
         # Per process: one that exits proves nothing, a new one counts in full.
         busy = sum(max(0.0, t - cpu.get(pid, 0.0)) for pid, t in used.items())
-        if grown != length or busy >= 0.01 * (now - last):
+        if (
+            grown != length
+            or busy >= 0.01 * (now - last)
+            or monitor.transcript.waiting(time.time())
+        ):
             active = now
         elif now - active >= window:
-            return
+            return False
         last, cpu, length = now, used, grown
+    return True
 
 
 def stop(monitor):
-    """TERM, then KILL after GRACE, the agent's processes.
+    """TERM, then KILL after GRACE, the agent's processes, looking again for
+    new ones until none was seen for SETTLE.
 
     Returns (stopped, left, unproven): the number signalled, and pid -> args of
     those still alive after KILL and of those that may be the agent's but
     were left alone."""
     rows, found = monitor.sample()
     unproven = monitor.unproven(rows, found)
-    targets = {pid: rows[pid] for pid in found}
-    left = dict(targets)
+    left = {pid: rows[pid] for pid in found}
+    targets = dict(left)
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        for pid in left:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(pid, sig)
-        end = time.monotonic() + GRACE
-        while left and time.monotonic() < end:
+        sent, quiet, end = set(), None, time.monotonic() + GRACE
+        while time.monotonic() < end:
+            for pid in left.keys() - sent:
+                sent.add(pid)
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, sig)
             time.sleep(0.05)
-            rows = processes()
+            rows, found = monitor.sample()
             # A pid that started again is a new process, not a survivor.
             left = {
                 p: r for p, r in left.items() if p in rows and same(rows[p][2], r[2])
             }
+            # The agent may start more while it is being stopped.
+            new = {p: rows[p] for p in found if p not in left}
+            left.update(new)
+            targets.update(new)
+            if left:
+                quiet = None
+            elif quiet is None:
+                quiet = time.monotonic()
+            elif time.monotonic() - quiet >= SETTLE:
+                break
         if not left:
             break
     return len(targets), {p: r[4] for p, r in left.items()}, unproven
