@@ -75,7 +75,7 @@ off. Every rule id is in
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 81 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 82 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a design rule (load `frontend-design` before visual

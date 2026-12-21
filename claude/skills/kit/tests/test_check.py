@@ -643,6 +643,7 @@ def test_json_report(kit):
         "drift",
         "probe",
         "environment",
+        "codex",
         "update",
         "activity",
     }
