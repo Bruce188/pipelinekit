@@ -37,6 +37,7 @@ SHOWN = 5
 NEEDS_OWNER = "needs-owner"
 MAX_REPORT = 1024 * 1024
 FINDING = re.compile(r"(?<![\w-])F\d{1,4}(?![\w-])")
+TASK_PREFIX = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[[ xX]\][ \t]+")
 FINDING_START = re.compile(
     r" {0,3}(?:\|[ \t]*)?(#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?"
     r"(?:\*\*|__)?(F\d{1,4})(?![\w-])"
@@ -94,15 +95,15 @@ def issue_texts(repo, n):
 def unticked(texts, own=()):
     """The text of each `- [ ]` line that names no follow-up issue.
 
-    The issue's own number and the pull request's are no follow-up. Lines in
-    code and HTML comments do not count, as for the closing keywords.
+    Inline code can be the whole criterion, but a number inside it is no
+    follow-up. The issue's own number and the pull request's do not count.
     """
     own = {str(x) for x in own}
     out = []
     for text in texts:
-        for line in prose(text).split("\n"):
+        for line in prose(text, keep_inline=True).split("\n"):
             m = UNTICKED.fullmatch(line.rstrip())
-            if m and not set(FOLLOW_UP.findall(m.group(1))) - own:
+            if m and not set(FOLLOW_UP.findall(prose(m.group(1)))) - own:
                 out.append(m.group(1))
     return out
 
@@ -165,7 +166,9 @@ def parked_findings(text):
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     sections, order, current, level, above = {}, [], None, 7, 2
     cleared = set()
-    for line in lines:
+    for raw in lines:
+        # A checkbox can precede either a finding or its explicit resolution.
+        line = TASK_PREFIX.sub("", raw)
         done = CLEARED.match(line)
         if done:
             cleared.add(done.group(1).upper())
@@ -240,13 +243,34 @@ def open_owner_issue(repo, title):
 
 
 def park(repo, reason, findings):
-    """Label the pull request and open an issue for the owner; lines to print."""
+    """Hand an acceptance test stop to the owner, even before there is a PR."""
     lines = []
     try:
         pr = repo.pr()
     except ToolError as exc:
         pr = None
         lines.append(f"Could not read the pull request: {str(exc).rstrip('.')}.")
+    report = report_file(repo).relative_to(repo.root).as_posix()
+    evidence = (
+        f"Their steps and evidence are in the local test report ({report}) "
+        "of the checkout that ran the test."
+    )
+    return lines + park_pr(repo, pr, reason, findings, evidence)
+
+
+def park_judge_stop(repo, pr, gates):
+    """Use the PR and findings checked by the gates, only on our own open PR."""
+    by_name = {g["gate"]: g for g in gates}
+    judged = by_name["judged"]
+    if "owner_findings" not in judged or by_name["own"]["state"] != "pass":
+        return []
+    evidence = "The judge record is local to the checkout that ran the loop."
+    return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence)
+
+
+def park_pr(repo, pr, reason, findings, evidence):
+    """Label the pull request and open an issue for the owner; lines to print."""
+    lines = []
     rc, out, err = repo.gh(
         "label", "create", NEEDS_OWNER, "--color", "D93F0B",
         "--description", "ship stopped: the owner decides",
@@ -283,14 +307,11 @@ def park(repo, reason, findings):
             )
         return lines
     where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
-    report = report_file(repo).relative_to(repo.root).as_posix()
     body = "\n".join(
         [
             f"ship stopped on {where}: {clean(reason)}.",
             "",
-            f"Stuck findings: {stuck}. Their steps "
-            f"and evidence are in the local test report ({report}) of the "
-            "checkout that ran the test.",
+            f"Stuck findings: {stuck}. {evidence}",
             "",
             "The work waits for a decision. Once it is made, take the "
             f"{NEEDS_OWNER} label off the pull request, close this issue and run "

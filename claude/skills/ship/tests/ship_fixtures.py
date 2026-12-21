@@ -114,6 +114,14 @@ elif kind == ["label", "create"]:
 elif kind == ["pr", "edit"] and "--add-label" in args:
     if state.get("label_error"):
         sys.exit(state["label_error"])
+    pr = state["pr"]
+    label = args[args.index("--add-label") + 1]
+    if args[2] == str(pr["number"]) and label == "needs-owner":
+        entry = {k: pr[k] for k in ("number", "headRefName")}
+        if entry not in state.setdefault("waiting", []):
+            state["waiting"].append(entry)
+            with open(os.path.join(d, "state.json"), "w") as f:
+                json.dump(state, f)
 elif kind == ["issue", "list"]:
     if state.get("owner_list_error"):
         sys.exit(state["owner_list_error"])
@@ -124,7 +132,7 @@ elif kind == ["issue", "create"]:
     if state.get("create_error"):
         sys.exit(state["create_error"])
     print("https://github.com/o/r/issues/99")
-elif kind == ["pr", "list"] and "--label" in args:
+elif kind == ["pr", "list"] and "--label" in args and "needs-owner" in args:
     print(json.dumps(state.get("waiting", [])))
 elif kind == ["pr", "edit"]:
     if state.get("edit_error"):
