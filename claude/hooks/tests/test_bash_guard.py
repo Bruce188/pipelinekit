@@ -17,6 +17,8 @@ NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
 
 # Hermetic: ignore the user's global git config and global gitignore.
 GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+# Project settings come from the hook's cwd, not the session running the tests.
+GIT_ENV.pop("CLAUDE_PROJECT_DIR", None)
 
 
 def git(cwd, *args):
@@ -367,6 +369,96 @@ def test_heavy_gate_keeps_every_direct_block(env, gate, inner):
 )
 def test_heavy_gate_hides_nothing_from_the_permission_rules(env, cmd, want):
     assert run(env, cmd, args=["gate", "heavy-gate"]) == want
+
+
+@pytest.fixture
+def rules(env, tmp_path):
+    """The user's own permission rules: user, project and local settings."""
+    home = tmp_path / "claude"
+    (home / "config").mkdir(parents=True)
+    shutil.copy(NEVER_STAGE, home / "config" / "never-stage.txt")
+    (home / "settings.json").write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": ["Bash(npm *)"],
+                    "deny": ["Bash(npm publish*)", "Bash(ls *)"],
+                    "ask": ["Bash(rm -rf *)"],
+                }
+            }
+        )
+    )
+    project = tmp_path / "project"
+    (project / ".claude").mkdir(parents=True)
+    (project / ".claude" / "settings.json").write_text(
+        '{"permissions": {"ask": ["Bash(make deploy:*)"]}}'
+    )
+    (project / ".claude" / "settings.local.json").write_text(
+        '{"permissions": {"deny": ["Bash(pytest --update-snapshots)"]}}'
+    )
+    return dict(env, home=home, repo=project)
+
+
+@pytest.mark.parametrize(
+    "cmd,want",
+    [
+        (f"{GATE_PY} npm publish", "block"),
+        (f"{GATE_PY} npm publish --tag next", "block"),
+        (f"{GATE_PY} nice -n 5 npm publish", "block"),
+        (f"FOO=1 {GATE_PY} timeout 60 npm publish", "block"),
+        (f"{GATE_PY} {GATE_PY} npm publish", "block"),
+        (f"{GATE_PY} bash -c 'npm test && npm publish'", "block"),
+        (f"{GATE_PY} rm -rf build", "ask"),
+        (f"{GATE_PY} rm -rf build; {GATE_PY} npm publish", "block"),
+        (f"{GATE_PY} make deploy prod", "ask"),
+        (f"{GATE_PY} make deploy", "ask"),
+        (f"{GATE_PY} pytest --update-snapshots", "block"),
+        (f"{GATE_PY} ls", "block"),
+        (f"{GATE_PY} ls -la", "block"),
+        # Only what the bare command's rules match.
+        (f"{GATE_PY} lsof", "allow"),
+        (f"{GATE_PY} npm test", "allow"),
+        (f"{GATE_PY} rm build", "allow"),
+        (f"{GATE_PY} make deployment", "allow"),
+        (f"{GATE_PY} pytest", "allow"),
+        # Outside the gate Claude Code applies them itself.
+        ("npm publish", "allow"),
+        ("rm -rf build", "allow"),
+    ],
+)
+def test_the_gate_keeps_the_users_deny_and_ask_rules(rules, cmd, want):
+    assert run(rules, cmd, args=["gate", "heavy-gate"]) == want
+
+
+@pytest.mark.parametrize(
+    "rule,cmd,want",
+    [
+        ("Bash", "make test", True),
+        ("Bash(*)", "make test", True),
+        ("Bash(npm publish:*)", "npm publish", True),
+        ("Bash(npm publish:*)", "npm publishing", False),
+        ("Bash(git * main)", "git push origin main", True),
+        ("Bash(npm publish)", "npm publish --tag x", False),
+        ("Read(./.env)", "npm publish", False),
+        ("Bash(npm*publish", "npm publish", False),
+    ],
+)
+def test_permission_rule_matching(rule, cmd, want):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("guard", GUARD)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    assert guard.rule_matches(rule, cmd) is want
+
+
+def test_a_rule_refusal_is_logged_without_the_command(rules, tmp_path):
+    state = tmp_path / "state"
+    p = raw(rules, f"{GATE_PY} npm publish --otp 123456", state, ["gate", "heavy-gate"])
+    assert p.returncode == 2 and "[gate.deny-rule]" in p.stderr
+    assert "123456" not in p.stderr
+    (event,) = logged(state)
+    assert event["rule"] == "gate.deny-rule" and "123456" not in json.dumps(event)
 
 
 @pytest.mark.parametrize(

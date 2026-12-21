@@ -43,6 +43,7 @@ AGENT_MEMORY = 3.0  # GB free; PIPELINEKIT_AGENT_MEMORY_GB overrides
 AGENT_WAIT = "agent-wait-"
 POLL = 5  # seconds between a running heavy job's checks of the limit
 GRACE = 4 * 60  # a job over a lowered limit pauses after this
+KILL_AFTER = 10  # seconds a cancelled job's workers get before SIGKILL
 HHMM = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 WINDOW = re.compile(f"({HHMM})-({HHMM})")
 ACTIVE = "PIPELINEKIT_HEAVY_ACTIVE"  # names the running gate's marker file
@@ -329,18 +330,29 @@ def acquire(agent: bool = False) -> tuple[BinaryIO, int]:
             sleep(1)
 
 
-def hold_back(agent: bool) -> None:
-    """Without the lock directory there are no slots to count, but a quiet
-    window and light only still hold the job back."""
+def hold_back(agent: bool, nested: bool = False) -> None:
+    """Without the lock directory there are no slots to count, but every
+    other limit still holds the job back. A nested job, on the enclosing
+    gate's slot, waits only for its own project's quiet window."""
     kind = "agent, " if agent else ""
     started = monotonic()
     previous = ""
     while True:
-        tier = capacity()
-        limit = agent_caps()[tier] if agent else tier
-        why = reason_to_wait(limit, 0, agent)
-        elapsed = f"{monotonic() - started:.1f}s"
-        if why not in ("quiet window", "light only"):
+        if nested:
+            why = ""
+            with contextlib.suppress(OSError):
+                why = "quiet window" if quiet(time.strftime("%H:%M")) else ""
+        else:
+            tier = capacity()
+            limit = agent_caps()[tier] if agent else tier
+            why = reason_to_wait(limit, 0, agent)
+        waited = monotonic() - started
+        elapsed = f"{waited:.1f}s"
+        # ponytail: counts the whole wait as load wait, unlike acquire().
+        if why == "load" and not agent and waited >= LOAD_TIMEOUT:
+            record("gate.force", f"load, waited {elapsed}")
+            return
+        if not why:
             if previous:
                 record("gate.resume", f"{kind}waited {elapsed}")
             return
@@ -390,17 +402,37 @@ def signal_group(group: int, number: int) -> None:
         os.killpg(group, number)
 
 
+def alive(group: int) -> bool:
+    """Whether a process of the group still runs. A zombie does not: the
+    keeper cannot reap the command, its sibling, and an init may never."""
+    try:
+        os.killpg(group, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    proc = Path("/proc")
+    if not (proc / "self" / "stat").is_file():
+        return True  # ponytail: without /proc a zombie holds on until reaped
+    for path in proc.glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError, ValueError):
+            fields = path.read_text().rpartition(")")[2].split()
+            if len(fields) > 2 and int(fields[2]) == group and fields[0] not in "ZX":
+                return True
+    return False
+
+
 def drain(group: int) -> None:
-    """Wait until every process of the command's group has ended."""
+    """Wait until every process of the command's group has ended, killing
+    what is left after KILL_AFTER: a worker may ignore the signal."""
+    until = monotonic() + KILL_AFTER
     while True:
         # Workers orphaned by the command are the gate's to reap.
         with contextlib.suppress(ChildProcessError):
             while os.waitpid(-1, os.WNOHANG)[0]:
                 pass
-        try:
-            os.killpg(group, 0)
-        except (ProcessLookupError, PermissionError):
+        if not alive(group):
             return
+        if monotonic() >= until:
+            signal_group(group, signal.SIGKILL)
         time.sleep(0.1)
 
 
@@ -538,6 +570,7 @@ def main(argv: list[str]) -> int:
         return 2
     agent = os.path.basename(argv[1]) in AGENTS
     if enclosing(agent):
+        hold_back(agent, nested=True)
         return pass_through(argv[1:])
     env = dict(os.environ)
     # A heavy command inside an agent takes a heavy slot of its own.

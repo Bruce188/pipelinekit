@@ -95,7 +95,7 @@ A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or 
 
 ## Heavy jobs
 
-Run `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job and each heavy command inside one. Agents (`claude`, `codex`) and heavy commands (tests, browsers, builds) are counted apart. bash-guard checks the command behind the gate and refuses git, gh, docker, podman, curl, wget and database clients there, which the permission rules would not see; for this the installer registers bash-guard a second time, with `if: Bash(*heavy_gate.py*)`. `/kit status` shows the tier, slots, agents and queues. See [Heavy jobs](heavy-jobs.html) for the G-Helper settings, project quiet windows and command examples.
+Run `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job and heavy command inside one. Agents (`claude`, `codex`) and heavy commands are counted apart. The permission rules cannot see a gated command, so bash-guard applies your Bash `deny` and `ask` rules to it and refuses git, gh, docker, podman, curl, wget and database clients there; the installer registers it a second time for this, with `if: Bash(*heavy_gate.py*)`. `/kit status` shows the tier, slots, agents and queues. See [Heavy jobs](heavy-jobs.html) for setup and examples.
 
 ## Rule ids and the event log
 
@@ -105,15 +105,17 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `gate.tier` | `heavy-gate` | gate | First observed tier or a change in capacity |
+| `gate.tier` | `heavy-gate` | gate | First tier seen, or a capacity change |
 | `gate.wait` | `heavy-gate` | gate | A wait started or its cause changed |
 | `gate.resume` | `heavy-gate` | gate | A waiting job got a slot |
 | `gate.force` | `heavy-gate` | gate | A job started after 15 minutes waiting on load |
 | `gate.bypass` | `heavy-gate` | gate | The lock directory was unavailable |
 | `gate.pause` | `heavy-gate` | gate | A heavy job over a lowered limit was paused |
-| `gate.continue` | `heavy-gate` | gate | A paused heavy job fits the limit again and continues |
-| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command run through the heavy-job gate, also behind a wrapper or launcher, where the permission rules cannot see it |
-| `gate.form` | `bash-guard` | block | The heavy-job gate started in another form than `python3 PATH/heavy_gate.py -- COMMAND` |
+| `gate.continue` | `heavy-gate` | gate | A paused heavy job fits again and continues |
+| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command behind the heavy-job gate, also under a launcher |
+| `gate.form` | `bash-guard` | block | The gate started in another form than `python3 PATH/heavy_gate.py -- COMMAND` |
+| `gate.deny-rule` | `bash-guard` | block | Your own Bash `deny` rule matches a gated command |
+| `gate.ask-rule` | `bash-guard` | ask | Your own Bash `ask` rule matches a gated command |
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes |
 | `git.no-verify` | `bash-guard` | block | `--no-verify`, or `git commit -n` |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |

@@ -76,7 +76,8 @@ DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
 # The heavy-job gate runs what follows its `--`. Permission rules and the `if`
 # of this hook match a command's first word, so through the gate these would
-# skip them.
+# skip them. The user's own deny and ask rules are applied to it here
+# (check_user_rules).
 GATE = "heavy_gate.py"
 GATE_HIDDEN = {"git", "gh", "docker", "podman", "curl", "wget"} | DB_CLIENTS
 # Commands that run another command after options of their own. Behind the
@@ -229,6 +230,74 @@ def unwrap(seg: list[str]) -> tuple[list[str], bool]:
 
 def strip_wrappers(seg: list[str]) -> list[str]:
     return unwrap(seg)[0]
+
+
+# ---------------------------------------------------------------- user rules
+
+
+def user_rules(cwd: str) -> dict[str, list[str]]:
+    """The Bash deny and ask rules of the user, project and local settings.
+    A file Claude Code could not read either adds none."""
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    found: dict[str, list[str]] = {"deny": [], "ask": []}
+    for path in (
+        os.path.join(CLAUDE_HOME, "settings.json"),
+        os.path.join(project, ".claude", "settings.json"),
+        os.path.join(project, ".claude", "settings.local.json"),
+    ):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError, RecursionError):
+            continue
+        perms = data.get("permissions") if isinstance(data, dict) else None
+        for kind, rules in found.items():
+            entries = perms.get(kind) if isinstance(perms, dict) else None
+            if isinstance(entries, list):
+                rules += [r for r in entries if isinstance(r, str)]
+    return found
+
+
+def rule_matches(rule: str, command: str) -> bool:
+    """Claude Code's Bash rule syntax: `Bash` or `Bash(*)` for any command,
+    `*` for any text, a trailing ` *` or legacy `:*` also for no arguments,
+    else the exact command."""
+    found = re.fullmatch(r"Bash(?:\((.*)\))?", rule.strip(), re.S)
+    if not found:
+        return False
+    pattern = (found.group(1) or "*").strip()
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + " *"
+    if pattern.endswith(" *") and command == pattern[:-2]:
+        return True
+    regex = ".*".join(map(re.escape, pattern.split("*")))
+    return re.fullmatch(regex, command, re.S) is not None
+
+
+def check_user_rules(seg: list[str], argv: list[str], cwd: str, ctx: dict) -> None:
+    """A command behind the gate meets the user's deny and ask rules as it
+    would run bare: from the word after the gate's `--`, and without the
+    wrappers Claude Code skips too."""
+    if "rules" not in ctx:
+        ctx["rules"] = user_rules(cwd)
+    after = next(
+        seg[i + 2 :]
+        for i, t in enumerate(seg)
+        if os.path.basename(t) == GATE and seg[i + 1 : i + 2] == ["--"]
+    )
+    texts = {" ".join(after), " ".join(argv)}
+    if any(rule_matches(r, t) for r in ctx["rules"]["deny"] for t in texts):
+        raise Block(
+            "a deny rule in your settings matches the command behind the heavy-job"
+            " gate",
+            "gate.deny-rule",
+        )
+    if any(rule_matches(r, t) for r in ctx["rules"]["ask"] for t in texts):
+        raise Ask(
+            "an ask rule in your settings matches the command behind the heavy-job"
+            " gate",
+            "gate.ask-rule",
+        )
 
 
 def name_of(argv: list[str]) -> str:
@@ -876,6 +945,11 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
                     " cannot see it there",
                     "gate.wrapped-command",
                 )
+            if gated:
+                try:
+                    check_user_rules(seg, argv, cwd, ctx)
+                except Ask as exc:
+                    ctx.setdefault("ask", exc)  # once no other segment is refused
             if "git" in groups:
                 check_env(seg, argv)
             if name == "cd" and len(argv) > 1:
@@ -886,6 +960,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
                 check_docker(argv, run_cwd)
     if "sql" in groups:
         check_sql(pipes, cmd)
+    if "ask" in ctx:
+        raise ctx["ask"]
 
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql"}

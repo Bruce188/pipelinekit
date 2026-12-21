@@ -28,7 +28,14 @@ def config(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIPELINEKIT_GHELPER_CONFIG", str(path))
     monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.delenv("PIPELINEKIT_HEAVY_ACTIVE", raising=False)
+    # The user's own settings must not change what a test expects.
+    for name in (
+        "PIPELINEKIT_HEAVY_ACTIVE",
+        "PIPELINEKIT_AGENT_SLOTS",
+        "PIPELINEKIT_AGENT_MEMORY_GB",
+        "PIPELINEKIT_HEAVY_PAUSE",
+    ):
+        monkeypatch.delenv(name, raising=False)
     return path
 
 
@@ -256,8 +263,7 @@ def test_nested_calls_stdio_argv_priority_and_exit_status(low_load):
     assert run("--").returncode == 2
 
 
-def test_unwritable_lock_directory_runs_immediately(config):
-    mode(config, 3, 20, 1)
+def test_unwritable_lock_directory_runs_immediately(low_load):
     Path("state").write_text("not a directory")
     result = run("--", sys.executable, "-c", "print('ran')")
     assert result.returncode == 0 and result.stdout == "ran\n"
@@ -848,3 +854,113 @@ def test_pausing_can_be_turned_off(gate, config, monkeypatch, value, slot):
     )
     assert gate.main(["--", "make", "test"]) == 0
     assert seen == [slot]
+
+
+@pytest.mark.parametrize("why", ["memory", "load", "slots full"])
+def test_without_the_lock_directory_an_agent_still_waits_for_its_limits(
+    gate, config, monkeypatch, capsys, why
+):
+    Path("state").mkdir()
+    Path("state/heavy").write_text("not a directory")
+    mode(config, 1, 45)
+    if why == "memory":
+        monkeypatch.setattr(gate, "free_memory", lambda: GB)
+    elif why == "load":
+        monkeypatch.setattr(gate.os, "getloadavg", lambda: (99, 0, 0))
+    else:
+        monkeypatch.setenv("PIPELINEKIT_AGENT_SLOTS", "0,0,0")
+
+    def lift():
+        monkeypatch.setattr(gate, "free_memory", lambda: math.inf)
+        monkeypatch.setattr(gate.os, "getloadavg", lambda: (0, 0, 0))
+        monkeypatch.delenv("PIPELINEKIT_AGENT_SLOTS", raising=False)
+
+    # Never forced, however long it waits.
+    clock = simulate(gate, monkeypatch, iter([(1800, lambda: None), (1, lift)]))
+    started = []
+    monkeypatch.setattr(gate.os, "setpriority", lambda *args: None)
+    monkeypatch.setattr(gate, "run", lambda *args: started.append(clock.now) or 0)
+    assert gate.main(["--", "claude", "-p"]) == 0
+    assert started == [1801]
+    assert capsys.readouterr().err == f"heavy_gate.py: waiting ({why})\n"
+    rules = [e["rule"] for e in events()]
+    assert rules == ["gate.bypass", "gate.wait", "gate.resume"]
+
+
+def test_without_the_lock_directory_high_load_is_forced_after_15_minutes(
+    gate, config, monkeypatch
+):
+    Path("state").mkdir()
+    Path("state/heavy").write_text("not a directory")
+    mode(config, 1, 45)
+    monkeypatch.setattr(gate.os, "getloadavg", lambda: (99, 0, 0))
+    clock = simulate(gate, monkeypatch, iter([(899, lambda: None), (1, lambda: None)]))
+    started = []
+    monkeypatch.setattr(gate.os, "setpriority", lambda *args: None)
+    monkeypatch.setattr(gate, "run", lambda *args: started.append(clock.now) or 0)
+    assert gate.main(["--", "make", "test"]) == 0
+    assert started == [900]
+    rules = [e["rule"] for e in events()]
+    assert rules == ["gate.bypass", "gate.wait", "gate.force"]
+
+
+def test_a_nested_gate_waits_out_a_quiet_window(gate, config, monkeypatch, capsys):
+    mode(config, 1, 45)
+    Path("state/heavy").mkdir(parents=True)
+    project = Path(".pipelinekit.json")
+    project.write_text('{"quiet_windows":["00:00-23:59","23:59-00:01"]}')
+    clock = simulate(gate, monkeypatch, iter([(60, project.unlink)]))
+    started = []
+    monkeypatch.setattr(gate, "pass_through", lambda c: started.append(clock.now) or 0)
+    # An enclosing gate holds its marker while it runs.
+    with gate.lock_file(Path("state/heavy/active-outer")) as outer:
+        fcntl.flock(outer, fcntl.LOCK_EX)
+        monkeypatch.setenv("PIPELINEKIT_HEAVY_ACTIVE", "active-outer")
+        assert gate.main(["--", "make", "test"]) == 0
+    assert started == [60]
+    assert capsys.readouterr().err == "heavy_gate.py: waiting (quiet window)\n"
+    assert [e["rule"] for e in events()] == ["gate.wait", "gate.resume"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+def test_a_zombie_nobody_reaps_does_not_keep_the_group_alive(gate):
+    # The keeper cannot reap the command, its sibling; an init that does not
+    # reap would leave it a zombie for good.
+    pid = os.fork()
+    if not pid:
+        os.setpgid(0, 0)
+        os._exit(0)
+    try:
+        wait_for(lambda: state(pid) == "Z")
+        os.killpg(pid, 0)  # a zombie still counts for kill
+        assert not gate.alive(pid)
+    finally:
+        os.waitpid(pid, 0)
+    assert not gate.alive(pid)
+    assert gate.alive(os.getpgid(0))
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+def test_a_worker_that_ignores_signals_cannot_keep_the_slot(low_load, tmp_path):
+    # The gates' clock runs 100 times faster: the 10-second grace is 0.1 s.
+    with (tmp_path / "sitecustomize.py").open("a") as setup:
+        setup.write("\nimport time\n_m = time.monotonic\n")
+        setup.write("time.monotonic = lambda: _m() * 100\n")
+    worker = (
+        "import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN);"
+        "open('worker', 'w').write(str(os.getpid())); time.sleep(60)"
+    )
+    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", WORKER, worker])
+    found = []
+    try:
+        found = pids("pid", "worker")
+        job.send_signal(signal.SIGTERM)
+        assert job.wait(timeout=DEADLINE) == -signal.SIGTERM
+        assert gone(found[1]) and "slots in use 0/1" in slots_in_use()
+    finally:
+        job.kill()
+        job.wait(timeout=DEADLINE)
+        for pid in found:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)

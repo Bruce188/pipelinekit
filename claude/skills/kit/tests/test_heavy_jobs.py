@@ -36,6 +36,8 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
     gate = home / "hooks/heavy_gate.py"
     # A builder's own test run waits in the background and stops on a hold.
     assert "`run_in_background`" in template
+    # Nested gating only where the gated form is allowed.
+    assert "`PIPELINEKIT_HEAVY_ACTIVE`" in template and "bypass mode" in template
     for why in ("quiet window", "light only", "memory"):
         assert f"`waiting ({why})`" in template
     for cmd in ("claude -p", "codex exec"):

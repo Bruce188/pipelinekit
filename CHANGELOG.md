@@ -70,6 +70,9 @@ kit used to ship, so those parts are gone.
   slot when it cannot read the config. A lower limit applies to new starts at
   once; a heavy command that no longer fits pauses after four minutes and
   continues once it fits again (`PIPELINEKIT_HEAVY_PAUSE=0` lets it finish).
+  Running agents are not paused: a lower agent cap holds back new agents,
+  and the number running drops only as each ends, which can take longer
+  than five minutes.
 - Agents (`claude`, `codex`) and heavy commands (test suites, browsers,
   builds) are counted apart. Heavy commands keep the power-limit slots; agents
   get 4, 2 or 1 slots by tier (`PIPELINEKIT_AGENT_SLOTS`) and start only while
@@ -85,7 +88,8 @@ kit used to ship, so those parts are gone.
   arrival order and print why they wait. bash-guard checks commands run through
   the gate and refuses git, gh, docker, curl, wget and database clients there,
   also behind launchers such as `ionice`, `flock` or `strace` and in
-  `bash -lc`. Custom ask and deny rules do not see a gated command.
+  `bash -lc`. Your own Bash deny and ask rules (user, project and local
+  settings) apply to the command behind the gate as they would to it bare.
 - Projects can set quiet windows in `.pipelinekit.json`, which hold jobs back
   even where the lock folder cannot be written. Heavy jobs also wait for high
   load to subside for up to 15 minutes. `/kit status` shows the
