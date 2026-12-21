@@ -1382,11 +1382,14 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <ol>
 <li>The issue lists acceptance criteria as a checklist.</li>
 <li>Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.</li>
-<li>The build is judged with the judge loop until it reaches 10 (see <a href="#plan-build-judge">Plan, build, judge</a>); a small fix is recorded with <code>loop.py skip --reason</code> instead.</li>
-<li>A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.</li>
+<li><code>ship.py green</code> checks that the latest CI run on the base branch and on the head passed.</li>
+<li>A fresh agent tests the change against every checklist item of the issue. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible is tested the same way, with the test suite and the affected path; a test the session ran itself does not count.</li>
 <li>Findings are fixed, each bug with a regression test, and the test runs again until it passes.</li>
-<li><code>ship.py record</code> notes the result for the tested commit, and with a pass whether the pull request is a release (<code>--release yes</code> or <code>--release no</code>). <code>ship.py merge</code> waits for CI and merges.</li>
+<li><code>ship.py record</code> notes the result for the tested commit and the checklist items it covered, and with a pass whether the pull request is a release (<code>--release yes</code> or <code>--release no</code>).</li>
+<li>The build is judged with the judge loop until it reaches 10 (see <a href="#plan-build-judge">Plan, build, judge</a>); a small fix is recorded with <code>loop.py skip --reason</code> instead. A judge fix that changes the head is tested again.</li>
+<li><code>ship.py merge</code> waits for CI and merges.</li>
 </ol>
+<p>The three standard checks run in this order: green base, then acceptance, then review. A release also needs <code>ship.py combined</code>, which merges the open pull requests stacked on the release branch on a throwaway local branch and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook); it never pushes. Each check is on by default; a project switches one off with <code>Green base: off</code>, <code>Acceptance test: off</code> or <code>Combined test: off</code> on its own line in <code>CLAUDE.md</code> on the base branch, and <code>/kit</code> lists those lines.</p>
 <p><code>ship.py merge</code> refuses unless every gate holds:</p>
 <table>
 <thead>
@@ -1413,6 +1416,10 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <td>It is not a release. A release is: a release, stage or version branch (<code>release/1.0</code>, <code>develop</code>, <code>staging</code>, <code>v2</code>, <code>chore/release-0.2.0</code>) into the default branch or into another long-lived branch; the default branch into another branch; anything into a deploy branch such as <code>production</code>, <code>prod-eu</code> or <code>gh-pages</code>; anything into <code>main</code> where another branch is the default; anything into a branch that is neither the default nor a known working branch; a branch that pull requests were merged into; a title that names a release or a version; a diff that sets a version or changes a release file of the project; a test record that says it is one (all below)</td>
 </tr>
 <tr>
+<td><code>combined</code></td>
+<td>It is not a release, or <code>ship.py combined</code> passed on the head of this release</td>
+</tr>
+<tr>
 <td><code>linked</code></td>
 <td>GitHub closes every issue named on this merge, or another branch is the base: <a href="installation.html#issue-links">Issue links</a></td>
 </tr>
@@ -1429,12 +1436,16 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <td>The branch holds its <a href="installation.html#up-to-date-with-the-base">base</a>, with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is</td>
 </tr>
 <tr>
-<td><code>judged</code></td>
-<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
+<td><code>green</code></td>
+<td>The latest CI run on the tip of the base branch and on the head passed; a tip with no run fails and names <code>gh workflow run &lt;workflow&gt; --ref &lt;branch&gt;</code>; no CI workflow passes</td>
 </tr>
 <tr>
 <td><code>tested</code></td>
-<td>The last test record is a pass for exactly this commit, and the loop is not stuck</td>
+<td>The last test record is a pass by a fresh tester for exactly this commit, it covers every checklist item of the issue (the reason names those it does not), and the loop is not stuck</td>
+</tr>
+<tr>
+<td><code>judged</code></td>
+<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
 </tr>
 <tr>
 <td><code>ci</code></td>

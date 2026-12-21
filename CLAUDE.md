@@ -32,6 +32,8 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 - Changes to the judge-loop skill run `python3 -m pytest -q claude/skills/judge-loop/tests`.
 - Never commit personal paths; `scripts/verify.sh` greps for leaks.
 
+Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests` `bash tests/test_install.sh` `bash claude/hooks/tests/test_git_hooks.sh`
+
 ## Judging
 
 Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, `filesize.py`, the `commit-msg`, `pre-commit`, `pre-merge-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.

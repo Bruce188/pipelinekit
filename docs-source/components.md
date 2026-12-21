@@ -246,10 +246,14 @@ With the kit installed, Claude finishes the pull requests it opens instead of ha
 
 1. The issue lists acceptance criteria as a checklist.
 2. Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.
-3. The build is judged with the judge loop until it reaches 10 (see [Plan, build, judge](#plan-build-judge)); a small fix is recorded with `loop.py skip --reason` instead.
-4. A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.
+3. `ship.py green` checks that the latest CI run on the base branch and on the head passed.
+4. A fresh agent tests the change against every checklist item of the issue. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible is tested the same way, with the test suite and the affected path; a test the session ran itself does not count.
 5. Findings are fixed, each bug with a regression test, and the test runs again until it passes.
-6. `ship.py record` notes the result for the tested commit, and with a pass whether the pull request is a release (`--release yes` or `--release no`). `ship.py merge` waits for CI and merges.
+6. `ship.py record` notes the result for the tested commit and the checklist items it covered, and with a pass whether the pull request is a release (`--release yes` or `--release no`).
+7. The build is judged with the judge loop until it reaches 10 (see [Plan, build, judge](#plan-build-judge)); a small fix is recorded with `loop.py skip --reason` instead. A judge fix that changes the head is tested again.
+8. `ship.py merge` waits for CI and merges.
+
+The three standard checks run in this order: green base, then acceptance, then review. A release also needs `ship.py combined`, which merges the open pull requests stacked on the release branch on a throwaway local branch and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook); it never pushes. Each check is on by default; a project switches one off with `Green base: off`, `Acceptance test: off` or `Combined test: off` on its own line in `CLAUDE.md` on the base branch, and `/kit` lists those lines.
 
 `ship.py merge` refuses unless every gate holds:
 
@@ -259,12 +263,14 @@ With the kit installed, Claude finishes the pull requests it opens instead of ha
 | `own` | Your GitHub account opened it, and it is not from a fork |
 | `policy` | The project has not opted out |
 | `release` | It is not a release. A release is: a release, stage or version branch (`release/1.0`, `develop`, `staging`, `v2`, `chore/release-0.2.0`) into the default branch or into another long-lived branch; the default branch into another branch; anything into a deploy branch such as `production`, `prod-eu` or `gh-pages`; anything into `main` where another branch is the default; anything into a branch that is neither the default nor a known working branch; a branch that pull requests were merged into; a title that names a release or a version; a diff that sets a version or changes a release file of the project; a test record that says it is one (all below) |
+| `combined` | It is not a release, or `ship.py combined` passed on the head of this release |
 | `linked` | GitHub closes every issue named on this merge, or another branch is the base: [Issue links](installation.html#issue-links) |
 | `review` | No review is required, requested or asking for changes |
 | `current` | The local commit is the pull request's head and nothing tracked is uncommitted |
 | `up-to-date` | The branch holds its [base](installation.html#up-to-date-with-the-base), with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is |
+| `green` | The latest CI run on the tip of the base branch and on the head passed; a tip with no run fails and names `gh workflow run <workflow> --ref <branch>`; no CI workflow passes |
+| `tested` | The last test record is a pass by a fresh tester for exactly this commit, it covers every checklist item of the issue (the reason names those it does not), and the loop is not stuck |
 | `judged` | The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or `loop.py skip` recorded this commit; a loop waiting for you stops and asks; `Judge loop: off` on the base branch or in your user-level `CLAUDE.md` passes and is named in the reason. Limits: [The judge loop](installation.html#the-judge-loop) |
-| `tested` | The last test record is a pass for exactly this commit, and the loop is not stuck |
 | `ci` | Every check has finished and passed. A pull request with no check at all passes only where no workflow runs on pull requests, or with `--allow-no-checks` |
 
 The merge command names the tested commit (`--match-head-commit`), so a commit pushed in between is not merged. The helper has no `--admin` option, and `gh pr merge --admin` is on the `permissions.ask` list. The merge method follows the base branch: a merge commit where the branch already has them, squash otherwise.
