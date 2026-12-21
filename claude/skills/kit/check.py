@@ -8,6 +8,7 @@ Usage:
 
 Sections: install, changes since install (against the install manifest), a
 live probe of every hook (must block, must allow), the environment, whether
+the judge loop can build on Codex (see check_codex.py), whether
 the remote has a newer kit (asked once a day, never a failure), and the
 activity of the hooks: what they blocked, asked about or failed on in the
 last N days (default 7), read from their event log.
@@ -43,6 +44,7 @@ except ImportError as e:  # a module missing or broken in the install
         file=sys.stderr,
     )
     raise SystemExit(0 if "--exit-zero" in sys.argv else 2) from None
+from check_codex import check_codex
 
 # ---------------------------------------------------------------- environment
 
@@ -552,6 +554,7 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    check_codex(c)
     if not quick:
         check_update(c)
         check_activity(c)

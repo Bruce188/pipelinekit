@@ -52,6 +52,7 @@ SECTIONS = (
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("codex", "Codex"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )

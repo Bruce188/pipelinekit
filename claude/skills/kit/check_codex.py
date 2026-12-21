@@ -1,0 +1,97 @@
+"""The Codex section of check.py: can the judge loop build on Astra here.
+
+Reads the judge-loop skill's astra.py, next to this skill in the repo and in
+the install. Only informs, except for an AGENTS.md that no longer matches its
+CLAUDE.md, which is a warning. Never a failure: Opus works without Codex.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+
+ROLES = "planner, builder and fixer"
+FIX = "python3 ~/.claude/skills/judge-loop/astra.py agents-md"
+
+
+def _load():
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "judge-loop",
+        "astra.py",
+    )
+    try:
+        spec = importlib.util.spec_from_file_location("kit_astra", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (OSError, ImportError, AttributeError):
+        return None
+
+
+astra = _load()
+
+
+def _toplevel() -> str:
+    try:
+        p = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def check_codex(c) -> None:
+    if c.quick:
+        return
+    if astra is None:
+        c.add("codex", "info", f"judge-loop's astra.py is missing: {ROLES} run on Opus")
+        return
+    st = astra.status()
+    if st["available"]:
+        c.add(
+            "codex",
+            "info",
+            f"Codex available: {ROLES} run on {astra.MODEL_NAME} through Codex; "
+            "judges stay on Claude",
+        )
+    elif st["kind"] == "protect":
+        c.add("codex", "info", f"this machine stays on Opus: {st['reason']}")
+    else:
+        c.add(
+            "codex", "info", f"Codex unavailable: {st['reason']}; {ROLES} run on Opus"
+        )
+    if st.get("usage"):
+        c.add("codex", "info", f"Codex usage: {st['usage']}")
+    top = _toplevel()
+    pairs = [
+        (*astra.global_pair(), "~/.codex/AGENTS.md", "~/.claude/CLAUDE.md", " --global")
+    ]
+    if top:
+        pairs.insert(
+            0,
+            (
+                os.path.join(top, "CLAUDE.md"),
+                os.path.join(top, "AGENTS.md"),
+                "AGENTS.md",
+                "CLAUDE.md in this project",
+                f" --dir {top}",
+            ),
+        )
+    for src, dst, shown, source, flag in pairs:
+        if not os.path.isfile(src):
+            continue
+        code, _ = astra.agents_md(src, dst, check=True)
+        if code == 1 and os.path.exists(dst):
+            c.add("codex", "warn", f"{shown} differs from {source}", FIX + flag)
+        elif code == 1 and st["codex"]:
+            c.add("codex", "info", f"no {shown} yet; the next Astra run writes it")
+        elif code == 2 and st["codex"]:
+            c.add(
+                "codex", "info", f"{shown} is hand-written, not generated from {source}"
+            )

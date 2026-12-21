@@ -1,0 +1,112 @@
+"""Tests of the Codex section of check.py: availability, usage, roles, AGENTS.md."""
+
+import subprocess
+
+import check_codex
+import pytest
+from check_fixtures import check, check_py
+
+
+def lines(tmp_path, monkeypatch, st, cwd=None):
+    monkeypatch.setattr(check_codex.astra, "status", lambda: st)
+    monkeypatch.chdir(cwd or tmp_path)
+    c = check_py.Check(str(tmp_path / ".claude"), quick=False)
+    check_codex.check_codex(c)
+    return [(i["level"], i["msg"]) for i in c.items if i["section"] == "codex"]
+
+
+def state(kind, reason="", usage="", codex="/bin/codex"):
+    return {
+        "available": kind == "ok",
+        "kind": kind,
+        "reason": reason,
+        "usage": usage,
+        "codex": codex if kind != "missing" else None,
+    }
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_HOME", str(tmp_path / ".claude"))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    (tmp_path / ".claude").mkdir()
+
+
+def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
+    got = lines(
+        tmp_path, monkeypatch, state("ok", usage="40% of the 7-day window used")
+    )
+    assert (
+        "info",
+        "Codex available: planner, builder and fixer run on "
+        "GPT-6.3 Astra through Codex; judges stay on Claude",
+    ) in got
+    assert ("info", "Codex usage: 40% of the 7-day window used") in got
+
+
+@pytest.mark.parametrize(
+    "kind,reason",
+    [
+        ("missing", "Codex CLI not installed"),
+        ("login", "Codex is not signed in (codex login)"),
+        ("limit", "ChatGPT usage window used up until 2026-12-21 10:00 UTC"),
+    ],
+)
+def test_unavailable_says_why_and_stays_info(tmp_path, monkeypatch, kind, reason):
+    got = lines(tmp_path, monkeypatch, state(kind, reason))
+    assert got[0] == (
+        "info",
+        f"Codex unavailable: {reason}; planner, builder and fixer run on Opus",
+    )
+    assert all(level == "info" for level, _ in got)
+
+
+def test_no_read_protection_keeps_the_machine_on_opus(tmp_path, monkeypatch):
+    got = lines(tmp_path, monkeypatch, state("protect", "bwrap not installed"))
+    assert got[0] == ("info", "this machine stays on Opus: bwrap not installed")
+
+
+def test_a_stale_agents_md_is_a_warning(tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    (proj / "CLAUDE.md").write_text("rules\n")
+    check_codex.astra.agents_md(str(proj / "CLAUDE.md"), str(proj / "AGENTS.md"))
+    assert not [
+        x for x in lines(tmp_path, monkeypatch, state("ok"), proj) if x[0] == "warn"
+    ]
+    (proj / "CLAUDE.md").write_text("rules\nmore\n")
+    warns = [
+        x for x in lines(tmp_path, monkeypatch, state("ok"), proj) if x[0] == "warn"
+    ]
+    assert warns == [("warn", "AGENTS.md differs from CLAUDE.md in this project")]
+
+
+def test_a_stale_global_agents_md_is_a_warning(tmp_path, monkeypatch):
+    (tmp_path / ".claude" / "CLAUDE.md").write_text("user rules\n")
+    codex = tmp_path / ".codex"
+    codex.mkdir()
+    (codex / "AGENTS.md").write_text(
+        check_codex.astra.HEADER.format("0" * 64) + "\n\nold\n"
+    )
+    got = lines(tmp_path, monkeypatch, state("ok"))
+    assert ("warn", "~/.codex/AGENTS.md differs from ~/.claude/CLAUDE.md") in got
+
+
+def test_a_missing_agents_md_is_only_noted_with_codex(tmp_path, monkeypatch):
+    (tmp_path / ".claude" / "CLAUDE.md").write_text("user rules\n")
+    assert lines(tmp_path, monkeypatch, state("missing")) == [
+        ("info", "Codex unavailable: ; planner, builder and fixer run on Opus")
+    ]
+    got = lines(tmp_path, monkeypatch, state("ok"))
+    assert any(
+        level == "info" and "the next Astra run writes it" in msg for level, msg in got
+    )
+
+
+def test_the_report_has_a_codex_section(kit):
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "\nCodex\n" in out
+    assert "[warn]" not in out
