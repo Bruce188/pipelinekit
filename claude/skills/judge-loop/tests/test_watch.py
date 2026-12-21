@@ -530,7 +530,7 @@ def test_what_an_unseen_shell_left_behind_is_listed_and_blocks_a_retry(watch, an
     claude.bash(f"sleep {watch.mark}1 >/dev/null 2>&1 &")
     if answered:
         claude.answer()
-    (pid,) = sleepers(watch.mark)
+    (pid,) = wait_for(lambda: sleepers(watch.mark))
     proc = watch.run()
     assert sleepers(watch.mark) == [pid]
     # The pid and program name, never the arguments.
@@ -551,7 +551,7 @@ def test_what_an_unseen_shell_left_behind_is_listed_and_blocks_a_retry(watch, an
 def test_an_unanswered_calls_live_shell_blocks_a_retry(watch):
     claude = watch.agent()
     claude.bash(f"sleep {watch.mark}1", close=False, timeout=100)
-    (pid,) = sleepers(watch.mark)
+    (pid,) = wait_for(lambda: sleepers(watch.mark))
     proc = watch.run()
     assert proc.returncode == 2
     assert f"pid {pid} (sleep)" in proc.stdout

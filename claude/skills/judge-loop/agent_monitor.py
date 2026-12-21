@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from datetime import datetime
 
@@ -70,8 +71,26 @@ def proc_rows():
     return rows
 
 
+def darwin_cpu(rows):
+    """Replace ps times on macOS, where -S can omit reaped children."""
+    import ctypes
+
+    lib = ctypes.CDLL(None)
+    timebase = (ctypes.c_uint32 * 2)()
+    if lib.mach_timebase_info(timebase) != 0:
+        return
+    seconds_per_tick = timebase[0] / timebase[1] / 1e9
+    # sys/resource.h: rusage_info_v1 has a 16-byte UUID, then 10 process
+    # and 6 child counters. Each group starts with user and system ticks.
+    usage = (ctypes.c_uint64 * 18)()
+    for pid, (parent, group, start, _, args) in rows.items():
+        if lib.proc_pid_rusage(pid, 1, usage) == 0:
+            ticks = sum(usage[2:4]) + sum(usage[12:14])
+            rows[pid] = parent, group, start, ticks * seconds_per_tick, args
+
+
 def ps_rows():
-    """Other systems: -S adds the CPU of reaped children."""
+    """Other systems: request cumulative CPU time with ps -S."""
     try:
         out = subprocess.run(
             [
@@ -102,6 +121,9 @@ def ps_rows():
             )
         except (ValueError, IndexError):
             continue
+    if sys.platform == "darwin":
+        with contextlib.suppress(ImportError, OSError, AttributeError):
+            darwin_cpu(rows)
     return rows
 
 
