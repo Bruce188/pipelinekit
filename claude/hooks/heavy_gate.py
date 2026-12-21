@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Share heavy-job slots across projects. Run with -- COMMAND [ARG ...] or status."""
+"""Share job slots across projects. Run with -- COMMAND [ARG ...] or status.
+
+Agents (claude, codex) and heavy commands (test suites, browsers, builds) are
+counted apart. Heavy commands get slots by the power limit; agents get a cap
+per power tier while the load and free memory allow.
+"""
 
 from __future__ import annotations
 
@@ -25,8 +30,19 @@ import kitlog
 WSL_USERS = Path("/mnt/c/Users")
 GHELPER = Path("GHelper/config.json")
 TIERS = ("light only", "one heavy", "full")
+# Limits of the built-in modes (Balanced, Turbo, Silent) when G-Helper stores
+# none, which it may do only once a limit is customized. Measured on the dev
+# laptop; another model's stock limits can differ.
+STOCK_WATTS = {0: 30, 1: 45, 2: 15}
 LOAD_LIMIT = {1: 10, 2: 16}
 LOAD_TIMEOUT = 15 * 60
+AGENTS = {"claude", "codex"}
+AGENT_SLOTS = (1, 2, 4)  # per tier; PIPELINEKIT_AGENT_SLOTS overrides
+AGENT_LOAD = 0.6  # of the thread count: 12 on 20 threads
+AGENT_MEMORY = 3 * 1024**3
+AGENT_WAIT = "agent-wait-"
+POLL = 5  # seconds between a running heavy job's checks of the limit
+GRACE = 4 * 60  # a job over a lowered limit pauses after this
 HHMM = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 WINDOW = re.compile(f"({HHMM})-({HHMM})")
 ACTIVE = "PIPELINEKIT_HEAVY_ACTIVE"  # names the running gate's marker file
@@ -68,7 +84,7 @@ def capacity() -> int:
     mode = data.get("performance_mode")
     if type(mode) is not int or mode < 0:
         return 1
-    watts = data.get(f"limit_total_{mode}")
+    watts = data.get(f"limit_total_{mode}", STOCK_WATTS.get(mode))
     # Built-ins are their own firmware profiles unless explicitly overridden.
     base = data.get(f"mode_base_{mode}", mode if mode <= 2 else None)
     if type(base) is not int or base not in (0, 1, 2):
@@ -78,6 +94,23 @@ def capacity() -> int:
     if isinstance(watts, float) and not math.isfinite(watts):
         return 1
     return (2 if watts >= 40 else 1) - int(base in (0, 2))
+
+
+def agent_caps() -> tuple[int, ...]:
+    """Agent slots for light only, one heavy and full, from
+    PIPELINEKIT_AGENT_SLOTS (`1,2,4`); anything else gives the defaults."""
+    raw = os.environ.get("PIPELINEKIT_AGENT_SLOTS", "")
+    if re.fullmatch(r" *\d+ *(, *\d+ *){2}", raw, re.ASCII):
+        return tuple(min(int(part), 32) for part in raw.split(","))
+    return AGENT_SLOTS
+
+
+def free_memory() -> float:
+    with contextlib.suppress(OSError, ValueError):
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return math.inf  # unknown: no memory check
 
 
 def quiet(now: str) -> bool:
@@ -129,35 +162,43 @@ def heavy_dir() -> Path:
 
 
 @contextlib.contextmanager
-def pool():
-    """Serialize the snapshot and handoff, never the job or the retry sleep."""
+def pool(agent: bool = False):
+    """Serialize the snapshot and handoff, never the job or the retry sleep.
+
+    Yields the state directory, the tier, the limit for this kind of job, which
+    slots are held and the slot files.
+    """
     root = heavy_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock_file(root / "pool") as control, contextlib.ExitStack() as stack:
         fcntl.flock(control, fcntl.LOCK_EX)
-        limit = capacity()
-        if control.read(1) != str(limit).encode():
+        tier = capacity()
+        if control.read(1) != str(tier).encode():
             control.seek(0)
-            control.write(str(limit).encode())
-            record("gate.tier", f"{TIERS[limit]}, heavy slots {limit}")
+            control.write(str(tier).encode())
+            record("gate.tier", f"{TIERS[tier]}, heavy slots {tier}")
 
-        # After a downgrade the only remaining job can be in either slot.
-        free = []
-        for i in range(2):
-            slot = stack.enter_context(lock_file(root / f"slot-{i}"))
-            if try_lock(slot):
-                free.append(slot)
-        yield root, limit, 2 - len(free), free
+        if agent:
+            limit = agent_caps()[tier]
+            # A lowered cap can leave running agents in the higher slots.
+            names = {path.name for path in root.glob("agent-slot-*")}
+            names |= {f"agent-slot-{i}" for i in range(limit)}
+        else:
+            # After a downgrade the only remaining job can be in either slot.
+            limit, names = tier, {"slot-0", "slot-1"}
+        slots = [stack.enter_context(lock_file(root / n)) for n in sorted(names)]
+        busy = [not try_lock(slot) for slot in slots]
+        yield root, tier, limit, busy, slots
 
 
-def queue(root: Path) -> list[tuple[int, str, str]]:
+def queue(root: Path, prefix: str = "wait-") -> list[tuple[int, str, str]]:
     """Live tickets as (number, pid, reason), oldest first.
 
     Locks disappear even if the waiting process was killed.
     """
     tickets = []
-    for path in root.glob("wait-*"):
-        number, pid = (path.name.split("-") + ["", ""])[1:3]
+    for path in root.glob(f"{prefix}*"):
+        number, pid = (path.name[len(prefix) :].split("-") + ["", ""])[:2]
         if number.isdecimal() and pid.isdecimal():
             with lock_file(path) as marker:
                 if try_lock(marker):
@@ -168,39 +209,61 @@ def queue(root: Path) -> list[tuple[int, str, str]]:
     return sorted(tickets)
 
 
+def summary(running: str, waiting: str, line: list[tuple[int, str, str]]) -> str:
+    pids = ", ".join(pid for _, pid, _ in line)
+    return f"{running}, {waiting} {len(line)}" + (f" (PIDs {pids})" if pids else "")
+
+
 def status() -> str:
     try:
-        with pool() as (root, limit, used, _):
-            pids = [pid for _, pid, _ in queue(root)]
-            line = f"Heavy jobs: tier {TIERS[limit]}, slots in use {used}/{limit}"
-            waiting = ", ".join(pids)
-            return f"{line}, queue {len(pids)}" + (f" (PIDs {waiting})" if pids else "")
+        with pool() as (root, tier, limit, busy, _):
+            heavy = summary(f"slots in use {sum(busy)}/{limit}", "queue", queue(root))
+        with pool(agent=True) as (root, _, cap, busy, _):
+            agents = summary(
+                f"agents running {sum(busy)}/{cap}",
+                "agents waiting",
+                queue(root, AGENT_WAIT),
+            )
+        return f"Heavy jobs: tier {TIERS[tier]}, {heavy}; {agents}"
     except OSError:
         return f"Heavy jobs: tier {TIERS[capacity()]}, slots and queue unavailable"
 
 
-def reason_to_wait(limit: int, used: int) -> str:
+def reason_to_wait(limit: int, used: int, agent: bool = False) -> str:
+    """Agents are light: only the quiet window, their cap, free memory and the
+    load hold them back."""
     with contextlib.suppress(OSError):
         if quiet(time.strftime("%H:%M")):
             return "quiet window"
-    if not limit:
+    if not limit and not agent:
         return "light only"
     if used >= limit:
         return "slots full"
-    try:
-        if os.getloadavg()[0] >= LOAD_LIMIT[limit]:
+    # Before the load, which alone can be waited out.
+    if agent and free_memory() < AGENT_MEMORY:
+        return "memory"
+    with contextlib.suppress(OSError):
+        threads = os.cpu_count() or 1
+        if os.getloadavg()[0] >= (AGENT_LOAD * threads if agent else LOAD_LIMIT[limit]):
             return "load"
-    except OSError:
-        pass
     return ""
 
 
-def acquire() -> BinaryIO:
-    """Keep one slot descriptor for the command, dropping every other lock.
+def say(text: str) -> None:
+    # An agent behind a Bash tool sees why it waits. A closed stderr is no
+    # reason to stop waiting.
+    with contextlib.suppress(OSError):
+        print(f"heavy_gate.py: {text}", file=sys.stderr, flush=True)
 
-    Waiters go in ticket order. One waiting out its own project's quiet window
-    holds nobody up.
+
+def acquire(agent: bool = False) -> tuple[BinaryIO, int]:
+    """Keep one slot descriptor for the command, dropping every other lock.
+    Returns it with the slot's number.
+
+    Waiters of each kind go in ticket order. One waiting out its own project's
+    quiet window holds nobody up.
     """
+    prefix, kind = (AGENT_WAIT, "agent, ") if agent else ("wait-", "")
     started = last = monotonic()
     load_wait = 0.0
     previous = held = ""
@@ -208,12 +271,12 @@ def acquire() -> BinaryIO:
     mine = math.inf  # a newcomer queues behind everyone already waiting
     with contextlib.ExitStack() as waiting:
         while True:
-            with pool() as (root, limit, used, free):
-                line = queue(root)
+            with pool(agent) as (root, _, limit, busy, slots):
+                line = queue(root, prefix)
                 now = monotonic()
                 if held == "load":
                     load_wait += now - last
-                held = why = reason_to_wait(limit, used)
+                held = why = reason_to_wait(limit, sum(busy), agent)
                 if why == "load" and load_wait >= LOAD_TIMEOUT:
                     why = ""
                 if not why and any(
@@ -226,17 +289,21 @@ def acquire() -> BinaryIO:
                         os.unlink(ticket.name)
                         if held:
                             record(
-                                "gate.force", f"load {load_wait:.1f}s, waited {elapsed}"
+                                "gate.force",
+                                f"{kind}load {load_wait:.1f}s, waited {elapsed}",
                             )
                         else:
-                            record("gate.resume", f"waited {elapsed}")
-                    return os.fdopen(os.dup(free[0].fileno()), "rb")
+                            record("gate.resume", f"{kind}waited {elapsed}")
+                    index = busy.index(False)
+                    return os.fdopen(os.dup(slots[index].fileno()), "rb"), index
                 if ticket is None:
                     mine = max((n for n, _, _ in line), default=-1) + 1
                     # Different PID namespaces may share the same state directory.
                     ticket = waiting.enter_context(
                         tempfile.NamedTemporaryFile(
-                            dir=root, prefix=f"wait-{mine}-{os.getpid()}-", delete=False
+                            dir=root,
+                            prefix=f"{prefix}{mine}-{os.getpid()}-",
+                            delete=False,
                         )
                     )
                     fcntl.flock(ticket, fcntl.LOCK_EX)
@@ -245,14 +312,26 @@ def acquire() -> BinaryIO:
                     ticket.truncate()
                     ticket.write(why.encode())
                     ticket.flush()
-                    record("gate.wait", f"{why}, waited {elapsed}")
-                    # An agent behind a Bash tool sees why it is waiting. A closed
-                    # stderr is no reason to stop waiting.
-                    with contextlib.suppress(OSError):
-                        note = f"heavy_gate.py: waiting ({why})"
-                        print(note, file=sys.stderr, flush=True)
+                    record("gate.wait", f"{kind}{why}, waited {elapsed}")
+                    say(f"waiting ({why})")
                 previous, last = why, now
             sleep(1)
+
+
+def hold_back(agent: bool) -> None:
+    """Without the lock directory there are no slots to count, but a quiet
+    window and light only still hold the job back."""
+    previous = ""
+    while True:
+        tier = capacity()
+        limit = agent_caps()[tier] if agent else tier
+        why = reason_to_wait(limit, 0, agent)
+        if why not in ("quiet window", "light only"):
+            return
+        if why != previous:
+            say(f"waiting ({why})")
+            previous = why
+        sleep(1)
 
 
 def enclosing() -> bool:
@@ -271,42 +350,147 @@ def enclosing() -> bool:
     return False
 
 
-def die_with_gate(gate: int) -> None:
-    """Kill the command when the gate dies, even by SIGKILL, so it never runs
-    without the slot.
-
-    ponytail: Linux only (prctl); elsewhere a killed gate leaves it running.
-    """
+def prctl(option: int, value: int) -> None:
+    """ponytail: Linux only; elsewhere these protections are missing."""
     if sys.platform.startswith("linux"):
         with contextlib.suppress(OSError, AttributeError):
-            ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PDEATHSIG
-        if os.getppid() != gate:  # the gate died before prctl
-            os.kill(os.getpid(), signal.SIGKILL)
+            ctypes.CDLL(None, use_errno=True).prctl(option, value)
 
 
-def run(command: list[str], env: dict[str, str]) -> int:
+def start(gate: int) -> None:
+    """In the command before it starts: its own process group, so signals and
+    pauses reach its workers too, and death with the gate, even by SIGKILL."""
+    os.setpgid(0, 0)
+    prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    if sys.platform.startswith("linux") and os.getppid() != gate:
+        os.kill(os.getpid(), signal.SIGKILL)  # the gate died before prctl
+
+
+def signal_group(group: int, number: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(group, number)
+
+
+def drain(group: int) -> None:
+    """Wait until every process of the command's group has ended."""
+    while True:
+        # Workers orphaned by the command are the gate's to reap.
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        try:
+            os.killpg(group, 0)
+        except (ProcessLookupError, PermissionError):
+            return
+        time.sleep(0.1)
+
+
+def keeper(group: int, marker: str | None) -> tuple[int, int]:
+    """Fork a process that outlives a killed gate.
+
+    It shares the gate's slot and marker locks. When the gate dies without
+    writing to the pipe, it kills the command's group and keeps both locks until
+    the group is gone. Returns its pid and the pipe's write end.
+    """
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid:
+        os.close(read)
+        return pid, write
+    try:
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)
+        os.close(write)
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):  # keep no pipe of the caller open
+            os.dup2(null, fd)
+        if not os.read(read, 1):
+            signal_group(group, signal.SIGKILL)
+            drain(group)
+            if marker:
+                with contextlib.suppress(OSError):
+                    os.unlink(marker)
+    finally:
+        os._exit(0)
+
+
+def over_limit(slot: int) -> bool:
+    """Whether a lowered limit leaves out this slot. Lower slots go first."""
+    with contextlib.suppress(OSError), pool() as (_, _, limit, busy, _):
+        return sum(busy[:slot]) >= limit
+    return False
+
+
+def run(
+    command: list[str], env: dict[str, str], slot: int | None, marker: str | None
+) -> int:
     """Run the command as a child, so the slot stays with the gate.
 
     The command cannot drop it by closing descriptors, and nothing it leaves
-    running keeps it. Signals go on to the command; its exit status comes back.
+    running in another session keeps it. Signals go on to the command's
+    process group, and a cancelled job keeps its slot until its last worker
+    ends. A heavy job that a lowered limit leaves out pauses after GRACE and
+    continues once it fits again. Returns the command's exit status, negative
+    for a signal.
     """
     gate = os.getpid()
+    prctl(36, 1)  # PR_SET_CHILD_SUBREAPER: the command's orphans stay ours
     try:
         # Popen restores SIGPIPE, which Python ignores, before the command starts.
-        child = subprocess.Popen(
-            command, env=env, preexec_fn=lambda: die_with_gate(gate)
-        )
+        child = subprocess.Popen(command, env=env, preexec_fn=lambda: start(gate))
     except OSError as exc:
-        print(f"heavy_gate.py: {exc.strerror}", file=sys.stderr)
+        say(str(exc.strerror))
         return 127 if isinstance(exc, FileNotFoundError) else 126
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda number, _: child.send_signal(number))
-    code = child.wait()
-    if code < 0:
-        with contextlib.suppress(OSError, ValueError):
-            signal.signal(-code, signal.SIG_DFL)
-        os.kill(os.getpid(), -code)
-    return 128 - code if code < 0 else code
+    group = child.pid
+    pid, goodbye = keeper(group, marker)
+    paused = cancelled = False
+
+    def forward(number: int, _: object) -> None:
+        nonlocal cancelled
+        cancelled = True
+        signal_group(group, number)
+        if paused:
+            signal_group(group, signal.SIGCONT)
+
+    handlers = {
+        number: signal.signal(number, forward)
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    }
+    try:
+        since = None
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = child.wait(timeout=POLL)
+                break
+            if slot is None or cancelled:
+                continue
+            now = monotonic()
+            if not over_limit(slot):
+                since = None
+            elif since is None:
+                since = now
+            if (since is not None and now - since >= GRACE) != paused:
+                paused = not paused
+                signal_group(group, signal.SIGSTOP if paused else signal.SIGCONT)
+                if paused:
+                    record(
+                        "gate.pause", f"slot {slot}, over the limit {now - since:.1f}s"
+                    )
+                    say("paused (over the limit)")
+                else:
+                    record("gate.continue", f"slot {slot}")
+                    say("continued")
+        if cancelled:
+            drain(group)
+        return code
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        with contextlib.suppress(OSError):
+            os.write(goodbye, b"x")
+        os.close(goodbye)
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, 0)
 
 
 def main(argv: list[str]) -> int:
@@ -316,23 +500,36 @@ def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[0] != "--":
         print("usage: heavy_gate.py -- COMMAND [ARG ...] | status", file=sys.stderr)
         return 2
+    agent = os.path.basename(argv[1]) in AGENTS
     env = dict(os.environ)
+    slot = marker = None
     with contextlib.ExitStack() as locks:
         if not enclosing():
+            # Heavy commands inside an agent take a heavy slot of their own.
             env.pop(ACTIVE, None)
             try:
-                locks.enter_context(acquire())
-                # Nested gates run on this slot while this gate holds the marker.
-                marker = locks.enter_context(
-                    tempfile.NamedTemporaryFile(dir=heavy_dir(), prefix="active-")
-                )
-                fcntl.flock(marker, fcntl.LOCK_EX)
-                env[ACTIVE] = os.path.basename(marker.name)
+                file, index = acquire(agent)
+                locks.enter_context(file)
+                if not agent:
+                    # Nested gates run on this slot while this gate holds the marker.
+                    held = locks.enter_context(
+                        tempfile.NamedTemporaryFile(dir=heavy_dir(), prefix="active-")
+                    )
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    slot, marker = index, held.name
+                    env[ACTIVE] = os.path.basename(marker)
             except OSError:
                 record("gate.bypass", "lock directory unavailable")
+                hold_back(agent)
             with contextlib.suppress(OSError):
                 os.setpriority(os.PRIO_PROCESS, 0, 19)
-        return run(argv[1:], env)
+        code = run(argv[1:], env, slot, marker)
+    if code < 0:
+        # Only now that the slot and the marker are released.
+        with contextlib.suppress(OSError, ValueError):
+            signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return 128 - code if code < 0 else code
 
 
 if __name__ == "__main__":

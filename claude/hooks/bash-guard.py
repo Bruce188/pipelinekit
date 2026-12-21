@@ -59,6 +59,17 @@ WRAPPERS = {
     "env",
     "xargs",
 }
+# Wrapper options whose value is the next word, not the command.
+WRAPPER_VALUES = {
+    "nice": {"-n", "--adjustment"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"}
+    | {"--user", "--group", "--close-from", "--chdir", "--host", "--prompt"}
+    | {"--role", "--type", "--other-user", "--command-timeout", "--chroot"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
+}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
@@ -175,7 +186,7 @@ def unwrap(seg: list[str]) -> tuple[list[str], bool]:
                 seg[i].startswith("-")
                 or (name == "timeout" and re.match(r"^\d", seg[i]))
             ):
-                i += 1
+                i += 2 if seg[i] in WRAPPER_VALUES.get(name, ()) else 1
             continue
         if name == GATE and seg[i + 1 : i + 2] == ["--"]:
             i, gated = i + 2, True
@@ -191,7 +202,8 @@ def unwrap(seg: list[str]) -> tuple[list[str], bool]:
         # Any other launcher (python options, uv run, ...) would hide the command.
         if any(
             os.path.basename(a) == GATE and b == "--"
-            for a, b in zip(seg[i + 1 :], seg[i + 2 :], strict=False)
+            # No strict=: the guard runs on Python 3.9 too.
+            for a, b in zip(seg[i + 1 :], seg[i + 2 :])  # noqa: B905
         ):
             raise Block(
                 f"start the heavy-job gate as `python3 PATH/{GATE} -- COMMAND`"
@@ -828,9 +840,18 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         for seg in pipe:
             argv, gated = unwrap(seg)
             name = name_of(argv)
-            if gated and name in GATE_HIDDEN:
+            # Fail closed: an option value the unwrapping does not know (or an
+            # `env -S` string) must not let a hidden command through as its value.
+            near = seg[: len(seg) - len(argv)] + argv[:2]
+            hidden = [
+                os.path.basename(w)
+                for t in near
+                for w in t.split()
+                if os.path.basename(w) in GATE_HIDDEN
+            ]
+            if gated and hidden:
                 raise Block(
-                    f"run {name} without the heavy-job gate; the permission rules"
+                    f"run {hidden[0]} without the heavy-job gate; the permission rules"
                     " cannot see it there",
                     "gate.wrapped-command",
                 )

@@ -4,7 +4,12 @@ diataxis: how-to
 
 # Heavy jobs
 
-Use one gate for headless jobs across projects and sessions on the same machine. Run `/kit status` in Claude Code to see how many slots are in use and which processes are waiting.
+Use one gate for headless jobs across projects and sessions on the same machine. It counts two kinds of job apart:
+
+- Agents: a command named `claude` or `codex` (`claude -p`, `codex exec`). They mostly wait on the network, so several share the machine.
+- Heavy commands: anything else you wrap, such as test suites, browser runs and builds, including those an agent starts.
+
+Run `/kit status` in Claude Code to see the tier, heavy slots in use, agents running and which processes are waiting.
 
 ## Run a job
 
@@ -18,22 +23,26 @@ python3 ~/.claude/hooks/heavy_gate.py -- codex exec - < brief.txt
 python3 ~/.claude/hooks/heavy_gate.py -- make test
 ```
 
-The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs. Leave light commands, interactive sessions and native Agent calls outside the gate. An agent starting a gated job from its Bash tool runs it in the background, since a tool timeout would stop the job while the gate waits. Run git, gh, docker, curl, wget and database clients directly: the permission rules match a command's first word, so bash-guard refuses them behind the gate. The gate schedules only commands you wrap. Wrap each job separately. Nested calls inherit the outer job's slot while the outer gate runs.
+The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs, and for test suites, browsers and builds inside them. Leave light commands, interactive sessions and native Agent calls outside the gate. An agent starting a gated job from its Bash tool runs it in the background, since a tool timeout would stop the job while the gate waits. Run git, gh, docker, curl, wget and database clients directly: the permission rules match a command's first word, so bash-guard refuses them behind the gate. The gate schedules only commands you wrap. Wrap each job separately. A heavy command inside a heavy command inherits the outer slot while the outer gate runs. A heavy command inside an agent takes a heavy slot of its own.
 
-The command runs at nice 19 with its usual arguments, input, output and exit status. The gate stays as its parent, holds the slot until the command exits and passes on `SIGINT`, `SIGTERM` and `SIGHUP`. A process the command leaves running does not keep the slot, and queues for a new one if it calls the gate after the gate has ended. On Linux the command ends with the gate, even when the gate is killed. The gate uses `flock` under `~/.local/state/pipelinekit/heavy/`. Keep the same [kit state directory](components.html#rule-ids-and-the-event-log) in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks runs the job immediately.
+The command runs at nice 19 with its usual arguments, input, output and exit status. The gate stays as its parent and holds the slot until the command exits. Like `timeout`, it runs the command in its own process group, so give it input from a file or pipe rather than the terminal. `SIGINT`, `SIGTERM` and `SIGHUP` go on to the whole group, and a cancelled job keeps its slot until its last worker has ended. A process the command starts in a new session does not keep the slot, and queues for a new one if it calls the gate after the gate has ended. When the gate is killed, the command and its workers end too, and the slot frees once they have. The gate uses `flock` under `~/.local/state/pipelinekit/heavy/`. Keep the same [kit state directory](components.html#rule-ids-and-the-event-log) in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks counts no slots, but a job still waits out a quiet window and light only.
 
 ## Power modes
 
 The gate reads G-Helper's `config.json` before each admission and on each retry. It looks in `$APPDATA/GHelper/` or, from WSL, under `/mnt/c/Users/<user>/AppData/Roaming/GHelper/`. Where several Windows accounts have a config, or the file lives elsewhere, set `PIPELINEKIT_GHELPER_CONFIG` to the full file path in your shell environment. Missing or unreadable settings give one heavy slot.
 
-For the active `performance_mode` N, the sustained power limit (SPL) is `limit_total_N` in watts. The firmware profile is `mode_base_N`. Built-in modes default to their own id if the base is absent. Custom modes use their own numbered fields. You can rename a mode freely.
+For the active `performance_mode` N, the sustained power limit (SPL) is `limit_total_N` in watts. The firmware profile is `mode_base_N`. Built-in modes default to their own id if the base is absent, and to a stock limit if G-Helper stores none: 30 W for Balanced, 45 W for Turbo and 15 W for Silent. Custom modes use their own numbered fields; one without a limit gets one heavy slot. You can rename a mode freely.
 
-| SPL | Base 1 | Base 0 or 2 |
-|---|---|---|
-| 40 W or higher | 2 slots | 1 slot |
-| Below 40 W | 1 slot | Light jobs only |
+| SPL | Base 1 | Base 0 or 2 | Agents |
+|---|---|---|---|
+| 40 W or higher | 2 heavy slots (full) | 1 heavy slot | 4 at full |
+| Below 40 W | 1 heavy slot | Light jobs only | 2 at one heavy slot, 1 at light only |
 
-For example, Night at 15 W on base 1 keeps one job moving overnight. Silent at 15 W on base 2 pauses new heavy jobs. Existing jobs finish, even if the new limit is lower, so the number of running heavy jobs drops only as they end. A long builder or judge run can keep it above the new limit for more than five minutes. Waiting jobs check again every second.
+For example, Night at 15 W on base 1 keeps one heavy command and two agents moving overnight. Silent at 15 W on base 2 holds back new heavy commands; one agent can still run. Waiting jobs check again every second.
+
+To change the agent caps, set `PIPELINEKIT_AGENT_SLOTS` to three whole numbers for light only, one heavy slot and full, such as `1,2,4` (the default), in the environment the gate runs in. Anything else gives the defaults.
+
+A lower limit applies to new starts at once. A heavy command that no longer fits keeps running for four minutes, so a short one can finish, then the gate pauses it (`SIGSTOP` to its process group) until it fits again, so the number of running heavy commands drops within five minutes. Commands in the lower slots go first. A paused command keeps its slot and prints `heavy_gate.py: paused (over the limit)`, then `heavy_gate.py: continued`. Running agents are never paused: a paused agent would lose its connection, so their number drops as they end.
 
 ## Set quiet windows
 
@@ -53,6 +62,8 @@ The gate looks up from the working directory to the repository root and uses the
 python3 ~/.claude/hooks/heavy_gate.py status
 ```
 
-This shows the same tier, slot use and queue as `/kit status`. A waiting job prints `heavy_gate.py: waiting (<reason>)` on standard error when its wait starts or the reason changes: `quiet window`, `light only`, `slots full`, `load`, or `queue` when an earlier job is waiting for the same slot. Waiting jobs start in arrival order. A job held by its own project's quiet window does not hold up the others. A waiting job consumes no slot. When a slot is available, a one-minute system load of at least 16 at two slots or 10 at one slot delays the start. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window and a mode that allows heavy work.
+This shows the same tier, slot use and queue as `/kit status`. A waiting job prints `heavy_gate.py: waiting (<reason>)` on standard error when its wait starts or the reason changes: `quiet window`, `light only`, `slots full`, `memory`, `load`, or `queue` when an earlier job of the same kind is waiting. Waiting jobs of each kind start in arrival order. A job held by its own project's quiet window does not hold up the others. A waiting job consumes no slot.
 
-The [event log](components.html#rule-ids-and-the-event-log) records tier changes, wait reasons, elapsed time when a job resumes, forced starts and unavailable locks. It omits command arguments and prompts. Run `/kit` for recent activity by rule.
+When a slot is available, the one-minute system load can still delay the start. For a heavy command the limit is 16 at two slots and 10 at one slot. For an agent it is 0.6 times the number of hardware threads, 12 on 20 threads, and an agent also waits while less than 3 GB of memory is available. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window, enough memory and, for a heavy command, a mode that allows heavy work.
+
+The [event log](components.html#rule-ids-and-the-event-log) records tier changes, wait reasons (`agent, ` in front for an agent), elapsed time when a job resumes, forced starts, pauses and unavailable locks. It omits command arguments and prompts. Run `/kit` for recent activity by rule.

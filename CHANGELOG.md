@@ -65,17 +65,25 @@ kit used to ship, so those parts are gone.
 
 - `python3 heavy_gate.py -- <command>` shares slots across projects for
   headless builders, judges, acceptance testers and Codex. The active G-Helper
-  power limit and firmware profile set capacity on each start. The gate
-  defaults to one slot when it cannot read the config. A lower limit applies to
-  new starts; running jobs finish, so the number of running jobs drops as they
-  end.
+  power limit and firmware profile set capacity on each start, with stock
+  limits for built-in modes G-Helper stores none for. The gate defaults to one
+  slot when it cannot read the config. A lower limit applies to new starts at
+  once; a heavy command that no longer fits pauses after four minutes and
+  continues once it fits again.
+- Agents (`claude`, `codex`) and heavy commands (test suites, browsers,
+  builds) are counted apart. Heavy commands keep the power-limit slots; agents
+  get 4, 2 or 1 slots by tier (`PIPELINEKIT_AGENT_SLOTS`) and start only while
+  the load is under 0.6 per hardware thread and 3 GB of memory is free. A
+  heavy command inside an agent takes a heavy slot.
 - The gate holds the slot itself while the command runs as its child, so a
-  process the job leaves behind never keeps a slot or skips the queue, and on
-  Linux the command ends when the gate is killed. Waiting jobs start in
+  process the job starts in a new session never keeps a slot or skips the
+  queue. The command runs in its own process group: signals reach its workers,
+  and a cancelled or killed job keeps its slot until they have ended. Waiting jobs start in
   arrival order and print why they wait. bash-guard checks commands run through
   the gate and refuses git, gh, docker, curl, wget and database clients there.
-- Projects can set quiet windows in `.pipelinekit.json`. Heavy jobs also wait
-  for high load to subside for up to 15 minutes. `/kit status` shows the
+- Projects can set quiet windows in `.pipelinekit.json`, which hold jobs back
+  even where the lock folder cannot be written. Heavy jobs also wait for high
+  load to subside for up to 15 minutes. `/kit status` shows the
   tier, slots in use and queue. The event log records waits, forced starts
   and tier changes without command text.
 

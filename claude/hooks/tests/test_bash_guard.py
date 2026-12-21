@@ -328,6 +328,18 @@ def test_heavy_gate_keeps_every_direct_block(env, gate, inner):
         ("uv run /h/heavy_gate.py -- git push --force origin feat", "block"),
         ("uv run python3 /h/heavy_gate.py -- make test", "block"),
         ("nice -n 5 /h/heavy_gate.py -- git push --force origin feat", "block"),
+        # A wrapper option with a separate value must not pass for the command.
+        (f"{GATE_PY} nice -n 5 git push --force origin feat", "block"),
+        (f"{GATE_PY} timeout -s KILL 5 git push", "block"),
+        (f"{GATE_PY} timeout --signal KILL 5 git push", "block"),
+        (f"{GATE_PY} env -C /tmp git push", "block"),
+        (f"{GATE_PY} env -u HOME git push", "block"),
+        (f"{GATE_PY} env -S 'git push --force'", "block"),
+        (f"{GATE_PY} stdbuf -o L git push", "block"),
+        (f"{GATE_PY} sudo -u someone git push", "block"),
+        (f"{GATE_PY} nice --unknown 5 git push", "block"),
+        (f"{GATE_PY} timeout 600 make test", "allow"),
+        (f"{GATE_PY} nice -n 5 make test", "allow"),
         (f"{GATE_PY} make test", "allow"),
         (f"{GATE_PY} claude -p --agent kit-judge", "allow"),
         (f"{GATE_PY} bash -c 'make test'", "allow"),
@@ -340,10 +352,31 @@ def test_heavy_gate_hides_nothing_from_the_permission_rules(env, cmd, want):
     assert run(env, cmd, args=["gate", "heavy-gate"]) == want
 
 
-def test_installer_runs_the_guard_on_every_gate_command():
-    tmpl = json.loads(
-        (HOOKS.parent / "config" / "settings.template.json").read_text()
+@pytest.mark.parametrize(
+    "cmd", ["nice -n 5 git push origin main", "timeout -k 5 60 git push origin main"]
+)
+def test_wrapper_option_values_are_not_the_command(env, cmd):
+    assert run(env, cmd) == "block"
+
+
+def test_guard_runs_on_the_oldest_python_the_kit_accepts(env):
+    found = shutil.which("python3.9")
+    if not found and shutil.which("uv"):
+        uv = subprocess.run(
+            ["uv", "python", "find", "3.9"], capture_output=True, text=True
+        )
+        found = uv.stdout.strip() if uv.returncode == 0 else None
+    if not found:
+        pytest.skip("no Python 3.9")
+    payload = json.dumps({"tool_input": {"command": "git status"}, "cwd": "/"})
+    p = subprocess.run(
+        [found, str(GUARD)], input=payload, capture_output=True, text=True
     )
+    assert (p.returncode, p.stderr) == (0, "")
+
+
+def test_installer_runs_the_guard_on_every_gate_command():
+    tmpl = json.loads((HOOKS.parent / "config" / "settings.template.json").read_text())
     hooks = [h for g in tmpl["hooks"]["PreToolUse"] for h in g["hooks"]]
     (gate,) = [h for h in hooks if "heavy_gate" in h.get("if", "")]
     assert gate["if"] == "Bash(*heavy_gate.py*)"

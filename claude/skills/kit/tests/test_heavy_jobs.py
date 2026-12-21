@@ -37,8 +37,10 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
     for cmd in ("claude -p", "codex exec"):
         assert f'{gate}" -- {cmd}' in template
         stub = tmp_path / cmd.split()[0]
+        # An agent holds an agent slot, not a heavy one: a test suite it runs
+        # through the gate must queue for a heavy slot, not inherit one.
         stub.write_text(
-            '#!/bin/sh\ntest -n "$PIPELINEKIT_HEAVY_ACTIVE" || exit 5\n'
+            '#!/bin/sh\ntest -z "$PIPELINEKIT_HEAVY_ACTIVE" || exit 5\n'
             'echo "$@"\ncat\n'
         )
         stub.chmod(0o755)

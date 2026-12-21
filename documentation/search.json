@@ -20,7 +20,7 @@
   {
     "title": "Heavy jobs",
     "slug": "heavy-jobs",
-    "excerpt": "Use one gate for headless jobs across projects and sessions on the same machine. Run /kit status in Claude Code to see how many slots are in use and which processes are waiting.",
+    "excerpt": "Use one gate for headless jobs across projects and sessions on the same machine. It counts two kinds of job apart:",
     "quadrant": "how-to"
   },
   {
