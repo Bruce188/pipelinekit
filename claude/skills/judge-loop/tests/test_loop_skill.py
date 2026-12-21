@@ -78,7 +78,9 @@ def test_the_skill_frontmatter():
             'fix."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": (
+            f"Bash({LOOP} *), Bash(python3 ~/.claude/skills/judge-loop/watch.py *)"
+        ),
     }
 
 

@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- The judge loop and acceptance tests now stop stalled headless agents and
-  their process groups. Completed answers survive a hang. An unfinished
-  stall gets one retry. Set the idle window in `.pipelinekit-stall-minutes`
-  (default 10 minutes). Loop status shows counts from `agents.jsonl`.
+- The judge loop and acceptance tests now watch each background agent for a
+  stall: no transcript write and no CPU from its commands for 10 minutes
+  (set in `.pipelinekit-stall-minutes`). A stalled agent that had answered
+  counts as finished; one that had not gets one retry. Loop status shows
+  the counts from `agents.jsonl`.
 
 ## 0.1.0 — 2026-11-03
 

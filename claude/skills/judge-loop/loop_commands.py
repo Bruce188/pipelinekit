@@ -43,6 +43,12 @@ def status_data(loop):
     return {
         "kind": loop.kind,
         "watchdog": loop_events.stats(loop),
+        # Runs before start build on this branch: the first builder, a tester.
+        "watchdog_pending": (
+            loop_events.stats(loop_events.pending(loop.ctx))
+            if loop.ctx.branch
+            else None
+        ),
         "name": loop.name,
         "outcome": st["outcome"],
         "round": current_round(st),
@@ -110,6 +116,11 @@ def cmd_status(args):
         say("Watchdog statistics unavailable: check agents.jsonl")
     elif counts["start"]:
         say("Watchdog: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    counts = data["watchdog_pending"]
+    if counts and counts["start"]:
+        say(
+            "Watchdog before build: " + ", ".join(f"{k} {v}" for k, v in counts.items())
+        )
     for line in data["scorecard"]:
         say(line)
     if st["pending"]:

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Run one headless agent under the judge-loop watchdog."""
+"""Watch one background Agent tool run for a stall.
+
+The session starts the agent as before, in the background, then runs this
+with the output file the Agent tool printed. It exits only on a stall: 0 with
+the agent's final answer saved, 3 for a first stall without one (start the
+agent once more), 4 for a second (the run failed). On a stall the session
+stops the agent with TaskStop. When the agent finishes, stop this watcher.
+"""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import math
-import signal
-import subprocess
 import sys
 import time
 import uuid
@@ -20,11 +25,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 
 import kitlog  # noqa: E402
 import loop_events  # noqa: E402
-from agent_monitor import attempt  # noqa: E402
+from agent_monitor import final_answer, wait_for_stall  # noqa: E402
 from loop_commands import Parser  # noqa: E402
-from loop_start import check_agents  # noqa: E402
 from loop_state import Ctx, Loop, ensure_ignored, read_plain  # noqa: E402
-from loop_text import AGENT_NAMES, NAME, Exit, GitFailed, slug  # noqa: E402
+from loop_text import NAME, Exit, GitFailed, slug  # noqa: E402
+
+KINDS = ("plan", "before-build", "build")
 
 
 def stall_seconds(root):
@@ -37,40 +43,21 @@ def stall_seconds(root):
     return 600
 
 
-def command_for(ctx, args):
-    if args.agent == "codex":
-        return ["codex", "exec", "--json", "-"]
-    command = ["claude", "-p", "--verbose", "--output-format", "stream-json"]
-    if args.agent in AGENT_NAMES:
-        check_agents(ctx, args.agents, "brief")
-        judge = args.agent == "kit-judge"
-        command.extend(["--model", "fable" if judge else "opus"])
-        if args.agents == "kit":
-            command.extend(["--agent", args.agent])
-            if judge:
-                command.extend(["--tools", "Read,Grep,Glob"])
-            elif args.agent == "kit-planner":
-                command.extend(["--tools", "Read,Grep,Glob,Write,Edit"])
-    if args.effort:
-        command.extend(["--effort", args.effort])
-    return command
-
-
 def run(args):
     ctx = Ctx()
     if not NAME.fullmatch(args.name) or not NAME.fullmatch(args.label):
-        raise Exit(2, "Use a plain loop name and prompt label.")
+        raise Exit(2, "Use a plain loop name and label.")
     if args.kind != "plan" and args.name != slug(ctx.branch):
         raise Exit(2, "Use the checked-out branch's loop name.")
     loop = Loop(ctx, args.kind, args.name)
-    source = f"prompt-{args.label}.md"
-    if not loop.path(source).is_file() or not (prompt := loop.read(source)):
-        raise Exit(2, f"Write the brief to {loop.rel}/{source} first.")
-    # Keep setup notes separate from the answer, including in fallback mode.
+    # Keep setup notes off stdout, which holds only the result line.
     with contextlib.redirect_stdout(sys.stderr):
-        command = command_for(ctx, args)
         ensure_ignored(ctx)
-    window = stall_seconds(ctx.root)
+        loop.mkdir()
+        rows = loop_events.read_rows(loop)
+    number = 1 + sum(
+        1 for r in rows if r.get("label") == args.label and r.get("event") == "retry"
+    )
     run_id = uuid.uuid4().hex
     start = time.monotonic()
 
@@ -79,60 +66,56 @@ def run(args):
             time=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             elapsed=round(time.monotonic() - start, 3),
             run=run_id,
-            agent=args.agent,
             label=args.label,
             attempt=number,
             event=kind,
             **extra,
         )
         loop_events.append(loop, (json.dumps(row) + "\n").encode())
-        if kind == "stall":
-            kitlog.log("watch", "error", "watch.stall", "idle agent stopped")
 
-    for number in (1, 2):
-        event("start")
-        try:
-            stalled, code, answer, tokens = attempt(
-                command, prompt, ctx.root, window, event
-            )
-        except (Exception, KeyboardInterrupt):
-            event("failed")
-            raise
-        if answer and (stalled or code == 0):
-            event("finished", recovered=stalled, tokens=tokens)
-            if tokens is not None:
-                print(f"tokens: {tokens}", file=sys.stderr)
-            sys.stdout.write(answer)
-            return 0
-        if not stalled:
-            event("failed", code=code)
-            print(f"No successful final answer (agent exit {code}).", file=sys.stderr)
-            return code if code > 0 and code != 4 else 1
-        if number == 1:
-            event("retry")
+    event("start")
+    wait_for_stall(args.transcript, stall_seconds(ctx.root))
+    event("stall")
+    kitlog.log("watch", "error", "watch.stall", "idle agent stopped")
+    answer, tokens = final_answer(args.transcript)
+    event("stop")
+    if answer:
+        name = f"answer-{args.label}.md"
+        loop.write(name, answer)
+        event("finished", recovered=True, tokens=tokens)
+        if tokens is not None:
+            print(f"tokens: {tokens}", file=sys.stderr)
+        print(
+            "Stalled after its final answer: stop the agent; "
+            f"the answer is in {loop.rel}/{name}."
+        )
+        return 0
+    if number == 1:
+        event("retry")
+        print(
+            "Stalled without a final answer: stop the agent and start it once more "
+            "[watch.stall]"
+        )
+        return 3
     event("failed")
-    print("Agent stalled twice without a final answer [watch.stall]", file=sys.stderr)
+    print(
+        "Stalled twice without a final answer: stop the agent; the run failed "
+        "[watch.stall]"
+    )
     return 4
-
-
-def interrupted(signum, frame):
-    raise KeyboardInterrupt
 
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("kind", choices=("plan", "before-build", "build", "uat"))
+    parser.add_argument("kind", choices=KINDS)
     parser.add_argument("name")
-    parser.add_argument("agent", choices=(*AGENT_NAMES, "tester", "codex", "claude"))
-    parser.add_argument("label", help="read prompt-LABEL.md from the loop folder")
-    parser.add_argument("--agents", choices=("kit", "fallback"), default="kit")
-    parser.add_argument("--effort", choices=("low", "medium", "high"))
-    signal.signal(signal.SIGTERM, interrupted)
+    parser.add_argument("label", help="one label per agent run; a retry reuses it")
+    parser.add_argument("transcript", help="the output file the Agent tool printed")
     try:
         return run(parser.parse_args())
     except KeyboardInterrupt:
         return 130
-    except (Exit, GitFailed, OSError, ValueError, subprocess.SubprocessError) as err:
+    except (Exit, GitFailed, OSError, ValueError) as err:
         reason = err.line if isinstance(err, Exit) else type(err).__name__
         kitlog.log("watch", "error", "watch.run", "watchdog could not run")
         print(f"{reason} [watch.run]", file=sys.stderr)

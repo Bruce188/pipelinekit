@@ -2,7 +2,7 @@
 name: ship
 description: Finishes a pull request you opened instead of asking the user to merge it - acceptance-tests the change against the issue's criteria, fixes what the test finds, repeats until it passes, then merges once CI is green. Use right after opening a pull request, when a change is ready to land, or when the user asks to test, ship or merge your own work. Stops and asks for releases, other people's pull requests, required reviews and projects that opted out.
 argument-hint: "[status | test | merge]"
-allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)
+allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *), Bash(python3 ~/.claude/skills/judge-loop/watch.py *)
 ---
 
 # ship: test, fix, merge
@@ -63,9 +63,7 @@ Playwright: check with `python3 -m playwright --version`, or `npx playwright --v
 
 ## Tester brief
 
-Run every fresh acceptance tester through the installed watchdog, including retests. Use Write for the brief alone in `docs/loops/<name>/build/prompt-test.md` where `<name>` is the branch's loop name. From the repository root run `python3 ~/.claude/skills/judge-loop/watch.py build <name> tester test` in background Bash and wait for the answer on stdout. The command can ask for permission. If judging is off and there is no build record use `uat` in place of `build` in both paths and commands. Use `codex` in place of `tester` only for an explicitly requested Codex test.
-
-The watchdog recovers a completed answer and retries an unfinished stall once. On exit 4 mark the test failed, go on to independent work and report the failure. Never record a pass or merge without a successful test. Other failures also stop shipping. The timed log is `agents.jsonl` beside the brief.
+Start a fresh agent in the background for every test and retest, and a watchdog beside it: `python3 ~/.claude/skills/judge-loop/watch.py <kind> <name> test-<n> <output file>` in background Bash, with the output file the Agent tool printed, `<name>` the branch name with `/` turned into `-`, `<kind>` `build` when the branch has a judge-loop build and `before-build` otherwise, and `<n>` counting the tests. When the tester finishes, stop the watcher with TaskStop. When the watcher exits first, the tester stalled: stop it with TaskStop. Exit 0: its final answer is in the file the watcher names. Exit 3: start it once more, with a watcher of the same label. Exit 4: the test failed; report it and do not merge. Exit 2: stop and tell the user. The timed log is `agents.jsonl` in that loop folder.
 
 Give the tester only these details.
 

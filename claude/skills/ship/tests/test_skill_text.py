@@ -121,13 +121,14 @@ def test_one_meaning_of_shared_and_of_a_skip_after_an_update():
     assert "`git push -u <remote> <branch>`" in flat(SKILL)
 
 
-def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+def test_the_skill_may_run_only_status_skip_and_the_watchdog_of_the_loop():
     head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
     loop = "python3 ~/.claude/skills/judge-loop/loop.py"
     assert line == (
         "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
-        f"Bash({loop} status*), Bash({loop} skip *)"
+        f"Bash({loop} status*), Bash({loop} skip *), "
+        "Bash(python3 ~/.claude/skills/judge-loop/watch.py *)"
     )
 
 

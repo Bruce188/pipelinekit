@@ -5,13 +5,21 @@ import os
 import stat
 
 from loop_state import Loop
-from loop_text import Exit, say
+from loop_text import Exit, say, slug
 
 LOG = "agents.jsonl"
 EVENTS = ("start", "stall", "stop", "retry", "finished", "failed")
 
 
+def untracked(loop):
+    """An ignore rule does not cover a file git already tracks."""
+    rel = f"{loop.rel}/{LOG}"
+    if loop.ctx.git.run("ls-files", "-z", "--", rel).stdout:
+        raise OSError(f"{rel} is tracked by git")
+
+
 def append(loop, data):
+    untracked(loop)
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(loop.path(LOG), flags, 0o600)
     try:
@@ -31,16 +39,31 @@ def read_log(loop):
     return loop.read(LOG) or b""
 
 
+def read_rows(loop):
+    rows = []
+    for line in read_log(loop).splitlines():
+        row = json.loads(line)
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def pending(ctx):
+    """The log of runs before start build on this branch, such as the first builder."""
+    return Loop(ctx, "before-build", slug(ctx.branch))
+
+
 def take_builder_log(loop):
     """The first builder precedes start/skip, even on a reused branch."""
     if loop.kind != "build":
         return
-    pending = Loop(loop.ctx, "before-build", loop.name)
+    before = Loop(loop.ctx, "before-build", loop.name)
     try:
-        data = read_log(pending)
+        untracked(before)
+        data = read_log(before)
         if data:
             append(loop, data)
-            pending.path(LOG).unlink()
+            before.path(LOG).unlink()
     except (Exit, OSError):
         # The state is already committed. Leave the pending log for inspection.
         say("note: could not move before-build/agents.jsonl into the build")
@@ -49,9 +72,8 @@ def take_builder_log(loop):
 def stats(loop):
     counts = dict.fromkeys(EVENTS, 0)
     try:
-        for line in read_log(loop).splitlines():
-            row = json.loads(line)
-            if isinstance(row, dict) and row.get("event") in EVENTS:
+        for row in read_rows(loop):
+            if row.get("event") in EVENTS:
                 counts[row["event"]] += 1
     except (Exit, OSError, ValueError, RecursionError):
         return None
