@@ -60,7 +60,6 @@ MAX_SUBJECTS = 30
 ANSWER_TIMEOUT = 15  # seconds origin gets to say what it has
 FETCH_TIMEOUT = 60
 INSTALL_TIMEOUT = 900
-MAX_WARNINGS = 5  # installer warnings named on the last line
 WARN = "[install][warn] "
 # What `git rev-parse` prints: a SHA-1 or a SHA-256 id, nothing in between.
 FULL_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -349,9 +348,7 @@ def installer_warnings(said: str) -> str:
         return ""
     if len(found) == 1:
         return f" Installer warning: {found[0]}."
-    shown = "; ".join(found[:MAX_WARNINGS])
-    if len(found) > MAX_WARNINGS:
-        shown += f"; and {len(found) - MAX_WARNINGS} more above"
+    shown = "; ".join(found)
     return f" Installer warnings ({len(found)}): {shown}."
 
 

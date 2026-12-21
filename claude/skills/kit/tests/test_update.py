@@ -318,7 +318,7 @@ def test_installer_warnings_are_named_on_one_line():
     assert update_py.installer_warnings("[install] all fine\n") == ""
     assert update_py.installer_warnings(said) == (
         " Installer warnings (7): warning 1; warning 2; warning 3; warning 4; "
-        "warning 5; and 2 more above."
+        "warning 5; warning 6; warning 7."
     )
 
 

@@ -9,6 +9,9 @@ trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export HOME="$T" CLAUDE_HOME="$T/.claude" USER_NAME="Test User" USER_EMAIL="test@example.com"
 # Keep git's global config inside $T no matter what the caller's env says.
 export GIT_CONFIG_GLOBAL="$T/.gitconfig" XDG_CONFIG_HOME="$T/.config" GIT_CONFIG_NOSYSTEM=1
+# The local update stages files. A caller's index or worktree overrides cd.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX
 # The outside-repository checks also run when TMPDIR is inside the checkout.
 GIT_CEILING_DIRECTORIES="$(cd "$T/.." && pwd -P)"
 export GIT_CEILING_DIRECTORIES
@@ -200,18 +203,22 @@ set -- "${CLAUDE_HOME}"/pipelinekit/backup/agents-*
 [ "$#" -eq 1 ]
 [ -f "$1" ]
 
-# A local update retires three lines with placeholders. Only their rendered
-# values belong to the kit. Similar rules must survive and be named on the
-# last line of the installed updater, even when it prints other warnings.
+# A local update retires a rule and three lines with placeholders. Similar
+# user rules must survive and be named on the last line of the installed
+# updater, even when it prints other warnings.
 (
   export HOME="$T/update" CLAUDE_HOME="$T/update/.claude" GIT_CONFIG_GLOBAL="$T/update/.gitconfig"
   mkdir "$HOME"
   git init -q -b main "$T/origin"
   cd "$T/origin"
+  [ "$(git rev-parse --git-path index)" = .git/index ] ||
+    { echo "test_install: refusing to stage outside the temporary index" >&2; exit 1; }
   git config user.name "$USER_NAME"
   git config user.email "$USER_EMAIL"
   cp -R "$REPO_ROOT"/{.gitignore,VERSION,claude,scripts} .
   cat >>claude/CLAUDE.md.template <<'EOF'
+
+- An instruction from the previous release.
 
 ## User Identity
 
@@ -235,6 +242,10 @@ Merges: ask first
 Identity: Team <team@example.com>.
 EOF
   cat "$T/rules" >>"$CLAUDE_HOME/CLAUDE.md"
+  # Each edited retired hook warns before the installer reaches CLAUDE.md.
+  for hook in env-scrub.py denial_tracker.py _pathguard.py _promptguard.py _never_stage_match.py; do
+    echo "# my edit" >"$CLAUDE_HOME/hooks/$hook"
+  done
   python3 "$CLAUDE_HOME/skills/kit/update.py" apply --to "$target" >"$T/update.out" ||
     { cat "$T/update.out" >&2; exit 1; }
   { printf '## Local\n\n'; cat "$T/rules"; } >"$T/want-local"
@@ -248,31 +259,88 @@ EOF
   done <"$T/rules"
 )
 
+# A raw copy of the template must render cleanly. The same import that the
+# old kit shipped can also be a new user rule beside today's instructions.
+(
+  export HOME="$T/merge" CLAUDE_HOME="$T/merge/.claude" GIT_CONFIG_GLOBAL="$T/merge/.gitconfig"
+  unset USER_EMAIL
+  mkdir -p "$CLAUDE_HOME"
+  md="$CLAUDE_HOME/CLAUDE.md"
+  reinstall() {
+    bash "$REPO_ROOT/scripts/install.sh" --no-serena --git-hooks >"$T/merge.out" 2>&1 ||
+      { cat "$T/merge.out" >&2; exit 1; }
+  }
+  cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
+  reinstall
+  grep -qxF "Identity: $USER_NAME <>." "$md"
+  if grep -qxF '## Local' "$md"; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
+
+  { printf 'Merges: ask first\n\n'; cat "$md"; printf '\n- Email:\n@~/.claude/rules/workflow.md\n'; } >"$T/edited"
+  mv "$T/edited" "$md"
+  USER_NAME="New Name" reinstall
+  grep -qxF 'Identity: New Name <>.' "$md"
+  cat >"$T/want-local" <<'EOF'
+## Local
+
+Merges: ask first
+
+- Email:
+@~/.claude/rules/workflow.md
+EOF
+  sed -n '/^## Local$/,$p' "$md" | diff -u "$T/want-local" -
+  grep -qF "): 'Merges: ask first', '- Email:', '@~/.claude/rules/workflow.md'" "$T/merge.out"
+
+  # Rendering a historical name must never turn a fragment into a kit line.
+  printf 'Merges: ask first\n' >"$md"
+  USER_NAME=$'Ana\nMerges: ask first' USER_EMAIL=new@example.test reinstall
+  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nMerges: ask first' ]
+  grep -qF "): 'Merges: ask first'" "$T/merge.out"
+
+  # Before manifests, the kit used different defaults, absolute imports
+  # and later a path to never-stage.txt. None should survive a move.
+  # Try the first file with no manifest, then restore older files over
+  # the current installation, where the manifest belongs to a newer file.
+  unset USER_NAME
+  rm -f "$CLAUDE_HOME/pipelinekit/manifest.json"
+  for rev in '76e4278^' 76dc8d6 76e4278; do
+    git -C "$REPO_ROOT" show "$rev:claude/CLAUDE.md.template" |
+      sed 's|${USER_NAME}|developer|g; s|${USER_EMAIL}|you@example.com|g; s|${CLAUDE_HOME}|/old/home|g' >"$md"
+    reinstall
+    if grep -qxF '## Local' "$md"; then
+      echo "test_install: kept generated instructions from $rev" >&2
+      sed -n '/^## Local$/,$p' "$md" >&2
+      exit 1
+    fi
+  done
+
+  # A few familiar lines do not identify a previous installation. The
+  # example header inside the user's code fence must stay intact too.
+  rm -f "$CLAUDE_HOME/pipelinekit/manifest.json"
+  cat >"$T/example" <<'EOF'
+- Commit, push, or open PRs only when asked.
+
+~~~markdown
+# User-Level Instructions
+
+Identity: Team <support@example.test>.
+
+## Git
+~~~
+EOF
+  cp "$T/example" "$md"
+  reinstall
+  { printf '## Local\n\n'; cat "$T/example"; } >"$T/want-local"
+  sed -n '/^## Local$/,$p' "$md" | diff -u "$T/want-local" -
+)
+
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two
 # rules, a heading and a code block, put in among the kit's sections) are kept
 # under "## Local" at the end, and the installer names what it moved there.
-# A line of an older template version and an identity line with an old name
-# are the kit's: the new file has the current ones only.
+# An identity line with an old name is the kit's: only the current one stays.
 cp "$CLAUDE_HOME/CLAUDE.md" "$T/rendered.md"
-python3 - "$REPO_ROOT" >"$T/oldline" <<'PY'
-import subprocess, sys
-repo = sys.argv[1]
-path = "claude/CLAUDE.md.template"
-now = set(open(f"{repo}/{path}", encoding="utf-8").read().splitlines())
-for c in subprocess.run(["git", "-C", repo, "rev-list", "--all", "--", path],
-                        capture_output=True, text=True).stdout.split():
-    old = subprocess.run(["git", "-C", repo, "show", f"{c}:{path}"], capture_output=True, text=True).stdout
-    for line in old.splitlines():
-        if line.startswith("- ") and "${" not in line and line not in now:
-            print(line)
-            sys.exit(0)
-PY
-oldline="$(cat "$T/oldline")"
-[ -n "$oldline" ] ||
-  { echo "test_install: no line of an older template found; this test needs the full git history" >&2; exit 1; }
-python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" "$oldline" <<'PY'
+python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
-src, dst, oldline = sys.argv[1:]
+src, dst = sys.argv[1:]
 out = []
 for line in open(src, encoding="utf-8").read().splitlines():
     if line.startswith("Identity: "):
@@ -282,8 +350,6 @@ for line in open(src, encoding="utf-8").read().splitlines():
         out += ["", "Merges: ask first", ""]
     if line == "## Plan, build, judge":
         out += ["", "Judge to 10: the guard hooks"]
-    if line == "## Directories":
-        out += ["", oldline]
 out += ["", "## Mine", "", "```sh", "make check", "```"]
 open(dst, "w", encoding="utf-8").write("\n".join(out) + "\n")
 PY
