@@ -13,6 +13,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+import loop_events
 import loop_state
 from loop_state import *
 
@@ -880,6 +881,7 @@ def cmd_start(args):
             with contextlib.suppress(OSError):
                 os.unlink(loop.path(sub))
         raise
+    loop_events.take_builder_log(loop)
     if others:
         QUALIFY.extend([True, (kind, name)])
     say(f"Repository: {clean(ctx.root)}")

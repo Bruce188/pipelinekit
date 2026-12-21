@@ -11,6 +11,7 @@ import sys
 import traceback
 from pathlib import Path
 
+import loop_events
 from loop_rounds import *
 
 # status -----------------------------------------------------------------------
@@ -41,6 +42,7 @@ def status_data(loop):
     pending = st["pending"]
     return {
         "kind": loop.kind,
+        "watchdog": loop_events.stats(loop),
         "name": loop.name,
         "outcome": st["outcome"],
         "round": current_round(st),
@@ -103,6 +105,11 @@ def cmd_status(args):
         say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
+    counts = data["watchdog"]
+    if counts is None:
+        say("Watchdog statistics unavailable: check agents.jsonl")
+    elif counts["start"]:
+        say("Watchdog: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
     for line in data["scorecard"]:
         say(line)
     if st["pending"]:
@@ -470,6 +477,7 @@ def cmd_skip(args):
     )
     loop.mkdir()
     loop.save()
+    loop_events.take_builder_log(loop)
     for line in said:
         say(clean(line))
     raise Exit(0, skipped_line(loop.st))

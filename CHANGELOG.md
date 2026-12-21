@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The judge loop and acceptance tests now stop stalled headless agents and
+  their process groups. Completed answers survive a hang. An unfinished
+  stall gets one retry. Set the idle window in `.pipelinekit-stall-minutes`
+  (default 10 minutes). Loop status shows counts from `agents.jsonl`.
+
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the

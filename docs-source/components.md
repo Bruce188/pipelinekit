@@ -178,6 +178,14 @@ All three work the same way: a file they change or judge is read whole, once; fo
 
 The kit owns these three names in `~/.claude/agents/`, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's is moved to `~/.claude/pipelinekit/backup/agents-<name>-<timestamp>` once, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install.
 
+### Stalled agent runs
+
+`/judge-loop` and `/ship` run agents through `watch.py`. It reads the brief from `prompt-<label>.md` in the loop folder and watches a private temporary transcript from `claude -p` or `codex exec --json`. To change the 10-minute idle window, put a number of minutes such as `15` in `.pipelinekit-stall-minutes` at the checkout root. Invalid values use the default.
+
+A transcript write or CPU use of at least 1% of one core by the process group resets the timer. On a stall the watchdog sends TERM to the group, then KILL after one second if needed. A child that leaves the group can escape cleanup. A final Claude result or end-of-turn answer, or a completed Codex answer, counts as success even if the agent hangs. Without one the watchdog retries once. A second unfinished stall returns exit 4. Independent work continues, and missing results cannot pass a judge or test.
+
+`agents.jsonl` in the loop folder records times, attempts, stalls, stops, retries and outcomes. The first builder's log moves from `before-build/` to `build/` at start. See `loop.py status` or the `watchdog` counts in `status --json`. The watchdog also logs `watch.stall` for an idle agent and `watch.run` for a launch or monitoring error through `kitlog.py`. Neither log includes prompts, commands or answers.
+
 ## Self-check
 
 `/kit` answers one question: is anything in this install not working? Run it after installing or updating the kit, and when a hook blocks something you did not expect or fails to start. Claude can also run it on its own when a kit hook misbehaves.

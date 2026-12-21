@@ -63,7 +63,11 @@ Playwright: check with `python3 -m playwright --version`, or `npx playwright --v
 
 ## Tester brief
 
-Start a fresh agent and give it:
+Run every fresh acceptance tester through the installed watchdog, including retests. Use Write for the brief alone in `docs/loops/<name>/build/prompt-test.md` where `<name>` is the branch's loop name. From the repository root run `python3 ~/.claude/skills/judge-loop/watch.py build <name> tester test` in background Bash and wait for the answer on stdout. The command can ask for permission. If judging is off and there is no build record use `uat` in place of `build` in both paths and commands. Use `codex` in place of `tester` only for an explicitly requested Codex test.
+
+The watchdog recovers a completed answer and retries an unfinished stall once. On exit 4 mark the test failed, go on to independent work and report the failure. Never record a pass or merge without a successful test. Other failures also stop shipping. The timed log is `agents.jsonl` beside the brief.
+
+Give the tester only these details.
 
 - the acceptance criteria, word for word;
 - how to reach the build: the URL, the command, or the install path;

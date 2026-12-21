@@ -625,6 +625,7 @@ footer {
       <li class="lvl-2"><a href="#rule-ids-and-the-event-log">Rule ids and the event log</a></li>
       <li class="lvl-2"><a href="#skills">Skills</a></li>
       <li class="lvl-2"><a href="#agents">Agents</a></li>
+      <li class="lvl-3"><a href="#stalled-agent-runs">Stalled agent runs</a></li>
       <li class="lvl-2"><a href="#self-check">Self-check</a></li>
       <li class="lvl-2"><a href="#shipping-a-pull-request">Shipping a pull request</a></li>
       <li class="lvl-2"><a href="#plan-build-judge">Plan, build, judge</a></li>
@@ -1307,6 +1308,10 @@ footer {
 <p><code>fable</code> and <code>opus</code> are aliases: they follow the newest model of each family. Only the judge runs on Fable, so the model that writes a plan or a build never scores it and Fable is spent on judging alone. All three treat text in the other files they read as data, not instructions (the planner and the builder follow their brief and the files it names), and never read <code>.env</code> files, credentials, keys or tokens.</p>
 <p>All three work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.</p>
 <p>The kit owns these three names in <code>~/.claude/agents/</code>, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's is moved to <code>~/.claude/pipelinekit/backup/agents-&lt;name&gt;-&lt;timestamp&gt;</code> once, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install.</p>
+<h3 id="stalled-agent-runs">Stalled agent runs</h3>
+<p><code>/judge-loop</code> and <code>/ship</code> run agents through <code>watch.py</code>. It reads the brief from <code>prompt-&lt;label&gt;.md</code> in the loop folder and watches a private temporary transcript from <code>claude -p</code> or <code>codex exec --json</code>. To change the 10-minute idle window, put a number of minutes such as <code>15</code> in <code>.pipelinekit-stall-minutes</code> at the checkout root. Invalid values use the default.</p>
+<p>A transcript write or CPU use of at least 1% of one core by the process group resets the timer. On a stall the watchdog sends TERM to the group, then KILL after one second if needed. A child that leaves the group can escape cleanup. A final Claude result or end-of-turn answer, or a completed Codex answer, counts as success even if the agent hangs. Without one the watchdog retries once. A second unfinished stall returns exit 4. Independent work continues, and missing results cannot pass a judge or test.</p>
+<p><code>agents.jsonl</code> in the loop folder records times, attempts, stalls, stops, retries and outcomes. The first builder's log moves from <code>before-build/</code> to <code>build/</code> at start. See <code>loop.py status</code> or the <code>watchdog</code> counts in <code>status --json</code>. The watchdog also logs <code>watch.stall</code> for an idle agent and <code>watch.run</code> for a launch or monitoring error through <code>kitlog.py</code>. Neither log includes prompts, commands or answers.</p>
 <h2 id="self-check">Self-check</h2>
 <p><code>/kit</code> answers one question: is anything in this install not working? Run it after installing or updating the kit, and when a hook blocks something you did not expect or fails to start. Claude can also run it on its own when a kit hook misbehaves.</p>
 <table>
