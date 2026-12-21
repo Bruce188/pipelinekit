@@ -685,7 +685,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             f"the judge loop {folder} is waiting for the user: loop.py status",
             stop=True,
         )
-        result["owner_findings"] = [key.rpartition(":")[2] for key in open_items(st)]
+        result["owner_findings"] = list(open_items(st))
         return result
     if outcome == "abandoned":
         return judged(
