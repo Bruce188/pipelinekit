@@ -205,6 +205,18 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
+- With the Codex CLI installed and signed in, the planner, builder and fixer
+  run on GPT-6.3 Astra through Codex (`claude/skills/judge-loop/astra.py`);
+  judges stay on Claude. Codex runs in the task's worktree with no network,
+  cannot write outside it or push, and an outer `bwrap` hides the
+  never-stage files from it. The runner commits its work through the git
+  hooks and refuses a never-stage path (`astra.never-stage`). Without Codex,
+  signed out, out of the ChatGPT usage window, or without a working `bwrap`,
+  the work stays on Opus and the session says why in one line; a task that
+  runs out of the window continues on Opus from its last commit.
+  `AGENTS.md` is generated from `CLAUDE.md` on every run, `/kit` has a Codex
+  section, and the pull request body names the model that built the change.
+  See the new Model roles page.
 
 ### File size limit
 

@@ -1143,6 +1143,12 @@ footer {
 <td>The session-start check could not run: <code>check.py</code> is missing or gave no report</td>
 </tr>
 <tr>
+<td><code>astra.never-stage</code></td>
+<td><code>astra.py</code> (judge-loop)</td>
+<td>block</td>
+<td>A path Codex changed is on the never-stage list, so nothing is committed (see <a href="model-roles.html">Model roles</a>)</td>
+</tr>
+<tr>
 <td><code>commit-msg.format</code></td>
 <td><code>commit-msg</code></td>
 <td>block</td>
@@ -1332,6 +1338,10 @@ footer {
 <tr>
 <td>Environment</td>
 <td>python3, Claude Code and gitleaks versions; whether <code>gh</code> and Playwright are available; WSL; a repository that sets its own <code>core.hooksPath</code>; a Bash sandbox that keeps <code>gh</code> from reading its own login file; a <code>frontend-design</code> plugin enabled next to the kit's copy, as an <code>[info]</code> line that says how to keep one. Only the user-level <code>settings.json</code> is read, so a plugin enabled in one project's settings is not reported</td>
+</tr>
+<tr>
+<td>Codex</td>
+<td>Whether the judge loop can build on GPT-6.3 Astra through Codex, and why not (not installed, not signed in, usage window used up until a time, or never-stage files cannot be hidden here); the last usage Codex reported; which roles run on it. A generated <code>AGENTS.md</code> that no longer matches its <code>CLAUDE.md</code>, in the current project or in <code>~/.codex/</code>, is a <code>[warn]</code>; everything else is <code>[info]</code>. Not part of <code>--quick</code>. See <a href="model-roles.html">Model roles</a></td>
 </tr>
 <tr>
 <td>Updates</td>
