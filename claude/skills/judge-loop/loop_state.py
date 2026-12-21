@@ -687,6 +687,8 @@ def state_ok(st, kind, name, git):
         and NAME.fullmatch(plan_loop["name"])
         and is_type(plan_loop.get("sha256"), str)
         and HEX64.fullmatch(plan_loop["sha256"])
+        and isinstance(plan_loop.get("issues", []), list)
+        and all(is_issue(n) for n in plan_loop.get("issues", []))
     ):
         return False
     pending = st["pending"]

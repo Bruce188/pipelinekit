@@ -13,7 +13,7 @@ clear it.
 | open item | `state.json` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
 | settled item | `settled.md` | `--done` or `--issue N` when it was settled; `settle` again with `--issue N` later |
 | later item (a closed list's late catch) | `followups.md` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
-| question for the owner | `questions.md` | an `A:` line, or `Issue: #N` |
+| question for the owner | `questions.md` | an `A:` line after asking with the question tool, or `Issue: #N` assigned to the owner |
 | approved but unbuilt decision | `questions.md`, a `Later:` line | `Issue: #N` |
 
 `questions.md` holds one entry per `Q:` line, with its answer on an `A:` line,
@@ -23,9 +23,10 @@ the first `Q:` line counts as one question without an answer.
 
 ## Where the loop stops
 
-- `brief` exits 3 while an owner row or a question has neither an answer nor
-  an issue. Ask the user with the question tool, one batch, never only in a
-  notes file; record each answer as the table says; then `brief` again.
+- Ask the user in one batch with the question tool and record the answers.
+  For unanswered questions and owner rows, `brief`, `abandon` and `finish` check
+  that the signed-in GitHub user (`@me`) is an assignee of the issue. If gh
+  cannot verify the assignment, the command exits 3.
 - `abandon` exits 3 while any follow-up has no issue.
 - `finish` exits 3 while any follow-up has no issue, and, for a build, while a
   branch of the loop (its own and the other branches of its stack) is not
@@ -34,14 +35,17 @@ the first `Q:` line counts as one question without an answer.
   deleted), and while gh cannot find a recorded issue number. A gh that cannot
   answer counts as no pull request. Without a remote no branch is checked; with
   a remote off GitHub only the push is.
-- `start build --plan-loop` refuses a plan loop that `finish` has not passed.
+- `start build --plan-loop` checks the current follow-ups against the plan's
+  last successful `finish`. A failed recheck revokes that result.
 
 ## Filing
 
-`loop.py leftovers --file` opens one issue per follow-up with `gh issue
-create`: the title starts `Follow-up of #N`, where N is the issue in the loop's
-name or branch; the body file under `leftovers/` starts `Follow-up of #N.`; the
-labels are that issue's; a question is assigned to the owner (`@me`). Each
+After the loop ends, `loop.py leftovers` opens one issue per follow-up with
+`gh issue create`. Use `--dir` to export files only. The title and body start
+with `Follow-up of #N`, where N comes from the plan name (`395-demo`) or
+branch (`feat/395-demo`). The helper copies the parent issue's labels and
+assigns questions and owner rows to `@me`. It stops with the list if it
+cannot identify a parent or find a usable label. Each
 number is recorded at once (`state.json`, or `Issue: #N` under the question),
 so a second run files only what is left. When gh fails the command exits 3 and
 lists what has no issue yet; file those by hand and record each with
@@ -55,7 +59,11 @@ Without a GitHub remote, list the follow-ups in the closing report instead.
 
 ## Closing report and pull request
 
-`loop.py finish` prints one `Follow-up: #N <what>` line per issue and records
-them in the state. List each number in the closing report and in the pull
-request body. `leftovers` prints the same list afterwards, also for an
-abandoned loop, where `finish` does not apply: the closing report lists them.
+List each issue as `#N` in the body of every build pull request, including
+issues from the plan the build follows. `loop.py finish` names any missing
+numbers and exits 3 so you can update the body and retry. A plan needs no PR.
+
+On success, `finish` records the numbers in the state and writes the closing
+report to `stop-report.md` in the loop folder. `abandon` writes the report
+without requiring a PR. The Write and Edit hook checks the current loop
+and blocks changes that leave out a follow-up number.

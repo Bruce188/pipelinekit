@@ -361,11 +361,15 @@ class Sandbox:
         (self.loopdir(kind, name) / "state.json").write_text(json.dumps(st))
 
     def filed(self, kind="build", name=None, number=99):
-        """Give every item and later item an issue, as leftovers --file would."""
+        """As with leftovers --file, the owner is assigned to owner rows."""
         st = self.state(kind, name)
         for entry in [*st["items"].values(), *(st.get("later") or [])]:
             entry.setdefault("issue", number)
         self.put_state(st, kind, name)
+        changes = self.loopdir(kind, name) / "changes.md"
+        if self.gh is None and changes.exists() and "owner:" in changes.read_text():
+            owner = {"login": "owner"}
+            self.fake_gh(json.dumps({**owner, "number": number, "assignees": [owner]}))
 
     def rounds(self, kind="build", name=None):
         return len(self.state(kind, name)["rounds"])

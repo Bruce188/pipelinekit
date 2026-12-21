@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+from pathlib import Path
 
+import pytest
 from loop_closed import hide_local
 from loop_fixtures import BRANCH, nine, plan_stage
 from loop_issues import LOOP_ISSUE
@@ -18,7 +21,9 @@ with open(os.path.join(here, "gh.log"), "a") as fh:
 if os.path.exists(os.path.join(here, "gh.fail")):
     sys.stderr.write("HTTP 502\\n")
     sys.exit(1)
-if args[:2] == ["pr", "list"]:
+if args[:2] == ["api", "user"]:
+    print(json.dumps({"login": "Owner"}))
+elif args[:2] == ["pr", "list"]:
     path = os.path.join(here, "gh.prs")
     print(open(path).read() if os.path.exists(path) else "[]")
 elif args[:2] == ["issue", "view"]:
@@ -26,7 +31,13 @@ elif args[:2] == ["issue", "view"]:
     if os.path.exists(gone) and args[2] in open(gone).read().split():
         sys.stderr.write("Could not resolve to an issue\\n")
         sys.exit(1)
-    print(json.dumps({"labels": [{"name": "enhancement"}]}))
+    labels = [] if os.path.exists(os.path.join(here, "gh.unlabelled")) else [
+        {"name": "enhancement"}
+    ]
+    path = os.path.join(here, "gh.assignees")
+    logins = open(path).read().split() if os.path.exists(path) else ["owner"]
+    print(json.dumps({"number": int(args[2]), "labels": labels,
+                      "assignees": [{"login": name} for name in logins]}))
 elif args[:2] == ["issue", "create"]:
     path = os.path.join(here, "gh.next")
     n = int(open(path).read()) if os.path.exists(path) else 100
@@ -35,8 +46,8 @@ elif args[:2] == ["issue", "create"]:
 """
 
 
-def pr(number, state="OPEN"):
-    return {"number": number, "state": state}
+def pr(number, state="OPEN", body=""):
+    return {"number": number, "state": state, "body": body}
 
 
 def fake_gh(sb, prs=None, fail=False):
@@ -63,9 +74,9 @@ def creates(sb):
     return [c for c in gh_calls(sb) if c[:2] == ["issue", "create"]]
 
 
-def pushed_with_pr(sb):
+def pushed_with_pr(sb, body=""):
     sb.git("push", "-q", "-u", "origin", BRANCH)
-    fake_gh(sb, prs=[pr(7)])
+    fake_gh(sb, prs=[pr(7, body=body)])
 
 
 def done_build(sb):
@@ -113,6 +124,7 @@ def test_brief_stops_on_an_owner_row_without_a_decision(sb):
 
 def test_an_owner_row_settled_with_an_issue_lets_the_round_go_on(sb):
     owner_round(sb)
+    fake_gh(sb)
     run = sb.run("settle", "general", "I1", "--note", "later", "--issue", "12")
     assert run.code == 0, run
     assert sb.state()["items"]["general:I1"]["issue"] == 12
@@ -160,6 +172,7 @@ def test_brief_stops_on_a_question_without_an_answer_or_issue(sb):
 
 def test_a_question_with_an_issue_or_an_answer_passes_brief(sb):
     sb.start_build()
+    fake_gh(sb)
     text = "Q: which way?\nIssue: #4\n- Q2: how fast?\n- A2: fast\n"
     (sb.loopdir() / "questions.md").write_text(text)
     assert sb.run("brief").code == 0
@@ -269,7 +282,7 @@ def test_abandon_with_open_items_stops_until_each_has_an_issue(sb):
 
 def test_finish_fails_on_an_approved_but_unbuilt_decision_until_it_has_an_issue(sb):
     done_build(sb)
-    pushed_with_pr(sb)
+    pushed_with_pr(sb, "Follow-up #21")
     questions = sb.loopdir() / "questions.md"
     questions.write_text("Q: build the export now or after?\nLater: after, approved\n")
     run = sb.run("finish")
@@ -344,7 +357,7 @@ def test_leftovers_file_opens_an_issue_for_each_and_records_it(sb):
     assert sb.run("leftovers", "--file").code == 0
     assert len(creates(sb)) == 3
     sb.git("push", "-q", "-u", "origin", BRANCH)
-    (sb.bin / "gh.prs").write_text(json.dumps([pr(3)]))
+    (sb.bin / "gh.prs").write_text(json.dumps([pr(3, body="#100 #101 #102")]))
     run = sb.run("finish")
     assert run.code == 0, run
     assert [line for line in run.lines if line.startswith("Follow-up: ")] == [
@@ -422,7 +435,7 @@ def test_a_remote_off_github_skips_the_pull_request_check(sb):
 
 def test_finish_names_an_issue_number_gh_cannot_find(sb):
     done_build(sb)
-    pushed_with_pr(sb)
+    pushed_with_pr(sb, "#21")
     questions = sb.loopdir() / "questions.md"
     questions.write_text("Q: which way?\nIssue: #21\n")
     (sb.bin / "gh.gone").write_text("21\n")
@@ -438,7 +451,7 @@ def test_settle_replaces_an_issue_number_gh_cannot_find(sb):
     sb.judge({"general": nine("I1")})
     assert sb.run("accept", "--note", "good enough").code == 0
     assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "21").code == 0
-    pushed_with_pr(sb)
+    pushed_with_pr(sb, "#22")
     (sb.bin / "gh.gone").write_text("21\n")
     run = sb.run("finish")
     assert run.code == 3, run
@@ -487,3 +500,218 @@ def test_finish_asks_to_fix_gh_when_gh_cannot_check_a_number(sb):
     assert "issue #21: gh cannot check it" in run.out
     assert "fix gh (gh auth status)" in run.last
     assert "correct each issue number" not in run.last
+
+
+def test_a_failed_recheck_revokes_finish_and_stops_the_build(sb):
+    plan_stage(sb)
+    folder = sb.loopdir("plan", "p1")
+    (folder / "questions.md").write_text("Q: export?\nLater: approved\n")
+    run = sb.run("finish", "--kind", "plan", "--name", "p1")
+    assert run.code == 3 and "decision for later: question 1" in run.out
+    sb.change()
+    build = sb.run("start", "build", "--plan-loop", "p1")
+    assert "finished" not in sb.state("plan", "p1")
+    assert build.code == 2 and "loop.py finish" in build.last, build
+
+
+def test_a_new_gap_invalidates_a_plan_even_before_rechecking(sb):
+    plan_stage(sb)
+    folder = sb.loopdir("plan", "p1")
+    (folder / "questions.md").write_text("Q: publish it?\n")
+    sb.change()
+    build = sb.run("start", "build", "--plan-loop", "p1")
+    assert build.code == 2 and "loop.py finish" in build.last, build
+
+
+def report_hook(sb, path, **fields):
+    hook = Path(__file__).resolve().parents[3] / "hooks" / "block-bare-repo-markers.py"
+    payload = {
+        "cwd": str(sb.root),
+        "tool_name": "Edit" if "old_string" in fields else "Write",
+        "tool_input": {"file_path": str(path), **fields},
+    }
+    return subprocess.run(
+        [sys.executable, hook],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+    )
+
+
+def test_the_write_hook_checks_the_live_loop_and_report(sb):
+    plan_stage(sb)
+    folder = sb.loopdir("plan", "p1")
+    path = folder / "stop-report.md"
+    questions = folder / "questions.md"
+    questions.write_text("Q: publish?\nLater: yes\n")
+    assert report_hook(sb, sb.root / path.name, content="Other").returncode == 0
+    blocked = report_hook(sb, path, content="Done")
+    assert blocked.returncode == 2 and "[loop.report]" in blocked.stderr
+    assert sb.run("finish").code == 3
+    assert report_hook(sb, path, content="Done").returncode == 2
+    questions.write_text("Q: publish?\nLater: yes\nIssue: #19\n")
+    fake_gh(sb)
+    assert sb.run("finish").code == 0
+    assert report_hook(sb, path, content="See #190").returncode == 2
+    assert report_hook(sb, path, content="See #19").returncode == 0
+    edit = report_hook(sb, path, old_string="#19", new_string="removed")
+    assert edit.returncode == 2
+
+
+@pytest.mark.parametrize("flags", [(), ("--file",)])
+def test_numeric_plan_name_on_main_files_labelled_linked_issues(sb, flags):
+    sb.git("checkout", "-q", "main")
+    name = "395-demo"
+    plan_stage(sb, name)
+    folder = sb.loopdir("plan", name)
+    (folder / "questions.md").write_text("Q: export?\nLater: approved\n")
+    fake_gh(sb)
+    run = sb.run("leftovers", *flags)
+    assert run.code == 0, run
+    [call] = creates(sb)
+    assert "--label=enhancement" in call
+    body = Path(call[call.index("--body-file") + 1])
+    assert body.read_text().startswith("Follow-up of #395.")
+    assert "Issue: #100" in (folder / "questions.md").read_text()
+    assert "finished" not in sb.state("plan", name)
+    assert sb.run("leftovers", *flags).code == 0
+    assert len(creates(sb)) == 1
+
+
+@pytest.mark.parametrize("name", ["2026-12-export", "unnumbered", "395-demo"])
+def test_filing_without_a_parent_or_labels_stops_with_the_list(sb, name):
+    sb.git("checkout", "-q", "main")
+    plan_stage(sb, name)
+    folder = sb.loopdir("plan", name)
+    (folder / "questions.md").write_text("Q: publish?\nQ: ship?\n")
+    fake_gh(sb)
+    (sb.bin / "gh.unlabelled").touch()
+    run = sb.run("leftovers", "--file")
+    assert run.code == 3, run
+    assert "question 1" in run.out and "question 2" in run.out
+    assert not creates(sb)
+    if name != "395-demo":
+        assert not gh_calls(sb)
+
+
+@pytest.mark.parametrize("assignees", ["", "someone-else"])
+def test_owner_issues_require_the_authenticated_owner_at_each_gate(sb, assignees):
+    owner_round(sb)
+    assert sb.run("settle", "general", "I1", "--note", "ask", "--issue", "11").code == 0
+    (sb.loopdir() / "questions.md").write_text("Q: how fast?\nIssue: #12\n")
+    pushed_with_pr(sb, "See #11, #12")
+    users = sb.bin / "gh.assignees"
+    users.write_text(assignees)
+    brief = sb.run("brief")
+    abandon = sb.run("abandon", "--note", "stop")
+    sb.set_state(outcome="accepted", pending={})
+    finish = sb.run("finish")
+    for run in (brief, abandon, finish):
+        assert run.code == 3, run
+        assert "#11" in run.out and "#12" in run.out and "assign" in run.out
+    assert "finished" not in sb.state()
+    users.write_text("other owner")
+    assert sb.run("finish").code == 0
+
+
+def test_owner_row_filing_assigns_the_owner(sb):
+    owner_round(sb)
+    fake_gh(sb)
+    run = sb.run("leftovers", "--file")
+    assert run.code == 0, run
+    [call] = creates(sb)
+    assert "--assignee=@me" in call
+
+
+def test_finish_checks_the_pr_and_writes_all_five_follow_ups(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1", "I2")})
+    sb.set_state(later=[later_entry()], outcome="accepted")
+    folder = sb.loopdir()
+    (folder / "changes.md").write_text("- r1 [general I2] owner: ask the user\n")
+    (folder / "questions.md").write_text("Q: where?\nQ: export?\nLater: approved\n")
+    pushed_with_pr(sb, "Closes #1. See #5010")
+    report = folder / "stop-report.md"
+    run = sb.run("finish")
+    assert run.code == 3 and not report.exists(), run
+    assert [line for line in run.lines if line.startswith("No issue yet:")] == [
+        "No issue yet: open item [general I1]",
+        "No issue yet: owner row [general I2]",
+        "No issue yet: later item [general L1]",
+        "No issue yet: question 1 (questions.md line 1)",
+        "No issue yet: decision for later: question 2 (questions.md line 2)",
+    ]
+    (sb.bin / "gh.next").write_text("501")
+    assert sb.run("leftovers", "--file").code == 0
+    refs = [f"#{n}" for n in range(501, 506)]
+    run = sb.run("finish")
+    assert run.code == 3 and "pull request" in run.out, run
+    assert all(ref in run.out for ref in refs)
+    assert "finished" not in sb.state() and not report.exists()
+    fake_gh(sb, prs=[pr(7, body="Follow-ups " + ", ".join(refs))])
+    report.write_text("Owner's notes\n")
+    run = sb.run("finish")
+    assert run.code == 0, run
+    text = report.read_text()
+    assert text.startswith("Owner's notes\n")
+    assert all(ref in text for ref in refs)
+    assert sb.state()["finished"]["issues"] == [501, 502, 503, 504, 505]
+    assert sb.run("finish").code == 0
+    assert report.read_text() == text
+
+
+def test_a_plan_issue_is_also_required_in_the_build_pr(sb):
+    sb.start_plan("395-demo")
+    sb.judge({"general": nine("I1")}, "plan", "395-demo")
+    assert sb.run("accept", "--note", "build").code == 0
+    assert (
+        sb.run("settle", "general", "I1", "--note", "later", "--issue", "42").code == 0
+    )
+    fake_gh(sb)
+    assert sb.run("finish").code == 0
+    sb.start_build("--plan-loop", "395-demo")
+    assert sb.judge({"general": 10}).code == 0
+    pushed_with_pr(sb)
+    run = sb.run("finish")
+    assert run.code == 3 and "#42" in run.out, run
+    fake_gh(sb, prs=[pr(7, body="Follow-up #42")])
+    assert sb.run("finish").code == 0
+    assert "#42" in (sb.loopdir() / "stop-report.md").read_text()
+
+
+def test_abandon_writes_the_report_without_a_pr(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1")})
+    sb.filed(number=123)
+    assert sb.run("abandon", "--note", "stop").code == 0
+    assert "#123" in (sb.loopdir() / "stop-report.md").read_text()
+
+
+def test_gh_failure_cannot_turn_an_unverified_owner_issue_into_an_answer(sb):
+    sb.start_build()
+    (sb.loopdir() / "questions.md").write_text("Q: ship?\nIssue: #19\n")
+    for failure in ("missing", "offline"):
+        if failure == "offline":
+            fake_gh(sb, fail=True)
+        run = sb.run("brief")
+        assert run.code == 3 and "#19" in run.out, run
+
+
+def test_reprinting_a_brief_checks_new_questions(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    (sb.loopdir() / "questions.md").write_text("Q: when?\nIssue: #19\n")
+    fake_gh(sb)
+    (sb.bin / "gh.assignees").write_text("")
+    run = sb.run("brief")
+    assert run.code == 3 and "#19" in run.out, run
+
+
+def test_bare_leftovers_lists_gaps_instead_of_filing_during_a_round(sb):
+    owner_round(sb)
+    fake_gh(sb)
+    (sb.loopdir() / "questions.md").write_text("Q: where?\n")
+    run = sb.run("leftovers")
+    assert run.code == 3, run
+    assert "owner row [general I1]" in run.out and "question 1" in run.out
+    assert not creates(sb)

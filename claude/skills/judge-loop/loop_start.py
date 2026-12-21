@@ -811,7 +811,9 @@ def existing(loop):
 
 
 def judged_plan(ctx, name):
-    """The judged plan of a plan loop: (bytes, criteria bytes, sha256)."""
+    """The judged plan, criteria, hash, question and settlement files and issues."""
+    from loop_issues import finish_current
+
     plan = Loop(ctx, "plan", name)
     if not os.path.lexists(plan.path("state.json")):
         raise Exit(
@@ -827,7 +829,7 @@ def judged_plan(ctx, name):
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
         why = f"that loop is {outcome_text(st)}"
-    elif not st.get("finished"):
+    elif not finish_current(plan):
         why = "loop.py finish has not run on it"
     else:
         n = st["rounds"][-1]["n"]
@@ -852,6 +854,7 @@ def judged_plan(ctx, name):
         sha256(data),
         plan.read("questions.md"),
         plan.read("settled.md"),
+        st["finished"]["issues"],
     )
 
 
@@ -987,6 +990,8 @@ def cmd_start(args):
     loop.mkdir()
     try:
         if plan:
+            if plan[5]:
+                loop.st["plan_loop"]["issues"] = plan[5]
             loop.write("plan.md", plan[0])
             loop.write("criteria.md", plan[1])
             if plan[3]:

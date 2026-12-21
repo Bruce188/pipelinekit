@@ -673,7 +673,7 @@ def accepted_with_items(sb, b=("B1",), i=("I1",), problem=None):
 def test_leftovers_lists_blocking_first(sb):
     accepted_with_items(sb)
     run = sb.run("leftovers")
-    assert run.code == 0
+    assert run.code == 3
     assert run.lines == [
         "Items left, blocking first:",
         line_of("B1"),
@@ -719,7 +719,7 @@ def test_leftovers_on_an_unfinished_loop(sb):
     assert sb.judge({"general": nine("I1", blocking=["B1"])}).code == 1
     run = sb.run("leftovers")
     assert (run.code, run.last) == (
-        0,
+        3,
         "Open: 2 items open (1 blocking), the loop is not finished. "
         "Next: loop.py status.",
     )

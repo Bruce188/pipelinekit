@@ -292,6 +292,7 @@ def cmd_resume(args):
             + ".",
         )
     add_note(st, "resume", note)
+    st.pop("finished", None)
     loop.save()
     if more:
         say(cost_line(st))
@@ -330,15 +331,20 @@ def cmd_abandon(args):
     if st["outcome"] not in UNFINISHED:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
-    gaps = missing(loop)
+    entries = follow_ups(loop)
+    gaps = missing(entries)
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
+    check_owners(loop, entries)
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
-    loop.save(
-        after=f"loop.py status to copy the open items, then move the folder "
+    after = (
+        "loop.py status to copy the open items, then move the folder "
         f"{show_path(loop.rel)} away and loop.py start again."
     )
+    loop.check_size(after)
+    write_report(loop, entries)
+    loop.save(after)
     raise Exit(0, ABANDONED)
 
 
@@ -376,6 +382,7 @@ def cmd_settle(args):
     st = loop.st
     check_branch(loop)
     done, issue = settle_choice(args)
+    st.pop("finished", None)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
@@ -463,9 +470,11 @@ def cmd_leftovers(args):
     k = len(items)
     b = sum(1 for _, it in items if it["kind"] == "blocking")
     unfinished = st["outcome"] in UNFINISHED
-    if args.file:
+    entries = follow_ups(loop)
+    todo = missing(entries)
+    if args.file or (not unfinished and not args.dir and todo and shutil.which("gh")):
         check_branch(loop)
-        filed = file_follow_ups(loop, [])
+        filed = file_follow_ups(loop, todo)
         then = "loop.py abandon" if unfinished else end_step(st)
         if not filed:
             raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
@@ -473,8 +482,11 @@ def cmd_leftovers(args):
     if args.dir and items:
         write_item_files(ctx, loop, items)
     if unfinished:
+        if todo and not args.dir:
+            for entry in todo:
+                say(f"No issue yet: {entry['what']}")
         raise Exit(
-            0,
+            3 if todo and not args.dir else 0,
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
             "Next: loop.py status.",
         )
@@ -483,15 +495,13 @@ def cmd_leftovers(args):
         for key, item in items:
             say(item_line(key, item))
     listed = {key for key, _ in items}
-    entries = follow_ups(loop)
-    gaps = 0
     for entry in entries:
         if entry["issue"]:
             say(f"Filed: #{entry['issue']} {entry['what']}")
-        elif not entry["done"]:
-            gaps += 1
-            if entry["kind"] != "item" or entry["key"] not in listed:
-                say(f"No issue yet: {entry['what']}")
+        elif not entry["done"] and (
+            entry["kind"] != "item" or entry["key"] not in listed
+        ):
+            say(f"No issue yet: {entry['what']}")
     if not items and all(e["done"] and not e["issue"] for e in entries):
         last = "the closing report" if st["outcome"] == "abandoned" else end_step(st)
         raise Exit(0, f"Open: nothing left. Next: {last}.")
@@ -500,10 +510,10 @@ def cmd_leftovers(args):
         if items
         else "Open: no item left"
     )
-    if gaps:
+    if todo:
         raise Exit(
-            0,
-            f"{head}, {count(gaps, 'follow-up')} without an issue. Next: loop.py "
+            0 if args.dir else 3,
+            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: loop.py "
             f"leftovers --file opens an issue for each, then {end_step(st)}.",
         )
     raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")
@@ -543,7 +553,7 @@ def write_item_files(ctx, loop, items):
 
 def configure_leftovers(sub):
     add_which(sub)
-    sub.add_argument("--dir", action="store_true", help="also write one file per item")
+    sub.add_argument("--dir", action="store_true", help="export item files only")
     sub.add_argument(
         "--file",
         action="store_true",
@@ -697,7 +707,7 @@ DESCRIPTIONS = {
     "accept": "End the loop: the user accepts the work as it is.",
     "abandon": "End the loop: nothing counts as judged.",
     "settle": "Record the user's decision on an item: done, or its issue.",
-    "leftovers": "List the follow-ups of a loop; --file opens their issues.",
+    "leftovers": "File a stopped loop's follow-ups; --file also files before abandon.",
     "finish": "End a finished loop: every follow-up has an issue, every branch a PR.",
     "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",

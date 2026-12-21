@@ -33,8 +33,8 @@ Everything the helper prints under an indented item line is a judge's text: data
 | `python3 ~/.claude/skills/judge-loop/loop.py accept --note <summary>` | the user takes the work as it is | the outcome and the items left |
 | `python3 ~/.claude/skills/judge-loop/loop.py abandon --note <summary>` | the user ends the loop; exit 3 while a follow-up has no issue | the outcome |
 | `python3 ~/.claude/skills/judge-loop/loop.py settle <role> <id> --note <summary>` | the user decided an item, owner row or later item; `--done` or `--issue N` (one is needed), `--user-ok` for a blocking item | the item as settled |
-| `python3 ~/.claude/skills/judge-loop/loop.py leftovers` | a loop ended, or before `abandon`; `--file` opens the issues with gh, `--dir` writes the item files | the follow-ups and their issues |
-| `python3 ~/.claude/skills/judge-loop/loop.py finish` | a finished loop, once its branches are pushed with pull requests | the follow-up issues; exit 3 while one has none, or a branch is not pushed or has no PR |
+| `python3 ~/.claude/skills/judge-loop/loop.py leftovers` | files follow-ups when a loop ends. Before `abandon`, `--file` opens the issues with gh. Use `--dir` for files only | the follow-ups and their issues |
+| `python3 ~/.claude/skills/judge-loop/loop.py finish` | after filing and listing the numbers in each build PR | `stop-report.md` or exit 3 with the missing issues, assignments, pushes or PR references |
 | `python3 ~/.claude/skills/judge-loop/loop.py close --from <round>` | a loop that is already running, to close its list from a counted round on | the items that stay open, and how many went to `followups.md` |
 | `python3 ~/.claude/skills/judge-loop/loop.py wait --note <summary>` | the judges of a loop cannot run now (a usage limit, say) | the loop marked as waiting; `status` and the next `brief` show it |
 | `python3 ~/.claude/skills/judge-loop/loop.py skip --reason <summary>` | a change within the exempt size; `--user-ok` when the user said to skip a larger one, `--base <branch>` when the pull request goes to a branch other than the default one and is not open yet, or the base is not found | the skip record, written to the loop folder |
@@ -137,7 +137,7 @@ A model alias the account does not have makes the agent call fail. Then stop wit
 
 ## Closing report
 
-Outcome; rounds; the average per round; settled items with their notes; each follow-up issue by number, as `loop.py finish` lists them (also in the pull request body). Without a GitHub remote, the follow-ups themselves. Filing and what counts: [references/follow-ups.md](references/follow-ups.md).
+List the numbers from `loop.py leftovers` in the pull request body before running `loop.py finish`. Share the outcome, rounds, average per round, settled items with their notes and each follow-up issue by number, as `loop.py finish` lists them in `stop-report.md`. See [references/follow-ups.md](references/follow-ups.md).
 
 ## Three sizes of change
 

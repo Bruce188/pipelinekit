@@ -16,11 +16,14 @@ import json
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 from loop_closed import *
 
 QUESTIONS = "questions.md"
 PLAN_SETTLED = "plan-settled.md"
+STOP_REPORT = "stop-report.md"
+ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*\S.*")
@@ -29,6 +32,8 @@ ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
 ISSUE_ARG = re.compile(r"#?([0-9]{1,9})")
 ISSUE_URL = re.compile(r"/issues/([0-9]{1,9})\s*\Z")
 LOOP_ISSUE = re.compile(r"[A-Za-z]+[/-]([0-9]{1,9})-")
+# Plans use <issue>-<slug>, but a date such as 2026-12-export is not an issue.
+PLAN_ISSUE = re.compile(r"(?![0-9]{4}-[0-9]{1,2}-)([0-9]{1,9})-.+")
 # The host of a remote URL (scheme://[user@]host or user@host:path).
 REMOTE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|[^@/:]+@)([^/:]+)")
 GH_CREATE_TIMEOUT = 60
@@ -187,21 +192,39 @@ def follow_ups(loop):
                 "done": entry["answered"] and not entry["later"],
             }
         )
+    # The build copies questions.md, but plan items stay in the plan folder.
+    present = {e["issue"] for e in out}
+    for number in st["plan_loop"].get("issues", []):
+        if number not in present:
+            out.append(
+                {
+                    "what": f"plan loop {st['plan_loop']['name']}",
+                    "kind": "plan",
+                    "issue": number,
+                    "done": False,
+                }
+            )
     return out
 
 
-def missing(loop):
+def missing(entries):
     """The follow-ups with no issue number and no done."""
-    return [e for e in follow_ups(loop) if not e["issue"] and not e["done"]]
+    return [e for e in entries if not e["issue"] and not e["done"]]
+
+
+def needs_owner(entry):
+    """A later decision is already approved. An open question needs the owner."""
+    return not entry["done"] and (
+        entry.get("owner")
+        or (entry["kind"] == "question" and not entry["entry"]["later"])
+    )
 
 
 def brief_check(loop):
     """Refuse a brief while an owner row or a question waits for the user."""
-    waiting = [
-        e
-        for e in missing(loop)
-        if e.get("owner") or (e["kind"] == "question" and not e["entry"]["later"])
-    ]
+    entries = follow_ups(loop)
+    waiting = [e for e in missing(entries) if needs_owner(e)]
+    check_owners(loop, entries)
     if not waiting:
         return
     for entry in waiting:
@@ -321,8 +344,11 @@ def gh_json(ctx, args):
 
 
 def loop_issue(st):
-    """The issue the loop is for, from its name or branch; 0 when neither
-    starts with a number."""
+    """Use a plan's explicit issue before falling back to a typed branch."""
+    if st["kind"] == "plan":
+        hit = PLAN_ISSUE.fullmatch(st["name"])
+        if hit and int(hit.group(1)):
+            return int(hit.group(1))
     for text in (st["name"], st.get("branch") or ""):
         hit = LOOP_ISSUE.match(text)
         if hit and int(hit.group(1)):
@@ -342,7 +368,13 @@ def loop_branches(st):
     return names
 
 
-def branch_problems(loop):
+def missing_refs(text, numbers):
+    """Whole issue references only: #120 is not a reference to #12."""
+    present = {int(hit) for hit in ISSUE_REF.findall(text)}
+    return [f"#{n}" for n in numbers if n not in present]
+
+
+def branch_problems(loop, numbers):
     """Each branch of a build loop that has commits not pushed or no pull
     request; a gh that cannot answer counts as a problem."""
     ctx = loop.ctx
@@ -369,15 +401,28 @@ def branch_problems(loop):
                     "--state",
                     "all",
                     "--json",
-                    "number,state",
+                    "number,state,body" if numbers else "number,state",
                 ],
             )
-        states = {
-            p.get("state")
-            for p in (prs if isinstance(prs, list) else [])
-            if isinstance(p, dict)
-        }
-        if "MERGED" in states:
+        pulls = [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
+        pr = next(
+            (
+                p
+                for state in ("OPEN", "MERGED")
+                for p in pulls
+                if p.get("state") == state
+            ),
+            None,
+        )
+        if pr and numbers:
+            body = pr.get("body")
+            absent = missing_refs(body if isinstance(body, str) else "", numbers)
+            if absent:
+                out.append(
+                    f"branch {shown}: pull request #{pr.get('number')} is missing "
+                    f"follow-ups {', '.join(absent)}"
+                )
+        if pr and pr["state"] == "MERGED":
             continue
         local = f"refs/heads/{name}"
         upstream = f"refs/remotes/{ctx.remote}/{name}"
@@ -395,7 +440,7 @@ def branch_problems(loop):
             continue
         if why:
             out.append(f"branch {shown}: cannot check its pull request ({why})")
-        elif "OPEN" not in states:
+        elif not pr:
             out.append(f"branch {shown}: no pull request")
     return out
 
@@ -416,23 +461,71 @@ def on_github(ctx):
     )
 
 
-def unknown_issues(loop, numbers):
-    """The recorded issue numbers gh cannot find, each with why; none when
-    the loop has no GitHub remote to ask."""
+def issue_numbers(entries):
+    return list(dict.fromkeys(e["issue"] for e in entries if e["issue"]))
+
+
+def finish_current(loop, entries=None):
+    """questions.md and changes.md can change outside the helper."""
+    finished = loop.st.get("finished")
+    if not finished or loop.st["outcome"] in UNFINISHED:
+        return False
+    if entries is None:
+        entries = follow_ups(loop)
+    return not missing(entries) and issue_numbers(entries) == finished["issues"]
+
+
+def issue_problems(loop, entries):
+    """Check each number once, including assignment for unanswered questions."""
     ctx = loop.ctx
-    if not numbers or not ctx.has_remote or not on_github(ctx):
-        return []
-    if not shutil.which("gh"):
-        say("note: gh is not installed, so no issue number is checked")
-        return []
-    out = []
+    owners = {e["issue"] for e in entries if e["issue"] and needs_owner(e)}
+    numbers = issue_numbers(entries)
+    if not numbers:
+        return [], []
+    github = ctx.has_remote and on_github(ctx)
+    login, error = "", ""
+    if owners and github:
+        user, error = gh_json(ctx, ["api", "user"])
+        login = user.get("login") if isinstance(user, dict) else None
+        if not isinstance(login, str) or not login:
+            error = error or "gh gave no owner login"
+    unknown, unassigned = [], []
     for number in numbers:
-        _, why = run_gh(ctx, ["issue", "view", str(number), "--json", "number"])
+        owner = number in owners
+        if not github:
+            if owner:
+                unassigned.append(
+                    f"issue #{number}: cannot check assignment off GitHub"
+                )
+            continue
+        fields = "number,assignees" if owner else "number"
+        data, why = gh_json(ctx, ["issue", "view", str(number), "--json", fields])
         if why and "could not resolve to an issue" in why.lower():
-            out.append(f"issue #{number}: not found ({why})")
-        elif why:
-            out.append(f"issue #{number}: {GH_CANNOT} ({why})")
-    return out
+            unknown.append(f"issue #{number}: not found ({why})")
+        elif why or (owner and error):
+            unknown.append(f"issue #{number}: {GH_CANNOT} ({why or error})")
+        elif owner:
+            users = data.get("assignees") if isinstance(data, dict) else None
+            if not isinstance(users, list) or not any(
+                isinstance(u, dict)
+                and str(u.get("login")).casefold() == login.casefold()
+                for u in users
+            ):
+                unassigned.append(f"issue #{number}: not assigned to the owner (@me)")
+    return unknown, unassigned
+
+
+def check_owners(loop, entries):
+    unknown, unassigned = issue_problems(loop, [e for e in entries if needs_owner(e)])
+    if unknown or unassigned:
+        for line in unknown + unassigned:
+            say(line)
+        raise Exit(
+            3,
+            "STOP: an owner question has no verified assignment. Next: ask with "
+            "the question tool and record the answer, or assign each issue to "
+            "the owner (@me) and retry with gh signed in.",
+        )
 
 
 # Filing -------------------------------------------------------------------------
@@ -485,24 +578,31 @@ def record_issue(loop, entry, number):
         add_issue_line(loop, entry["entry"]["n"], number)
 
 
-def file_follow_ups(loop, labels):
+def file_follow_ups(loop, todo):
     """Open an issue for every follow-up without one and record its number;
     stop with the list of those left when gh fails. The number of issues
     opened."""
     ctx, st = loop.ctx, loop.st
-    todo = missing(loop)
     if not todo:
         return 0
+    if st.pop("finished", None):
+        loop.save()
     parent = loop_issue(st)
-    names = [label for label in labels if LABEL.fullmatch(label)]
-    if parent:
-        data, why = gh_json(ctx, ["issue", "view", str(parent), "--json", "labels"])
-        if why:
-            raise filing_failed(todo, why)
-        for label in (data or {}).get("labels") or []:
-            name = label.get("name") if isinstance(label, dict) else None
-            if isinstance(name, str) and LABEL.fullmatch(name):
-                names.append(name)
+    if not parent:
+        raise filing_failed(todo, "no parent issue in the loop name or branch")
+    if not ctx.has_remote or not on_github(ctx):
+        raise filing_failed(todo, "no GitHub remote")
+    data, why = gh_json(ctx, ["issue", "view", str(parent), "--json", "labels"])
+    if why:
+        raise filing_failed(todo, why)
+    names = []
+    labels = data.get("labels") if isinstance(data, dict) else None
+    for label in labels if isinstance(labels, list) else []:
+        name = label.get("name") if isinstance(label, dict) else None
+        if isinstance(name, str) and name.strip() and LABEL.fullmatch(name):
+            names.append(name)
+    if not names:
+        raise filing_failed(todo, f"parent issue #{parent} has no usable labels")
     places = local_places(ctx)
     filed = 0
     for i, entry in enumerate(todo):
@@ -510,21 +610,20 @@ def file_follow_ups(loop, labels):
             entry = todo[i] = fresh_question(loop, entry)
         rel = f"leftovers/{body_name(entry)}.md"
         loop.write(rel, issue_body(loop, entry, parent, places))
-        head = f"Follow-up of #{parent}" if parent else "Judge loop follow-up"
         args = [
             "issue",
             "create",
             "--title",
-            f"{head}: {entry['what']}",
+            f"Follow-up of #{parent}: {entry['what']}",
             "--body-file",
             str(loop.path(rel)),
             *(f"--label={name}" for name in dict.fromkeys(names)),
         ]
-        if entry["kind"] == "question":
+        if entry["kind"] == "question" or entry.get("owner"):
             args.append("--assignee=@me")
         out, why = run_gh(ctx, args, timeout=GH_CREATE_TIMEOUT)
         hit = ISSUE_URL.search(out.strip()) if out else None
-        if not hit:
+        if not hit or not int(hit.group(1)):
             raise filing_failed(
                 todo[i:], why or "gh gave no issue number", created=True
             )
@@ -567,6 +666,59 @@ def filing_failed(todo, why, created=False):
 # finish -------------------------------------------------------------------------
 
 
+def report_allowed(path, fields):
+    """Write/Edit hook. Read live follow-ups without running git or gh."""
+    ctx = SimpleNamespace(root=path.parents[4])
+    loop = Loop(ctx, path.parent.name, path.parents[1].name)
+    loop.st = json.loads(loop.read("state.json", MAX_STATE))
+    if loop.st["kind"] != loop.kind or loop.st["name"] != loop.name:
+        return False
+    entries = follow_ups(loop)
+    if loop.st["outcome"] == "abandoned":
+        if missing(entries):
+            return False
+    elif not finish_current(loop, entries):
+        return False
+    if "old_string" in fields:
+        text = loop.text(path.name)
+        old = fields["old_string"]
+        if not old or old not in text:
+            return False
+        times = -1 if fields.get("replace_all") else 1
+        text = text.replace(old, fields["new_string"], times)
+    else:
+        text = fields.get("content", "")
+    return not missing_refs(text, issue_numbers(entries))
+
+
+def write_report(loop, entries):
+    """Refresh the loop's section, keeping any other notes in the report."""
+    st = loop.st
+    begin = "<!-- judge-loop report -->"
+    end = "<!-- end judge-loop report -->"
+    lines = [
+        begin,
+        f"## {loop.kind.title()} loop {loop.name}",
+        "",
+        f"Outcome: {st['outcome']} after {count(len(st['rounds']), 'round')}.",
+    ]
+    if st["rounds"]:
+        lines.append(averages_line(st))
+    lines.extend(["", settled_text(st).strip(), "", "### Follow-up issues", ""])
+    refs = [f"- #{e['issue']} {e['what']}" for e in entries if e["issue"]]
+    lines.extend(refs or ["None."])
+    lines.append(end)
+    section = "\n".join(lines)
+    text = loop.text(STOP_REPORT)
+    before, _, rest = text.partition(begin)
+    _, found, after = rest.partition(end)
+    if found:
+        text = before + section + after
+    else:
+        text = (text.rstrip() + "\n\n" if text else "") + section + "\n"
+    loop.write(STOP_REPORT, text)
+
+
 def cmd_finish(args):
     ctx = Ctx()
     loop = pick(ctx, args, "finish")
@@ -578,14 +730,17 @@ def cmd_finish(args):
             "Next: loop.py status.",
         )
     check_branch(loop)
+    # A recheck must revoke the earlier pass even if a file or gh cannot be read.
+    if st.pop("finished", None):
+        loop.save()
     entries = follow_ups(loop)
-    gaps = [e for e in entries if not e["issue"] and not e["done"]]
-    branches = branch_problems(loop)
-    recorded = list(dict.fromkeys(e["issue"] for e in entries if e["issue"]))
-    numbers = unknown_issues(loop, recorded)
+    gaps = missing(entries)
+    issues = issue_numbers(entries)
+    branches = branch_problems(loop, issues)
+    numbers, unassigned = issue_problems(loop, entries)
     unchecked = [line for line in numbers if GH_CANNOT in line]
     wrong = [line for line in numbers if GH_CANNOT not in line]
-    problems = branches + numbers
+    problems = branches + numbers + unassigned
     for entry in gaps:
         say(f"No issue yet: {entry['what']}")
     for line in problems:
@@ -601,7 +756,12 @@ def cmd_finish(args):
         if problems:
             parts.append(count(len(problems), "problem"))
         if branches:
-            steps.append("push each branch named above and open its pull request")
+            steps.append(
+                "push each branch, open its pull request and list the missing "
+                "issue numbers in its body"
+            )
+        if unassigned:
+            steps.append("assign each owner question to the owner (@me)")
         if wrong:
             steps.append(
                 "correct each issue number named above (loop.py settle <role> <id> "
@@ -614,19 +774,18 @@ def cmd_finish(args):
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "
             f"{'; '.join(steps)}; then loop.py finish.",
         )
-    issues = []
     for entry in entries:
         if entry["issue"]:
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
-            if entry["issue"] not in issues:
-                issues.append(entry["issue"])
     st["finished"] = {"commit": ctx.head() or "", "issues": issues}
+    loop.check_size()
+    write_report(loop, entries)
     loop.save()
+    say(f"Closing report: {loop.rel}/{STOP_REPORT}")
     if not issues:
         raise Exit(0, f"Finished: no follow-up issue. Next: {after_next(st)}")
     raise Exit(
         0,
         f"Finished: {count(len(issues), 'follow-up issue')} listed above. Next: "
-        "list each by number in the closing report and the pull request body, "
-        f"then {after_next(st)}",
+        f"{after_next(st)}",
     )
