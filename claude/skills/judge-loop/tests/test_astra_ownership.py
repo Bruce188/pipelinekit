@@ -18,8 +18,17 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
-from test_astra import HEAD_PROBE, astra, box, build, committed_repo, git, mask, run, state  # noqa: F401
+from test_astra import (  # noqa: F401
+    HEAD_PROBE,
+    astra,
+    box,
+    build,
+    committed_repo,
+    git,
+    mask,
+    run,
+    state,
+)
 from test_astra_after import built_by, commit_ignore, files_in_head, opus_commit
 
 ac = sys.modules["astra_commit"]
@@ -210,7 +219,10 @@ def test_a_run_of_another_repo_with_the_same_branch_and_patch_is_not_ours(box):
     opus_commit(box)
     show = git(box["wt"], "log", "-1", "-p", "HEAD")
     pid = subprocess.run(
-        ["git", "patch-id", "--stable"], input=show + "\n", capture_output=True, text=True
+        ["git", "patch-id", "--stable"],
+        input=show + "\n",
+        capture_output=True,
+        text=True,
     ).stdout.split()[0]
     row = {
         "role": "builder",
@@ -286,7 +298,9 @@ def test_folders_outside_home_and_the_system_are_hidden(tmp_path, monkeypatch):
         assert str(root / hidden) in dirs, hidden
     assert str(root / "opt" / "app" / ".env") in files
     kept = (root / "usr", root / "var" / "lib", root / "work", wt)
-    assert not any(d == str(k) or str(k).startswith(d + "/") for d in dirs for k in kept)
+    assert not any(
+        d == str(k) or str(k).startswith(d + "/") for d in dirs for k in kept
+    )
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bwrap")

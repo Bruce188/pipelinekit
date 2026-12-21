@@ -8,6 +8,7 @@ sandbox and bwrap, and only run where both are installed and Codex is signed in.
 from __future__ import annotations
 
 import base64
+import errno
 import importlib.util
 import json
 import os
@@ -188,6 +189,9 @@ def git(cwd, *args):
 @pytest.fixture
 def box(tmp_path, monkeypatch):
     """A main checkout, a linked worktree of it, a fake codex and bwrap."""
+    # Keep other tests under /private/var (or a custom TMPDIR) out of mask_args.
+    monkeypatch.setattr(mask, "ROOT", str(tmp_path))
+    monkeypatch.setattr(mask, "MNT", str(tmp_path / "mnt"))
     home = tmp_path / "home"
     (home / ".claude" / "config").mkdir(parents=True)
     shutil.copy(
@@ -207,7 +211,8 @@ def box(tmp_path, monkeypatch):
         (fake / name).write_text(body)
         (fake / name).chmod(0o755)
     keep = {str(Path(shutil.which(p)).parent) for p in ("git", "sh", "python3")}
-    path = os.pathsep.join([str(fake), *sorted(keep)])
+    # With Homebrew git and a hosted Python, /usr/bin (true, sed) can be absent.
+    path = os.pathsep.join([str(fake), *sorted(keep), os.defpath])
     env = {
         "HOME": str(home),
         "CLAUDE_HOME": str(home / ".claude"),
@@ -724,12 +729,20 @@ def test_a_killed_run_has_its_hooks_checked_by_the_next(box):
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    for _ in range(200):
-        if list(state(box).glob("astra-run-*.json")):
+    for _ in range(600):
+        if p.poll() is not None:
+            pytest.fail(
+                f"runner exited before writing its marker (exit {p.returncode})"
+            )
+        # The fake starts only after the runner has finished writing the marker.
+        if (box["tmp"] / "argv.json").exists() and list(
+            state(box).glob("astra-run-*.json")
+        ):
             break
         time.sleep(0.05)
     else:
         os.killpg(p.pid, 9)
+        p.wait()
         pytest.fail("no marker while the run was going")
     hook = box["wt"] / "hooks" / "pre-commit"
     hook.parent.mkdir()
@@ -1244,9 +1257,15 @@ def test_live_the_outer_layer_hides_the_session_bus(tmp_path):
     wt = tmp_path / "wt"
     committed_repo(wt)
     argv = ["bwrap", *mask.outer_args(str(wt), None, str(tmp_path / "codex"))]
+    # A parent sandbox may deny connect before looking up the path. Compare
+    # with a missing socket in the empty /tmp and check the bus path itself.
     script = (
-        "import socket; s = socket.socket(socket.AF_UNIX); "
-        f"s.connect({BUS!r}); print('connected')"
+        "import os, socket\n"
+        "def probe(path):\n"
+        "    with socket.socket(socket.AF_UNIX) as s:\n"
+        "        return s.connect_ex(path)\n"
+        f"print(probe({BUS!r}), probe('/tmp/missing'))\n"
+        f"os.lstat({BUS!r})"
     )
     p = subprocess.run(
         [*argv, "--", sys.executable, "-c", script],
@@ -1254,8 +1273,9 @@ def test_live_the_outer_layer_hides_the_session_bus(tmp_path):
         capture_output=True,
         text=True,
     )
-    assert "connected" not in p.stdout
     assert "FileNotFoundError" in p.stderr, p.stderr
+    bus, missing = map(int, p.stdout.split())
+    assert bus == missing and bus in (errno.ENOENT, errno.EPERM)
 
 
 @live

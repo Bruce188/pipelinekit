@@ -399,9 +399,7 @@ def hold_back(
             git(wt, "read-tree", "HEAD", pin=side),
             git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(files)),
         ]
-        diff = git(
-            wt, "diff", "--cached", "--binary", *flat, pin=side, text=False
-        )
+        diff = git(wt, "diff", "--cached", "--binary", *flat, pin=side, text=False)
         raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side)
     if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
         return failed, None
@@ -411,8 +409,9 @@ def hold_back(
     }
     name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
     patch = write_astra(wt, name, diff.stdout)
+    where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
-        return failed + f" (the patch {os.path.relpath(patch, wt)} does not match)", None
+        return failed + f" (the patch {where} does not match)", None
     tracked = [
         p
         for p in files
@@ -432,7 +431,6 @@ def hold_back(
         elif os.path.lexists(os.path.join(wt, p)):
             with contextlib.suppress(OSError):
                 os.unlink(os.path.join(wt, p))
-    where = os.path.relpath(patch, wt)
     left = f"; left on disk, they held edits from before: {', '.join(kept)}"
     return (
         f"astra: held back for review in {where}, not committed: {shown} "

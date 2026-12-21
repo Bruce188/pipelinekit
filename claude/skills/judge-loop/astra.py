@@ -46,8 +46,8 @@ plan.md is a workflow note: it is checked, not committed. Exit codes: 0
 committed (or planned); 3 unavailable, the work goes to Opus; 4 no change,
 timed out, Codex failed or a run is still going here (do not switch models);
 5 refused [astra.never-stage], [astra.gitleaks-allow], [astra.git-hook],
-[astra.codex-config] or [astra.hold-back]; 75 Codex's error event says the ChatGPT usage limit was
-hit (continue on Opus from the printed commit).
+[astra.codex-config] or [astra.hold-back]; 75 Codex's error event says the
+ChatGPT usage limit was hit (continue on Opus from the printed commit).
 
 `hooks` runs the repository's own commit hooks on a commit the runner made,
 as a commit of it would (run it once you read the hooks).
@@ -482,7 +482,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     if refused or kept is None:
         code, line = 5, refused or HOLD_REFUSED
     elif others:
-        code, line = 4, (
+        code = 4
+        line = (
             "astra: HEAD or the index changed while Codex ran, so someone else "
             "worked in this worktree; nothing committed"
         )

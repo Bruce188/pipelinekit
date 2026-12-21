@@ -138,7 +138,9 @@ def protection(bwrap: str | None) -> str:
 
 
 def setup_path(wt: str) -> str:
-    return state_path(f"astra-setup-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json")
+    return state_path(
+        f"astra-setup-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json"
+    )
 
 
 def setup_failed(wt: str | None) -> str:
@@ -325,12 +327,20 @@ def lock(wt: str) -> int | None:
 
 
 def started(pid: int) -> str | None:
-    """When the process started (/proc/<pid>/stat field 22); None when it is
-    gone. With the pid it tells a live run from a pid used again."""
+    """The process start time distinguishes a live run from a reused pid."""
     try:
+        if sys.platform == "darwin":  # no /proc on macOS
+            start = subprocess.check_output(
+                ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+                env={"LC_ALL": "C", "TZ": "UTC"},
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+            )
+            return start.strip() or None
         with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[19]
-    except (OSError, IndexError):
+            return f.read().rsplit(")", 1)[1].split()[19]  # field 22
+    except (OSError, IndexError, subprocess.SubprocessError):
         return None
 
 
