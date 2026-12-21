@@ -1,6 +1,6 @@
 """Paths the report shows once and plainly, and the kit's SessionStart entry.
 
-check_wiring.py; the install comes from test_check.py.
+check_wiring.py; the install comes from conftest.py.
 """
 
 import importlib.util
@@ -9,17 +9,12 @@ import subprocess
 import sys
 
 import pytest
-import test_check as base
-from test_check import KIT, REPO, add_hook, check, edit_json, git_config
+from check_fixtures import KIT, REPO, add_hook, check, edit_json, git_config
 
 sys.path.insert(0, str(KIT))
 _spec = importlib.util.spec_from_file_location("check_wiring", KIT / "check_wiring.py")
 wiring = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wiring)
-
-# The install of test_check.py, made once for this module too.
-installed = base.installed
-kit = base.kit
 
 TEMPLATE = REPO / "claude" / "config" / "settings.template.json"
 SESSION = "[warn] settings.json: the kit's SessionStart entry for session-check.py"
@@ -174,7 +169,7 @@ def test_a_changed_hooks_path_is_named_once(kit):
     rc, out = check(kit, "--quick")
     assert rc == 1, out
     line = next(x for x in out.splitlines() if "[fail] git:" in x)
-    assert "is now /elsewhere, so commit-msg" in line, line
+    assert "is now /elsewhere, so the kit's git hooks" in line, line
     assert line.count("elsewhere") == 1 and "'/" not in line, line
 
 
