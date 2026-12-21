@@ -58,7 +58,10 @@ STEP_FED = (
     "quote the heredoc delimiter (<<'EOF')."
 )
 
-PULL_MERGE = re.compile(r"(?i)(^|/)pulls/[^/]+/merge$")
+# Match the whole API path. A file under contents/ can have the same suffix.
+PULL_MERGE = re.compile(
+    r"(?i)^(?:api/v3/)?(?:repos/[^/]+/[^/]+/|repositories/\d+/)?pulls/[^/]+/merge$"
+)
 BRANCH_MERGE = re.compile(r"(?i)(^|/)(repos/[^/]+/[^/]+|repositories/\d+)/merges$")
 # The same endpoints anywhere in a curl or wget command line.
 IN_TEXT = re.compile(
@@ -484,16 +487,21 @@ def check(  # noqa: N803
             )
         )
         if unknown:
+            step = STEP_UNKNOWN
+            if graphql and body:
+                # --input can carry a merge in a heredoc. Its contents are
+                # absent from argv, so keep the refusal and cover both cases.
+                step = f"To merge, {STEP} Otherwise, {ghguard.STEP_UNKNOWN}"
             raise Block(
                 "a gh api call known only at run time cannot be checked for a merge",
                 "parse.unparsable",
-                step=STEP_UNKNOWN,
+                step=step,
             )
-        if (
-            pull_merge
-            or (write and branch_merge)
-            or (graphql and MUTATIONS.search(" ".join(fields)))
-        ):
+        # gh sends fields other than query as variables, not GraphQL code.
+        mutation = graphql and any(
+            v.startswith("query=") and MUTATIONS.search(v) for v in fields
+        )
+        if pull_merge or (write and branch_merge) or mutation:
             raise Block(REASON, "gh.pr-merge", step=STEP)
     elif names[:2] == ["alias", "import"]:
         raise Block(

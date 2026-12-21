@@ -823,20 +823,26 @@ def test_the_docs_say_a_name_that_is_not_plain_gets_no_command(rel):
     assert "prints no command" in text and "not plain" in text, rel
 
 
+def component_row(text, name):
+    marker = f"| `{name}` |"
+    if marker in text:
+        return next(line for line in text.splitlines() if line.startswith(marker))
+    start = text.index(f"<td><code>{name}</code></td>")
+    return text[start : text.index("</tr>", start)]
+
+
 @pytest.mark.parametrize(
     "rel",
     ["docs-source/components.md", "CHANGELOG.md", "documentation/components.html"],
 )
 def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
-    text = repo_text(rel)
-    # The components page also lists --force in the git.force-push rule.
-    if rel.endswith("components.md"):
-        text = next(r for r in text.splitlines() if r.startswith("| `up-to-date` |"))
-    elif rel.endswith("components.html"):
-        start = text.index("<td><code>up-to-date</code></td>")
-        text = text[start : text.index("</tr>", start)]
-    assert "`up-to-date`" in text or "<code>up-to-date</code>" in text, rel
-    assert "a rebase while" in text and "a merge once" in text, rel
+    text = gate = repo_text(rel)
+    if rel.endswith(("components.md", "components.html")):
+        gate = component_row(text, "up-to-date")
+        # Only the rule listing the guarded flags may mention --force.
+        text = text.replace(component_row(text, "git.force-push"), "", 1)
+    assert "`up-to-date`" in gate or "<code>up-to-date</code>" in gate, rel
+    assert "a rebase while" in gate and "a merge once" in gate, rel
     assert "--force" not in text, rel
 
 

@@ -58,6 +58,10 @@ BLOCKED = [
     (PUT, MERGE),
     ("gh api repos/o/r/pulls/7/merge", MERGE),
     ("gh api -X GET repos/o/r/pulls/7/merge", MERGE),
+    ("gh api repositories/123/pulls/7/merge", MERGE),
+    ("gh api /api/v3/repos/o/r/pulls/7/merge", MERGE),
+    ("gh api https://host/api/v3/repos/o/r/pulls/7/merge", MERGE),
+    ("gh api pulls/7/merge", MERGE),
     ("gh api --method PUT 'repos/{owner}/{repo}/pulls/7/merge'", MERGE),
     ("gh api repos/o/r/pulls/7/merge -f merge_method=squash", MERGE),
     ("gh api -XPUT /repos/o/r/pulls/7/merge", MERGE),
@@ -178,7 +182,11 @@ ALLOWED = [
     "gh repo view --json mergeCommitAllowed",
     "gh api repos/o/r/pulls/7 --jq .merged",
     "gh api -X GET repos/o/r/pulls/7/merged-files",
+    "gh api repos/o/r/contents/pulls/7/merge",
+    "gh api -X GET repos/o/r/contents/repos/o/r/pulls/7/merge",
     "gh api repos/o/r/merges",
+    'gh api graphql -X GET -f query=\'query($ref: String!) { repository(owner:"o", '
+    'name:"r") { ref(qualifiedName:$ref) { id } } }\' -f ref=refs/heads/mergeBranch',
     'gh api graphql -f query=\'query { repository(owner: "o", name: "r") '
     "{ pullRequest(number: 7) { mergeable merged } } }'",
     "gh alias set co 'pr checkout'",
@@ -268,6 +276,17 @@ def test_a_direct_merge_is_refused(cmd, expected, tmp_path):
 @pytest.mark.parametrize("cmd", ALLOWED)
 def test_look_alikes_and_ship_py_pass(cmd, tmp_path):
     assert verdict(cmd, [], tmp_path) == "allow"
+
+
+@pytest.mark.parametrize("name", ["mergePullRequest", "enablePullRequestAutoMerge"])
+@pytest.mark.parametrize("groups", [["merge"], ["gh", "gh"], []])
+def test_graphql_merge_on_stdin_explains_how_to_merge(name, groups, tmp_path):
+    body = json.dumps({"query": MUTATION.format(name)})
+    cmd = f"gh api graphql --input - <<'EOF'\n{body}\nEOF"
+    p = guard(cmd, groups, tmp_path)
+    assert p.returncode == 2, p.stderr
+    assert "ship.py merge <pr>" in p.stderr
+    assert "Release pull requests stay with the owner" in p.stderr
 
 
 def test_an_alias_set_earlier_that_merges_is_refused(tmp_path):
