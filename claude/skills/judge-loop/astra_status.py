@@ -6,6 +6,8 @@ The status probe and the AGENTS.md writer of astra.py, apart so that /kit
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -20,7 +22,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from astra_git import ineligible  # noqa: E402
-from astra_mask import claude_home, list_path, never_stage  # noqa: E402
+from astra_mask import claude_home, list_path, never_stage, patterns  # noqa: E402
 
 MODEL_NAME = "GPT-6.3 Astra"
 MODEL_ID = "gpt-6.3-astra"  # passed with -m: never Codex's configured default
@@ -135,10 +137,15 @@ def protection(bwrap: str | None) -> str:
     return ""
 
 
-def setup_failed() -> str:
-    """Why the last run's outer bwrap could not set up its mounts, for a day
-    after (astra.py setup_fails); a run that sets them up clears it."""
-    rec = read_json(state_path("astra-protect.json"))
+def setup_path(wt: str) -> str:
+    return state_path(f"astra-setup-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json")
+
+
+def setup_failed(wt: str | None) -> str:
+    """Why the last run in this worktree could not set up its outer bwrap
+    (astra.py setup_fails), for a day after. Only said, not a reason to stay
+    on Opus: every run probes again, and one that sets it up clears it."""
+    rec = read_json(setup_path(wt)) if wt else {}
     until, why = rec.get("until"), rec.get("reason")
     ok = isinstance(until, (int, float)) and until > time.time()
     return why if ok and isinstance(why, str) else ""
@@ -215,6 +222,28 @@ def parse_events(text: str) -> tuple[dict, dict | None, bool]:
     return tokens, limits, used_up
 
 
+def rollout_limits(home: str, since: float) -> dict | None:
+    """The last usage window in the newest session rollout Codex wrote since
+    `since` (~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl), which has it
+    when the --json events do not. Never read through a link."""
+    newest: tuple[float, str] | None = None
+    for cur, _, files in os.walk(os.path.join(home, "sessions")):
+        for name in files:
+            if name.startswith("rollout-") and name.endswith(".jsonl"):
+                path = os.path.join(cur, name)
+                with contextlib.suppress(OSError):
+                    mtime = os.lstat(path).st_mtime
+                    if mtime >= since and (newest is None or mtime > newest[0]):
+                        newest = (mtime, path)
+    if newest is None:
+        return None
+    try:
+        text = read_regular(newest[1], follow=False)
+    except OSError:
+        return None
+    return parse_events(text or "")[1]
+
+
 def reset_time(limits: dict | None) -> float:
     """When the used-up window resets: the latest reset of the windows at
     100%, else LIMIT_HOURS from now."""
@@ -238,6 +267,7 @@ def status(wt: str | None = None) -> dict:
     out["bwrap"] = shutil.which("bwrap", path=path)
     usage = usage_line(read_json(state_path("astra-usage.json")))
     out["usage"] = usage
+    out["setup"] = setup_failed(wt)
     limit = read_json(state_path("astra-limit.json")).get("until")
     if not out["codex"]:
         out.update(kind="missing", reason="Codex CLI not installed")
@@ -258,7 +288,7 @@ def status(wt: str | None = None) -> dict:
         out.update(
             kind="limit", reason=f"ChatGPT usage window used up until {when(limit)}"
         )
-    elif why := protection(out["bwrap"]) or setup_failed():
+    elif why := protection(out["bwrap"]):
         out.update(kind="protect", reason=why)
     elif wt and (why := ineligible(wt)):
         out.update(kind="project", reason=why)
@@ -278,6 +308,20 @@ def status_line(st: dict) -> str:
 
 def marker_path(wt: str) -> str:
     return state_path(f"astra-run-{hashlib.sha256(wt.encode()).hexdigest()[:16]}.json")
+
+
+def lock(wt: str) -> int | None:
+    """An exclusive lock on runs in this worktree, held until the process
+    ends or closes the fd; None when another process holds it."""
+    path = state_path(f"astra-lock-{hashlib.sha256(wt.encode()).hexdigest()[:16]}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
 
 
 def started(pid: int) -> str | None:
@@ -339,10 +383,16 @@ def agents_md(
 ) -> tuple[int, str]:
     """Write or check dst from src: (exit code, state word). dst is never
     followed through a link; with root, a src that resolves outside it is
-    not read (Codex can lay links in the worktree and ~/.codex)."""
+    not read (Codex can lay links in the worktree and ~/.codex), and no src
+    that resolves to a secret of the never-stage list is: AGENTS.md is read
+    by Codex, which the secret is masked from."""
     real = os.path.realpath(src)
-    if root and not (real + "/").startswith(os.path.realpath(root) + "/"):
+    top = os.path.realpath(root) if root else "/"
+    if root and not (real + "/").startswith(top + "/"):
         return 2, "CLAUDE.md links outside the checkout; left as it is"
+    rel = os.path.relpath(real, top)
+    if never_stage is None or never_stage(rel, patterns(secret=True)):
+        return 2, "CLAUDE.md links to a protected file; left as it is"
     try:
         text = read_regular(src)
         have = read_regular(dst, follow=False)

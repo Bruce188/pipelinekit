@@ -33,6 +33,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
 SKIP_DIRS = {".git"}  # never walked: git's own files
 MNT = "/mnt"  # Windows drives on WSL, other disks elsewhere
+ROOT = "/"
+# The top-level folders of the system that stay readable; every other one
+# (/srv, /data, a repo at /work/app, other users under /home) is hidden but
+# the way to the worktree, the main checkout and home.
+# ponytail: a list; a distribution with another top-level folder Codex needs
+# adds it here.
+SYSTEM = (
+    *("bin", "boot", "dev", "etc", "init", "lib", "lib32", "lib64", "libx32"),
+    *("mnt", "nix", "opt", "proc", "run", "sbin", "snap", "sys", "tmp", "usr"),
+    "var",
+)
+WEB = "var/www"  # sites with their .env: hidden like a top-level folder
+OPT_DEPTH = 3  # /opt/<app>/<dir>/.env; deeper, a tool cache is walked no more
 # Secrets and transcripts that are not on the never-stage list.
 # ponytail: a list of the usual places; a tool that keeps a token elsewhere in
 # a dot folder stays readable. Add it here.
@@ -122,13 +135,18 @@ def _last(pats: list[str]):
     return re.compile("|".join(fnmatch.translate(p) for p in parts) or "(?!)")
 
 
-def _walk(root: str, pats: list[str], out: list[str], skip: list[str]) -> None:
+def _walk(
+    root: str, pats: list[str], out: list[str], skip: list[str], depth: int = 0
+) -> None:
     """Mask every path under root that matches pats; the folders in skip
-    are not walked (hidden, or walked as their own root)."""
+    are not walked (hidden, or walked as their own root), nor, with depth,
+    the folders more than depth levels down."""
     last, hit_under = _last(pats), set()
     for cur, dirs, files in os.walk(root):
         rel = os.path.relpath(cur, root)
         rel = "" if rel == "." else rel
+        if depth and rel.count("/") + bool(rel) >= depth:
+            dirs[:] = []
         under = cur in hit_under
         descend = []
         for d in sorted(dirs):
@@ -178,6 +196,8 @@ def hide_home(
             continue
         for name in names:
             real = os.path.realpath(os.path.join(cur, name))
+            if any(_under(real, k) for k in keep if not _under(home, k)):
+                continue  # kept whole already (/bin, a link to /usr/bin)
             if dots and cur == home and name.startswith(".") and os.path.isdir(real):
                 continue  # dot folders: tools and settings; secrets masked apart
             if any(_under(k, real) for k in keep):
@@ -243,6 +263,7 @@ def mask_args(wt: str, codex: str | None = None, codex_home: str = "") -> list[s
         _walk(home, pats, out, [wt, *(k for k in (main,) if k), *gone])
     if os.path.isdir(MNT):
         out += hide_home(os.path.realpath(MNT), keep, [], dots=False)
+    out += hide_root([*keep, home], pats, tool_dirs(codex))
     # Files first, then directories deepest first: a mount under a directory
     # that is already an empty tmpfs would find no target and stop bwrap.
     files = {out[i + 2] for i, a in enumerate(out) if a == "--ro-bind"}
@@ -253,6 +274,21 @@ def mask_args(wt: str, codex: str | None = None, codex_home: str = "") -> list[s
     for d in sorted(dirs, key=lambda d: (-d.count("/"), d)):
         args += ["--tmpfs", d]
     return args
+
+
+def hide_root(keep: list[str], pats: list[str], tools: list[str]) -> list[str]:
+    """Outside home: every top-level folder but SYSTEM and the way to keep is
+    hidden, and so is WEB; /opt is searched for secrets OPT_DEPTH deep."""
+    root = os.path.realpath(ROOT)
+    system = [os.path.join(root, n) for n in SYSTEM]
+    out = hide_home(root, keep + system, tools, dots=False)
+    www = os.path.join(root, WEB)
+    if os.path.isdir(www):
+        out += hide_home(www, keep, [], dots=False)
+    opt = os.path.join(root, "opt")
+    if os.path.isdir(opt) and not os.path.islink(opt):
+        _walk(opt, pats, out, keep, OPT_DEPTH)
+    return out
 
 
 def outer_args(

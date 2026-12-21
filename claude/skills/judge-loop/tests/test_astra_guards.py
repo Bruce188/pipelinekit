@@ -164,7 +164,7 @@ def test_a_failed_git_step_holds_nothing_back_and_removes_nothing(box, monkeypat
 
     monkeypatch.setattr(ag, "git", broken)
     line, files = ag.hold_back(wt, ag.pinned(wt), [".mcp.json"], {})
-    assert "could not hold back" in line and files == {}
+    assert "could not hold back" in line and files is None
     assert (box["wt"] / ".mcp.json").read_text() == "{}"
     assert not list((box["wt"] / ".astra").glob("held-*.patch"))
 

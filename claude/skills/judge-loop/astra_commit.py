@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 from astra_git import (
     PATCH_FLAGS,
@@ -24,14 +25,23 @@ from astra_git import (
     read_msg,
     repo_hooks,
 )
-from astra_mask import never_stage, patterns
+from astra_mask import claude_home, never_stage, patterns
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
 RULE = "astra.never-stage"
 RULE_ALLOW = "astra.gitleaks-allow"
 RULE_CODEX = "astra.codex-config"
+RULE_HOLD = "astra.hold-back"
 NO_CHANGE = "astra: no change"
+HOLD_REFUSED = (
+    "astra: refused: a path to hold back for review could not be taken off the "
+    "disk and is still in place; nothing committed; read and remove it, the "
+    f"next status checks again [{RULE_HOLD}]"
+)
+# What Codex reads from its home besides the *.toml files: instructions,
+# execpolicy rules (commands run outside its sandbox), skills and prompts.
+CODEX_STEER = ("AGENTS.md", "AGENTS.override.md", "rules", "skills", "prompts")
 
 
 def kitlog(reason: str, rule: str = RULE) -> None:
@@ -51,25 +61,34 @@ def secret(path: str) -> str | None:
 
 
 def settle(
-    wt: str, pin: dict, before: dict, runners: tuple[str, ...] = ()
-) -> tuple[list[str], list[str], dict]:
+    wt: str,
+    pin: dict,
+    before: dict,
+    runners: tuple[str, ...] = (),
+    was_ignored: set | dict = frozenset(),
+) -> tuple[list[str], list[str], dict | None]:
     """After Codex ran: hold back each changed path held() names, but for a
     secret, which commit() refuses (and never copies into a patch). A path
-    that held edits before the run stays uncommitted: the commit would take
-    them for Codex's; runners are paths the runner wrote itself before the
-    run (a generated AGENTS.md), held back like new files. (the paths to
-    commit, the lines to print, the files held in a patch with their blobs)."""
+    that held edits before the run, or that git ignored before it (Codex may
+    drop an ignore rule: the file is someone's, not new), stays uncommitted;
+    runners are paths the runner wrote itself before the run (a generated
+    AGENTS.md), held back like new files. (the paths to commit, the lines to
+    print, the files held in a patch with their blobs; None when the hold
+    failed: the caller refuses the run, HOLD_REFUSED)."""
     changed = changed_since(wt, pin, before)
-    hold = [p for p in changed if held(p) and not secret(p)]
+    old = {p for p in changed if p in was_ignored and p not in before}
+    hold = [p for p in changed if held(p) and not secret(p) and p not in old]
     users = {p: v for p, v in before.items() if p not in runners}
     line, kept = hold_back(wt, pin, hold, users) if hold else ("", {})
+    if kept is None:
+        kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
     rest = [p for p in changed if p not in hold]
-    mine = [p for p in rest if p in before]
+    mine = [p for p in rest if p in before or p in old]
     lines = [line] if line else []
     if mine:
         lines.append(
-            "astra: left uncommitted, they held edits from before the run: "
-            + ", ".join(mine[:8])
+            "astra: left uncommitted, they held edits or were git-ignored before "
+            "the run: " + ", ".join(mine[:8])
         )
     return [p for p in rest if p not in mine], lines, kept
 
@@ -155,48 +174,78 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
 
 
 def codex_configs(home: str) -> dict:
-    """Each *.toml in Codex's home, which Codex writes and the next codex run
-    reads (notify, mcp_servers, a provider's base_url): its bytes in base64,
-    a link's target, or 'other'."""
-    seen = {}
+    """What the next codex run reads from Codex's home, which Codex can write:
+    each top-level *.toml (notify, mcp_servers, a provider's base_url) and
+    CODEX_STEER, folders walked. Path: bytes in base64, 'link:<target>',
+    'dir' or 'other'."""
+    seen: dict = {}
+
+    def note(rel: str) -> None:
+        path = os.path.join(home, rel)
+        if os.path.islink(path):
+            seen[rel] = "link:" + os.readlink(path)
+        elif os.path.isfile(path):
+            with open(path, "rb") as f:
+                seen[rel] = base64.b64encode(f.read()).decode()
+        elif os.path.isdir(path):
+            seen[rel] = "dir"
+            for name in sorted(os.listdir(path)):
+                note(f"{rel}/{name}")
+        elif os.path.lexists(path):
+            seen[rel] = "other"
+
     with contextlib.suppress(OSError):
         for name in sorted(os.listdir(home)):
-            path = os.path.join(home, name)
-            if not name.endswith(".toml"):
-                continue
-            if os.path.islink(path):
-                seen[name] = "link:" + os.readlink(path)
-            elif os.path.isfile(path):
-                with open(path, "rb") as f:
-                    seen[name] = base64.b64encode(f.read()).decode()
-            else:
-                seen[name] = "other"
+            if name.endswith(".toml") or name in CODEX_STEER:
+                note(name)
     return seen
 
 
 def configs_changed(before: dict, home: str, who: str) -> str | None:
-    """Put Codex's config files back as they were before the run; the
-    refusal line when one changed."""
+    """Put Codex's config back as it was before the run; the refusal line
+    when some of it changed. What is there now is copied first to a folder
+    under ~/.claude/state that the line names: after a killed run it may be
+    a change you made since."""
     after = codex_configs(home)
     changed = sorted(n for n in {*before, *after} if before.get(n) != after.get(n))
+    if not changed:
+        return None
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    keep = os.path.join(claude_home(), "state", f"astra-codex-config-{stamp}")
     for name in changed:
-        path, old = os.path.join(home, name), before.get(name)
+        now = after.get(name)
+        if now and now not in ("dir", "other") and not now.startswith("link:"):
+            with contextlib.suppress(OSError):
+                os.makedirs(os.path.dirname(os.path.join(keep, name)), exist_ok=True)
+                with open(os.path.join(keep, name), "wb") as f:
+                    f.write(base64.b64decode(now))
+    # The top-most changed paths go first (a folder takes what is in it),
+    # then the old ones come back, parents before what is in them.
+    for name in changed:
+        if any(name.startswith(c + "/") for c in changed):
+            continue
+        path = os.path.join(home, name)
         with contextlib.suppress(OSError):
             if os.path.isdir(path) and not os.path.islink(path):
                 shutil.rmtree(path)
             elif os.path.lexists(path):
                 os.unlink(path)
-            if old and old.startswith("link:"):
+    for name in changed:
+        path, old = os.path.join(home, name), before.get(name)
+        with contextlib.suppress(OSError):
+            if old == "dir":
+                os.makedirs(path, exist_ok=True)
+            elif old and old.startswith("link:"):
                 os.symlink(old[5:], path)
             elif old and old != "other":
                 with open(path, "wb") as f:
                     f.write(base64.b64decode(old))
-    if not changed:
-        return None
     kitlog(f"{who} changed Codex's config", RULE_CODEX)
+    shown = ", ".join(changed[:8]) + (", ..." if len(changed) > 8 else "")
+    saved = f"; what was there is kept in {keep}" if os.path.isdir(keep) else ""
     return (
-        f"astra: refused: {who} changed Codex's config ({', '.join(changed)}); "
-        f"put back as it was, nothing committed [{RULE_CODEX}]"
+        f"astra: refused: {who} changed Codex's config ({shown}); put back as it "
+        f"was{saved}; nothing committed [{RULE_CODEX}]"
     )
 
 
@@ -225,19 +274,26 @@ def replay_hooks(wt: str, rev: str) -> tuple[int, str]:
     return 0, f"astra: the repository's hooks passed on {sha[:12]}"
 
 
+def repo_id(cwd: str) -> str:
+    """The repository a run belongs to: its common git dir, which every
+    worktree and every branch name of the repository shares."""
+    common = git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(common) if common else ""
+
+
 def built_by(cwd: str, base: str, rows: list[dict]) -> str:
     """The Built by line of a pull request: the branch's commits in
-    base..HEAD against the runs that committed on this branch, by SHA or by
-    the patch id a rebase keeps. A commit the session made of a held patch
-    is Astra's when every file it changes holds the blob Codex wrote."""
-    branch = git_out(cwd, "branch", "--show-current")
-    ran = [
-        r
-        for r in rows
-        if r.get("exit") == 0
-        and r.get("role") != "planner"
-        and r.get("branch") == branch
-    ]
+    base..HEAD against the runs that committed, by SHA (any run) or by the
+    patch id a rebase or cherry-pick keeps (a run in this repository; a row
+    from before rows named it: on this branch). A run on this branch wins a
+    tie. A commit the session made of a held patch is Astra's when every
+    file it changes holds the blob Codex wrote in this repository."""
+    branch, repo = git_out(cwd, "branch", "--show-current"), repo_id(cwd)
+
+    def here(r: dict) -> bool:
+        return r["repo"] == repo if r.get("repo") else r.get("branch") == branch
+
+    ran = [r for r in rows if r.get("exit") == 0 and r.get("role") != "planner"]
     rows = [r for r in ran if r.get("head_after") != r.get("head_before")]
     commits = git_out(cwd, "log", "--no-merges", "--format=%H", f"{base}..HEAD").split()
     log = git(cwd, "log", "-p", "--no-merges", *PATCH_FLAGS, f"{base}..HEAD").stdout
@@ -248,22 +304,18 @@ def built_by(cwd: str, base: str, rows: list[dict]) -> str:
     blobs = {
         (p, b): r
         for r in ran
-        if isinstance(r.get("held"), dict)
+        if isinstance(r.get("held"), dict) and here(r)
         for p, b in r["held"].items()
     }
     found, opus = [], False
     for c in commits:
-        r = next(
-            (
-                r
-                for r in rows
-                if r.get("head_after") == c
-                or (r.get("patch_id") and r.get("patch_id") == ids.get(c))
-            ),
-            None,
-        )
-        if r:
-            found.append(r)
+        hits = [r for r in rows if r.get("head_after") == c] or [
+            r
+            for r in rows
+            if here(r) and r.get("patch_id") and r.get("patch_id") == ids.get(c)
+        ]
+        if hits:
+            found.append(next((r for r in hits if r.get("branch") == branch), hits[0]))
             continue
         tree = ("diff-tree", "-r", "-z", "--no-commit-id", "--no-renames")
         raw = git(cwd, *tree, "--no-abbrev", c).stdout.split("\0")

@@ -374,12 +374,14 @@ def write_astra(wt: str, name: str, data: bytes) -> str:
     return os.path.join(top, name)
 
 
-def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, dict]:
+def hold_back(
+    wt: str, pin: dict, paths: list[str], before: dict
+) -> tuple[str, dict | None]:
     """Keep what Codex changed at these paths in .astra/held-<time>.patch
     (against HEAD) and take it off the disk: (the line that names them, each
     file held with the blob Codex wrote, which built_by() matches). Only
     once the patch is written and reverses cleanly; else every file stays
-    as it is, out of the commit. A path that held edits
+    as it is and the files are None: the caller refuses the run. A path that held edits
     before the run (in before) is put back as it was: removed if it was
     gone, else left (Codex could not change it: outer_args binds it
     read-only). A nested repository is only named: it stays, untracked, out
@@ -389,6 +391,8 @@ def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, 
     if not files:
         return f"astra: held back for review, not committed: {shown}", {}
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
+    # Renames as a delete and an add: each --raw record then names one path.
+    flat = ("--no-renames", *PATCH_FLAGS)
     with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
         side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
         steps = [
@@ -396,11 +400,11 @@ def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, 
             git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(files)),
         ]
         diff = git(
-            wt, "diff", "--cached", "--binary", *PATCH_FLAGS, pin=side, text=False
+            wt, "diff", "--cached", "--binary", *flat, pin=side, text=False
         )
-        raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", pin=side)
+        raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side)
     if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
-        return failed, {}
+        return failed, None
     cells = raw.stdout.split("\0")
     blobs = {
         p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
@@ -408,7 +412,7 @@ def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, 
     name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
     patch = write_astra(wt, name, diff.stdout)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
-        return failed + f" (the patch {os.path.relpath(patch, wt)} does not match)", {}
+        return failed + f" (the patch {os.path.relpath(patch, wt)} does not match)", None
     tracked = [
         p
         for p in files
@@ -418,7 +422,7 @@ def hold_back(wt: str, pin: dict, paths: list[str], before: dict) -> tuple[str, 
     if tracked:
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
-            return failed, {}
+            return failed, None
     kept = []
     for p in files:
         if p in tracked:

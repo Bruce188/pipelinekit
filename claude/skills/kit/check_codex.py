@@ -16,9 +16,10 @@ import subprocess
 
 ROLES = "planner, builder and fixer"
 SCOPE = (
-    "Codex can read the files outside your home folder and its dot folders; "
-    "your other home folders, home's dot files, ~/.claude and the never-stage "
-    "secrets are hidden"
+    "Codex can read the system folders (/usr, /etc, /var, /opt) and your "
+    "home's dot folders, and sends what it reads, ~/.claude/CLAUDE.md "
+    "included, to OpenAI; other folders, home's dot files, ~/.claude and the "
+    "never-stage secrets are hidden"
 )
 ASTRA = "python3 ~/.claude/skills/judge-loop/astra.py"
 FIX = f"{ASTRA} agents-md"
@@ -100,6 +101,8 @@ def check_codex(c) -> None:
         )
     if st.get("usage"):
         c.add("codex", "info", f"Codex usage: {st['usage']}")
+    if st.get("setup"):
+        c.add("codex", "info", f"the last run here fell back to Opus: {st['setup']}")
     pairs = [
         (*astra.global_pair(), "~/.codex/AGENTS.md", "~/.claude/CLAUDE.md", " --global")
     ]

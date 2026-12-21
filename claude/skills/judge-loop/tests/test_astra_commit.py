@@ -97,10 +97,13 @@ def test_a_sandbox_that_cannot_be_set_up_falls_back_to_opus(box):
     assert code == 3 and "fallback: Opus" in out, out
     assert "cannot set up the run's sandbox" in out
     assert not (box["tmp"] / "argv.json").exists()  # Codex never started
-    code, out = run(box, "status")
-    assert code == 3 and "cannot set up the run's sandbox" in out, out
-    (state(box) / "astra-protect.json").unlink()
+    code, out = run(box, "status")  # said, not kept on Opus: the next run probes
+    assert code == 0 and "cannot set up the run's sandbox" in out, out
+    assert "the next run tries again" in out
+    other = run(box, "status", "--worktree", str(box["main"]))[1]
+    assert "cannot set up" not in other, other  # this worktree only
     assert build(box)[0] == 0
+    assert "cannot set up" not in run(box, "status")[1]
 
 
 def test_the_hooks_replay_runs_them_on_the_commit_itself(box):

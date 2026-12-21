@@ -1006,8 +1006,9 @@ def test_masks_follow_links_and_skip_dangling_ones(box):
 
 def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
     out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
-    monkeypatch.setattr(mask, "_walk", lambda root, p, o, k: o.extend(out))
+    monkeypatch.setattr(mask, "_walk", lambda root, p, o, k, *d: o.extend(out))
     monkeypatch.setattr(mask, "MNT", str(box["tmp"] / "no-mnt"))
+    monkeypatch.setattr(mask, "ROOT", str(box["tmp"] / "no-root"))
     monkeypatch.setattr(mask, "HOME_EXTRA", ())
     monkeypatch.setattr(mask, "claude_home", lambda: str(box["tmp"] / "no-claude"))
     assert mask.mask_args(str(box["wt"])) == [

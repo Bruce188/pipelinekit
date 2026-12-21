@@ -30,8 +30,12 @@ through the kit's git hooks, running nothing the repo controls
 during the run; it leaves out paths on the never-stage list (caches, notes),
 holds back a changed dot path, CLAUDE*.md or AGENTS.md in a patch under
 .astra/ (git-ignored ones too), and refuses when a changed path is a secret,
-an added line says gitleaks:allow, or Codex changed where git hooks come
-from or a *.toml in Codex's home (put back). A run that does not commit
+an added line says gitleaks:allow, Codex changed where git hooks come
+from or its config in Codex's home (put back, the changed copies kept), or
+a path to hold back could not be taken off the disk. A path git ignored
+before the run is never committed, and a commit or staged change made by
+someone else while Codex ran stops the commit (exit 4). One run at a time
+holds a worktree's lock. A run that does not commit
 leaves its files for the session to review; no later run commits them. A
 run whose only changes are held back exits 0 with nothing committed. A repo
 with submodules, or with a git config file inside the worktree, stays on
@@ -41,8 +45,8 @@ the next `status` or `run` in that worktree checks it first. A planner's
 plan.md is a workflow note: it is checked, not committed. Exit codes: 0
 committed (or planned); 3 unavailable, the work goes to Opus; 4 no change,
 timed out, Codex failed or a run is still going here (do not switch models);
-5 refused [astra.never-stage], [astra.gitleaks-allow], [astra.git-hook] or
-[astra.codex-config]; 75 Codex's error event says the ChatGPT usage limit was
+5 refused [astra.never-stage], [astra.gitleaks-allow], [astra.git-hook],
+[astra.codex-config] or [astra.hold-back]; 75 Codex's error event says the ChatGPT usage limit was
 hit (continue on Opus from the printed commit).
 
 `hooks` runs the repository's own commit hooks on a commit the runner made,
@@ -73,6 +77,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import astra_mask  # noqa: E402
 from astra_commit import (  # noqa: E402
+    HOLD_REFUSED,
     NO_CHANGE,
     built_by,
     codex_configs,
@@ -80,6 +85,7 @@ from astra_commit import (  # noqa: E402
     configs_changed,
     kitlog,
     replay_hooks,
+    repo_id,
     settle,
 )
 from astra_git import (  # noqa: E402
@@ -104,11 +110,15 @@ from astra_status import (  # noqa: E402
     agents_md,
     codex_home,
     global_pair,
+    lock,
     marker_path,
     markers,
     parse_events,
+    read_json,
     reset_time,
+    rollout_limits,
     safe_path,
+    setup_path,
     started,
     state_path,
     status,
@@ -197,13 +207,23 @@ def hooks_changed(
     )
 
 
+def retain(path: str, m: dict) -> None:
+    """Keep a marker whose held paths could not be taken off the disk, for
+    the next status to try again: without the hooks and the config, which
+    were checked and put back (put back again later, they would undo a
+    change made since)."""
+    keys = ("worktree", "pid", "started", "files", "runners", "ignored")
+    write_json(path, {k: m.get(k) for k in keys})
+
+
 def leftover(start: str) -> str | None:
     """A run in this worktree that was killed before its checks: check the
     hooks and Codex's config against what it saw before Codex ran. Runs
     before any git command in the worktree; the refusal line, or None. What
     changed since it started is someone's, maybe yours: dot paths are held in
     a patch, the rest is named for review, and nothing is committed. A run
-    that is still going is not touched (markers() leaves it out)."""
+    that is still going is not touched (markers() leaves it out). A marker
+    whose hold failed stays until a hold succeeds."""
     refused = None
     for path, m in markers(start):
         before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
@@ -213,9 +233,11 @@ def leftover(start: str) -> str | None:
         if isinstance(m.get("codex_cfg"), dict) and m.get("codex_home"):
             cfg = configs_changed(m["codex_cfg"], m["codex_home"], "a stopped run")
             line = line or cfg
-        os.unlink(path)
+        kept: dict | None = {}
         if isinstance(m.get("files"), dict):  # what changed, as after a run
-            rest, lines, _ = settle(wt, pinned(wt), m["files"])
+            runners = tuple(m.get("runners") or ())
+            was = set(m.get("ignored") or ())
+            rest, lines, kept = settle(wt, pinned(wt), m["files"], runners, was)
             if rest:
                 lines.append(
                     "astra: left uncommitted for review, changed since a stopped "
@@ -223,6 +245,11 @@ def leftover(start: str) -> str | None:
                 )
             for ln in lines:  # stderr: status --json prints one object
                 print(ln, file=sys.stderr)
+        if kept is None:
+            retain(path, m)
+            line = line or HOLD_REFUSED
+        else:
+            os.unlink(path)
         refused = refused or line
     return refused
 
@@ -258,10 +285,11 @@ def digest(path: str) -> str | None:
         return None
 
 
-def setup_fails(outer: list[str]) -> str:
-    """Why the outer bwrap cannot set up the run's own mounts here, '' when it
-    can: checked before Codex starts, so such a machine falls back to Opus
-    (and status says so for a day) rather than a run that fails."""
+def setup_fails(outer: list[str], wt: str) -> str:
+    """Why the outer bwrap cannot set up the run's own mounts in this
+    worktree, '' when it can: checked before Codex starts, so the run falls
+    back to Opus rather than fails. status says so for a day, for this
+    worktree only; the next run probes again."""
     try:
         p = subprocess.run(
             [*outer, "--", "true"], capture_output=True, text=True, timeout=120
@@ -270,7 +298,7 @@ def setup_fails(outer: list[str]) -> str:
         why = why or (f"exit {p.returncode}" if p.returncode else "")
     except (OSError, subprocess.TimeoutExpired) as e:
         why = type(e).__name__
-    path = state_path("astra-protect.json")
+    path = setup_path(wt)
     if not why:
         with contextlib.suppress(OSError):
             os.unlink(path)
@@ -280,7 +308,24 @@ def setup_fails(outer: list[str]) -> str:
     return why
 
 
+def index_state(wt: str, pin: dict | None = None) -> str:
+    """HEAD and what the index stages: Codex can change neither (the git dir
+    is read-only to it), so a change during the run is someone else's."""
+    head = git_out(wt, "rev-parse", "-q", "--verify", "HEAD", pin=pin)
+    staged = git(wt, "ls-files", "-s", "-z", pin=pin).stdout
+    return head + hashlib.sha256(staged.encode()).hexdigest()
+
+
+STILL_GOING = "astra: a run is still going in this worktree; nothing started"
+
+
 def cmd_run(a: argparse.Namespace) -> int:
+    """Holds the worktree's lock from before the killed-run check to the
+    end, so two runs never prepare, run or commit in it at once."""
+    top = worktree_of(a.worktree or os.getcwd())
+    if top and lock(top) is None:
+        print(STILL_GOING)
+        return 4
     if line := leftover(a.worktree or os.getcwd()):  # whether Codex is up or not
         print(line)
         return 5
@@ -293,7 +338,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(f"fallback: Opus: {st['reason']}")
         return 3
     if markers(wt, live=True):
-        print("astra: a run is still going in this worktree; nothing started")
+        print(STILL_GOING)
         return 4
     try:
         with open(a.prompt_file, encoding="utf-8") as f:
@@ -337,7 +382,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     ro = [*ignored(wt, pin), *(p for p in files_before if p not in gen)]
     keep = tuple(dict.fromkeys(os.path.join(wt, p) for p in ro))
     outer = [st["bwrap"], *astra_mask.outer_args(wt, st["codex"], ch, keep)]
-    if why := setup_fails(outer):
+    if why := setup_fails(outer, wt):
         print(f"fallback: Opus: {why}")
         return 3
     marker = marker_path(wt)
@@ -354,8 +399,12 @@ def cmd_run(a: argparse.Namespace) -> int:
             "files": files_before,
             "codex_home": ch,
             "codex_cfg": cfg_before,
+            "runners": list(gen),
+            # ponytail: every ignored path; megabytes with a big node_modules.
+            "ignored": sorted(ignored_before),
         },
     )
+    index_before = index_state(wt, pin)
     argv = [
         *outer,
         "--",
@@ -396,6 +445,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         out, err, rc, timed_out = text(e.stdout), text(e.stderr), -1, True
     tokens, limits, used_up = parse_events(out)
     used_up = used_up and rc != 0 and not timed_out
+    limits = limits or rollout_limits(ch, start - 2)
     if limits:
         write_json(
             state_path("astra-usage.json"), {"time": time.time(), "rate_limits": limits}
@@ -405,9 +455,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     print(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
     refused = hooks_changed(hooks_before, roots, wt, dotgit, "Codex")
     refused = configs_changed(cfg_before, ch, "Codex") or refused
-    with contextlib.suppress(OSError):
-        os.unlink(marker)
-    rest, lines, kept = settle(wt, pin, files_before, gen)
+    others = index_state(wt, pin) != index_before
+    rest, lines, kept = settle(wt, pin, files_before, gen, ignored_before)
+    if kept is None:  # the next status tries the hold again
+        retain(marker, {**read_json(marker), "files": files_before})
+    else:
+        with contextlib.suppress(OSError):
+            os.unlink(marker)
     ignored_after = ignored_state(wt, pin)
     odd = sorted(
         p
@@ -425,8 +479,13 @@ def cmd_run(a: argparse.Namespace) -> int:
         )
     for ln in lines:
         print(ln)
-    if refused:
-        code, line = 5, refused
+    if refused or kept is None:
+        code, line = 5, refused or HOLD_REFUSED
+    elif others:
+        code, line = 4, (
+            "astra: HEAD or the index changed while Codex ran, so someone else "
+            "worked in this worktree; nothing committed"
+        )
     elif timed_out:
         code, line = 4, "astra: timed out"
     elif used_up:
@@ -459,7 +518,10 @@ def cmd_run(a: argparse.Namespace) -> int:
             and any(ln.startswith("astra: held back") for ln in lines)
         ):
             code, line = 0, "astra built: nothing to commit; all of it is held back"
-    if a.role != "planner" and code != 0 and rest:  # no later run commits them
+    if a.role == "planner":  # the plan notes are its work; anything else is not
+        mine = {os.path.realpath(n) for n in notes}
+        rest = [p for p in rest if os.path.realpath(os.path.join(wt, p)) not in mine]
+    if rest and (code != 0 or a.role == "planner"):  # no later run commits them
         print(
             "astra: left uncommitted for review, commit or discard them before "
             f"the next run: {', '.join(rest[:8])}"
@@ -468,6 +530,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "role": a.role,
         "worktree": wt,
+        "repo": repo_id(wt),
         "branch": branch,
         "model": MODEL_NAME if model == MODEL_ID else model,
         "effort": effort,
@@ -489,12 +552,20 @@ def cmd_run(a: argparse.Namespace) -> int:
 def cmd_status(a: argparse.Namespace) -> int:
     """A killed run's hooks are checked first: the session runs status before
     any planner, builder or fixer, on Codex or on Opus."""
-    refused = leftover(a.worktree or os.getcwd())
-    st = status(worktree_of(a.worktree or os.getcwd()))
+    top = worktree_of(a.worktree or os.getcwd())
+    # A run holding the lock is going: its marker is not a stopped run's.
+    fd = lock(top) if top else None
+    refused = leftover(a.worktree or os.getcwd()) if fd is not None else None
+    st = status(top)
     if a.json:
         print(json.dumps({**st, "refused": refused}))
     else:
         print(refused or status_line(st))
+        if st["setup"] and not refused:
+            print(
+                f"astra: the last run here fell back to Opus: {st['setup']}; "
+                "the next run tries again"
+            )
         if st["usage"] and not refused:
             print(f"astra usage: {st['usage']}")
     return 5 if refused else 0 if st["available"] else 3

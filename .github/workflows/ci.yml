@@ -80,10 +80,16 @@ jobs:
         if: matrix.os == 'ubuntu'
         run: |
           sudo apt-get install -y -q bubblewrap
-          # Ubuntu 24.04 keeps unprivileged user namespaces from bwrap by default
+          # Ubuntu 24.04 keeps unprivileged user namespaces from bwrap by default;
+          # the old value is put back after the tests (a self-hosted runner keeps it)
+          old=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)
+          echo "USERNS_OLD=$old" >> "$GITHUB_ENV"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Run python hook, self-check, ship and judge loop tests
         run: python -m pip install --user pytest && python -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests
+      - name: Put back the user namespace setting
+        if: always() && matrix.os == 'ubuntu' && env.USERNS_OLD != ''
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns="$USERNS_OLD"
       - name: Run docs-writer tests
         run: |
           python -m pip install --user markdown pygments playwright

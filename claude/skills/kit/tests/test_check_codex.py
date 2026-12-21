@@ -36,9 +36,10 @@ def home(tmp_path, monkeypatch):
 
 
 SCOPE = (
-    "Codex can read the files outside your home folder and its dot folders; "
-    "your other home folders, home's dot files, ~/.claude and the never-stage "
-    "secrets are hidden"
+    "Codex can read the system folders (/usr, /etc, /var, /opt) and your "
+    "home's dot folders, and sends what it reads, ~/.claude/CLAUDE.md "
+    "included, to OpenAI; other folders, home's dot files, ~/.claude and the "
+    "never-stage secrets are hidden"
 )
 
 
@@ -53,6 +54,13 @@ def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
     ) in got
     assert ("info", "Codex usage: 40% of the 7-day window used") in got
     assert ("info", SCOPE) in got
+
+
+def test_a_setup_failure_is_named_as_info(tmp_path, monkeypatch):
+    st = dict(state("ok"), setup="bwrap: no permissions")
+    got = lines(tmp_path, monkeypatch, st)
+    assert ("info", "the last run here fell back to Opus: bwrap: no permissions") in got
+    assert all(level != "warn" or "fell back" not in m for level, m in got)
 
 
 @pytest.mark.parametrize(
