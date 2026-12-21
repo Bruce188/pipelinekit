@@ -4,7 +4,7 @@
 Every call sends the whole conversation again. When a turn ends with nothing
 running in the background and the last call sent more than LIMIT tokens, the
 user sees one line: the tokens each call re-sends now, what a fresh session
-started from a short hand-off note would start at, and what that saves over
+started from a short hand-off note would start at, and the difference over
 the next CALLS calls (also as a share of the weekly limit when
 PIPELINEKIT_WEEKLY_TOKENS gives that limit in weighted tokens). The first time
 in a session, and again after a compaction (which may have dropped it from the
@@ -36,7 +36,7 @@ from datetime import datetime
 HOOK = "fresh-session"
 LIMIT = 100_000  # tokens one call sends before the suggestion comes
 REPEAT_GROWTH = 25_000  # change in tokens before a later suggestion
-CALLS = 100  # the saving is given over this many calls
+CALLS = 100  # compare the two sessions over this many calls
 NOTE_TOKENS = 2_000  # what a short hand-off note adds to a fresh session
 CACHE_READ = 0.1  # weight of a re-sent (cached) token in the weekly limit
 TAIL = 4 * 1024 * 1024  # bytes read from the end for the last call
@@ -354,39 +354,41 @@ def prune(folder):
 
 
 def size(n):
+    if n < 1000:
+        return str(n)
     if n >= 999_500:
         return f"{n / 1_000_000:.1f}M"
     return f"{round(n / 1000)}k"
 
 
-def weekly_share(saved):
-    """' (about N% of the weekly limit)' when the limit is known, else ''."""
+def weekly_share(difference):
+    """Share of the weekly limit saved or spent, if the limit is known."""
     try:
         limit = int(os.environ.get("PIPELINEKIT_WEEKLY_TOKENS", ""))
     except ValueError:
         return ""
     if limit <= 0:
         return ""
-    share = saved * CACHE_READ / limit * 100
+    if difference == 0:
+        return " (0% of the weekly limit)"
+    share = difference * CACHE_READ / limit * 100
     text = "under 1%" if share < 1 else f"about {share:.0f}%"
     return f" ({text} of the weekly limit)"
 
 
 def suggestion(tokens, first):
-    """Offer the hand-off even when the first call was already large."""
+    """Compare the two sessions even when the first call was already large."""
     fresh = first + NOTE_TOKENS
-    saved = (tokens - fresh) * CALLS
-    usage = f"pipelinekit: each call re-sends {size(tokens)} tokens"
-    if saved <= 0:
-        return (
-            f"{usage}. Consider a hand-off to a fresh session "
-            f"(about {size(fresh)} tokens to start, no projected savings "
-            f"over the next {CALLS} calls)."
-        )
+    difference = abs(tokens - fresh) * CALLS
+    if difference:
+        direction = "fewer" if fresh < tokens else "more"
+        estimate = f"{size(difference)} {direction} tokens re-sent"
+    else:
+        estimate = "a difference of 0 tokens"
     return (
-        f"{usage}; a fresh session "
-        f"from a hand-off note would start near {size(fresh)}, {size(saved)} "
-        f"fewer tokens re-sent over the next {CALLS} calls{weekly_share(saved)}."
+        f"pipelinekit: each call re-sends {size(tokens)} tokens; a fresh session "
+        f"from a hand-off note would start near {size(fresh)}, {estimate} "
+        f"over the next {CALLS} calls{weekly_share(difference)}."
     )
 
 
