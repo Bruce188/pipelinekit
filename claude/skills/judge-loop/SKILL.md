@@ -60,7 +60,7 @@ When running headless commands, start each builder and each judge separately thr
 
 With `--agents fallback` the prompt starts with the line that names the installed agent file, as for the Agent tool; never pass `--agent` with a kit name then, since a project agent of that name, or none, would answer.
 
-Start every gated run with the Bash tool's `run_in_background`. The gate can wait a long time for a slot, the load or a quiet window, and a Bash timeout stops the gate and the job with it. You are told when the run ends; read its output then. While the gate waits it prints `heavy_gate.py: waiting (<reason>)` on standard error. For `quiet window` or `light only`, stop and tell the user that heavy jobs are paused and why; never start the job outside the gate. Run git, gh and other tool commands directly: bash-guard refuses them through the gate.
+Start every gated run with the Bash tool's `run_in_background`. The gate can wait a long time for a slot, the load or a quiet window, and a Bash timeout stops the gate and the job with it. You are told when the run ends; read its output then. While the gate waits it prints `heavy_gate.py: waiting (<reason>)` on standard error. For `quiet window` or `light only`, stop and tell the user that heavy jobs are paused and why. For `memory`, tell the user that agents wait for free memory (`PIPELINEKIT_AGENT_MEMORY_GB` lowers the 3 GB floor); never start the job outside the gate. Run git, gh and other tool commands directly: bash-guard refuses them through the gate.
 
 The Agent tool and the `loop.py` bookkeeping commands stay as above. Never use a headless command to get around a refused tool.
 

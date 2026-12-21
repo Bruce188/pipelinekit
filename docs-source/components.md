@@ -112,7 +112,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `gate.bypass` | `heavy-gate` | gate | The lock directory was unavailable |
 | `gate.pause` | `heavy-gate` | gate | A heavy job over a lowered limit was paused |
 | `gate.continue` | `heavy-gate` | gate | A paused heavy job fits the limit again and continues |
-| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command run through the heavy-job gate, where the permission rules cannot see it |
+| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command run through the heavy-job gate, also behind a wrapper or launcher, where the permission rules cannot see it |
 | `gate.form` | `bash-guard` | block | The heavy-job gate started in another form than `python3 PATH/heavy_gate.py -- COMMAND` |
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes |
 | `git.no-verify` | `bash-guard` | block | `--no-verify`, or `git commit -n` |

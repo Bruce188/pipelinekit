@@ -69,18 +69,23 @@ kit used to ship, so those parts are gone.
   limits for built-in modes G-Helper stores none for. The gate defaults to one
   slot when it cannot read the config. A lower limit applies to new starts at
   once; a heavy command that no longer fits pauses after four minutes and
-  continues once it fits again.
+  continues once it fits again (`PIPELINEKIT_HEAVY_PAUSE=0` lets it finish).
 - Agents (`claude`, `codex`) and heavy commands (test suites, browsers,
   builds) are counted apart. Heavy commands keep the power-limit slots; agents
   get 4, 2 or 1 slots by tier (`PIPELINEKIT_AGENT_SLOTS`) and start only while
-  the load is under 0.6 per hardware thread and 3 GB of memory is free. A
-  heavy command inside an agent takes a heavy slot.
+  the load is under 0.6 per hardware thread and 3 GB of memory is free
+  (`PIPELINEKIT_AGENT_MEMORY_GB`); an agent is never forced past either. A
+  heavy command inside an agent takes a heavy slot; an agent inside an agent
+  runs on its slot.
 - The gate holds the slot itself while the command runs as its child, so a
   process the job starts in a new session never keeps a slot or skips the
   queue. The command runs in its own process group: signals reach its workers,
-  and a cancelled or killed job keeps its slot until they have ended. Waiting jobs start in
+  and a cancelled or killed job, or one whose command was killed directly,
+  keeps its slot until they have ended. Waiting jobs start in
   arrival order and print why they wait. bash-guard checks commands run through
-  the gate and refuses git, gh, docker, curl, wget and database clients there.
+  the gate and refuses git, gh, docker, curl, wget and database clients there,
+  also behind launchers such as `ionice`, `flock` or `strace` and in
+  `bash -lc`. Custom ask and deny rules do not see a gated command.
 - Projects can set quiet windows in `.pipelinekit.json`, which hold jobs back
   even where the lock folder cannot be written. Heavy jobs also wait for high
   load to subside for up to 15 minutes. `/kit status` shows the

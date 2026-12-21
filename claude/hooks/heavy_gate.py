@@ -39,7 +39,7 @@ LOAD_TIMEOUT = 15 * 60
 AGENTS = {"claude", "codex"}
 AGENT_SLOTS = (1, 2, 4)  # per tier; PIPELINEKIT_AGENT_SLOTS overrides
 AGENT_LOAD = 0.6  # of the thread count: 12 on 20 threads
-AGENT_MEMORY = 3 * 1024**3
+AGENT_MEMORY = 3.0  # GB free; PIPELINEKIT_AGENT_MEMORY_GB overrides
 AGENT_WAIT = "agent-wait-"
 POLL = 5  # seconds between a running heavy job's checks of the limit
 GRACE = 4 * 60  # a job over a lowered limit pauses after this
@@ -103,6 +103,15 @@ def agent_caps() -> tuple[int, ...]:
     if re.fullmatch(r" *\d+ *(, *\d+ *){2}", raw, re.ASCII):
         return tuple(min(int(part), 32) for part in raw.split(","))
     return AGENT_SLOTS
+
+
+def agent_memory() -> float:
+    """Free memory an agent needs to start, in bytes."""
+    with contextlib.suppress(ValueError):
+        value = float(os.environ.get("PIPELINEKIT_AGENT_MEMORY_GB", ""))
+        if math.isfinite(value) and value >= 0:
+            return value * 1024**3
+    return AGENT_MEMORY * 1024**3
 
 
 def free_memory() -> float:
@@ -240,7 +249,7 @@ def reason_to_wait(limit: int, used: int, agent: bool = False) -> str:
     if used >= limit:
         return "slots full"
     # Before the load, which alone can be waited out.
-    if agent and free_memory() < AGENT_MEMORY:
+    if agent and free_memory() < agent_memory():
         return "memory"
     with contextlib.suppress(OSError):
         threads = os.cpu_count() or 1
@@ -277,7 +286,9 @@ def acquire(agent: bool = False) -> tuple[BinaryIO, int]:
                 if held == "load":
                     load_wait += now - last
                 held = why = reason_to_wait(limit, sum(busy), agent)
-                if why == "load" and load_wait >= LOAD_TIMEOUT:
+                # An agent never starts on a busy machine: its cap holds only
+                # while the load allows.
+                if why == "load" and load_wait >= LOAD_TIMEOUT and not agent:
                     why = ""
                 if not why and any(
                     n < mine and r != "quiet window" for n, _, r in line
@@ -321,24 +332,32 @@ def acquire(agent: bool = False) -> tuple[BinaryIO, int]:
 def hold_back(agent: bool) -> None:
     """Without the lock directory there are no slots to count, but a quiet
     window and light only still hold the job back."""
+    kind = "agent, " if agent else ""
+    started = monotonic()
     previous = ""
     while True:
         tier = capacity()
         limit = agent_caps()[tier] if agent else tier
         why = reason_to_wait(limit, 0, agent)
+        elapsed = f"{monotonic() - started:.1f}s"
         if why not in ("quiet window", "light only"):
+            if previous:
+                record("gate.resume", f"{kind}waited {elapsed}")
             return
         if why != previous:
+            record("gate.wait", f"{kind}{why}, waited {elapsed}")
             say(f"waiting ({why})")
             previous = why
         sleep(1)
 
 
-def enclosing() -> bool:
-    """Whether the gate named in ACTIVE still runs. Its marker stays locked
-    while it does, so a process the command left running queues again."""
+def enclosing(agent: bool) -> bool:
+    """Whether a gate this job runs inside still runs. Its marker stays locked
+    while it does, so a process the command left running queues again. Any job
+    runs on a heavy command's slot; only an agent runs on an agent's."""
     name = os.environ.get(ACTIVE, "")
-    if not re.fullmatch(r"active-\w+", name):
+    kinds = r"(agent-)?active" if agent else "active"
+    if not re.fullmatch(rf"{kinds}-\w+", name):
         return False
     path = heavy_dir() / name
     with contextlib.suppress(OSError):
@@ -400,6 +419,7 @@ def keeper(group: int, marker: str | None) -> tuple[int, int]:
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, signal.SIG_IGN)
+        os.setpgid(0, 0)  # a kill of the gate's group must not reach it
         os.close(write)
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):  # keep no pipe of the caller open
@@ -480,7 +500,11 @@ def run(
                 else:
                     record("gate.continue", f"slot {slot}")
                     say("continued")
-        if cancelled:
+        if code < 0 and not cancelled:
+            # Killed directly: its workers go too, before the slot is free.
+            signal_group(group, signal.SIGTERM)
+            signal_group(group, signal.SIGCONT)
+        if cancelled or code < 0:
             drain(group)
         return code
     finally:
@@ -493,6 +517,18 @@ def run(
             os.waitpid(pid, 0)
 
 
+def pass_through(command: list[str]) -> int:
+    """Become the command: it runs on the enclosing gate's slot and in its
+    process group, so a pause reaches it too."""
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    try:
+        os.execvp(command[0], command)
+    except OSError as exc:
+        signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+        say(str(exc.strerror))
+        return 127 if isinstance(exc, FileNotFoundError) else 126
+
+
 def main(argv: list[str]) -> int:
     if argv == ["status"]:
         print(status())
@@ -501,28 +537,32 @@ def main(argv: list[str]) -> int:
         print("usage: heavy_gate.py -- COMMAND [ARG ...] | status", file=sys.stderr)
         return 2
     agent = os.path.basename(argv[1]) in AGENTS
+    if enclosing(agent):
+        return pass_through(argv[1:])
     env = dict(os.environ)
+    # A heavy command inside an agent takes a heavy slot of its own.
+    env.pop(ACTIVE, None)
     slot = marker = None
     with contextlib.ExitStack() as locks:
-        if not enclosing():
-            # Heavy commands inside an agent take a heavy slot of their own.
-            env.pop(ACTIVE, None)
-            try:
-                file, index = acquire(agent)
-                locks.enter_context(file)
-                if not agent:
-                    # Nested gates run on this slot while this gate holds the marker.
-                    held = locks.enter_context(
-                        tempfile.NamedTemporaryFile(dir=heavy_dir(), prefix="active-")
-                    )
-                    fcntl.flock(held, fcntl.LOCK_EX)
-                    slot, marker = index, held.name
-                    env[ACTIVE] = os.path.basename(marker)
-            except OSError:
-                record("gate.bypass", "lock directory unavailable")
-                hold_back(agent)
-            with contextlib.suppress(OSError):
-                os.setpriority(os.PRIO_PROCESS, 0, 19)
+        try:
+            file, index = acquire(agent)
+            locks.enter_context(file)
+            # Nested gates run on this slot while this gate holds the marker.
+            held = locks.enter_context(
+                tempfile.NamedTemporaryFile(
+                    dir=heavy_dir(), prefix="agent-active-" if agent else "active-"
+                )
+            )
+            fcntl.flock(held, fcntl.LOCK_EX)
+            marker = held.name
+            env[ACTIVE] = os.path.basename(marker)
+            if not agent and os.environ.get("PIPELINEKIT_HEAVY_PAUSE") != "0":
+                slot = index
+        except OSError:
+            record("gate.bypass", "lock directory unavailable")
+            hold_back(agent)
+        with contextlib.suppress(OSError):
+            os.setpriority(os.PRIO_PROCESS, 0, 19)
         code = run(argv[1:], env, slot, marker)
     if code < 0:
         # Only now that the slot and the marker are released.

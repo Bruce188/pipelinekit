@@ -34,14 +34,18 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
     home = kit["home"]
     template = (home / "CLAUDE.md").read_text()
     gate = home / "hooks/heavy_gate.py"
+    # A builder's own test run waits in the background and stops on a hold.
+    assert "`run_in_background`" in template
+    for why in ("quiet window", "light only", "memory"):
+        assert f"`waiting ({why})`" in template
     for cmd in ("claude -p", "codex exec"):
         assert f'{gate}" -- {cmd}' in template
         stub = tmp_path / cmd.split()[0]
         # An agent holds an agent slot, not a heavy one: a test suite it runs
         # through the gate must queue for a heavy slot, not inherit one.
         stub.write_text(
-            '#!/bin/sh\ntest -z "$PIPELINEKIT_HEAVY_ACTIVE" || exit 5\n'
-            'echo "$@"\ncat\n'
+            '#!/bin/sh\ncase "$PIPELINEKIT_HEAVY_ACTIVE" in agent-active-*) ;;'
+            ' *) exit 5 ;; esac\necho "$@"\ncat\n'
         )
         stub.chmod(0o755)
     (tmp_path / "sitecustomize.py").write_text(
@@ -52,6 +56,8 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
         PATH=f"{tmp_path}:{os.environ['PATH']}",
         PYTHONPATH=str(tmp_path),
         PIPELINEKIT_GHELPER_CONFIG="/dev/null",
+        # The host's free memory cannot hold the agents back either.
+        PIPELINEKIT_AGENT_MEMORY_GB="0",
     )
     env.pop("PIPELINEKIT_HEAVY_ACTIVE", None)
     for name, args in (
@@ -74,6 +80,7 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
         assert f"`{command}`" in text
         # A Bash timeout would stop a job the gate holds back.
         assert "`run_in_background`" in text
+        assert "`memory`" in text or "`waiting (memory)`" in text
         expanded = command.replace("${CLAUDE_SKILL_DIR}", str(skill))
         expanded = expanded.replace("~/.claude", str(home))
         result = subprocess.run(

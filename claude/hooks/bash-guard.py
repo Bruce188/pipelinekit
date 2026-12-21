@@ -79,6 +79,12 @@ PROTECTED_BRANCHES = {"main", "master"}
 # skip them.
 GATE = "heavy_gate.py"
 GATE_HIDDEN = {"git", "gh", "docker", "podman", "curl", "wget"} | DB_CLIENTS
+# Commands that run another command after options of their own. Behind the
+# gate, every word of these is checked, and of any wrapper's command.
+LAUNCHERS = {"ionice", "taskset", "chrt", "flock", "setsid", "strace", "ltrace"}
+LAUNCHERS |= {"unbuffer", "watch", "chronic", "nsenter", "unshare", "firejail"}
+LAUNCHERS |= {"systemd-run", "xvfb-run", "parallel", "script", "doas", "runuser"}
+LAUNCHERS |= {"su", "chroot", "prlimit", "numactl", "cpulimit", "eval", "ssh"}
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?$")
 OVERRIDE_VARS = re.compile(r"(ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET)=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
@@ -160,8 +166,15 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
             if argv and os.path.basename(argv[0]) in SHELLS | {"eval"}:
                 if os.path.basename(argv[0]) == "eval":
                     inner = pipelines(" ".join(argv[1:]))
-                elif "-c" in argv[1:-1]:
-                    inner = pipelines(argv[argv.index("-c") + 1])
+                else:
+                    # -c alone or in a cluster such as -lc or -ec
+                    flags = [
+                        i
+                        for i, a in enumerate(argv[1:-1], 1)
+                        if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)
+                    ]
+                    if flags:
+                        inner = pipelines(argv[flags[0] + 1])
             if gated:  # a shell string run by the gate is run by the gate
                 inner = [[[GATE, "--", *x] for x in p] for p in inner]
             extra += inner
@@ -840,12 +853,20 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         for seg in pipe:
             argv, gated = unwrap(seg)
             name = name_of(argv)
-            # Fail closed: an option value the unwrapping does not know (or an
-            # `env -S` string) must not let a hidden command through as its value.
-            near = seg[: len(seg) - len(argv)] + argv[:2]
+            prefix = seg[: len(seg) - len(argv)]
+            # The command word, and the wrappers before it (an `env -S` string
+            # included). After a wrapper, or for a shell or launcher, every
+            # word: an option value the unwrapping does not know must not let a
+            # hidden command through. The operands of any other command are
+            # data, so `make docker` passes.
+            words = prefix + argv[:1]
+            if name in SHELLS | LAUNCHERS or any(
+                os.path.basename(t) in WRAPPERS for t in prefix
+            ):
+                words = prefix + argv
             hidden = [
                 os.path.basename(w)
-                for t in near
+                for t in words
                 for w in t.split()
                 if os.path.basename(w) in GATE_HIDDEN
             ]

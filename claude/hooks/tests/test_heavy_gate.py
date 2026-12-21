@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import json
+import math
 import os
 import signal
 import subprocess
@@ -37,6 +38,7 @@ def gate(config, monkeypatch):
     import heavy_gate
 
     monkeypatch.setattr(heavy_gate.os, "getloadavg", lambda: (0, 0, 0))
+    monkeypatch.setattr(heavy_gate, "free_memory", lambda: math.inf)
     return heavy_gate
 
 
@@ -230,6 +232,8 @@ def low_load(config, tmp_path, monkeypatch):
         "import os\nos.getloadavg=lambda:(0,0,0)"
     )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    # Nor can the host's free memory.
+    monkeypatch.setenv("PIPELINEKIT_AGENT_MEMORY_GB", "0")
     mode(config, 3, 20, 1)
 
 
@@ -539,14 +543,20 @@ WORKER = (
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl, /proc")
-def test_killing_the_gate_ends_its_command_and_workers_with_the_slot(low_load):
+@pytest.mark.parametrize("group", [False, True])
+def test_killing_the_gate_ends_its_command_and_workers_with_the_slot(low_load, group):
     worker = (
         "import os,time; open('worker', 'w').write(str(os.getpid())); time.sleep(60)"
     )
-    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", WORKER, worker])
+    job = subprocess.Popen(
+        [str(GATE), "--", sys.executable, "-c", WORKER, worker],
+        start_new_session=True,
+    )
     found = []
     try:
         found = pids("pid", "worker")
+        if group:  # the gate's whole process group, its keeper included
+            os.killpg(job.pid, signal.SIGKILL)
         job.kill()
         job.wait(timeout=DEADLINE)
         wait_for(lambda: all(gone(pid) for pid in found))
@@ -629,7 +639,8 @@ def test_a_lowered_limit_pauses_the_extra_job_within_five_minutes(
 def test_without_the_lock_directory_quiet_windows_and_light_only_still_hold(
     gate, config, monkeypatch, capsys, light
 ):
-    Path("state").write_text("not a directory")
+    Path("state").mkdir()
+    Path("state/heavy").write_text("not a directory")
     project = Path(".pipelinekit.json")
     if light:
         mode(config, 2, 15)
@@ -649,6 +660,9 @@ def test_without_the_lock_directory_quiet_windows_and_light_only_still_hold(
     assert started == [60]
     why = "light only" if light else "quiet window"
     assert capsys.readouterr().err == f"heavy_gate.py: waiting ({why})\n"
+    log = events()
+    assert [e["rule"] for e in log] == ["gate.bypass", "gate.wait", "gate.resume"]
+    assert why in log[1]["reason"] and "waited 60.0s" in log[2]["reason"]
 
 
 def test_agents_count_apart_from_heavy_jobs(gate, config, monkeypatch):
@@ -724,3 +738,113 @@ def test_heavy_commands_inside_an_agent_take_a_heavy_slot(
     assert result.returncode == 0, result.stderr
     assert "slots in use 1/1" in result.stdout
     assert "agents running 1/2" in result.stdout
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+def test_a_command_killed_directly_takes_its_workers_with_it(low_load):
+    worker = (
+        "import os,time; open('worker', 'w').write(str(os.getpid())); time.sleep(60)"
+    )
+    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", WORKER, worker])
+    found = []
+    try:
+        found = pids("pid", "worker")
+        os.kill(found[0], signal.SIGTERM)
+        assert job.wait(timeout=DEADLINE) == -signal.SIGTERM
+        assert gone(found[1]) and "slots in use 0/1" in slots_in_use()
+    finally:
+        job.kill()
+        job.wait(timeout=DEADLINE)
+        for pid in found:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_a_nested_gate_runs_in_the_enclosing_process_group(low_load):
+    code = (
+        "import os; open('pid', 'w')"
+        ".write(f'{os.getpid()} {os.getppid()} {os.getpgid(0)}')"
+    )
+    job = subprocess.Popen(
+        [str(GATE), "--", str(GATE), "--", sys.executable, "-c", code]
+    )
+    try:
+        assert job.wait(timeout=DEADLINE) == 0
+        pid, parent, group = map(int, Path("pid").read_text().split())
+        # No gate in between, and the outer gate's pause reaches it.
+        assert parent == job.pid and group == pid
+    finally:
+        job.kill()
+        job.wait(timeout=DEADLINE)
+
+
+def stubs(tmp_path, monkeypatch, **scripts):
+    folder = tmp_path / "bin"
+    folder.mkdir(exist_ok=True)
+    for name, body in scripts.items():
+        (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+        (folder / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_an_agent_inside_an_agent_runs_on_its_slot(low_load, tmp_path, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_AGENT_SLOTS", "1,1,1")
+    stubs(
+        tmp_path,
+        monkeypatch,
+        claude=f'exec "{GATE}" -- codex exec',
+        codex=f'"{GATE}" status; exec "{GATE}" -- "{GATE}" status',
+    )
+    result = run("--", "claude", "-p")
+    assert result.returncode == 0, result.stderr
+    first, second = result.stdout.splitlines()
+    assert "agents running 1/1, agents waiting 0" in first
+    # A heavy command inside it still takes a heavy slot.
+    assert "slots in use 1/1" in second and "agents running 1/1" in second
+
+
+def test_agents_are_never_forced_on_load(gate, config, monkeypatch):
+    mode(config, 1, 45)
+    monkeypatch.setattr(gate.os, "getloadavg", lambda: (99, 0, 0))
+
+    def falls():
+        monkeypatch.setattr(gate.os, "getloadavg", lambda: (0, 0, 0))
+
+    clock = simulate(gate, monkeypatch, iter([(1800, lambda: None), (1, falls)]))
+    with gate.acquire(agent=True)[0]:
+        assert clock.now == 1801
+    rules = [e["rule"] for e in events()]
+    assert "gate.force" not in rules and rules[-1] == "gate.resume"
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (
+            "1.5",
+            "",
+        ),
+        ("4", "memory"),
+        ("", "memory"),
+        ("nan", "memory"),
+        ("-1", "memory"),
+    ],
+)
+def test_the_memory_floor_can_be_lowered(gate, monkeypatch, value, expected):
+    monkeypatch.setattr(gate, "free_memory", lambda: 2 * GB)
+    monkeypatch.setenv("PIPELINEKIT_AGENT_MEMORY_GB", value)
+    assert gate.reason_to_wait(4, 0, agent=True) == expected
+
+
+@pytest.mark.parametrize("value, slot", [(None, 0), ("1", 0), ("0", None)])
+def test_pausing_can_be_turned_off(gate, config, monkeypatch, value, slot):
+    mode(config, 1, 45)
+    if value is not None:
+        monkeypatch.setenv("PIPELINEKIT_HEAVY_PAUSE", value)
+    seen = []
+    monkeypatch.setattr(gate.os, "setpriority", lambda *args: None)
+    monkeypatch.setattr(
+        gate, "run", lambda command, env, s, marker: seen.append(s) or 0
+    )
+    assert gate.main(["--", "make", "test"]) == 0
+    assert seen == [slot]
