@@ -501,6 +501,22 @@ def test_the_start_output_with_a_plan_loop(sb):
     assert (sb.loopdir() / "plan.md").read_bytes() == (plan / "plan.r1.md").read_bytes()
 
 
+def test_an_astra_brief_in_the_build_folder_does_not_stop_start(sb):
+    """The session may write the first Astra brief before `start build`."""
+    plan_stage(sb)
+    sb.change()
+    sb.loopdir().mkdir(parents=True, exist_ok=True)
+    (sb.loopdir() / "astra-builder-r1.md").write_text("brief\n")
+    run = sb.run("start", "build", "--plan-loop", "p1")
+    assert run.code == 0, run
+    assert (sb.loopdir() / "astra-builder-r1.md").read_text() == "brief\n"
+    brief = sb.run("brief", "--kind", "build", "--name", "feat-1-x")
+    assert brief.code == 0, brief
+    (sb.loopdir() / "notes.md").write_text("x\n")
+    (sb.loopdir() / "state.json").unlink()
+    assert sb.run("start", "build", "--plan-loop", "p1").code == 2
+
+
 # Base -------------------------------------------------------------------------
 
 

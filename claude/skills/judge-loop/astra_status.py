@@ -19,9 +19,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from astra_git import ineligible  # noqa: E402
 from astra_mask import claude_home, list_path, never_stage  # noqa: E402
 
 MODEL_NAME = "GPT-6.3 Astra"
+MODEL_ID = "gpt-6.3-astra"  # passed with -m: never Codex's configured default
 # The default split: the planner and the builder run on Astra when Codex can
 # take the work, the fixer on Opus (kit-builder); Opus does all three without
 # Codex. `run --role fixer` still runs a fix on Astra when asked.
@@ -60,21 +62,51 @@ def when(epoch: float) -> str:
 # ---------------------------------------------------------------- status
 
 
-def find_codex() -> str | None:
-    found = shutil.which("codex")
+def codex_home() -> str:
+    return os.environ.get("CODEX_HOME") or os.path.join(
+        os.path.expanduser("~"), ".codex"
+    )
+
+
+def worktree_of(start: str) -> str | None:
+    """The folder holding .git above start, found without running git."""
+    d = os.path.realpath(start)
+    while not os.path.lexists(os.path.join(d, ".git")):
+        if os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+    return d
+
+
+def safe_path(start: str | None = None) -> str:
+    """PATH without what Codex can write: relative entries, entries in the
+    worktree that holds start (an activated .venv/bin, node_modules/.bin)
+    and in CODEX_HOME. git, bwrap, codex, python3 and gitleaks are found on
+    it, so no tool Codex planted runs outside the sandbox."""
+    bad = [os.path.realpath(b) for b in (worktree_of(start or "."), codex_home()) if b]
+    keep = []
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        real = os.path.realpath(d) + "/"
+        if os.path.isabs(d) and not any(real.startswith(b + "/") for b in bad):
+            keep.append(d)
+    return os.pathsep.join(keep)
+
+
+def find_codex(path: str | None = None) -> str | None:
+    found = shutil.which("codex", path=path)
     local = os.path.join(os.path.expanduser("~"), ".local", "bin", "codex")
     if not found and os.access(local, os.X_OK):
         found = local
     return found
 
 
-def protection() -> str:
+def protection(bwrap: str | None) -> str:
     """Why never-stage files cannot be hidden from Codex here; '' when they can."""
     if never_stage is None:
         return "bash-guard.py did not load, so never-stage paths cannot be matched"
     if not list_path():
         return "the never-stage list is missing"
-    if not shutil.which("bwrap"):
+    if not bwrap:
         return "bwrap not installed, so never-stage files cannot be hidden from Codex"
     with tempfile.TemporaryDirectory() as d:
         probe = os.path.join(d, "probe")
@@ -83,7 +115,7 @@ def protection() -> str:
         try:
             p = subprocess.run(
                 [
-                    "bwrap",
+                    bwrap,
                     *["--die-with-parent", "--unshare-pid", "--new-session"],
                     *["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"],
                     *["--ro-bind", "/dev/null"],
@@ -189,8 +221,12 @@ def reset_time(limits: dict | None) -> float:
     return max(times) if times and max(times) > now else now + LIMIT_HOURS * 3600
 
 
-def status() -> dict:
-    out = {"available": False, "kind": "ok", "reason": "", "codex": find_codex()}
+def status(wt: str | None = None) -> dict:
+    """Whether Codex can take the work; with wt (a worktree's top folder),
+    also whether that project can (ineligible())."""
+    path = safe_path(wt)
+    out = {"available": False, "kind": "ok", "reason": "", "codex": find_codex(path)}
+    out["bwrap"] = shutil.which("bwrap", path=path)
     usage = usage_line(read_json(state_path("astra-usage.json")))
     out["usage"] = usage
     limit = read_json(state_path("astra-limit.json")).get("until")
@@ -213,8 +249,10 @@ def status() -> dict:
         out.update(
             kind="limit", reason=f"ChatGPT usage window used up until {when(limit)}"
         )
-    elif why := protection():
+    elif why := protection(out["bwrap"]):
         out.update(kind="protect", reason=why)
+    elif wt and (why := ineligible(wt)):
+        out.update(kind="project", reason=why)
     else:
         out["available"] = True
     return out
@@ -323,7 +361,6 @@ def agents_md(
 
 
 def global_pair() -> tuple[str, str]:
-    codex = os.environ.get("CODEX_HOME") or os.path.join(
-        os.path.expanduser("~"), ".codex"
+    return os.path.join(claude_home(), "CLAUDE.md"), os.path.join(
+        codex_home(), "AGENTS.md"
     )
-    return os.path.join(claude_home(), "CLAUDE.md"), os.path.join(codex, "AGENTS.md")

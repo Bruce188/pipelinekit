@@ -8,10 +8,10 @@ import pytest
 from check_fixtures import check, check_py
 
 
-def lines(tmp_path, monkeypatch, st, cwd=None):
-    monkeypatch.setattr(check_codex.astra, "status", lambda: st)
+def lines(tmp_path, monkeypatch, st, cwd=None, quick=False):
+    monkeypatch.setattr(check_codex.astra, "status", lambda *a, **k: st)
     monkeypatch.chdir(cwd or tmp_path)
-    c = check_py.Check(str(tmp_path / ".claude"), quick=False)
+    c = check_py.Check(str(tmp_path / ".claude"), quick=quick)
     check_codex.check_codex(c)
     return [(i["level"], i["msg"]) for i in c.items if i["section"] == "codex"]
 
@@ -124,6 +124,38 @@ def test_a_killed_runs_marker_is_a_warning(tmp_path, monkeypatch, kind):
         )
     ]
     assert not [x for x in lines(tmp_path, monkeypatch, state(kind)) if x[0] == "warn"]
+
+
+def test_the_quick_check_warns_of_a_killed_run_too(tmp_path, monkeypatch):
+    """The session-start check is where the user sees it before committing."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    real = str(proj.resolve())
+    check_codex.astra.write_json(
+        check_codex.astra.marker_path(real), {"worktree": real}
+    )
+    got = lines(tmp_path, monkeypatch, state("ok"), proj, quick=True)
+    assert [x[0] for x in got] == ["warn"]
+    assert lines(tmp_path, monkeypatch, state("ok"), quick=True) == []
+
+
+def test_status_is_asked_about_this_project(tmp_path, monkeypatch):
+    """A project run sends to Opus is reported so, not as available."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    seen = []
+    st = state("project", reason="the repository has submodules")
+    monkeypatch.setattr(
+        check_codex.astra, "status", lambda wt=None: seen.append(wt) or st
+    )
+    monkeypatch.chdir(proj)
+    c = check_py.Check(str(tmp_path / ".claude"), quick=False)
+    check_codex.check_codex(c)
+    assert seen == [str(proj.resolve())]
+    msgs = [i["msg"] for i in c.items if i["section"] == "codex"]
+    assert any("Codex unavailable: the repository has submodules" in m for m in msgs)
 
 
 def test_a_running_codex_run_is_not_a_warning(tmp_path, monkeypatch):

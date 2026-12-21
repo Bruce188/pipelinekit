@@ -747,7 +747,11 @@ def existing(loop):
     folder = loop.path()
     if os.path.lexists(loop.path("state.json")):
         return loop.load()
-    if folder.is_dir() and any(os.scandir(folder)):
+    # an Astra brief written before `start` is no loop of its own
+    if folder.is_dir() and any(
+        not (e.name.startswith("astra-") and e.name.endswith(".md"))
+        for e in os.scandir(folder)
+    ):
         rel = show_path(loop.rel)
         raise Exit(
             2,

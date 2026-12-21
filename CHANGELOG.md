@@ -207,39 +207,39 @@ kit used to ship, so those parts are gone.
   `warnings`.
 - With the Codex CLI installed and signed in, the planner and the builder
   (at xhigh effort) run on GPT-6.3 Astra through Codex
-  (`claude/skills/judge-loop/astra.py`); the fixer runs on Opus and judges
-  stay on Claude. Codex runs in the task's worktree with no network,
-  cannot write outside it or push. An outer `bwrap` makes the root and the
-  git directory read-only, hides the ordinary folders of the home directory
-  (but the install folders of `PATH` entries), `/mnt`, and the secrets on
-  the never-stage list in the worktree, the main checkout, three levels of
-  home, home's dot files, `~/.claude` and the usual login folders
-  (`~/.config/gh`, gcloud, docker, kube); a token in a git remote URL, and
-  the sockets under `/run` that start a process outside the sandbox (session
-  bus, docker, WSL interop), are hidden too; other files and the home's
-  other dot folders stay readable. Codex gets an allowlisted environment,
-  without tokens. The runner commits only the paths that changed during the
-  run and those an earlier run left uncommitted, through the kit's git hooks;
-  after a run it executes nothing the repository controls (its hooks,
-  filters, diff drivers, fsmonitor, submodules) and writes under `.astra/`
-  without following links. It leaves never-stage caches and notes out of the
-  commit, holds Codex's changes to dot paths, `CLAUDE*.md` and `AGENTS.md`
-  (git-ignored ones too) back in a patch under `.astra/` for review, names
-  the repository's own commit hooks it did not run, and refuses a secret (`astra.never-stage`), an
-  added `gitleaks:allow` (`astra.gitleaks-allow`) or a changed git hook
-  (`astra.git-hook`), also one a killed run left: `astra.py status
-  --worktree` and the next run check it, and `/kit` warns while it is
-  unchecked; a run that is still going is left alone. A repository with
-  submodules, or with a git config file inside the worktree, stays on Opus. `astra.py built-by`
-  prints the PR's `Built by:` line, matching commits by SHA or patch id, so
-  it survives a rebase.
-  A used-up window is read only from Codex's usage-limit error. Without Codex,
-  signed out, out of the ChatGPT usage window, or without a working `bwrap`,
-  the work stays on Opus and the session says why in one line; a task that
-  runs out of the window continues on Opus from its last commit.
-  `AGENTS.md` is generated from `CLAUDE.md` on every run, `/kit` has a Codex
-  section, and the pull request body names the model that built the change.
-  See the new Model roles page.
+  (`claude/skills/judge-loop/astra.py`), named with `-m`; the fixer runs on
+  Opus and judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
+  on every run, `/kit` has a Codex section, and `astra.py built-by` prints
+  the pull request's `Built by:` line, matching commits by SHA or patch id,
+  so it survives a rebase. See the new Model roles page.
+- Codex runs in the task's worktree with no network and cannot write outside
+  it or push. An outer `bwrap` makes the root and the git directory
+  read-only and hides the ordinary folders of the home directory (except the
+  install folders of `PATH` entries), `/mnt`, home's dot files, `~/.claude`,
+  the usual login folders (`~/.config/gh`, gcloud, docker, kube), a token in
+  a git remote URL, the sockets under `/run` that start a process outside
+  the sandbox (session bus, docker, WSL interop), and the never-stage
+  secrets at any depth in the worktree, the main checkout and home's dot
+  folders, `node_modules` included. Codex gets an allowlisted environment
+  without tokens, and the runner drops `PATH` entries Codex could write.
+- The runner commits, from an index of its own, only the paths that changed
+  during the run and those an earlier run left uncommitted and nobody has
+  touched since; a file that held the user's edits before the run, and the
+  user's staged changes, stay as they were. After a run it executes nothing
+  the repository controls (its hooks, filters, diff drivers, fsmonitor,
+  submodules). It leaves never-stage caches and notes out of the commit,
+  holds Codex's changes to dot paths, `CLAUDE*.md` and `AGENTS.md` back in a
+  patch under `.astra/` for review, names git-ignored files Codex changed
+  and the repository's own commit hooks it did not run, and refuses a
+  secret (`astra.never-stage`), an added `gitleaks:allow`
+  (`astra.gitleaks-allow`) or a changed git hook (`astra.git-hook`), also
+  one a killed run left: `astra.py status --worktree` and the next run check
+  it, and `/kit` warns while it is unchecked.
+- Without Codex, signed out, out of the ChatGPT usage window, without a
+  working `bwrap`, or in a repository with submodules, a git config file in
+  the worktree or a `.astra/` folder of its own, the work stays on Opus and
+  the session says why in one line; a task that runs out of the window
+  continues on Opus from its last commit.
 
 ### File size limit
 

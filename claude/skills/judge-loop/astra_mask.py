@@ -11,7 +11,8 @@ Dot folders stay (tools, their settings and caches), but for the secrets in
 them and the folders of HOME_EXTRA (~/.claude with every transcript, gh and
 gcloud logins). /mnt (Windows drives on WSL) is hidden the same way. The
 secret part of the never-stage list is hidden in the worktree, in the main
-checkout and three levels deep in home. A git config with a token in a remote
+checkout and at any depth in home's dot folders and the folders it keeps
+(node_modules too). A git config with a token in a remote
 URL or an http header is shown without it. The sockets under /run that can
 start a process outside the sandbox (the session bus and systemd --user,
 docker, WSL interop) are hidden. What Codex itself needs to reach the model
@@ -20,6 +21,7 @@ docker, WSL interop) are hidden. What Codex itself needs to reach the model
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import os
 import re
@@ -29,12 +31,7 @@ from astra_git import write_astra
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
-# Never walked: git's own files, and package trees too big to walk each run.
-# ponytail: a secret inside node_modules stays readable; mask it if that matters.
-SKIP_DIRS = {".git", "node_modules"}
-# ponytail: a secret deeper than this in a dot folder stays readable; a full
-# walk of home is too slow to run on every run.
-HOME_DEPTH = 3  # ~/.ssh, ~/.netrc, ~/.config/<app>/credentials.json
+SKIP_DIRS = {".git"}  # never walked: git's own files
 MNT = "/mnt"  # Windows drives on WSL, other disks elsewhere
 # Secrets and transcripts that are not on the never-stage list.
 # ponytail: a list of the usual places; a tool that keeps a token elsewhere in
@@ -121,26 +118,40 @@ def _mask(path: str, out: list[str]) -> None:
         out += ["--ro-bind", "/dev/null", real]
 
 
-def _walk(root: str, pats: list[str], out: list[str], keep: str, depth: int) -> None:
+def _last(pats: list[str]):
+    """A regex for the last part of every pattern: a name that matches none,
+    under a folder that matched nothing, can match no pattern (a pattern
+    without a slash matches one part, **/a/b the last ones). It keeps a
+    full walk of home to a few seconds."""
+    parts = [p.lstrip("!").rstrip("/").split("/")[-1] for p in pats]
+    return re.compile("|".join(fnmatch.translate(p) for p in parts) or "(?!)")
+
+
+def _walk(root: str, pats: list[str], out: list[str], skip: list[str]) -> None:
+    """Mask every path under root that matches pats; the folders in skip
+    are not walked (hidden, or walked as their own root)."""
+    last, hit_under = _last(pats), set()
     for cur, dirs, files in os.walk(root):
         rel = os.path.relpath(cur, root)
         rel = "" if rel == "." else rel
-        level = rel.count("/") + 1 if rel else 0
+        under = cur in hit_under
         descend = []
         for d in sorted(dirs):
             path, r = os.path.join(cur, d), f"{rel}/{d}" if rel else d
-            if d in SKIP_DIRS or (path == keep and root != keep):
-                continue  # the worktree is walked as its own root
-            hit = never_stage(r + "/", pats)
-            holds_keep = keep == path or keep.startswith(path + "/")
+            if d in SKIP_DIRS or (path in skip and path != root):
+                continue
+            hit = (under or last.match(d)) and never_stage(r + "/", pats)
+            holds_keep = any(k == path or k.startswith(path + "/") for k in skip)
             if hit and hit.endswith("/") and not holds_keep:
                 _mask(path, out)
-            elif depth < 0 or level + 1 < depth:
-                descend.append(d)
+                continue
+            if under or hit:
+                hit_under.add(path)  # a part matched: check what is under it
+            descend.append(d)
         dirs[:] = descend
         for name in sorted(files):
             path, r = os.path.join(cur, name), f"{rel}/{name}" if rel else name
-            if never_stage(r, pats):
+            if (under or last.match(name)) and never_stage(r, pats):
                 _mask(path, out)
 
 
@@ -212,27 +223,31 @@ def tool_dirs(codex: str | None) -> list[str]:
     return [os.path.realpath(d) for d in dirs]
 
 
-def mask_args(wt: str, codex: str | None = None) -> list[str]:
-    """bwrap arguments that hide home's other entries and every secret."""
+def mask_args(wt: str, codex: str | None = None, codex_home: str = "") -> list[str]:
+    """bwrap arguments that hide home's other entries and every secret.
+    codex_home stays: outer_args binds it writable, and Codex reads its login
+    there."""
     wt = os.path.realpath(wt)
     pats = patterns(secret=True)
     out: list[str] = []
-    _walk(wt, pats, out, wt, -1)
+    _walk(wt, pats, out, [wt])
     main = main_checkout(wt)
     if main and main != wt:
-        _walk(main, pats, out, wt, -1)
+        _walk(main, pats, out, [wt])
     home = os.path.realpath(os.path.expanduser("~"))
-    keep = [k for k in (wt, main) if k]
+    keep = [os.path.realpath(k) for k in (wt, main, codex_home) if k]
     keep += [os.path.realpath(f) for f in NET_FILES if os.path.exists(f)]
-    if home != wt:
-        _walk(home, pats, out, wt, HOME_DEPTH)
-        out += hide_home(home, keep, tool_dirs(codex))
-    if os.path.isdir(MNT):
-        out += hide_home(os.path.realpath(MNT), keep, [], dots=False)
     for extra in (*HOME_EXTRA, claude_home()):
         path = os.path.realpath(os.path.join(home, extra))
         if not any(_under(k, path) for k in keep):
             _mask(path, out)
+    if home != wt:
+        hidden = hide_home(home, keep, tool_dirs(codex))
+        out += hidden
+        gone = [out[i + 1] for i, a in enumerate(out) if a == "--tmpfs"]
+        _walk(home, pats, out, [wt, *(k for k in (main,) if k), *gone])
+    if os.path.isdir(MNT):
+        out += hide_home(os.path.realpath(MNT), keep, [], dots=False)
     # Files first, then directories deepest first: a mount under a directory
     # that is already an empty tmpfs would find no target and stop bwrap.
     files = {out[i + 2] for i, a in enumerate(out) if a == "--ro-bind"}
@@ -272,7 +287,7 @@ def outer_args(
     args += scrubbed_configs(wt)
     os.makedirs(codex_home, exist_ok=True)
     args += ["--bind", os.path.realpath(codex_home), os.path.realpath(codex_home)]
-    return args + mask_args(wt, codex) + run_args()
+    return args + mask_args(wt, codex, codex_home) + run_args()
 
 
 def run_args() -> list[str]:

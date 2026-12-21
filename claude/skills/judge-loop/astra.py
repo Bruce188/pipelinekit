@@ -56,6 +56,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True  # leave no __pycache__ beside the skill
@@ -68,26 +69,28 @@ from astra_git import (  # noqa: E402
     SPEC,
     built_by,
     changed_since,
-    config_in_tree,
     dirty,
     disarm,
     fresh_astra,
     git,
     git_out,
-    has_submodules,
     held,
     hold_back,
     hook_roots,
     ignored,
+    ignored_state,
     literal,
+    on_disk,
     pinned,
     read_msg,
     repo_hooks,
     snapshot,
+    steering,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
     EFFORT,
+    MODEL_ID,
     MODEL_NAME,
     agents_md,
     global_pair,
@@ -96,10 +99,12 @@ from astra_status import (  # noqa: E402
     parse_events,
     read_json,
     reset_time,
+    safe_path,
     started,
     state_path,
     status,
     status_line,
+    worktree_of,
     write_json,
 )
 
@@ -174,19 +179,33 @@ def secret(path: str) -> str | None:
     return never_stage(path, patterns()) and never_stage(path, patterns(secret=True))
 
 
-def settle(wt: str, pin: dict, before: dict) -> tuple[list[str], str]:
+def settle(
+    wt: str, pin: dict, before: dict, runners: tuple[str, ...] = ()
+) -> tuple[list[str], list[str], list]:
     """After Codex ran: hold back each changed path held() names, but for a
-    secret, which commit() refuses (and never copies into a patch). The other
-    changed paths, and the held line or ''."""
+    secret, which commit() refuses (and never copies into a patch). A path
+    that held edits before the run stays uncommitted: the commit would take
+    them for Codex's; runners are paths the runner wrote itself before the
+    run (a generated AGENTS.md), held back like new files. (the paths to
+    commit, the lines to print, the files held in a patch)."""
     changed = changed_since(wt, pin, before)
     hold = [p for p in changed if held(p) and not secret(p)]
-    line = hold_back(wt, pin, hold) if hold else ""
-    return [p for p in changed if p not in hold], line
+    users = {p: v for p, v in before.items() if p not in runners}
+    line, kept = hold_back(wt, pin, hold, users) if hold else ("", [])
+    rest = [p for p in changed if p not in hold]
+    mine = [p for p in rest if p in before]
+    lines = [line] if line else []
+    if mine:
+        lines.append(
+            "astra: left uncommitted, they held edits from before the run: "
+            + ", ".join(mine[:8])
+        )
+    return [p for p in rest if p not in mine], lines, kept
 
 
 def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
-    """Commit the paths Codex changed. What the user or session left in the
-    worktree stays out, and so does what was staged before the run."""
+    """Commit the paths Codex changed, from an index of its own: what the user
+    or session left in the worktree or staged stays as it was."""
     for p in changed:
         if hit := secret(p):
             why = f"a changed path matches never-stage pattern '{hit}'"
@@ -195,54 +214,53 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
     paths = [p for p in changed if not never_stage(p, patterns())]  # notes, caches
     if not paths:
         return 4, NO_CHANGE
-    git(wt, "add", "-A", *SPEC, pin=pin, input=literal(paths))
-    out = git_out(wt, "diff", "--cached", "--name-only", "-z", pin=pin)
+    with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
+        side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
+        code, line = commit_from(wt, side, paths)
+    if code == 0:  # the user's index follows HEAD for these paths, and only these
+        git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(paths))
+    return code, line
+
+
+def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
+    git(wt, "read-tree", "HEAD", pin=side)
+    git(wt, "add", "-A", *SPEC, pin=side, input=literal(paths))
+    out = git_out(wt, "diff", "--cached", "--name-only", "-z", pin=side)
     staged = [p for p in out.split("\0") if p]
-    # ponytail: what was staged before the run is unstaged, not committed;
-    # its content stays in the worktree.
-    if others := [p for p in staged if p not in paths]:
-        git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(others))
-    staged = [p for p in staged if p in paths]
     if not staged:
         return 4, NO_CHANGE
-
-    def drop() -> None:
-        git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(staged))
-
-    if pin["filters"]:
-        attrs = git_out(wt, "check-attr", "-z", "filter", "--", *staged, pin=pin)
+    if side["filters"]:
+        attrs = git_out(wt, "check-attr", "-z", "filter", "--", *staged, pin=side)
         cells = attrs.split("\0")
         for path, value in zip(cells[0::3], cells[2::3], strict=False):
-            if value in pin["filters"]:
-                drop()
+            if value in side["filters"]:
                 return 4, (
                     f"astra: {path} goes through the git filter '{value}', which "
                     "the runner does not run; nothing committed"
                 )
-    diff = git(wt, "diff", "--cached", "-U0", *PATCH_FLAGS, pin=pin, text=False)
+    diff = git(wt, "diff", "--cached", "-U0", *PATCH_FLAGS, pin=side, text=False)
     if any(
         ln.startswith(b"+") and not ln.startswith(b"+++") and b"gitleaks:allow" in ln
         for ln in diff.stdout.lower().splitlines()
     ):
-        drop()
         why = "an added line says gitleaks:allow, which hides it from the secret scan"
         kitlog(why, RULE_ALLOW)
         return 5, f"astra: refused: {why}; nothing committed [{RULE_ALLOW}]"
     msg = read_msg(wt)
     if not msg.strip():
-        return 4, "astra: no commit message in .astra/commit-msg; changes left staged"
-    p = git(wt, "commit", "-q", "-F", "-", pin=pin, input=msg)
+        return 4, "astra: no commit message in .astra/commit-msg; changes left in place"
+    p = git(wt, "commit", "-q", "-F", "-", pin=side, input=msg)
     if p.returncode != 0:
         why = ((p.stderr or p.stdout).strip().splitlines() or ["no reason"])[0]
         return 4, f"astra: the git hooks refused the commit: {why[:200]}"
-    if mine := repo_hooks(wt, pin):  # they would run what Codex wrote
+    if mine := repo_hooks(wt, side):  # they would run what Codex wrote
         shown = ", ".join(os.path.relpath(h, wt) for h in mine)
         print(
             "astra: the repository's own commit hooks were not run "
             f"({shown}); run them before you push"
         )
-    subject = git_out(wt, "log", "-1", "--format=%s", pin=pin)
-    sha = git_out(wt, "rev-parse", "--short", "HEAD", pin=pin)
+    subject = git_out(wt, "log", "-1", "--format=%s", pin=side)
+    sha = git_out(wt, "rev-parse", "--short", "HEAD", pin=side)
     return 0, f"astra built: {sha} {subject}"
 
 
@@ -250,27 +268,32 @@ def carry_path(wt: str) -> str:
     return marker_path(wt).replace("astra-run-", "astra-carry-")
 
 
-def carried(wt: str, pin: dict) -> list[str]:
+def carried(wt: str, pin: dict) -> tuple[list[str], list[str]]:
     """Paths an earlier run changed and did not commit (a timeout, no
-    message, a refused commit): the next run's commit holds them too, but
-    only at the HEAD they were left at. Once anyone committed, an edit to
-    one of them is not Codex's."""
+    message): the next run's commit holds them too, but only at the HEAD
+    they were left at and as they were left. (those paths, the ones changed
+    since: someone else's edit is in them, so they are no longer Codex's)."""
     data = read_json(carry_path(wt))
-    if data.get("head") != git_out(wt, "rev-parse", "HEAD", pin=pin):
-        return []
     paths = data.get("paths")
-    return [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
+    if data.get("head") != git_out(wt, "rev-parse", "HEAD", pin=pin):
+        return [], []
+    if not isinstance(paths, dict):
+        return [], []
+    same = [p for p, v in paths.items() if on_disk(os.path.join(wt, p)) == v]
+    return same, [p for p in paths if p not in same]
 
 
 def carry(wt: str, pin: dict, paths: list[str] | None) -> None:
-    """Add to the carried paths; None clears them (the run committed)."""
+    """Record the paths left uncommitted, as they are now; None clears them
+    (the run committed, or was refused: its files are nobody's to commit
+    without a review)."""
     if paths is None:
         with contextlib.suppress(OSError):
             os.unlink(carry_path(wt))
     elif paths:
-        keep = sorted({*carried(wt, pin), *paths})
         head = git_out(wt, "rev-parse", "HEAD", pin=pin)
-        write_json(carry_path(wt), {"worktree": wt, "head": head, "paths": keep})
+        seen = {p: on_disk(os.path.join(wt, p)) for p in sorted(paths)}
+        write_json(carry_path(wt), {"worktree": wt, "head": head, "paths": seen})
 
 
 def hooks_changed(
@@ -306,10 +329,10 @@ def leftover(start: str) -> str | None:
         os.unlink(path)
         if isinstance(m.get("files"), dict):  # what it changed, as after a run
             pin = pinned(wt)
-            rest, held_line = settle(wt, pin, m["files"])
-            if held_line:
-                print(held_line)
-            carry(wt, pin, rest)
+            rest, lines, _ = settle(wt, pin, m["files"])
+            for ln in lines:  # stderr: status --json prints one object
+                print(ln, file=sys.stderr)
+            carry(wt, pin, None if line else rest)
         refused = refused or line
     return refused
 
@@ -333,23 +356,17 @@ def cmd_run(a: argparse.Namespace) -> int:
     if line := leftover(a.worktree or os.getcwd()):  # whether Codex is up or not
         print(line)
         return 5
-    st = status()
-    if not st["available"]:
-        print(f"fallback: Opus: {st['reason']}")
-        return 3
     wt = git_out(a.worktree or os.getcwd(), "rev-parse", "--show-toplevel")
     if not wt:
         print("astra: not inside a git worktree")
         return 2
+    st = status(wt)  # submodules, a git config in the worktree, .astra/
+    if not st["available"]:
+        print(f"fallback: Opus: {st['reason']}")
+        return 3
     if markers(wt, live=True):
         print("astra: a run is still going in this worktree; nothing started")
         return 4
-    if has_submodules(wt):  # git would run code from a submodule's git dir
-        print("fallback: Opus: the repository has submodules")
-        return 3
-    if config_in_tree(wt):  # Codex could add a filter the runner's git runs
-        print("fallback: Opus: the git config includes a file in the worktree")
-        return 3
     try:
         with open(a.prompt_file, encoding="utf-8") as f:
             prompt = f.read()
@@ -371,8 +388,18 @@ def cmd_run(a: argparse.Namespace) -> int:
     branch = git_out(wt, "branch", "--show-current")
     pin, roots = pinned(wt), hook_roots(wt)
     hooks_before, files_before = snapshot(roots), dirty(wt, pin)
-    for p in carried(wt, pin):  # an earlier run's uncommitted paths count as changed
+    pair = os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md")
+    # The AGENTS.md the runner just wrote holds no one's edits.
+    gen = () if agents_md(*pair, check=True, root=wt)[0] else ("AGENTS.md",)
+    ignored_before = ignored_state(wt, pin)
+    again, stale = carried(wt, pin)
+    for p in again:  # an earlier run's uncommitted paths count as changed
         files_before.pop(p, None)
+    if stale:
+        print(
+            "astra: changed since the last run left them, so not committed as "
+            f"Codex's: {', '.join(stale[:8])}"
+        )
     dotgit = None
     if os.path.isfile(os.path.join(wt, ".git")):
         with open(os.path.join(wt, ".git"), "rb") as f:
@@ -390,13 +417,18 @@ def cmd_run(a: argparse.Namespace) -> int:
             "files": files_before,
         },
     )
-    plan = os.path.join(os.path.dirname(os.path.abspath(a.prompt_file)), "plan.md")
-    plan_before = digest(plan)
+    # A planner's fix pass may answer every item in changes.md alone.
+    folder = os.path.dirname(os.path.abspath(a.prompt_file))
+    notes = [os.path.join(folder, n) for n in ("plan.md", "changes.md")]
+    notes_before = [digest(n) for n in notes]
     codex_home = os.path.dirname(global_pair()[1])
-    effort = a.effort or EFFORT.get(a.role, "high")
-    keep = tuple(os.path.join(wt, p) for p in ignored(wt, pin))
+    effort, model = a.effort or EFFORT.get(a.role, "high"), a.model or MODEL_ID
+    # Read-only to Codex: ignored settings, and the held kind of file that
+    # held the user's edits before the run (hold_back could not put it back).
+    ro = [*ignored(wt, pin), *(p for p in files_before if held(p) and p not in gen)]
+    keep = tuple(dict.fromkeys(os.path.join(wt, p) for p in ro))
     argv = [
-        "bwrap",
+        st["bwrap"],
         *astra_mask.outer_args(wt, st["codex"], codex_home, keep),
         "--",
         st["codex"],
@@ -408,7 +440,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         "approval_policy=never",
         "-c",
         f"model_reasoning_effort={effort}",
-        *(["-m", a.model] if a.model else []),
+        *("-m", model),
         "--json",
         "-",
     ]
@@ -446,9 +478,24 @@ def cmd_run(a: argparse.Namespace) -> int:
     refused = hooks_changed(hooks_before, roots, wt, dotgit, "Codex")
     with contextlib.suppress(OSError):
         os.unlink(marker)
-    rest, held_line = settle(wt, pin, files_before)
-    if held_line:
-        print(held_line)
+    rest, lines, kept = settle(wt, pin, files_before, gen)
+    ignored_after = ignored_state(wt, pin)
+    odd = sorted(
+        p
+        for p in {*ignored_before, *ignored_after}
+        if ignored_before.get(p) != ignored_after.get(p)
+        and not steering(p)
+        and not never_stage(p, patterns())
+    )
+    if odd:
+        lines.append(
+            "astra: Codex changed git-ignored files that no commit or diff "
+            "shows; read them before the project's checks run them: "
+            + ", ".join(odd[:8])
+            + (f" and {len(odd) - 8} more" if len(odd) > 8 else "")
+        )
+    for ln in lines:
+        print(ln)
     if refused:
         code, line = 5, refused
     elif timed_out:
@@ -468,30 +515,36 @@ def cmd_run(a: argparse.Namespace) -> int:
         why = (err.strip().splitlines() or [""])[-1][:200]
         code, line = 4, f"astra: codex failed (exit {rc}) {why}".rstrip()
     elif a.role == "planner":  # the plan is a workflow note: written, not committed
-        changed_plan = digest(plan) not in (None, plan_before)
-        code = 0 if changed_plan else 4
+        wrote = [n for n, d in zip(notes, notes_before, strict=True) if digest(n) != d]
+        code = 0 if wrote else 4
         line = (
-            f"astra planned: {plan}"
-            if changed_plan
-            else f"astra: the plan was not written: {plan}"
+            f"astra planned: {', '.join(wrote)}"
+            if wrote
+            else f"astra: the plan was not written: {notes[0]}"
         )
     else:
         code, line = commit(wt, pin, rest)
-        if code == 4 and line == NO_CHANGE and held_line:
+        if (
+            code == 4
+            and line == NO_CHANGE
+            and any(ln.startswith("astra: held back") for ln in lines)
+        ):
             code, line = 0, "astra built: nothing to commit; all of it is held back"
     if a.role != "planner":
         left = dirty(wt, pin)
-        carry(wt, pin, None if code == 0 else [p for p in rest if p in left])
+        done = code in (0, 5)  # a refused run's files wait for a review
+        carry(wt, pin, None if done else [p for p in rest if p in left])
     row = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "role": a.role,
         "worktree": wt,
         "branch": branch,
-        "model": a.model or MODEL_NAME,
+        "model": MODEL_NAME if model == MODEL_ID else model,
         "effort": effort,
         "head_before": before,
         "head_after": (after := git_out(wt, "rev-parse", "HEAD", pin=pin)),
         "patch_id": patch_id(wt, pin) if code == 0 and after != before else "",
+        "held": kept,
         "tokens": tokens,
         "seconds": round(time.time() - start, 1),
         "exit": code,
@@ -507,7 +560,7 @@ def cmd_status(a: argparse.Namespace) -> int:
     """A killed run's hooks are checked first: the session runs status before
     any planner, builder or fixer, on Codex or on Opus."""
     refused = leftover(a.worktree or os.getcwd())
-    st = status()
+    st = status(worktree_of(a.worktree or os.getcwd()))
     if a.json:
         print(json.dumps({**st, "refused": refused}))
     else:
@@ -565,6 +618,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--dir")
     g.add_argument("--global", dest="globally", action="store_true")
     a = ap.parse_args(argv)
+    # Before any git, bwrap or codex runs: nothing Codex planted on PATH.
+    os.environ["PATH"] = safe_path(getattr(a, "worktree", None) or os.getcwd())
     cmds = {"status": cmd_status, "run": cmd_run, "built-by": cmd_built_by}
     return {**cmds, "agents-md": cmd_agents}[a.cmd](a)
 

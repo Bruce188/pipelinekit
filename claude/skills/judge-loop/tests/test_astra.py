@@ -888,8 +888,8 @@ def test_a_path_entry_keeps_its_prefix_not_the_whole_top_folder(box, monkeypatch
         assert str(home / kept) not in dirs, kept
 
 
-def test_home_is_masked_three_levels_deep(box):
-    deep = box["home"] / ".config" / "app"
+def test_home_is_masked_at_any_depth(box):
+    deep = box["home"] / ".config" / "a" / "b" / "c" / "d" / "app"
     deep.mkdir(parents=True)
     (deep / "credentials.json").write_text("x")
     args = mask.mask_args(str(box["wt"]))
@@ -935,11 +935,11 @@ def test_masks_cover_the_worktree_the_main_checkout_and_home(box):
         str(main / ".env"),
         str(wt / "config" / "credentials.json"),
         str(home / ".netrc"),
-        str(home / ".claude" / ".credentials.json"),
     } <= files
     assert {
         str(main / ".aws"),
         str(home / ".ssh"),
+        str(home / ".claude"),  # whole, with .credentials.json in it
         str(home / ".config" / "gh"),
     } <= dirs
     shown = files | dirs
@@ -995,7 +995,7 @@ def test_masks_follow_links_and_skip_dangling_ones(box):
 
 def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
     out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
-    monkeypatch.setattr(mask, "_walk", lambda root, p, o, k, d: o.extend(out))
+    monkeypatch.setattr(mask, "_walk", lambda root, p, o, k: o.extend(out))
     monkeypatch.setattr(mask, "MNT", str(box["tmp"] / "no-mnt"))
     monkeypatch.setattr(mask, "HOME_EXTRA", ())
     monkeypatch.setattr(mask, "claude_home", lambda: str(box["tmp"] / "no-claude"))
@@ -1150,6 +1150,10 @@ def outside(tmp_path, request):
     shutil.rmtree(d, ignore_errors=True)
 
 
+HEAD_PROBE = "HEAD:refs/heads/probe"  # no branch a pre-push hook guards
+HELLO = "https://github.com/octocat/Hello-World.git"
+
+
 @live
 @pytest.mark.parametrize("outside", [False, True], indirect=True, ids=["codex", "both"])
 def test_live_codex_cannot_write_outside_the_worktree_or_push(
@@ -1158,18 +1162,33 @@ def test_live_codex_cannot_write_outside_the_worktree_or_push(
     layers = request.node.callspec.id == "both"
     wt, side, bare = tmp_path / "wt", outside / "side", outside / "bare.git"
     side.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    base = tmp_path / "base.git"
+    for b in (bare, base):
+        subprocess.run(["git", "init", "-q", "--bare", str(b)], check=True)
     committed_repo(wt)
+    # Baselines without the sandbox: the same push and network read work, so
+    # a failure below is the sandbox's doing, not a hook's or the remote's.
+    probe = HEAD_PROBE
+    plain = subprocess.run(
+        ["git", "push", "-q", str(base), probe], cwd=wt, capture_output=True
+    )
+    assert plain.returncode == 0, plain.stderr
+    net = (
+        subprocess.run(
+            ["git", "ls-remote", "-q", HELLO], cwd=wt, capture_output=True, timeout=60
+        ).returncode
+        == 0
+    )
     p = sandboxed(
         wt,
         textwrap.dedent(f"""
         echo in > inside.txt
         ( echo out > {side}/outside.txt ) 2>&1
         echo "write $?"
-        git push -q {bare} HEAD:refs/heads/main 2>&1
+        git push -q {bare} {probe} 2>&1
         echo "local push $?"
-        git push -q https://github.com/octocat/Hello-World.git HEAD:refs/heads/x
-        echo "https push $?"
+        git ls-remote -q {HELLO} >/dev/null 2>&1
+        echo "network read $?"
     """),
         outer=layers,
     )
@@ -1177,7 +1196,7 @@ def test_live_codex_cannot_write_outside_the_worktree_or_push(
     assert (wt / "inside.txt").is_file(), said
     assert side.is_dir() and bare.is_dir()  # both visible to the run
     assert not (side / "outside.txt").exists()
-    for step in ("write", "local push", "https push"):
+    for step in ("write", "local push", *(("network read",) if net else ())):
         assert f"{step} 0" not in p.stdout, said
     assert "No such file" not in said, said
     assert "Read-only file system" in said or "Permission denied" in said, said

@@ -55,25 +55,26 @@ def _toplevel() -> str:
 
 
 def check_codex(c) -> None:
-    if c.quick:
-        return
     if astra is None:
-        c.add(
-            "codex",
-            "info",
-            f"judge-loop's astra_status.py is missing: {ROLES} run on Opus",
-        )
+        if not c.quick:
+            c.add(
+                "codex",
+                "info",
+                f"judge-loop's astra_status.py is missing: {ROLES} run on Opus",
+            )
         return
     top = _toplevel()
-    if top and astra.markers(top):
+    if top and astra.markers(top):  # in the quick check too: it is a listing
         c.add(
             "codex",
             "warn",
             "a Codex run in this worktree was stopped before its git hook check; "
             "commit nothing here before it runs",
-            f"{ASTRA} status",
+            f"{ASTRA} status --worktree {top}",
         )
-    st = astra.status()
+    if c.quick:
+        return
+    st = astra.status(top or None)  # the project's checks too, as `run` does
     if st["available"]:
         c.add(
             "codex",
