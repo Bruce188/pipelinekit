@@ -4,7 +4,7 @@
 [![CI](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml/badge.svg)](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml)
 
 A small Claude Code config kit. It contains guard hooks, permission rules,
-global git hooks, a few skills, three agents, a short `CLAUDE.md` template, and
+global git hooks, a few skills, four agents, a short `CLAUDE.md` template, and
 an installer that copies them into `~/.claude` while leaving everything else in that
 directory alone.
 
@@ -16,7 +16,10 @@ the [CHANGELOG](CHANGELOG.md).
 
 One thing it adds is the judge loop: a change that is more than a small fix is
 planned and built on Opus (`kit-planner`, `kit-builder`) and scored by
-fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
+fresh Opus judges (`kit-judge`) until it reaches 10 out of 10. The strongest
+model, Fable (`kit-strong-judge`), judges only when the judges disagree, the
+risk is medium or high, the change touches a high-risk path, or it is a
+release PR. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 
@@ -71,7 +74,7 @@ off. Every rule id is in
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
 | `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
 
 ### CLAUDE.md template
 
@@ -98,11 +101,13 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
 | `Judges: correctness, tests` | The judges of the panel |
+| `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
+| `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
-replaces held one. The loop needs both a Fable and an Opus model; an account
+replaces held one. The loop needs both an Opus and a Fable model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 
@@ -116,14 +121,15 @@ before the update with
 
 ### Agents
 
-The installer puts three agents into `~/.claude/agents/`, and the `judge-loop`
+The installer puts four agents into `~/.claude/agents/`, and the `judge-loop`
 skill starts them:
 
 | Agent | Model | What it does |
 |-------|-------|--------------|
 | `kit-planner` | Opus | Writes the plan of a change and fixes the judges' items in it; it reads and writes files and runs nothing |
 | `kit-builder` | Opus | Builds the judged plan on the work branch, failing test first, runs the checks, commits, and fixes the judges' items |
-| `kit-judge` | Fable | Scores a plan or a build from one angle; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-judge` | Opus | Scores a plan or a build from one angle, with win and risk; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-strong-judge` | Fable | The same judge on the strongest model, started only on disagreement, medium or high risk, a high-risk path or a release PR |
 
 ### MCP servers
 
@@ -149,11 +155,12 @@ bash scripts/install.sh            # add --no-serena to skip serena, --git-hooks
 You can safely run the installer again to update. It:
 
 1. copies the hooks, git hooks, skills, the agents `kit-planner` (Opus),
-   `kit-builder` (Opus) and `kit-judge` (Fable, read-only) and
+   `kit-builder` (Opus), `kit-judge` (Opus, read-only) and `kit-strong-judge`
+   (Fable, read-only) and
    `config/never-stage.txt` into `~/.claude`, overwriting them in place without
    moving the directory. A copy of your own under
    `~/.claude/skills/frontend-design`, or an agent file of your own with one of
-   the three names, that differs from the kit's is moved to
+   the four names, that differs from the kit's is moved to
    `~/.claude/pipelinekit/backup/` once; other files in `~/.claude/agents/` are
    left alone;
 2. removes skills, hooks and the agent that earlier 0.1.0 builds installed
@@ -210,7 +217,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, four agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](CHANGELOG.md) lists every removed file.
 

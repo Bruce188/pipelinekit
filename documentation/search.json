@@ -20,7 +20,7 @@
   {
     "title": "pipelinekit documentation",
     "slug": "index",
-    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, nine skills, three agents, a short CLAUDE.md template, and an installer that copies…",
+    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, nine skills, four agents, a short CLAUDE.md template, and an installer that copies…",
     "quadrant": "explanation"
   },
   {
@@ -28,6 +28,12 @@
     "slug": "installation",
     "excerpt": "Install pipelinekit into ~/.claude, or another CLAUDE_HOME, by running one script.",
     "quadrant": "how-to"
+  },
+  {
+    "title": "Swarm rules",
+    "slug": "swarm",
+    "excerpt": "A swarm is several agents working on one goal at the same time. The kit holds a swarm to three rules: no fixed number of workers, workflows rather than roles, and only work that already proves itself…",
+    "quadrant": "explanation"
   },
   {
     "title": "Upgrading from 0.0.1",

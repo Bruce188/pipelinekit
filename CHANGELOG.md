@@ -156,19 +156,20 @@ kit used to ship, so those parts are gone.
 
 ### Agents
 
-- Three agents in `claude/agents/`, installed to `~/.claude/agents/`:
+- Four agents in `claude/agents/`, installed to `~/.claude/agents/`:
   `kit-planner` (model `opus`) writes a plan, `kit-builder` (model `opus`)
   builds it failing test first and commits on the work branch, `kit-judge`
-  (model `fable`, tools `Read, Grep, Glob`) scores a plan or a build with one
-  JSON object.
+  (model `opus`, tools `Read, Grep, Glob`) scores a plan or a build with one
+  JSON object, and `kit-strong-judge` (model `fable`, the same tools and text)
+  judges only when the judge loop calls T3.
 - The installer moves an agent file of your own with one of those names to
   `~/.claude/pipelinekit/backup/` once and prints where; a link of that name is
   removed without touching its target. Other agents are left alone. Its last
   line says to start a new session to load the agents. When your own file
   cannot be backed up, the installer stops with one line and leaves the file
   as it was.
-- `/kit` fails when an agent file is missing or `kit-judge.md` allows more than
-  reading, and lists an edited agent file under "Changes since install".
+- `/kit` fails when an agent file is missing or `kit-judge.md` or
+  `kit-strong-judge.md` allows more than reading, and lists an edited agent file under "Changes since install".
 
 ### Judge loop
 
@@ -179,6 +180,14 @@ kit used to ship, so those parts are gone.
   user experience), until each gives 10 within a round budget.
   `claude/skills/judge-loop/loop.py` keeps the state under `docs/loops/` and
   says what comes next; `docs/loops/` is on the never-stage list.
+- Tiered review: judges run on Opus and answer three questions with `win`
+  (H/M/L) and `risk` (L/M/H), both on the scorecard; low risk means the exact
+  diff can ship as it is, never green CI alone. `loop.py round` calls the
+  strongest model (`kit-strong-judge`, Fable) only on disagreement, medium or
+  high risk, a path of the project's `High risk:` line or a release PR, and
+  prints why, or that the loop ends without it. `Second family: codex` adds a
+  Codex judge and stops the loop when Codex is not installed. `/kit` shows the
+  project's `High risk:` line. A new docs page states the swarm rules.
 - The `CLAUDE.md` template gains a "Plan, build, judge" section with the rules
   for every agent it starts: read a file whole once or search first, read
   nothing twice, keep output short, return a JSON form or at most 15 lines.
