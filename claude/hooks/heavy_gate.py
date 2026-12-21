@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import fcntl
 import json
 import math
@@ -28,6 +29,7 @@ LOAD_LIMIT = {1: 10, 2: 16}
 LOAD_TIMEOUT = 15 * 60
 HHMM = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 WINDOW = re.compile(f"({HHMM})-({HHMM})")
+ACTIVE = "PIPELINEKIT_HEAVY_ACTIVE"  # names the running gate's marker file
 
 
 def read_config(path: Path) -> dict:
@@ -122,10 +124,14 @@ def try_lock(file: BinaryIO) -> bool:
         return False
 
 
+def heavy_dir() -> Path:
+    return Path(kitlog.state_dir()) / "heavy"
+
+
 @contextlib.contextmanager
 def pool():
     """Serialize the snapshot and handoff, never the job or the retry sleep."""
-    root = Path(kitlog.state_dir()) / "heavy"
+    root = heavy_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock_file(root / "pool") as control, contextlib.ExitStack() as stack:
         fcntl.flock(control, fcntl.LOCK_EX)
@@ -240,22 +246,56 @@ def acquire() -> BinaryIO:
                     ticket.write(why.encode())
                     ticket.flush()
                     record("gate.wait", f"{why}, waited {elapsed}")
-                    # An agent behind a Bash tool sees why it is waiting.
-                    print(f"heavy_gate.py: waiting ({why})", file=sys.stderr, flush=True)
+                    # An agent behind a Bash tool sees why it is waiting. A closed
+                    # stderr is no reason to stop waiting.
+                    with contextlib.suppress(OSError):
+                        note = f"heavy_gate.py: waiting ({why})"
+                        print(note, file=sys.stderr, flush=True)
                 previous, last = why, now
             sleep(1)
 
 
-def run(command: list[str]) -> int:
+def enclosing() -> bool:
+    """Whether the gate named in ACTIVE still runs. Its marker stays locked
+    while it does, so a process the command left running queues again."""
+    name = os.environ.get(ACTIVE, "")
+    if not re.fullmatch(r"active-\w+", name):
+        return False
+    path = heavy_dir() / name
+    with contextlib.suppress(OSError):
+        if path.is_file():
+            with lock_file(path) as marker:
+                if not try_lock(marker):
+                    return True
+                path.unlink()  # left by a gate that was killed
+    return False
+
+
+def die_with_gate(gate: int) -> None:
+    """Kill the command when the gate dies, even by SIGKILL, so it never runs
+    without the slot.
+
+    ponytail: Linux only (prctl); elsewhere a killed gate leaves it running.
+    """
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError, AttributeError):
+            ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PDEATHSIG
+        if os.getppid() != gate:  # the gate died before prctl
+            os.kill(os.getpid(), signal.SIGKILL)
+
+
+def run(command: list[str], env: dict[str, str]) -> int:
     """Run the command as a child, so the slot stays with the gate.
 
     The command cannot drop it by closing descriptors, and nothing it leaves
     running keeps it. Signals go on to the command; its exit status comes back.
     """
-    env = dict(os.environ, PIPELINEKIT_HEAVY_ACTIVE="1")
+    gate = os.getpid()
     try:
         # Popen restores SIGPIPE, which Python ignores, before the command starts.
-        child = subprocess.Popen(command, env=env)
+        child = subprocess.Popen(
+            command, env=env, preexec_fn=lambda: die_with_gate(gate)
+        )
     except OSError as exc:
         print(f"heavy_gate.py: {exc.strerror}", file=sys.stderr)
         return 127 if isinstance(exc, FileNotFoundError) else 126
@@ -276,15 +316,23 @@ def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[0] != "--":
         print("usage: heavy_gate.py -- COMMAND [ARG ...] | status", file=sys.stderr)
         return 2
+    env = dict(os.environ)
     with contextlib.ExitStack() as locks:
-        if os.environ.get("PIPELINEKIT_HEAVY_ACTIVE") != "1":
+        if not enclosing():
+            env.pop(ACTIVE, None)
             try:
                 locks.enter_context(acquire())
+                # Nested gates run on this slot while this gate holds the marker.
+                marker = locks.enter_context(
+                    tempfile.NamedTemporaryFile(dir=heavy_dir(), prefix="active-")
+                )
+                fcntl.flock(marker, fcntl.LOCK_EX)
+                env[ACTIVE] = os.path.basename(marker.name)
             except OSError:
                 record("gate.bypass", "lock directory unavailable")
             with contextlib.suppress(OSError):
                 os.setpriority(os.PRIO_PROCESS, 0, 19)
-        return run(argv[1:])
+        return run(argv[1:], env)
 
 
 if __name__ == "__main__":

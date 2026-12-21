@@ -70,7 +70,8 @@ kit used to ship, so those parts are gone.
   new starts; running jobs finish, so the number of running jobs drops as they
   end.
 - The gate holds the slot itself while the command runs as its child, so a
-  process the job leaves behind never keeps a slot. Waiting jobs start in
+  process the job leaves behind never keeps a slot or skips the queue, and on
+  Linux the command ends when the gate is killed. Waiting jobs start in
   arrival order and print why they wait. bash-guard checks commands run through
   the gate and refuses git, gh, docker, curl, wget and database clients there.
 - Projects can set quiet windows in `.pipelinekit.json`. Heavy jobs also wait

@@ -180,20 +180,24 @@ def unwrap(seg: list[str]) -> tuple[list[str], bool]:
         if name == GATE and seg[i + 1 : i + 2] == ["--"]:
             i, gated = i + 2, True
             continue
-        if PYTHON.match(name):
-            if seg[i + 1 : i + 3] and os.path.basename(seg[i + 1]) == GATE:
-                if seg[i + 2 : i + 3] == ["--"]:
-                    i, gated = i + 3, True
-                    continue
-            elif any(
-                os.path.basename(a) == GATE and b == "--"
-                for a, b in zip(seg[i + 1 :], seg[i + 2 :])
-            ):
-                raise Block(
-                    f"start the heavy-job gate as `python3 PATH/{GATE} -- COMMAND`"
-                    " so the guard can check the command",
-                    "gate.form",
-                )
+        if (
+            PYTHON.match(name)
+            and seg[i + 1 : i + 2]
+            and os.path.basename(seg[i + 1]) == GATE
+            and seg[i + 2 : i + 3] == ["--"]
+        ):
+            i, gated = i + 3, True
+            continue
+        # Any other launcher (python options, uv run, ...) would hide the command.
+        if any(
+            os.path.basename(a) == GATE and b == "--"
+            for a, b in zip(seg[i + 1 :], seg[i + 2 :], strict=False)
+        ):
+            raise Block(
+                f"start the heavy-job gate as `python3 PATH/{GATE} -- COMMAND`"
+                " so the guard can check the command",
+                "gate.form",
+            )
         break
     return seg[i:], gated
 

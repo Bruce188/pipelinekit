@@ -325,6 +325,9 @@ def test_heavy_gate_keeps_every_direct_block(env, gate, inner):
         (f"{GATE_PY} psql -c 'select 1'", "block"),
         ("python3 -X dev /h/heavy_gate.py -- make test", "block"),
         ("python3 - /h/heavy_gate.py -- cat", "block"),
+        ("uv run /h/heavy_gate.py -- git push --force origin feat", "block"),
+        ("uv run python3 /h/heavy_gate.py -- make test", "block"),
+        ("nice -n 5 /h/heavy_gate.py -- git push --force origin feat", "block"),
         (f"{GATE_PY} make test", "allow"),
         (f"{GATE_PY} claude -p --agent kit-judge", "allow"),
         (f"{GATE_PY} bash -c 'make test'", "allow"),
@@ -552,7 +555,8 @@ def test_every_refusal_has_a_rule_id():
     assert len(rules) >= 27
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
-        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "parse", "gate"), rule
+        groups = ("git", "docker", "fetch", "sql", "parse", "gate")
+        assert rule.split(".")[0] in groups, rule
     assert len(git_hook_rules()) == 13, git_hook_rules()
 
 

@@ -38,7 +38,7 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
         assert f'{gate}" -- {cmd}' in template
         stub = tmp_path / cmd.split()[0]
         stub.write_text(
-            '#!/bin/sh\ntest "$PIPELINEKIT_HEAVY_ACTIVE" = 1 || exit 5\n'
+            '#!/bin/sh\ntest -n "$PIPELINEKIT_HEAVY_ACTIVE" || exit 5\n'
             'echo "$@"\ncat\n'
         )
         stub.chmod(0o755)
@@ -55,6 +55,9 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
     for name, args in (
         ("judge-loop", "claude -p --agent kit-builder"),
         ("judge-loop", "claude -p --agent kit-judge"),
+        # --agents fallback: no kit agent name, the prompt names the agent file
+        ("judge-loop", "claude -p --model opus"),
+        ("judge-loop", "claude -p --model fable"),
         ("ship", "claude -p"),
         ("ship", "codex exec -"),
     ):
@@ -65,7 +68,10 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
             "ship": 'python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py"',
         }[name]
         command = f"{gate_call} -- {args}"
-        assert f"`{command}`" in (skill / "SKILL.md").read_text()
+        text = (skill / "SKILL.md").read_text()
+        assert f"`{command}`" in text
+        # A Bash timeout would stop a job the gate holds back.
+        assert "`run_in_background`" in text
         expanded = command.replace("${CLAUDE_SKILL_DIR}", str(skill))
         expanded = expanded.replace("~/.claude", str(home))
         result = subprocess.run(

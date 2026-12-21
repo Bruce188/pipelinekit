@@ -494,6 +494,14 @@ GUARD_PROBES = (
         "curl into sh",
     ),
     ("sql", "psql", 'psql -c "DROP TABLE t"', "ask", "DROP TABLE through psql"),
+    # The args of the guard entry whose `if` matches heavy_gate.py commands.
+    (
+        "gate",
+        "heavy-gate",
+        "python3 ~/.claude/hooks/heavy_gate.py -- git push --force origin x",
+        "block",
+        "git push behind the heavy-job gate",
+    ),
 )
 
 

@@ -282,6 +282,8 @@ def test_two_projects_share_slots_and_downgrade_counts_both(low_load, config, tm
         wait_for(lambda: "queue 1" in status())
         assert "slots in use 2/2" in status() and not third()
         mode(config, 4, 15, 1)
+        time.sleep(1.2)  # running jobs finish after a downgrade
+        assert "slots in use 2/1" in status() and not third()
         jobs[0].communicate(b"\n", timeout=5)
         wait_for(lambda: "slots in use 1/1" in status())
         time.sleep(1.2)  # let the waiter recheck the downgraded limit
@@ -425,3 +427,76 @@ def test_an_earlier_waiter_goes_first(gate, config, monkeypatch, capsys):
     assert len(waits) == 1 and ", queue," in waits[0]
     assert capsys.readouterr().err == "heavy_gate.py: waiting (queue)\n"
     assert events()[-1]["rule"] == "gate.resume"
+
+
+def test_a_closed_stderr_does_not_skip_the_wait(low_load, tmp_path):
+    (tmp_path / ".pipelinekit.json").write_text(
+        '{"quiet_windows":["00:00-23:59","23:59-00:01"]}'
+    )
+    read, write = os.pipe()
+    os.close(read)
+    job = subprocess.Popen(
+        [str(GATE), "--", "touch", "ran"], stderr=write, stdout=subprocess.DEVNULL
+    )
+    os.close(write)
+    try:
+        wait_for(lambda: "queue 1" in slots_in_use())
+        time.sleep(1.2)
+        assert job.poll() is None and not Path("ran").exists()
+    finally:
+        job.kill()
+        job.wait(timeout=5)
+    assert all(e["rule"] != "gate.bypass" for e in events())
+
+
+def test_a_process_left_running_queues_once_its_gate_ends(low_load):
+    later = (
+        "import subprocess,sys,time; from pathlib import Path\n"
+        "while not Path('go').exists(): time.sleep(0.05)\n"
+        "subprocess.run([sys.argv[1], '--', 'touch', 'nested-ran'])"
+    )
+    code = (
+        "import subprocess,sys; subprocess.Popen([sys.executable, '-c',"
+        f" {later!r}, sys.argv[1]], start_new_session=True)"
+    )
+    first = [str(GATE), "--", sys.executable, "-c", code, str(GATE)]
+    assert subprocess.run(first, stdout=subprocess.DEVNULL, timeout=6).returncode == 0
+    holder = subprocess.Popen(
+        [str(GATE), "--", sys.executable, "-c", "input()"], stdin=subprocess.PIPE
+    )
+    try:
+        wait_for(lambda: "slots in use 1/1" in slots_in_use())
+        Path("go").touch()
+        wait_for(lambda: "queue 1" in slots_in_use())
+        assert not Path("nested-ran").exists()
+        holder.communicate(b"\n", timeout=5)
+        wait_for(Path("nested-ran").exists)
+    finally:
+        holder.kill()
+        holder.wait(timeout=5)
+
+
+def gone(pid):
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return stat.rpartition(")")[2].split()[0] == "Z"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl")
+def test_killing_the_gate_ends_its_command_with_the_slot(low_load):
+    code = "import os,time; open('pid', 'w').write(str(os.getpid())); time.sleep(30)"
+    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", code])
+    try:
+        wait_for(lambda: Path("pid").exists() and Path("pid").read_text())
+        pid = int(Path("pid").read_text())
+        job.kill()
+        job.wait(timeout=5)
+        wait_for(lambda: gone(pid))
+        assert "slots in use 0/1" in slots_in_use()
+    finally:
+        job.kill()
+        job.wait(timeout=5)
+        with contextlib.suppress(ValueError, OSError):
+            os.kill(int(Path("pid").read_text()), signal.SIGKILL)
