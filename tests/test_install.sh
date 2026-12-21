@@ -94,7 +94,8 @@ assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
+assert start["matcher"] == "startup|resume"
+assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
@@ -164,6 +165,12 @@ PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# On resume only Claude gets a reminder.
+echo '{"source":"resume"}' | "$CLAUDE_HOME/hooks/session-check.py" | python3 -c '
+import json, sys
+out = json.load(sys.stdin)
+assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in out
+'
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"

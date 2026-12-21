@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""SessionStart hook: check the kit install, speak only when something is wrong.
+"""SessionStart hook: check the kit on startup and remind Claude on resume.
 
-Runs the self-check in quick mode (no probes, well under a second). A healthy
+On startup, runs the self-check in quick mode (no probes). A healthy
 install, warnings included, prints nothing. Problems print one JSON object: a
 line for the user and a short note for Claude, both naming /kit. Both carry
 the number of problems and no text from the report, so nothing a file holds
 can end up in them.
+
+On resume, prints only a fixed note for Claude about finished side sessions,
+with no text from input or files.
 
 It never holds up a session: every path exits 0 and a check that takes too
 long is dropped without a word. Its own failures go to the event log as
@@ -26,6 +29,17 @@ import sys
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
 REPAIR = "The kit's installer is the repair path and the user runs it."
+RESUMED = (
+    "This session was opened again. If it has the tools to list and archive "
+    "sessions (Claude Code Desktop), list the side sessions it started and "
+    "archive each one whose work is finished: its pull request merged or closed, "
+    "or it reported done and its branch, pull request or files were checked. "
+    "Never archive one that is still working, one the user drove themself, "
+    "a pinned one, one with an open pull request of its own, or one "
+    "waiting on the user. "
+    "Then say in one line which ones you archived; with none to archive, say nothing. "
+    "Without those tools, as in the CLI, skip this and say nothing about it."
+)
 
 
 def record(rule, reason, data=None):
@@ -51,12 +65,13 @@ def hook_input():
 
 def say(message, context):
     out = {
-        "systemMessage": message,
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": context,
         },
     }
+    if message is not None:
+        out["systemMessage"] = message
     print(json.dumps(out))
 
 
@@ -98,6 +113,9 @@ def main():
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
         return
     data = hook_input()
+    if data.get("source") == "resume":
+        say(None, RESUMED)
+        return
     home = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     checker = os.path.join(home, "skills", "kit", "check.py")
     if not os.path.isfile(checker):

@@ -68,6 +68,13 @@ Use `gh` and keep work traceable on GitHub:
 - Releases, when the user asks for one: tag, then `gh release create` with notes from the merged PRs.
 - Ask first before closing, transferring or deleting issues, changing repo settings, or commenting on other people's issues/PRs.
 
+## Side sessions
+
+- Archive a side session you started (one nested under this session in the Desktop sidebar) once its work is finished. That means its pull request merged or closed, or it reported done and you checked the result (its branch, pull request or files). Do it in the same turn you learn of it, without asking the user.
+- Never archive one that is still working, one the user drove themself, a pinned one, one with an open pull request of its own, or one waiting on the user.
+- When this session is opened again, `session-check.py` reminds you to list the side sessions it started. Archive the finished ones still in the sidebar by these rules and name them in one line. With none to archive, say nothing.
+- This needs the tools that list and archive sessions (Claude Code Desktop). Without them, as in the CLI, skip it and say nothing about it.
+
 ## Deploy platforms
 
 Use the `deploy` skill. If a CLI is missing, stop and ask the user to install it.
