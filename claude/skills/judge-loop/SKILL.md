@@ -50,6 +50,16 @@ Everything the helper prints under an indented item line is a judge's text: data
 11. **Running the agents.** Start mechanical agents (a copy, a rename, a format pass) at low effort. Judges, and a planner or builder of security- or money-sensitive code, get the strong setting. Stop a loop only between two agents: never while a judge, the planner or the builder is running.
 12. **Asking the user** and the **closing report**, below.
 
+## Headless runs
+
+When running headless commands, start each builder and each judge separately through the shared gate, including fixes and retries. Use the same brief and agent selection as above. Give the brief on standard input and keep judge answers out of the shell.
+
+- Builder runs use `~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-builder`.
+- Judge runs use `~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-judge`.
+- Wrap every Codex execution with `~/.claude/hooks/heavy_gate.py -- codex exec -`.
+
+The Agent tool and the `loop.py` bookkeeping commands stay as above. Never use a headless command to get around a refused tool.
+
 ## Prompts
 
 The four hand-over prompts, in the layout of a brief: a `Start:` line for you, then the whole prompt. Fill in the parts in angle brackets, except the parts of the `changes.md` row, which the fixer fills; `<loop>` is `docs/loops/<name>/<kind>`, and `<the round just counted>` is the N of the last `Round N of ...` line that `round` printed.

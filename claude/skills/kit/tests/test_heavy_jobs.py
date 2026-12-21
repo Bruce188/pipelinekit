@@ -1,0 +1,75 @@
+"""The installed skills and global instructions use the same heavy-job gate."""
+
+import os
+import shlex
+import subprocess
+
+from check_fixtures import check
+
+
+def test_installed_status_and_self_check(kit):
+    home = kit["home"]
+    gate = home / "hooks/heavy_gate.py"
+    assert os.access(gate, os.X_OK)
+    skill = (home / "skills/kit/SKILL.md").read_text()
+    assert "/kit status" in skill
+    assert 'python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py" status' in skill
+    result = subprocess.run(
+        [str(gate), "status"],
+        cwd=kit["root"],
+        env=dict(kit["env"], PIPELINEKIT_GHELPER_CONFIG="/dev/null"),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "tier" in result.stdout and "slots in use 0/1" in result.stdout
+    assert "queue 0" in result.stdout
+    gate.unlink()
+    rc, out = check(kit, "--quick")
+    assert rc == 1 and "hook helper missing: heavy_gate.py" in out
+
+
+def test_headless_commands_run_through_installed_gate(kit, tmp_path):
+    home = kit["home"]
+    template = (home / "CLAUDE.md").read_text()
+    gate = home / "hooks/heavy_gate.py"
+    for cmd in ("claude -p", "codex exec"):
+        assert f'{gate}" -- {cmd}' in template
+        stub = tmp_path / cmd.split()[0]
+        stub.write_text(
+            '#!/bin/sh\ntest "$PIPELINEKIT_HEAVY_ACTIVE" = 1 || exit 5\n'
+            'echo "$@"\ncat\n'
+        )
+        stub.chmod(0o755)
+    (tmp_path / "sitecustomize.py").write_text(
+        "import os\nos.getloadavg=lambda:(0,0,0)"
+    )
+    env = dict(
+        kit["env"],
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+        PYTHONPATH=str(tmp_path),
+        PIPELINEKIT_GHELPER_CONFIG="/dev/null",
+    )
+    env.pop("PIPELINEKIT_HEAVY_ACTIVE", None)
+    for name, args in (
+        ("judge-loop", "claude -p --agent kit-builder"),
+        ("judge-loop", "claude -p --agent kit-judge"),
+        ("ship", "claude -p"),
+        ("ship", "codex exec -"),
+    ):
+        skill = home / "skills" / name
+        command = f"~/.claude/hooks/heavy_gate.py -- {args}"
+        assert f"`{command}`" in (skill / "SKILL.md").read_text()
+        result = subprocess.run(
+            [str(gate), *shlex.split(command)[1:]],
+            input="brief\n",
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=6,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == args.split(" ", 1)[1] + "\nbrief\n"
+    log = kit["user"] / ".local/state/pipelinekit/events.jsonl"
+    assert "gate.tier" in log.read_text()

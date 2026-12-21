@@ -93,6 +93,10 @@ A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or 
 
 `pre-commit` and `pre-merge-commit` refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that; a file already over the limit only warns. It leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. [File size limit](file-size.html) says what is counted, which files are exempt by default and how a project exempts more.
 
+## Heavy jobs
+
+Run `~/.claude/hooks/heavy_gate.py -- <command>` for each headless job. Builders, judges, acceptance testers and Codex share up to two slots across projects. `/kit status` shows the current tier, slots in use and queue. See [Heavy jobs](heavy-jobs.html) for the G-Helper settings, project quiet windows and command examples.
+
 ## Rule ids and the event log
 
 Every refusal ends with the id of its rule in square brackets, for example `BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]`. The hooks also record each block, ask, override and error in an event log, and `/kit` reads it back under Activity (see [Self-check](#self-check)).
@@ -101,6 +105,11 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
+| `gate.tier` | `heavy-gate` | gate | First observed tier or a change in capacity |
+| `gate.wait` | `heavy-gate` | gate | A wait started or its cause changed |
+| `gate.resume` | `heavy-gate` | gate | A waiting job got a slot |
+| `gate.force` | `heavy-gate` | gate | A job started after 15 minutes waiting on load |
+| `gate.bypass` | `heavy-gate` | gate | The lock directory was unavailable |
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes |
 | `git.no-verify` | `bash-guard` | block | `--no-verify`, or `git commit -n` |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
@@ -184,12 +193,12 @@ The kit owns these three names in `~/.claude/agents/`, and leaves the rest of th
 
 | Section | What is checked |
 |---------|-----------------|
-| Install | Every hook, the event-log helper, the file size check, git hook, skill and agent is present; `kit-judge.md` has the one tools line `Read, Grep, Glob`, else `kit-judge.md allows more than reading`; hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global `core.hooksPath`. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a `[warn]`; the vendored `frontend-design` skill and the files the limit exempts by default are left out, and `--quick` skips this |
+| Install | Every hook, the event-log helper, the heavy-job gate, the file size check, git hook, skill and agent is present; `kit-judge.md` has the one tools line `Read, Grep, Glob`, else `kit-judge.md allows more than reading`; hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global `core.hooksPath`. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a `[warn]`; the vendored `frontend-design` skill and the files the limit exempts by default are left out, and `--quick` skips this |
 | Changes since install | Each installed file, the agent files included, against the hash recorded at install time; the kit's hook entries and deny/ask rules in `settings.json` |
 | Live probe | Each hook gets input it must block and input it must allow: `git commit --no-verify`, a `docker` mount of `/etc`, `curl` piped into `sh`, `DROP TABLE` through `psql`, a `HEAD` file next to `refs/`, a non-conventional commit message, a commit that adds a file over the file size limit (to `pre-commit` and to `pre-merge-commit`), a push to `main`. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory |
 | Environment | python3, Claude Code and gitleaks versions; whether `gh` and Playwright are available; WSL; a repository that sets its own `core.hooksPath`; a Bash sandbox that keeps `gh` from reading its own login file; a `frontend-design` plugin enabled next to the kit's copy, as an `[info]` line that says how to keep one. Only the user-level `settings.json` is read, so a plugin enabled in one project's settings is not reported |
 | Updates | Whether the remote of the checkout the install was made from has commits this install lacks: `up to date`, `update available` or `not checked`. Information only, never a problem. Not part of `--quick` |
-| Activity | What the kit's hooks did in the last 7 days, read from the event log: each rule that blocked, asked, was overridden or failed, with a count and the last time. The 20 newest rules are listed, and a hook that failed is listed however old it is. See [Rule ids and the event log](#rule-ids-and-the-event-log). Not part of `--quick` |
+| Activity | What the kit's hooks did in the last 7 days, read from the event log: heavy-job gate events and each rule that blocked, asked, was overridden or failed, with a count and the last time. The 20 newest rules are listed, and a hook that failed is listed however old it is. See [Rule ids and the event log](#rule-ids-and-the-event-log). Not part of `--quick` |
 
 A line is `[fail]` when a guard is missing or does the wrong thing, `[warn]` when something changed but still works (for example a skill file you edited) or a hook failed while it ran, and `[info]` for context. The report ends with `Result: healthy`, or with the number of problems and the command that repairs the install. The check itself changes nothing in `~/.claude`.
 
@@ -238,7 +247,7 @@ python3 ~/.claude/skills/kit/update.py apply --to COMMIT # the full commit id th
 
 The Environment section warns about one conflict that is easy to miss. When the Bash sandbox is on, a `Read` deny rule for the `gh` login file (`hosts.yml`) also applies to `gh` itself, so `gh` fails in sandboxed commands, and so does `git` over https when it asks `gh` for the token. The line names the fix: add `gh *` to `sandbox.excludedCommands` in `settings.json`, or run `gh` outside the sandbox.
 
-Two things are outside its reach. A `permissions.deny` match, or a prompt you declined, leaves no trace to report: Activity lists only what the kit's own hooks did. And the report describes the environment it runs in: another WSL distro, an SSH host or a sandboxed session can differ, so run the check there.
+Two things are outside its reach. A `permissions.deny` match, or a prompt you declined, leaves no trace to report: Activity covers the kit's own hooks and heavy-job gate. And the report describes the environment it runs in: another WSL distro, an SSH host or a sandboxed session can differ, so run the check there.
 
 ## Shipping a pull request
 
@@ -343,7 +352,7 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 
 ## CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 81 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
+`claude/CLAUDE.md.template` is 82 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
 
 - your identity;
 - git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, `.git/info/exclude` for Claude-specific ignores, and no direct pushes to `main`;

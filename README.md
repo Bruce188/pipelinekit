@@ -59,6 +59,14 @@ asked about or failed on in the last days. `PIPELINEKIT_LOG=0` switches the log
 off. Every rule id is in
 [Components](documentation/components.html#rule-ids-and-the-event-log).
 
+### Heavy jobs
+
+Use `~/.claude/hooks/heavy_gate.py -- <command>` for each headless job.
+Builders, judges, acceptance testers and Codex share slots across projects.
+The gate reads the active G-Helper mode on each start and defaults to one
+slot without it. See `/kit status` for live usage and the queue, and
+[Heavy jobs](documentation/heavy-jobs.html) for project quiet windows.
+
 ### Skills
 
 | Skill | Use it for |
@@ -75,7 +83,7 @@ off. Every rule id is in
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 81 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 82 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a design rule (load `frontend-design` before visual

@@ -63,6 +63,8 @@ Playwright: check with `python3 -m playwright --version`, or `npx playwright --v
 
 ## Tester brief
 
+For a headless acceptance test, start each tester through `~/.claude/hooks/heavy_gate.py -- claude -p`. Run each Codex job through `~/.claude/hooks/heavy_gate.py -- codex exec -`. Send the brief on standard input. Give each retest its own slot. Keep the Agent tool and the helper commands outside the gate.
+
 Start a fresh agent and give it:
 
 - the acceptance criteria, word for word;

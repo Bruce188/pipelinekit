@@ -506,6 +506,10 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
+    gate = (HOOKS / "heavy_gate.py").read_text()
+    gate_rules = set(re.findall(r'"(gate\.[a-z-]+)"', gate))
+    assert gate_rules
+    rules |= gate_rules
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
     missing = sorted(rules - listed)

@@ -19,10 +19,11 @@ HOOKS = (
     "post-edit-format.sh",
     "session-check.py",
 )
-# Imported or called by the hooks; not wired into settings.json themselves.
+# Installed beside the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py")
+HELPERS = ("kitlog.py", "filesize.py", "heavy_gate.py")
 HELPER_LOSS = {
+    "heavy_gate.py": "heavy jobs cannot share slots across projects",
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "filesize.py": (
         "pre-commit and pre-merge-commit let commits and merges through "
@@ -90,6 +91,7 @@ EVENT_KINDS = {
     "ask": "asked",
     "override": "override used",
     "error": "failed",
+    "gate": "recorded",
 }
 EVENT_HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")

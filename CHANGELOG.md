@@ -61,6 +61,17 @@ kit used to ship, so those parts are gone.
 - The Environment section says when the Bash sandbox keeps `gh` from reading
   its own login file, and which setting fixes that.
 
+### Heavy jobs
+
+- `heavy_gate.py -- <command>` shares slots across projects for headless
+  builders, judges, acceptance testers and Codex. The active G-Helper power
+  limit and firmware profile set capacity on each start. The gate defaults
+  to one slot when it cannot read the config.
+- Projects can set quiet windows in `.pipelinekit.json`. Heavy jobs also wait
+  for high load to subside for up to 15 minutes. `/kit status` shows the
+  tier, slots in use and queue. The event log records waits, forced starts
+  and tier changes without command text.
+
 ### Shipping
 
 - `ship` skill (`/ship`): Claude finishes the pull requests it opens. A fresh

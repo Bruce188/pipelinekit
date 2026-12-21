@@ -28,6 +28,7 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 
 ## Working style
 
+- Run each headless builder, judge and acceptance tester through `python3 "${CLAUDE_HOME}/hooks/heavy_gate.py" -- claude -p` and every Codex execution through `python3 "${CLAUDE_HOME}/hooks/heavy_gate.py" -- codex exec`. Wrap each job separately so all projects share the machine's slots. Keep interactive sessions and light commands outside the gate. Use `/kit status` to see the queue.
 - Verify before claiming done: run the build/tests after each change.
 - Prefer serena (symbol navigation) for finding definitions/references and symbol edits in code repos; Grep/Glob for text, config and docs.
 - Decisions that are the user's to make: ask with the interactive question tool instead of prose. Two to four options per question. Each option states its upside and its downside. Put the option you recommend first and mark it "(Recommended)". Every question must make sense on its own. Without that tool, use a numbered list with the same parts. Do not ask about things that have a conventional default.
