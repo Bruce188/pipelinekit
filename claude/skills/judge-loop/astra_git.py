@@ -5,13 +5,15 @@ nothing the repository controls: no repo hook, filter or diff driver, no
 fsmonitor, no submodule, no git dir that a rewritten .git file points to, and
 no file read or written through a link it laid. What Codex changed under a
 dot path (.claude/, .mcp.json, .githooks/, .husky/, .gitleaks.toml, .github/)
-or in a CLAUDE.md is configuration something else runs or reads: it is left
-out of the commit, kept in a patch under .astra/ and taken off the disk.
+or in a CLAUDE*.md or AGENTS.md is configuration something else runs or
+reads: it is left out of the commit, kept in a patch under .astra/ and taken
+off the disk, also when git ignores it (.claude/settings.local.json).
 """
 
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import hashlib
 import os
 import shutil
@@ -75,6 +77,39 @@ def pinned(wt: str) -> dict:
         "flags": [x for c in cfg for x in ("-c", c)],
         "filters": filters,
     }
+
+
+def config_in_tree(wt: str) -> bool:
+    """A git config file inside the worktree but outside the git dir (an
+    [include] of ../.gitconfig): Codex could add a filter to it that the
+    runner's git would run. Such a repo stays on Opus."""
+    out = git_out(wt, "config", "--list", "--show-origin", "--name-only", "-z")
+    dirs = [
+        os.path.realpath(git_out(wt, "rev-parse", "--path-format=absolute", f))
+        for f in ("--git-dir", "--git-common-dir")
+    ]
+    top = os.path.realpath(wt)
+    for origin in out.split("\0")[0::2]:
+        if not origin.startswith("file:"):
+            continue
+        path = os.path.realpath(os.path.join(wt, origin[5:]))
+        inside = (path + "/").startswith(top + "/")
+        if inside and not any((path + "/").startswith(d + "/") for d in dirs):
+            return True
+    return False
+
+
+def repo_hooks(wt: str, pin: dict) -> list[str]:
+    """The repository's own pre-commit and commit-msg hooks, which the
+    runner's commit does not run (PIPELINEKIT_NO_REPO_HOOKS)."""
+    common = git_out(
+        wt, "rev-parse", "--path-format=absolute", "--git-common-dir", pin=pin
+    )
+    dirs = [os.path.join(common, "hooks"), os.path.join(wt, ".githooks")]
+    if local := git_out(wt, "config", "--local", "core.hooksPath", pin=pin):
+        dirs.append(os.path.join(wt, os.path.expanduser(local)))
+    found = [os.path.join(d, n) for d in dirs for n in ("pre-commit", "commit-msg")]
+    return [p for p in found if os.path.isfile(p) and os.access(p, os.X_OK)]
 
 
 def has_submodules(wt: str) -> bool:
@@ -160,16 +195,37 @@ def on_disk(path: str):
         return [st.st_mode, hashlib.sha256(f.read()).hexdigest()]
 
 
+def steering(path: str) -> bool:
+    """A file Claude Code or Codex reads as settings or instructions."""
+    parts = path.rstrip("/").split("/")
+    return (
+        ".claude" in parts
+        or ".codex" in parts
+        or parts[-1] in (".mcp.json", "AGENTS.md")
+        or fnmatch.fnmatchcase(parts[-1], "CLAUDE*.md")
+    )
+
+
+def ignored(wt: str, pin: dict) -> list[str]:
+    """The git-ignored files that steer an agent: git status never shows
+    them. ponytail: lists every ignored file (node_modules too) to filter
+    it; fine at a few hundred thousand names."""
+    out = git(wt, "ls-files", "-z", "-o", "-i", "--exclude-standard", pin=pin)
+    return [p for p in out.stdout.split("\0") if p and steering(p)]
+
+
 def dirty(wt: str, pin: dict) -> dict:
-    """Every path git status shows, untracked ones too, with what is on disk:
-    taken before Codex runs, so that the commit holds only what it changed."""
+    """Every path git status shows, untracked ones too, and the ignored files
+    that steer an agent, with what is on disk: taken before Codex runs, so
+    that the commit holds only what it changed."""
     p = git(
         wt,
         *("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"),
         "--ignore-submodules=all",
         pin=pin,
     )
-    return {e[3:]: on_disk(os.path.join(wt, e[3:])) for e in p.stdout.split("\0") if e}
+    paths = [e[3:] for e in p.stdout.split("\0") if e] + ignored(wt, pin)
+    return {p: on_disk(os.path.join(wt, p)) for p in paths}
 
 
 def read_msg(wt: str) -> str:
@@ -200,13 +256,10 @@ def changed_since(wt: str, pin: dict, before: dict) -> list[str]:
 
 def held(path: str) -> bool:
     """A path something other than the build reads or runs: a component that
-    starts with a dot, a CLAUDE.md, or a nested repository (ends in /)."""
+    starts with a dot, a CLAUDE*.md or AGENTS.md, or a nested repository
+    (ends in /)."""
     parts = path.rstrip("/").split("/")
-    return (
-        path.endswith("/")
-        or parts[-1] == "CLAUDE.md"
-        or any(p.startswith(".") for p in parts)
-    )
+    return path.endswith("/") or steering(path) or any(p.startswith(".") for p in parts)
 
 
 def literal(paths: list[str]) -> str:
@@ -261,7 +314,7 @@ def hold_back(wt: str, pin: dict, paths: list[str]) -> str:
         with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
             side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
             git(wt, "read-tree", "HEAD", pin=side)
-            git(wt, "add", "-A", *SPEC, pin=side, input=literal(files))
+            git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(files))
             diff = git(
                 wt, "diff", "--cached", "--binary", *PATCH_FLAGS, pin=side, text=False
             ).stdout
@@ -282,8 +335,8 @@ def hold_back(wt: str, pin: dict, paths: list[str]) -> str:
     shown = ", ".join(paths[:8]) + (", ..." if len(paths) > 8 else "")
     return (
         f"astra: held back for review{where}, not committed: {shown} "
-        "(configuration under a dot path or a CLAUDE.md; apply it by hand once "
-        "read)"
+        "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "
+        "by hand once read)"
     )
 
 
@@ -297,6 +350,7 @@ def built_by(cwd: str, base: str, rows: list[dict]) -> str:
         for r in rows
         if r.get("exit") == 0
         and r.get("role") != "planner"
+        and r.get("head_after") != r.get("head_before")  # it committed
         and r.get("branch") == branch
     ]
     commits = git_out(cwd, "log", "--no-merges", "--format=%H", f"{base}..HEAD").split()

@@ -1,5 +1,6 @@
 """Tests of the Codex section of check.py: availability, usage, roles, AGENTS.md."""
 
+import os
 import subprocess
 
 import check_codex
@@ -46,8 +47,8 @@ def test_available_names_the_roles_on_astra(tmp_path, monkeypatch):
     )
     assert (
         "info",
-        "Codex available: planner, builder and fixer run on "
-        "GPT-6.3 Astra through Codex; judges stay on Claude",
+        "Codex available: planner and builder run on GPT-6.3 Astra "
+        "through Codex, the fixer on Opus; judges stay on Claude",
     ) in got
     assert ("info", "Codex usage: 40% of the 7-day window used") in got
     assert ("info", SCOPE) in got
@@ -123,6 +124,23 @@ def test_a_killed_runs_marker_is_a_warning(tmp_path, monkeypatch, kind):
         )
     ]
     assert not [x for x in lines(tmp_path, monkeypatch, state(kind)) if x[0] == "warn"]
+
+
+def test_a_running_codex_run_is_not_a_warning(tmp_path, monkeypatch):
+    """The marker of a run that is still going (this process) is no warning."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    real = str(proj.resolve())
+    astra = check_codex.astra
+    marker = {
+        "worktree": real,
+        "pid": os.getpid(),
+        "started": astra.started(os.getpid()),
+    }
+    astra.write_json(astra.marker_path(real), marker)
+    got = lines(tmp_path, monkeypatch, state("ok"), proj)
+    assert not [x for x in got if x[0] == "warn"]
 
 
 def test_a_missing_agents_md_is_only_noted_with_codex(tmp_path, monkeypatch):

@@ -3,16 +3,19 @@
 
   astra.py status [--json] [--worktree DIR]
   astra.py run --role planner|builder|fixer --prompt-file F [--worktree DIR]
-               [--effort high] [--model M] [--timeout SECONDS (7000)]
+               [--effort E (xhigh for the builder, else high)] [--model M]
+               [--timeout SECONDS (7000)]
   astra.py built-by --base REF
   astra.py agents-md [--check] [--dir DIR] [--global]
 
-`status` exits 0 when Codex can take the work and 3 when the work stays on
-Opus, with the reason on one line (astra_status.py). Codex is used only when
-it is installed and signed in, its usage window is not used up, and bwrap can
-hide the files of the never-stage list from it. First it checks the git hooks
-of a run in this worktree that was killed before its own check, and exits 5
-when they changed.
+By default the planner and the builder run here and the fixer on Opus
+(astra_status.ON_ASTRA). `status` exits 0 when Codex can take the work and 3
+when the work stays on Opus, with the reason on one line (astra_status.py).
+Codex is used only when it is installed and signed in, its usage window is
+not used up, and bwrap can hide the files of the never-stage list from it.
+First it checks the git hooks of a run in this worktree that was killed
+before its own check, and exits 5 when they changed; a run that is still
+going is left alone.
 
 `run` runs `codex exec` in the task's worktree, inside Codex's own sandbox
 (writes in the worktree only, no network, no /tmp) and inside an outer bwrap
@@ -21,19 +24,21 @@ other folders hidden and the secrets of the never-stage list masked, with an
 allowlisted environment (no tokens). Codex cannot write .git, so the runner
 commits what it built through the kit's git hooks, running nothing the repo
 controls (astra_git.py). It stages only the paths that changed during the
-run, and those an earlier run left uncommitted; it leaves out paths on the
-never-stage list (caches, notes), holds back a changed dot path or CLAUDE.md
-in a patch under .astra/, and refuses when a changed path is a secret, an
-added line says gitleaks:allow, or Codex changed where git hooks come from.
-A repo with submodules stays on Opus. A run that was killed before that check
-leaves a marker in ~/.claude/state; the next `status` or `run` in that
-worktree checks it first.
-A planner's plan.md is a workflow note: it is checked, not committed.
-Exit codes: 0 committed (or planned); 3 unavailable, the work goes to Opus;
-4 no change, timed out or Codex failed (do not switch models); 5 refused
-[astra.never-stage], [astra.gitleaks-allow] or [astra.git-hook]; 75 Codex's
-error event says the ChatGPT usage limit was hit (continue on Opus from the
-printed commit).
+run, and those an earlier run left uncommitted at the same HEAD; it leaves
+out paths on the never-stage list (caches, notes), holds back a changed dot
+path, CLAUDE*.md or AGENTS.md in a patch under .astra/ (git-ignored ones
+too), and refuses when a changed path is a secret, an added line says
+gitleaks:allow, or Codex changed where git hooks come from. A run whose only
+changes are held back exits 0 with nothing committed. A repo with
+submodules, or with a git config file inside the worktree, stays on Opus. A
+run that was killed before that check leaves a marker in ~/.claude/state;
+the next `status` or `run` in that worktree checks it first. A planner's
+plan.md is a workflow note: it is checked, not committed. Exit codes: 0
+committed (or planned); 3 unavailable, the work goes to Opus; 4 no change,
+timed out, Codex failed or a run is still going here (do not switch models);
+5 refused [astra.never-stage], [astra.gitleaks-allow] or [astra.git-hook];
+75 Codex's error event says the ChatGPT usage limit was hit (continue on
+Opus from the printed commit).
 
 `built-by` prints the pull request's Built by line for base..HEAD.
 
@@ -49,7 +54,6 @@ import contextlib
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -64,6 +68,7 @@ from astra_git import (  # noqa: E402
     SPEC,
     built_by,
     changed_since,
+    config_in_tree,
     dirty,
     disarm,
     fresh_astra,
@@ -73,19 +78,25 @@ from astra_git import (  # noqa: E402
     held,
     hold_back,
     hook_roots,
+    ignored,
     literal,
     pinned,
     read_msg,
+    repo_hooks,
     snapshot,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
+    EFFORT,
     MODEL_NAME,
     agents_md,
     global_pair,
     marker_path,
     markers,
+    parse_events,
     read_json,
+    reset_time,
+    started,
     state_path,
     status,
     status_line,
@@ -104,8 +115,6 @@ FOOTER = (
     "\n\nYou cannot commit; when done, write a conventional commit message "
     "(no AI attribution) to .astra/commit-msg.\n"
 )
-LIMIT_TEXT = re.compile(r"usage[ _-]?limit", re.I)  # only in Codex's error events
-LIMIT_HOURS = 5  # a used-up window without a reported reset time
 # What Codex gets from the environment: no tokens or keys (GH_TOKEN, AWS_*).
 ENV_KEEP = {
     *("HOME", "PATH", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LANGUAGE"),
@@ -119,6 +128,7 @@ ENV_KEEP = {
 RULE = "astra.never-stage"
 RULE_HOOK = "astra.git-hook"
 RULE_ALLOW = "astra.gitleaks-allow"
+NO_CHANGE = "astra: no change"
 
 
 # ---------------------------------------------------------------- run
@@ -146,65 +156,6 @@ def exclude(wt: str, names: tuple[str, ...]) -> None:
 
 def sandbox_flags() -> list[str]:
     return [x for pair in SANDBOX for x in ("-c", pair)]
-
-
-def parse_events(text: str) -> tuple[dict, dict | None, bool]:
-    """Token totals, the last usage window Codex reported, and whether one of
-    its error events says the usage limit was hit. Only an error event counts:
-    the rate_limits of a token_count event or a command's output never do."""
-    tokens = {"in": 0, "out": 0, "cached": 0}
-    limits, used_up = None, False
-
-    def find(obj):
-        nonlocal limits
-        if isinstance(obj, dict):
-            if isinstance(obj.get("rate_limits"), dict):
-                limits = obj["rate_limits"]
-            for v in obj.values():
-                find(v)
-        elif isinstance(obj, list):
-            for v in obj:
-                find(v)
-
-    for line in text.splitlines():
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(ev, dict):
-            continue
-        find(ev)
-        if ev.get("type") in ("error", "turn.failed"):
-            err = ev.get("error") if isinstance(ev.get("error"), dict) else ev
-            said = " ".join(
-                str(err.get(k, "")) for k in ("message", "code", "codex_error_info")
-            )
-            used_up = used_up or bool(LIMIT_TEXT.search(said))
-        if ev.get("type") == "turn.completed":
-            u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
-            for key, name in (
-                ("in", "input_tokens"),
-                ("out", "output_tokens"),
-                ("cached", "cached_input_tokens"),
-            ):
-                if isinstance(u.get(name), int):
-                    tokens[key] += u[name]
-    return tokens, limits, used_up
-
-
-def reset_time(limits: dict | None) -> float:
-    """When the used-up window resets: the latest reset of the windows at
-    100%, else LIMIT_HOURS from now."""
-    times = [
-        w["resets_at"]
-        for w in (limits or {}).values()
-        if isinstance(w, dict)
-        and isinstance(w.get("used_percent"), (int, float))
-        and w["used_percent"] >= 100
-        and isinstance(w.get("resets_at"), (int, float))
-    ]
-    now = time.time()
-    return max(times) if times and max(times) > now else now + LIMIT_HOURS * 3600
 
 
 def kitlog(reason: str, rule: str = RULE) -> None:
@@ -243,7 +194,7 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
             return 5, f"astra: refused: {why}; nothing committed [{RULE}]"
     paths = [p for p in changed if not never_stage(p, patterns())]  # notes, caches
     if not paths:
-        return 4, "astra: no change"
+        return 4, NO_CHANGE
     git(wt, "add", "-A", *SPEC, pin=pin, input=literal(paths))
     out = git_out(wt, "diff", "--cached", "--name-only", "-z", pin=pin)
     staged = [p for p in out.split("\0") if p]
@@ -253,7 +204,7 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
         git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(others))
     staged = [p for p in staged if p in paths]
     if not staged:
-        return 4, "astra: no change"
+        return 4, NO_CHANGE
 
     def drop() -> None:
         git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(staged))
@@ -284,6 +235,12 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
     if p.returncode != 0:
         why = ((p.stderr or p.stdout).strip().splitlines() or ["no reason"])[0]
         return 4, f"astra: the git hooks refused the commit: {why[:200]}"
+    if mine := repo_hooks(wt, pin):  # they would run what Codex wrote
+        shown = ", ".join(os.path.relpath(h, wt) for h in mine)
+        print(
+            "astra: the repository's own commit hooks were not run "
+            f"({shown}); run them before you push"
+        )
     subject = git_out(wt, "log", "-1", "--format=%s", pin=pin)
     sha = git_out(wt, "rev-parse", "--short", "HEAD", pin=pin)
     return 0, f"astra built: {sha} {subject}"
@@ -293,21 +250,27 @@ def carry_path(wt: str) -> str:
     return marker_path(wt).replace("astra-run-", "astra-carry-")
 
 
-def carried(wt: str) -> list[str]:
+def carried(wt: str, pin: dict) -> list[str]:
     """Paths an earlier run changed and did not commit (a timeout, no
-    message, a refused commit): the next run's commit holds them too."""
-    paths = read_json(carry_path(wt)).get("paths")
+    message, a refused commit): the next run's commit holds them too, but
+    only at the HEAD they were left at. Once anyone committed, an edit to
+    one of them is not Codex's."""
+    data = read_json(carry_path(wt))
+    if data.get("head") != git_out(wt, "rev-parse", "HEAD", pin=pin):
+        return []
+    paths = data.get("paths")
     return [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
 
 
-def carry(wt: str, paths: list[str] | None) -> None:
+def carry(wt: str, pin: dict, paths: list[str] | None) -> None:
     """Add to the carried paths; None clears them (the run committed)."""
     if paths is None:
         with contextlib.suppress(OSError):
             os.unlink(carry_path(wt))
     elif paths:
-        keep = sorted({*carried(wt), *paths})
-        write_json(carry_path(wt), {"worktree": wt, "paths": keep})
+        keep = sorted({*carried(wt, pin), *paths})
+        head = git_out(wt, "rev-parse", "HEAD", pin=pin)
+        write_json(carry_path(wt), {"worktree": wt, "head": head, "paths": keep})
 
 
 def hooks_changed(
@@ -332,7 +295,8 @@ def hooks_changed(
 def leftover(start: str) -> str | None:
     """A run in this worktree that was killed before its hook check: check
     the hooks against what it saw before Codex ran. Runs before any git
-    command in the worktree; the refusal line, or None."""
+    command in the worktree; the refusal line, or None. A run that is still
+    going is not touched (markers() leaves it out)."""
     refused = None
     for path, m in markers(start):
         before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
@@ -341,10 +305,11 @@ def leftover(start: str) -> str | None:
         line = hooks_changed(before, m.get("roots") or [], wt, dotgit, "a stopped run")
         os.unlink(path)
         if isinstance(m.get("files"), dict):  # what it changed, as after a run
-            rest, held_line = settle(wt, pinned(wt), m["files"])
+            pin = pinned(wt)
+            rest, held_line = settle(wt, pin, m["files"])
             if held_line:
                 print(held_line)
-            carry(wt, rest)
+            carry(wt, pin, rest)
         refused = refused or line
     return refused
 
@@ -376,8 +341,14 @@ def cmd_run(a: argparse.Namespace) -> int:
     if not wt:
         print("astra: not inside a git worktree")
         return 2
+    if markers(wt, live=True):
+        print("astra: a run is still going in this worktree; nothing started")
+        return 4
     if has_submodules(wt):  # git would run code from a submodule's git dir
         print("fallback: Opus: the repository has submodules")
+        return 3
+    if config_in_tree(wt):  # Codex could add a filter the runner's git runs
+        print("fallback: Opus: the git config includes a file in the worktree")
         return 3
     try:
         with open(a.prompt_file, encoding="utf-8") as f:
@@ -400,7 +371,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     branch = git_out(wt, "branch", "--show-current")
     pin, roots = pinned(wt), hook_roots(wt)
     hooks_before, files_before = snapshot(roots), dirty(wt, pin)
-    for p in carried(wt):  # an earlier run's uncommitted paths count as changed
+    for p in carried(wt, pin):  # an earlier run's uncommitted paths count as changed
         files_before.pop(p, None)
     dotgit = None
     if os.path.isfile(os.path.join(wt, ".git")):
@@ -411,6 +382,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         marker,
         {
             "worktree": wt,
+            "pid": os.getpid(),
+            "started": started(os.getpid()),
             "roots": roots,
             "hooks": hooks_before,
             "dotgit": base64.b64encode(dotgit).decode() if dotgit else None,
@@ -420,9 +393,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     plan = os.path.join(os.path.dirname(os.path.abspath(a.prompt_file)), "plan.md")
     plan_before = digest(plan)
     codex_home = os.path.dirname(global_pair()[1])
+    effort = a.effort or EFFORT.get(a.role, "high")
+    keep = tuple(os.path.join(wt, p) for p in ignored(wt, pin))
     argv = [
         "bwrap",
-        *astra_mask.outer_args(wt, st["codex"], codex_home),
+        *astra_mask.outer_args(wt, st["codex"], codex_home, keep),
         "--",
         st["codex"],
         "exec",
@@ -432,7 +407,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         "-c",
         "approval_policy=never",
         "-c",
-        f"model_reasoning_effort={a.effort}",
+        f"model_reasoning_effort={effort}",
         *(["-m", a.model] if a.model else []),
         "--json",
         "-",
@@ -502,19 +477,21 @@ def cmd_run(a: argparse.Namespace) -> int:
         )
     else:
         code, line = commit(wt, pin, rest)
+        if code == 4 and line == NO_CHANGE and held_line:
+            code, line = 0, "astra built: nothing to commit; all of it is held back"
     if a.role != "planner":
         left = dirty(wt, pin)
-        carry(wt, None if code == 0 else [p for p in rest if p in left])
+        carry(wt, pin, None if code == 0 else [p for p in rest if p in left])
     row = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "role": a.role,
         "worktree": wt,
         "branch": branch,
         "model": a.model or MODEL_NAME,
-        "effort": a.effort,
+        "effort": effort,
         "head_before": before,
-        "head_after": git_out(wt, "rev-parse", "HEAD", pin=pin),
-        "patch_id": patch_id(wt, pin) if code == 0 and a.role != "planner" else "",
+        "head_after": (after := git_out(wt, "rev-parse", "HEAD", pin=pin)),
+        "patch_id": patch_id(wt, pin) if code == 0 and after != before else "",
         "tokens": tokens,
         "seconds": round(time.time() - start, 1),
         "exit": code,
@@ -574,10 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--role", choices=ROLES, required=True)
     r.add_argument("--prompt-file", required=True)
     r.add_argument("--worktree")
-    r.add_argument(
-        "--effort",
-        default="high",
-        choices=("minimal", "low", "medium", "high", "xhigh"),
+    r.add_argument(  # default: EFFORT, xhigh for the builder, else high
+        "--effort", choices=("minimal", "low", "medium", "high", "xhigh")
     )
     r.add_argument("--model")
     # Under the 2-hour limit of a background Bash command, so the runner

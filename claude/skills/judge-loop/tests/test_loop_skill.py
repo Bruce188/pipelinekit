@@ -104,6 +104,11 @@ def test_the_builder_model_section():
         "fallback included",
         "`astra: held back for review`",
         "Exit 5 (from `run` or `status`)",
+        "the builder at xhigh effort",
+        "the fixer of a build loop runs on Opus (`kit-builder`)",
+        "Opus does all three when Codex is missing or at its limit",
+        "`astra: the repository's own commit hooks were not run`",
+        "run them yourself before you push",
     ):
         assert words in text, words
     assert "docs/loops/<loop>" not in text  # <loop> is already the folder
@@ -507,8 +512,10 @@ def test_the_sizes_match_the_helper():
 # The template rule ------------------------------------------------------------
 
 CRITERION_3 = (
-    "plan it on Opus (`kit-planner`)",
-    "build it on Opus (`kit-builder`)",
+    "plan and build it through the `judge-loop` skill, on GPT-6.3 Astra through "
+    "Codex when `astra.py status` says it is available, else on Opus "
+    "(`kit-planner`, `kit-builder`)",
+    "fix the judges' items on Opus (`kit-builder`)",
     "judged by a fresh Fable agent that did not write it (`kit-judge`)",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",

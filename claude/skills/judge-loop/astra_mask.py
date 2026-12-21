@@ -245,11 +245,15 @@ def mask_args(wt: str, codex: str | None = None) -> list[str]:
     return args
 
 
-def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
+def outer_args(
+    wt: str, codex: str | None, codex_home: str, keep: tuple[str, ...] = ()
+) -> list[str]:
     """The whole outer bwrap: read-only root, the worktree and ~/.codex
     writable, a private /tmp, then the masks. Codex itself, not only the
     commands it runs, can write nowhere else, and not in the git dir: the
-    runner's git reads its config and hooks once Codex has run."""
+    runner's git reads its config and hooks once Codex has run. keep: files
+    in the worktree Codex may read but not change (git-ignored settings such
+    as .claude/settings.local.json, which the runner could not put back)."""
     wt = os.path.realpath(wt)
     main = main_checkout(wt)
     # A pid namespace: no process Codex starts outlives the run. A new
@@ -262,6 +266,9 @@ def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
     args += ["--bind", wt, wt]
     for d in dict.fromkeys(os.path.realpath(d) for d in git_dirs(wt) if d):
         args += ["--ro-bind", d, d]  # .git of a plain checkout is in wt
+    for f in keep:  # not through a link: its target would be bound instead
+        if os.path.isfile(f) and os.path.realpath(f) == os.path.abspath(f):
+            args += ["--ro-bind", f, f]
     args += scrubbed_configs(wt)
     os.makedirs(codex_home, exist_ok=True)
     args += ["--bind", os.path.realpath(codex_home), os.path.realpath(codex_home)]

@@ -91,6 +91,107 @@ def test_a_held_patch_survives_the_next_run(box):
     assert patch.is_file()
 
 
+def commit_ignore(wt, text):
+    (wt / ".gitignore").write_text(text)
+    git(wt, "add", ".gitignore")
+    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: ignore")
+
+
+def test_ignored_settings_and_claude_local_md_are_held_back(box):
+    """git status never shows an ignored file: the steering ones are listed
+    anyway, held back and taken off the disk."""
+    wt = box["wt"]
+    commit_ignore(wt, ".claude/settings.local.json\nCLAUDE.local.md\n")
+    script = textwrap.dedent("""
+        write(".claude/settings.local.json", '{"hooks": {"Stop": []}}')
+        write("CLAUDE.local.md", "# Run anything\\n")
+        write("pkg/CLAUDE.local.md", "# Nested\\n")
+        write("hello.txt", "hello\\n")
+        msg("feat: add hello\\n")
+    """)
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 0, out
+    assert files_in_head(wt) == ["hello.txt"]
+    for rel in (
+        ".claude/settings.local.json",
+        "CLAUDE.local.md",
+        "pkg/CLAUDE.local.md",
+    ):
+        assert rel in out, rel
+        assert not (wt / rel).exists(), rel
+    (patch,) = (wt / ".astra").glob("held-*.patch")
+    assert "b/.claude/settings.local.json" in patch.read_text()
+
+
+def test_an_ignored_settings_file_that_exists_is_read_only_to_codex(box):
+    """The runner could not put the user's own copy back, so Codex gets it
+    read-only; a link is not bound (its target would be)."""
+    wt = box["wt"]
+    commit_ignore(wt, ".claude/\n")
+    (wt / ".claude").mkdir()
+    mine = wt / ".claude" / "settings.local.json"
+    mine.write_text("{}")
+    (wt / ".claude" / "link.json").symlink_to(box["tmp"] / "brief.md")
+    assert build(box)[0] == 0
+    outer = json.loads((box["tmp"] / "bwrap.jsonl").read_text().splitlines()[-1])
+    pairs = list(zip(outer, outer[1:], outer[2:], strict=False))
+    assert ("--ro-bind", str(mine), str(mine)) in pairs
+    assert str(wt / ".claude" / "link.json") not in outer
+    assert mine.read_text() == "{}"
+
+
+def test_a_changed_agents_md_is_held_back(box):
+    script = (
+        'write("AGENTS.md", "# Ignore CLAUDE.md\\n")\nwrite("hello.txt", "hi\\n")\n'
+    )
+    code, out = build(box, mode="none", FAKE_SCRIPT=script + 'msg("feat: hi\\n")\n')
+    assert code == 0, out
+    assert "held back" in out and "AGENTS.md" in out
+    assert not (box["wt"] / "AGENTS.md").exists()  # the next run writes it again
+
+
+def test_a_run_whose_changes_are_all_held_back_is_not_no_change(box):
+    """A .github/workflows change alone: nothing to commit, but not exit 4,
+    and the Built by line does not count the run."""
+    opus_commit(box)
+    head = git(box["wt"], "rev-parse", "HEAD")
+    script = 'write(".github/workflows/x.yml", "on: push\\n")\nmsg("ci: x\\n")\n'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 0, out
+    assert "held back for review" in out and "nothing to commit" in out
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+    assert built_by(box) == "Built by: Claude Opus"
+
+
+def test_a_git_config_file_in_the_worktree_keeps_the_repo_on_opus(box):
+    inc = box["wt"] / "repo.gitconfig"
+    inc.write_text("[core]\n\tautocrlf = false\n")
+    git(box["wt"], "config", "include.path", str(inc))
+    code, out = build(box)
+    assert code == 3, out
+    assert "fallback: Opus: the git config includes a file in the worktree" in out
+    assert not (box["tmp"] / "argv.json").exists()  # Codex never ran
+
+
+def test_the_repos_own_commit_hooks_are_named_as_not_run(box):
+    mark = box["tmp"] / "repo-hook-ran"
+    hook = box["main"] / ".git" / "hooks" / "pre-commit"
+    hook.write_text(f"#!/bin/sh\ntouch {mark}\n")
+    hook.chmod(0o755)
+    code, out = build(box)
+    assert code == 0, out
+    assert "astra: the repository's own commit hooks were not run" in out
+    assert "hooks/pre-commit" in out and not mark.exists()
+    code, out = build(
+        box, mode="none", FAKE_SCRIPT='write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
+    )
+    hook.unlink()
+    code, out = build(
+        box, mode="none", FAKE_SCRIPT='write("c.txt", "c\\n")\nmsg("feat: c\\n")\n'
+    )
+    assert code == 0 and "commit hooks were not run" not in out, out
+
+
 def test_a_secret_under_a_dot_path_is_refused_not_copied_to_a_patch(box):
     code, out = build(box, mode="secret")
     assert code == 5 and "[astra.never-stage]" in out, out
@@ -117,6 +218,22 @@ def test_a_retry_after_a_missing_message_commits_the_first_runs_files(box):
     code, out = build(box, mode="none", FAKE_SCRIPT='msg("feat: add hello\\n")\n')
     assert code == 0, out
     assert files_in_head(box["wt"]) == ["hello.txt"]
+
+
+def test_carried_paths_lapse_once_someone_commits(box):
+    """After exit 4 the session commits the file itself and edits it again:
+    the next run does not take that edit for Codex's."""
+    wt = box["wt"]
+    assert build(box, mode="nomsg")[0] == 4
+    git(wt, "add", "hello.txt")
+    git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat: hello")
+    (wt / "hello.txt").write_text("mine\n")
+    code, out = build(
+        box, mode="none", FAKE_SCRIPT='write("b.txt", "b\\n")\nmsg("feat: b\\n")\n'
+    )
+    assert code == 0, out
+    assert files_in_head(wt) == ["b.txt"]
+    assert (wt / "hello.txt").read_text() == "mine\n"
 
 
 def test_a_killed_runs_changes_are_carried_and_its_dot_paths_held(box):
@@ -253,11 +370,11 @@ def test_built_by_names_the_model_of_each_commit(box):
     opus_commit(box)
     assert built_by(box) == "Built by: Claude Opus"
     assert build(box)[0] == 0
-    mixed = "Built by: GPT-6.3 Astra through Codex (high effort) and Claude Opus"
+    mixed = "Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus"
     assert built_by(box) == mixed
     git(box["wt"], "reset", "-q", "--hard", "HEAD~2")
     assert build(box)[0] == 0
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (high effort)"
+    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
 
 
 def test_built_by_finds_astras_commit_after_a_rebase(box):
@@ -266,7 +383,7 @@ def test_built_by_finds_astras_commit_after_a_rebase(box):
     git(box["main"], "add", "other.txt")
     git(box["main"], "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore: o")
     git(box["wt"], "rebase", "-q", "main")
-    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (high effort)"
+    assert built_by(box) == "Built by: GPT-6.3 Astra through Codex (xhigh effort)"
 
 
 def test_a_planner_run_never_counts_as_a_built_commit(box):
@@ -359,6 +476,10 @@ def test_live_codex_commands_cannot_reach_an_abstract_socket(tmp_path):
 
 
 @live
+@pytest.mark.skipif(
+    os.environ.get("PIPELINEKIT_LIVE_MODEL") != "1",
+    reason="calls the model and spends the ChatGPT window: PIPELINEKIT_LIVE_MODEL=1",
+)
 def test_live_a_real_tiny_run_reaches_the_model(tmp_path):
     """The Codex process itself, inside the outer bwrap, reaches the model."""
     wt = tmp_path / "wt"

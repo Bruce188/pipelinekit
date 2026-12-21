@@ -232,6 +232,8 @@ grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *), Bash(py
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
 fi
+grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py skip *), Bash(python3 $KH/skills/judge-loop/astra.py built-by*)" "$KH/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill does not name astra.py in this home" >&2; exit 1; }
 grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py status*), Bash(python3 $KH/skills/judge-loop/loop.py skip *)" "$KH/skills/ship/SKILL.md" ||
   { echo "test_install: the ship skill does not name loop.py in this home" >&2; exit 1; }
 grep -qF "python3 $KH/skills/judge-loop/loop.py <command>" "$KH/skills/ship/SKILL.md" ||
@@ -274,6 +276,8 @@ if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh
 fi
 grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/judge-loop/astra.py *)" "$KB/skills/judge-loop/SKILL.md" ||
   { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
+grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py skip *), Bash(python3 $KB/skills/judge-loop/astra.py built-by*)" "$KB/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill does not name astra.py in this home" >&2; exit 1; }
 grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status*), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
   { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 

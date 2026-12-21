@@ -16,8 +16,8 @@ the [CHANGELOG](CHANGELOG.md).
 
 One thing it adds is the judge loop: a change that is more than a small fix is
 planned and built on GPT-6.3 Astra through Codex when it can take the work,
-else on Opus (`kit-planner`, `kit-builder`), and scored by
-fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
+else on Opus (`kit-planner`, `kit-builder`), its judge items fixed on Opus,
+and scored by fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 

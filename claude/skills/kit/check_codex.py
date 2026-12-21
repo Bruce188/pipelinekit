@@ -78,8 +78,8 @@ def check_codex(c) -> None:
         c.add(
             "codex",
             "info",
-            f"Codex available: {ROLES} run on {astra.MODEL_NAME} through Codex; "
-            "judges stay on Claude",
+            f"Codex available: planner and builder run on {astra.MODEL_NAME} "
+            "through Codex, the fixer on Opus; judges stay on Claude",
         )
         c.add("codex", "info", SCOPE)
     elif st["kind"] == "protect":

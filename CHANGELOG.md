@@ -205,9 +205,10 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
-- With the Codex CLI installed and signed in, the planner, builder and fixer
-  run on GPT-6.3 Astra through Codex (`claude/skills/judge-loop/astra.py`);
-  judges stay on Claude. Codex runs in the task's worktree with no network,
+- With the Codex CLI installed and signed in, the planner and the builder
+  (at xhigh effort) run on GPT-6.3 Astra through Codex
+  (`claude/skills/judge-loop/astra.py`); the fixer runs on Opus and judges
+  stay on Claude. Codex runs in the task's worktree with no network,
   cannot write outside it or push. An outer `bwrap` makes the root and the
   git directory read-only, hides the ordinary folders of the home directory
   (but the install folders of `PATH` entries), `/mnt`, and the secrets on
@@ -222,12 +223,14 @@ kit used to ship, so those parts are gone.
   after a run it executes nothing the repository controls (its hooks,
   filters, diff drivers, fsmonitor, submodules) and writes under `.astra/`
   without following links. It leaves never-stage caches and notes out of the
-  commit, holds Codex's changes to dot paths and `CLAUDE.md` back in a patch
-  under `.astra/` for review, and refuses a secret (`astra.never-stage`), an
+  commit, holds Codex's changes to dot paths, `CLAUDE*.md` and `AGENTS.md`
+  (git-ignored ones too) back in a patch under `.astra/` for review, names
+  the repository's own commit hooks it did not run, and refuses a secret (`astra.never-stage`), an
   added `gitleaks:allow` (`astra.gitleaks-allow`) or a changed git hook
   (`astra.git-hook`), also one a killed run left: `astra.py status
   --worktree` and the next run check it, and `/kit` warns while it is
-  unchecked. A repository with submodules stays on Opus. `astra.py built-by`
+  unchecked; a run that is still going is left alone. A repository with
+  submodules, or with a git config file inside the worktree, stays on Opus. `astra.py built-by`
   prints the PR's `Built by:` line, matching commits by SHA or patch id, so
   it survives a rebase.
   A used-up window is read only from Codex's usage-limit error. Without Codex,

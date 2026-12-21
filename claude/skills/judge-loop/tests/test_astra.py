@@ -313,7 +313,8 @@ def test_status_available(box):
     code, out = run(box, "status")
     assert code == 0, out
     assert out.splitlines()[0] == (
-        "astra: available (planner, builder, fixer run on GPT-6.3 Astra through Codex)"
+        "astra: available (planner and builder run on GPT-6.3 Astra through "
+        "Codex; the fixer runs on Opus)"
     )
 
 
@@ -438,10 +439,49 @@ def test_the_codex_command_holds_every_sandbox_flag(box):
     assert tmpdir == str(box["wt"] / ".astra" / "tmp") and os.path.isdir(tmpdir)
 
 
-def test_the_default_effort_is_high(box):
+def test_the_builder_runs_at_xhigh_and_the_others_at_high(box):
     build(box)
     argv = json.loads((box["tmp"] / "argv.json").read_text())
+    assert "model_reasoning_effort=xhigh" in argv
+    rows = (state(box) / "astra-runs.jsonl").read_text().splitlines()
+    assert json.loads(rows[-1])["effort"] == "xhigh"
+    plan = box["tmp"] / "plan.md"
+    args = ("run", "--role", "planner", "--prompt-file", str(box["brief"]))
+    run(box, *args, mode="plan", FAKE_PLAN=str(plan))
+    argv = json.loads((box["tmp"] / "argv.json").read_text())
     assert "model_reasoning_effort=high" in argv
+    build(box, "--effort", "medium", mode="none")  # still overridable
+    argv = json.loads((box["tmp"] / "argv.json").read_text())
+    assert "model_reasoning_effort=medium" in argv
+
+
+def test_a_live_runs_marker_is_left_alone(box):
+    """status (or /kit) while a run is going must not settle its files or
+    warn; a second run in the same worktree does not start."""
+    wt = os.path.realpath(box["wt"])
+    roots = astra.hook_roots(wt)
+    marker = {
+        "worktree": wt,
+        "pid": os.getpid(),
+        "started": astra.started(os.getpid()),
+        "roots": roots,
+        "hooks": astra.snapshot(roots),
+        "files": astra.dirty(wt, astra.pinned(wt)),
+    }
+    astra.write_json(astra.marker_path(wt), marker)
+    (box["wt"] / ".claude").mkdir()
+    (box["wt"] / ".claude" / "settings.json").write_text("{}")
+    code, out = run(box, "status")
+    assert code == 0 and "held back" not in out, out
+    assert (box["wt"] / ".claude" / "settings.json").is_file()
+    assert list(state(box).glob("astra-run-*.json"))
+    assert astra.markers(wt) == []
+    code, out = build(box)
+    assert code == 4 and "a run is still going" in out, out
+    assert not (box["tmp"] / "argv.json").exists()
+    marker["started"] = "1"  # the pid now belongs to another process
+    astra.write_json(astra.marker_path(wt), marker)
+    assert len(astra.markers(wt)) == 1
 
 
 def test_a_used_up_window_falls_back_to_opus(box):
@@ -625,8 +665,12 @@ def test_codex_gets_an_allowlisted_environment(box):
 def test_a_linked_agents_md_is_not_written_through(box):
     planted = box["tmp"] / "planted"
     code, out = build(box, mode="agentslink", FAKE_MARK=str(planted))
-    assert code == 0, out
-    code, out = build(box)
+    assert code == 0 and "AGENTS.md" in out, out  # Codex's link is held back
+    agents = box["wt"] / "AGENTS.md"
+    assert not agents.is_symlink()
+    agents.unlink(missing_ok=True)
+    agents.symlink_to(planted)  # a link that was there before the run
+    code, out = build(box, mode="none")
     assert "AGENTS.md: a link or not a regular file; left as it is" in out
     assert not planted.exists()
     code, out = run(box, "agents-md")
