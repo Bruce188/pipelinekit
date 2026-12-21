@@ -629,6 +629,29 @@ def test_save_counts_the_misses(sb):
     )
 
 
+def test_a_judge_whose_run_failed_counts_as_a_second_miss(sb):
+    """watch.py exit 4 for a judge: the round keeps it, so a resumed session
+    asks the user instead of starting that judge twice more."""
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    run = sb.run("save", "general", "--failed")
+    assert run.code == 3
+    assert run.last.startswith(
+        "STOP: second miss from general (its run stalled twice). Next: ask the user"
+    )
+    assert json.loads(sb.stored("general", ext="meta").read_text())["misses"] == 2
+    want = (
+        "ask the user: general missed twice, and a fresh judge for it needs their "
+        "yes (the skill's options for a second miss); then loop.py brief."
+    )
+    assert sb.run("status").last.endswith(f"Next: {want}")
+    assert "general missed twice" in sb.run("brief").last
+    # No score is counted until a fresh judge, with the user's yes, saves one.
+    assert sb.run("round").code != 0
+    assert sb.save("general", nine("I1")).code == 0
+    assert "missed twice" not in sb.run("status").last
+
+
 def briefed(st):
     return st["pending"]["commit"]
 

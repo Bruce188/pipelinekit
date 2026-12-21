@@ -1,5 +1,6 @@
 """Local, append-only watchdog statistics, separate from judge scores."""
 
+import contextlib
 import json
 import os
 import stat
@@ -8,6 +9,7 @@ from loop_state import Loop
 from loop_text import Exit, say, slug
 
 LOG = "agents.jsonl"
+TAIL = 1024 * 1024
 EVENTS = (
     "start",
     "stall",
@@ -49,11 +51,30 @@ def read_log(loop):
 
 
 def read_rows(loop):
+    """The rows of the log's last TAIL bytes; a line that is no JSON object is
+    passed over, so one bad append does not stop every later watcher."""
+    path = loop.path(LOG)
+    if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+        raise OSError("unsafe event log")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return []
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("unsafe event log")
+        # ponytail: counts cover the tail only; a log past TAIL undercounts.
+        start = max(0, info.st_size - TAIL)
+        lines = os.pread(fd, info.st_size - start, start).splitlines()
+    finally:
+        os.close(fd)
     rows = []
-    for line in read_log(loop).splitlines():
-        row = json.loads(line)
-        if isinstance(row, dict):
-            rows.append(row)
+    for line in lines[1 if start else 0 :]:
+        with contextlib.suppress(ValueError, RecursionError):
+            row = json.loads(line)
+            if isinstance(row, dict):
+                rows.append(row)
     return rows
 
 

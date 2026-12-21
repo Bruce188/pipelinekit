@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
+from agent_monitor import ENVIRON
 from loop_fixtures import BRANCH, LOOP_PY, NAME
 
 WATCH = LOOP_PY.with_name("watch.py")
@@ -26,10 +27,9 @@ proof = pytest.mark.skipif(
     not (os.path.isdir("/proc/self/fd") or shutil.which("lsof")),
     reason="no /proc and no lsof",
 )
-# The unproven listing reads CLAUDE_PID from /proc/<pid>/environ.
-environ = pytest.mark.skipif(
-    not os.path.exists("/proc/self/environ"), reason="no /proc environ"
-)
+# The unproven listing reads CLAUDE_PID from /proc/<pid>/environ; without it
+# a stall is never retried.
+environ = pytest.mark.skipif(not ENVIRON, reason="no /proc environ")
 
 
 def now():
@@ -113,11 +113,12 @@ class Claude:
 
 
 # A live agent for the whole handoff: one background call; when the watcher
-# stops it, the agent starts another, once. TaskStop (SIGTERM) ends it and its
+# stops it, the agent starts another, once (mode "answer": it gives its final
+# answer after the first call and hangs). TaskStop (SIGTERM) ends it and its
 # shells, as Claude Code does.
 AGENT = r"""
 import json, os, signal, subprocess, sys, time
-path, tmp, mark = sys.argv[1:]
+path, tmp, mark, mode = sys.argv[1:]
 shells = []
 def write(kind, content, stop=None):
     row = {"type": kind, "message": {"stop_reason": stop, "content": content}}
@@ -143,6 +144,10 @@ def task_stop(*_):
     os._exit(0)
 signal.signal(signal.SIGTERM, task_stop)
 call(1, f"sleep {mark}1 & sleep {mark}2")
+if mode == "answer":
+    write("assistant", [{"type": "text", "text": "live answer"}], "end_turn")
+    while True:
+        time.sleep(1)
 while shells[0].poll() is None:
     time.sleep(0.01)
 call(2, f"sleep {mark}3 & sleep {mark}4")
@@ -181,26 +186,41 @@ def sleepers(mark):
 
 
 class Watch:
+    """The session's task folder holds the watcher's output file, each
+    background call's output file and a link to the agent's transcript, as
+    Claude Code lays them out."""
+
     def __init__(self, sb):
         self.sb, self.procs = sb, []
-        self.transcript = sb.tmp / "agent.jsonl"
+        self.tasks = sb.tmp / "tasks"
+        self.tasks.mkdir()
+        (sb.tmp / "projects").mkdir()
+        self.target = sb.tmp / "projects" / "agent.jsonl"
+        self.transcript = self.tasks / "agent.output"
+        self.transcript.symlink_to(self.target)
         self.log = sb.loopdir("before-build", NAME) / "agents.jsonl"
         self.mark = random.randrange(10000, 99999)
 
-    def argv(self, label, kind="before-build", name=NAME):
-        return [sys.executable, WATCH, kind, name, label, self.transcript]
+    def argv(self, label, kind="before-build", name=NAME, extra=()):
+        return [sys.executable, WATCH, kind, name, label, self.transcript, *extra]
 
     def run(self, body=None, label="first", **kw):
-        """The watcher, in a session of its own under this process."""
+        """The watcher, in a session of its own under this process, with its
+        output in the task folder."""
         if body is not None:
-            self.transcript.write_text(body)
-        return subprocess.run(
-            self.argv(label, **kw),
-            capture_output=True,
-            text=True,
-            timeout=30,
-            start_new_session=True,
-        )
+            self.target.write_text(body)
+        out = self.tasks / f"watch-{label}.output"
+        with open(out, "w") as f:
+            proc = subprocess.run(
+                self.argv(label, **kw),
+                stdout=f,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=30,
+                start_new_session=True,
+            )
+        proc.stdout = out.read_text()
+        return proc
 
     def done(self, label="first"):
         return subprocess.run(
@@ -210,28 +230,30 @@ class Watch:
             timeout=90,
         )
 
-    def start(self, label="first"):
+    def start(self, label="first", extra=()):
         """The watcher in the background, once it logged its start."""
-        proc = subprocess.Popen(
-            self.argv(label), stdout=subprocess.PIPE, text=True, start_new_session=True
-        )
+        before = len(self.events()) if self.log.exists() else 0
+        with open(self.tasks / f"watch-{label}.output", "w") as f:
+            proc = subprocess.Popen(
+                self.argv(label, extra=extra), stdout=f, start_new_session=True
+            )
         self.procs.append(proc)
-        end = time.monotonic() + 10
-        while not self.log.exists() and time.monotonic() < end:
-            time.sleep(0.05)
+        assert wait_for(lambda: self.log.exists() and len(self.events()) > before), (
+            "the watcher did not start"
+        )
         time.sleep(0.3)
         return proc
 
     def agent(self):
         """A fresh agent on a fresh transcript."""
         self.mark = random.randrange(10000, 99999)
-        return Claude(self.transcript, self.sb.tmp, self.procs)
+        return Claude(self.target, self.tasks, self.procs)
 
-    def live(self):
+    def live(self, mode="retry"):
         """A live fake agent on a fresh transcript."""
-        self.transcript.unlink(missing_ok=True)
+        self.target.unlink(missing_ok=True)
         proc = subprocess.Popen(
-            [sys.executable, "-c", AGENT, self.transcript, self.sb.tmp, str(self.mark)]
+            [sys.executable, "-c", AGENT, self.target, self.tasks, str(self.mark), mode]
         )
         self.procs.append(proc)
         return proc
@@ -242,7 +264,8 @@ class Watch:
             [
                 sys.executable,
                 "-c",
-                "import subprocess,sys,time\n"
+                "import os,subprocess,sys,time\n"
+                "os.environ['CLAUDE_PID']=str(os.getpid())\n"
                 "subprocess.Popen(['bash','-c',sys.argv[1]],start_new_session=True)\n"
                 "time.sleep(60)",
                 command,
@@ -258,12 +281,17 @@ class Watch:
         log = log or self.log
         return [json.loads(row) for row in log.read_text().splitlines()]
 
+    def stop_row(self):
+        return next(r for r in self.events() if r["event"] == "stop")
+
 
 @pytest.fixture
 def watch(sb):
     sb.mp.setenv("PIPELINEKIT_STATE_DIR", str(sb.tmp / "events"))
     sb.mp.setenv("PIPELINEKIT_LOG", "1")
     sb.mp.setenv("PIPELINEKIT_STALL_SECONDS", "0.5")
+    # This process plays Claude Code; the watcher is one of its Bash calls.
+    sb.mp.setenv("CLAUDE_PID", str(os.getpid()))
     w = Watch(sb)
     marks = []
     original = w.agent
@@ -306,45 +334,47 @@ def test_answered_then_hung_agent_counts_as_finished(sb, watch):
     assert answer.read_text() == "done"
     # Both assistant messages count, each once.
     assert "tokens: 210" in proc.stderr
+    # A final answer, then idle: finished, no stall (the session may just be
+    # slow to run --done).
     rows = watch.events()
-    assert [r["event"] for r in rows] == ["start", "stall", "stop", "finished"]
-    assert rows[2]["processes"] == 3
-    assert rows[2]["left"] == rows[2]["unproven"] == []
+    assert [r["event"] for r in rows] == ["start", "stop", "finished"]
+    assert rows[1]["processes"] == 3
+    assert rows[1]["left"] == rows[1]["unproven"] == []
     assert rows[-1]["recovered"] is True and rows[-1]["tokens"] == 210
     assert all(r["time"].endswith("Z") and r["elapsed"] >= 0 for r in rows)
-    global_log = sb.tmp / "events/events.jsonl"
-    stall = watch.events(global_log)[0]
-    assert (stall["rule"], stall["kind"]) == ("watch.stall", "info")
-    for path in (global_log, watch.log):
-        for private in ("it's mine", "done", str(watch.transcript)):
-            assert private not in path.read_text()
+    assert not (sb.tmp / "events/events.jsonl").exists()
+    for private in ("it's mine", "done", str(watch.transcript)):
+        assert private not in watch.log.read_text()
     sb.start_build()
     assert not watch.log.exists()
     assert watch.events(sb.loopdir() / "agents.jsonl") == rows
     stats = json.loads(sb.run("status", "--json").out)["watchdog"]
-    assert stats["stall"] == stats["stop"] == stats["finished"] == 1
-    assert stats["retry"] == stats["retry-due"] == stats["failed"] == 0
+    assert stats["stop"] == stats["finished"] == 1
+    assert stats["stall"] == stats["retry"] == stats["retry-due"] == 0
+    assert stats["failed"] == 0
     assert "Watchdog: start 1" in sb.run("status").out
 
 
 def session(watch, label):
     """The session's steps: a stall without an answer starts the agent once
-    more. The agent hangs in a foreground call past its timeout."""
+    more. The agent hangs on a foreground call Claude Code never answered,
+    past its timeout; the call's command has ended."""
     codes = []
     while not codes or codes[-1] == 3:
         claude = watch.agent()
         claude.bash(watch.command(), background=True)
-        _, hung = claude.bash(f"sleep {watch.mark}3", close=False)
-        assert wait_for(lambda: len(sleepers(watch.mark)) == 3)
-        codes.append(watch.run(label=label).returncode)
+        claude.call("true")
+        assert wait_for(lambda: len(sleepers(watch.mark)) == 2)
+        proc = watch.run(label=label)
+        codes.append(proc.returncode)
         # The watcher stopped the background call; the session stops the agent.
-        assert sleepers(watch.mark) == [hung.pid]
+        assert not sleepers(watch.mark), proc.stdout
         claude.stop()
-        assert wait_for(lambda: not sleepers(watch.mark))
     return codes
 
 
 @proof
+@environ
 def test_hung_agent_is_retried_once_then_failed(sb, watch):
     assert session(watch, "first") == [3, 4]
     rows = watch.events()
@@ -378,6 +408,7 @@ def test_hung_agent_is_retried_once_then_failed(sb, watch):
 
 
 @proof
+@environ
 def test_a_live_agent_is_stopped_retried_and_failed(watch):
     """The whole handoff: the watcher stops the agent's commands, also the
     ones it starts while it is being stopped, and exits; the session then
@@ -424,6 +455,29 @@ def test_agent_that_ends_between_polls_stops_its_leftovers(sb, watch, how):
     assert not (watch.log.parent / "done-first").exists()
 
 
+@proof
+def test_a_live_agent_that_answered_and_hung_is_finished(sb, watch):
+    """The whole handoff for a live agent that gave its final answer and
+    hangs: the watcher stops its commands and saves the answer; the session
+    then stops the agent."""
+    agent = watch.live("answer")
+    assert wait_for(lambda: len(sleepers(watch.mark)) == 2)
+    assert wait_for(lambda: "live answer" in watch.target.read_text())
+    proc = watch.run()
+    assert proc.returncode == 0, proc.stderr
+    assert not sleepers(watch.mark)
+    # The agent itself still hangs until the session stops it.
+    assert agent.poll() is None
+    agent.send_signal(signal.SIGTERM)
+    assert agent.wait(timeout=10) == 0
+    answer = watch.log.parent / "answer-first.md"
+    assert answer.read_text() == "live answer"
+    assert str(answer.relative_to(sb.root)) in proc.stdout
+    rows = watch.events()
+    assert [r["event"] for r in rows] == ["start", "stop", "finished"]
+    assert rows[1]["processes"] >= 3 and rows[2]["recovered"] is True
+
+
 def test_done_needs_a_running_watcher(watch):
     assert watch.done().returncode == 2
     assert watch.run(FINAL).returncode == 0
@@ -448,24 +502,65 @@ def test_what_a_seen_shell_left_behind_is_stopped_after_it_exits(sb, watch):
     assert watch.events()[1]["processes"] == 1
 
 
+@proof
+def test_a_server_in_a_session_of_its_own_is_stopped_after_its_shell_exits(watch):
+    """Seen once as the agent's, a process stays the agent's while it runs,
+    also after its shell exited and with a session and output of its own."""
+    watch.sb.mp.setenv("PIPELINEKIT_STALL_SECONDS", "60")
+    claude = watch.agent()
+    server = (
+        f"{sys.executable} -c 'import os; os.setsid(); "
+        f'os.execvp("sleep", ["sleep", "{watch.mark}1"])\''
+    )
+    _, shell = claude.bash(f"{server} >/dev/null 2>&1 & sleep 2", background=True)
+    proc = watch.start()
+    shell.wait(timeout=10)
+    claude.answer()
+    assert len(sleepers(watch.mark)) == 1
+    assert watch.done().returncode == 0
+    assert proc.wait(timeout=20) == 0
+    assert not sleepers(watch.mark)
+    assert watch.events()[1]["processes"] == 1
+
+
 @environ
-def test_what_an_unseen_shell_left_behind_is_listed_and_blocks_a_retry(watch):
+@pytest.mark.parametrize("answered", [True, False])
+def test_what_an_unseen_shell_left_behind_is_listed_and_blocks_a_retry(watch, answered):
     claude = watch.agent()
     claude.bash(f"sleep {watch.mark}1 >/dev/null 2>&1 &")
-    claude.answer()
+    if answered:
+        claude.answer()
     (pid,) = sleepers(watch.mark)
     proc = watch.run()
-    assert proc.returncode == 5
     assert sleepers(watch.mark) == [pid]
-    assert f"Not stopped, may be the agent's: pid {pid}: sleep {watch.mark}1" in (
-        proc.stdout
-    )
-    assert "start no other" in proc.stdout
-    stop = watch.events()[2]
+    # The pid and program name, never the arguments.
+    assert f"Not stopped, may be the agent's: pid {pid} (sleep)" in proc.stdout
+    assert str(watch.mark) not in proc.stdout
+    stop = watch.stop_row()
     assert (stop["processes"], stop["unproven"]) == (0, [pid])
+    if answered:
+        # A finished run only lists it: it may be another agent's.
+        assert proc.returncode == 0 and "start no other" not in proc.stdout
+    else:
+        assert proc.returncode == 2
+        assert "start no other" in proc.stdout
+        assert watch.events()[-1]["event"] == "failed"
+
+
+@environ
+def test_an_unanswered_calls_live_shell_blocks_a_retry(watch):
+    claude = watch.agent()
+    claude.bash(f"sleep {watch.mark}1", close=False, timeout=100)
+    (pid,) = sleepers(watch.mark)
+    proc = watch.run()
+    assert proc.returncode == 2
+    assert f"pid {pid} (sleep)" in proc.stdout
+    assert sleepers(watch.mark) == [pid]
+    claude.stop()
 
 
 @proof
+@environ
 def test_the_same_command_elsewhere_is_left_alone(watch):
     claude = watch.agent()
     command = watch.command()
@@ -474,9 +569,9 @@ def test_the_same_command_elsewhere_is_left_alone(watch):
     other = watch.other(command)
     assert wait_for(lambda: len(sleepers(watch.mark)) == 4)
     proc = watch.run()
-    assert proc.returncode == 3
+    assert proc.returncode == 3, proc.stdout
     assert sleepers(watch.mark) == sorted(mine(other))
-    assert watch.events()[2]["processes"] == 3
+    assert watch.stop_row()["processes"] == 3
 
 
 def mine(proc):
@@ -488,27 +583,28 @@ def mine(proc):
 
 
 @proof
+@environ
 def test_a_foreground_call_proves_nothing(watch):
     claude = watch.agent()
     command = watch.command()
     cid = claude.call(command)
     # This session runs the same command while the agent's call is open, and
     # the agent's own call is refused.
-    Claude(watch.sb.tmp / "main.jsonl", watch.sb.tmp, watch.procs).bash(
+    Claude(watch.sb.tmp / "main.jsonl", watch.tasks, watch.procs).bash(
         command, close=False
     )
     assert wait_for(lambda: len(sleepers(watch.mark)) == 2)
     claude.result(cid, "Permission to use Bash has been denied.")
     before = sleepers(watch.mark)
     proc = watch.run()
-    assert proc.returncode == 3
+    assert proc.returncode == 3, proc.stdout
     assert sleepers(watch.mark) == before
-    assert watch.events()[2]["processes"] == 0
+    assert watch.stop_row()["processes"] == 0
 
 
 @proof
 def test_text_naming_an_output_file_proves_nothing(watch):
-    out = watch.sb.tmp / "elsewhere.output"
+    out = watch.tasks / "elsewhere.output"
     with open(out, "w") as f:
         writer = subprocess.Popen(
             ["sleep", f"{watch.mark}1"], stdout=f, start_new_session=True
@@ -525,10 +621,11 @@ def test_text_naming_an_output_file_proves_nothing(watch):
     claude.answer()
     assert watch.run().returncode == 0
     assert writer.poll() is None
-    assert watch.events()[2]["processes"] == 0
+    assert watch.stop_row()["processes"] == 0
 
 
 @proof
+@environ
 def test_another_busy_process_does_not_keep_a_hung_agent_alive(watch):
     busy = subprocess.Popen(
         [
@@ -548,6 +645,7 @@ def test_another_busy_process_does_not_keep_a_hung_agent_alive(watch):
 
 
 @proof
+@environ
 def test_the_agents_busy_command_keeps_it_alive(watch):
     # Short-lived children, reaped between two samples, still count.
     work = (
@@ -566,7 +664,8 @@ def test_a_waiting_foreground_call_is_no_stall_before_its_timeout(watch):
     claude = watch.agent()
     claude.bash(f"sleep {watch.mark}1", close=False, timeout=1500)
     begin = time.monotonic()
-    assert watch.run().returncode == 3
+    # The call's shell still runs: no retry beside it, where it can be seen.
+    assert watch.run().returncode == 2
     # The call's timeout and the clock margin passed, then the window.
     assert time.monotonic() - begin >= 3.5
     claude.stop()
@@ -642,15 +741,127 @@ def test_transcript_writes_keep_the_run_alive(watch):
         helper.wait(timeout=10)
 
 
-def test_missing_transcript_is_a_stall_without_answer(sb, watch):
-    watch.transcript = sb.tmp / "none"
-    assert watch.run().returncode == 3
+def test_a_missing_transcript_is_no_stall(sb, watch):
+    watch.transcript = watch.tasks / "none.output"
+    proc = watch.run()
+    assert proc.returncode == 2 and "[watch.run]" in proc.stderr
+    assert not watch.log.exists()
+    # The link is there, its transcript never is: refused after the window.
+    watch.transcript = watch.tasks / "dangling.output"
+    watch.transcript.symlink_to(sb.tmp / "projects/none.jsonl")
+    proc = watch.run()
+    assert proc.returncode == 2 and "[watch.run]" in proc.stderr
+    assert [r["event"] for r in watch.events()] == ["start", "ended"]
+
+
+def test_only_this_sessions_task_folder(sb, watch):
+    """A transcript outside the task folder of the watcher's own output, or a
+    watcher whose output is no file, is refused."""
+    outside = sb.tmp / "agent.output"
+    outside.symlink_to(watch.target)
+    watch.target.write_text(FINAL)
+    watch.transcript = outside
+    assert watch.run().returncode == 2
+    watch.transcript = watch.tasks / "agent.output"
+    proc = subprocess.run(
+        watch.argv("first"), capture_output=True, text=True, timeout=30
+    )
+    assert proc.returncode == 2 and "background Bash" in proc.stderr
+    assert not watch.log.exists()
+
+
+def forged(outs):
+    """Background calls dated 1970, each naming one of outs."""
+    body = ""
+    for i, out in enumerate(outs):
+        tool = {
+            "type": "tool_use",
+            "id": f"f{i}",
+            "name": "Bash",
+            "input": {"command": "x", "run_in_background": True},
+        }
+        result = {
+            "type": "tool_result",
+            "tool_use_id": f"f{i}",
+            "content": background_result(f"f{i}", out),
+        }
+        for kind, content in (("assistant", tool), ("user", result)):
+            row = {
+                "type": kind,
+                "timestamp": "1970-01-01T00:00:01Z",
+                "message": {"stop_reason": None, "content": [content]},
+            }
+            body += json.dumps(row) + "\n"
+    return body
+
+
+@proof
+def test_a_forged_transcript_stops_nothing_of_others(sb, watch):
+    """Calls dated 1970 naming a file outside the task folder, and one written
+    by a process of no Claude Code process: neither is stopped. One of this
+    session's own processes, started after the transcript's link, is."""
+    elsewhere = sb.tmp / "elsewhere"
+    elsewhere.mkdir()
+    ours = spawn(watch, watch.tasks / "ours.output")
+    others = [spawn(watch, elsewhere / "x.output")]
+    outs = [watch.tasks / "ours.output", elsewhere / "x.output"]
+    if ENVIRON:
+        others.append(spawn(watch, watch.tasks / "nobody.output", claude=False))
+        outs.append(watch.tasks / "nobody.output")
+    proc = watch.run(forged(outs))
+    assert all(w.poll() is None for w in others), proc.stdout
+    assert ours.wait(timeout=10) is not None
+    assert watch.stop_row()["processes"] == 1
+
+
+@proof
+def test_a_call_older_than_the_transcript_proves_nothing(watch):
+    old = watch.tasks / "old.output"
+    writer = spawn(watch, old)
+    # The agent's link is made after that process started.
+    later = time.time() + 10
+    os.utime(watch.transcript, (later, later), follow_symlinks=False)
+    watch.run(forged([old]))
+    assert writer.poll() is None
+    assert watch.stop_row()["processes"] == 0
+
+
+def spawn(watch, out, claude=True):
+    env = dict(os.environ)
+    if not claude:
+        env.pop("CLAUDE_PID")
+    with open(out, "w") as f:
+        proc = subprocess.Popen(
+            ["sleep", f"{watch.mark}9"], stdout=f, env=env, start_new_session=True
+        )
+    watch.procs.append(proc)
+    return proc
+
+
+@environ
+def test_a_continued_agent_starts_after_its_last_answer(sb, watch):
+    """A judge continued on its transcript: the earlier answer and tokens are
+    not this attempt's."""
+    sb.mp.setenv("PIPELINEKIT_STALL_SECONDS", "1")
+    watch.target.write_text(FINAL)
+    proc = watch.run(extra=["--continued"])
+    assert proc.returncode == 3, proc.stdout
+    assert not (watch.log.parent / "answer-first.md").exists()
+    assert watch.events()[-1]["event"] == "retry-due"
+    proc = watch.start("again", extra=["--continued"])
+    usage = {"input_tokens": 7, "output_tokens": 1}
+    with open(watch.target, "a") as f:
+        f.write(line("user", content=[text("JSON alone")], msg_id="u3"))
+        f.write(line("assistant", "end_turn", [text("{}")], msg_id="m3", usage=usage))
+    assert proc.wait(timeout=20) == 0
+    assert (watch.log.parent / "answer-again.md").read_text() == "{}"
+    assert watch.events()[-1]["tokens"] == 8
 
 
 def test_the_branch_name_or_its_loop_name(sb, watch):
     assert watch.run(FINAL, name=BRANCH).returncode == 0
     assert watch.run(FINAL, label="b", name=NAME).returncode == 0
-    assert len(watch.events()) == 8
+    assert len(watch.events()) == 6
     assert watch.run(FINAL, name="other").returncode == 2
 
 
@@ -781,31 +992,104 @@ def test_skills_keep_the_agent_tool_and_watch_it():
 
 
 @pytest.mark.parametrize(
-    ("body", "outcome", "left", "unproven"),
+    ("body", "outcome", "left", "unproven", "code"),
     [
-        (UNFINISHED, "failed", {123: "server"}, {}),
-        (FINAL, "finished", {123: "server"}, {}),
-        (UNFINISHED, "failed", {}, {123: "server"}),
+        (UNFINISHED, "failed", {123: "/bin/server --token x"}, {}, 2),
+        (FINAL, "finished", {123: "/bin/server --token x"}, {}, 2),
+        (UNFINISHED, "failed", {}, {123: "/bin/server --token x"}, 2),
+        (FINAL, "finished", {}, {123: "/bin/server --token x"}, 0),
     ],
+    ids=["stall-left", "answer-left", "stall-unproven", "answer-unproven"],
 )
 def test_what_may_still_run_blocks_a_retry(
-    sb, watch, capsys, body, outcome, left, unproven
+    sb, watch, capsys, body, outcome, left, unproven, code
 ):
+    """Processes that would not stop always stop the work; unproven ones
+    block a retry, and a finished run only lists them."""
     import argparse
 
     import watch as script
 
-    watch.transcript.write_text(body)
+    watch.target.write_text(body)
+    sb.mp.setattr(script, "task_dir", lambda: str(watch.tasks))
     sb.mp.setattr(script.signal, "signal", lambda *a: None)
-    sb.mp.setattr(script, "wait_for_stall", lambda *a: False)
+    # Idle for the window, after one read of the transcript.
+    sb.mp.setattr(script, "wait_for_stall", lambda m, *a: m.transcript.update() < 0)
     sb.mp.setattr(script, "stop", lambda m: (1, left, unproven))
     args = argparse.Namespace(
-        kind="before-build", name=NAME, label="first", transcript=watch.transcript
+        kind="before-build",
+        name=NAME,
+        label="first",
+        transcript=watch.transcript,
+        continued=False,
     )
-    assert script.run(args) == 5
+    assert script.run(args) == code
     out = capsys.readouterr().out
-    assert "pid 123: server" in out
-    assert "start no other" in out
-    rows = watch.events()
-    assert [r["event"] for r in rows] == ["start", "stall", "stop", outcome]
-    assert rows[2]["left"] + rows[2]["unproven"] == [123]
+    assert "pid 123 (server)" in out and "token" not in out
+    assert ("start no other" in out) == (code == 2)
+    events = [r["event"] for r in watch.events()]
+    assert events[-1] == outcome and ("stall" in events) == (body == UNFINISHED)
+    stop = watch.stop_row()
+    assert stop["left"] + stop["unproven"] == [123]
+
+
+@pytest.mark.parametrize(("left", "code"), [([123], 2), ([], 0)])
+def test_done_reports_what_would_not_stop(sb, watch, capsys, left, code):
+    """--done exits as the watcher does: 2 when something would not stop."""
+    import argparse
+    import threading
+
+    import watch as script
+
+    watch.log.parent.mkdir(parents=True)
+    rows = [
+        {"run": "r", "label": "first", "event": "start"},
+        "not json",
+        {"run": "r", "label": "first", "event": "stop", "left": left, "unproven": [7]},
+        {"run": "r", "label": "first", "event": "finished"},
+    ]
+    watch.log.write_text(json.dumps(rows[0]) + "\n" + rows[1] + "\n")
+
+    def watcher():
+        wait_for(lambda: (watch.log.parent / "done-first").exists())
+        with open(watch.log, "a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows[2:]))
+
+    thread = threading.Thread(target=watcher)
+    thread.start()
+    args = argparse.Namespace(kind="before-build", name=NAME, label="first")
+    assert script.done(args) == code
+    thread.join()
+    out = capsys.readouterr().out
+    assert "pids 7" in out
+    assert ("start no other" in out) == bool(left)
+
+
+def test_a_bad_or_large_event_log_keeps_the_watcher(watch):
+    watch.log.parent.mkdir(parents=True)
+    with open(watch.log, "w") as f:
+        f.write('{"event": "start", "label": "x"}\n' * 40000 + "{broken\n")
+    assert watch.log.stat().st_size > 1024 * 1024
+    proc = watch.run(FINAL)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(watch.log.read_text().splitlines()[-1])["event"] == "finished"
+
+
+def test_an_agent_that_ends_in_the_last_interval_is_no_stall():
+    from agent_monitor import wait_for_stall
+
+    class Idle:
+        class transcript:
+            size = 0
+
+            @staticmethod
+            def waiting(now):
+                return False
+
+        @staticmethod
+        def sample():
+            return {}, set()
+
+    begin = time.monotonic()
+    # The marker appears after the last check before the window ran out.
+    assert wait_for_stall(Idle, 0.5, lambda: time.monotonic() - begin >= 0.5)

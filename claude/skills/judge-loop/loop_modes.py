@@ -78,6 +78,36 @@ def saved_roles(loop):
     return out
 
 
+def failed_roles(loop):
+    """The roles of the pending round without a result after a second miss
+    (or a run that stalled twice): a fresh judge for one needs the user's yes."""
+    st = loop.st
+    pending = st["pending"]
+    if not pending:
+        return []
+    n, briefed, saved = pending["round"], work_id(pending), saved_roles(loop)
+    out = []
+    for role in briefed_roles(st):
+        meta = read_meta(loop, n, role) or {}
+        misses = meta.get("misses")
+        if (
+            role not in saved
+            and meta.get("round") == n
+            and meta.get("briefed") == briefed
+            and is_type(misses, int)
+            and misses >= 2
+        ):
+            out.append(role)
+    return out
+
+
+def failed_next(failed):
+    return (
+        f"ask the user: {', '.join(failed)} missed twice, and a fresh judge for "
+        "it needs their yes (the skill's options for a second miss)"
+    )
+
+
 # Modes ------------------------------------------------------------------------
 
 

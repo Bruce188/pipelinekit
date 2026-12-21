@@ -24,6 +24,9 @@ def next_text(loop):
         return closing_line(loop).split(" Next: ", 1)[1]
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
+            failed = failed_roles(loop)
+            if failed:
+                return f"{failed_next(failed)}; then loop.py brief."
             return (
                 "loop.py brief prints the briefs of the missing judges again; start "
                 "them, write each answer to its answer file, loop.py save <role>."

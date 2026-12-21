@@ -6,16 +6,19 @@
   stall: no transcript write, no foreground Bash call short of its timeout,
   and no CPU from its background calls' commands for 10 minutes (1 to 240 in
   `.pipelinekit-stall-minutes`). A stalled agent that had answered counts as
-  finished; one that had not gets one retry. On a stall, and when the session
-  runs `watch.py --done` after the agent ends, the watcher stops the
-  processes that provably belong to that agent: those writing to the output
-  file Claude Code named for one of its background calls, their sessions,
-  and what they left running. What a foreground call left running is not
-  proven; on Linux it is listed with pid and command and blocks a retry
-  (exit 5), on macOS it is not listed and a retry can run beside it.
-  Commands that would not stop also end the run with exit 5. MCP and
-  language servers the session started are left alone. Loop status shows the
-  counts from `agents.jsonl`.
+  finished; one that had not gets one retry, and a second stall fails the
+  run, which for a judge counts as a second miss (`loop.py save <role>
+  --failed`). On a stall, and when the session runs `watch.py --done` after
+  the agent ends, the watcher stops the processes that provably belong to
+  that agent: those of this session's Claude Code process writing to the
+  output file in the session's task folder that Claude Code named for one of
+  its background calls, their sessions, and what they left running. What a
+  foreground call left running is not proven; on Linux it is listed by pid
+  and program name and blocks a retry. Anything that may still run (a
+  command that would not stop, an unproven process, a system such as macOS
+  where nothing can be listed) ends a stall with exit 2: no retry, tell the
+  user. MCP and language servers the session started are left alone. Loop
+  status shows the counts from `agents.jsonl`.
 
 ## 0.1.0 — 2026-11-03
 

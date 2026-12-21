@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Watch one background Agent tool run for a stall.
 
-The session starts the agent as before, in the background, then runs this
-with the output file the Agent tool printed. On a stall it stops the commands
-that provably belong to the agent and exits: 0 with the agent's final answer
-saved, 3 for a first stall without one (stop the agent, start it once more), 4
-for a second (stop the agent; the run failed), 5 when some of them would not
-stop or others may be the agent's (stop the agent and start no other). When
+The session starts the agent as before, in the background, then runs this in
+background Bash with the output file the Agent tool printed. When the agent is
+idle for the window, the watcher stops the commands that provably belong to
+it and exits: 0 when the transcript ends in its final answer (saved), 3 for a
+first stall without one (stop the agent, start it once more), 4 for a second
+(stop the agent; the run failed), 2 when it could not run or something the
+agent ran may still run (stop the agent, start no other, tell the user). When
 the agent finishes first, run this again with --done and the same kind, name
-and label: the watcher stops what the agent left running and logs the end.
-Processes that may be the agent's but are not proven are only listed.
+and label: the watcher stops what the agent left running and logs the end;
+--done exits 0, or 2 when some of it would not stop. Processes that may be the
+agent's but are not proven are only listed; they block a retry.
 """
 
 from __future__ import annotations
@@ -31,7 +33,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 
 import kitlog  # noqa: E402
 import loop_events  # noqa: E402
-from agent_monitor import Monitor, Transcript, final_answer, stop, wait_for_stall  # noqa: E402
+from agent_monitor import (  # noqa: E402
+    SKEW,
+    Monitor,
+    Transcript,
+    final_answer,
+    name,
+    stop,
+    task_dir,
+    wait_for_stall,
+)
 from loop_commands import Parser  # noqa: E402
 from loop_state import Ctx, Loop, ensure_ignored, read_plain  # noqa: E402
 from loop_text import NAME, Exit, GitFailed, slug  # noqa: E402
@@ -101,6 +112,17 @@ def marker(args):
     return f"done-{args.label}"
 
 
+def blocked(left):
+    """2 when some of the agent's processes would not stop, else 0."""
+    if not left:
+        return 0
+    print(
+        "Some of what the agent ran would not stop: start no other agent on "
+        "this checkout; tell the user [watch.stall]"
+    )
+    return 2
+
+
 def done(args):
     """The agent finished: tell its watcher, and wait until it logged the end."""
     loop = loop_for(Ctx(), args)
@@ -117,21 +139,45 @@ def done(args):
         outcome = [r["event"] for r in rows if r.get("event") in OUTCOMES]
         if outcome:
             print(f"The watcher logged {outcome[0]}.")
-            for row in rows:
-                if row.get("event") == "stop" and (row["left"] or row["unproven"]):
-                    print(
-                        "Processes the agent may have left still run (pids "
-                        f"{', '.join(map(str, row['left'] + row['unproven']))}; "
-                        "the watcher's output names them): start no other agent "
-                        "on this checkout; tell the user [watch.stall]"
-                    )
-            return 0
+            stops = [r for r in rows if r.get("event") == "stop"]
+            left = [p for r in stops for p in r.get("left") or []]
+            listed = [p for r in stops for p in r.get("unproven") or []]
+            if listed:
+                pids = ", ".join(map(str, listed))
+                print(
+                    f"Not stopped, may be the agent's (pids {pids}): "
+                    "the watcher's output names them."
+                )
+            return blocked(left)
     raise Exit(2, "The watcher did not log the end within 60 seconds.")
+
+
+def transcript_of(args, folder):
+    """The Agent tool's output file: a link in this session's task folder."""
+    path = os.path.abspath(args.transcript)
+    if (
+        folder is None
+        or not os.path.islink(path)
+        or os.path.realpath(os.path.dirname(path)) != folder
+    ):
+        raise Exit(
+            2,
+            "Run this in background Bash with the output file the Agent tool "
+            "printed for the agent.",
+        )
+    begin = 0
+    if args.continued:
+        with contextlib.suppress(OSError):
+            begin = os.stat(path).st_size
+    # The link is made when the agent starts: no call of it is older.
+    return Transcript(path, begin, os.lstat(path).st_mtime - SKEW)
 
 
 def run(args):
     ctx = Ctx()
     loop = loop_for(ctx, args)
+    folder = task_dir()
+    transcript = transcript_of(args, folder)
     # Keep setup notes off stdout, which holds only the result line.
     with contextlib.redirect_stdout(sys.stderr):
         ensure_ignored(ctx)
@@ -140,8 +186,7 @@ def run(args):
     number = attempt_number(rows, args.label)
     run_id = uuid.uuid4().hex
     start = time.monotonic()
-    transcript = Transcript(args.transcript)
-    monitor = Monitor(transcript)
+    monitor = Monitor(transcript, folder)
 
     def event(kind, **extra):
         row = dict(
@@ -156,7 +201,7 @@ def run(args):
         loop_events.append(loop, (json.dumps(row) + "\n").encode())
 
     def stop_commands():
-        """Whether anything that is or may be the agent's still runs."""
+        """(left, unproven): what would not stop and what may be the agent's."""
         count, left, unproven = stop(monitor)
         extra = {"unwatched": transcript.unwatched} if transcript.unwatched else {}
         event(
@@ -166,16 +211,26 @@ def run(args):
             unproven=sorted(unproven),
             **extra,
         )
+        # The program name only: arguments can hold secrets.
         for pid, cmd in left.items():
-            print(f"Would not stop, the agent's: pid {pid}: {cmd[:300]}")
+            print(f"Would not stop, the agent's: pid {pid} ({name(cmd)})")
         for pid, cmd in unproven.items():
-            print(f"Not stopped, may be the agent's: pid {pid}: {cmd[:300]}")
+            print(f"Not stopped, may be the agent's: pid {pid} ({name(cmd)})")
         if extra:
             print(
                 f"{extra['unwatched']} background calls named no output file: "
                 "their commands were not watched or stopped [watch.run]"
             )
-        return bool(left or unproven)
+        return left, unproven
+
+    def finish():
+        answer = final_answer(transcript.path, transcript.start)
+        if answer:
+            file = f"answer-{args.label}.md"
+            loop_events.untracked(loop, file)
+            loop.write(file, answer)
+            return f"{loop.rel}/{file}"
+        return None
 
     flag = marker(args)
     loop_events.untracked(loop, flag)
@@ -193,56 +248,63 @@ def run(args):
     except Stopped:
         # TaskStop: SIGKILL follows within about a second, so this may not end.
         ended = True
-    if ended:
-        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(sig, signal.SIG_IGN)
-        with contextlib.suppress(FileNotFoundError):
-            loop.path(flag).unlink()
-        if stop_commands():
-            print(
-                "Some of what the agent ran may still run: start no other "
-                "agent on this checkout; tell the user [watch.stall]"
-            )
-        answer = final_answer(args.transcript)
-        event("finished" if answer else "ended", tokens=transcript.tokens)
-        return 0
     # A stop now would cut the outcome short.
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, signal.SIG_IGN)
-    event("stall")
-    kitlog.log("watch", "info", "watch.stall", "idle agent stopped")
-    left = stop_commands()
-    answer = final_answer(args.transcript)
-    if answer:
-        name = f"answer-{args.label}.md"
-        loop_events.untracked(loop, name)
-        loop.write(name, answer)
+    if ended:
+        with contextlib.suppress(FileNotFoundError):
+            loop.path(flag).unlink()
+        left, _ = stop_commands()
+        answer = final_answer(transcript.path, transcript.start)
+        event("finished" if answer else "ended", tokens=transcript.tokens)
+        return blocked(left)
+    if transcript.size < 0:
+        event("ended")
+        raise Exit(2, "The Agent tool's output file names no transcript.")
+    saved = finish()
+    if saved:
+        # Answered, then idle: also a session slow to run --done. No stall.
+        left, _ = stop_commands()
         tokens = transcript.tokens
         event("finished", recovered=True, tokens=tokens)
         if tokens is not None:
             print(f"tokens: {tokens}", file=sys.stderr)
-        print(
-            f"Stalled after its final answer: stop the agent; "
-            f"the answer is in {loop.rel}/{name}."
+        print(f"The agent gave its final answer: stop the agent; it is in {saved}.")
+        return blocked(left)
+    event("stall")
+    kitlog.log("watch", "info", "watch.stall", "idle agent stopped")
+    left, unproven = stop_commands()
+    saved = finish()
+    if saved:
+        # The answer landed while its commands were stopped.
+        event("finished", recovered=True, tokens=transcript.tokens)
+        print(f"Stalled after its final answer: stop the agent; it is in {saved}.")
+        return blocked(left)
+    unsure = [
+        why
+        for why, bad in (
+            ("some of its processes would not stop", left),
+            ("processes that may be its were left alone", unproven),
+            ("background calls named no output file", transcript.unwatched),
+            ("what its foreground calls left cannot be seen here", not monitor.listing),
         )
-    elif number == 1 and not left:
+        if bad
+    ]
+    if number == 1 and not unsure:
         event("retry-due")
         print(
             "Stalled without a final answer: stop the agent, then start it "
             "once more [watch.stall]"
         )
         return 3
-    else:
-        event("failed")
-    if left:
-        # A replacement would work beside commands still changing the checkout.
+    event("failed")
+    if left or number == 1:
+        # A replacement would work beside commands that may change the checkout.
         print(
-            "Stalled; some of what the agent ran may still run: stop the agent, "
+            f"Stalled without a final answer; {'; '.join(unsure)}: stop the agent, "
             "start no other on this checkout, tell the user [watch.stall]"
         )
-        return 5
-    if answer:
-        return 0
+        return 2
     print(
         "Stalled twice without a final answer: stop the agent; the run "
         "failed [watch.stall]"
@@ -257,6 +319,11 @@ def main():
     parser.add_argument("label", help="one label per agent run; a retry reuses it")
     parser.add_argument(
         "transcript", nargs="?", help="the output file the Agent tool printed"
+    )
+    parser.add_argument(
+        "--continued",
+        action="store_true",
+        help="the agent is continued on this output file: start this first",
     )
     parser.add_argument(
         "--done",
