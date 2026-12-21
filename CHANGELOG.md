@@ -7,8 +7,13 @@
   (set in `.pipelinekit-stall-minutes`). A stalled agent that had answered
   counts as finished; one that had not gets one retry. On a stall, and when
   the session stops the watcher after the agent ends, the watcher stops the
-  commands that agent started and what they left running. Loop status shows
-  the counts from `agents.jsonl`.
+  processes that provably belong to that agent: its Bash calls' shells under
+  this Claude Code process, their sessions, and what they left running.
+  Processes it cannot prove are the agent's, such as what a shell that
+  exited before the watcher saw it left behind, are listed with pid and
+  command, not stopped. Commands that would not stop end the run with exit 5
+  and no retry. MCP and language servers the session started are left alone.
+  Loop status shows the counts from `agents.jsonl`.
 
 ## 0.1.0 — 2026-11-03
 

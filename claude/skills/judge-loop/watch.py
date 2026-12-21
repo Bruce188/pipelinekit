@@ -3,10 +3,12 @@
 
 The session starts the agent as before, in the background, then runs this
 with the output file the Agent tool printed. On a stall it stops the commands
-the agent started and exits: 0 with the agent's final answer saved, 3 for a
-first stall without one (stop the agent, start it once more), 4 for a second
-(stop the agent; the run failed). When the agent finishes first, stop this
-watcher with TaskStop: it stops what the agent left running and logs the end.
+that provably belong to the agent and exits: 0 with the agent's final answer
+saved, 3 for a first stall without one (stop the agent, start it once more), 4
+for a second (stop the agent; the run failed), 5 when some of them would not
+stop (stop the agent and start no other). When the agent finishes first, stop
+this watcher with TaskStop: it stops what the agent left running and logs the
+end. Processes that may be the agent's but are not proven are only listed.
 """
 
 from __future__ import annotations
@@ -27,13 +29,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hooks"))
 
 import kitlog  # noqa: E402
 import loop_events  # noqa: E402
-from agent_monitor import Transcript, final_answer, stop, wait_for_stall  # noqa: E402
+from agent_monitor import Monitor, Transcript, final_answer, stop, wait_for_stall  # noqa: E402
 from loop_commands import Parser  # noqa: E402
 from loop_state import Ctx, Loop, ensure_ignored, read_plain  # noqa: E402
 from loop_text import NAME, Exit, GitFailed, slug  # noqa: E402
 
 KINDS = ("plan", "before-build", "build")
-OUTCOMES = ("retry", "finished", "ended", "failed")
+# retry-due: stalled without an answer; the replacement logs retry when it starts.
+OUTCOMES = ("retry-due", "finished", "ended", "failed")
 
 
 class Stopped(Exception):
@@ -80,7 +83,7 @@ def attempt_number(rows, label):
     """2 right after a retry of this label; a run that ended starts over."""
     for row in reversed(rows):
         if row.get("label") == label and row.get("event") in OUTCOMES:
-            return 2 if row["event"] == "retry" else 1
+            return 2 if row["event"] == "retry-due" else 1
     return 1
 
 
@@ -96,6 +99,7 @@ def run(args):
     run_id = uuid.uuid4().hex
     start = time.monotonic()
     transcript = Transcript(args.transcript)
+    monitor = Monitor(transcript)
 
     def event(kind, **extra):
         row = dict(
@@ -110,19 +114,28 @@ def run(args):
         loop_events.append(loop, (json.dumps(row) + "\n").encode())
 
     def stop_commands():
-        stopped_count, left = stop(transcript)
-        transcript.update()
-        event("stop", processes=stopped_count, left=left)
+        count, left, unproven = stop(monitor)
+        event("stop", processes=count, left=sorted(left), unproven=sorted(unproven))
+        for pid, cmd in left.items():
+            print(f"Would not stop, the agent's: pid {pid}: {cmd[:300]}")
+        for pid, cmd in unproven.items():
+            print(f"Not stopped, may be the agent's: pid {pid}: {cmd[:300]}")
         return left
 
     event("start")
+    if number == 2:
+        event("retry")
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, stopped)
     try:
-        wait_for_stall(transcript, stall_seconds(ctx.root))
+        wait_for_stall(monitor, stall_seconds(ctx.root))
     except Stopped:
         # The agent ended and the session stopped this watcher.
-        stop_commands()
+        if stop_commands():
+            print(
+                "Some of the agent's commands would not stop: start no other "
+                "agent on this checkout; tell the user [watch.stall]"
+            )
         answer = final_answer(args.transcript)
         event("finished" if answer else "ended", tokens=transcript.tokens)
         return 0
@@ -130,9 +143,8 @@ def run(args):
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, signal.SIG_IGN)
     event("stall")
-    kitlog.log("watch", "error", "watch.stall", "idle agent stopped")
+    kitlog.log("watch", "info", "watch.stall", "idle agent stopped")
     left = stop_commands()
-    note = f" ({left} of its commands would not stop)" if left else ""
     answer = final_answer(args.transcript)
     if answer:
         name = f"answer-{args.label}.md"
@@ -143,20 +155,29 @@ def run(args):
         if tokens is not None:
             print(f"tokens: {tokens}", file=sys.stderr)
         print(
-            f"Stalled after its final answer: stop the agent{note}; "
+            f"Stalled after its final answer: stop the agent; "
             f"the answer is in {loop.rel}/{name}."
         )
-        return 0
-    if number == 1:
-        event("retry")
+    elif number == 1 and not left:
+        event("retry-due")
         print(
-            f"Stalled without a final answer: stop the agent{note}, then start it "
+            "Stalled without a final answer: stop the agent, then start it "
             "once more [watch.stall]"
         )
         return 3
-    event("failed")
+    else:
+        event("failed")
+    if left:
+        # A replacement would work beside commands still changing the checkout.
+        print(
+            f"Stalled; {len(left)} of the agent's commands would not stop: stop "
+            "the agent, start no other on this checkout, tell the user [watch.stall]"
+        )
+        return 5
+    if answer:
+        return 0
     print(
-        f"Stalled twice without a final answer: stop the agent{note}; the run "
+        "Stalled twice without a final answer: stop the agent; the run "
         "failed [watch.stall]"
     )
     return 4

@@ -448,7 +448,17 @@ def test_status_json_without_a_loop(sb):
         "outcome": "none",
         "next": "loop.py start plan --name <issue>-<slug> or loop.py start build.",
         "watchdog_pending": dict.fromkeys(
-            ("start", "stall", "stop", "retry", "finished", "ended", "failed"), 0
+            (
+                "start",
+                "stall",
+                "stop",
+                "retry-due",
+                "retry",
+                "finished",
+                "ended",
+                "failed",
+            ),
+            0,
         ),
     }
 

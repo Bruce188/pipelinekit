@@ -8,7 +8,16 @@ from loop_state import Loop
 from loop_text import Exit, say, slug
 
 LOG = "agents.jsonl"
-EVENTS = ("start", "stall", "stop", "retry", "finished", "ended", "failed")
+EVENTS = (
+    "start",
+    "stall",
+    "stop",
+    "retry-due",
+    "retry",
+    "finished",
+    "ended",
+    "failed",
+)
 
 
 def untracked(loop, name=LOG):

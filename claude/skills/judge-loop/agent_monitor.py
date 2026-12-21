@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -14,6 +15,8 @@ MAX_TAIL = 8 * 1024 * 1024
 # A command starts after the transcript line that asks for it; allow clock skew.
 SKEW = 2.0
 GRACE = 2.0
+# The result of a background Bash call names its shell's output file.
+OUT = re.compile(r"written to: (\S+?\.output)\b")
 # Real transcripts end a final message with end_turn, rarely stop_sequence.
 FINAL = ("end_turn", "stop_sequence")
 USAGE = (
@@ -108,7 +111,9 @@ def processes():
 
 
 def quoted(command):
-    """Claude Code runs each Bash call as eval '<command>' in a session of its own."""
+    """Claude Code runs each Bash call as eval '<command>' in a session of its
+    own, under the Claude Code process; a test holds this against a captured
+    process list."""
     return "eval '" + command.replace("'", "'\"'\"'") + "'"
 
 
@@ -119,12 +124,38 @@ def stamp(value):
         return 0.0
 
 
+def stdout_of(pid):
+    """Linux: the file a process writes its output to."""
+    with contextlib.suppress(OSError):
+        return os.readlink(f"/proc/{pid}/fd/1")
+    return None
+
+
+def claude_of(pid):
+    """Linux: CLAUDE_PID from a process's environment, which every Bash call of
+    a Claude Code process and what it starts inherit."""
+    with (
+        contextlib.suppress(OSError, ValueError),
+        open(f"/proc/{pid}/environ", "rb") as f,
+    ):
+        for item in f.read().split(b"\0"):
+            if item.startswith(b"CLAUDE_PID="):
+                return int(item[11:])
+    return None
+
+
+def same(a, b):
+    """Start times read in two samples; ps rounds etime to seconds."""
+    return abs(a - b) < SKEW
+
+
 class Transcript:
     """Reads the agent's transcript as it grows: its Bash calls and its tokens."""
 
     def __init__(self, path):
         self.path, self.size, self.rest = path, -1, b""
-        self.calls, self.usage = [], {}
+        # call id -> {key, began, ended, out}
+        self.calls, self.usage = {}, {}
 
     def update(self):
         """Read what was appended; return the size read so far, -1 for none."""
@@ -142,20 +173,35 @@ class Transcript:
         return self.size
 
     def add(self, row):
-        if not isinstance(row, dict) or row.get("type") != "assistant":
+        if not isinstance(row, dict):
             return
         msg = row.get("message")
         if not isinstance(msg, dict):
+            return
+        content = msg.get("content")
+        parts = (
+            [p for p in content if isinstance(p, dict)]
+            if isinstance(content, list)
+            else []
+        )
+        when = stamp(row.get("timestamp")) or time.time()
+        if row.get("type") == "user":
+            for part in parts:
+                call = self.calls.get(part.get("tool_use_id"))
+                if part.get("type") == "tool_result" and call:
+                    call["ended"] = when
+                    # A background call names the file its shell writes to.
+                    found = OUT.search(json.dumps(part.get("content")))
+                    call["out"] = found.group(1) if found else None
+            return
+        if row.get("type") != "assistant":
             return
         usage = msg.get("usage")
         if isinstance(usage, dict):
             # Each line of one message repeats its usage: count a message once.
             key = msg.get("id") or row.get("uuid") or len(self.usage)
             self.usage[key] = sum(v for k in USAGE if type(v := usage.get(k)) is int)
-        content = msg.get("content")
-        for part in content if isinstance(content, list) else ():
-            if not isinstance(part, dict):
-                continue
+        for part in parts:
             call = part.get("input")
             if (
                 part.get("type") == "tool_use"
@@ -163,32 +209,128 @@ class Transcript:
                 and isinstance(call, dict)
                 and isinstance(call.get("command"), str)
             ):
-                self.calls.append(
-                    (quoted(call["command"]), stamp(row.get("timestamp")))
+                self.calls[str(part.get("id", len(self.calls)))] = dict(
+                    key=quoted(call["command"]), began=when, ended=None, out=None
                 )
+
+    @property
+    def open(self):
+        return any(call["ended"] is None for call in self.calls.values())
 
     @property
     def tokens(self):
         return sum(self.usage.values()) if self.usage else None
 
 
-def owned(rows, calls):
-    """The agent's commands: each shell that runs one of its Bash calls, started
-    no earlier than the call, the rest of that shell's session, and all their
-    descendants. Never this watcher or the processes above it."""
-    # ponytail: tied to Claude Code's eval '<command>' wrapper. If that changes,
-    # no command is found and only transcript writes count; a foreground call
-    # ends within the Bash tool's 10-minute limit and writes its result.
-    roots = {
-        pid
-        for pid, row in rows.items()
-        if any(key in row[4] and row[2] >= at - SKEW for key, at in calls)
-    }
-    # A session leader only: a shell in the session of Claude Code itself
-    # would take the whole session with it.
-    sessions = {pid for pid in roots if rows[pid][1] == pid}
-    found = {pid for pid, row in rows.items() if pid in roots or row[1] in sessions}
-    children = {}
+class Monitor:
+    """The processes that provably belong to the agent.
+
+    A Bash call's shell is the agent's when it is a session leader whose parent
+    is the Claude Code process above this watcher, its command line holds the
+    call, it started after the call, and either the call was still open when
+    the shell was seen (a foreground call's shell ends before its result) or
+    its output goes to the file the call's background result names. A call
+    with two such shells proves neither. The agent's processes are then the
+    members of those shells' sessions, which only their descendants can be,
+    including those left behind after the shell exits, the processes writing
+    to a background call's file, and the descendants of all of them.
+    Everything else that may be the agent's is only listed, never stopped.
+    """
+
+    def __init__(self, transcript):
+        self.transcript = transcript
+        self.claude = None
+        self.seen = {}  # call id -> {shell pid: start}
+        self.ended = set()  # sessions found empty: their id may be reused
+
+    def sample(self):
+        """(rows, the agent's pids); processes before the transcript, so a
+        call still open in it was open when the processes were read."""
+        rows = processes()
+        self.transcript.update()
+        me = os.getpid()
+        if self.claude is None and me in rows:
+            # Above this watcher's own session: the Claude Code process.
+            pid, sid = me, rows[me][1]
+            while pid in rows and rows[pid][1] == sid:
+                pid = rows[pid][0]
+            self.claude = pid
+        shells = {
+            pid: row
+            for pid, row in rows.items()
+            if row[0] == self.claude and row[1] == pid
+        }
+        # ponytail: an open call's shell can be taken for another's with the
+        # same text that started between the call and its own shell; that one
+        # shows up later and makes the call prove neither, unless it ended
+        # between two samples. Without /proc (macOS), background calls prove
+        # nothing and their processes are only listed.
+        for cid, call in self.transcript.calls.items():
+            for pid, row in shells.items():
+                if call["key"] not in row[4] or row[2] < call["began"] - SKEW:
+                    continue
+                if call["ended"] is not None and (
+                    row[2] > call["ended"] + SKEW
+                    or not call["out"]
+                    or stdout_of(pid) != call["out"]
+                ):
+                    continue
+                self.seen.setdefault(cid, {})[pid] = row[2]
+        return rows, self.find(rows)
+
+    def find(self, rows):
+        sessions = {}
+        for found in self.seen.values():
+            if len(found) == 1:
+                ((pid, start),) = found.items()
+                if pid not in self.ended and (
+                    pid not in rows or same(rows[pid][2], start)
+                ):
+                    sessions[pid] = start
+        outs = {c["out"] for c in self.transcript.calls.values() if c["out"]}
+        found = {
+            pid
+            for pid, row in rows.items()
+            if (row[1] in sessions and row[2] >= sessions[row[1]] - SKEW)
+            or (row[1] not in rows and outs and stdout_of(pid) in outs)
+        }
+        self.ended |= sessions.keys() - {row[1] for row in rows.values()}
+        return descendants(rows, found) - mine(rows)
+
+    def unproven(self, rows, found):
+        """pid -> args of what may be the agent's but is not proven: the shells
+        of a call that matched more than one and their sessions, and processes
+        of this Claude Code process left in a session without its shell that
+        started during one of the agent's calls."""
+        shells = {
+            pid
+            for seen in self.seen.values()
+            if len(seen) > 1
+            for pid, start in seen.items()
+            # A session outlives its shell; its id is not reused meanwhile.
+            if pid not in rows or same(rows[pid][2], start)
+        }
+        spans = [
+            (c["began"] - SKEW, c["ended"] + SKEW)
+            for c in self.transcript.calls.values()
+            if c["ended"] is not None
+        ]
+        maybe = {
+            pid
+            for pid, row in rows.items()
+            if row[1] in shells
+            or (
+                row[1] not in rows
+                and any(low <= row[2] <= high for low, high in spans)
+                and claude_of(pid) == self.claude
+            )
+        }
+        maybe = descendants(rows, maybe) - found - mine(rows)
+        return {pid: rows[pid][4] for pid in sorted(maybe)}
+
+
+def descendants(rows, found):
+    found, children = set(found), {}
     for pid, row in rows.items():
         children.setdefault(row[0], []).append(pid)
     todo = list(found)
@@ -197,26 +339,32 @@ def owned(rows, calls):
             if child not in found:
                 found.add(child)
                 todo.append(child)
-    pid, mine = os.getpid(), set()
-    while pid in rows and pid not in mine:
-        mine.add(pid)
+    return found
+
+
+def mine(rows):
+    """This watcher and the processes above it."""
+    pid, seen = os.getpid(), set()
+    while pid in rows and pid not in seen:
+        seen.add(pid)
         pid = rows[pid][0]
-    return found - mine - {os.getpid(), os.getppid()}
+    return seen | {os.getpid(), os.getppid()}
 
 
-def wait_for_stall(transcript, window):
+def wait_for_stall(monitor, window):
     """Return once the transcript and the agent's commands were idle for window."""
     interval = min(5, window / 5)
     last = active = time.monotonic()
-    length = transcript.update()
-    rows = processes()
-    cpu = {pid: rows[pid][3] for pid in owned(rows, transcript.calls)}
+    rows, found = monitor.sample()
+    length = monitor.transcript.size
+    cpu = {pid: rows[pid][3] for pid in found}
     while True:
-        time.sleep(interval)
+        # An open call's shell is proven only while the call is open: look often.
+        time.sleep(min(interval, 1) if monitor.transcript.open else interval)
         now = time.monotonic()
-        grown = transcript.update()
-        rows = processes()
-        used = {pid: rows[pid][3] for pid in owned(rows, transcript.calls)}
+        rows, found = monitor.sample()
+        grown = monitor.transcript.size
+        used = {pid: rows[pid][3] for pid in found}
         # Per process: one that exits proves nothing, a new one counts in full.
         busy = sum(max(0.0, t - cpu.get(pid, 0.0)) for pid, t in used.items())
         if grown != length or busy >= 0.01 * (now - last):
@@ -226,10 +374,15 @@ def wait_for_stall(transcript, window):
         last, cpu, length = now, used, grown
 
 
-def stop(transcript):
-    """TERM, then KILL after GRACE, the agent's commands; (stopped, left)."""
-    rows = processes()
-    targets = {pid: rows[pid][4] for pid in owned(rows, transcript.calls)}
+def stop(monitor):
+    """TERM, then KILL after GRACE, the agent's processes.
+
+    Returns (stopped, left, unproven): the number signalled, and pid -> args of
+    those still alive after KILL and of those that may be the agent's but
+    were left alone."""
+    rows, found = monitor.sample()
+    unproven = monitor.unproven(rows, found)
+    targets = {pid: rows[pid] for pid in found}
     left = dict(targets)
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for pid in left:
@@ -239,11 +392,13 @@ def stop(transcript):
         while left and time.monotonic() < end:
             time.sleep(0.05)
             rows = processes()
-            # The same pid with other args is a new process, not a survivor.
-            left = {p: a for p, a in left.items() if p in rows and rows[p][4] == a}
+            # A pid that started again is a new process, not a survivor.
+            left = {
+                p: r for p, r in left.items() if p in rows and same(rows[p][2], r[2])
+            }
         if not left:
             break
-    return len(targets), len(left)
+    return len(targets), {p: r[4] for p, r in left.items()}, unproven
 
 
 def message_lines(path):
