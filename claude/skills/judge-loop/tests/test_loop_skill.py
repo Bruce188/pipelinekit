@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
+ASTRA = "python3 ~/.claude/skills/judge-loop/astra.py"
 FALLBACK = "fallback: the judge is not limited to reading by its tools"
 ORDER = (
     "Blocking items always come first, in the printed order; among the rest "
@@ -78,8 +79,24 @@ def test_the_skill_frontmatter():
             'fix."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": f"Bash({LOOP} *), Bash({ASTRA} *)",
     }
+
+
+def test_the_builder_model_section():
+    text = flat(section(skill(), "Builder model"))
+    for words in (
+        f"`{ASTRA} status`",
+        f"`{ASTRA} run --role <role> --prompt-file <that file>`",
+        "docs/loops/<loop>/astra-<role>-r<N>.md",
+        "the printed `fallback:` line",
+        "Exit 75",
+        "continue from <sha>",
+        "Exit 4",
+        "never switch",
+        "judges stay on Claude",
+    ):
+        assert words in text, words
 
 
 def test_every_command_of_the_helper_is_named():
@@ -101,7 +118,7 @@ def test_every_call_is_written_in_full():
     calls = [s.strip() for s in spans(text) if s.strip().startswith("python3")]
     assert len(calls) >= 12
     for call in calls:
-        assert call.startswith(LOOP + " "), call
+        assert call.startswith((LOOP + " ", ASTRA + " ")), call
     assert "python3 -" not in text
     assert "CLAUDE_SKILL_DIR" not in text
 

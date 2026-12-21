@@ -2,7 +2,7 @@
 name: judge-loop
 description: "Plan and build on Opus, and have a fresh Fable judge score each until 10 out of 10. Use for any change that is more than a small fix."
 argument-hint: "[plan|build|status]"
-allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *)
+allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *), Bash(python3 ~/.claude/skills/judge-loop/astra.py *)
 ---
 
 # judge-loop: plan, build, judge
@@ -143,6 +143,17 @@ The table is read twice: by the expected change when the work starts, and by the
 - `--agents fallback`: for a session whose agent list does not show the `kit-*` agents. Judge: the general agent with model `fable`; planner and builder: the general agent with model `opus`. Each prompt starts with the line that names the installed agent file; `brief` writes it into the judges' prompts itself. A project agent named `general-purpose` (by file name or `name:` in its front matter) would take the fallback's place, so `start` and `brief` stop (exit 3) and ask the user to rename it. A project agent file or folder that cannot be read is passed over with a note naming its path.
 
 The choice is stored and shown by `status`; `brief --agents kit` or `brief --agents fallback` changes it on a running loop. Agents load when a session starts: after an install, start a new session.
+
+## Builder model
+
+Planner, builder and fixer run on GPT-6.3 Astra through Codex when it can take the work; judges stay on Claude. Before starting any of the three, run `python3 ~/.claude/skills/judge-loop/astra.py status`.
+
+- Exit 0: write the brief the kit agent would get to `docs/loops/<loop>/astra-<role>-r<N>.md` (`<role>` is `planner`, `builder` or `fixer`) and run `python3 ~/.claude/skills/judge-loop/astra.py run --role <role> --prompt-file <that file>`. It commits what Codex built; then run the project's checks and go on as with the kit agent.
+- Exit 3 (from `status` or `run`): start the kit agent (Opus) as now, and tell the user the printed `fallback:` line, or the `unavailable:` reason, in one line.
+- Exit 75 in the middle of a task: the ChatGPT usage window ran out. Start `kit-builder` (or `kit-planner`) with the same brief and "continue from <sha>", the commit the line names.
+- Exit 4 (no change, timed out, Codex failed): run it once more or report it; never switch a stuck task to Opus. Exit 5: a changed path is on the never-stage list; nothing was committed; tell the user.
+
+The pull request body says which model built the change (the `Built by:` line of the ship skill).
 
 ## Limits
 

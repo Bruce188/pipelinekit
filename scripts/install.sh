@@ -115,7 +115,7 @@ for s in "${KIT_SKILLS[@]}"; do
 done
 find "$CLAUDE_HOME/skills" -name __pycache__ -type d -prune -exec rm -rf {} +
 chmod +x "$CLAUDE_HOME/skills/kit/check.py" "$CLAUDE_HOME/skills/ship/ship.py" \
-  "$CLAUDE_HOME/skills/judge-loop/loop.py"
+  "$CLAUDE_HOME/skills/judge-loop/loop.py" "$CLAUDE_HOME/skills/judge-loop/astra.py"
 # judge-loop in another home: the judge-loop and ship skills name its helper as
 # ~/.claude/...; from another home that path is wrong, so the installed copies
 # name this home

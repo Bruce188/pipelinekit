@@ -140,3 +140,10 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+def test_the_pr_body_names_the_model_that_built_the_change():
+    for text in (SKILL.read_text(encoding="utf-8"), TEMPLATE.read_text()):
+        assert "`Built by: GPT-6.3 Astra through Codex (high effort)`" in text
+        assert "`Built by: Claude Opus`" in text
+        assert "commits carry no attribution" in text
