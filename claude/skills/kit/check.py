@@ -149,6 +149,41 @@ def check_design_plugin(c: Check) -> None:
     c.add("environment", "info", f"{DESIGN_PLUGIN_NOTE} {tail}")
 
 
+def check_project_lines(c: Check) -> None:
+    """The project's `High risk:` and `Second family:` lines, read by the judge
+    loop's own rule; information only."""
+    top = git_value("rev-parse", "--show-toplevel")
+    if not top:
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    loop_dir = os.path.join(here, "..", "judge-loop")
+    sys.path.insert(0, os.path.normpath(loop_dir))
+    try:
+        from loop_start import parse_switches
+    except Exception:  # noqa: BLE001 - no judge loop next to the kit: show nothing
+        return
+    finally:
+        sys.path.pop(0)
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        path = os.path.join(top, rel)
+        try:
+            if os.path.islink(path) or os.path.getsize(path) > 1_000_000:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for key, value, number, _ in parse_switches(text):
+            if key in ("High risk", "Second family") and value is not None:
+                shown = ", ".join(value) if isinstance(value, list) else value
+                c.add(
+                    "environment",
+                    "info",
+                    f"{key}: {clean(shown)} ({rel}:{number}; the judge loop reads it "
+                    "from the base branch)",
+                )
+
+
 def check_environment(c: Check) -> None:
     v = sys.version_info
     version = f"python3 {v.major}.{v.minor}.{v.micro}"
@@ -165,6 +200,7 @@ def check_environment(c: Check) -> None:
             "the session-start check is switched off (PIPELINEKIT_SESSION_CHECK=0)",
         )
     check_design_plugin(c)
+    check_project_lines(c)
     if c.quick:
         return
     for prog, args, missing in (
