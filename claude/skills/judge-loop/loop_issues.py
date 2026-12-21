@@ -128,8 +128,10 @@ LEFT_OUT = re.compile(r"left out\b.*", re.I)
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 FILED = re.compile(r"\(#[1-9][0-9]*\)")
 NOTHING = re.compile(r"(?:[-*]\s+)?(?:none|nothing(?: is left out)?)\.?", re.I)
+LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
 FOLLOWUP_ROW = re.compile(
-    r"\s*(?:[-*+]|[0-9]{1,3}[.)])\s+(?:r[0-9]{1,4}\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    rf"\s*(?:{LIST_MARK})?"
+    r"(?:r[0-9]{1,4}\s+)?\**follow[- ]?up\**:\**\s*\S.*",
     re.I,
 )
 LEFT_OUT_LINE = "Left out without an issue: {line}"
@@ -153,7 +155,7 @@ UNFILED_FINISH = (
 
 def left_out_lines(text):
     """The entries under the plan's `## Left out` heading without an issue
-    number, by their first line; an indented line goes with the entry above."""
+    number, by their first line. Indented list items start new entries."""
     entries, inside, level = [], False, 0
     for raw in text.split("\n"):
         line = raw.rstrip("\r")
@@ -162,12 +164,13 @@ def left_out_lines(text):
             inside = bool(LEFT_OUT.fullmatch(head[2].strip()))
             level = len(head[1])
             continue
-        if not inside or not line.strip() or head:
+        entry = line.strip()
+        if not inside or not entry or head:
             continue
-        if line[0] in " \t" and entries:
-            entries[-1][1] += " " + line.strip()
+        if entries and line[0] in " \t" and not re.match(LIST_MARK, entry):
+            entries[-1][1] += " " + entry
         else:
-            entries.append([line.strip(), line.strip()])
+            entries.append([entry, entry])
     return [
         first
         for first, whole in entries
@@ -208,8 +211,8 @@ def hold_unfiled(loop, lines):
         raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel))
 
 
-def unbuilt_plans(ctx):
-    """The plan loops that ended done, at their budget or accepted, that no
+def say_unbuilt_plans(ctx):
+    """List plan loops that ended done, at their budget or accepted, that no
     build loop names as its plan loop."""
     plans, built = {}, set()
     for lp in scan(ctx, load=False):
@@ -220,14 +223,12 @@ def unbuilt_plans(ctx):
             plans[lp.name] = st["finished"]
         elif lp.kind == "build" and st["outcome"] != "abandoned":
             built.add(st["plan_loop"])
-    out = []
     for name, finished in plans.items():
         if name not in built:
             step = f"finish --kind plan --name {name}"
             if finished:
                 step = f"start build --plan-loop {name}"
-            out.append(NOT_BUILT.format(name=name, step=step))
-    return out
+            say(NOT_BUILT.format(name=name, step=step))
 
 
 # Follow-ups ---------------------------------------------------------------------

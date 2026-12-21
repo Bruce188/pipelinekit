@@ -107,7 +107,10 @@ def cmd_status(args):
     try:
         loop = pick(ctx, args, "status")
     except Exit:
-        if not args.json or scan(ctx, load=False):
+        if not args.json:
+            say_unbuilt_plans(ctx)
+            raise
+        if scan(ctx, load=False):
             raise
         none = {"outcome": "none", "next": loop_state.START_NEXT}
         say(json.dumps(none, sort_keys=True))
@@ -157,8 +160,7 @@ def cmd_status(args):
         say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
-    for line in unbuilt_plans(ctx):
-        say(line)
+    say_unbuilt_plans(ctx)
     if stop_now(st):
         say(stop_line(st))
     if st["outcome"] != "open":

@@ -80,11 +80,12 @@ holds nothing for the owner; its build loop does.
 Two kinds of left-out work are not judge items, so they need their issue
 number on their own line:
 
-- A plan's `## Left out` section: one entry per line (an indented line goes
-  with the entry above), each with `(#N)` once its issue is open; `None.`
-  passes. A plan loop whose judges all give 10 while an entry has no number
-  stays open: `round` names each entry and exits 1; add the numbers, then
-  `brief` judges the changed plan again.
+- In a plan's `## Left out` section, give each entry its own line and add
+  `(#N)` once its issue is open. Each bullet or numbered item starts a new
+  entry even when indented. Other indented lines continue the entry above.
+  `None.` passes. If all judges give 10 while an entry has no number, the
+  plan stays open. `round` names each such entry and exits 1. Add the numbers,
+  then run `brief` to have the changed plan judged again.
 - A builder's side finding (a check it could not run, an unrelated failing
   test, a bug next to the change): a row `- followup: <what> (#N)` in the build
   loop's `changes.md`. A round that would end the loop done while a row has no
@@ -97,13 +98,15 @@ lists its rows in its answer; add them to `changes.md` after `start build`.
 A loop that ends at its budget names such lines; `finish` exits 3 on a loop that ended at its budget or was accepted while a
 line or row has no number; for a plan it reads the plan that was judged
 (`plan.r<N>.md`), so an unfiled plan cannot be built. The heading may be at
-any level and carry more words (`### Left out (later)`); rows may be numbered,
-indented or bold, and spell it `follow-up`. A plan held at its last round gets
-one more round, as only the numbers are missing.
+any level and carry more words (`### Left out (later)`). A row can start
+directly with `followup:` or use a bullet or number. It can also be indented,
+use bold or spell it `follow-up`. A plan held at its last round gets one more
+round, as only the numbers are missing.
 
-`status` lists each plan loop that ended done, at its budget or accepted while
-no build loop names it: `plan <name>: judged, not built`. `start build
---plan-loop <name>` removes the line.
+On any branch, `status` prints `plan <name>: judged, not built` for each plan
+that ended done, at its budget or accepted and has no build. The reminder
+also appears when several loops are open and `status` asks which one to show.
+`start build --plan-loop <name>` removes the line.
 
 ## Filing
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from loop_fixtures import item, plan_stage, result
 
 HERE = Path(__file__).resolve().parent
@@ -39,33 +40,73 @@ def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
     assert sb.state("plan", "p1")["outcome"] == "done"
 
 
+def test_indented_bullets_each_need_their_own_issue(sb):
+    plan = "# Plan\n\n## Left out\n\n  - the importer (#12)\n  - the export page\n"
+    sb.start_plan("p1", plan=plan)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 1, run
+    assert "Left out without an issue: - the export page" in run.out
+    assert sb.state("plan", "p1")["outcome"] == "open"
+
+    (sb.loopdir("plan", "p1") / "plan.md").write_text(plan.rstrip() + " (#13)\n")
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    assert sb.state("plan", "p1")["outcome"] == "done"
+
+
 def test_a_plan_that_leaves_nothing_out_ends_done(sb):
     sb.start_plan("p1", plan="# Plan\n\nstep one\n\n## Left out\n\nNone.\n")
     assert sb.judge({"general": 10}, "plan", "p1").code == 0
     assert sb.state("plan", "p1")["outcome"] == "done"
 
 
-def test_a_build_with_a_followup_row_without_an_issue_does_not_end_done(sb):
+@pytest.mark.parametrize("prefix", ["- ", ""], ids=["bullet", "bare"])
+def test_a_build_with_a_followup_row_without_an_issue_does_not_end_done(sb, prefix):
     sb.start_build()
     changes = sb.loopdir() / "changes.md"
-    changes.write_text("- followup: the importer drops blank rows\n")
+    row = f"{prefix}followup: the importer drops blank rows"
+    changes.write_text(f"{row}\n")
     run = sb.judge({"general": 10})
     assert run.code == 2, run
-    assert "Follow-up without an issue: - followup: the importer drops" in run.out
+    assert f"Follow-up without an issue: {row}" in run.out
     assert "changes.md" in run.last
     assert sb.state()["outcome"] == "open"
-    changes.write_text("- followup: the importer drops blank rows (#21)\n")
+    changes.write_text(f"{row} (#21)\n")
     run = sb.run("round")
     assert run.code == 0, run
     assert sb.state()["outcome"] == "done"
 
 
-def test_status_names_a_plan_that_was_judged_but_not_built(sb):
+def test_status_names_an_unbuilt_plan_across_branches(sb):
     plan_stage(sb, "p1")
-    assert "plan p1: judged, not built" in sb.run("status").out
-    sb.change("app.py", 3)
-    assert sb.run("start", "build", "--plan-loop", "p1").code == 0
-    assert "judged, not built" not in sb.run("status").out
+    sb.git("checkout", "-q", "main")
+    run = sb.run("status")
+    assert run.code == 0, run
+    assert "plan p1: judged, not built" in run.out
+    sb.git("checkout", "-q", "-b", "feat/2-y")
+    sb.start_build("--plan-loop", "p1")
+    sb.git("checkout", "-q", "main")
+    run = sb.run("status")
+    assert run.code == 0, run
+    assert "judged, not built" not in run.out
+
+
+def test_status_names_an_unbuilt_plan_even_when_two_other_builds_are_open(sb):
+    plan_stage(sb, "12-x")
+    sb.start_build()
+    sb.git("checkout", "-q", "-b", "feat/2-y", "main")
+    sb.start_build()
+    sb.git("checkout", "-q", "main")
+    run = sb.run("status")
+    assert run.code == 2, run
+    assert run.last.startswith("Refused: more than one loop is open")
+    assert run.out.count("plan 12-x: judged, not built") == 1
+
+    sb.git("checkout", "-q", "-b", "feat/12-x")
+    sb.start_build("--plan-loop", "12-x")
+    sb.git("checkout", "-q", "main")
+    run = sb.run("status")
+    assert run.code == 2, run
+    assert "judged, not built" not in run.out
 
 
 def test_the_scope_role_and_the_builder_ask_for_filed_work():
