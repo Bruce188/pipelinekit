@@ -37,6 +37,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    from check_codex import check_codex
     from check_core import *
 except ImportError as e:  # a module missing or broken in the install
     print(
@@ -44,7 +45,6 @@ except ImportError as e:  # a module missing or broken in the install
         file=sys.stderr,
     )
     raise SystemExit(0 if "--exit-zero" in sys.argv else 2) from None
-from check_codex import check_codex
 
 # ---------------------------------------------------------------- environment
 

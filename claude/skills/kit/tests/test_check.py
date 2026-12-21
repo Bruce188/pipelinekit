@@ -348,6 +348,19 @@ def test_a_missing_module_stops_the_check_with_one_line(tmp_path):
     assert p.stderr.startswith("check.py: cannot load its modules ("), p.stderr
 
 
+def test_a_missing_codex_module_stops_the_check_with_one_line(tmp_path):
+    src = os.path.dirname(CHECK)
+    for name in os.listdir(src):
+        if re.fullmatch(r"check(_(?!codex)\w+)?\.py", name):
+            shutil.copy(os.path.join(src, name), tmp_path / name)
+    p = subprocess.run(
+        [sys.executable, str(tmp_path / "check.py")], capture_output=True, text=True
+    )
+    assert p.returncode == 2, p.stderr
+    assert p.stdout == "" and len(p.stderr.splitlines()) == 1, p.stderr
+    assert p.stderr.startswith("check.py: cannot load its modules ("), p.stderr
+
+
 # ---------------------------------------------------------------- agents
 
 
