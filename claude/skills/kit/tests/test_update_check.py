@@ -1,6 +1,6 @@
 """check.py's Updates section: is origin ahead of the install?
 
-The install comes from test_check.py; origin is a local repository.
+The install comes from conftest.py; origin is a local repository.
 """
 
 import json
@@ -9,13 +9,7 @@ import subprocess
 import time
 
 import pytest
-import test_check as base
-from test_check import check, check_py, edit_json, state
-
-# The install of test_check.py, made once for this module too.
-installed = base.installed
-kit = base.kit
-
+from check_fixtures import check, check_py, edit_json, state
 
 # ---------------------------------------------------------------- updates
 
