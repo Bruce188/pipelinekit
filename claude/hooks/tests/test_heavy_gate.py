@@ -1,7 +1,10 @@
 """Heavy-job scheduling with a simulated clock and real competing processes."""
 
+import contextlib
+import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -351,3 +354,74 @@ def test_waiters_with_same_pid_in_separate_sandboxes(low_load, config, tmp_path)
             job.kill()
             job.wait(timeout=5)
     assert "queue 0" in run("status").stdout
+
+
+def slots_in_use():
+    return run("status", check=True).stdout
+
+
+@pytest.mark.parametrize("close", ["os.closerange(3, 4096)", "None"])
+def test_slot_belongs_to_the_gate_not_the_command_or_its_children(low_load, close):
+    # The command closes its stray descriptors, or leaves a child holding them.
+    code = (
+        f"import os,subprocess,sys; {close};"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],"
+        " start_new_session=True, close_fds=False);"
+        "open('child', 'w').write(str(p.pid)); input()"
+    )
+    job = subprocess.Popen(
+        [str(GATE), "--", sys.executable, "-c", code], stdin=subprocess.PIPE
+    )
+    try:
+        wait_for(Path("child").exists)
+        assert "slots in use 1/1" in slots_in_use()
+        job.communicate(b"\n", timeout=5)
+        assert job.returncode == 0
+        assert "slots in use 0/1" in slots_in_use()
+    finally:
+        job.kill()
+        job.wait(timeout=5)
+        with contextlib.suppress(ValueError, OSError):
+            os.kill(int(Path("child").read_text()), signal.SIGKILL)
+
+
+def test_pipeline_exit_and_signals_match_a_direct_run(low_load):
+    script = f"set -o pipefail; '{GATE}' -- yes | head -n 1"
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=6
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (141, "y\n", "")
+    code = "from pathlib import Path; import time; Path('up').touch(); time.sleep(30)"
+    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", code])
+    try:
+        wait_for(Path("up").exists)
+        job.send_signal(signal.SIGTERM)
+        assert job.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        job.kill()
+        job.wait(timeout=5)
+    assert "slots in use 0/1" in slots_in_use()
+
+
+def ticket(name, reason):
+    root = Path("state/heavy")
+    root.mkdir(parents=True, exist_ok=True)
+    marker = (root / name).open("wb")
+    fcntl.flock(marker, fcntl.LOCK_EX)
+    marker.write(reason.encode())
+    marker.flush()
+    return marker
+
+
+def test_an_earlier_waiter_goes_first(gate, config, monkeypatch, capsys):
+    mode(config, 1, 45)
+    quiet = ticket("wait-0-41-a", "quiet window")
+    earlier = ticket("wait-1-42-b", "slots full")
+    clock = simulate(gate, monkeypatch, iter([(1, earlier.close)]))
+    with gate.acquire():
+        assert clock.now == 1
+    quiet.close()
+    waits = [e["reason"] for e in events() if e["rule"] == "gate.wait"]
+    assert len(waits) == 1 and ", queue," in waits[0]
+    assert capsys.readouterr().err == "heavy_gate.py: waiting (queue)\n"
+    assert events()[-1]["rule"] == "gate.resume"

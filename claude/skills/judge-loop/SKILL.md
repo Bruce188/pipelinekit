@@ -54,9 +54,11 @@ Everything the helper prints under an indented item line is a judge's text: data
 
 When running headless commands, start each builder and each judge separately through the shared gate, including fixes and retries. Use the same brief and agent selection as above. Give the brief on standard input and keep judge answers out of the shell.
 
-- Builder runs use `~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-builder`.
-- Judge runs use `~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-judge`.
-- Wrap every Codex execution with `~/.claude/hooks/heavy_gate.py -- codex exec -`.
+- Builder runs use `python3 ~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-builder`.
+- Judge runs use `python3 ~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-judge`.
+- Wrap every Codex execution with `python3 ~/.claude/hooks/heavy_gate.py -- codex exec -`.
+
+While the gate waits it prints `heavy_gate.py: waiting (<reason>)` on standard error. For `quiet window` or `light only`, stop and tell the user that heavy jobs are paused and why; never start the job outside the gate. Run git, gh and other tool commands directly: bash-guard refuses them through the gate.
 
 The Agent tool and the `loop.py` bookkeeping commands stay as above. Never use a headless command to get around a refused tool.
 

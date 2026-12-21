@@ -55,7 +55,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 |------|-------|--------------|
 | `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
-| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE |
+| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, and any command naming `heavy_gate.py`) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/js/json/yaml |
 | `session-check.py` | SessionStart `startup` | Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names `/kit`. Never blocks a session. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
@@ -95,7 +95,7 @@ A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or 
 
 ## Heavy jobs
 
-Run `~/.claude/hooks/heavy_gate.py -- <command>` for each headless job. Builders, judges, acceptance testers and Codex share up to two slots across projects. `/kit status` shows the current tier, slots in use and queue. See [Heavy jobs](heavy-jobs.html) for the G-Helper settings, project quiet windows and command examples.
+Run `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job. Builders, judges, acceptance testers and Codex share up to two slots across projects. bash-guard checks the command behind the gate and refuses git, gh, docker, podman, curl, wget and database clients there, which the permission rules would not see. `/kit status` shows the current tier, slots in use and queue. See [Heavy jobs](heavy-jobs.html) for the G-Helper settings, project quiet windows and command examples.
 
 ## Rule ids and the event log
 
@@ -110,6 +110,8 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `gate.resume` | `heavy-gate` | gate | A waiting job got a slot |
 | `gate.force` | `heavy-gate` | gate | A job started after 15 minutes waiting on load |
 | `gate.bypass` | `heavy-gate` | gate | The lock directory was unavailable |
+| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command run through the heavy-job gate, where the permission rules cannot see it |
+| `gate.form` | `bash-guard` | block | The heavy-job gate started in another form than `python3 PATH/heavy_gate.py -- COMMAND` |
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes |
 | `git.no-verify` | `bash-guard` | block | `--no-verify`, or `git commit -n` |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |

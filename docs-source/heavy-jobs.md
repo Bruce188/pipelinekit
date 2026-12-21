@@ -11,16 +11,16 @@ Use one gate for headless jobs across projects and sessions on the same machine.
 The installer puts the command in `~/.claude/hooks/`. If you installed into a different `CLAUDE_HOME`, use its `hooks/` directory. Put the gate before each heavy command and pass its arguments after `--`.
 
 ```bash
-~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-builder < build-brief.txt
-~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-judge < judge-brief.txt
-~/.claude/hooks/heavy_gate.py -- claude -p < acceptance-brief.txt
-~/.claude/hooks/heavy_gate.py -- codex exec - < brief.txt
-~/.claude/hooks/heavy_gate.py -- make test
+python3 ~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-builder < build-brief.txt
+python3 ~/.claude/hooks/heavy_gate.py -- claude -p --agent kit-judge < judge-brief.txt
+python3 ~/.claude/hooks/heavy_gate.py -- claude -p < acceptance-brief.txt
+python3 ~/.claude/hooks/heavy_gate.py -- codex exec - < brief.txt
+python3 ~/.claude/hooks/heavy_gate.py -- make test
 ```
 
-The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs. Leave light commands, interactive sessions and native Agent calls outside the gate. The gate schedules only commands you wrap. Wrap each job separately. Nested calls inherit the outer job's slot.
+The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs. Leave light commands, interactive sessions and native Agent calls outside the gate. Run git, gh, docker, curl, wget and database clients directly: the permission rules match a command's first word, so bash-guard refuses them behind the gate. The gate schedules only commands you wrap. Wrap each job separately. Nested calls inherit the outer job's slot.
 
-The command runs at nice 19 with its usual arguments, input, output and exit status. The gate uses `flock` under `~/.local/state/pipelinekit/heavy/`. Keep the same [kit state directory](components.html#rule-ids-and-the-event-log) in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks runs the job immediately.
+The command runs at nice 19 with its usual arguments, input, output and exit status. The gate stays as its parent, holds the slot until the command exits and passes on `SIGINT`, `SIGTERM` and `SIGHUP`. A process the command leaves running does not keep the slot. The gate uses `flock` under `~/.local/state/pipelinekit/heavy/`. Keep the same [kit state directory](components.html#rule-ids-and-the-event-log) in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks runs the job immediately.
 
 ## Power modes
 
@@ -33,7 +33,7 @@ For the active `performance_mode` N, the sustained power limit (SPL) is `limit_t
 | 40 W or higher | 2 slots | 1 slot |
 | Below 40 W | 1 slot | Light jobs only |
 
-For example, Night at 15 W on base 1 keeps one job moving overnight. Silent at 15 W on base 2 pauses new heavy jobs. Existing jobs finish, even if the new limit is lower. Waiting jobs check again every second.
+For example, Night at 15 W on base 1 keeps one job moving overnight. Silent at 15 W on base 2 pauses new heavy jobs. Existing jobs finish, even if the new limit is lower, so the number of running heavy jobs drops only as they end. A long builder or judge run can keep it above the new limit for more than five minutes. Waiting jobs check again every second.
 
 ## Set quiet windows
 
@@ -50,9 +50,9 @@ The gate looks up from the working directory to the repository root and uses the
 ## Check a wait
 
 ```bash
-~/.claude/hooks/heavy_gate.py status
+python3 ~/.claude/hooks/heavy_gate.py status
 ```
 
-This shows the same tier, slot use and queue as `/kit status`. A waiting job consumes no slot. When a slot is available, a one-minute system load of at least 16 at two slots or 10 at one slot delays the start. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window and a mode that allows heavy work.
+This shows the same tier, slot use and queue as `/kit status`. A waiting job prints `heavy_gate.py: waiting (<reason>)` on standard error when its wait starts or the reason changes: `quiet window`, `light only`, `slots full`, `load`, or `queue` when an earlier job is waiting for the same slot. Waiting jobs start in arrival order. A job held by its own project's quiet window does not hold up the others. A waiting job consumes no slot. When a slot is available, a one-minute system load of at least 16 at two slots or 10 at one slot delays the start. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window and a mode that allows heavy work.
 
 The [event log](components.html#rule-ids-and-the-event-log) records tier changes, wait reasons, elapsed time when a job resumes, forced starts and unavailable locks. It omits command arguments and prompts. Run `/kit` for recent activity by rule.

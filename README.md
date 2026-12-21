@@ -61,7 +61,7 @@ off. Every rule id is in
 
 ### Heavy jobs
 
-Use `~/.claude/hooks/heavy_gate.py -- <command>` for each headless job.
+Use `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job.
 Builders, judges, acceptance testers and Codex share slots across projects.
 The gate reads the active G-Helper mode on each start and defaults to one
 slot without it. See `/kit status` for live usage and the queue, and

@@ -9,7 +9,9 @@ import json
 import math
 import os
 import re
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -142,24 +144,28 @@ def pool():
         yield root, limit, 2 - len(free), free
 
 
-def queue(root: Path) -> list[str]:
-    """Locks disappear even if the waiting process was killed."""
-    pids = []
+def queue(root: Path) -> list[tuple[int, str, str]]:
+    """Live tickets as (number, pid, reason), oldest first.
+
+    Locks disappear even if the waiting process was killed.
+    """
+    tickets = []
     for path in root.glob("wait-*"):
-        pid = path.name.split("-")[1]
-        if pid.isdecimal():
+        number, pid = (path.name.split("-") + ["", ""])[1:3]
+        if number.isdecimal() and pid.isdecimal():
             with lock_file(path) as marker:
                 if try_lock(marker):
                     path.unlink()
                 else:
-                    pids.append(pid)
-    return pids
+                    reason = marker.read(64).decode("ascii", "replace")
+                    tickets.append((int(number), pid, reason))
+    return sorted(tickets)
 
 
 def status() -> str:
     try:
         with pool() as (root, limit, used, _):
-            pids = queue(root)
+            pids = [pid for _, pid, _ in queue(root)]
             line = f"Heavy jobs: tier {TIERS[limit]}, slots in use {used}/{limit}"
             waiting = ", ".join(pids)
             return f"{line}, queue {len(pids)}" + (f" (PIDs {waiting})" if pids else "")
@@ -184,23 +190,35 @@ def reason_to_wait(limit: int, used: int) -> str:
 
 
 def acquire() -> BinaryIO:
-    """Keep one slot descriptor for the command, dropping every other lock."""
+    """Keep one slot descriptor for the command, dropping every other lock.
+
+    Waiters go in ticket order. One waiting out its own project's quiet window
+    holds nobody up.
+    """
     started = last = monotonic()
     load_wait = 0.0
-    previous = ""
+    previous = held = ""
     ticket = None
+    mine = math.inf  # a newcomer queues behind everyone already waiting
     with contextlib.ExitStack() as waiting:
         while True:
             with pool() as (root, limit, used, free):
+                line = queue(root)
                 now = monotonic()
-                if previous == "load":
+                if held == "load":
                     load_wait += now - last
-                why = reason_to_wait(limit, used)
+                held = why = reason_to_wait(limit, used)
+                if why == "load" and load_wait >= LOAD_TIMEOUT:
+                    why = ""
+                if not why and any(
+                    n < mine and r != "quiet window" for n, _, r in line
+                ):
+                    why = "queue"
                 elapsed = f"{now - started:.1f}s"
-                if not why or (why == "load" and load_wait >= LOAD_TIMEOUT):
+                if not why:
                     if ticket is not None:
                         os.unlink(ticket.name)
-                        if why:
+                        if held:
                             record(
                                 "gate.force", f"load {load_wait:.1f}s, waited {elapsed}"
                             )
@@ -208,17 +226,47 @@ def acquire() -> BinaryIO:
                             record("gate.resume", f"waited {elapsed}")
                     return os.fdopen(os.dup(free[0].fileno()), "rb")
                 if ticket is None:
+                    mine = max((n for n, _, _ in line), default=-1) + 1
                     # Different PID namespaces may share the same state directory.
                     ticket = waiting.enter_context(
                         tempfile.NamedTemporaryFile(
-                            dir=root, prefix=f"wait-{os.getpid()}-", delete=False
+                            dir=root, prefix=f"wait-{mine}-{os.getpid()}-", delete=False
                         )
                     )
                     fcntl.flock(ticket, fcntl.LOCK_EX)
                 if why != previous:
+                    ticket.seek(0)
+                    ticket.truncate()
+                    ticket.write(why.encode())
+                    ticket.flush()
                     record("gate.wait", f"{why}, waited {elapsed}")
+                    # An agent behind a Bash tool sees why it is waiting.
+                    print(f"heavy_gate.py: waiting ({why})", file=sys.stderr, flush=True)
                 previous, last = why, now
             sleep(1)
+
+
+def run(command: list[str]) -> int:
+    """Run the command as a child, so the slot stays with the gate.
+
+    The command cannot drop it by closing descriptors, and nothing it leaves
+    running keeps it. Signals go on to the command; its exit status comes back.
+    """
+    env = dict(os.environ, PIPELINEKIT_HEAVY_ACTIVE="1")
+    try:
+        # Popen restores SIGPIPE, which Python ignores, before the command starts.
+        child = subprocess.Popen(command, env=env)
+    except OSError as exc:
+        print(f"heavy_gate.py: {exc.strerror}", file=sys.stderr)
+        return 127 if isinstance(exc, FileNotFoundError) else 126
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda number, _: child.send_signal(number))
+    code = child.wait()
+    if code < 0:
+        with contextlib.suppress(OSError, ValueError):
+            signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return 128 - code if code < 0 else code
 
 
 def main(argv: list[str]) -> int:
@@ -231,19 +279,12 @@ def main(argv: list[str]) -> int:
     with contextlib.ExitStack() as locks:
         if os.environ.get("PIPELINEKIT_HEAVY_ACTIVE") != "1":
             try:
-                slot = locks.enter_context(acquire())
-                os.set_inheritable(slot.fileno(), True)
+                locks.enter_context(acquire())
             except OSError:
                 record("gate.bypass", "lock directory unavailable")
-            os.environ["PIPELINEKIT_HEAVY_ACTIVE"] = "1"
             with contextlib.suppress(OSError):
                 os.setpriority(os.PRIO_PROCESS, 0, 19)
-        try:
-            # No shell or intermediary process. The kernel releases the slot on exit.
-            os.execvp(argv[1], argv[1:])
-        except OSError as exc:
-            print(f"heavy_gate.py: {exc.strerror}", file=sys.stderr)
-            return 127 if isinstance(exc, FileNotFoundError) else 126
+        return run(argv[1:])
 
 
 if __name__ == "__main__":

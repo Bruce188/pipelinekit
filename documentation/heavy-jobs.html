@@ -635,15 +635,15 @@ footer {
     <div id="page-content">
 <h2 id="run-a-job">Run a job</h2>
 <p>The installer puts the command in <code>~/.claude/hooks/</code>. If you installed into a different <code>CLAUDE_HOME</code>, use its <code>hooks/</code> directory. Put the gate before each heavy command and pass its arguments after <code>--</code>.</p>
-<div class="codehilite"><pre><span></span><code>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>--agent<span class="w"> </span>kit-builder<span class="w"> </span>&lt;<span class="w"> </span>build-brief.txt
-~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>--agent<span class="w"> </span>kit-judge<span class="w"> </span>&lt;<span class="w"> </span>judge-brief.txt
-~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>&lt;<span class="w"> </span>acceptance-brief.txt
-~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>codex<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>-<span class="w"> </span>&lt;<span class="w"> </span>brief.txt
-~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>make<span class="w"> </span><span class="nb">test</span>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>--agent<span class="w"> </span>kit-builder<span class="w"> </span>&lt;<span class="w"> </span>build-brief.txt
+python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>--agent<span class="w"> </span>kit-judge<span class="w"> </span>&lt;<span class="w"> </span>judge-brief.txt
+python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span>&lt;<span class="w"> </span>acceptance-brief.txt
+python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>codex<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>-<span class="w"> </span>&lt;<span class="w"> </span>brief.txt
+python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>--<span class="w"> </span>make<span class="w"> </span><span class="nb">test</span>
 </code></pre></div>
 
-<p>The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs. Leave light commands, interactive sessions and native Agent calls outside the gate. The gate schedules only commands you wrap. Wrap each job separately. Nested calls inherit the outer job's slot.</p>
-<p>The command runs at nice 19 with its usual arguments, input, output and exit status. The gate uses <code>flock</code> under <code>~/.local/state/pipelinekit/heavy/</code>. Keep the same <a href="components.html#rule-ids-and-the-event-log">kit state directory</a> in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks runs the job immediately.</p>
+<p>The kit's instructions use this form for headless builders, judges, acceptance testers and Codex runs. Leave light commands, interactive sessions and native Agent calls outside the gate. Run git, gh, docker, curl, wget and database clients directly: the permission rules match a command's first word, so bash-guard refuses them behind the gate. The gate schedules only commands you wrap. Wrap each job separately. Nested calls inherit the outer job's slot.</p>
+<p>The command runs at nice 19 with its usual arguments, input, output and exit status. The gate stays as its parent, holds the slot until the command exits and passes on <code>SIGINT</code>, <code>SIGTERM</code> and <code>SIGHUP</code>. A process the command leaves running does not keep the slot. The gate uses <code>flock</code> under <code>~/.local/state/pipelinekit/heavy/</code>. Keep the same <a href="components.html#rule-ids-and-the-event-log">kit state directory</a> in all projects and sessions that share slots. Separate accounts or WSL distributions with separate state directories have separate pools. A sandbox that cannot write the locks runs the job immediately.</p>
 <h2 id="power-modes">Power modes</h2>
 <p>The gate reads G-Helper's <code>config.json</code> before each admission and on each retry. It looks in <code>$APPDATA/GHelper/</code> or, from WSL, under <code>/mnt/c/Users/&lt;user&gt;/AppData/Roaming/GHelper/</code>. Where several Windows accounts have a config, or the file lives elsewhere, set <code>PIPELINEKIT_GHELPER_CONFIG</code> to the full file path in your shell environment. Missing or unreadable settings give one heavy slot.</p>
 <p>For the active <code>performance_mode</code> N, the sustained power limit (SPL) is <code>limit_total_N</code> in watts. The firmware profile is <code>mode_base_N</code>. Built-in modes default to their own id if the base is absent. Custom modes use their own numbered fields. You can rename a mode freely.</p>
@@ -668,7 +668,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>For example, Night at 15 W on base 1 keeps one job moving overnight. Silent at 15 W on base 2 pauses new heavy jobs. Existing jobs finish, even if the new limit is lower. Waiting jobs check again every second.</p>
+<p>For example, Night at 15 W on base 1 keeps one job moving overnight. Silent at 15 W on base 2 pauses new heavy jobs. Existing jobs finish, even if the new limit is lower, so the number of running heavy jobs drops only as they end. A long builder or judge run can keep it above the new limit for more than five minutes. Waiting jobs check again every second.</p>
 <h2 id="set-quiet-windows">Set quiet windows</h2>
 <p>In the project's <code>.pipelinekit.json</code>, list the local times when heavy jobs should wait.</p>
 <div class="codehilite"><pre><span></span><code><span class="p">{</span>
@@ -678,10 +678,10 @@ footer {
 
 <p>The gate looks up from the working directory to the repository root and uses the nearest file. Windows repeat daily. They include the start and exclude the end, so the overnight example lets jobs start at 06:00. Invalid entries and equal endpoints have no effect. Removing the list lifts the restriction on the next check.</p>
 <h2 id="check-a-wait">Check a wait</h2>
-<div class="codehilite"><pre><span></span><code>~/.claude/hooks/heavy_gate.py<span class="w"> </span>status
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/hooks/heavy_gate.py<span class="w"> </span>status
 </code></pre></div>
 
-<p>This shows the same tier, slot use and queue as <code>/kit status</code>. A waiting job consumes no slot. When a slot is available, a one-minute system load of at least 16 at two slots or 10 at one slot delays the start. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window and a mode that allows heavy work.</p>
+<p>This shows the same tier, slot use and queue as <code>/kit status</code>. A waiting job prints <code>heavy_gate.py: waiting (&lt;reason&gt;)</code> on standard error when its wait starts or the reason changes: <code>quiet window</code>, <code>light only</code>, <code>slots full</code>, <code>load</code>, or <code>queue</code> when an earlier job is waiting for the same slot. Waiting jobs start in arrival order. A job held by its own project's quiet window does not hold up the others. A waiting job consumes no slot. When a slot is available, a one-minute system load of at least 16 at two slots or 10 at one slot delays the start. After 15 minutes spent waiting on load, the job may start despite high load. It still needs a free slot, an open window and a mode that allows heavy work.</p>
 <p>The <a href="components.html#rule-ids-and-the-event-log">event log</a> records tier changes, wait reasons, elapsed time when a job resumes, forced starts and unavailable locks. It omits command arguments and prompts. Run <code>/kit</code> for recent activity by rule.</p>
     </div>
 

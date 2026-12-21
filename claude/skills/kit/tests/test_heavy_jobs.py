@@ -14,6 +14,7 @@ def test_installed_status_and_self_check(kit):
     skill = (home / "skills/kit/SKILL.md").read_text()
     assert "/kit status" in skill
     assert 'python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py" status' in skill
+    assert 'Bash(python3 *hooks/heavy_gate.py" status)' in skill.split("---")[1]
     result = subprocess.run(
         [str(gate), "status"],
         cwd=kit["root"],
@@ -58,10 +59,17 @@ def test_headless_commands_run_through_installed_gate(kit, tmp_path):
         ("ship", "codex exec -"),
     ):
         skill = home / "skills" / name
-        command = f"~/.claude/hooks/heavy_gate.py -- {args}"
+        # Each skill names the gate the way it names its own helpers.
+        gate_call = {
+            "judge-loop": "python3 ~/.claude/hooks/heavy_gate.py",
+            "ship": 'python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py"',
+        }[name]
+        command = f"{gate_call} -- {args}"
         assert f"`{command}`" in (skill / "SKILL.md").read_text()
+        expanded = command.replace("${CLAUDE_SKILL_DIR}", str(skill))
+        expanded = expanded.replace("~/.claude", str(home))
         result = subprocess.run(
-            [str(gate), *shlex.split(command)[1:]],
+            shlex.split(expanded),
             input="brief\n",
             cwd=tmp_path,
             env=env,

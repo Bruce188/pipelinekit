@@ -63,7 +63,7 @@ Playwright: check with `python3 -m playwright --version`, or `npx playwright --v
 
 ## Tester brief
 
-For a headless acceptance test, start each tester through `~/.claude/hooks/heavy_gate.py -- claude -p`. Run each Codex job through `~/.claude/hooks/heavy_gate.py -- codex exec -`. Send the brief on standard input. Give each retest its own slot. Keep the Agent tool and the helper commands outside the gate.
+For a headless acceptance test, start each tester through `python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py" -- claude -p`. Run each Codex job through `python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py" -- codex exec -`. Send the brief on standard input. Give each retest its own slot. Keep the Agent tool and the helper commands outside the gate. If the gate prints `heavy_gate.py: waiting (quiet window)` or `waiting (light only)`, stop and tell the user that heavy jobs are paused; never start the tester outside the gate.
 
 Start a fresh agent and give it:
 

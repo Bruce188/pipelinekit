@@ -63,6 +63,12 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
+# The heavy-job gate runs what follows its `--`. Permission rules and the `if`
+# of this hook match a command's first word, so through the gate these would
+# skip them.
+GATE = "heavy_gate.py"
+GATE_HIDDEN = {"git", "gh", "docker", "podman", "curl", "wget"} | DB_CLIENTS
+PYTHON = re.compile(r"python(\d+(\.\d+)?)?$")
 OVERRIDE_VARS = re.compile(r"(ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET)=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2(?=\s|$)", re.S)
@@ -138,18 +144,24 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
             for tok in s:
                 for m in SUBST.finditer(tok):
                     extra += pipelines(m.group(1) or m.group(2) or "")
-            argv = strip_wrappers(s)
+            argv, gated = unwrap(s)
+            inner: list[list[list[str]]] = []
             if argv and os.path.basename(argv[0]) in SHELLS | {"eval"}:
                 if os.path.basename(argv[0]) == "eval":
-                    extra += pipelines(" ".join(argv[1:]))
+                    inner = pipelines(" ".join(argv[1:]))
                 elif "-c" in argv[1:-1]:
-                    extra += pipelines(argv[argv.index("-c") + 1])
+                    inner = pipelines(argv[argv.index("-c") + 1])
+            if gated:  # a shell string run by the gate is run by the gate
+                inner = [[[GATE, "--", *x] for x in p] for p in inner]
+            extra += inner
     return out + extra
 
 
-def strip_wrappers(seg: list[str]) -> list[str]:
-    """Drop leading VAR=val assignments and wrapper commands (sudo, env, timeout...)."""
+def unwrap(seg: list[str]) -> tuple[list[str], bool]:
+    """Drop leading VAR=val assignments and wrapper commands (sudo, env, timeout,
+    the heavy-job gate...). Also says whether the heavy-job gate was one of them."""
     i = 0
+    gated = False
     while i < len(seg):
         t = seg[i]
         if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
@@ -165,8 +177,29 @@ def strip_wrappers(seg: list[str]) -> list[str]:
             ):
                 i += 1
             continue
+        if name == GATE and seg[i + 1 : i + 2] == ["--"]:
+            i, gated = i + 2, True
+            continue
+        if PYTHON.match(name):
+            if seg[i + 1 : i + 3] and os.path.basename(seg[i + 1]) == GATE:
+                if seg[i + 2 : i + 3] == ["--"]:
+                    i, gated = i + 3, True
+                    continue
+            elif any(
+                os.path.basename(a) == GATE and b == "--"
+                for a, b in zip(seg[i + 1 :], seg[i + 2 :])
+            ):
+                raise Block(
+                    f"start the heavy-job gate as `python3 PATH/{GATE} -- COMMAND`"
+                    " so the guard can check the command",
+                    "gate.form",
+                )
         break
-    return seg[i:]
+    return seg[i:], gated
+
+
+def strip_wrappers(seg: list[str]) -> list[str]:
+    return unwrap(seg)[0]
 
 
 def name_of(argv: list[str]) -> str:
@@ -789,8 +822,14 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         if "fetch" in groups:
             check_fetch(pipe, cmd)
         for seg in pipe:
-            argv = strip_wrappers(seg)
+            argv, gated = unwrap(seg)
             name = name_of(argv)
+            if gated and name in GATE_HIDDEN:
+                raise Block(
+                    f"run {name} without the heavy-job gate; the permission rules"
+                    " cannot see it there",
+                    "gate.wrapped-command",
+                )
             if "git" in groups:
                 check_env(seg, argv)
             if name == "cd" and len(argv) > 1:

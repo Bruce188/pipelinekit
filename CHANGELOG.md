@@ -63,10 +63,16 @@ kit used to ship, so those parts are gone.
 
 ### Heavy jobs
 
-- `heavy_gate.py -- <command>` shares slots across projects for headless
-  builders, judges, acceptance testers and Codex. The active G-Helper power
-  limit and firmware profile set capacity on each start. The gate defaults
-  to one slot when it cannot read the config.
+- `python3 heavy_gate.py -- <command>` shares slots across projects for
+  headless builders, judges, acceptance testers and Codex. The active G-Helper
+  power limit and firmware profile set capacity on each start. The gate
+  defaults to one slot when it cannot read the config. A lower limit applies to
+  new starts; running jobs finish, so the number of running jobs drops as they
+  end.
+- The gate holds the slot itself while the command runs as its child, so a
+  process the job leaves behind never keeps a slot. Waiting jobs start in
+  arrival order and print why they wait. bash-guard checks commands run through
+  the gate and refuses git, gh, docker, curl, wget and database clients there.
 - Projects can set quiet windows in `.pipelinekit.json`. Heavy jobs also wait
   for high load to subside for up to 15 minutes. `/kit status` shows the
   tier, slots in use and queue. The event log records waits, forced starts
