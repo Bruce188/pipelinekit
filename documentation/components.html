@@ -1152,7 +1152,7 @@ footer {
 <td><code>astra.git-hook</code></td>
 <td><code>astra.py</code> (judge-loop)</td>
 <td>block</td>
-<td>Codex added or changed a git hook path (<code>.githooks/</code>, an in-tree <code>core.hooksPath</code>, <code>.git</code>), so nothing is committed and those hooks are disarmed (see <a href="model-roles.html">Model roles</a>)</td>
+<td>Codex added or changed a git hook path (<code>.githooks/</code>, an in-tree <code>core.hooksPath</code>, <code>.git</code>) or the secret scan's settings (<code>.gitleaks.toml</code>, <code>.gitleaksignore</code>), so nothing is committed and what changed is disarmed; also checked by <code>astra.py status</code> after a killed run (see <a href="model-roles.html">Model roles</a>)</td>
 </tr>
 <tr>
 <td><code>commit-msg.format</code></td>

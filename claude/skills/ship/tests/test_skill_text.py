@@ -154,3 +154,9 @@ def test_the_pr_body_names_the_model_that_built_the_change():
     skill = SKILL.read_text(encoding="utf-8")
     assert "`branch`" in skill and "`head_after`" in skill
     assert "git log --no-merges --format=%H origin/<base>..HEAD" in skill
+    # A rebase keeps the patch id the run recorded, not the SHA.
+    assert "`patch_id`" in skill
+    assert (
+        "git log -p --no-merges --no-color --no-textconv --no-ext-diff "
+        "origin/<base>..HEAD | git patch-id --stable"
+    ) in " ".join(skill.split())

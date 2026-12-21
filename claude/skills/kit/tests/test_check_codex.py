@@ -35,7 +35,8 @@ def home(tmp_path, monkeypatch):
 
 SCOPE = (
     "Codex can read the files outside your home folder and its dot folders; "
-    "your other home folders and the never-stage secrets are hidden"
+    "your other home folders, home's dot files, ~/.claude and the never-stage "
+    "secrets are hidden"
 )
 
 
@@ -99,6 +100,29 @@ def test_a_stale_global_agents_md_is_a_warning(tmp_path, monkeypatch):
     )
     got = lines(tmp_path, monkeypatch, state("ok"))
     assert ("warn", "~/.codex/AGENTS.md differs from ~/.claude/CLAUDE.md") in got
+
+
+@pytest.mark.parametrize("kind", ["ok", "login"])
+def test_a_killed_runs_marker_is_a_warning(tmp_path, monkeypatch, kind):
+    """Signed in or not: the session must run status before it commits."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    real = str(proj.resolve())
+    check_codex.astra.write_json(
+        check_codex.astra.marker_path(real), {"worktree": real}
+    )
+    warns = [
+        x for x in lines(tmp_path, monkeypatch, state(kind), proj) if x[0] == "warn"
+    ]
+    assert warns == [
+        (
+            "warn",
+            "a Codex run in this worktree was stopped before its git hook check; "
+            "commit nothing here before it runs",
+        )
+    ]
+    assert not [x for x in lines(tmp_path, monkeypatch, state(kind)) if x[0] == "warn"]
 
 
 def test_a_missing_agents_md_is_only_noted_with_codex(tmp_path, monkeypatch):

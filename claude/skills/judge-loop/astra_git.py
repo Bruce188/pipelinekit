@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
+# The kit's pre-commit runs gitleaks from the top of the worktree, which reads
+# these: Codex could allowlist a secret it adds.
+SCAN_FILES = (".gitleaks.toml", ".gitleaksignore")
 
 
 def git(cwd: str, *args: str, pin: dict | None = None, **kw):
@@ -65,9 +69,11 @@ def pinned(wt: str) -> dict:
 
 
 def hook_roots(wt: str) -> list[str]:
-    """Where the hooks a later commit or push runs come from."""
+    """Where the hooks a later commit or push runs come from, and the
+    settings of its secret scan."""
     common = git_out(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
     roots = [os.path.join(wt, ".git"), os.path.join(wt, ".githooks")]
+    roots += [os.path.join(wt, name) for name in SCAN_FILES]
     roots.append(os.path.join(common, "hooks"))
     configured = git_out(wt, "config", "core.hooksPath")
     if configured:  # relative to the worktree; join keeps an absolute one
@@ -104,20 +110,52 @@ def snapshot(roots: list[str]) -> dict:
 
 def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
     """Make the hooks Codex added or changed harmless: links go, files lose
-    their execute bits, and a .git file gets its old content back."""
+    their execute bits, a scan setting is moved aside (<name>.astra-refused),
+    and a .git file gets its old content back, also when Codex made it a
+    folder."""
+    scan = {os.path.join(wt, name) for name in SCAN_FILES}
     for path in changed:
         try:
             if path == os.path.join(wt, ".git") and dotgit is not None:
-                if os.path.islink(path) or os.path.isfile(path):
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                elif os.path.lexists(path):
                     os.unlink(path)
-                    with open(path, "wb") as f:
-                        f.write(dotgit)
+                with open(path, "wb") as f:
+                    f.write(dotgit)
+            elif path in scan and os.path.lexists(path):
+                os.replace(path, path + ".astra-refused")
             elif os.path.islink(path):
                 os.unlink(path)
             elif os.path.isfile(path):
                 os.chmod(path, os.lstat(path).st_mode & ~0o111)
         except OSError:
             pass
+
+
+def on_disk(path: str):
+    """What is at path now: a link's target, a file's hash, None if nothing."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        return ["link", os.readlink(path)]
+    if not stat.S_ISREG(st.st_mode):
+        return ["other", st.st_mode]
+    with open(path, "rb") as f:
+        return [st.st_mode, hashlib.sha256(f.read()).hexdigest()]
+
+
+def dirty(wt: str, pin: dict) -> dict:
+    """Every path git status shows, untracked ones too, with what is on disk:
+    taken before Codex runs, so that the commit holds only what it changed."""
+    p = git(
+        wt,
+        *("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"),
+        pin=pin,
+    )
+    return {e[3:]: on_disk(os.path.join(wt, e[3:])) for e in p.stdout.split("\0") if e}
 
 
 def read_msg(wt: str) -> str:

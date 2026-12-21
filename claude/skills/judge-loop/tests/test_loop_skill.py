@@ -96,6 +96,11 @@ def test_the_builder_model_section():
         "Exit 4",
         "never switch",
         "judges stay on Claude",
+        "`planner` for a plan and for a plan loop's fix of `plan.md`",
+        "a plan fix never runs as `fixer`",
+        "run `python3 ~/.claude/skills/judge-loop/astra.py status` again before "
+        "anything else commits in that worktree, the Opus fallback included",
+        "Exit 5 (from `run` or `status`)",
     ):
         assert words in text, words
     assert "docs/loops/<loop>" not in text  # <loop> is already the folder

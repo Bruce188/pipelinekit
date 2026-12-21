@@ -7,6 +7,7 @@ sandbox and bwrap, and only run where both are installed and Codex is signed in.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
@@ -106,6 +107,8 @@ if mode == "dotgit":
     write(".git", "gitdir: " + os.environ["FAKE_MARK"] + "\n")
 if mode == "filter":
     write(".gitattributes", "*.txt filter=evil\n")
+if mode == "scan":  # an allowlist for a secret it adds in the same commit
+    write(".gitleaks.toml", "[allowlist]\npaths = ['.*']\n")
 if mode == "msglink":
     os.makedirs(os.path.join(wt, ".astra"), exist_ok=True)
     os.symlink(os.environ["FAKE_MARK"], os.path.join(wt, ".astra", "commit-msg"))
@@ -121,7 +124,7 @@ if mode == "plan":
     with open(os.environ["FAKE_PLAN"], "w") as f:
         f.write("# Plan\n")
 if mode in ("build", "secret", "notes", "nomsg", "hook", "commonhook", "dotgit",
-            "filter", "cache"):
+            "filter", "cache", "scan"):
     with open(os.path.join(wt, "hello.txt"), "w") as f:
         f.write("hello\n")
     if mode != "nomsg":
@@ -327,7 +330,7 @@ def test_a_guard_that_cannot_be_loaded_keeps_the_machine_on_opus(box, guard):
     kit = box["tmp"] / "kit"
     (kit / "skills" / "judge-loop").mkdir(parents=True)
     (kit / "hooks").mkdir()
-    for name in ("astra.py", "astra_mask.py", "astra_git.py"):
+    for name in ("astra.py", "astra_mask.py", "astra_git.py", "astra_status.py"):
         shutil.copy(ASTRA_PY.parent / name, kit / "skills" / "judge-loop" / name)
     (kit / "hooks" / "bash-guard.py").write_text(guard)
     p = subprocess.run(
@@ -601,10 +604,17 @@ def test_tool_caches_are_left_out_not_refused(box):
 
 
 def test_codex_gets_an_allowlisted_environment(box):
-    code, out = build(box, GH_TOKEN="gh-secret", AWS_SECRET_ACCESS_KEY="aws", LANG="C")
+    code, out = build(
+        box,
+        GH_TOKEN="gh-secret",
+        AWS_SECRET_ACCESS_KEY="aws",
+        LANG="C",
+        XDG_RUNTIME_DIR="/run/user/1",
+    )
     assert code == 0, out
     seen = json.loads((box["tmp"] / "argv.json.env").read_text())
     assert "GH_TOKEN" not in seen and "AWS_SECRET_ACCESS_KEY" not in seen
+    assert "XDG_RUNTIME_DIR" not in seen  # the session bus and systemd --user
     assert {"HOME", "PATH", "TMPDIR", "LANG"} <= set(seen)
 
 
@@ -682,7 +692,128 @@ def test_a_finished_run_leaves_no_marker(box):
     assert not list(state(box).glob("astra-run-*.json"))
 
 
+def killed_run(box):
+    """The marker a run leaves when it is killed while Codex works."""
+    wt = os.path.realpath(box["wt"])
+    roots = astra.hook_roots(wt)
+    marker = {
+        "worktree": wt,
+        "roots": roots,
+        "hooks": astra.snapshot(roots),
+        "dotgit": base64.b64encode((box["wt"] / ".git").read_bytes()).decode(),
+    }
+    astra.write_json(astra.marker_path(wt), marker)
+
+
+@pytest.mark.parametrize("login", ["0", "1"], ids=["available", "signed-out"])
+def test_status_checks_a_killed_runs_hooks_first(box, login):
+    """Before the Opus fallback too: status checks the hooks, signed in or not."""
+    killed_run(box)
+    hook = box["wt"] / ".githooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+    code, out = run(box, "status", FAKE_LOGIN=login)
+    assert code == 5, out
+    assert "[astra.git-hook]" in out and ".githooks/pre-commit" in out
+    assert not os.access(hook, os.X_OK)
+    assert not list(state(box).glob("astra-run-*.json"))
+    assert run(box, "status", FAKE_LOGIN=login)[0] == (0 if login == "0" else 3)
+
+
+def test_a_git_file_turned_into_a_folder_is_put_back(box):
+    dotgit = (box["wt"] / ".git").read_text()
+    killed_run(box)
+    os.unlink(box["wt"] / ".git")
+    (box["wt"] / ".git" / "hooks").mkdir(parents=True)
+    (box["wt"] / ".git" / "config").write_text("[core]\n\tfsmonitor = evil\n")
+    code, out = run(box, "status")
+    assert code == 5, out
+    assert (box["wt"] / ".git").is_file()
+    assert (box["wt"] / ".git").read_text() == dotgit
+
+
+def test_the_secret_scans_settings_are_refused_and_moved_aside(box):
+    head = git(box["wt"], "rev-parse", "HEAD")
+    code, out = build(box, mode="scan")
+    assert code == 5, out
+    assert "[astra.git-hook]" in out and ".gitleaks.toml" in out
+    assert git(box["wt"], "rev-parse", "HEAD") == head
+    assert not (box["wt"] / ".gitleaks.toml").exists()
+    assert (box["wt"] / ".gitleaks.toml.astra-refused").is_file()
+
+
+def test_only_what_codex_changed_is_committed(box):
+    """What the user or session left in the worktree stays out of the commit,
+    a stray .env included: it is no reason to refuse."""
+    wt = box["wt"]
+    (wt / "mine.txt").write_text("mine\n")
+    (wt / ".env").write_text("TOKEN=x\n")
+    (wt / "staged.txt").write_text("staged\n")
+    git(wt, "add", "staged.txt")
+    code, out = build(box)
+    assert code == 0, out
+    assert git(wt, "show", "--name-only", "--format=", "HEAD") == "hello.txt"
+    left = git(wt, "status", "--porcelain")
+    for name in ("mine.txt", ".env", "staged.txt"):
+        assert name in left, name
+
+
+def test_the_run_row_holds_a_patch_id_a_rebase_keeps(box):
+    """The ship skill's Built by line still finds Astra's commit after the
+    branch is rebased onto its base."""
+    assert build(box)[0] == 0
+    row = json.loads((state(box) / "astra-runs.jsonl").read_text().splitlines()[-1])
+    assert row["patch_id"]
+    (box["main"] / "other.txt").write_text("other\n")
+    git(box["main"], "add", "other.txt")
+    git(box["main"], "commit", "-q", "-m", "chore: other")
+    git(box["wt"], "rebase", "-q", "main")
+    assert git(box["wt"], "rev-parse", "HEAD") != row["head_after"]
+    log = subprocess.run(
+        ["git", "log", "-p", "--no-merges", *astra.PATCH_FLAGS, "main..HEAD"],
+        cwd=box["wt"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    ids = subprocess.run(
+        ["git", "patch-id", "--stable"],
+        input=log,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert row["patch_id"] in {line.split()[0] for line in ids.splitlines()}
+
+
 # ---------------------------------------------------------------- masks
+
+
+def test_a_token_in_a_git_remote_is_not_shown(box):
+    git(box["main"], "remote", "add", "origin", "https://me:tok123@example.com/r.git")
+    git(box["main"], "config", "http.extraHeader", "Authorization: Bearer tok456")
+    args = mask.outer_args(str(box["wt"]), None, str(box["home"] / ".codex"))
+    common = os.path.realpath(box["main"] / ".git" / "config")
+    i = args.index(common)
+    assert args[i - 2] == "--ro-bind"
+    copy = Path(args[i - 1]).read_text()
+    assert "tok123" not in copy and "tok456" not in copy
+    assert "https://example.com/r.git" in copy
+
+
+def test_sockets_that_start_a_process_outside_are_hidden(box, monkeypatch):
+    run_dir = box["tmp"] / "run" / "user" / "1000"
+    run_dir.mkdir(parents=True)
+    sock = box["tmp"] / "run" / "docker.sock"
+    sock.write_text("")
+    monkeypatch.setattr(mask, "RUN_DIRS", (str(run_dir), str(box["tmp"] / "none")))
+    monkeypatch.setattr(mask, "RUN_SOCKETS", (str(sock), str(sock)))
+    args = mask.outer_args(str(box["wt"]), None, str(box["home"] / ".codex"))
+    assert ["--tmpfs", str(run_dir)] == args[args.index(str(run_dir)) - 1 :][:2]
+    assert args.count(str(sock)) == 1
+    assert args[args.index(str(sock)) - 2 :][:2] == ["--ro-bind", "/dev/null"]
+    assert str(box["tmp"] / "none") not in args
 
 
 def test_a_plain_checkout_keeps_its_git_dir_read_only(box):
@@ -779,6 +910,11 @@ def test_home_is_hidden_by_default(box, monkeypatch):
         (home / rel).mkdir(parents=True)
     (home / "code" / "other" / ".env").write_text("x")
     (home / "notes.txt").write_text("x")
+    (home / ".bash_history").write_text("export GH_TOKEN=x\n")
+    (home / ".claude.json").write_text("{}")
+    (home / ".cargo" / "credentials.toml").write_text("x")
+    (home / ".config" / "gcloud").mkdir(parents=True)
+    (home / ".claude" / "projects").mkdir()
     wt = home / "wt" / "a"
     git(box["main"], "worktree", "add", "-q", "-b", "feat/3-z", str(wt))
     path = os.environ["PATH"]  # plus a relative entry, which keeps nothing
@@ -788,7 +924,12 @@ def test_home_is_hidden_by_default(box, monkeypatch):
     dirs = {args[i + 1] for i, a in enumerate(args) if a == "--tmpfs"}
     assert {str(home / "code"), str(home / "wt" / "b")} <= dirs
     assert str(home / "notes.txt") in files
-    for kept in ("wt", "wt/a", "miniconda3", ".cargo", ".claude"):
+    # Dot files (histories, ~/.claude.json) go; dot folders stay but for
+    # ~/.claude (every transcript) and the logins of HOME_EXTRA.
+    for hidden in (".bash_history", ".claude.json", ".cargo/credentials.toml"):
+        assert str(home / hidden) in files, hidden
+    assert {str(home / ".claude"), str(home / ".config" / "gcloud")} <= dirs
+    for kept in ("wt", "wt/a", "miniconda3", ".cargo", ".config"):
         assert str(home / kept) not in dirs, kept
 
 
@@ -807,6 +948,8 @@ def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
     out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
     monkeypatch.setattr(mask, "_walk", lambda root, p, o, k, d: o.extend(out))
     monkeypatch.setattr(mask, "MNT", str(box["tmp"] / "no-mnt"))
+    monkeypatch.setattr(mask, "HOME_EXTRA", ())
+    monkeypatch.setattr(mask, "claude_home", lambda: str(box["tmp"] / "no-claude"))
     assert mask.mask_args(str(box["wt"])) == [
         "--ro-bind",
         "/dev/null",
@@ -1008,6 +1151,46 @@ def test_live_the_outer_layer_keeps_a_plain_checkouts_git_read_only(tmp_path):
     assert (wt / "ok.txt").is_file(), p.stderr
     assert (wt / ".git" / "config").read_text() == config
     assert "Read-only file system" in p.stderr
+
+
+BUS = f"/run/user/{os.getuid()}/bus"
+
+
+@pytest.mark.skipif(
+    shutil.which("bwrap") is None or not os.path.exists(BUS),
+    reason="needs bwrap and a session bus",
+)
+def test_live_the_outer_layer_hides_the_session_bus(tmp_path):
+    wt = tmp_path / "wt"
+    committed_repo(wt)
+    argv = ["bwrap", *mask.outer_args(str(wt), None, str(tmp_path / "codex"))]
+    script = (
+        "import socket; s = socket.socket(socket.AF_UNIX); "
+        f"s.connect({BUS!r}); print('connected')"
+    )
+    p = subprocess.run(
+        [*argv, "--", sys.executable, "-c", script],
+        cwd=wt,
+        capture_output=True,
+        text=True,
+    )
+    assert "connected" not in p.stdout
+    assert "FileNotFoundError" in p.stderr, p.stderr
+
+
+@live
+@pytest.mark.skipif(not os.path.exists(BUS), reason="needs a session bus")
+@pytest.mark.parametrize("outer", [False, True], ids=["codex", "both"])
+def test_live_codex_cannot_reach_the_session_bus(tmp_path, outer):
+    wt = tmp_path / "wt"
+    committed_repo(wt)
+    script = (
+        "import socket; s = socket.socket(socket.AF_UNIX); "
+        f"s.connect({BUS!r}); print('connected')"
+    )
+    p = sandboxed(wt, f'{sys.executable} -c "{script}"', outer=outer)
+    assert "connected" not in p.stdout, p.stdout + p.stderr
+    assert "Error" in p.stderr, p.stderr
 
 
 @live

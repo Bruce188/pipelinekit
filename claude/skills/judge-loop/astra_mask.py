@@ -5,11 +5,16 @@ worktree and ~/.codex can be written, and the worktree's git dir stays
 read-only. In the home directory the default is deny: its ordinary (not dot)
 folders and files are hidden, except the ones on the way to the worktree, the
 main checkout and the install prefix of a PATH entry (~/go for ~/go/bin), and
-beside those folders every other entry is hidden as well. Dot folders stay
-(tools and their settings), with the secrets in them hidden. /mnt (Windows
-drives on WSL) is hidden the same way. The secret part of the never-stage
-list is hidden in the worktree, in the main checkout and three levels deep in
-home, and ~/.config/gh (the gh token).
+beside those folders every other entry is hidden as well. Home's dot files
+are hidden (shell histories, ~/.claude.json, ~/.git-credentials, ~/.npmrc).
+Dot folders stay (tools, their settings and caches), but for the secrets in
+them and the folders of HOME_EXTRA (~/.claude with every transcript, gh and
+gcloud logins). /mnt (Windows drives on WSL) is hidden the same way. The
+secret part of the never-stage list is hidden in the worktree, in the main
+checkout and three levels deep in home. A git config with a token in a remote
+URL or an http header is shown without it. The sockets under /run that can
+start a process outside the sandbox (the session bus and systemd --user,
+docker, WSL interop) are hidden.
 """
 
 from __future__ import annotations
@@ -28,7 +33,19 @@ SKIP_DIRS = {".git", "node_modules"}
 # walk of home is too slow to run on every run.
 HOME_DEPTH = 3  # ~/.ssh, ~/.netrc, ~/.config/<app>/credentials.json
 MNT = "/mnt"  # Windows drives on WSL, other disks elsewhere
-HOME_EXTRA = (".config/gh",)  # secrets that are not on the never-stage list
+# Secrets and transcripts that are not on the never-stage list.
+# ponytail: a list of the usual places; a tool that keeps a token elsewhere in
+# a dot folder stays readable. Add it here.
+HOME_EXTRA = (
+    *(".claude", ".config/gh", ".config/gcloud", ".docker", ".kube", ".azure"),
+    *(".gnupg", ".password-store", ".local/share/keyrings", ".local/share/fish"),
+    *(".cargo/credentials", ".cargo/credentials.toml", ".config/hub"),
+)
+# Sockets a process can use to start one outside both sandboxes.
+RUN_DIRS = ("/run/user/{uid}", "/run/dbus", "/run/WSL")
+RUN_SOCKETS = ("/run/docker.sock", "/var/run/docker.sock")
+CRED = re.compile(r"(://)[^/@\s]+@")  # https://user:token@host
+HEADER = re.compile(r"^\s*extraheader\s*=.*$", re.I | re.M)
 SECRET_SECTION = re.compile(r"secret|credential", re.I)
 
 
@@ -132,7 +149,7 @@ def hide_home(
     """Deny by default: the entries under home the task does not need. keep
     and the install prefix of each tool folder (its parent when it is a bin
     folder) are kept whole; on the way to them, what is beside is hidden.
-    With dots, home's own dot folders stay."""
+    With dots, home's own dot folders stay; its dot files never do."""
     prefixes = [
         os.path.dirname(t)
         if os.path.basename(t) == "bin" and os.path.dirname(t) != home
@@ -149,9 +166,9 @@ def hide_home(
         except OSError:
             continue
         for name in names:
-            if dots and cur == home and name.startswith("."):
-                continue  # dot folders: tools and settings; secrets masked apart
             real = os.path.realpath(os.path.join(cur, name))
+            if dots and cur == home and name.startswith(".") and os.path.isdir(real):
+                continue  # dot folders: tools and settings; secrets masked apart
             if any(_under(k, real) for k in keep):
                 if real not in keep:
                     stack.append(real)  # on the way: hide what is beside it
@@ -206,8 +223,10 @@ def mask_args(wt: str, codex: str | None = None) -> list[str]:
         out += hide_home(home, keep, tool_dirs(codex))
     if os.path.isdir(MNT):
         out += hide_home(os.path.realpath(MNT), keep, [], dots=False)
-    for extra in HOME_EXTRA:
-        _mask(os.path.join(home, extra), out)
+    for extra in (*HOME_EXTRA, claude_home()):
+        path = os.path.realpath(os.path.join(home, extra))
+        if not any(_under(k, path) for k in keep):
+            _mask(path, out)
     # Files first, then directories deepest first: a mount under a directory
     # that is already an empty tmpfs would find no target and stop bwrap.
     files = {out[i + 2] for i, a in enumerate(out) if a == "--ro-bind"}
@@ -235,6 +254,44 @@ def outer_args(wt: str, codex: str | None, codex_home: str) -> list[str]:
     args += ["--bind", wt, wt]
     for d in dict.fromkeys(os.path.realpath(d) for d in git_dirs(wt) if d):
         args += ["--ro-bind", d, d]  # .git of a plain checkout is in wt
+    args += scrubbed_configs(wt)
     os.makedirs(codex_home, exist_ok=True)
     args += ["--bind", os.path.realpath(codex_home), os.path.realpath(codex_home)]
-    return args + mask_args(wt, codex)
+    return args + mask_args(wt, codex) + run_args()
+
+
+def run_args() -> list[str]:
+    """Hide the sockets under /run that start a process outside the sandbox."""
+    args: list[str] = []
+    for d in RUN_DIRS:
+        d = os.path.realpath(d.format(uid=os.getuid()))
+        if os.path.isdir(d):
+            args += ["--tmpfs", d]
+    for sock in dict.fromkeys(os.path.realpath(s) for s in RUN_SOCKETS):
+        if os.path.exists(sock) and not os.path.isdir(sock):
+            args += ["--ro-bind", "/dev/null", sock]
+    return args
+
+
+def scrubbed_configs(wt: str) -> list[str]:
+    """A git config with a token in a remote URL or an http header is shown
+    to Codex as a copy without it (in .astra/, which git leaves out)."""
+    args: list[str] = []
+    for n, d in enumerate(
+        dict.fromkeys(os.path.realpath(d) for d in git_dirs(wt) if d)
+    ):
+        for name in ("config", "config.worktree"):
+            path = os.path.join(d, name)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            clean = HEADER.sub("", CRED.sub(r"\1", text))
+            if clean != text:
+                copy = os.path.join(wt, ".astra", f"git-{n}-{name}")
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                with open(copy, "w", encoding="utf-8") as f:
+                    f.write(clean)
+                args += ["--ro-bind", copy, path]
+    return args

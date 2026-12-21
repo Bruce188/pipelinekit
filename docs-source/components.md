@@ -129,7 +129,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing or gave no report |
 | `astra.never-stage` | `astra.py` (judge-loop) | block | A path Codex changed is on the never-stage list, so nothing is committed (see [Model roles](model-roles.html)) |
-| `astra.git-hook` | `astra.py` (judge-loop) | block | Codex added or changed a git hook path (`.githooks/`, an in-tree `core.hooksPath`, `.git`), so nothing is committed and those hooks are disarmed (see [Model roles](model-roles.html)) |
+| `astra.git-hook` | `astra.py` (judge-loop) | block | Codex added or changed a git hook path (`.githooks/`, an in-tree `core.hooksPath`, `.git`) or the secret scan's settings (`.gitleaks.toml`, `.gitleaksignore`), so nothing is committed and what changed is disarmed; also checked by `astra.py status` after a killed run (see [Model roles](model-roles.html)) |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
 | `commit-msg.wip` | `commit-msg` | block | A wip commit outside `.claude/worktrees/` |

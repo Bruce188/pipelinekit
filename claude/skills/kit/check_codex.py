@@ -1,8 +1,10 @@
 """The Codex section of check.py: can the judge loop build on Astra here.
 
-Reads the judge-loop skill's astra.py, next to this skill in the repo and in
-the install. Only informs, except for an AGENTS.md that no longer matches its
-CLAUDE.md, which is a warning. Never a failure: Opus works without Codex.
+Reads the judge-loop skill's astra_status.py, next to this skill in the repo
+and in the install. Only informs, except for an AGENTS.md that no longer
+matches its CLAUDE.md and the marker of a killed Codex run whose git hooks
+were not checked, which are warnings. Never a failure: Opus works without
+Codex.
 """
 
 from __future__ import annotations
@@ -14,23 +16,25 @@ import subprocess
 ROLES = "planner, builder and fixer"
 SCOPE = (
     "Codex can read the files outside your home folder and its dot folders; "
-    "your other home folders and the never-stage secrets are hidden"
+    "your other home folders, home's dot files, ~/.claude and the never-stage "
+    "secrets are hidden"
 )
-FIX = "python3 ~/.claude/skills/judge-loop/astra.py agents-md"
+ASTRA = "python3 ~/.claude/skills/judge-loop/astra.py"
+FIX = f"{ASTRA} agents-md"
 
 
 def _load():
     path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "judge-loop",
-        "astra.py",
+        "astra_status.py",
     )
     try:
         spec = importlib.util.spec_from_file_location("kit_astra", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    except (Exception, SystemExit):  # a broken astra.py must not end the check
+    except (Exception, SystemExit):  # a broken file must not end the check
         return None
 
 
@@ -54,8 +58,21 @@ def check_codex(c) -> None:
     if c.quick:
         return
     if astra is None:
-        c.add("codex", "info", f"judge-loop's astra.py is missing: {ROLES} run on Opus")
+        c.add(
+            "codex",
+            "info",
+            f"judge-loop's astra_status.py is missing: {ROLES} run on Opus",
+        )
         return
+    top = _toplevel()
+    if top and astra.markers(top):
+        c.add(
+            "codex",
+            "warn",
+            "a Codex run in this worktree was stopped before its git hook check; "
+            "commit nothing here before it runs",
+            f"{ASTRA} status",
+        )
     st = astra.status()
     if st["available"]:
         c.add(
@@ -73,7 +90,6 @@ def check_codex(c) -> None:
         )
     if st.get("usage"):
         c.add("codex", "info", f"Codex usage: {st['usage']}")
-    top = _toplevel()
     pairs = [
         (*astra.global_pair(), "~/.codex/AGENTS.md", "~/.claude/CLAUDE.md", " --global")
     ]

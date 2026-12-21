@@ -212,12 +212,19 @@ kit used to ship, so those parts are gone.
   git directory read-only, hides the ordinary folders of the home directory
   (but the install folders of `PATH` entries), `/mnt`, and the secrets on
   the never-stage list in the worktree, the main checkout, three levels of
-  home and `~/.config/gh`; other files and the home's dot folders stay
-  readable. Codex gets an allowlisted environment, without tokens. The
-  runner commits its work through the kit's git hooks with the repository's
-  hooks and filters off, leaves never-stage caches and notes out of the
-  commit, and refuses a secret (`astra.never-stage`) or a changed git hook
-  (`astra.git-hook`), also one a killed run left for the next run to find.
+  home, home's dot files, `~/.claude` and the usual login folders
+  (`~/.config/gh`, gcloud, docker, kube); a token in a git remote URL, and
+  the sockets under `/run` that start a process outside the sandbox (session
+  bus, docker, WSL interop), are hidden too; other files and the home's
+  other dot folders stay readable. Codex gets an allowlisted environment,
+  without tokens. The runner commits only the paths that changed during the
+  run, through the kit's git hooks with the repository's hooks and filters
+  off, leaves never-stage caches and notes out of the commit, and refuses a
+  secret (`astra.never-stage`) or a changed git hook or secret scan setting
+  (`astra.git-hook`), also one a killed run left: `astra.py status` and the
+  next run check it, and `/kit` warns while it is unchecked. Each run row
+  holds its commit's patch id, so the PR's `Built by:` line survives a
+  rebase.
   A used-up window is read only from Codex's usage-limit error. Without Codex,
   signed out, out of the ChatGPT usage window, or without a working `bwrap`,
   the work stays on Opus and the session says why in one line; a task that
