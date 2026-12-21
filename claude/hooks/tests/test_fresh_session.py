@@ -144,6 +144,19 @@ def test_a_large_context_gets_one_line_and_an_offer(home, tmp_path):
     assert "declines" in reason
 
 
+@pytest.mark.parametrize("calls", [(150_000,), (148_000, 150_000)])
+def test_offer_even_when_a_fresh_session_would_not_save_tokens(home, tmp_path, calls):
+    path = transcript(tmp_path, prompt("p1"), *(call(n) for n in calls))
+    out = run(home, path, env={"PIPELINEKIT_WEEKLY_TOKENS": "64000000"})
+    assert out is not None
+    line = out["systemMessage"]
+    assert len(line.splitlines()) == 1
+    assert "150k" in line and "hand-off to a fresh session" in line
+    assert "no projected savings" in line and "weekly limit" not in line
+    assert out["decision"] == "block" and line in out["reason"]
+    assert run(home, path) is None
+
+
 def test_the_weekly_share_when_the_limit_is_known(home, tmp_path):
     out = run(home, large(tmp_path), env={"PIPELINEKIT_WEEKLY_TOKENS": "64000000"})
     assert out["systemMessage"].endswith("100 calls (about 2% of the weekly limit).")

@@ -373,13 +373,18 @@ def weekly_share(saved):
 
 
 def suggestion(tokens, first):
-    """The line for the user, or '' when a fresh session would not save."""
+    """Offer the hand-off even when the first call was already large."""
     fresh = first + NOTE_TOKENS
     saved = (tokens - fresh) * CALLS
+    usage = f"pipelinekit: each call re-sends {size(tokens)} tokens"
     if saved <= 0:
-        return ""
+        return (
+            f"{usage}. Consider a hand-off to a fresh session "
+            f"(about {size(fresh)} tokens to start, no projected savings "
+            f"over the next {CALLS} calls)."
+        )
     return (
-        f"pipelinekit: each call re-sends {size(tokens)} tokens; a fresh session "
+        f"{usage}; a fresh session "
         f"from a hand-off note would start near {size(fresh)}, {size(saved)} "
         f"fewer tokens re-sent over the next {CALLS} calls{weekly_share(saved)}."
     )
@@ -414,8 +419,6 @@ def main():
     if running or not first or seen.get("prompt") == prompt:
         return
     line = suggestion(tokens, first)
-    if not line:
-        return
     ask = not asked or compactions != compacted
     remember(state, prompt=prompt, tokens=tokens, asked=True, compactions=compactions)
     if ask:
