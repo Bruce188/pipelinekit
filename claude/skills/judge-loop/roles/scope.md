@@ -34,3 +34,6 @@ dimension the work gives you nothing to judge on gets a 10 and no item. A blocki
 item is one the work cannot ship with; everything else is an improvement.
 A hand-written file of code, tests or markdown that the work creates or
 makes longer, and that is then over 1,500 lines or 50,000 bytes, is an item.
+Answer `"win"` (H, M or L), `"risk"` (L, M or H) and `"answers"` to the three
+questions of the brief. Low risk means the exact diff can ship as it is; green CI
+alone is never a reason for low risk.

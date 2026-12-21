@@ -712,10 +712,15 @@ def finding(x):
     }
 
 
+TIERS = {
+    "win": "H",
+    "risk": "L",
+    "answers": {"win": "w", "risk": "r", "complexity": "c"},
+}
 ANSWERS = {
-    10: {"overall": 10, "blocking": [], "improvements": [], "read": "full"},
-    9: {"overall": 9, "blocking": [], "improvements": [finding("I1")]},
-    5: {"overall": 5, "blocking": [finding("B1")], "improvements": []},
+    10: {"overall": 10, "blocking": [], "improvements": [], "read": "full", **TIERS},
+    9: {"overall": 9, "blocking": [], "improvements": [finding("I1")], **TIERS},
+    5: {"overall": 5, "blocking": [finding("B1")], "improvements": [], **TIERS},
 }
 
 

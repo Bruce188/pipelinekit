@@ -10,6 +10,7 @@ from loop_fixtures import (
     FIX_BUILD,
     FIX_PLAN,
     NAME,
+    TIERS,
     brief_of,
     item,
     loop,
@@ -87,13 +88,14 @@ def test_the_stall_rule_compares_with_the_round_before(sb, kind):
 def test_the_outcome_rows(sb):
     run = play(sb, "build", 5, [9])
     assert run.code == 1
-    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full"
+    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full win H risk L"
     assert run.last == "Fix: 1 item (0 blocking). " + FIX_BUILD
     sb.change("app.py", 7)
     run = sb.judge({"general": result(10)})
     assert run.code == 0
     assert run.lines[0] == (
-        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full"
+        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full "
+        "win H risk L"
     )
     assert (
         run.last == "Done: 10 from every judge in 2 rounds. Next: the acceptance test."
@@ -106,7 +108,7 @@ def test_a_ten_with_an_open_blocking_item_is_not_done(sb):
     run = sb.judge({"general": 10, "tests": result(9, blocking=[item("B1")])})
     assert run.code == 1
     sb.change("app.py", 6)
-    run = sb.judge({"general": 10, "tests": result(10)})
+    run = sb.judge({"general": 10, "tests": result(10), "strongest": 10})
     assert run.code == 0
     assert sb.state()["outcome"] == "done"
 
@@ -272,9 +274,11 @@ RAISED_AGAIN = (
 
 
 def items_block(run):
-    """The lines under 'Items to fix:', without the last line."""
+    """The lines under 'Items to fix:', without a round's T3 line and the last
+    line."""
     i = run.lines.index("Items to fix:")
-    return run.lines[i + 1 : -1]
+    block = run.lines[i + 1 : -1]
+    return block[:-1] if block and block[-1].startswith("T3: ") else block
 
 
 def two_rounds(sb, kind):
@@ -355,7 +359,8 @@ def test_a_blocked_round_shows_its_blocking_item(sb):
     run = play(sb, "build", 1, [9], blocking=True)
     assert (run.code, run.last) == (3, loop.BLOCKED)
     assert run.lines[1] == (
-        "r1: average 9.0 | general 9 full | items: 2 open, 0 closed, 2 new | "
+        "r1: average 9.0 | general 9 full win H risk L | "
+        "items: 2 open, 0 closed, 2 new | "
         "judge tokens: not given | fix tokens: not given"
     )
     assert run.lines[2] == "Averages: round 1 9.0"
@@ -582,6 +587,7 @@ def accepted_with_items(sb, b=("B1",), i=("I1",), problem=None):
             "dimensions": {"fit": 9},
             "blocking": blocking,
             "improvements": improvements,
+            **TIERS,
         }
     ).encode()
     assert sb.judge({"general": data}).code == 1

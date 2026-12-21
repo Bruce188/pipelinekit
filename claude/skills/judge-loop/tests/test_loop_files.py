@@ -15,6 +15,7 @@ from loop_fixtures import (
     ROLES_DIR,
     SHA_A,
     SHIP_PY,
+    TIERS,
     brief_of,
     item,
     load,
@@ -48,6 +49,7 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
             "dimensions": {"fit": 9},
             "blocking": [],
             "improvements": [entry],
+            **TIERS,
         }
     ).encode()
     outs = [sb.judge({"general": data})]
@@ -117,6 +119,7 @@ HOSTILE_RESULTS = {
             "dimensions": {},
             "blocking": [],
             "improvements": [item(HOSTILE)],
+            **TIERS,
         }
     ).encode(),
 }
@@ -277,7 +280,7 @@ def test_fallback_from_the_start(sb):
     sb.criteria()
     run = sb.run("brief")
     above, prompt = brief_of(run, sb.state()["panel"][0], 1)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0] == (
         f"Read `{sb.agents / 'kit-judge.md'}` and follow it as your instructions."
     )
@@ -989,7 +992,7 @@ def sections(text):
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-@pytest.mark.parametrize("role", loop.ROLES)
+@pytest.mark.parametrize("role", loop.ALL_ROLES)
 def test_a_role_file_names_its_dimensions_and_the_output(role):
     text = (ROLES_DIR / f"{role}.md").read_text()
     parts = sections(text)
@@ -1002,7 +1005,13 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
         assert f'`"{key}"`' in parts["Output"], key
     for key in ("id", "problem", "evidence", "fix", "check", "read"):
         assert f'`"{key}"`' in parts["Output"], key
+    for key in ("win", "risk", "answers"):
+        assert f'`"{key}"`' in parts["Output"], key
     output = " ".join(parts["Output"].split())
+    assert (
+        "Low risk means the exact diff can ship as it is; green CI alone is never "
+        "a reason for low risk."
+    ) in output
     for words in (
         "Score in steps of 0.5.",
         "The score is 10 minus named items: no item, no deduction.",

@@ -23,7 +23,7 @@ TS="$(date +%Y%m%d-%H%M%S)"
 SERENA_REF="${SERENA_REF:-9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop)
-KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md)
+KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
@@ -40,8 +40,8 @@ usage() {
 pipelinekit v$VERSION
 Usage: bash scripts/install.sh [--no-serena] [--git-hooks|--no-git-hooks] [--help]
 
-Copies hooks, git hooks, skills, the agents kit-planner, kit-builder and
-kit-judge, and config into \$CLAUDE_HOME (default ~/.claude),
+Copies hooks, git hooks, skills, the agents kit-planner, kit-builder,
+kit-judge and kit-strong-judge, and config into \$CLAUDE_HOME (default ~/.claude),
 removes unmodified files that older kit versions installed, renders CLAUDE.md,
 merges hook wiring, permissions (deny/ask) and attribution-off into
 settings.json (backing it up first), installs global git hooks (asks first),
@@ -398,4 +398,4 @@ log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 
 # ---------- verify ----------
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh"
-log "start a new session to load the agents (kit-planner, kit-builder, kit-judge)"
+log "start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)"
