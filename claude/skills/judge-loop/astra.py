@@ -185,15 +185,16 @@ def mask_args(wt: str) -> list[str]:
     home = os.path.realpath(os.path.expanduser("~"))
     if home != wt:
         _walk(home, pats, out, wt, HOME_DEPTH)
-    seen, uniq = set(), []
-    for i in range(0, len(out)):
-        if out[i] in ("--tmpfs", "--ro-bind"):
-            target = out[i + 1] if out[i] == "--tmpfs" else out[i + 2]
-            if target in seen:
-                continue
-            seen.add(target)
-            uniq += out[i : i + (2 if out[i] == "--tmpfs" else 3)]
-    return uniq
+    # Files first, then directories deepest first: a mount under a directory
+    # that is already an empty tmpfs would find no target and stop bwrap.
+    files = {out[i + 2] for i, a in enumerate(out) if a == "--ro-bind"}
+    dirs = {out[i + 1] for i, a in enumerate(out) if a == "--tmpfs"}
+    args: list[str] = []
+    for f in sorted(files):
+        args += ["--ro-bind", "/dev/null", f]
+    for d in sorted(dirs, key=lambda d: (-d.count("/"), d)):
+        args += ["--tmpfs", d]
+    return args
 
 
 # ---------------------------------------------------------------- status

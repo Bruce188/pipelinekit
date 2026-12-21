@@ -435,6 +435,20 @@ def test_masks_cover_the_worktree_the_main_checkout_and_home(box):
     assert not any(str(wt).startswith(p) for p in shown)
 
 
+def test_files_are_masked_before_directories_deepest_first(box, monkeypatch):
+    out = ["--tmpfs", "/a", "--ro-bind", "/dev/null", "/a/b/f", "--tmpfs", "/a/b"]
+    monkeypatch.setattr(astra, "_walk", lambda root, p, o, k, d: o.extend(out))
+    assert astra.mask_args(str(box["wt"])) == [
+        "--ro-bind",
+        "/dev/null",
+        "/a/b/f",
+        "--tmpfs",
+        "/a/b",
+        "--tmpfs",
+        "/a",
+    ]
+
+
 def test_a_worktree_inside_the_main_checkout_is_not_masked(box):
     inner = box["main"] / ".claude" / "worktrees" / "w"
     git(box["main"], "worktree", "add", "-q", "-b", "feat/2-y", str(inner))
