@@ -722,7 +722,7 @@ def cmd_round(args):
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     earlier = count_round(loop, results)
-    if loop.kind == "build" and st["outcome"] == "done":
+    if loop.kind == "build" and st["outcome"] in ("done", "budget"):
         reason = loop_green.ci_green(st["base"])
         if reason:
             raise Exit(

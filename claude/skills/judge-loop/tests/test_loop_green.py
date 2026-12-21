@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 
-from loop_fixtures import loop, plan_stage, scored
+from loop_fixtures import loop, plan_stage, play, scored
 
 RED = (
     "no CI run on abc1234 of main: run CI again with gh workflow run ci.yml --ref main"
@@ -42,6 +42,19 @@ def test_a_red_last_round_is_refused_and_nothing_is_saved(sb):
     run = sb.run("round")
     assert run.code == 0, run
     assert sb.state()["outcome"] == "done"
+
+
+def test_a_last_round_that_ends_on_the_budget_asks_too(sb):
+    seen = calls_to(sb, RED)
+    run = play(sb, "build", 1, [9])
+    assert run.code == 2, run
+    assert run.last.startswith("Refused: CI is not green: no CI run on abc1234")
+    assert seen == [sb.state()["base"]]
+    assert sb.state()["rounds"] == []
+    calls_to(sb, "")
+    run = sb.run("round")
+    assert run.code == 0, run
+    assert sb.state()["outcome"] == "budget"
 
 
 def test_a_round_that_is_not_the_last_does_not_ask(sb):
