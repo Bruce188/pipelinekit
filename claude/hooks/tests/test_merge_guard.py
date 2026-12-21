@@ -56,6 +56,8 @@ BLOCKED = [
     ("gh $(echo pr) merge 7", UNPARSABLE),
     # the REST endpoints
     (PUT, MERGE),
+    ("gh api repos/o/r/pulls/7/merge", MERGE),
+    ("gh api -X GET repos/o/r/pulls/7/merge", MERGE),
     ("gh api --method PUT 'repos/{owner}/{repo}/pulls/7/merge'", MERGE),
     ("gh api repos/o/r/pulls/7/merge -f merge_method=squash", MERGE),
     ("gh api -XPUT /repos/o/r/pulls/7/merge", MERGE),
@@ -83,6 +85,12 @@ for name in (
 BLOCKED += [
     (f"gh api graphql -F query='{MUTATION.format('mergePullRequest')}'", MERGE),
     ("gh api graphql -f query='mutation{mergePullRequest(input:{}){x}}'", MERGE),
+    ("gh api -X GET graphql -f query='mutation{mergePullRequest(input:{}){x}}'", MERGE),
+    (
+        "gh api graphql --method=GET "
+        f"-F query='{MUTATION.format('enablePullRequestAutoMerge')}'",
+        MERGE,
+    ),
     # a GraphQL query the guard cannot read (ghguard.py refuses it)
     ("gh api graphql -F query=@merge.graphql", UNPARSABLE),
     ("gh api graphql --input q.json", UNPARSABLE),
@@ -168,8 +176,9 @@ ALLOWED = [
     "gh pr view merge",
     "gh search prs merge",
     "gh repo view --json mergeCommitAllowed",
-    "gh api repos/o/r/pulls/7/merge",  # GET: is it merged?
     "gh api repos/o/r/pulls/7 --jq .merged",
+    "gh api -X GET repos/o/r/pulls/7/merged-files",
+    "gh api repos/o/r/merges",
     'gh api graphql -f query=\'query { repository(owner: "o", name: "r") '
     "{ pullRequest(number: 7) { mergeable merged } } }'",
     "gh alias set co 'pr checkout'",
@@ -374,10 +383,11 @@ def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
         ("gh p --repo o/r merge 7", 2),
         ("gh x merge", 2),
         ("gh a -X PUT repos/o/r/pulls/7/merge", 2),
+        ("gh a repos/o/r/pulls/7/merge", 2),
         ("gh sx merge", 2),
         ("gh sy mer ge", 2),
         ("bash -c 'gh p merge 7'", 2),
-        ("gh a repos/o/r/pulls/7/merge", 0),
+        ("gh a repos/o/r/pulls/7 --jq .merged", 0),
         ("gh p view 7", 0),
         ("gh x view", 0),
         ("gh co 7", 0),

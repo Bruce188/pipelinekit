@@ -19,6 +19,8 @@ from check_fixtures import (
     snapshot,
 )
 
+KIT_HOOK_ENTRIES = 14
+
 # ---------------------------------------------------------------- healthy
 
 
@@ -51,7 +53,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: mergeguard.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 13 kit hook entries wired",
+        f"[pass] settings.json: {KIT_HOOK_ENTRIES} kit hook entries wired",
     ):
         assert line in out, out
 
@@ -757,7 +759,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 14
+    assert len(m["settings"]["hooks"]) == KIT_HOOK_ENTRIES
     assert "Read(.env)" in m["settings"]["deny"]
 
 

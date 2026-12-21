@@ -829,6 +829,12 @@ def test_the_docs_say_a_name_that_is_not_plain_gets_no_command(rel):
 )
 def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
     text = repo_text(rel)
+    # The components page also lists --force in the git.force-push rule.
+    if rel.endswith("components.md"):
+        text = next(r for r in text.splitlines() if r.startswith("| `up-to-date` |"))
+    elif rel.endswith("components.html"):
+        start = text.index("<td><code>up-to-date</code></td>")
+        text = text[start : text.index("</tr>", start)]
     assert "`up-to-date`" in text or "<code>up-to-date</code>" in text, rel
     assert "a rebase while" in text and "a merge once" in text, rel
     assert "--force" not in text, rel

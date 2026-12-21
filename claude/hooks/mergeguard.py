@@ -7,8 +7,8 @@ hook never sees it. A merge typed into the Bash tool skips the gates, so it is
 refused:
 
 - `gh pr merge` in any form, `--auto` and `--admin` included;
-- a `gh api` write to `pulls/<n>/merge` or to `merges` (one branch merged
-  straight into another), and a GraphQL call that names `mergePullRequest`,
+- any `gh api` call to `pulls/<n>/merge`, a write to `merges` (one branch
+  merged straight into another), and a GraphQL call that names `mergePullRequest`,
   `enablePullRequestAutoMerge`, `enqueuePullRequest` or `mergeBranch`;
 - a gh alias that merges, whether set now or earlier (read from gh's
   config.yml), one that leaves its subcommand open (`pr`, `api $1`), and
@@ -461,10 +461,13 @@ def check(  # noqa: N803
         method, endpoint, fields, body = ghguard.read_api(args[words[0][0] + 1 :])
         path = api_path(endpoint)
         graphql = path.lower() in ghguard.GRAPHQL
-        target = PULL_MERGE.search(path) or BRANCH_MERGE.search(path)
+        pull_merge = PULL_MERGE.search(path)
+        branch_merge = BRANCH_MERGE.search(path)
         write = bool(method) and method not in ghguard.READS
         # As ghguard.py, which runs only when settings.json's `if` matches.
-        unknown = (xargs and (write or not endpoint or graphql or target)) or (
+        unknown = (
+            xargs and (write or not endpoint or graphql or pull_merge or branch_merge)
+        ) or (
             write
             and (
                 not endpoint
@@ -486,7 +489,11 @@ def check(  # noqa: N803
                 "parse.unparsable",
                 step=STEP_UNKNOWN,
             )
-        if write and (target or (graphql and MUTATIONS.search(" ".join(fields)))):
+        if (
+            pull_merge
+            or (write and branch_merge)
+            or (graphql and MUTATIONS.search(" ".join(fields)))
+        ):
             raise Block(REASON, "gh.pr-merge", step=STEP)
     elif names[:2] == ["alias", "import"]:
         raise Block(
