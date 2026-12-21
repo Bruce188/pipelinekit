@@ -27,6 +27,12 @@ if args[:2] == ["repo", "view"]:
         sys.exit("fake gh: repo view without o/r")
     print(json.dumps({"nameWithOwner": "o/r", "deleteBranchOnMerge": state["auto"],
                       "defaultBranchRef": {"name": "main"}}))
+elif args == ["repo", "edit", "o/r", "--delete-branch-on-merge"]:
+    if state["edit_error"]:
+        sys.exit(state["edit_error"])
+    state["auto"] = True
+    with open(os.environ["FAKE_GH_STATE"], "w") as f:
+        json.dump(state, f)
 elif args[:2] == ["pr", "list"]:
     if named() != "o/r":
         sys.exit("fake gh: pr list without -R o/r")
@@ -72,11 +78,14 @@ def repo(tmp_path):
     (bin_dir / "gh").chmod(0o755)
     state = tmp_path / "gh.json"
 
-    def set_state(auto=True, open_=(), merged=(), branches=None, protected=()):
+    def set_state(
+        auto=True, open_=(), merged=(), branches=None, protected=(), edit_error=""
+    ):
         state.write_text(
             json.dumps(
                 {
                     "auto": auto,
+                    "edit_error": edit_error,
                     "open": list(open_),
                     "merged": list(merged),
                     "branches": branches or {"main": "f" * 40},
@@ -175,7 +184,9 @@ def test_the_warnings_name_counts_and_the_bottom_pr(kit, repo):
     rc, out = check(kit, cwd=repo["work"], env=repo["env"])
     assert rc == 0, out
     assert "[warn] o/r keeps the branches of merged pull requests" in out
+    assert "/kit protect" in out
     assert "gh repo edit o/r --delete-branch-on-merge" in out
+    assert not [c for c in calls(repo) if c[:2] == ["repo", "edit"]]
     assert "[warn] 2 branches of merged pull requests left on GitHub" in out
     assert "/kit tidy" in out
     assert (
@@ -183,6 +194,31 @@ def test_the_warnings_name_counts_and_the_bottom_pr(kit, repo):
         "the longest stack (12) starts at #20" in out
     )
     assert "[fail]" not in out
+
+
+def test_protect_enables_auto_delete_for_origin_once(kit, repo):
+    repo["set"](auto=False)
+    rc, out = tidy(repo, "protect")
+    assert rc == 0 and "o/r" in out, out
+    rc, out = check(kit, cwd=repo["work"], env=repo["env"])
+    assert rc == 0 and "keeps the branches" not in out, out
+    rc, out = tidy(repo, "protect")
+    assert rc == 0 and "already" in out, out
+    edits = [c for c in calls(repo) if c[:2] == ["repo", "edit"]]
+    assert edits == [["repo", "edit", "o/r", "--delete-branch-on-merge"]]
+
+
+def test_protect_reports_a_refused_edit(repo):
+    repo["set"](auto=False, edit_error="HTTP 403: Forbidden")
+    rc, out = tidy(repo, "protect")
+    assert rc == 1 and "HTTP 403" in out, out
+
+
+def test_protect_leaves_an_unknown_setting_alone(repo):
+    repo["set"](auto=None)
+    rc, out = tidy(repo, "protect")
+    assert rc != 0 and "o/r" in out, out
+    assert not [c for c in calls(repo) if c[:2] == ["repo", "edit"]]
 
 
 def test_a_tidy_repository_is_quiet(kit, repo):
@@ -266,8 +302,9 @@ def test_tidy_says_what_it_could_not_delete(repo):
     assert rc == 1 and "Could not delete locked: HTTP 422" in out
 
 
-def test_tidy_takes_only_list_or_delete(repo):
+def test_tidy_rejects_missing_or_unexpected_arguments(repo):
     assert tidy(repo)[0] == 2 and tidy(repo, "delete")[0] == 2
+    assert tidy(repo, "protect", "other/repo")[0] == 2
     assert tidy(repo, "remove", "x")[0] == 2
     assert calls(repo) == []
     assert CHECK.exists()

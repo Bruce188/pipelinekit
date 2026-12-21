@@ -154,8 +154,8 @@ def stack_limit() -> int:
         return STACK_LIMIT
 
 
-def survey() -> tuple[dict, str]:
-    """What check_repo and tidy.py need, or why it could not be read."""
+def repository_settings() -> tuple[dict, str]:
+    """Read the settings of origin without listing branches or pull requests."""
     origin = origin_repo()
     if not shutil.which("gh") or not origin:
         return {}, ""
@@ -169,6 +169,19 @@ def survey() -> tuple[dict, str]:
     default = (data.get("defaultBranchRef") or {}).get("name") or "main"
     if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return {}, "gh repo view named no repository"
+    return {
+        "repo": repo,
+        "default": default,
+        "auto_delete": data.get("deleteBranchOnMerge"),
+    }, ""
+
+
+def survey() -> tuple[dict, str]:
+    """What check_repo and tidy.py need, or why it could not be read."""
+    settings, error = repository_settings()
+    if not settings:
+        return {}, error
+    repo = settings["repo"]
     open_prs, error = pull_requests(repo, "open", OPEN_LIMIT)
     if not error and len(open_prs) >= OPEN_LIMIT:
         error = f"{OPEN_LIMIT} or more open pull requests, too many to read"
@@ -178,11 +191,9 @@ def survey() -> tuple[dict, str]:
     if error:
         return {}, error
     return {
-        "repo": repo,
-        "default": default,
-        "auto_delete": data.get("deleteBranchOnMerge"),
+        **settings,
         "open": open_prs,
-        "stale": stale_branches(tips, merged, open_prs, default, guarded),
+        "stale": stale_branches(tips, merged, open_prs, settings["default"], guarded),
     }, ""
 
 
@@ -201,7 +212,8 @@ def check_repo(c) -> None:
             "warn",
             f"{repo} keeps the branches of merged pull requests "
             "(automatically delete head branches is off)",
-            fix=f"gh repo edit {repo} --delete-branch-on-merge",
+            fix="/kit protect asks before running "
+            f"gh repo edit {repo} --delete-branch-on-merge",
         )
     stale = found["stale"]
     if stale:

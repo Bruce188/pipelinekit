@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Delete the GitHub branches of merged pull requests in this repository.
+"""Manage GitHub branches after pull requests merge in this repository.
 
 Usage:
+  tidy.py protect            enable automatic deletion on future merges
   tidy.py list               the branches that would go, one per line, then
                              the command that deletes them
   tidy.py delete NAME...     delete those of them the user agreed to
@@ -11,8 +12,8 @@ that was merged, and it is not `main`, `master`, the default branch, a release
 or hotfix branch, a protected branch, a branch a merged pull request went into,
 or the head or base of an open pull request (a fork's included). `delete` works
 the list out again right before it deletes and skips a name no longer on it.
-Branches of forks are left alone. Exit 0 = done, 1 = a branch could not be
-deleted or was skipped, 2 = no list.
+Branches of forks are left alone. Exit 0 = done, 1 = a change failed or a
+branch was skipped, 2 = bad arguments or the repository could not be read.
 """
 
 from __future__ import annotations
@@ -26,10 +27,39 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from check_base import run  # noqa: E402
-from check_repo import survey  # noqa: E402
+from check_repo import repository_settings, survey  # noqa: E402
+
+
+def protect() -> int:
+    settings, error = repository_settings()
+    if not settings:
+        why = error or "not a GitHub repository, or gh is missing"
+        print(f"tidy.py: cannot read the repository: {why}", file=sys.stderr)
+        return 2
+    repo = settings["repo"]
+    if settings["auto_delete"] is True:
+        print(f"Automatic branch deletion is already on for {repo}.")
+        return 0
+    if settings["auto_delete"] is not False:
+        print(
+            f"Cannot determine the branch deletion setting for {repo}.", file=sys.stderr
+        )
+        return 2
+    rc, out, err = run(["gh", "repo", "edit", repo, "--delete-branch-on-merge"])
+    if rc != 0:
+        first = ((err or out).strip().splitlines() or [f"exit {rc}"])[0][:160]
+        print(
+            f"Could not enable automatic branch deletion for {repo}: {first}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Enabled automatic branch deletion on merge for {repo}.")
+    return 0
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["protect"]:
+        return protect()
     if argv != ["list"] and not (len(argv) > 1 and argv[0] == "delete"):
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
