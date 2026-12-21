@@ -114,9 +114,9 @@ def prose(body):
 def listed_issues(body, name_with_owner):
     """Local issue numbers, including owner/repo#N and links to the issue."""
     here = re.escape(name_with_owner)
+    host = re.escape(os.environ.get("GH_HOST") or "github.com")
     reference = re.compile(
-        rf"(?<![\w/.-])(?:(?:{here})?#|https://github\.com/{here}/issues/)"
-        + ISSUE_NUMBER,
+        rf"(?<![\w/.-])(?:(?:{here})?#|https://{host}/{here}/issues/)" + ISSUE_NUMBER,
         re.I,
     )
     return {int(m["n"]) for m in reference.finditer(prose(body))}

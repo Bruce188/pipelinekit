@@ -769,8 +769,8 @@ def rewrite(sb, **fields):
     (sb.work / FOLDER / "state.json").write_text(json.dumps(st))
 
 
-def judge_round(sb, score, **fields):
-    """brief, the answer file, save, round: the loop's exit code."""
+def run_round(sb, score, **fields):
+    """Brief, save the answer and count the round."""
     ok(loop(sb, "brief"))
     n = record(sb)["pending"]["round"]
     folder = sb.work / FOLDER / "judge" / "in"
@@ -778,7 +778,11 @@ def judge_round(sb, score, **fields):
     data = dict(ANSWERS[score], dimensions={"fit": score}, **fields)
     (folder / f"r{n}_general.txt").write_text(json.dumps(data))
     ok(loop(sb, "save", "general"))
-    return loop(sb, "round").returncode
+    return loop(sb, "round")
+
+
+def judge_round(sb, score, **fields):
+    return run_round(sb, score, **fields).returncode
 
 
 def more(sb, n):
@@ -1034,7 +1038,11 @@ def test_finish_must_cover_each_open_item_and_later_item(sb):
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
 
 
-def test_follow_ups_can_link_to_issues_in_this_repository(sb):
+@pytest.mark.parametrize("host", ["github.com", "git.example.com"])
+def test_follow_ups_can_link_to_issues_in_this_repository(sb, host):
+    sb.env.pop("GH_HOST", None)
+    if host != "github.com":
+        sb.env["GH_HOST"] = host
     sb.judged(
         outcome="budget",
         switches=OWNER,
@@ -1044,11 +1052,70 @@ def test_follow_ups_can_link_to_issues_in_this_repository(sb):
         },
         finished={"commit": sb.head(), "issues": [101, 102]},
     )
-    body = "Closes #1\nFollow-ups: o/r#101, https://github.com/o/r/issues/102"
+    body = f"Closes #1\nFollow-ups: o/r#101, https://{host}/o/r/issues/102"
     sb.state(pr=sb.pr(body=body.replace("o/r", "else/where")))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    sb.state(pr=sb.pr(body=body.replace(host, host.replace(".", "-"))))
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
     sb.state(pr=sb.pr(body=body))
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_a_later_item_completed_before_decided_needs_no_issue(stopped):
+    sb = stopped
+    later = dict(finding("L1", "nit"), role="general", judge="general", round=1)
+    rewrite(sb, later=[dict(later, done=True)])
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    assert record(sb)["finished"]["issues"] == [101, 102]
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    ok(sb.ship("merge", "--grace", "0"))
+
+
+def stop_with_same_problem(sb, kind):
+    """An open item and two later findings with different IDs and evidence."""
+    line = "Owner decides: money\nJudge rounds: 2\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
+    start(sb, "--panel", "single")
+    first = dict(finding("I1", "should"), owner_kind="none")
+    assert judge_round(sb, 9, improvements=[first]) == 1
+    more(sb, 1)
+    sb.git("push", "-q", "origin", BRANCH)
+    later = [
+        dict(finding("L1", "nit"), problem="missing check", owner_kind="none"),
+        dict(finding("L2", "nit"), problem="missing check", owner_kind=kind),
+    ]
+    stop = ok(run_round(sb, 9, improvements=[first], later=later))
+    assert record(sb)["outcome"] == "budget"
+    ok(sb.ship("record", "--result", "pass", "--release", "no"))
+    return stop.stdout
+
+
+def test_each_later_item_with_the_same_problem_needs_its_own_issue(real):
+    sb = real
+    assert "No open item waits for the owner" in stop_with_same_problem(sb, "none")
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Follow-up: #101 open item [general I1]" in report
+    assert "Follow-up: #102 later item [general L1]" in report
+    assert "Follow-up: #103 later item [general L2]" in report
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    assert "#103" in last_line(refused(sb, "linked", 1))
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102, #103"))
+    ok(sb.ship("merge", "--grace", "0"))
+    assert len(sb.calls("pr merge")) == 1
+
+
+def test_a_second_later_item_with_the_same_problem_can_wait_for_the_owner(real):
+    sb = real
+    stop = stop_with_same_problem(sb, "money")
+    assert "Waits for the owner: [general L2] (money)" in stop
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Waits for the owner: [general L2] (money): missing check" in report
+    assert record(sb)["finished"]["waits"] == ["general:L2"]
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102, #103"))
+    assert "[general L2] (money)" in last_line(refused(sb, "judged", 3))
 
 
 def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped):

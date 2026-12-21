@@ -334,7 +334,9 @@ def owner_waits(st):
         return []
     out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
     for entry in st.get("later") or []:
-        if entry.get("owner_kind") in kinds and not entry.get("decided"):
+        if entry.get("done") or entry.get("decided"):
+            continue
+        if entry.get("owner_kind") in kinds:
             out.append((f"{entry['role']}:{entry['id']}", entry))
     return out
 

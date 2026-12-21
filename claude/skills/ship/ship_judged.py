@@ -440,7 +440,10 @@ def open_follow_ups(st):
             role, _, item_id = key.partition(":")
             yield role, item_id, it
     for entry in st.get("later") or []:
-        if isinstance(entry, dict) and not entry.get("decided"):
+        # Older settle --done records predate the decided flag.
+        if not isinstance(entry, dict) or entry.get("done") is True:
+            continue
+        if not entry.get("decided"):
             yield entry.get("role"), entry.get("id"), entry
 
 
