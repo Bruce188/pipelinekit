@@ -214,6 +214,15 @@ for key in 'Judge loop:' 'Judges:'; do
 done
 [ "$(grep -c 'had the line' "$T/install6.out")" -eq 2 ] ||
   { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
+# The tier keys, which the loop also reads at user level.
+printf 'Second family: codex\n- high risk: claude/hooks/\n' > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
+for key in 'Second family:' 'High risk:'; do
+  grep -qF "had the line '$key'" "$T/install7.out" ||
+    { echo "test_install: no warning for the line '$key'" >&2; exit 1; }
+done
+[ "$(grep -c 'had the line' "$T/install7.out")" -eq 2 ] ||
+  { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
 
 # verify notices a hook that is present but cannot start (CRLF checkout).
 G="$CLAUDE_HOME/hooks/bash-guard.py"

@@ -188,6 +188,10 @@ kit used to ship, so those parts are gone.
   prints why, or that the loop ends without it. `Second family: codex` adds a
   Codex judge and stops the loop when Codex is not installed. `/kit` shows the
   project's `High risk:` line. A new docs page states the swarm rules.
+  Upgrade: run the installer again and start a new session (until then every
+  loop is refused with `agents/kit-strong-judge.md is not installed`); a loop
+  left open across the upgrade needs its judges asked again, since an answer
+  from an old brief has no `win`, `risk` or `answers` and is no score.
 - The `CLAUDE.md` template gains a "Plan, build, judge" section with the rules
   for every agent it starts: read a file whole once or search first, read
   nothing twice, keep output short, return a JSON form or at most 15 lines.

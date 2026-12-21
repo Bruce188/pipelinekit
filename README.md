@@ -169,8 +169,8 @@ You can safely run the installer again to update. It:
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
    one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:` or `Judges:` line, it names the line: add it again, or put
-   it in the project's `CLAUDE.md`;
+   `Judge rounds:`, `Judges:`, `Second family:` or `High risk:` line, it names
+   the line: add it again, or put it in the project's `CLAUDE.md`;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
@@ -186,6 +186,12 @@ You can safely run the installer again to update. It:
 
 Start a new session after the install: Claude Code loads agents when a session
 starts.
+
+After pulling a kit with the tiered judge review, run the installer again and
+start a new session: until then `loop.py` refuses every loop with
+`agents/kit-strong-judge.md is not installed`. A judge loop left open across
+the upgrade needs its judges asked again: an answer written from an old brief
+has no `win`, `risk` or `answers` and is no score.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

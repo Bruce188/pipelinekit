@@ -378,6 +378,8 @@ def cmd_brief(args):
         if role in saved:
             continue
         say(f"Start: {start_of(agents, role)}")
+        if role == "codex":
+            say(CODEX_SENTENCE)
         say(f"Repository: {clean(ctx.root, 4096)}")
         say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
         prompt = judge_prompt(loop, role, n, modes[role], agents, rows)

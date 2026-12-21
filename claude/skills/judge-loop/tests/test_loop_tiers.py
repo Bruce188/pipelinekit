@@ -5,7 +5,7 @@ from __future__ import annotations
 import shlex
 import sys
 
-from loop_fixtures import ends, nine, result
+from loop_fixtures import ends, loop, nine, result
 
 FOLDER = "docs/loops/feat-1-x/build"
 CODEX_STOP = (
@@ -45,6 +45,7 @@ def test_second_family_adds_codex_to_the_panel(sb):
     assert any(line.startswith(cost) for line in run.lines)
     assert "switch used: Second family: codex (CLAUDE.md:1 on main)" in run.lines
     assert sb.state()["panel"] == ["general", "codex"]
+    assert loop.CODEX_SENTENCE in run.lines
 
 
 def test_the_codex_brief_runs_codex_on_a_prompt_file(sb):
@@ -54,6 +55,7 @@ def test_the_codex_brief_runs_codex_on_a_prompt_file(sb):
     assert run.code == 0, run
     lines = block(run.out, "codex")
     assert lines[0] == "codex"
+    assert lines[1] == loop.CODEX_SENTENCE
     prompt_file = sb.loopdir() / "judge" / "in" / "r1_codex.prompt.txt"
     answer = sb.loopdir() / "judge" / "in" / "r1_codex.txt"
     run_line = (
@@ -68,6 +70,7 @@ def test_the_codex_brief_runs_codex_on_a_prompt_file(sb):
     assert "kit-judge.md" in prompt.splitlines()[0]
     assert "Run: " not in block(run.out, "general")[-1]
     assert block(run.out, "general")[0] == "kit-judge"
+    assert loop.CODEX_SENTENCE not in block(run.out, "general")
 
 
 def test_codex_is_added_to_a_forced_or_listed_panel(sb):
@@ -304,3 +307,47 @@ def test_a_blocked_loop_keeps_its_outcome_and_adds_t3(sb):
     st = sb.state()
     assert st["outcome"] == "blocked"
     assert st["panel"] == ["general", "strongest"]
+
+
+def test_t3_on_a_budget_end_adds_one_round(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 1\n")
+    sb.start_build()
+    run = sb.judge({"general": result(9, risk="M")})
+    assert run.code == 1, run
+    assert run.last.startswith("Fix: ")
+    assert t3_line(run) == "T3: runs in round 2: medium or high risk: general M."
+    st = sb.state()
+    assert st["outcome"] == "open"
+    assert st["budget"] == 2
+    assert {"round": 1, "action": "t3", "text": "one more round for T3"} in st["notes"]
+    sb.change(tag="fix")
+    run = sb.judge({"general": 10, "strongest": 10})
+    ends(run, 0, "Done")
+    assert "----- brief strongest r2 -----" in sb.briefs[-1]
+
+
+def test_a_skipped_ten_next_to_a_blocker_calls_t3(sb):
+    sb.two_judges()
+    sb.start_build()
+    (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
+    assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
+    sb.change(tag="fix")
+    run = sb.judge({"tests": result(9, blocking=["T2"])})
+    assert run.code == 1, run
+    assert "general: skipped, 10 in round 1, nothing in its area changed" in (
+        sb.briefs[-1].splitlines()
+    )
+    why = "disagreement: general approves while tests names a blocker"
+    assert t3_line(run) == f"T3: runs in round 3: {why}."
+
+
+def test_codex_at_ten_is_not_skipped_outside_the_areas_of_its_role(sb):
+    codex_on(sb, "Judges: general, tests\n")
+    sb.start_build()
+    (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
+    assert sb.judge({"general": 10, "tests": nine("T1"), "codex": 10}).code == 1
+    sb.change(tag="fix")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    modes = sb.state()["pending"]["modes"]
+    assert modes == {"general": "skipped", "tests": "changes", "codex": "changes"}

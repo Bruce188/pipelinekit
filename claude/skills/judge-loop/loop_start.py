@@ -958,6 +958,8 @@ def cmd_start(args):
     say(f"Agents: {args.agents}")
     if args.agents == "fallback":
         say(FALLBACK_SENTENCE)
+    if "codex" in panel:
+        say(CODEX_SENTENCE)
     j = len(panel)
     say(
         f"Expected cost: {count(j, 'judge run')} per round, at most "

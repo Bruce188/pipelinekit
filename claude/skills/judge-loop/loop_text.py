@@ -41,6 +41,11 @@ OUTCOME_WORDS = {
 }
 AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge", "kit-strong-judge")
 FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+CODEX_SENTENCE = (
+    "codex: the codex judge is not limited to reading by its tools; only the Codex "
+    "sandbox (--sandbox read-only) holds it, and its commands can read anything in "
+    "the checkout"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5

@@ -688,8 +688,12 @@ def test_the_kit_names_its_own_high_risk_paths():
         "claude/config/never-stage.txt",
         "claude/git-hooks/",
         "claude/skills/ship/ship_gates.py",
+        "claude/skills/ship/ship_judged.py",
+        "claude/skills/ship/ship_base.py",
+        "claude/agents/",
+        "claude/skills/judge-loop/loop_tiers.py",
     ):
-        assert path in lines[0]
+        assert path in lines[0].removeprefix("High risk: ").split(", ")
 
 
 # ---------------------------------------------------------------- output

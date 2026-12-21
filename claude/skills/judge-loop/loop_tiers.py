@@ -91,10 +91,13 @@ def release_reason(loop, paths):
 
 def tier3_reasons(loop, results):
     """The T3 cases of the round just counted, as helper text."""
-    readers = [r for r in loop.st["panel"] if r in results and r != "strongest"]
+    panel = [r for r in loop.st["panel"] if r != "strongest"]
+    readers = [r for r in panel if r in results]
     data = {r: results[r][1] for r in readers}
     reasons = []
-    approves = [r for r in readers if data[r]["overall"] == 10]
+    # the round's scores hold the 10 of a judge skipped on its earlier 10
+    scores = loop.st["rounds"][-1]["scores"]
+    approves = [r for r in panel if scores.get(r) == 10]
     blocks = [r for r in readers if data[r]["blocking"]]
     if approves and blocks:
         reasons.append(
@@ -141,14 +144,15 @@ def tier3_step(loop, results):
     why = "; ".join(reasons)
     line = f"T3: runs in round {n + 1}: {why}."
     at_ten = st["outcome"] == "done" or (st["outcome"] == "open" and st["final"])
-    if not at_ten:
+    # a budget end leaves items open: one more round, so T3 still runs
+    if not at_ten and st["outcome"] != "budget":
         return line, False
     st["outcome"] = "open"
     if n >= st["budget"]:
         st["budget"] = n + 1
         note = {"round": n, "action": "t3", "text": "one more round for T3"}
         st["notes"].append(note)
-    return line, True
+    return line, at_ten
 
 
 def escalated_line(st):

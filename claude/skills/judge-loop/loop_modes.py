@@ -199,7 +199,8 @@ def missing_area_notes(loop):
 
 
 def roles_of(path, areas):
-    """The roles a changed file belongs to."""
+    """The roles a changed file belongs to. codex and strongest judge the whole
+    work, so every file belongs to them."""
     if areas is None:
         return set(ALL_ROLES)
     found, covered = set(), False
@@ -209,7 +210,7 @@ def roles_of(path, areas):
         ):
             covered = True
             found |= roles
-    return found if covered else set(ALL_ROLES)
+    return found | set(EXTRA_ROLES) if covered else set(ALL_ROLES)
 
 
 def changed_names(ctx, commit):

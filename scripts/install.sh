@@ -208,8 +208,9 @@ if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUD
   # A judge-loop switch line in the replaced file is lost: name it and the backup.
   python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
 import re, sys
-keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges)\s*:", re.I)
+keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:",
+        "second family": "Second family:", "high risk": "High risk:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk)\s*:", re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
     m = pat.match(line)

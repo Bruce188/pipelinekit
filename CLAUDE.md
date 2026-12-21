@@ -36,7 +36,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 
 Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, `filesize.py`, the `commit-msg`, `pre-commit`, `pre-merge-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.
 
-High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, claude/hooks/filesize.py, claude/config/never-stage.txt, claude/config/settings.template.json, claude/git-hooks/, scripts/install.sh, claude/skills/ship/ship.py, claude/skills/ship/ship_gates.py
+High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, claude/hooks/filesize.py, claude/config/never-stage.txt, claude/config/settings.template.json, claude/git-hooks/, scripts/install.sh, claude/skills/ship/ship.py, claude/skills/ship/ship_gates.py, claude/skills/ship/ship_judged.py, claude/skills/ship/ship_base.py, claude/agents/, claude/skills/judge-loop/loop_tiers.py
 
 Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`), the installer's other steps, docs, README, CHANGELOG and tests.
 
