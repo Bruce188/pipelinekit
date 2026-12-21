@@ -20,6 +20,12 @@ SWITCH = re.compile(
 FILES = ("CLAUDE.md", ".claude/CLAUDE.md")
 ALL_ON = "green base, acceptance test and combined test are on"
 MAX_BYTES = 1_000_000
+# ponytail: names the branch read instead of finding each pull request's base,
+# which needs gh; read the PR base here if the two keep getting confused.
+BASE_NOTE = (
+    "read {where}; ship.py reads these lines on the base branch of each pull "
+    "request, which can be another branch"
+)
 
 
 def switch_name(raw: str) -> str | None:
@@ -67,3 +73,5 @@ def check_project(c) -> None:
         c.add("project", "info", f"{name} is off ({at})")
     if not off:
         c.add("project", "info", ALL_ON)
+    if where.startswith("on "):
+        c.add("project", "info", BASE_NOTE.format(where=where))

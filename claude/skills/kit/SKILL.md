@@ -69,7 +69,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 | Changes since install | files against the hashes in the install manifest; the kit's hook entries and deny/ask rules in `settings.json` |
 | Live probe | every hook gets input it must block and input it must allow |
 | Environment | python3, Claude Code and gitleaks versions; whether `gh` and Playwright are available; WSL; a repository with its own `core.hooksPath`; a Bash sandbox that denies `gh` its own login file; a `frontend-design` plugin enabled next to the kit's copy |
-| Standard checks of this repository | which of the `ship` skill's standard checks (green base, acceptance test, combined test) the repository in the current directory switched off with a line in its `CLAUDE.md` on the default branch, or that all three are on. Never a problem by itself |
+| Standard checks of this repository | which of the `ship` skill's standard checks (green base, acceptance test, combined test) the repository in the current directory switched off with a line in its `CLAUDE.md` on the default branch, or that all three are on, and which branch it read: `ship.py` reads the lines on the base branch of each pull request, which can be another branch. Never a problem by itself |
 | Updates | whether the remote of the checkout has commits this install lacks: up to date, update available, or not checked. Never a problem by itself |
 | Activity | what the hooks blocked, asked about, let through on an override or failed on in the last 7 days, per rule, from their event log (`~/.local/state/pipelinekit/events.jsonl`). The log holds rule ids and reasons, never the command |
 

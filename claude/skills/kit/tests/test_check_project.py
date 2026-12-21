@@ -64,6 +64,8 @@ def test_off_lines_on_the_remote_default_branch(repo, tmp_path, monkeypatch):
     assert report(monkeypatch, repo) == [
         "green base is off (CLAUDE.md:3 on main)",
         "combined test is off (.claude/CLAUDE.md:1 on main)",
+        "read on main; ship.py reads these lines on the base branch of each pull "
+        "request, which can be another branch",
     ]
 
 
