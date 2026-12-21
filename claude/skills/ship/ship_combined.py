@@ -24,7 +24,9 @@ from ship_base import *
 from ship_checks import off_checks
 from ship_judged import MAX_TEXT_FILE, base_blob
 
-CHECKS_LINE = re.compile(r"^[*_]*checks?[*_]*\s*:[*_]*\s*(.+)$", re.I)
+CHECKS_LINE = re.compile(r"^[*_]*checks[*_]*\s*:[*_]*\s*(.+)$", re.I)
+# Nothing but commands in backticks after the colon, so prose is never run.
+ONLY_SPANS = re.compile(r"^(?:`[^`]+`[\s,]*)+\.?$")
 TAIL = 20
 KIT_CHECK = "install into a temporary HOME and probe every hook"
 NO_CHECKS = (
@@ -78,7 +80,8 @@ def combined_gate(repo, pr, release, base):
 def open_prs(repo):
     rc, out, err = repo.gh(
         "pr", "list", "--state", "open", "--limit", "200",
-        "--json", "number,headRefName,baseRefName,headRefOid,isCrossRepository",
+        "--json",
+        "number,headRefName,baseRefName,headRefOid,isCrossRepository,isDraft,author",
     )  # fmt: skip
     if rc:
         raise Refused(EXIT_TOOL, f"gh pr list failed: {said(err or out, rc)}")
@@ -116,45 +119,78 @@ def find_release(repo, prs, asked):
     return branch
 
 
-def stack(prs, release):
-    """(pull requests to merge bottom-up, pull requests from forks left out).
+def author(pr):
+    return (pr.get("author") or {}).get("login") or "someone else"
 
-    Breadth-first from the release branch: by depth, then by number.
+
+def left_out(pr, me):
+    """Why a pull request stays out of the stack, or ''."""
+    if pr.get("isCrossRepository"):
+        return "fork"
+    if me is None:
+        return ""
+    if pr.get("isDraft"):
+        return "draft"
+    if author(pr).lower() != me.lower():
+        return f"by {author(pr)}"
+    return ""
+
+
+def stack(prs, release, me=None):
+    """(pull requests to merge bottom-up, [(pull request left out, why)]).
+
+    Breadth-first from the release branch: by depth, then by number. With `me`,
+    drafts and other people's pull requests stay out, and so does every pull
+    request that stands on one left out; with None they go in.
     """
-    order, forks, branches, level = [], [], {release}, [release]
+    order, left, branches, level = [], [], {release}, {release: ""}
     while level:
-        below = set(level)
-        level = []
+        below, level = level, {}
         for pr in sorted(prs, key=lambda p: p.get("number") or 0):
             if pr.get("baseRefName") not in below:
                 continue
-            if pr.get("isCrossRepository"):
-                forks.append(pr)
+            why = left_out(pr, me)
+            if why == "fork":
+                left.append((pr, why))
                 continue
             head = pr.get("headRefName")
             if head in branches:
                 continue
             branches.add(head)
-            order.append(pr)
-            level.append(head)
-    return order, forks
+            why = below[pr.get("baseRefName")] or why
+            if why:
+                left.append((pr, why))
+                level[head] = f"stands on #{pr.get('number')}"
+            else:
+                order.append(pr)
+                level[head] = ""
+    return order, left
 
 
 # ---------------------------------------------------------------- the checks
 
 
-def check_commands(texts):
-    """The commands of the `Checks:` lines: each code span, else the whole rest."""
+def check_commands(files):
+    """The commands of the `Checks:` lines in [(file, text)]: each code span.
+
+    A `Checks:` line with anything else after the colon is refused by its place:
+    a sentence that mentions a command must not run it.
+    """
     found = []
-    for text in texts:
-        for raw in text.lstrip("﻿").splitlines():
+    for rel, text in files:
+        for number, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
             line = LINE_LEAD.sub("", raw.strip(), count=1)
             m = CHECKS_LINE.match(line)
             if not m:
                 continue
             rest = m.group(1).removesuffix("-->").strip()
-            spans = re.findall(r"`([^`]+)`", rest)
-            found += [s.strip() for s in spans] if spans else [rest.strip("`* ")]
+            if not ONLY_SPANS.match(rest):
+                raise Refused(
+                    EXIT_FAIL,
+                    f"{rel}:{number} is a `Checks:` line with more than commands "
+                    "in backticks: put each command in backticks and nothing else",
+                )
+            found += [c.strip() for c in re.findall(r"`([^`]+)`", rest)]
     return [c for c in found if c]
 
 
@@ -181,12 +217,12 @@ def detect(work):
 
 
 def release_checks(repo, ref):
-    texts = []
+    files = []
     for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
         data = base_blob(repo, f"{ref}:{rel}")
         if data is not None and len(data) <= MAX_TEXT_FILE:
-            texts.append(data.decode("utf-8", "replace"))
-    return check_commands(texts)
+            files.append((rel, data.decode("utf-8", "replace")))
+    return check_commands(files)
 
 
 def call(cmd, cwd, timeout, env=None):
@@ -287,7 +323,11 @@ def merge_one(work, remote, pr):
 
 
 def culprit(work, remote, release_sha, prs, commands, kit, tmp, timeout):
-    """Merge again one by one and check after each: the first that fails."""
+    """Merge again one by one and check after each: the first that fails.
+
+    Up to len(prs) + 1 more runs of every check, so a failed `combined` can
+    take that many times as long as a passed one.
+    """
     call(["git", "reset", "-q", "--hard", release_sha], work, 60)
     if run_checks(work, commands, kit, tmp, timeout):
         return None
@@ -334,9 +374,16 @@ def combine(repo, args, tmp):
     if rc:
         raise Refused(EXIT_TOOL, f"could not fetch {release}: {git_said(err, rc)}")
     release_sha = repo.git("rev-parse", ref)
-    order, forks = stack(prs, release)
-    for pr in forks:
-        print(f"not included: #{pr.get('number')} (fork)")
+    me = None if args.include_others else repo.user()
+    order, left = stack(prs, release, me)
+    for pr in order:
+        draft = ", draft" if pr.get("isDraft") else ""
+        print(f"to merge: #{pr.get('number')} ({pr.get('headRefName')}) "
+              f"by {author(pr)}{draft}")  # fmt: skip
+    for pr, why in left:
+        print(f"not included: #{pr.get('number')} ({why})")
+    if any(why != "fork" for _, why in left):
+        print("add --include-others to merge drafts and other people's pull requests")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     branch = f"ship-combined/{slug(release)}-{stamp}"
     work = Path(tmp) / "work"
@@ -359,10 +406,12 @@ def combine(repo, args, tmp):
                 command, out = failed
                 for line in out.rstrip().splitlines()[-TAIL:]:
                     print(f"  {line}")
-                pr = culprit(
-                    work, repo.remote, release_sha, order, commands, kit, tmp,
-                    args.timeout,
-                )  # fmt: skip
+                pr = None
+                if order:  # without one the release is what failed
+                    pr = culprit(
+                        work, repo.remote, release_sha, order, commands, kit, tmp,
+                        args.timeout,
+                    )  # fmt: skip
                 where = (
                     f"after merging #{pr.get('number')} ({pr.get('headRefName')})"
                     if pr

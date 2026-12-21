@@ -4,6 +4,8 @@ and the gate that holds a release until that passed on its head."""
 import json
 from pathlib import Path
 
+import pytest
+import ship_combined
 from ship_fixtures import BRANCH, gates, last_line
 
 RELEASE = "release/v1"
@@ -27,7 +29,7 @@ def put(sb, branch, start, files, subject):
     return sb.head()
 
 
-def open_pr(sb, number, head, base, sha, fork=False):
+def open_pr(sb, number, head, base, sha, fork=False, draft=False, login="me"):
     sb.git("push", "-q", "-f", "origin", f"{sha}:refs/pull/{number}/head")
     return {
         "number": number,
@@ -35,6 +37,8 @@ def open_pr(sb, number, head, base, sha, fork=False):
         "baseRefName": base,
         "headRefOid": sha,
         "isCrossRepository": fork,
+        "isDraft": draft,
+        "author": {"login": login},
     }
 
 
@@ -135,6 +139,25 @@ def test_a_fork_is_not_included(sb):
     assert "merged #14" not in done.stdout
 
 
+def test_drafts_and_other_authors_stay_out_unless_asked(sb):
+    _, prs = stack(sb)
+    prs[0]["isDraft"] = True
+    prs[2]["author"] = {"login": "alice"}
+    sb.state(open_prs=prs)
+    done = sb.ship("combined")
+    assert done.returncode == 0, done.stdout
+    assert merged(done) == []
+    assert "not included: #11 (draft)" in done.stdout
+    assert "not included: #12 (stands on #11)" in done.stdout
+    assert "not included: #13 (by alice)" in done.stdout
+    assert "--include-others" in done.stdout
+    done = sb.ship("combined", "--include-others")
+    assert done.returncode == 0, done.stdout
+    assert len(merged(done)) == 3
+    assert "to merge: #11 (feat/11-a) by me, draft" in done.stdout
+    assert "to merge: #13 (feat/13-c) by alice" in done.stdout
+
+
 def test_a_pull_request_that_moved_is_refused(sb):
     _, prs = stack(sb)
     prs[1]["headRefOid"] = prs[0]["headRefOid"]
@@ -153,6 +176,33 @@ def test_a_checks_line_added_by_the_stack_is_not_run(sb):
     done = sb.ship("combined")
     assert done.returncode == 0, done.stdout
     assert record(sb)["checks"] == ["python3 check.py"]
+
+
+@pytest.mark.parametrize(
+    ("text", "commands"),
+    [
+        ("Checks: `npm test` `npm run lint`\n", ["npm test", "npm run lint"]),
+        ("- **Checks:** `make test`, `make lint`.\n", ["make test", "make lint"]),
+        ("Check: never run `git push --force` before review\n", []),
+        ("We run Checks: `x` in CI.\n", []),
+    ],
+)
+def test_checks_lines(text, commands):
+    assert ship_combined.check_commands([("CLAUDE.md", text)]) == commands
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Checks: never run `git push --force` before review",
+        "Checks: the CI runs everything",
+        "- Checks: `npm test` and then `rm -rf build`",
+    ],
+)
+def test_a_checks_line_with_prose_is_refused(line):
+    with pytest.raises(ship_combined.Refused) as caught:
+        ship_combined.check_commands([("CLAUDE.md", f"# Rules\n\n{line}\n")])
+    assert caught.value.reason.startswith("CLAUDE.md:3 is a `Checks:` line")
 
 
 def test_a_dirty_checkout_is_refused(sb):

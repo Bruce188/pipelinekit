@@ -15,6 +15,21 @@
   switches a check off with `Green base: off`, `Acceptance test: off` or
   `Combined test: off` on its base branch; `/kit` lists those lines.
 
+### Changed
+
+- `ship.py merge` can now refuse a pull request it used to merge:
+  - the checks run in a new order: green base, then acceptance, then review;
+  - a test recorded with `--tester session` no longer counts for the merge;
+  - `record --result pass` refuses a branch that names no issue, and an issue
+    without an acceptance criteria checklist (a `chore/...` branch without an
+    issue, say), unless the base branch has `Acceptance test: off`;
+  - the base tip needs a passed CI run of its own, so a pull request into a
+    branch that CI does not run on push (`release/**` here) waits until
+    `gh workflow run ci.yml --ref <branch>` passed there;
+  - a release waits for a passed `ship.py combined` on its head.
+- The judge loop's last build round, ended by 10s or by the round budget, is
+  refused while CI on the base or the head is not green.
+
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the

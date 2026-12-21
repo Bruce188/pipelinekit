@@ -90,7 +90,7 @@ Every pull request the `ship` skill finishes goes through three checks, in this 
 - `Acceptance test: off`
 - `Combined test: off`
 
-The same line on a feature branch, in the checkout or in `~/.claude/CLAUDE.md` does not count, so a branch cannot switch a check off for its own pull request. `/kit` lists the off lines of the repository it runs in under "Standard checks of this repository". For `ship.py combined`, a `Checks:` line names the commands to run, each in backticks: ``Checks: `npm test` `npm run lint` ``.
+The same line on a feature branch, in the checkout or in `~/.claude/CLAUDE.md` does not count, so a branch cannot switch a check off for its own pull request. `/kit` lists the off lines of the repository it runs in under "Standard checks of this repository"; it reads them on the default branch and names that branch, while `ship.py` reads them on the base branch of each pull request, which can be another one. For `ship.py combined`, a `Checks:` line names the commands to run, each in backticks and nothing else after the colon: ``Checks: `npm test` `npm run lint` ``. A `Checks:` line with other words is refused. `combined` leaves out drafts and other people's pull requests unless `--include-others` is given. When a check fails, it runs every check again on the release and after each pull request to name the one that broke it, so a failed run can take (pull requests + 2) times as long as one run (`--timeout` is per check, 1800 s by default).
 
 ## Issue links
 
