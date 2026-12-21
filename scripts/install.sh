@@ -191,26 +191,28 @@ done
 USER_NAME="${USER_NAME:-$(git config --global user.name 2>/dev/null || echo "$USER")}"
 USER_EMAIL="${USER_EMAIL:-$(git config --global user.email 2>/dev/null || echo "")}"
 RENDERED="$(mktemp)"
-CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 - \
-  "$REPO_ROOT/claude/CLAUDE.md.template" "$RENDERED" <<'PY'
-import os, sys
-s = open(sys.argv[1], encoding="utf-8").read()
-for k in ("CLAUDE_HOME", "USER_NAME", "USER_EMAIL"):
-    s = s.replace("${%s}" % k, os.environ[k])
-open(sys.argv[2], "w", encoding="utf-8").write(s)
-PY
 # The old file's lines that no version of the kit's template holds are the
 # user's own: they go under "## Local" at the end of the new file, and the
 # installer names the ones it moved there. What is under "## Local" in the old
 # file is kept as it is, kit lines too.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
 # No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
-if ! python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
+if ! CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
+  python3 - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$RENDERED.moved" <<'PY'
 import os, re, subprocess, sys
 
 old_path, new_path, repo, bak = sys.argv[1:]
 LOCAL = "## Local"
 TEMPLATE = "claude/CLAUDE.md.template"
+
+def render(text):
+    for key in ("CLAUDE_HOME", "USER_NAME", "USER_EMAIL"):
+        text = text.replace("${%s}" % key, os.environ[key])
+    return text
+
+rendered = render(open(os.path.join(repo, TEMPLATE), encoding="utf-8").read())
+with open(new_path, "w", encoding="utf-8") as f:
+    f.write(rendered)
 if not os.path.isfile(old_path):
     sys.exit(0)
 try:
@@ -218,11 +220,10 @@ try:
     old = open(old_path, encoding="utf-8-sig", errors="surrogateescape").read().splitlines()
 except OSError as exc:
     sys.exit(f"[install][error] cannot read {old_path} ({exc.strerror}); it is untouched")
-rendered = open(new_path, encoding="utf-8").read()
 
-# Every committed version of the template, and the one being installed. A
-# value the installer fills in (${USER_NAME}, ...) matches any text.
-texts = [open(os.path.join(repo, TEMPLATE), encoding="utf-8").read()]
+# Render historical placeholders too. A wildcard for the old "- Email:"
+# field or an import path would swallow unrelated rules with the same shape.
+texts = [rendered]
 try:
     objs = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects", "--", TEMPLATE],
                           capture_output=True, text=True, timeout=60).stdout.split("\n")
@@ -238,21 +239,15 @@ while at < len(data):
     if len(head) != 3 or head[1] != b"blob":
         break
     size = int(head[2])
-    texts.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
+    texts.append(render(data[nl + 1:nl + 1 + size].decode("utf-8", "replace")))
     at = nl + 1 + size + 1
-exact, patterns = {LOCAL}, set()
-for text in texts:
-    for line in text.splitlines():
-        parts = re.split(r"\$\{(?:CLAUDE_HOME|USER_NAME|USER_EMAIL)\}", line.rstrip())
-        if len(parts) == 1:
-            exact.add(parts[0])
-        else:
-            patterns.add(".*".join(map(re.escape, parts)))
-patterns = [re.compile(p) for p in patterns]
+exact = {line.rstrip() for text in texts for line in text.splitlines()}
 
-def kit(line):
-    line = line.rstrip()
-    return line in exact or any(p.fullmatch(line) for p in patterns)
+# A changed git identity supersedes the one in the generated header. Another
+# Identity line elsewhere in the file can be a rule of the user's own.
+if old[:2] == ["# User-Level Instructions", ""] and old[3:5] == ["", "## Git"]:
+    if re.fullmatch(r"Identity: [^<>]+ <[^<>\s]*>\.", old[2]):
+        old[2] = ""
 
 local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
 kept = old[local_at + 1:]
@@ -273,7 +268,7 @@ while at < local_at:
             end += 1
         end = end + 1 if end < local_at else at + 1
     lines = old[at:end]
-    if line.strip() and not all(kit(l) for l in lines):
+    if line.strip() and not all(l.rstrip() in exact for l in lines):
         if moved and last != at:
             moved.append("")
         moved.extend(l.rstrip() for l in lines)

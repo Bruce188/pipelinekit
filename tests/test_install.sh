@@ -9,6 +9,9 @@ trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export HOME="$T" CLAUDE_HOME="$T/.claude" USER_NAME="Test User" USER_EMAIL="test@example.com"
 # Keep git's global config inside $T no matter what the caller's env says.
 export GIT_CONFIG_GLOBAL="$T/.gitconfig" XDG_CONFIG_HOME="$T/.config" GIT_CONFIG_NOSYSTEM=1
+# The outside-repository checks also run when TMPDIR is inside the checkout.
+GIT_CEILING_DIRECTORIES="$(cd "$T/.." && pwd -P)"
+export GIT_CEILING_DIRECTORIES
 export PIPELINEKIT_GIT_HOOKS=1
 # The hooks' event log stays inside $T as well.
 export PIPELINEKIT_STATE_DIR="$T/state"
@@ -184,6 +187,54 @@ fi
 set -- "${CLAUDE_HOME}"/pipelinekit/backup/agents-*
 [ "$#" -eq 1 ]
 [ -f "$1" ]
+
+# A local update retires three lines with placeholders. Only their rendered
+# values belong to the kit. Similar rules must survive and be named on the
+# last line of the installed updater, even when it prints other warnings.
+(
+  export HOME="$T/update" CLAUDE_HOME="$T/update/.claude" GIT_CONFIG_GLOBAL="$T/update/.gitconfig"
+  mkdir "$HOME"
+  git init -q -b main "$T/origin"
+  cd "$T/origin"
+  git config user.name "$USER_NAME"
+  git config user.email "$USER_EMAIL"
+  cp -R "$REPO_ROOT"/{.gitignore,VERSION,claude,scripts} .
+  cat >>claude/CLAUDE.md.template <<'EOF'
+
+## User Identity
+
+- Name: ${USER_NAME}
+- Email: ${USER_EMAIL}
+@${CLAUDE_HOME}/rules/workflow.md
+EOF
+  git add .
+  git commit -qm "feat: install the old template"
+  git clone -q . "$T/checkout"
+  cp "$REPO_ROOT/claude/CLAUDE.md.template" claude/
+  git commit -qam "refactor: retire the old identity and import"
+  target="$(git rev-parse HEAD)"
+  cd "$T/checkout"
+  bash scripts/install.sh --no-serena --git-hooks >"$T/before-update.out" 2>&1
+  cat >"$T/rules" <<'EOF'
+Merges: ask first
+- Name: Use the team convention.
+- Email: Ask before sending.
+@./team/rules/workflow.md
+Identity: Team <team@example.com>.
+EOF
+  cat "$T/rules" >>"$CLAUDE_HOME/CLAUDE.md"
+  python3 "$CLAUDE_HOME/skills/kit/update.py" apply --to "$target" >"$T/update.out" ||
+    { cat "$T/update.out" >&2; exit 1; }
+  { printf '## Local\n\n'; cat "$T/rules"; } >"$T/want-local"
+  sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
+  last="$(tail -n 1 "$T/update.out")"
+  [[ "$last" == "Updated "*'Installer warning'*'CLAUDE.md: kept 5 lines'*'## Local'*'CLAUDE.md.bak-'* ]] ||
+    { echo "test_install: missing installer warning in update result: $last" >&2; exit 1; }
+  while IFS= read -r rule; do
+    [[ "$last" == *"'$rule'"* ]] ||
+      { echo "test_install: missing '$rule' in update result: $last" >&2; exit 1; }
+  done <"$T/rules"
+)
 
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two
 # rules, a heading and a code block, put in among the kit's sections) are kept
