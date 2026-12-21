@@ -40,7 +40,7 @@ try:
         github_behind,
         open_pr,
     )
-    from ship_checks import current_criteria
+    from ship_checks import ci_workflow, current_criteria
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_links import after_merge
@@ -540,7 +540,7 @@ def build_parser():
     combined.add_argument(
         "--include-others",
         action="store_true",
-        help="also merge drafts and other people's pull requests (left out by "
+        help="also merge other people's pull requests (left out by "
         "default: their code runs on this machine)",
     )
     for cmd in (status, record, green):
@@ -618,15 +618,34 @@ def cmd_record_current(args, repo):
     )
 
 
+def fetch_base(repo, base):
+    ref = f"+refs/heads/{base}:refs/remotes/{repo.remote}/{base}"
+    return repo.try_git("fetch", "-q", repo.remote, ref)
+
+
 def cmd_green(args, repo):
-    """One line: is the latest CI run on the base, and on this branch, a success."""
+    """One line: is the latest CI run on the base, and on this branch, a success.
+
+    Without a remote, or without a CI workflow here and on the base, there is
+    no CI to ask: that passes before gh is called.
+    """
+    if repo.try_git("remote", "get-url", repo.remote)[0]:
+        print(f"green: ok: not checked: no remote {repo.remote}, so no CI to ask")
+        return 0
+    guess = args.base or repo.default_branch()
+    if guess:
+        fetch_base(repo, guess)  # a failure shows below, with the base in use
+    # ponytail: the default branch stands in for a pull request's other base
+    # here; `merge` still checks the real base through the green gate.
+    if not ci_workflow(repo, guess):
+        print("green: ok: no CI workflow")
+        return 0
     pr = repo.pr()
     base, _, error = pick_base(repo, pr, args.base or "", "green")
     if error:
         print(f"green: FAIL: {error}")
         return EXIT_TOOL
-    ref = f"+refs/heads/{base}:refs/remotes/{repo.remote}/{base}"
-    rc, out, err = repo.try_git("fetch", "-q", repo.remote, ref)
+    rc, out, err = fetch_base(repo, base)
     if rc:
         print(f"green: FAIL: could not fetch {base}: {git_said(err or out, rc)}")
         return EXIT_TOOL

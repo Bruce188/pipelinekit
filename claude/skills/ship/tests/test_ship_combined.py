@@ -139,23 +139,71 @@ def test_a_fork_is_not_included(sb):
     assert "merged #14" not in done.stdout
 
 
-def test_drafts_and_other_authors_stay_out_unless_asked(sb):
+def test_own_drafts_go_in_and_other_authors_stay_out_unless_asked(sb):
     _, prs = stack(sb)
     prs[0]["isDraft"] = True
     prs[2]["author"] = {"login": "alice"}
     sb.state(open_prs=prs)
     done = sb.ship("combined")
     assert done.returncode == 0, done.stdout
-    assert merged(done) == []
-    assert "not included: #11 (draft)" in done.stdout
-    assert "not included: #12 (stands on #11)" in done.stdout
+    assert merged(done) == ["merged #11 (feat/11-a)", "merged #12 (feat/12-b)"]
+    assert "to merge: #11 (feat/11-a) by me, draft" in done.stdout
     assert "not included: #13 (by alice)" in done.stdout
     assert "--include-others" in done.stdout
+    prs[0]["author"] = {"login": "alice"}
+    sb.state(open_prs=prs)
+    done = sb.ship("combined")
+    assert merged(done) == []
+    assert "not included: #12 (stands on #11)" in done.stdout
     done = sb.ship("combined", "--include-others")
     assert done.returncode == 0, done.stdout
     assert len(merged(done)) == 3
-    assert "to merge: #11 (feat/11-a) by me, draft" in done.stdout
     assert "to merge: #13 (feat/13-c) by alice" in done.stdout
+
+
+def test_a_branch_that_heads_no_pull_request_needs_a_release(sb):
+    stack(sb)
+    sb.git("checkout", "-q", "-b", "feat/99-x")
+    done = sb.ship("combined")
+    assert done.returncode == 2, done.stdout
+    assert last_line(done) == (
+        "Not combined: feat/99-x heads no open pull request: name the release "
+        "branch with --release BRANCH."
+    )
+    assert not (sb.work / "docs" / "uat").exists()
+
+
+def test_what_a_check_wrote_does_not_block_a_later_merge(sb):
+    stack(sb, c_files={"ran.txt": "tracked\n", "bad.txt": "x\n"})
+    done = sb.ship("combined")
+    assert done.returncode == 1, done.stdout
+    assert last_line(done) == (
+        "Not combined: check failed after merging #13 (feat/13-c): python3 check.py."
+    )
+
+
+def test_a_killed_run_is_cleaned_up_by_the_next(sb):
+    import os
+    import subprocess
+
+    stack(sb)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    tmpdir = sb.tmp / "tmpdir"
+    dead = tmpdir / f"ship-combined-{gone.pid}-old"
+    live = tmpdir / f"ship-combined-{os.getpid()}-now"
+    sb.git(
+        "worktree", "add", "-q", "-b", "ship-combined/dead", str(dead / "work"), RELEASE
+    )
+    sb.git(
+        "worktree", "add", "-q", "-b", "ship-combined/live", str(live / "work"), RELEASE
+    )
+    sb.git("branch", "ship-combined/orphan", RELEASE)
+    done = sb.ship("combined")
+    assert done.returncode == 0, done.stdout
+    assert leftovers(sb)[0] == "+ ship-combined/live"
+    assert not dead.exists() and live.exists()
+    assert str(dead) not in leftovers(sb)[1]
 
 
 def test_a_pull_request_that_moved_is_refused(sb):

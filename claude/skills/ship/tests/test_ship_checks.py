@@ -208,3 +208,23 @@ def test_the_green_command_checks_the_head_too(sb):
     done = sb.ship("green")
     assert done.returncode == 1
     assert f"gh workflow run ci.yml --ref {BRANCH}" in done.stdout
+
+
+def test_the_green_command_without_a_remote_passes_before_gh(sb):
+    sb.workflow()
+    sb.git("remote", "remove", "origin")
+    done = sb.ship("green", "--base", "main", FAKE_GH=str(sb.tmp / "no-gh"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == "green: ok: not checked: no remote origin, so no CI to ask\n"
+    assert sb.all_calls() == []
+
+
+def test_the_green_command_without_a_workflow_passes_before_gh(sb):
+    broken = str(sb.tmp / "no-gh")
+    for args in (("--base", "main"), ()):
+        done = sb.ship("green", *args, FAKE_GH=broken)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.stdout == "green: ok: no CI workflow\n"
+    sb.on_main(".github/workflows/ci.yml", "on: [push, pull_request]\n")
+    done = sb.ship("green", "--base", "main", FAKE_GH=broken)
+    assert done.returncode == 2, done.stdout + done.stderr

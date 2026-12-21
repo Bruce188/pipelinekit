@@ -816,9 +816,13 @@ def tested_gate(repo, head, pr=None, base=""):
     """The last round passed on the head, tested by a fresh agent against every
     acceptance criterion the issue has now."""
     where = off_checks(repo, base).get("acceptance test")
-    if where:
-        return gate("tested", "pass", f"off: {where}")
     failed, last, n = record_problem(repo, head)
+    if failed and where:
+        return failed
+    if where:  # off: no checklist and no tester rule, the record still counts
+        return gate(
+            "tested", "pass", f"round {n} passed on {short(head)}; off: {where}"
+        )
     if failed:
         criteria, error = current_criteria(repo, pr)
         if criteria:

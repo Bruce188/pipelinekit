@@ -137,7 +137,10 @@ def test_an_unreadable_issue_fails_the_gate(sb):
 def test_the_off_line_on_the_base_switches_the_check_off(sb):
     sb.on_main("CLAUDE.md", "Rules\n\nAcceptance test: off\n")
     found = tested_now(sb)
-    assert found["state"] == "pass"
-    assert found["detail"] == "off: CLAUDE.md:3 on main"
+    assert found["state"] == "fail"
+    assert found["detail"].startswith("no test record")
     other_branch(sb)
-    assert record_pass(sb).returncode == 0
+    assert record_pass(sb, "--tester", "session").returncode == 0
+    found = tested_now(sb)
+    assert found["state"] == "pass", found
+    assert found["detail"].endswith("; off: CLAUDE.md:3 on main")

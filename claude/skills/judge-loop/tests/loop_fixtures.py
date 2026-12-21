@@ -164,7 +164,7 @@ class Sandbox:
             )
             (self.agents / f"{name}.md").write_text(text)
         monkeypatch.setattr(loop.loop_state, "agents_dir", lambda: self.agents)
-        monkeypatch.setattr(loop.loop_green, "ci_green", lambda base: "")
+        monkeypatch.setattr(loop.loop_green, "ci_green", lambda base: (0, ""))
         self.fake_gh(code=1, err="no pull requests found")
         self.gh = None
         real_which = shutil.which

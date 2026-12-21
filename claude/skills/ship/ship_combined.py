@@ -33,6 +33,9 @@ NO_CHECKS = (
     "no checks to run: add a `Checks:` line naming the commands to the "
     "project's CLAUDE.md"
 )
+# The temp directory of a run names its process: a run that was killed is
+# told from one still going by that number.
+TMP_DIR = re.compile(r"^ship-combined-(\d+)-")
 MERGER = ("-c", "user.name=ship-combined", "-c", "user.email=ship-combined@localhost")
 
 
@@ -110,6 +113,12 @@ def find_release(repo, prs, asked):
             "--release BRANCH",
         )
     by_head = {p.get("headRefName"): p for p in prs if not p.get("isCrossRepository")}
+    if repo.branch not in by_head and not RELEASE_LINE.match(repo.branch):
+        raise Refused(
+            EXIT_TOOL,
+            f"{repo.branch} heads no open pull request: name the release branch "
+            "with --release BRANCH",
+        )
     branch, seen = repo.branch, set()
     while branch in by_head and branch not in seen:
         if branch == default or RELEASE_LINE.match(branch):
@@ -127,11 +136,7 @@ def left_out(pr, me):
     """Why a pull request stays out of the stack, or ''."""
     if pr.get("isCrossRepository"):
         return "fork"
-    if me is None:
-        return ""
-    if pr.get("isDraft"):
-        return "draft"
-    if author(pr).lower() != me.lower():
+    if me is not None and author(pr).lower() != me.lower():
         return f"by {author(pr)}"
     return ""
 
@@ -140,8 +145,9 @@ def stack(prs, release, me=None):
     """(pull requests to merge bottom-up, [(pull request left out, why)]).
 
     Breadth-first from the release branch: by depth, then by number. With `me`,
-    drafts and other people's pull requests stay out, and so does every pull
-    request that stands on one left out; with None they go in.
+    other people's pull requests stay out, and so does every pull request that
+    stands on one left out; with None they go in. Drafts go in: every pull
+    request of the kit's flow is a draft until `merge`.
     """
     order, left, branches, level = [], [], {release}, {release: ""}
     while level:
@@ -299,9 +305,16 @@ def is_kit(work):
 # ---------------------------------------------------------------- merging
 
 
+def clean(work):
+    """Drop what the checks wrote (build output, caches): a pull request that
+    adds one of those paths would not merge, and a later check would see it."""
+    call(["git", "clean", "-q", "-ffdx"], work, 120)
+
+
 def merge_one(work, remote, pr):
     """Merge one pull request into the worktree; Refused when it cannot."""
     n, head = pr.get("number"), pr.get("headRefName")
+    clean(work)
     rc, out = call(["git", "fetch", "-q", remote, f"refs/pull/{n}/head"], work, 120)
     if rc:
         raise Refused(EXIT_TOOL, f"could not fetch #{n}: {git_said(out, rc)}")
@@ -329,6 +342,7 @@ def culprit(work, remote, release_sha, prs, commands, kit, tmp, timeout):
     take that many times as long as a passed one.
     """
     call(["git", "reset", "-q", "--hard", release_sha], work, 60)
+    clean(work)
     if run_checks(work, commands, kit, tmp, timeout):
         return None
     for pr in prs:
@@ -361,8 +375,48 @@ def write_record(repo, release, release_sha, prs, commands, result):
     ensure_ignored(repo)
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # it runs, as another user
+    return True
+
+
+def clear_stale(repo):
+    """Remove what a killed run left: its worktree, its temp directory and its
+    `ship-combined/*` branch. The worktree of a run still going stays.
+
+    ponytail: a reused process number keeps a dead run's leftovers one run
+    longer; a lock file would settle that.
+    """
+    _, out, _ = repo.try_git("worktree", "list", "--porcelain")
+    live = set()
+    for block in out.split("\n\n"):
+        fields = dict((line + " ").split(" ", 1) for line in block.splitlines())
+        branch = fields.get("branch", "").strip().removeprefix("refs/heads/")
+        if not branch.startswith("ship-combined/"):
+            continue
+        path = Path(fields.get("worktree", "").strip())
+        m = TMP_DIR.match(path.parent.name)
+        if path.exists() and (not m or alive(int(m.group(1)))):
+            live.add(branch)
+        elif m:
+            shutil.rmtree(path.parent, ignore_errors=True)
+    repo.try_git("worktree", "prune")
+    _, out, _ = repo.try_git(
+        "for-each-ref", "--format=%(refname:short)", "refs/heads/ship-combined/"
+    )
+    for branch in out.splitlines():
+        if branch not in live:
+            repo.try_git("branch", "-D", branch)
+
+
 def combine(repo, args, tmp):
     """Build and check the stack in `tmp`; the last line of the report."""
+    clear_stale(repo)
     if repo.dirty():
         raise Refused(EXIT_FAIL, "tracked files have uncommitted changes; commit first")
     prs = open_prs(repo)
@@ -383,7 +437,7 @@ def combine(repo, args, tmp):
     for pr, why in left:
         print(f"not included: #{pr.get('number')} ({why})")
     if any(why != "fork" for _, why in left):
-        print("add --include-others to merge drafts and other people's pull requests")
+        print("add --include-others to merge other people's pull requests")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     branch = f"ship-combined/{slug(release)}-{stamp}"
     work = Path(tmp) / "work"
@@ -432,7 +486,7 @@ def combine(repo, args, tmp):
 
 
 def cmd_combined(args, repo):
-    tmp = tempfile.mkdtemp(prefix="ship-combined-")
+    tmp = tempfile.mkdtemp(prefix=f"ship-combined-{os.getpid()}-")
     try:
         line = combine(repo, args, tmp)
     except Refused as exc:

@@ -246,14 +246,14 @@ With the kit installed, Claude finishes the pull requests it opens instead of ha
 
 1. The issue lists acceptance criteria as a checklist.
 2. Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.
-3. `ship.py green` checks that the latest CI run on the base branch and on the head passed.
+3. `ship.py green` checks that the latest CI run on the base branch and on the head passed. Without a remote or a CI workflow it passes before it calls gh.
 4. A fresh agent tests the change against every checklist item of the issue. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible is tested the same way, with the test suite and the affected path; a test the session ran itself does not count.
 5. Findings are fixed, each bug with a regression test, and the test runs again until it passes.
 6. `ship.py record` notes the result for the tested commit and the checklist items it covered, and with a pass whether the pull request is a release (`--release yes` or `--release no`).
 7. The build is judged with the judge loop until it reaches 10 (see [Plan, build, judge](#plan-build-judge)); a small fix is recorded with `loop.py skip --reason` instead. A judge fix that changes the head is tested again.
 8. `ship.py merge` waits for CI and merges.
 
-The three standard checks run in this order: green base, then acceptance, then review. A release also needs `ship.py combined`, which merges the open pull requests stacked on the release branch on a throwaway local branch and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook); it never pushes. Each check is on by default; a project switches one off with `Green base: off`, `Acceptance test: off` or `Combined test: off` on its own line in `CLAUDE.md` on the base branch, and `/kit` lists those lines.
+The three standard checks run in this order: green base, then acceptance, then review. A release also needs `ship.py combined`, which merges the open pull requests stacked on the release branch on a throwaway local branch and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook); it never pushes. Each check is on by default; a project switches one off with `Green base: off`, `Acceptance test: off` or `Combined test: off` on its own line in `CLAUDE.md` on the base branch; `Acceptance test: off` drops only the checklist and the fresh tester, and the `tested` gate still needs a passed record on the head. `/kit` lists those lines.
 
 `ship.py merge` refuses unless every gate holds:
 

@@ -723,13 +723,9 @@ def cmd_round(args):
     results = stored_results(loop, st["pending"]["round"])
     earlier = count_round(loop, results)
     if loop.kind == "build" and st["outcome"] in ("done", "budget"):
-        reason = loop_green.ci_green(st["base"])
-        if reason:
-            raise Exit(
-                2,
-                f"Refused: CI is not green: {reason}. "
-                f"Next: {loop_green.next_step(reason)}, then loop.py round.",
-            )
+        refused = loop_green.refusal(st["base"])
+        if refused:
+            raise Exit(2, refused)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
