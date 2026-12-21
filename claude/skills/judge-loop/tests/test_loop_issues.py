@@ -715,3 +715,312 @@ def test_bare_leftovers_lists_gaps_instead_of_filing_during_a_round(sb):
     assert run.code == 3, run
     assert "owner row [general I1]" in run.out and "question 1" in run.out
     assert not creates(sb)
+
+
+@pytest.mark.parametrize("command", ["brief", "abandon", "finish"])
+def test_a_pending_owner_response_is_not_an_answer(sb, command):
+    sb.start_build()
+    if command == "finish":
+        assert sb.judge({"general": 10}).code == 0
+        pushed_with_pr(sb, "#19")
+    else:
+        fake_gh(sb)
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: What delimiter?\nA: Pending owner response.\n")
+    args = ("--note", "stop") if command == "abandon" else ()
+    run = sb.run(command, *args)
+    assert run.code == 3 and "question 1" in run.out, run
+    questions.write_text(questions.read_text() + "Issue: #19\n")
+    (sb.bin / "gh.assignees").write_text("other")
+    run = sb.run(command, *args)
+    assert run.code == 3 and "not assigned" in run.out, run
+    (sb.bin / "gh.assignees").write_text("owner")
+    assert sb.run(command, *args).code == 0
+
+
+@pytest.mark.parametrize("correct", [False, True])
+def test_finish_checks_the_recorded_stack_pr_in_either_order(sb, correct):
+    done_build(sb)
+    sb.set_state(
+        stack={"base": "main", "prs": [{"pr": 408, "issue": 1, "branch": BRANCH}]}
+    )
+    (sb.loopdir() / "questions.md").write_text("Q: when?\nIssue: #805\n")
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    other = pr(9, body="" if correct else "#805")
+    target = pr(408, body="#805" if correct else "")
+    for prs in ([other, target], [target, other]):
+        fake_gh(sb, prs=prs)
+        run = sb.run("finish")
+        if correct:
+            assert run.code == 0, run
+        else:
+            assert run.code == 3 and "pull request #408" in run.out, run
+            assert "#805" in run.out
+    fake_gh(sb, prs=[pr(9, body="#805")])
+    run = sb.run("finish")
+    assert run.code == 3 and "#408" in run.out, run
+
+
+def test_a_corrected_plan_question_replaces_its_old_number_in_the_build(sb):
+    sb.start_plan("p1")
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    question = "Q: when?\nIssue: #41\n"
+    (sb.loopdir("plan", "p1") / "questions.md").write_text(question)
+    fake_gh(sb)
+    assert sb.run("finish").code == 0
+    sb.start_build("--plan-loop", "p1")
+    assert sb.judge({"general": 10}).code == 0
+    pushed_with_pr(sb, "#41 #42")
+    (sb.bin / "gh.gone").write_text("41")
+    (sb.loopdir() / "questions.md").write_text(question.replace("#41", "#42"))
+    run = sb.run("finish")
+    assert run.code == 0, run
+    assert sb.state()["finished"]["issues"] == [42]
+    assert "#41" not in (sb.loopdir() / "stop-report.md").read_text()
+
+
+@pytest.mark.parametrize("gate", ["report", "build"])
+def test_changing_a_plan_item_to_an_owner_row_requires_a_new_check(sb, gate):
+    sb.start_plan("p1")
+    assert sb.judge({"general": nine("I1")}, "plan", "p1").code == 1
+    assert sb.run("accept", "--note", "build").code == 0
+    sb.filed("plan", "p1", number=42)
+    fake_gh(sb)
+    (sb.bin / "gh.assignees").write_text("")
+    assert sb.run("finish").code == 0
+    folder = sb.loopdir("plan", "p1")
+    (folder / "changes.md").write_text("- r1 [general I1] owner: decide\n")
+    if gate == "report":
+        assert report_hook(sb, folder / "stop-report.md", content="#42").returncode == 2
+    else:
+        sb.change()
+        run = sb.run("start", "build", "--plan-loop", "p1")
+        assert run.code == 2 and "loop.py finish" in run.last, run
+    assert sb.run("finish").code == 3
+    (sb.bin / "gh.assignees").write_text("owner")
+    assert sb.run("finish").code == 0
+    assert report_hook(sb, folder / "stop-report.md", content="#42").returncode == 0
+
+
+def test_an_abandoned_report_needs_verification_for_a_new_question(sb):
+    sb.start_build()
+    assert sb.run("abandon", "--note", "stop").code == 0
+    folder = sb.loopdir()
+    (folder / "questions.md").write_text("Q: when?\nIssue: #19\n")
+    fake_gh(sb)
+    (sb.bin / "gh.assignees").write_text("")
+    report = folder / "stop-report.md"
+    assert report_hook(sb, report, content="#19").returncode == 2
+    assert sb.run("finish").code == 3
+    (sb.bin / "gh.assignees").write_text("owner")
+    assert sb.run("finish").code == 0
+    assert report_hook(sb, report, content="#19").returncode == 0
+    assert "#19" in report.read_text()
+    assert sb.state()["outcome"] == "abandoned"
+
+
+@pytest.mark.parametrize("gate", ["pr", "report"])
+def test_issue_numbers_in_comments_are_hidden(sb, gate):
+    done_build(sb)
+    (sb.loopdir() / "questions.md").write_text("Q: when?\nIssue: #42\n")
+    hidden = "<!-- #42 -->"
+    visible = "<!-- other --> Follow-up #42"
+    pushed_with_pr(sb, hidden if gate == "pr" else visible)
+    if gate == "pr":
+        run = sb.run("finish")
+        assert run.code == 3 and "#42" in run.out, run
+        fake_gh(sb, prs=[pr(7, body=visible)])
+    assert sb.run("finish").code == 0
+    report = sb.loopdir() / "stop-report.md"
+    assert report_hook(sb, report, content=hidden).returncode == 2
+    edit = report_hook(sb, report, old_string="#42", new_string="<!--\n#42\n-->")
+    assert edit.returncode == 2
+    assert report_hook(sb, report, content=visible).returncode == 0
+
+
+def test_bare_leftovers_lists_other_branch_gaps_without_filing(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    assert sb.run("accept", "--note", "later").code == 0
+    sb.git("checkout", "-q", "-b", "feat/9-other")
+    fake_gh(sb)
+    run = sb.run("leftovers", "--kind", "build", "--name", "feat-1-x")
+    assert run.code == 3 and "general I1" in run.out, run
+    assert not creates(sb)
+
+
+def test_automatic_filing_lists_previous_and_new_issue_numbers(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    assert sb.run("accept", "--note", "later").code == 0
+    (sb.loopdir() / "questions.md").write_text("Q: export?\nLater: yes\nIssue: #42\n")
+    fake_gh(sb)
+    run = sb.run("leftovers")
+    assert run.code == 0 and "#42" in run.out and "#100" in run.out, run
+    assert len(creates(sb)) == 1
+
+
+def test_leftovers_dir_can_recover_items_despite_unreadable_changes(sb):
+    from loop_text import MAX_AREA_FILE
+
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    (sb.loopdir() / "changes.md").write_bytes(b"x" * (MAX_AREA_FILE + 1))
+    run = sb.run("leftovers", "--dir")
+    assert run.code == 0, run
+    for name in ("general-I1.md", "all.md"):
+        assert "problem I1" in (sb.loopdir() / "leftovers" / name).read_text()
+
+
+def test_a_quoted_report_marker_does_not_consume_notes_on_refresh(sb):
+    done_build(sb)
+    pushed_with_pr(sb)
+    report = sb.loopdir() / "stop-report.md"
+    notes = "Example: `<!-- judge-loop report -->`\nOwner notes\n"
+    report.write_text(notes)
+    assert sb.run("finish").code == 0
+    before = report.read_text() + "\nMore notes\n"
+    report.write_text(before)
+    assert sb.run("finish").code == 0
+    assert report.read_text() == before
+
+
+def test_a_revoked_finish_removes_only_the_generated_report(sb):
+    done_build(sb)
+    pushed_with_pr(sb)
+    report = sb.loopdir() / "stop-report.md"
+    report.write_text("Owner notes\n")
+    assert sb.run("finish").code == 0
+    assert "Outcome: done" in report.read_text()
+    (sb.loopdir() / "questions.md").write_text("Q: export?\nLater: approved\n")
+    assert sb.run("finish").code == 3
+    assert "finished" not in sb.state()
+    assert report.read_text().strip() == "Owner notes"
+
+
+def test_settle_after_abandon_refreshes_the_issue_in_the_report(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    sb.filed(number=42)
+    assert sb.run("abandon", "--note", "stop").code == 0
+    report = sb.loopdir() / "stop-report.md"
+    assert "#42" in report.read_text()
+    for number in ("43", "44"):
+        run = sb.run("settle", "general", "I1", "--note", "typo", "--issue", number)
+        assert run.code == 0, run
+        assert f"#{number}" in report.read_text() and "#42" not in report.read_text()
+        assert sb.state()["outcome"] == "abandoned"
+
+
+@pytest.mark.parametrize("command", ["finish", "abandon"])
+@pytest.mark.parametrize("notes", [None, "Owner notes\n"])
+def test_a_failed_state_write_rolls_back_the_report(sb, monkeypatch, command, notes):
+    import loop_state
+
+    if command == "finish":
+        done_build(sb)
+        pushed_with_pr(sb)
+    else:
+        sb.start_build()
+    state = sb.state()
+    report = sb.loopdir() / "stop-report.md"
+    if notes is not None:
+        report.write_text(notes)
+    write = loop_state.write_atomic
+
+    def fail_state(path, data):
+        if path.name == "state.json":
+            raise OSError("state write failed")
+        write(path, data)
+
+    monkeypatch.setattr(loop_state, "write_atomic", fail_state)
+    args = ("--note", "stop") if command == "abandon" else ()
+    run = sb.run(command, *args)
+    assert run.code == 2, run
+    assert sb.state() == state
+    assert (report.read_text() if report.exists() else None) == notes
+
+
+@pytest.mark.parametrize("command", ["finish", "abandon"])
+def test_report_must_fit_the_read_limit_in_bytes(sb, command):
+    from loop_text import MAX_TEXT_FILE
+
+    if command == "finish":
+        done_build(sb)
+        pushed_with_pr(sb)
+    else:
+        sb.start_build()
+    report = sb.loopdir() / "stop-report.md"
+    notes = "é" * ((MAX_TEXT_FILE - 30) // 2)
+    report.write_text(notes)
+    before = sb.state()
+    args = ("--note", "stop") if command == "abandon" else ()
+    run = sb.run(command, *args)
+    assert run.code == 2 and "stop-report.md" in run.out, run
+    assert sb.state() == before and report.read_text() == notes
+    report.write_text("Shorter notes\n")
+    assert sb.run(command, *args).code == 0
+
+
+def test_an_unreadable_report_cannot_keep_a_stale_finish_alive(sb):
+    plan_stage(sb)
+    folder = sb.loopdir("plan", "p1")
+    report = folder / "stop-report.md"
+    report.unlink()
+    report.mkdir()
+    run = sb.run("finish")
+    assert run.code == 2, run
+    assert "finished" not in sb.state("plan", "p1")
+
+
+def test_filing_a_new_question_after_abandon_checks_and_refreshes_the_report(sb):
+    sb.start_build()
+    assert sb.run("abandon", "--note", "stop").code == 0
+    (sb.loopdir() / "questions.md").write_text("Q: Which delimiter?\n")
+    fake_gh(sb)
+    (sb.bin / "gh.assignees").write_text("other")
+    run = sb.run("leftovers")
+    assert run.code == 3 and "#100" in run.out and "assign" in run.out, run
+    assert not (sb.loopdir() / "stop-report.md").exists()
+    (sb.bin / "gh.assignees").write_text("owner")
+    assert sb.run("finish").code == 0
+    assert "#100" in (sb.loopdir() / "stop-report.md").read_text()
+    assert len(creates(sb)) == 1
+
+
+def test_a_settled_note_cannot_hide_the_generated_list(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    assert sb.run("accept", "--note", "later").code == 0
+    run = sb.run("settle", "general", "I1", "--note", "keep <!--", "--issue", "42")
+    assert run.code == 0, run
+    pushed_with_pr(sb, "#42")
+    assert sb.run("finish").code == 0
+    report = sb.loopdir() / "stop-report.md"
+    text = report.read_text()
+    assert report_hook(sb, report, content=text).returncode == 0
+    assert (
+        report_hook(sb, report, content=text.replace("issue #42", "")).returncode == 0
+    )
+
+
+def test_correcting_a_question_keeps_a_plan_owner_item_that_shared_its_issue(sb):
+    sb.start_plan("p1")
+    assert sb.judge({"general": nine("I1")}, "plan", "p1").code == 1
+    assert sb.run("accept", "--note", "build").code == 0
+    folder = sb.loopdir("plan", "p1")
+    (folder / "changes.md").write_text("- r1 [general I1] owner: decide\n")
+    (folder / "questions.md").write_text("Q: when?\nLater: agreed\nIssue: #41\n")
+    sb.filed("plan", "p1", number=41)
+    fake_gh(sb)
+    assert sb.run("finish").code == 0
+    sb.start_build("--plan-loop", "p1")
+    assert sb.judge({"general": 10}).code == 0
+    pushed_with_pr(sb, "#41 #42")
+    (sb.loopdir() / "questions.md").write_text("Q: when?\nLater: agreed\nIssue: #42\n")
+    (sb.bin / "gh.assignees").write_text("other")
+    run = sb.run("finish")
+    assert run.code == 3 and "issue #41: not assigned" in run.out, run
+    (sb.bin / "gh.assignees").write_text("owner")
+    assert sb.run("finish").code == 0
+    assert set(sb.state()["finished"]["issues"]) == {41, 42}

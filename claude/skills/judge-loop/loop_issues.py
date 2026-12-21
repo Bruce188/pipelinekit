@@ -24,9 +24,18 @@ QUESTIONS = "questions.md"
 PLAN_SETTLED = "plan-settled.md"
 STOP_REPORT = "stop-report.md"
 ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
-A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*\S.*")
+A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+# A status left while waiting for the question tool is not the owner's reply.
+PENDING_ANSWER = re.compile(
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
+    r"(?: (?:answer|response|reply|decision|input))?"
+    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
+    r"|unanswered|tbd|todo|to be decided|to be determined",
+    re.I,
+)
 LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
 ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
 ISSUE_ARG = re.compile(r"#?([0-9]{1,9})")
@@ -75,8 +84,11 @@ def question_entries(text):
             entry["issue"] = int(hit.group(1))
         elif LATER_LINE.fullmatch(line):
             entry["later"] = True
-        elif A_LINE.fullmatch(line):
-            entry["answered"] = True
+        elif answer := A_LINE.fullmatch(line):
+            value = " ".join(COMMENT.sub("", answer[1]).split())
+            entry["answered"] = bool(
+                value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
+            )
     if loose:
         entries.insert(0, loose)
     for n, entry in enumerate(entries, 1):
@@ -193,13 +205,18 @@ def follow_ups(loop):
             }
         )
     # The build copies questions.md, but plan items stay in the plan folder.
+    plan = st["plan_loop"]
     present = {e["issue"] for e in out}
-    for number in st["plan_loop"].get("issues", []):
-        if number not in present:
+    owners = owner_issues(out)
+    inherited_owners = set(plan.get("owners", []))
+    for number in plan.get("issues", []):
+        owner = number in inherited_owners
+        if number not in present or (owner and number not in owners):
             out.append(
                 {
                     "what": f"plan loop {st['plan_loop']['name']}",
                     "kind": "plan",
+                    "owner": owner,
                     "issue": number,
                     "done": False,
                 }
@@ -360,17 +377,16 @@ def loop_issue(st):
 
 
 def loop_branches(st):
-    """The loop's branch, then the other branches of its stack."""
-    names = [st["branch"]] if st.get("branch") else []
+    """Each branch and its designated PR, if this build is a stack."""
+    names = {st["branch"]: None} if st.get("branch") else {}
     for entry in (st.get("stack") or {}).get("prs", []):
-        if entry.get("branch") and entry["branch"] not in names:
-            names.append(entry["branch"])
+        names[entry["branch"]] = entry["pr"]
     return names
 
 
 def missing_refs(text, numbers):
     """Whole issue references only: #120 is not a reference to #12."""
-    present = {int(hit) for hit in ISSUE_REF.findall(text)}
+    present = {int(hit) for hit in ISSUE_REF.findall(COMMENT.sub("", text))}
     return [f"#{n}" for n in numbers if n not in present]
 
 
@@ -387,7 +403,7 @@ def branch_problems(loop, numbers):
     if not github:
         say("note: the remote is not on GitHub, so no pull request is checked")
     out = []
-    for name in loop_branches(loop.st):
+    for name, designated in loop_branches(loop.st).items():
         shown = show_branch(name)
         prs, why = None, ""
         if github:
@@ -411,6 +427,7 @@ def branch_problems(loop, numbers):
                 for state in ("OPEN", "MERGED")
                 for p in pulls
                 if p.get("state") == state
+                and (designated is None or p.get("number") == designated)
             ),
             None,
         )
@@ -441,7 +458,8 @@ def branch_problems(loop, numbers):
         if why:
             out.append(f"branch {shown}: cannot check its pull request ({why})")
         elif not pr:
-            out.append(f"branch {shown}: no pull request")
+            which = f" #{designated}" if designated else ""
+            out.append(f"branch {shown}: no pull request{which}")
     return out
 
 
@@ -465,20 +483,36 @@ def issue_numbers(entries):
     return list(dict.fromkeys(e["issue"] for e in entries if e["issue"]))
 
 
+def owner_issues(entries):
+    return {e["issue"] for e in entries if e["issue"] and needs_owner(e)}
+
+
+def issue_snapshot(entries):
+    return {"issues": issue_numbers(entries), "owners": sorted(owner_issues(entries))}
+
+
+def report_key(st):
+    return "abandoned_report" if st["outcome"] == "abandoned" else "finished"
+
+
 def finish_current(loop, entries=None):
     """questions.md and changes.md can change outside the helper."""
-    finished = loop.st.get("finished")
+    finished = loop.st.get(report_key(loop.st))
     if not finished or loop.st["outcome"] in UNFINISHED:
         return False
     if entries is None:
         entries = follow_ups(loop)
-    return not missing(entries) and issue_numbers(entries) == finished["issues"]
+    return (
+        not missing(entries)
+        and issue_numbers(entries) == finished["issues"]
+        and sorted(owner_issues(entries)) == finished.get("owners", [])
+    )
 
 
 def issue_problems(loop, entries):
     """Check each number once, including assignment for unanswered questions."""
     ctx = loop.ctx
-    owners = {e["issue"] for e in entries if e["issue"] and needs_owner(e)}
+    owners = owner_issues(entries)
     numbers = issue_numbers(entries)
     if not numbers:
         return [], []
@@ -585,8 +619,8 @@ def file_follow_ups(loop, todo):
     ctx, st = loop.ctx, loop.st
     if not todo:
         return 0
-    if st.pop("finished", None):
-        loop.save()
+    if report_key(st) in st:
+        save_with_report(loop)
     parent = loop_issue(st)
     if not parent:
         raise filing_failed(todo, "no parent issue in the loop name or branch")
@@ -674,10 +708,7 @@ def report_allowed(path, fields):
     if loop.st["kind"] != loop.kind or loop.st["name"] != loop.name:
         return False
     entries = follow_ups(loop)
-    if loop.st["outcome"] == "abandoned":
-        if missing(entries):
-            return False
-    elif not finish_current(loop, entries):
+    if not finish_current(loop, entries):
         return False
     if "old_string" in fields:
         text = loop.text(path.name)
@@ -688,52 +719,97 @@ def report_allowed(path, fields):
         text = text.replace(old, fields["new_string"], times)
     else:
         text = fields.get("content", "")
-    return not missing_refs(text, issue_numbers(entries))
+    return len(text.encode("utf-8")) <= MAX_TEXT_FILE and not missing_refs(
+        text, issue_numbers(entries)
+    )
 
 
-def write_report(loop, entries):
-    """Refresh the loop's section, keeping any other notes in the report."""
+REPORT_BEGIN = "<!-- judge-loop report -->"
+REPORT_END = "<!-- end judge-loop report -->"
+REPORT_MARKER = re.compile(rf"^({REPORT_BEGIN}|{REPORT_END})\r?$", re.MULTILINE)
+
+
+def report_section(loop, entries):
     st = loop.st
-    begin = "<!-- judge-loop report -->"
-    end = "<!-- end judge-loop report -->"
     lines = [
-        begin,
+        REPORT_BEGIN,
         f"## {loop.kind.title()} loop {loop.name}",
         "",
         f"Outcome: {st['outcome']} after {count(len(st['rounds']), 'round')}.",
     ]
     if st["rounds"]:
         lines.append(averages_line(st))
-    lines.extend(["", settled_text(st).strip(), "", "### Follow-up issues", ""])
+    settled = settled_text(st).strip().replace("<!--", "&lt;!--")
+    lines.extend(["", settled, "", "### Follow-up issues", ""])
     refs = [f"- #{e['issue']} {e['what']}" for e in entries if e["issue"]]
     lines.extend(refs or ["None."])
-    lines.append(end)
-    section = "\n".join(lines)
+    lines.append(REPORT_END)
+    return "\n".join(lines) + "\n"
+
+
+def write_report(loop, entries):
+    """Replace the generated block, or remove it when revoking a result."""
     text = loop.text(STOP_REPORT)
-    before, _, rest = text.partition(begin)
-    _, found, after = rest.partition(end)
-    if found:
-        text = before + section + after
+    section = report_section(loop, entries) if entries is not None else ""
+    start = None
+    for marker in REPORT_MARKER.finditer(text):
+        if marker[1] == REPORT_BEGIN:
+            start = marker.start()
+        elif start is not None:
+            text = text[:start] + section + text[marker.end() :].removeprefix("\n")
+            break
     else:
-        text = (text.rstrip() + "\n\n" if text else "") + section + "\n"
-    loop.write(STOP_REPORT, text)
-
-
-def cmd_finish(args):
-    ctx = Ctx()
-    loop = pick(ctx, args, "finish")
-    st = loop.st
-    if st["outcome"] in UNFINISHED or st["outcome"] == "abandoned":
+        if not section:
+            return
+        if text:
+            text += "\n" if text.endswith("\n") else "\n\n"
+        text += section
+    data = text.encode("utf-8")
+    if len(data) > MAX_TEXT_FILE:
         raise Exit(
             2,
-            f"Refused: this loop is not finished ({outcome_text(st)}). "
-            "Next: loop.py status.",
+            f"Refused: {STOP_REPORT} would exceed {MAX_TEXT_FILE:,} bytes. "
+            "Next: move some notes to another file, then the same command.",
         )
-    check_branch(loop)
-    # A recheck must revoke the earlier pass even if a file or gh cannot be read.
-    if st.pop("finished", None):
-        loop.save()
-    entries = follow_ups(loop)
+    if data:
+        loop.write(STOP_REPORT, data)
+    else:
+        loop.remove(STOP_REPORT)
+
+
+def save_with_report(loop, entries=None, *, after=None, settling=False):
+    """Verify and save a report, or revoke the old one with the state change."""
+    st = loop.st
+    key = report_key(st)
+    previous = st.pop(key, None)
+    if entries is not None:
+        if st["outcome"] == "abandoned":
+            check_abandon(loop, entries)
+        else:
+            check_finish(loop, entries)
+        st[key] = issue_snapshot(entries)
+        if key == "finished":
+            st[key]["commit"] = loop.ctx.head() or ""
+    loop.check_size(after)
+    try:
+        if settling:
+            write_settled(loop)
+        if entries is not None or previous:
+            write_report(loop, entries)
+        loop.save(after)
+    except BaseException:
+        loop.put_back()
+        raise
+
+
+def check_abandon(loop, entries):
+    gaps = missing(entries)
+    if gaps:
+        raise gaps_exit(loop, gaps, "abandon")
+    check_owners(loop, entries)
+
+
+def check_finish(loop, entries):
     gaps = missing(entries)
     issues = issue_numbers(entries)
     branches = branch_problems(loop, issues)
@@ -774,13 +850,37 @@ def cmd_finish(args):
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "
             f"{'; '.join(steps)}; then loop.py finish.",
         )
+
+
+def cmd_finish(args):
+    ctx = Ctx()
+    loop = pick(ctx, args, "finish")
+    st = loop.st
+    if st["outcome"] in UNFINISHED:
+        raise Exit(
+            2,
+            f"Refused: this loop is not finished ({outcome_text(st)}). "
+            "Next: loop.py status.",
+        )
+    check_branch(loop)
+    abandoned = st["outcome"] == "abandoned"
+    # Invalidate the cached check first, even if the report itself is unreadable.
+    previous = st.pop(report_key(st), None)
+    if previous:
+        loop.save()
+    try:
+        entries = follow_ups(loop)
+        save_with_report(loop, entries)
+    except Exception:
+        if previous:
+            write_report(loop, None)
+        raise
+    if abandoned:
+        raise Exit(0, ABANDONED)
+    issues = st["finished"]["issues"]
     for entry in entries:
         if entry["issue"]:
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
-    st["finished"] = {"commit": ctx.head() or "", "issues": issues}
-    loop.check_size()
-    write_report(loop, entries)
-    loop.save()
     say(f"Closing report: {loop.rel}/{STOP_REPORT}")
     if not issues:
         raise Exit(0, f"Finished: no follow-up issue. Next: {after_next(st)}")

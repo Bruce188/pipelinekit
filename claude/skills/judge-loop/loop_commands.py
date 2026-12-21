@@ -292,8 +292,7 @@ def cmd_resume(args):
             + ".",
         )
     add_note(st, "resume", note)
-    st.pop("finished", None)
-    loop.save()
+    save_with_report(loop)
     if more:
         say(cost_line(st))
     left = st["budget"] - len(st["rounds"])
@@ -332,19 +331,13 @@ def cmd_abandon(args):
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
     entries = follow_ups(loop)
-    gaps = missing(entries)
-    if gaps:
-        raise gaps_exit(loop, gaps, "abandon")
-    check_owners(loop, entries)
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
     after = (
         "loop.py status to copy the open items, then move the folder "
         f"{show_path(loop.rel)} away and loop.py start again."
     )
-    loop.check_size(after)
-    write_report(loop, entries)
-    loop.save(after)
+    save_with_report(loop, entries, after=after)
     raise Exit(0, ABANDONED)
 
 
@@ -376,13 +369,17 @@ COMMANDS["abandon"] = (configure_note, cmd_abandon)
 # settle -----------------------------------------------------------------------
 
 
+def save_settlement(loop):
+    entries = follow_ups(loop) if loop.st["outcome"] == "abandoned" else None
+    save_with_report(loop, entries, settling=True)
+
+
 def cmd_settle(args):
     ctx = Ctx()
     loop = pick(ctx, args, "settle")
     st = loop.st
     check_branch(loop)
     done, issue = settle_choice(args)
-    st.pop("finished", None)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
@@ -396,9 +393,7 @@ def cmd_settle(args):
             )
         what = f"issue #{issue}" if issue else "done"
         add_note(st, "settle", f"{role} {item_id} ({what}): {note}")
-        loop.check_size()
-        write_settled(loop)
-        loop.save()
+        save_settlement(loop)
         raise Exit(0, f"Settled: {role} {item_id} ({what}). Next: {next_text(loop)}")
     if item["kind"] == "blocking" and not args.user_ok:
         raise Exit(
@@ -418,9 +413,7 @@ def cmd_settle(args):
     if issue:
         item["issue"] = issue
     add_note(st, "settle", f"{role} {item_id}: {note}")
-    loop.check_size()
-    write_settled(loop)
-    loop.save()
+    save_settlement(loop)
     n, b = settled_counts(st)
     head = f"Settled: {role} {item_id} ({n} settled, {b} blocking)."
     if st["outcome"] == "open" and st["rounds"] and not st["pending"]:
@@ -470,17 +463,27 @@ def cmd_leftovers(args):
     k = len(items)
     b = sum(1 for _, it in items if it["kind"] == "blocking")
     unfinished = st["outcome"] in UNFINISHED
-    entries = follow_ups(loop)
+    export = args.dir and not args.file
+    if export and items:
+        write_item_files(ctx, loop, items)
+    # Recovery on an open loop needs only the items in state.json.
+    entries = [] if export and unfinished else follow_ups(loop)
     todo = missing(entries)
-    if args.file or (not unfinished and not args.dir and todo and shutil.which("gh")):
+    here = loop.kind != "build" or ctx.branch == st["branch"]
+    if args.file or (
+        here and not unfinished and not export and todo and shutil.which("gh")
+    ):
         check_branch(loop)
+        for entry in entries:
+            if entry["issue"]:
+                say(f"Filed: #{entry['issue']} {entry['what']}")
         filed = file_follow_ups(loop, todo)
+        if filed and st["outcome"] == "abandoned":
+            save_with_report(loop, follow_ups(loop))
         then = "loop.py abandon" if unfinished else end_step(st)
         if not filed:
             raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
         raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
-    if args.dir and items:
-        write_item_files(ctx, loop, items)
     if unfinished:
         if todo and not args.dir:
             for entry in todo:
