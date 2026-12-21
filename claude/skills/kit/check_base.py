@@ -34,6 +34,11 @@ HELPER_LOSS = {
     ),
     "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
 }
+HELPERS += ("gitconfigguard.py",)
+HELPER_LOSS["gitconfigguard.py"] = (
+    "bash-guard.py refuses git config, git commands with global options "
+    "and commands that may be git aliases"
+)
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.
 KIT_SKILLS = (

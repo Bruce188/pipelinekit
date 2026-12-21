@@ -626,6 +626,7 @@ footer {
       <li class="lvl-2"><a href="#skills">Skills</a></li>
       <li class="lvl-2"><a href="#agents">Agents</a></li>
       <li class="lvl-2"><a href="#self-check">Self-check</a></li>
+      <li class="lvl-2"><a href="#shipping-a-pull-request">Shipping a pull request</a></li>
       <li class="lvl-2"><a href="#plan-build-judge">Plan, build, judge</a></li>
       <li class="lvl-2"><a href="#claude-md-template">CLAUDE.md template</a></li>
       <li class="lvl-2"><a href="#mcp-servers">MCP servers</a></li>
@@ -1441,6 +1442,36 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 
 <p>The Environment section warns about one conflict that is easy to miss. When the Bash sandbox is on, a <code>Read</code> deny rule for the <code>gh</code> login file (<code>hosts.yml</code>) also applies to <code>gh</code> itself, so <code>gh</code> fails in sandboxed commands, and so does <code>git</code> over https when it asks <code>gh</code> for the token. The line names the fix: add <code>gh *</code> to <code>sandbox.excludedCommands</code> in <code>settings.json</code>, or run <code>gh</code> outside the sandbox.</p>
 <p>Two things are outside its reach. A <code>permissions.deny</code> match, or a prompt you declined, leaves no trace to report: Activity lists only what the kit's own hooks did. And the report describes the environment it runs in: another WSL distro, an SSH host or a sandboxed session can differ, so run the check there.</p>
+<h2 id="shipping-a-pull-request">Shipping a pull request</h2>
+<p>With the kit installed, Claude finishes the pull requests it opens instead of handing each one to you to merge. The <code>ship</code> skill (<code>/ship</code>) describes the loop, and <code>claude/skills/ship/ship.py</code> holds the conditions for the merge.</p>
+<ol>
+<li>The issue lists acceptance criteria as a checklist.</li>
+<li>Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.</li>
+<li>The build is judged with the judge loop until it reaches 10 (see <a href="#plan-build-judge">Plan, build, judge</a>); a small fix is recorded with <code>loop.py skip --reason</code> instead.</li>
+<li>A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.</li>
+<li>Findings are fixed, each bug with a regression test, and the test runs again until it passes.</li>
+<li><code>ship.py record</code> notes the result for the tested commit, and with a pass whether the pull request is a release (<code>--release yes</code> or <code>--release no</code>). <code>ship.py merge</code> waits for CI and merges.</li>
+</ol>
+<p>Two of the <a href="shipping.html">merge gates</a> check the branch against its base and the result of the judge loop.</p>
+<table>
+<thead>
+<tr>
+<th>Gate</th>
+<th>Holds when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>up-to-date</code></td>
+<td>The branch holds its <a href="installation.html#up-to-date-with-the-base">base</a>, with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is</td>
+</tr>
+<tr>
+<td><code>judged</code></td>
+<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
+</tr>
+</tbody>
+</table>
+<p>These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open after two fix attempts, after five failed rounds in a row, when the judge loop is waiting for you, and when a test needs a decision the criteria do not settle. A stuck loop shows in <code>ship.py status</code> and blocks <code>ship.py merge</code> until you decide.</p>
 <h2 id="plan-build-judge">Plan, build, judge</h2>
 <p>The template's "Plan, build, judge" section makes this the rule for every change that is more than a small fix. Run <code>/judge-loop</code> (or let Claude start it): <code>kit-planner</code> writes the plan, fresh <code>kit-judge</code> agents score it, <code>kit-builder</code> builds the judged plan, and fresh judges score the build. <code>/judge-loop plan</code> and <code>/judge-loop build</code> start one loop only, and <code>/judge-loop status</code> shows where a loop stands. Each judge answers with a score from 0 to 10 and the items that keep it from a 10; the planner or the builder fixes the items between two rounds, until every judge gives 10 with nothing blocking, within a budget of five rounds for the plan and five for the build. What is left after the last round becomes follow-up issues, or a list in the closing report without a GitHub remote. With a blocking item left, or a plan whose score stops rising, Claude stops and asks you, with options. You can say at any time to take the work as it is or to end the loop. Open questions are asked in one batch, and the session says in one line what a loop is expected to cost.</p>
 <p>The helper <code>claude/skills/judge-loop/loop.py</code> keeps the state of a loop and says what comes next; the session runs it, never an agent. The size of the change decides the panel:</p>
