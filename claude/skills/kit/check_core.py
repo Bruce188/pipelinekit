@@ -235,8 +235,14 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md must allow exactly the reading tools, through one tools line."""
-    path = c.path("agents/kit-judge.md")
+    """Each judge agent must allow exactly the reading tools, through one tools
+    line."""
+    for name in ("kit-judge.md", "kit-strong-judge.md"):
+        check_one_judge(c, name)
+
+
+def check_one_judge(c: Check, name: str) -> None:
+    path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing
     try:
@@ -260,13 +266,9 @@ def check_judge_tools(c: Check) -> None:
         and len(tools) == 1
         and tuple(t.strip() for t in tools[0].split(",")) == JUDGE_TOOLS
     ):
-        c.add("install", "pass", "kit-judge.md only reads")
+        c.add("install", "pass", f"{name} only reads")
     else:
-        c.add(
-            "install",
-            "fail",
-            "kit-judge.md allows more than reading: run the installer",
-        )
+        c.add("install", "fail", f"{name} allows more than reading: run the installer")
 
 
 def drift_files(c: Check, files: dict) -> None:
