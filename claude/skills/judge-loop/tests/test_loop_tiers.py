@@ -231,6 +231,13 @@ def test_a_ten_next_to_a_blocker_calls_t3(sb):
     for text in (loop.STRONG_SCOPE, loop.CHEAP_SCOPE, "re-checks the fixes"):
         assert text not in sb.briefs[0]
     assert "cheaper model" not in loop.STRONG_SCOPE
+    for words in (
+        "only correctness, security, data-loss and money items",
+        "Test gaps and polish",
+        "do not raise them and do not mark down for them",
+    ):
+        assert words in strong, words
+    assert "test gaps and polish are yours to raise" in between(run.out, "tests", 2)
 
 
 def test_a_medium_risk_ten_escalates_to_t3(sb):
@@ -429,6 +436,7 @@ def test_a_fix_only_round_runs_the_strongest_judge_on_opus(sb):
     strong = between(run.out, "strongest", 3)
     assert loop.STRONG_SCOPE in strong
     assert loop.RECHECK.format(m=2) in strong
+    assert "only re-checks the fixes since your round 2" in strong
     assert loop.CHEAP_SCOPE in between(run.out, "general", 3)
     assert loop.RECHECK.format(m=2) not in between(run.out, "general", 3)
     assert sb.state()["pending"]["models"] == {
@@ -471,7 +479,7 @@ def test_a_high_risk_path_keeps_fable(sb):
     sb.change(tag="fix")
     run = brief3(sb)
     lines = block(run.out, "strongest", 3)
-    why = "T3 case in this round's work: high-risk path: app.py"
+    why = "T3 case in the work: high-risk path: app.py"
     assert lines[:2] == ["kit-strong-judge", f"Model: fable ({why})"]
 
 
@@ -479,7 +487,7 @@ def test_a_high_risk_path_first_in_a_fix_round_keeps_fable(sb):
     fix_only(sb, claude="High risk: app.py\n", rel="other.py")
     assert sb.state()["rounds"][1]["t3"] == []
     run = brief3(sb)
-    why = "T3 case in this round's work: high-risk path: app.py"
+    why = "T3 case in the work: high-risk path: app.py"
     assert block(run.out, "strongest", 3)[:2] == [
         "kit-strong-judge",
         f"Model: fable ({why})",
@@ -615,7 +623,7 @@ CASE = ["medium or high risk: tests M"]
         (
             hand([], [], missing=(2,)),
             "changes",
-            ("fable", "T3 case of round 2 not recorded"),
+            ("fable", "round 2 has no T3 record"),
         ),
         (hand([]), "full", ("fable", "T3 reads the whole work")),
         (hand([], final=True), "changes", ("fable", "final full read")),
@@ -626,6 +634,22 @@ CASE = ["medium or high risk: tests M"]
 def test_the_model_of_the_strongest_judge(sb, state, mode, want):
     no_work_case(sb)
     assert loop.judge_model(state, "strongest", mode) == want
+
+
+ESC = ["high-risk path: a\x1b[2J\nb"]
+ESC_SHOWN = "high-risk path: a [2J b"
+
+
+def test_the_why_of_the_strongest_judge_is_cleaned(sb):
+    no_work_case(sb)
+    want = ("fable", f"T3 case in round 2: {ESC_SHOWN}")
+    assert loop.judge_model(hand(ESC, []), "strongest", "changes") == want
+    first = hand(tier3={"round": 1, "reasons": ESC})
+    want = ("fable", f"T3 called after round 1: {ESC_SHOWN}")
+    assert loop.judge_model(first, "strongest", "changes") == want
+    no_work_case(sb, ESC)
+    want = ("fable", f"T3 case in the work: {ESC_SHOWN}")
+    assert loop.judge_model(hand([], []), "strongest", "changes") == want
 
 
 def test_the_model_before_the_first_strongest_read():
@@ -642,7 +666,7 @@ def test_the_model_before_the_first_strongest_read():
 
 def test_the_work_being_briefed_is_a_t3_case(sb):
     no_work_case(sb, ["high-risk path: app.py"])
-    want = ("fable", "T3 case in this round's work: high-risk path: app.py")
+    want = ("fable", "T3 case in the work: high-risk path: app.py")
     assert loop.judge_model(hand([], []), "strongest", "changes") == want
 
 
@@ -679,6 +703,24 @@ def test_a_kept_round_computes_its_models_again(sb):
         "Model: fable (T3 reads the whole work)",
     ]
     assert sb.state()["pending"]["models"]["strongest"] == whole
+
+
+def test_a_saved_judge_keeps_the_model_it_ran_on(sb):
+    fix_only(sb)
+    brief3(sb)
+    assert sb.save("strongest", nine("S2")).code == 0
+    no_work_case(sb, ["release PR: x"])
+    brief3(sb)
+    assert sb.state()["pending"]["models"] == {
+        "general": T2,
+        "tests": T2,
+        "strongest": OPUS2,
+    }
+    for role in ("general", "tests"):
+        assert sb.save(role, 10).code == 0
+    assert sb.run("round").code == 1
+    want = "r3 judged by: general, tests on opus (T2 judge); strongest on opus "
+    assert f"{want}({RECHECK2})" in sb.run("status").lines
 
 
 def test_an_edited_mode_keeps_a_first_read_on_fable(sb):
@@ -740,6 +782,9 @@ def test_status_names_the_model_of_each_round(sb):
     assert sb.save("general", 10).code == 0
     assert sb.save("strongest", nine("S2")).code == 0
     assert sb.run("round").code == 1
+    scores = json.loads(sb.run("status", "--json").out)["scores"]
+    assert scores[2]["models"] == {"general": T2, "strongest": OPUS2}
+    assert scores[1]["models"]["strongest"]["model"] == "fable"
     lines = sb.run("status").lines
     first = f"T3 called after round 1: {M_ROUND1}"
     for line in (

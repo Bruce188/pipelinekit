@@ -830,9 +830,8 @@ ROLE_STRONGEST = (
     "since its last read shows a T3 case."
 )
 FIX_ONLY = (
-    "A round that only re-checks fixes runs the strongest judge on Opus when no "
-    "round since its last read shows a T3 case; its first read, the final full "
-    "read, a moved base and every round with a T3 case run it on Fable."
+    "Its first read, the final full read, a moved base and every round with a T3 "
+    "case run it on Fable."
 )
 
 
@@ -862,9 +861,10 @@ def test_the_judge_models_page():
         "base moved",
         "final full read",
         "T3 reads the whole work",
-        "T3 case in this round's work",
+        "T3 case in the work",
+        "the whole branch against its base",
         "T3 case in round",
-        "not recorded",
+        "has no T3 record",
         "re-checks the fixes of round",
         "re-checks the fixes since round",
     ):
@@ -887,6 +887,8 @@ def test_the_skill_names_the_model_of_each_judge():
     ) in text
     assert "Never switch model mid-loop." not in text
     assert "or model `opus` for a fix-only re-check" in text
+    row = next(line for line in text.splitlines() if "loop.py brief` |" in line)
+    assert "a `Start:` line, a `Model:` line (the model and why)" in row
     log = repo_text("CHANGELOG.md")
     unreleased = log.split("## Unreleased", 1)[1].split("\n## ", 1)[0]
     assert "judged by" in unreleased

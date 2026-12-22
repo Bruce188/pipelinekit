@@ -197,10 +197,10 @@ def judge_model(loop, role, mode):
     if loop.kind == "build":
         reasons = work_reasons(loop, pending["base_sha"], pending["commit"])
         if reasons:
-            return "fable", f"T3 case in this round's work: {clean('; '.join(reasons))}"
+            return "fable", f"T3 case in the work: {clean('; '.join(reasons))}"
     for rnd in st["rounds"][m - 1 :]:
         if "t3" not in rnd:
-            return "fable", f"T3 case of round {rnd['n']} not recorded"
+            return "fable", f"round {rnd['n']} has no T3 record"
         if rnd["t3"]:
             return (
                 "fable",

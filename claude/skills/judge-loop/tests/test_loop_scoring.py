@@ -336,6 +336,8 @@ GOOD_MODEL = {"model": "opus", "why": "T2 judge"}
         {"models": {"general": {"model": "gpt", "why": "x"}}},
         {"models": {"general": {"model": "opus"}}},
         {"models": {"general": {"model": "opus", "why": 1}}},
+        {"models": {"general": {"model": "opus", "why": "x", "extra": 1}}},
+        {"models": []},
         {"models": {"tests": GOOD_MODEL}},
         {"t3": "x"},
         {"t3": [1]},
@@ -345,16 +347,6 @@ def test_a_round_with_a_bad_model_record_is_refused(field):
     assert not loop.round_extras_ok({"n": 1, **field}, ["general"])
     good = {"n": 1, "models": {"general": GOOD_MODEL}, "t3": []}
     assert loop.round_extras_ok(good, ["general"])
-
-
-def test_a_pending_round_with_a_bad_model_record_is_refused(sb):
-    sb.start_build()
-    assert sb.run("brief").code == 0
-    st = sb.state()
-    st["pending"]["models"] = {"general": "opus"}
-    sb.put_state(st)
-    run = sb.run("status")
-    assert run.code == 2, run
 
 
 def test_the_item_counts_of_a_round(sb):

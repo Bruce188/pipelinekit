@@ -345,9 +345,14 @@ def cmd_brief(args):
         st["pending"] = {**work, "modes": modes}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
-    # computed at every brief from the state; the stored record is never read back
+    # computed at every brief from the state; a judge that saved its result keeps
+    # the record of the brief it ran on
+    ran = saved_roles(loop) if kept else []
+    old = st["pending"].get("models", {})
     st["pending"]["models"] = {
-        role: dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
+        role: old[role]
+        if role in ran and role in old
+        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
         for role, mode in modes.items()
         if mode != "skipped"
     }
@@ -378,7 +383,7 @@ def cmd_brief(args):
     loop.write("settled.md", settled_text(st))
     loop.save()
     briefed = briefed_roles(st)
-    saved = saved_roles(loop) if kept else []
+    saved = ran
     for role in st["panel"]:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))

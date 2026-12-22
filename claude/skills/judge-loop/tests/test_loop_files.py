@@ -731,6 +731,13 @@ BAD_STATES = {
         outcome="skip", skip={"reason": "x", "files": 1, "lines": 1}
     ),
     "a skip outcome without a record": lambda st: st.update(outcome="skip"),
+    "a pending model as text": lambda st: st.update(
+        pending={**PENDING, "models": {"general": "opus"}}
+    ),
+    "a round t3 as text": lambda st: st["rounds"][0].update(t3="x"),
+    "a round model gpt": lambda st: st["rounds"][0].update(
+        models={"general": {"model": "gpt", "why": "x"}}
+    ),
 }
 
 
