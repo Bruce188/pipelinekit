@@ -36,22 +36,23 @@ FOLLOW_UP = re.compile(r"(?<![\w&])#(\d{1,9})\b")
 SHOWN = 5
 NEEDS_OWNER = "needs-owner"
 MAX_REPORT = 1024 * 1024
-FINDING = re.compile(r"(?<![\w-])F\d{1,4}(?![\w-])")
-FINDING_START = re.compile(
-    r" {0,3}(?:\|[ \t]*)?(#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?"
-    r"(?:\*\*|__)?(F\d{1,4})(?![\w-])"
+FINDING_ID = r"(`F\d{1,4}`|F\d{1,4})"
+FINDING_PREFIX = re.compile(
+    r" {0,3}(?:\|[ \t]*)?(?:#{1,6}[ \t]+|"
+    r"(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[(?P<task>[ xX])\][ \t]+)?)?"
 )
+FINDING_START = re.compile(rf"(?:\*\*|__)?{FINDING_ID}(?![\w-])")
 HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
 PARKED = re.compile(
-    r"\bseverity\b\W{0,6}note\b|[(\[]note[)\]]|\bF\d{1,4}\W{1,6}note\b"
-    r"|\|[ \t]*note[ \t]*\|"
+    r"\bseverity\b\W{0,6}note\b|[(\[][`*_]{0,2}note[`*_]{0,2}[)\]]"
+    r"|\bF\d{1,4}\W{1,6}note\b|\|[ \t]*[`*_]{0,2}note[`*_]{0,2}[ \t]*\|"
     r"|\bout of (?:the )?scope\b|\boutside (?:of )?(?:the )?(?:issue'?s? )?scope\b",
     re.I,
 )
 # What clears a finding: a line of its own that says `F3: fixed` or
 # `F3: filed as #12`, not a word in the finding's own text.
 CLEARED = re.compile(
-    r"\W{0,6}(F\d{1,4})[*_]{0,2}[ \t]*:[*_]{0,2}[ \t]*"
+    rf"\W{{0,6}}{FINDING_ID}[*_]{{0,2}}[ \t]*:[*_]{{0,2}}[ \t]*"
     r"(?:fixed(?:[ \t]+(?:in|by)[ \t]+(?:[0-9a-f]{7,40}|#\d{1,9})\b)?"
     r"|filed as #\d{1,9}\b)"
     r"[\W]*$",
@@ -94,15 +95,16 @@ def issue_texts(repo, n):
 def unticked(texts, own=()):
     """The text of each `- [ ]` line that names no follow-up issue.
 
-    The issue's own number and the pull request's are no follow-up. Lines in
-    code and HTML comments do not count, as for the closing keywords.
+    Inline code can be the whole criterion, but a number inside it is no
+    follow-up. The issue's own number and the pull request's do not count.
     """
     own = {str(x) for x in own}
     out = []
     for text in texts:
-        for line in prose(text).split("\n"):
+        for line in prose(text, keep_inline=True).split("\n"):
             m = UNTICKED.fullmatch(line.rstrip())
-            if m and not set(FOLLOW_UP.findall(m.group(1))) - own:
+            # Keep the list marker so literal fence characters stay inline.
+            if m and not set(FOLLOW_UP.findall(prose(line))) - own:
                 out.append(m.group(1))
     return out
 
@@ -114,17 +116,18 @@ def criteria_gate(repo, pr):
     data, error = links(repo, number)
     if error:
         return criteria("fail", f"cannot read the body of #{number}: {error}")
-    issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
-    if pr.get("baseRefName") == default_of(repo):  # only there GitHub closes them
-        closes = github_closes(data, repo.info().get("nameWithOwner") or "")
-        issues += [n for n in closes if n not in issues]
-    if not issues:
-        if part:
+    if pr.get("baseRefName") == default_of(repo):
+        issues = github_closes(data, repo.info().get("nameWithOwner") or "")
+    else:
+        # A later pull request into the default branch carries the closing lines.
+        issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
+        if not issues and part:
             return criteria("pass", f"part of #{part}: its criteria stay open with it")
+    if not issues:
         return criteria(
             "fail",
-            "the pull request names no issue it closes, so no criteria to check: "
-            "add `Closes #N` for the issue that holds them, or `Part of #N`",
+            "the pull request closes no issue: add `Closes #N` for the issue "
+            "that holds the criteria",
         )
     missing = []
     for n in issues:
@@ -166,16 +169,18 @@ def parked_findings(text):
     sections, order, current, level, above = {}, [], None, 7, 2
     cleared = set()
     for line in lines:
-        done = CLEARED.match(line)
-        if done:
-            cleared.add(done.group(1).upper())
+        # Parse the prefix once. A task's text cannot start a new heading.
+        prefix = FINDING_PREFIX.match(line)
+        task = prefix["task"]
+        done = CLEARED.match(line, prefix.end() if task else 0)
+        if done and task != " ":  # an unchecked task is still pending
+            cleared.add(done[1].strip("`").upper())
             continue
-        m = FINDING_START.match(line)
+        m = FINDING_START.match(line, prefix.end())
         heading = HEADING.match(line)
         if m:
-            current = m.group(2)
-            marks = (m.group(1) or "").strip()
-            level = len(marks) if marks.startswith("#") else above
+            current = m[1].strip("`")
+            level = len(heading[1]) if heading else above
             if current not in sections:
                 order.append(current)
                 sections[current] = []
@@ -240,13 +245,34 @@ def open_owner_issue(repo, title):
 
 
 def park(repo, reason, findings):
-    """Label the pull request and open an issue for the owner; lines to print."""
+    """Hand an acceptance test stop to the owner, even before there is a PR."""
     lines = []
     try:
         pr = repo.pr()
     except ToolError as exc:
         pr = None
         lines.append(f"Could not read the pull request: {str(exc).rstrip('.')}.")
+    report = report_file(repo).relative_to(repo.root).as_posix()
+    evidence = (
+        f"Their steps and evidence are in the local test report ({report}) "
+        "of the checkout that ran the test."
+    )
+    return lines + park_pr(repo, pr, reason, findings, evidence)
+
+
+def park_judge_stop(repo, pr, gates):
+    """Use the PR and findings checked by the gates, only on our own open PR."""
+    by_name = {g["gate"]: g for g in gates}
+    judged = by_name["judged"]
+    if "owner_findings" not in judged or by_name["own"]["state"] != "pass":
+        return []
+    evidence = "The judge record is local to the checkout that ran the loop."
+    return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence)
+
+
+def park_pr(repo, pr, reason, findings, evidence):
+    """Label the pull request and open an issue for the owner; lines to print."""
+    lines = []
     rc, out, err = repo.gh(
         "label", "create", NEEDS_OWNER, "--color", "D93F0B",
         "--description", "ship stopped: the owner decides",
@@ -262,7 +288,8 @@ def park(repo, reason, findings):
             lines.append(f"Labelled #{number} {NEEDS_OWNER}.")
     title = title_for(repo, pr)
     known, error = open_owner_issue(repo, title)
-    stuck = ", ".join(clean(str(f), 20) for f in findings) or "none named"
+    # A judge's key includes the role as well as an id of up to 20 characters.
+    stuck = ", ".join(clean(str(f), 40) for f in findings) or "none named"
     if error:
         lines.append(
             f"Could not look for an open issue for the owner: {error}. None "
@@ -283,14 +310,11 @@ def park(repo, reason, findings):
             )
         return lines
     where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
-    report = report_file(repo).relative_to(repo.root).as_posix()
     body = "\n".join(
         [
             f"ship stopped on {where}: {clean(reason)}.",
             "",
-            f"Stuck findings: {stuck}. Their steps "
-            f"and evidence are in the local test report ({report}) of the "
-            "checkout that ran the test.",
+            f"Stuck findings: {stuck}. {evidence}",
             "",
             "The work waits for a decision. Once it is made, take the "
             f"{NEEDS_OWNER} label off the pull request, close this issue and run "

@@ -387,12 +387,17 @@ def load_state(data):
     return st
 
 
-def open_counts(st):
-    items = [
-        it
-        for it in st["items"].values()
+def open_items(st):
+    """Items still open, including settled ones only when raised again."""
+    return {
+        key: it
+        for key, it in st["items"].items()
         if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
-    ]
+    }
+
+
+def open_counts(st):
+    items = open_items(st).values()
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
@@ -549,11 +554,9 @@ def unfiled(root, folder, st):
         if m:
             last[(m.group(2), m.group(3))] = m.group(4)
     keys = []
-    for key, item in st["items"].items():
-        settled = item["settled"]
-        if item["open"] and (not settled or settled["raised_again"]):
-            role, _, item_id = key.rpartition(":")
-            keys.append((role, item_id))
+    for key in open_items(st):
+        role, _, item_id = key.rpartition(":")
+        keys.append((role, item_id))
     keys += [k for k, kind in last.items() if kind == "owner" and k not in keys]
     numbered = [line for line in lines if ISSUE_NUMBER.search(line)]
     left = []
@@ -677,11 +680,13 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             "loop.py status",
         )
     if outcome in ("ask", "blocked"):
-        return judged(
+        result = judged(
             "fail",
             f"the judge loop {folder} is waiting for the user: loop.py status",
             stop=True,
         )
+        result["owner_findings"] = list(open_items(st))
+        return result
     if outcome == "abandoned":
         return judged(
             "fail", f"judge loop {folder} abandoned: /judge-loop (loop.py start build)"
