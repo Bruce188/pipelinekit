@@ -165,7 +165,7 @@ def test_other_groups_leave_gh_alone(tmp_path):
 def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "shellwords.py", "ghguard.py"):
+    for name in ("bash-guard.py", "shellwords.py", "ghguard.py", "mergeguard.py"):
         shutil.copy(HOOKS / name, hooks / name)
     payload = json.dumps(
         {"tool_input": {"command": f"gh api -X DELETE {REF}"}, "cwd": str(tmp_path)}
@@ -182,6 +182,7 @@ def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     assert sorted(f.name for f in hooks.iterdir()) == [
         "bash-guard.py",
         "ghguard.py",
+        "mergeguard.py",
         "shellwords.py",
     ]
 

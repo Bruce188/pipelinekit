@@ -513,7 +513,8 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
 def guard_rules():
     """(line, rule) for every `raise Block(...)` / `raise Ask(...)` in the guard."""
     found = []
-    text = GUARD.read_text() + "\n" + (HOOKS / "ghguard.py").read_text()
+    names = ("bash-guard.py", "ghguard.py", "mergeguard.py")
+    text = "\n".join((HOOKS / n).read_text() for n in names)
     for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
             continue
