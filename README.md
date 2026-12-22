@@ -106,6 +106,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
+| `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
+| `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a

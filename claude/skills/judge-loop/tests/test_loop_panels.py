@@ -172,7 +172,7 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
 def test_a_final_round_below_ten_starts_another_combined_round(sb):
     two_rounds(sb, second=10)
     scores = {role: 10 for role in loop.FULL_PANEL}
-    scores["tests"] = scored(9)
+    scores["tests"] = scored(9, blocking=True)
     run = sb.judge(scores)
     assert run.code == 1, run
     assert sb.state()["final"] is False
@@ -191,7 +191,9 @@ def test_a_final_round_below_ten_starts_another_combined_round(sb):
 
 def test_an_item_kept_open_by_a_combined_ten_is_answered_by_its_own_judge(sb):
     sb.start_build("--panel", "full")
-    assert sb.judge(full()).code == 1
+    first = full()
+    first["tests"] = scored(9, blocking=True)
+    assert sb.judge(first).code == 1
     sb.change("app.py", 5, tag="r2")
     answers = combined(10)
     answers["correctness+tests"] = result(

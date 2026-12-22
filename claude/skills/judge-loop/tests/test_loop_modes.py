@@ -259,15 +259,21 @@ def test_no_skip_by_area_in_the_last_round_of_the_budget(sb):
     sb.start_build()
     sb.set_state(budget=3)
     write_map(sb, "code | app.py | tests\n")
-    assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
+    kept = nine("T1", blocking=("B1",))  # an open blocking item keeps the list open
+    assert sb.judge({"general": 10, "tests": kept}).code == 1
     sb.change("app.py", 4, tag="r2")
-    assert sb.judge({"tests": nine("T1")}).code == 1
+    # general's 10 next to tests' blocker is a T3 case: the strongest joins
+    assert sb.judge({"tests": kept, "strongest": 10}).code == 1
     rnd = sb.state()["rounds"][1]
-    assert rnd["modes"] == {"general": "skipped", "tests": "changes"}
+    assert rnd["modes"] == {
+        "general": "skipped",
+        "tests": "changes",
+        "strongest": "full",
+    }
     assert rnd["skipped"] == {"general": 1}
     sb.change("app.py", 5, tag="r3")
     assert sb.run("brief").code == 0
-    assert modes(sb) == {"general": "changes", "tests": "changes"}
+    assert modes(sb)["general"] == "changes"
 
 
 def test_no_skip_by_area_after_the_base_moved(sb):
@@ -469,7 +475,7 @@ def test_the_sentences_by_round_and_mode(sb):
         assert run.code == 0, run
         prompts.append("\n".join(brief_of(run, "general", n)[1]))
         if n < 3:
-            assert sb.save("general", nine("I1")).code == 0
+            assert sb.save("general", nine("I1", blocking=("B1",))).code == 0
             assert sb.run("round").code == 1
     for prompt in prompts:
         for name in (*EVERY_BRIEF, "ONE_OBJECT", "READ_ONLY"):
