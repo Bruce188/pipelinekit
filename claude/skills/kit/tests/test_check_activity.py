@@ -156,7 +156,7 @@ def test_event_log_switched_off(kit):
     assert "no blocks, asks" not in out
     # The probes still test that the hooks can record.
     rc, out = check(kit, "--verbose", env=off)
-    assert "[pass] event log: 6 refusals recorded" in out, out
+    assert "[pass] event log: 8 refusals recorded" in out, out
 
 
 def test_quick_has_no_activity(kit):
