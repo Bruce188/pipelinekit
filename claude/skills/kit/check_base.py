@@ -37,6 +37,7 @@ KIT_SKILLS = (
     "dotnet-conventions",
     "exchange-api-keys",
     "frontend-design",
+    "garden",
     "judge-loop",
     "kit",
     "mobile",
@@ -52,6 +53,7 @@ SECTIONS = (
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("project", "Standard checks of this repository"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )

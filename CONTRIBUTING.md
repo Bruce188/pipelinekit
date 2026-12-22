@@ -6,6 +6,8 @@ Thanks for your interest in pipelinekit.
 
 Branch from `main`, keep changes small, open a PR. Run `bash tests/test_install.sh`, the hook tests in `claude/hooks/tests/` and, for docs-writer changes, `claude/skills/docs-writer/tests/` before pushing.
 
+CI lints every Python file with ruff 0.17.7. Run the same version, so a newer ruff does not reformat code CI accepts: `uvx ruff@0.17.7 check . && uvx ruff@0.17.7 format --check .` (or `pip install ruff==0.17.7`).
+
 ## Commit messages
 
 Commit messages follow the conventional-commit format. The accepted type set is:
