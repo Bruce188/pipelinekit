@@ -4,16 +4,17 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
-      - 'release/**'
+  pull_request:  # every base, so pull requests stacked on feature branches are checked too
   schedule:
     - cron: '17 5 * * 1'  # Mondays 05:17 UTC; GitHub runs it from the default branch only
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:  # a newer push to the same pull request cancels the older run; every other run has a group of its own
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
