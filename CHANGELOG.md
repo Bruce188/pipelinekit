@@ -205,11 +205,10 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
-- With the Codex CLI installed and signed in, the first plan and the build
-  (at xhigh effort) run on GPT-6.3 Astra through Codex
+- With the Codex CLI installed and signed in, plans, builds (at xhigh
+  effort) and fixes run on GPT-6.3 Astra through Codex
   (`claude/skills/judge-loop/astra.py`), named with `-m`, with the role file
-  of `kit-planner` or `kit-builder` in the prompt; every fix runs on Opus
-  and judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
+  of `kit-planner` or `kit-builder` in the prompt; judges stay on Claude. `AGENTS.md` is generated from `CLAUDE.md`
   on every run, `/kit` has a Codex section, and `astra.py built-by` prints
   the pull request's `Built by:` line, matching commits by SHA or patch id,
   so it survives a rebase, and a held patch the session commits by the
@@ -245,6 +244,18 @@ kit used to ship, so those parts are gone.
   the worktree or a `.astra/` folder of its own, the work stays on Opus and
   the session says why in one line; a task that runs out of the window
   continues on Opus from its last commit.
+- At the Codex usage limit the default is `Codex at limit: opus`: the plan,
+  build or fix goes on with Opus and the runner says so. The line
+  `Codex at limit: wait` in the project's `CLAUDE.md` (or
+  `.claude/CLAUDE.md`) on the base branch makes the work wait for the Codex
+  reset instead (`astra.py` exits 6 and shows the reset or retry time) and
+  resume on Astra; remove the line for the default. An unknown value is
+  reported and means `opus`. Without Codex, signed out, or in a project or
+  on a machine that cannot run on Codex, the work goes to Opus with either
+  setting. The base is the one given with `--base`, else the open loop's,
+  else the default branch; `/kit` shows the setting in force, the last
+  limit seen and any work waiting on Codex. No Claude usage limit stops the
+  Opus fallback.
 
 ### File size limit
 

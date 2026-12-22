@@ -1,5 +1,6 @@
 """Tests of the Codex section of check.py: availability, usage, roles, AGENTS.md."""
 
+import json
 import os
 import subprocess
 import time
@@ -363,3 +364,30 @@ def test_offline_report_shows_the_default_and_a_cleared_limit(tmp_path, monkeypa
     assert ("info", "Codex settings: Codex at limit: opus (default)") in got
     assert ("info", f"Codex limit: last reached, cleared {astra.when(until)}") in got
     assert not any("waiting" in msg for _, msg in got)
+
+
+def test_the_setting_comes_from_the_open_loops_base(tmp_path, monkeypatch):
+    """Where pull requests target another branch, the loop's base decides."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(proj), *args], check=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "T")
+    git("config", "core.hooksPath", "/dev/null")
+    (proj / "CLAUDE.md").write_text("# Project\n")
+    git("add", "CLAUDE.md")
+    git("commit", "-qm", "chore: start")
+    git("switch", "-qc", "release/v1")
+    (proj / "CLAUDE.md").write_text("Codex at limit: wait\n")
+    git("commit", "-qam", "chore: wait for Codex")
+    git("switch", "-qc", "feat/1-x")
+    loop = proj / "docs" / "loops" / "1-x" / "build"
+    loop.mkdir(parents=True)
+    st = {"outcome": "open", "branch": "feat/1-x", "base": "release/v1"}
+    (loop / "state.json").write_text(json.dumps(st))
+    got = lines(tmp_path, monkeypatch, state("ok"), cwd=proj, remote=False)
+    assert ("info", "Codex settings: Codex at limit: wait") in got

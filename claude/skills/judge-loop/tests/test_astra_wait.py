@@ -286,3 +286,53 @@ sys.exit(1)
     assert code == 6 and f"until {utc_text(stamp)}" in out, out
     assert "reset unknown" not in out
     assert status(box, 6)["until"] == stamp
+
+
+def submodules(box):
+    (box["wt"] / ".gitmodules").write_text('[submodule "x"]\n\tpath = x\n')
+
+
+def own_astra(box):
+    (box["wt"] / ".astra").mkdir()
+    (box["wt"] / ".astra" / "notes.txt").write_text("mine\n")
+
+
+@pytest.mark.parametrize(
+    "setup, env, why",
+    [
+        (submodules, {}, "has submodules"),
+        (own_astra, {}, ".astra/ folder"),
+        (None, {"FAKE_BWRAP_BROKEN": "1"}, "cannot hide a file"),
+    ],
+    ids=["submodules", "own-astra", "no-bwrap"],
+)
+def test_wait_only_when_the_project_could_run_on_codex(box, setup, env, why):
+    """A project that can never run on Codex goes to Opus, never waits."""
+    waiting(box)
+    limit(box, time.time() + 3600)
+    if setup:
+        setup(box)
+    code, out = run(box, "status", **env)
+    assert code == 3 and why in out and "run on Opus" in out, out
+    code, out = build(box, **env)
+    assert code == 3 and "fallback: Opus" in out and why in out, out
+    assert not list(state(box).glob("astra-wait-*.json"))
+
+
+def test_status_and_run_use_the_open_loops_base(box):
+    """Without --base, the base the loop was started with decides."""
+    main = box["main"]
+    git(main, "switch", "-qc", "stable")
+    (main / "CLAUDE.md").write_text("Codex at limit: wait\n")
+    git(main, "commit", "-qam", "chore: configure Codex on stable")
+    git(main, "switch", "-q", "main")
+    loop = box["wt"] / "docs" / "loops" / "1-x" / "build"
+    loop.mkdir(parents=True)
+    st = {"outcome": "open", "branch": "feat/1-x", "base": "stable"}
+    (loop / "state.json").write_text(json.dumps(st))
+    limit(box, time.time() + 3600)
+    assert status(box, 6)["settings"] == "Codex at limit: wait"
+    assert build(box)[0] == 6
+    st["outcome"] = "done"
+    (loop / "state.json").write_text(json.dumps(st))
+    assert status(box, 3)["at_limit"] == "opus"

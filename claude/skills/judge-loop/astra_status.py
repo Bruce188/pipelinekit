@@ -33,7 +33,8 @@ from loop_start import (  # noqa: E402
     find_base,
     read_switches,
 )
-from loop_state import waiting_jobs  # noqa: E402
+from loop_state import read_plain, scan, waiting_jobs  # noqa: E402
+from loop_text import MAX_STATE, UNFINISHED  # noqa: E402
 
 MODEL_NAME = "GPT-6.3 Astra"
 MODEL_ID = "gpt-6.3-astra"  # passed with -m: never Codex's configured default
@@ -300,7 +301,7 @@ def limit_setting(wt: str | None, base: str | None) -> dict:
     if wt:
         try:
             ctx = Ctx(wt)
-            name, _ = find_base(ctx, base, local_only=True)
+            name, _ = find_base(ctx, base or loop_base(ctx), local_only=True)
             used, notes = read_switches(ctx, name, project_key=AT_LIMIT)
         except (Exit, GitFailed, OSError):
             notes = [f"cannot read the base branch's {AT_LIMIT}, using the default"]
@@ -310,6 +311,30 @@ def limit_setting(wt: str | None, base: str | None) -> dict:
         "settings": f"{AT_LIMIT}: {value}" + ("" if AT_LIMIT in used else " (default)"),
         "setting_note": "; ".join(notes),
     }
+
+
+def loop_base(ctx: Ctx) -> str | None:
+    """The base of the open loop on this branch, which the session passes to
+    `run --base`; None when there is none or the open loops disagree."""
+    bases = set()
+    try:
+        loops = scan(ctx, load=False)
+    except (Exit, OSError):
+        return None
+    for lp in loops:
+        try:
+            st = json.loads(read_plain(lp.path("state.json"), MAX_STATE) or b"null")
+        except (Exit, OSError, ValueError, RecursionError):
+            continue
+        if (
+            isinstance(st, dict)
+            and st.get("outcome") in UNFINISHED
+            and st.get("branch") in (ctx.branch, "")
+            and isinstance(st.get("base"), str)
+            and st["base"]
+        ):
+            bases.add(st["base"])
+    return bases.pop() if len(bases) == 1 else None
 
 
 def limit_time(limit: dict) -> str:
@@ -375,16 +400,17 @@ def status(wt: str | None = None, base: str | None = None) -> dict:
         signed_in = p.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         signed_in = False
+    # The limit comes last: a project that can never run on Codex never waits.
     if not signed_in:
         out.update(kind="login", reason="Codex is not signed in (codex login)")
-    elif out.get("until", 0) > time.time():
-        out.update(
-            kind="limit", reason=f"ChatGPT usage window used up {limit_time(out)}"
-        )
     elif why := protection(out["bwrap"]):
         out.update(kind="protect", reason=why)
     elif wt and (why := ineligible(wt)):
         out.update(kind="project", reason=why)
+    elif out.get("until", 0) > time.time():
+        out.update(
+            kind="limit", reason=f"ChatGPT usage window used up {limit_time(out)}"
+        )
     else:
         out["available"] = True
     return out
