@@ -142,7 +142,11 @@ elif kind == ["issue", "view"]:
         with open(counter, "w") as f:
             f.write(str(k + 1))
         value = value[min(k, len(value) - 1)]
-    print(json.dumps({"state": value}))
+    # Like gh: only the fields asked for; every issue carries a label, as the
+    # parent of a judge loop's follow-ups must.
+    issue = {"state": value, "labels": [{"name": "enhancement"}]}
+    fields = args[args.index("--json") + 1].split(",")
+    print(json.dumps({k: issue[k] for k in fields if k in issue}))
 elif kind == ["pr", "list"]:
     if state.get("list_error"):
         sys.exit(state["list_error"])

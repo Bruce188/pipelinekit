@@ -1011,6 +1011,13 @@ def stopped(real):
     return sb
 
 
+def listed(sb, *numbers):
+    """List the follow-ups the next `leftovers --file` opens in the pull
+    request body, as finish requires (the fake gh numbers them from 101)."""
+    refs = ", ".join(f"#{n}" for n in numbers)
+    sb.state(pr=sb.pr(body=f"Closes #1\nFollow-ups: {refs}"))
+
+
 def test_merge_refuses_open_items_without_issues(stopped):
     sb = stopped
     assert "2 follow-ups without an issue" in ok(loop(sb, "finish"), 3).stdout
@@ -1065,10 +1072,10 @@ def test_a_later_item_completed_before_decided_needs_no_issue(stopped):
     sb = stopped
     later = dict(finding("L1", "nit"), role="general", judge="general", round=1)
     rewrite(sb, later=[dict(later, done=True)])
+    listed(sb, 101, 102)
     ok(loop(sb, "leftovers", "--file"))
     ok(loop(sb, "finish"))
     assert record(sb)["finished"]["issues"] == [101, 102]
-    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
     ok(sb.ship("merge", "--grace", "0"))
 
 
@@ -1094,6 +1101,7 @@ def stop_with_same_problem(sb, kind):
 def test_each_later_item_with_the_same_problem_needs_its_own_issue(real):
     sb = real
     assert "No open item waits for the owner" in stop_with_same_problem(sb, "none")
+    listed(sb, 101, 102, 103)
     ok(loop(sb, "leftovers", "--file"))
     report = ok(loop(sb, "finish")).stdout
     assert "Follow-up: #101 open item [general I1]" in report
@@ -1110,20 +1118,22 @@ def test_a_second_later_item_with_the_same_problem_can_wait_for_the_owner(real):
     sb = real
     stop = stop_with_same_problem(sb, "money")
     assert "Waits for the owner: [general L2] (money)" in stop
+    listed(sb, 101, 102, 103)
     ok(loop(sb, "leftovers", "--file"))
     report = ok(loop(sb, "finish")).stdout
     assert "Waits for the owner: [general L2] (money): missing check" in report
     assert record(sb)["finished"]["waits"] == ["general:L2"]
-    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102, #103"))
     assert "[general L2] (money)" in last_line(refused(sb, "judged", 3))
 
 
 def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped):
     sb = stopped
+    listed(sb, 101, 102)
     ok(loop(sb, "leftovers", "--file"))
     report = ok(loop(sb, "finish")).stdout
     assert "Follow-up: #101 open item [general I1]" in report
     assert "Follow-up: #102 open item [general I2]" in report
+    sb.state()
     why = last_line(refused(sb, "linked", 1))
     assert "#101" in why and "#102" in why
 
@@ -1147,6 +1157,7 @@ def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped
 )
 def test_a_follow_up_listed_with_a_closing_keyword_is_refused(stopped, body):
     sb = stopped
+    listed(sb, 101, 102)
     ok(loop(sb, "leftovers", "--file"))
     ok(loop(sb, "finish"))
     sb.state(pr=sb.pr(body=body))
@@ -1157,6 +1168,7 @@ def test_a_follow_up_listed_with_a_closing_keyword_is_refused(stopped, body):
 
 def test_a_follow_up_github_would_close_is_refused(stopped):
     sb = stopped
+    listed(sb, 101, 102)
     ok(loop(sb, "leftovers", "--file"))
     ok(loop(sb, "finish"))
     pr = sb.pr(body="Closes #1\nFollow-ups: #101, #102")
