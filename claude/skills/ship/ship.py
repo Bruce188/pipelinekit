@@ -47,7 +47,7 @@ try:
     from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_gates import *
     from ship_links import after_merge
-    from ship_open_work import park, parked_refusal, waiting
+    from ship_open_work import park, park_judge_stop, parked_refusal, waiting
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -399,7 +399,7 @@ def update_base(repo, base):
 
 
 def refusal(gates):
-    """The last line when a gate does not hold and nothing was changed."""
+    """The last line when a gate prevents a merge."""
     bad = [g for g in gates if g["state"] in ("fail", "pending")] or gates
     first = next((g for g in bad if g["stop"]), bad[0])
     rest = ", ".join(g["gate"] for g in bad if g is not first)
@@ -495,6 +495,9 @@ def cmd_merge(args, repo):
     print(render(repo, pr, gates))
     code = verdict(gates)
     if code:
+        if code == EXIT_STOP and not args.dry_run:
+            for line in park_judge_stop(repo, pr, gates):
+                print(line)
         print(refusal(gates))
         return code
     return finish(args, repo, pr)

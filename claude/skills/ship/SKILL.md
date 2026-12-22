@@ -100,7 +100,7 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 | `policy` | the project has not opted out; a `CLAUDE.md` it cannot read (a named pipe, a folder, a link to nothing) stops it and is named |
 | `release` | it is not a release (see "What stays with the user") |
 | `linked` | into the default branch: GitHub lists every issue the pull request names among those it closes; into another branch: no misspelt keyword, and names the release pull request that will close them, or in a stack the next pull request that carries the `Closes` lines on; fails when `gh` cannot answer |
-| `criteria` | every `- [ ]` line of the issues it closes (the body, and comments by whoever opened the issue) is ticked or names its follow-up issue (`#M`); a pull request that names no issue fails, `Part of #N` passes |
+| `criteria` | into the default branch, GitHub lists at least one issue the pull request closes. Into another branch, the gate checks the issues carried forward for a later merge. Each checklist item in the issue body or the author's comments is ticked or names its follow-up issue (`#M`) |
 | `review` | no review is required, requested or asking for changes |
 | `current` | the local commit is the pull request's head and nothing tracked is uncommitted |
 | `up-to-date` | the branch contains its base branch, fetched from the remote, and does not conflict with it; the reason names the base, the commits missing and the next command (see "Up to date with the base") |
@@ -117,7 +117,7 @@ The issues of a pull request are the number in its branch name (`<type>/<issue#>
 - The release pull request, from that branch into the default one, carries the `Closes` lines.
 - In a stack (`feat/5-b -> feat/4-a -> release/1 -> main`), when no pull request from the base into the default branch is open, the next pull request up the stack carries the `Closes` lines on, one hop per merge; only the last one, into the default branch, closes the issues.
 - When `/kit` warns that pull requests stacked on feature branches pile up, merge the bottom of the longest stack (the warning names it) before starting a new stack.
-- A pull request that does only part of its branch's issue says `Part of #N` (or `Refs #N`) instead of `Closes #N`. The `linked` gate passes and says the merge does not close it, and the helper carries no `Closes` line for it.
+- A pull request that does only part of its branch's issue says `Part of #N` (or `Refs #N`) instead of `Closes #N`. The `linked` gate passes and says the merge does not close it, and the helper carries no `Closes` line for it. To pass `criteria` on a merge into the default branch, the pull request must still close an issue.
 
 Into the default branch, the `linked` gate fails until GitHub lists every issue named, and says why for each one; after the merge the helper reads each one again for up to 15 seconds and names those still open. Into another branch, a misspelt keyword fails the gate too; after the merge the helper adds the missing `Closes` lines to the open release pull request when you opened it, and prints them for the user to add when someone else did or when none is open. It never merges, approves or marks that pull request ready.
 
