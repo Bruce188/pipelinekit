@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 
-concurrency:  # a newer push to the same pull request cancels the older run
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+concurrency:  # a newer push to the same pull request cancels the older run; every other run has a group of its own
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
