@@ -147,14 +147,14 @@ def read_areas(loop):
         if (
             not name
             or None in paths
-            or not all(r in ROLES or r == "all" for r in roles)
+            or not all(r in ALL_ROLES or r == "all" for r in roles)
         ):
             raise Exit(
                 2,
                 f"Refused: map.md line {number} is not an area line. "
                 "Next: write it as name | paths | roles, then loop.py brief.",
             )
-        areas.append((paths, set(ROLES) if "all" in roles else set(roles)))
+        areas.append((paths, set(ALL_ROLES) if "all" in roles else set(roles)))
     return areas
 
 
@@ -204,9 +204,10 @@ def missing_area_notes(loop):
 
 
 def roles_of(path, areas):
-    """The roles a changed file belongs to."""
+    """The roles a changed file belongs to. codex and strongest judge the whole
+    work, so every file belongs to them."""
     if areas is None:
-        return set(ROLES)
+        return set(ALL_ROLES)
     found, covered = set(), False
     for paths, roles in areas:
         if any(
@@ -214,7 +215,7 @@ def roles_of(path, areas):
         ):
             covered = True
             found |= roles
-    return found if covered else set(ROLES)
+    return found | set(EXTRA_ROLES) if covered else set(ALL_ROLES)
 
 
 def changed_names(ctx, commit):
@@ -294,7 +295,7 @@ def change_rows(loop):
     rows = []
     for line in loop_file(loop, "changes.md").split("\n"):
         hit = ROW.fullmatch(line.removesuffix("\r"))
-        if hit and hit.group(2) in ROLES:
+        if hit and hit.group(2) in ALL_ROLES:
             rows.append((int(hit.group(1)), hit.group(2), hit.group(3), hit.group(4)))
     return rows
 

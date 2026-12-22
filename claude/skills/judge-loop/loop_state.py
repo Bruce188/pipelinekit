@@ -400,6 +400,13 @@ def round_extras_ok(rnd, panel):
         and all(r in panel and v in READS for r, v in read.items())
     ):
         return False
+    for key in ("win", "risk"):
+        levels = rnd.get(key, {})
+        if not (
+            isinstance(levels, dict)
+            and all(r in panel and v in LEVELS for r, v in levels.items())
+        ):
+            return False
     skipped = rnd.get("skipped", {})
     if not (
         isinstance(skipped, dict)
@@ -534,6 +541,18 @@ def stack_fields_ok(st):
     )
 
 
+def tier3_ok(t3):
+    """The T3 record: empty, or the round that called T3 and why."""
+    if not isinstance(t3, dict):
+        return False
+    return not t3 or (
+        is_type(t3.get("round"), int)
+        and t3["round"] >= 1
+        and isinstance(t3.get("reasons"), list)
+        and all(is_type(r, str) for r in t3["reasons"])
+    )
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -542,7 +561,7 @@ def state_ok(st, kind, name, git):
     checks = [
         st["kind"] == kind and st["name"] == name and NAME.fullmatch(name),
         st["outcome"] in OUTCOMES,
-        st["panel"] and all(r in ROLES for r in st["panel"]),
+        st["panel"] and all(r in ALL_ROLES for r in st["panel"]),
         len(set(st["panel"])) == len(st["panel"]),
         st["panel_forced"] in ("", "single", "full"),
         st["agents"] in ("kit", "fallback"),
@@ -551,6 +570,7 @@ def state_ok(st, kind, name, git):
         not build or st["branch"],
         is_type(st.get("final", False), bool),
         skip_ok(st),
+        tier3_ok(st.get("tier3", {})),
     ]
     if not all(checks):
         return False
@@ -610,7 +630,8 @@ def state_ok(st, kind, name, git):
         if not panel_field_ok(st, rnd.get("panel")):
             return False
         judges = judges_of(st, rnd.get("panel"))
-        names = COMBINED if rnd.get("panel") == "combined" else ROLES
+        combined = rnd.get("panel") == "combined"
+        names = COMBINED + EXTRA_ROLES if combined else ALL_ROLES
         if not all(r in names and is_number(v) for r, v in scores.items()):
             return False
         if not all(is_type(v, str) for v in results.values()):
@@ -622,7 +643,7 @@ def state_ok(st, kind, name, git):
     for key, item in st["items"].items():
         role, _, item_id = key.partition(":")
         if (
-            role not in ROLES
+            role not in ALL_ROLES
             or not ITEM_ID.fullmatch(item_id)
             or not isinstance(item, dict)
             or item.get("judge", COMBINED[0]) not in COMBINED

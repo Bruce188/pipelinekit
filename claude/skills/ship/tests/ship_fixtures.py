@@ -118,6 +118,32 @@ elif kind == ["pr", "edit"]:
         body = f.read()
     with open(os.path.join(d, "edits.jsonl"), "a") as f:
         f.write(json.dumps({"number": args[2], "body": body}) + "\n")
+elif kind == ["issue", "view"] and args[-2:] == ["--json", "body"]:
+    if state.get("body_error"):
+        sys.exit(state["body_error"])
+    body = state.get("bodies", {}).get(args[2], "- [ ] it works")
+    print(json.dumps({"body": body}))
+elif kind == ["run", "list"]:
+    if state.get("run_error"):
+        sys.exit(state["run_error"])
+    branch = args[args.index("--branch") + 1]
+    runs = state.get("runs", {})
+    if branch in runs:
+        print(json.dumps(runs[branch]))
+        sys.exit()
+    import subprocess
+    def git(*more):
+        done = subprocess.run(["git", *more], capture_output=True, text=True)
+        return done.stdout.strip()
+    here = git("branch", "--show-current")
+    tip = "HEAD" if branch == here else "refs/remotes/origin/" + branch
+    sha = git("rev-parse", tip)
+    print(json.dumps([{"databaseId": 99, "headSha": sha, "status": "completed",
+                       "conclusion": "success", "url": "https://example.test/run/99"}]))
+elif kind == ["workflow", "run"]:
+    pass
+elif kind == ["pr", "list"] and "open" in args:
+    print(json.dumps(state.get("open_prs", [])))
 elif kind == ["issue", "view"]:
     if state.get("issue_error"):
         sys.exit(state["issue_error"])
@@ -368,6 +394,20 @@ class Sandbox:
             self.git("add", "--", path)
             self.git("commit", "-q", "-m", "chore: edit")
             self.git("push", "-q", "origin", branch)
+        self.state()
+
+    def on_main(self, rel, text):
+        """Commit a file on main, push it and bring the branch up to date."""
+        self.git("checkout", "-q", "main")
+        path = self.work / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "--", rel)
+        self.git("commit", "-q", "-m", "docs: project rules")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", BRANCH)
+        self.git("merge", "-q", "--no-edit", "main")
+        self.git("push", "-q", "origin", BRANCH)
         self.state()
 
     def advance_base(self):
