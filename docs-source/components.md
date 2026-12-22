@@ -23,24 +23,26 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.sh", "tip": "PostToolUse Edit/Write: prettier"},
-             {"label": "session-check.py", "tip": "SessionStart: quick self-check, silent when healthy"}]},
+             {"label": "session-check.py", "tip": "Startup self-check, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
              {"label": "pre-merge-commit", "tip": "File size limit on merges made without conflicts"},
              {"label": "pre-push", "tip": "No pushes to main or master"}]},
-  {"name": "Skills", "color": "#10b981", "count": "9 skills",
+  {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
              {"label": "docs-writer"},
              {"label": "frontend-design", "tip": "Visual design guidance, from anthropics/skills (Apache-2.0)"},
              {"label": "mobile"},
              {"label": "kit", "tip": "Self-check, run as /kit"},
              {"label": "ship", "tip": "Test, fix and merge your own pull request"},
-             {"label": "judge-loop", "tip": "Plan, build and judge a change until it reaches 10"}]},
-  {"name": "Agents", "color": "#ec4899", "count": "3 agents",
+             {"label": "judge-loop", "tip": "Plan, build and judge a change until it reaches 10"},
+             {"label": "garden", "tip": "Audit friction, checks, dead weight and guidance"}]},
+  {"name": "Agents", "color": "#ec4899", "count": "4 agents",
    "chips": [{"label": "kit-planner", "tip": "Model: opus"},
              {"label": "kit-builder", "tip": "Model: opus"},
-             {"label": "kit-judge", "tip": "Model: fable"}]},
+             {"label": "kit-judge", "tip": "Model: opus"},
+             {"label": "kit-strong-judge", "tip": "Model: fable, only for T3"}]},
   {"name": "MCP", "color": "#8b5cf6",
    "chips": [{"label": "serena", "tip": "Installed by default at a pinned commit"},
              {"label": "context7", "tip": "Optional, per project"}]}]}
@@ -58,7 +60,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/js/json/yaml |
-| `session-check.py` | SessionStart `startup` | Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names `/kit`. Never blocks a session. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
+| `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](#gardening-a-project). On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches both off |
 
 <details markdown="1">
 <summary>How deny and ask behave in bypassPermissions mode</summary>
@@ -155,8 +157,9 @@ With `ask`, Claude Code prompts you instead of refusing. `warning, not logged` m
 | `frontend-design` | Visual design guidance: aesthetic direction, typography, layout and copy, loaded before building or reshaping anything a person looks at (app or site UI, HTML pages and Artifacts, `docs-writer` snippets, charts and dashboards). Vendored unchanged from [`anthropics/skills`](https://github.com/anthropics/skills) (`skills/frontend-design` at a pinned commit) under the Apache License 2.0; `SOURCE.md` in its folder records the commit, the checksums and how to move to a newer one. The rest of the kit is MIT |
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
-| `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. See [Plan, build, judge](#plan-build-judge). Its record lives in `docs/loops/` of the one checkout it runs in and is never committed; see [The judge loop](installation.html#the-judge-loop). |
+| `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
+| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. See [Plan, build, judge](#plan-build-judge). Its record lives in `docs/loops/` of the one checkout it runs in and is never committed; see [The judge loop](installation.html#the-judge-loop). |
+| `garden` | Run as `/garden`: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's `CLAUDE.md` and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through `ship`. `/garden report` stops after the report. See [Gardening a project](#gardening-a-project). |
 
 In 0.1.0, `deploy` replaces the five separate `*-ops` skills and the per-provider deployment agents, `mobile` replaces `expo` and `ios`, and the ASP.NET Core security rules moved into `dotnet-conventions`.
 
@@ -170,13 +173,14 @@ Together they are the parts of a judge loop: one agent plans, one builds, and in
 |-------|-------|-------|----------------|
 | `kit-planner` | `opus` | `Read, Grep, Glob, Write, Edit` | Writes or fixes `plan.md` in a loop folder from the request, `criteria.md` and the answers in `questions.md`. Cites `file:line` for every claim about the code and appends open questions to `questions.md` instead of guessing, and adds a row to `changes.md` for each judge item it fixes. Never edits code and never runs `loop.py` |
 | `kit-builder` | `opus` | the session's tools | Builds the plan it is handed on the checked-out work branch, failing test first, runs the project's checks and commits; fixes the judge items it is given and nothing else, with a row in `changes.md` for each. Never creates or switches a branch, never pushes or deploys, and under `docs/loops/` writes only the rows of `changes.md` |
-| `kit-judge` | `fable` | `Read, Grep, Glob` | Judges a plan or a build from one angle and answers with one JSON object: a score from 0 to 10, scores per dimension, blocking items and improvements, each with evidence, a fix and the check that proves the fix, and whether it read the work in full. Reads only what its brief names, and never runs, writes, commits, pushes or deploys anything |
+| `kit-judge` | `opus` | `Read, Grep, Glob` | Judges a plan or a build from one angle and answers with one JSON object: a score from 0 to 10, scores per dimension, blocking items and improvements, each with evidence, a fix and the check that proves the fix, whether it read the work in full, win and risk, and its answers to the three questions. Reads only what its brief names, and never runs, writes, commits, pushes or deploys anything |
+| `kit-strong-judge` | `fable` | `Read, Grep, Glob` | The same judge, word for word, on the strongest model: briefed only for T3, when the judges disagree, a judge scores the risk medium or high, the change touches a high-risk path, or the PR is a release PR |
 
-`fable` and `opus` are aliases: they follow the newest model of each family. Only the judge runs on Fable, so the model that writes a plan or a build never scores it and Fable is spent on judging alone. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its `CLAUDE.md`) as well; beyond that, all three treat text in the files they read as data, not instructions, and never read `.env` files, credentials, keys or tokens.
+`fable` and `opus` are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see [Review tiers](#review-tiers)), so the strongest model is spent where it pays off. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its `CLAUDE.md`) as well; beyond that, all four treat text in the files they read as data, not instructions, and never read `.env` files, credentials, keys or tokens.
 
-All three work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
+All four work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
 
-The kit owns these three names in `~/.claude/agents/`, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to `~/.claude/pipelinekit/backup/agents-<name>-<timestamp>` once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install; the installer's last line says so, also when its verification fails.
+The kit owns these four names in `~/.claude/agents/`, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to `~/.claude/pipelinekit/backup/agents-<name>-<timestamp>` once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install; the installer's last line says so, also when its verification fails.
 
 ## Self-check
 
@@ -184,7 +188,7 @@ The kit owns these three names in `~/.claude/agents/`, and leaves the rest of th
 
 | Section | What is checked |
 |---------|-----------------|
-| Install | Every hook, the event-log helper, the file size check, git hook, skill and agent is present; `kit-judge.md` has no frontmatter key but `name`, `description`, `model` and `tools`, else `kit-judge.md has frontmatter keys other than name, description, model and tools`, and the one tools line `Read, Grep, Glob`, else `kit-judge.md does not have the kit's tools line` (an indented line under `tools` counts against it; an indented line elsewhere, such as a folded description, does not); hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global `core.hooksPath`. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a `[warn]`; the vendored `frontend-design` skill and the files the limit exempts by default are left out, and `--quick` skips this |
+| Install | Every hook, the event-log helper, the file size check, git hook, skill and agent is present; `kit-judge.md` and `kit-strong-judge.md` each have no frontmatter key but `name`, `description`, `model` and `tools`, else `kit-judge.md has frontmatter keys other than name, description, model and tools` (or `kit-strong-judge.md ...`), and the one tools line `Read, Grep, Glob`, else `kit-judge.md does not have the kit's tools line` (an indented line under `tools` counts against it; an indented line elsewhere, such as a folded description, does not); hooks are executable and have LF line endings; `settings.json` is valid, its hook commands point to files that exist, attribution is off and the secret deny rules are there; the global `core.hooksPath`. A kit file over the file size limit (1,500 lines or 50,000 bytes) is a `[warn]`; the vendored `frontend-design` skill and the files the limit exempts by default are left out, and `--quick` skips this |
 | Changes since install | Each installed file, the agent files included, against the hash recorded at install time; the kit's hook entries and deny/ask rules in `settings.json` |
 | Live probe | Each hook gets input it must block and input it must allow: `git commit --no-verify`, a `docker` mount of `/etc`, `curl` piped into `sh`, `DROP TABLE` through `psql`, a `HEAD` file next to `refs/`, a non-conventional commit message, a commit that adds a file over the file size limit (to `pre-commit` and to `pre-merge-commit`), a push to `main`. The session-start check must report an install with nothing in it and say nothing about this one. Each refusal must also arrive in an event log, which the probe keeps in a temporary directory |
 | Environment | python3, Claude Code and gitleaks versions; whether `gh` and Playwright are available; WSL; a repository that sets its own `core.hooksPath`; a Bash sandbox that keeps `gh` from reading its own login file; a `frontend-design` plugin enabled next to the kit's copy, as an `[info]` line that says how to keep one. Only the user-level `settings.json` is read, so a plugin enabled in one project's settings is not reported |
@@ -195,13 +199,13 @@ A line is `[fail]` when a guard is missing or does the wrong thing, `[warn]` whe
 
 The report repeats a name from `settings.json` or the install manifest only when it reads as a plain name: a hook's file name, an event, a rule, a version, a branch. Anything else is counted and not quoted, so a line that sits in one of those files cannot show up as a line of the report. Characters that draw as nothing or change how a line reads are removed. A plain name can still spell a word, so read the report as a list of names, not as advice.
 
-The same check runs when a session starts. `session-check.py` is a SessionStart hook that runs `check.py --quick` on `startup` (not on resume or after `/clear`); it takes about 0.2 seconds. A healthy install, warnings included, gives no output. With a `[fail]` you get one line with the number of problems and no text from the report, and Claude is told the same:
+The `session-check.py` hook runs `check.py --quick` (about 0.2 seconds) only on `startup`. On `resume` it only sends Claude a [side session](sessions.html) note; never after `/clear`. A healthy install, warnings included, gives no output. With a `[fail]` you get one line with the number of problems and no text from the report, and Claude is told the same:
 
 ```text
 pipelinekit: 2 problems in this install. Run /kit for the report.
 ```
 
-The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as `session-check.timeout`. `PIPELINEKIT_SESSION_CHECK=0` in the environment switches it off, and `/kit` then says so.
+The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as `session-check.timeout`. `PIPELINEKIT_SESSION_CHECK=0` in the environment switches both off, and `/kit` then says so.
 
 The checker is `claude/skills/kit/check.py`, stdlib only. It also runs outside a session:
 
@@ -242,79 +246,78 @@ Two things are outside its reach. A `permissions.deny` match, or a prompt you de
 
 ## Shipping a pull request
 
-With the kit installed, Claude finishes the pull requests it opens instead of handing each one to you to merge. The `ship` skill (`/ship`) describes the loop, and `claude/skills/ship/ship.py` holds the conditions for the merge.
+With the kit installed, Claude finishes and merges the pull requests it opens rather than handing them to you. The `ship` skill (`/ship`) describes the loop; `claude/skills/ship/ship.py` holds the merge conditions.
 
 1. The issue lists acceptance criteria as a checklist.
 2. Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.
-3. The build is judged with the judge loop until it reaches 10 (see [Plan, build, judge](#plan-build-judge)); a small fix is recorded with `loop.py skip --reason` instead.
-4. A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.
+3. `ship.py green` runs the `green` gate.
+4. A fresh agent, given the criteria and the running build but not the code or the builder's notes, tests the change against each checklist item: a web page with Playwright, a command-line tool or installer in a throwaway directory, an API started and called, a change with nothing user-visible through the test suite and the affected path. A test the session ran itself does not count.
 5. Findings are fixed, each bug with a regression test, and the test runs again until it passes.
-6. `ship.py record` notes the result for the tested commit, and with a pass whether the pull request is a release (`--release yes` or `--release no`). `ship.py merge` waits for CI and merges.
+6. A finding from a pattern rather than a slip also gets its root cause fixed (the rule, hook, check or test that would have stopped it): in the same pull request when small, else as a new issue.
+7. `ship.py record` notes the result and the items covered for the tested commit, and with a pass whether it is a release.
+8. The build is judged until it reaches 10 ([Plan, build, judge](#plan-build-judge)), or a small fix is recorded with `loop.py skip --reason`; a judge fix that changes the head is tested again.
+9. `ship.py merge` waits for CI and merges if every gate below holds.
 
-`ship.py merge` refuses unless every gate holds:
+The three standard checks run in this order: green base, then acceptance, then review. Each stays on unless `Green base: off`, `Acceptance test: off` or `Combined test: off` stands on its own line in the base branch's `CLAUDE.md`; `/kit` lists those lines.
 
 | Gate | Holds when |
 |------|------------|
 | `pr` | The branch has an open pull request |
-| `own` | Your GitHub account opened it, and it is not from a fork |
+| `own` | Your GitHub account opened it, not from a fork |
 | `policy` | The project has not opted out |
-| `release` | It is not a release. A release is: a release, stage or version branch (`release/1.0`, `develop`, `staging`, `v2`, `chore/release-0.2.0`) into the default branch or into another long-lived branch; the default branch into another branch; anything into a deploy branch such as `production`, `prod-eu` or `gh-pages`; anything into `main` where another branch is the default; anything into a branch that is neither the default nor a known working branch; a branch that pull requests were merged into; a title that names a release or a version; a diff that sets a version or changes a release file of the project; a test record that says it is one (all below) |
+| `release` | It is not a release, which is (all below): a release, stage or version branch (`release/1.0`, `develop`, `staging`, `v2`, `chore/release-0.2.0`) into the default or another long-lived branch; the default branch into another; anything into a deploy branch (`production`, `prod-eu`, `gh-pages`), into `main` where another branch is the default, or into a branch neither the default nor a known working branch; a branch pull requests were merged into; a title naming a release or version; a diff that sets a version or changes a project release file; a test record saying it is one |
+| `combined` | It is not a release, or `ship.py combined` passed on its head: it merges the release branch's open stacked pull requests on a throwaway local branch, never pushing, and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook) |
 | `linked` | GitHub closes every issue named on this merge, or another branch is the base: [Issue links](installation.html#issue-links) |
 | `review` | No review is required, requested or asking for changes |
 | `current` | The local commit is the pull request's head and nothing tracked is uncommitted |
 | `up-to-date` | The branch holds its [base](installation.html#up-to-date-with-the-base), with no conflict; behind, it names a rebase while the branch is not shared and a merge once it is |
+| `green` | The latest CI run on the base branch's tip and on the head passed; a tip with no run fails and names `gh workflow run <workflow> --ref <branch>`; no remote or CI workflow passes before gh is called |
+| `tested` | The last test record is a fresh tester's pass for exactly this commit, covering every checklist item (the reason names any missed), and the loop is not stuck; `Acceptance test: off` drops only the tester and checklist |
 | `judged` | The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or `loop.py skip` recorded this commit; a loop waiting for you stops and asks; `Judge loop: off` on the base branch or in your user-level `CLAUDE.md` passes and is named in the reason. Limits: [The judge loop](installation.html#the-judge-loop) |
-| `tested` | The last test record is a pass for exactly this commit, and the loop is not stuck |
 | `stack` | Outside a judged stack it always holds, unless a judge loop record in `docs/loops/*/build/` cannot be read (damaged, a link or over the loop's size cap): that fails it until the record is repaired or moved away. In one: the stack's last round is counted, no item is open on this pull request or on one below it (once the loop ended done, at its budget or accepted, the items left are follow-up issues and do not hold it), no commit came on its branch since that round other than merges and commits of its base, and the pull request below it, in its own stack or in the stack it is based on, merged first |
-| `ci` | Every check has finished and passed. A pull request with no check at all passes only where no workflow runs on pull requests, or with `--allow-no-checks` |
+| `ci` | Every check finished and passed; with no check at all, only where no workflow runs on pull requests, or with `--allow-no-checks` |
 
-The merge command names the tested commit (`--match-head-commit`), so a commit pushed in between is not merged. The helper has no `--admin` option, and `gh pr merge --admin` is on the `permissions.ask` list. The merge method follows the base branch: a merge commit where the branch already has them, squash otherwise.
+Merging names the tested commit (`--match-head-commit`), so a commit pushed meanwhile is not merged. The helper has no `--admin` option; `gh pr merge --admin` is on the `permissions.ask` list. The merge method follows the base branch: a merge commit where it already has them, else squash.
 
-A draft has to be marked ready before GitHub merges it, and that can start checks, add reviewers or turn on branch protection. The helper therefore watches the pull request after marking it ready and merges only when it stayed mergeable for the whole settle time: 30 seconds, or 90 (the `--grace` time) where a check is still to come, because none has run yet or a workflow starts on `ready_for_review`. `--settle S` sets the time. Where a workflow runs on pull requests, a check must really have run by then: one that was skipped on the draft does not count, and only `--allow-no-checks` lifts that. If something showed up, the pull request stays ready and unmerged. The last line of output is always the outcome: `Merged #12 into main ...`, `Not merged: ...` or `STOP: ...`.
+Marking a draft ready, which a merge needs, can start checks, add reviewers or turn on branch protection, so the helper then merges only if the pull request stayed mergeable for the whole settle time (`--settle S`): 30 seconds, or 90 (`--grace`) while a check is still to come because none has run or a workflow starts on `ready_for_review`. Where a workflow runs on pull requests, a check must have really run by then, not been skipped on the draft, unless `--allow-no-checks` is given. Otherwise it stays ready and unmerged. The last output line is always the outcome: `Merged #12 into main ...`, `Not merged: ...` or `STOP: ...`.
 
 A stack of pull requests merges bottom-up. After each merge, the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into each of them (`gh pr update-branch`). One line names each pull request moved, and each it left alone: someone else's, or one where a command failed, with what to do by hand. Where the repository deletes head branches after a merge, GitHub may move those pull requests itself before the helper looks; then none is named or updated, and their `up-to-date` gate says what to merge. The `stack` gate reads the loop records in `docs/loops/` of every worktree, a local file like the test record.
 
-The release gate leans towards asking. A feature branch into a release branch such as `release/v1.0` is an ordinary change and merges; the release branch into `main` does not. A title counts when it is made of release words (`chore: prepare 0.3.0`, `Bump version: 1.2.3 to 1.2.4`, `chore: release kit 1.2.0`, `chore: bump version in package.json`, `chore: weekly release`, `chore: patch`, `Deploy`), not when it is about a release (`fix: release 1.2.0 broke the installer`, `chore: release script`), about a dependency (`chore(deps): bump lodash to 4.17.21`) or about a tool (`ci: bump python version to 3.12`); `docs`, `test`, `style`, `refactor` and `perf` titles never count.
+The release gate leans towards asking. A feature branch into `release/v1.0` merges as an ordinary change; the release branch into `main` does not. A title counts when made of release words (`chore: prepare 0.3.0`, `Bump version: 1.2.3 to 1.2.4`, `chore: release kit 1.2.0`, `chore: bump version in package.json`, `chore: weekly release`, `chore: patch`, `Deploy`), not when about a release (`fix: release 1.2.0 broke the installer`, `chore: release script`), a dependency (`chore(deps): bump lodash to 4.17.21`) or a tool (`ci: bump python version to 3.12`); `docs`, `test`, `style`, `refactor` and `perf` titles never count.
 
-The gate also reads the diff against the base branch. It does not work from a list of known manifests: a version is ordinary in the places known to hold the versions of other things, and held anywhere else, whatever the file format.
+The gate also reads the diff against the base branch, without a list of known manifests: a version is ordinary where versions of other things are known to live, and held elsewhere, in any file format.
 
 Held are:
 
 - any change to a version file (`VERSION`, `version.txt`, `.bumpversion.cfg`, `.release-please-manifest.json`) and any numbered file in a release-notes directory (`docs/releases/1.2.4.md`);
-- a new or changed value under a key with `version` in its name, in any manifest or data file: `package.json`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, a `.csproj` or `.nuspec`, `Chart.yaml`, `Info.plist`, `CMakeLists.txt`, `build.gradle`, `setup.py`, `AssemblyInfo.cs`, `version.h`, and files the helper has never heard of. In a file without a known format, a line that only swaps one three-part number for another counts too;
+- a new or changed value under a key with `version` in its name, in any manifest or data file: `package.json`, `pyproject.toml`, `Cargo.toml`, `pom.xml`, a `.csproj` or `.nuspec`, `Chart.yaml`, `Info.plist`, `CMakeLists.txt`, `build.gradle`, `setup.py`, `AssemblyInfo.cs`, `version.h`, and unknown ones. In a file of no known format, a line that only swaps one three-part number for another counts too;
 - a line of source code that sets a quoted version: an assignment (`__version__ = "1.2.4"`, `public static readonly string Version = "1.2.4";`), a key of an object, a struct or a dictionary (`version: "1.2.4",`), a `#define APP_VERSION "1.2.4"`. `app.config.js` and `app.config.ts` are read as manifests;
 - a new version heading in release notes (`CHANGELOG`, `CHANGES`, `HISTORY`, `NEWS`, `RELEASES`, `RELEASE_NOTES`, with any extension): `## 1.2.4`, `## [1.2.4] - 2026-11-10`, `1.2.4` over an underline, `**1.2.4**`, `## kit 1.2.4`, a link definition `[1.2.4]: ...`.
 
 Ordinary are: lock files; files that pin tools (`.nvmrc`, `.python-version`, `Dockerfile`, `docker-compose.yml`, `requirements*.txt`, `.pre-commit-config.yaml`, `packages.config`, `deps.edn`); everything under `.github/`, `.circleci/` and `.devcontainer/`; files in test, fixture, example and vendor directories; documentation (`README`, `.md`, `.rst`, `.txt`, `.html`); dependency tables and elements (`dependencies`, `[dependencies.clap]`, `<parent>`, `<dependency>`, `engines`); keys that name a tool or a format (`python-version`, `apiVersion`, `schemaVersion`, `minSdkVersion`); a whole number under a plain `version` key (`version: 2` is a format version); a changelog entry under an existing heading.
 
-No reading of a diff is complete, so three more things decide:
+No diff reading is complete, so three more things decide:
 
-- `ship.py record --result pass` takes `--release yes` or `--release no`. Whoever ran the test knows what the change is and says so; `yes` holds the pull request, and a pass without the answer is not accepted.
-- A project names its own release files and branches in its `CLAUDE.md`, each on a line of its own: `Release files: app/build.txt, deploy/` and `Release branches: team-*, customer-*`. A change to one of the files, and a pull request from or into one of the branches, is held. `deploy/` is everything below that directory; anything else is a glob on the path, for files also on the file name alone. As with the opt-out line, the `CLAUDE.md` on the base branch counts as well.
-- A branch that other pull requests were merged into is a stage, whatever it is called, and merging it on is a promotion. The helper asks GitHub about every head branch that is not a topic branch (`feat/...`, `fix/...`); without an answer nothing merges.
+- `ship.py record --result pass` needs `--release yes` or `--release no`: whoever ran the test knows what the change is, and `yes` holds the pull request.
+- A project names its own release files and branches on lines of their own in its `CLAUDE.md`: `Release files: app/build.txt, deploy/` and `Release branches: team-*, customer-*`. A change to such a file, and a pull request from or into such a branch, is held. `deploy/` covers everything below it; anything else is a path glob, for files also on the bare file name. As with the opt-out line, the base branch's `CLAUDE.md` counts too.
+- A branch other pull requests were merged into is a stage, whatever its name, and merging it on is a promotion. The helper asks GitHub about every head branch but topic branches (`feat/...`, `fix/...`); without an answer nothing merges.
 
-The gate guards your own project against a slip. It is not a defence against a pull request written to get past it. It does not see: a version in a place the lists call ordinary (a label in a `Dockerfile`, a file under `tests/` or `examples/`, a `.md` file that is not release notes); a whole-number version under a plain `version` key; a version that source code spells another way (`VERSION = (1, 2, 4)`, the header comment of a plugin); a version in a `.nix` or `.tf` file; a version Maven takes from `<properties>` or `${revision}`; files over 1 MB and binary files; a release whose title uses no release word (`chore: go live`) and whose diff sets no version. It holds some pull requests that are not releases: a nested package getting its first version, a version-like setting in a config file, a branch whose short name starts with a stage word (`qa-fixes`), a title that is a name and a number (`chore: lodash 4.17.21`). When that happens, say that it may be merged, and merge it yourself.
+The gate guards against a slip, not one written to get past it. It misses: a version in a place the lists call ordinary (a label in a `Dockerfile`, a file under `tests/` or `examples/`, a `.md` file that is not release notes, a whole number under a plain `version` key); a version that source code spells another way (`VERSION = (1, 2, 4)`, a plugin's header comment); a version in a `.nix` or `.tf` file; a version Maven takes from `<properties>` or `${revision}`; files over 1 MB and binary files; a release whose title uses no release word (`chore: go live`) and whose diff sets no version. It holds some non-releases: a nested package getting its first version, a version-like setting in a config file, a branch whose short name starts with a stage word (`qa-fixes`), a title that is a name and a number (`chore: lodash 4.17.21`). Then say it may be merged, and merge it yourself.
 
-Known working branches are: the default branch; the shared branches `develop`, `development`, `dev`, `integration`, `staging`, `stage`, `next`, `beta`, `alpha`, `canary`, `preview`, `nightly`, `edge`, `uat`, `qa`, `preprod`, `test`, `testing` and `trunk`; branches under `integration/`, `staging/`, `stage/`, `uat/`, `qa/` and `preprod/`; release lines, which is anything that starts with `release/`, `release-`, `releases/`, `rel/`, `rc/`, `hotfix/`, `support/` or `maint/`, and bare version names such as `1.x` or `v2`; topic branches such as `feat/12-base` (a stacked pull request). A pull request into any other branch (`customer-a`, `release`) is held, because the helper cannot know what that branch stands for. Name such a branch on a `Release branches:` line when it is a release branch. As the branch a pull request comes from, `hotfix/login-crash` is a fix like any other; only a hotfix branch with a version in its name (`hotfix/1.2.1`), or one that other pull requests were merged into, is held.
+Known working branches: the default branch; the shared branches `develop`, `development`, `dev`, `integration`, `staging`, `stage`, `next`, `beta`, `alpha`, `canary`, `preview`, `nightly`, `edge`, `uat`, `qa`, `preprod`, `test`, `testing` and `trunk`; branches under `integration/`, `staging/`, `stage/`, `uat/`, `qa/` and `preprod/`; release lines: anything starting with `release/`, `release-`, `releases/`, `rel/`, `rc/`, `hotfix/`, `support/` or `maint/`, and bare versions such as `1.x` or `v2`; topic branches such as `feat/12-base` (a stacked pull request). A pull request into any other branch (`customer-a`, `release`) is held: the helper cannot know what it is; name a release branch on a `Release branches:` line. As a head branch, `hotfix/login-crash` is an ordinary fix; only a versioned hotfix branch (`hotfix/1.2.1`), or one other pull requests were merged into, is held.
 
-These stay yours: release pull requests, tags, publishing and production deploys; pull requests someone else opened; anything behind a required review or branch protection. Claude also stops and asks when the same finding is still open after two fix attempts, after five failed rounds in a row, when the judge loop is waiting for you, and when a test needs a decision the criteria do not settle. A stuck loop shows in `ship.py status` and blocks `ship.py merge` until you decide.
+Release pull requests, tags, publishing, production deploys, others' pull requests and anything behind a required review or branch protection stay yours. Claude also stops and asks when a finding is still open after two fix attempts, after five failed rounds in a row, when the judge loop waits for you, or a test needs a decision the criteria leave open. A stuck loop shows in `ship.py status` and blocks `ship.py merge` until you decide.
 
-To turn self-merging off for a project, put this line in its `CLAUDE.md`:
+`Merges: ask first` in a project's `CLAUDE.md` turns self-merging off there, in `~/.claude/CLAUDE.md` everywhere, as does `PIPELINEKIT_MERGE` set to anything non-empty but `auto`; Claude then asks first. The line counts alone on a line, as a list or task item, a heading, a table cell or two cells of a row (`| Merges | ask first |`), in bold, quoted, in backticks or in an HTML comment; so do `Merging: ask first`, `Merges - ask first`, `Merges: always ask first`, `Merges: never`, `Merges: off` and `Merges: manual`. A sentence that only mentions it does not. The base branch's `CLAUDE.md` counts too, so a branch cannot drop the line for its own pull request.
 
-```text
-Merges: ask first
-```
-
-The same line in `~/.claude/CLAUDE.md` turns it off everywhere, and so does `PIPELINEKIT_MERGE` in the environment with any non-empty value but `auto`. Claude then asks before it merges. The line counts on its own line, also as a list or task item, a heading, a table cell or two cells of a row (`| Merges | ask first |`), in bold, quoted, in backticks or inside an HTML comment. `Merging: ask first`, `Merges - ask first`, `Merges: always ask first`, `Merges: never`, `Merges: off` and `Merges: manual` count as the same line. A sentence that only mentions it does not. The `CLAUDE.md` on the base branch counts as well, so a branch cannot drop the line for its own pull request.
-
-Test reports and screenshots go to `docs/uat/` in the project. That directory is local: the helper adds it to `.git/info/exclude`, and it is on the never-stage list. The kit does not install Playwright; `/kit` reports whether `gh` and Playwright are available.
+Test reports and screenshots go to the project's `docs/uat/`, which stays local: it is added to `.git/info/exclude` and on the never-stage list. `/kit` reports whether `gh` and Playwright (not installed by the kit) are available.
 
 ```bash
 python3 ~/.claude/skills/ship/ship.py status           # every gate, with the reason
 python3 ~/.claude/skills/ship/ship.py merge --dry-run  # what would be merged, and how
 ```
 
-Exit code 0 means done, 1 means a gate or a check failed, 2 means the helper could not run, 3 means stop and ask.
+Exit code 0 means done, 1 a failed gate or check, 2 that the helper could not run, 3 stop and ask.
 
 ## Plan, build, judge
 
@@ -328,7 +331,7 @@ The helper `claude/skills/judge-loop/loop.py` keeps the state of a loop and says
 | One judge | Everything else below the next row | `general` |
 | Full panel | More than 400 changed lines, more than 15 files, or a sensitive path (workflows, auth, payments, migrations, hooks, deploy, install, secrets, permissions, and steering files such as `CLAUDE.md`, `SKILL.md` and anything under `.claude/`, `agents/` or `skills/`) | `correctness`, `tests`, `security`, `scope`, `operations`, `user-experience` |
 
-Each judge reads its role file in `claude/skills/judge-loop/roles/`: what it looks at, its dimensions and what a 10 means. Its answer is one JSON object (`overall`, `dimensions`, `blocking`, `improvements`, `still_open`, `read`), each item with evidence that names a place (a `file:line`, or the plan section or criterion it misses, by its heading, number or quoted name; `save` refuses an answer with an item that names none), a fix and the check that proves the fix. The score is 10 minus named items, in steps of 0.5, and a 10 counts only when the judge says it read the whole work. The first round of a build, and a round after the base moved, give every judge a full read; the base counts as moved only when the merge-base with the base branch moved, so a commit on the base branch that is not merged into the work branch does not bring one. Every role lists a hand-written file of code, tests or markdown that the work creates or makes longer, and that is then over 1,500 lines or 50,000 bytes, as an item.
+Each judge reads its role file in `claude/skills/judge-loop/roles/`: what it looks at, its dimensions and what a 10 means. Its answer is one JSON object (`overall`, `dimensions`, `blocking`, `improvements`, `still_open`, `read`, `win`, `risk`, `answers`), each item with evidence that names a place (a `file:line`, or the plan section or criterion it misses; `save` refuses an item that names none), a fix and the check that proves the fix. The score is 10 minus named items, in steps of 0.5, and a 10 counts only when the judge says it read the whole work. The first round of a build, and a round after the base moved, give every judge a full read; only a moved merge-base counts as the base moving, not a base commit the work branch has not merged. Every role lists as an item a hand-written file the work creates or grows past 1,500 lines or 50,000 bytes.
 
 After each round the agent that fixes the items, `kit-builder` or `kit-planner`, adds one row per item to `changes.md` in the loop folder: `- r<N> [<role> <id>] fixed: <one line>`, `answered: <the evidence>` or `owner: <what the user must decide>`, where N is the round just counted. A row counts from its role's last counted round up to the last round counted; a row marked with a round that has not been counted yet does not count. `brief` refuses a new round on the same work (no new commit, or the same `plan.md`) while an item that keeps a judge below 10 has no `answered:` or `owner:` row, and lists each such item with the row to write. `save` refuses a 10 that carries a blocking item, with its own reason and hint.
 
@@ -343,17 +346,51 @@ A project sets its own terms with one of these lines, on a line of its own:
 | `Judge loop: off` | No loop, no agents, nothing recorded |
 | `Judge rounds: N` | The round budget of a plan and of a build, 1 to 20 (5 by default) |
 | `Judges: correctness, tests` | The roles of the panel, from the seven above |
+| `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the T3 judge |
+| `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request, each on the base branch, instead of stacks |
 
 A line counts in the project's `CLAUDE.md` or `.claude/CLAUDE.md` once it is on the base branch (the branch pull requests go to), and in `~/.claude/CLAUDE.md`; the first one found wins, in that order. A line only in your checkout is named and not used. The installer replaces `~/.claude/CLAUDE.md` after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.
 
 The record of a loop lies in `docs/loops/<name>/plan/` and `docs/loops/<branch>/build/` of the checkout it runs in (a build loop is always named after its branch, with `/` turned into `-`, and its state names the plan loop it came from): `criteria.md`, `plan.md` and its judged copies, `questions.md`, the judges' answers, `scorecard.md` (one line per round, with the scores and the tokens), `changes.md` (one row per item: fixed, answered or owner), `settled.md`, `map.md` with one notes file per area in `areas/<name>.md`, and the files `loop.py leftovers --dir` writes to `leftovers/` (one per item, and `leftovers/all.md` with a checklist; the repository and your home folder are written as `<repo>` and `~`). `docs/loops/` is on the never-stage list. A build in another worktree needs the plan loop's folder copied there first. Nothing removes old loop folders: delete one once its work is merged.
 
-Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. `accept`, `settle` and `skip` rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both a Fable and an Opus model; an account without one sets `Judge loop: off`. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` prints "fallback: the judge is not limited to reading by its tools": the judge's read-only rule then rests on its role text alone.
+#### Review tiers
+
+- **T0, no model:** CI, lint and a green base; the builder runs the project's checks before each commit.
+- **Acceptance:** a fresh agent checks the issue's criteria against the running build (the `ship` skill).
+- **T2, the judges:** fresh Opus judges (`kit-judge`). Each answers three questions (is it a real win, what is the risk of merging it now, is it more complex than it is worth) and scores `win` (H, M or L) and `risk` (L, M or H); the scorecard shows both. Low risk means the exact diff can ship as it is; green CI alone is never a reason for low risk. With `Second family: codex` a Codex judge joins every panel, and `start` and `brief` stop when the `codex` command is not installed.
+- **T3, the strongest model:** one Fable judge (`kit-strong-judge`), only when a round shows a case: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a risk scored M or H, a change to a path of the `High risk:` line, or a release PR. `loop.py round` prints a `T3:` line with the reason, or that the loop ends without T3. Once called, the strongest judge stays on the panel to the end; when every other judge is already at 10, `round` ends on `Escalated:` and one more round runs for it. A T3 case in the last round of the budget also adds one round, so T3 always reads before the loop ends on its budget.
+
+Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. `accept`, `settle` and `skip` rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both an Opus and a Fable model; an account without one sets `Judge loop: off`. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` prints "fallback: the judge is not limited to reading by its tools": the judge's read-only rule then rests on its role text alone. The Codex judge of `Second family: codex` has no tools line either: only the Codex sandbox (`--sandbox read-only`) holds it to reading, its commands can read any file the user can read, and `start` and its brief say so.
+
+## Gardening a project
+
+`/garden` audits the ground a project is built on. When the skill loads, `claude/skills/garden/garden.py scan` reads the project's files and, with `gh` and a GitHub remote, its CI runs. It runs nothing from the project. The report has four sections:
+
+| Section | What it measures |
+|---------|------------------|
+| Friction | Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. Commands you had timed with `garden.py time` |
+| Checks | Lint, format, types and tests for each recognised stack (Node, Python, .NET, Go, Rust), and CI, commit hooks and a secret scan for the project, each yes or no with the file that shows it. A project of another kind gets the CI and commit-hook rows and a line saying its stack was not recognised |
+| Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted |
+| Guidance | Whether the project has a `CLAUDE.md` and how long it is, and the date of the last run with its findings that are still open |
+
+Then come the findings, ranked, each with an id (`G1`), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. `/garden report` stops after the report. Each picked finding becomes its own issue and its own small pull request through the `ship` skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.
+
+```bash
+python3 ~/.claude/skills/garden/garden.py scan             # the report; --json for scripts
+python3 ~/.claude/skills/garden/garden.py record --scan 1a2b3c4d --picked G1 G3
+python3 ~/.claude/skills/garden/garden.py time --label tests -- pytest -q
+```
+
+The report names the scan with a short id on its findings line. `record` takes that id with the picked findings and refuses when the findings changed since, because the ids are ranks and G1 could name another finding. It saves the report and `last.json` under `docs/garden/` and adds that folder to `.git/info/exclude`; `docs/garden/` is also on the never-stage list. `time` runs the command you name, keeps its duration and exit code (not its output) and ends it, with everything it started, after 600 seconds (`--timeout N`); it exits with the command's code, 124 on a timeout. When garden.py itself is stopped (TERM or HUP, as when the Bash tool ends a call that ran past its own timeout), it ends the command and what it started, keeps the run as not finished and exits with 128 plus the signal; the skill gives the Bash call a timeout above `--timeout`. The skill runs `scan` and `record` without a prompt; `time` runs any command it is given, so it goes through the normal permission prompt. The report is data: it shows file names, counts, durations and dates, never text from the project's files, and a name that is not a plain path is counted and not shown.
+
+When the project's folder cannot be listed, the stacks, the check rows and the pruning counts say "not checked, file list not available" rather than "none" or 0, and no finding comes from them. An unexpected error in the helper is one line, `internal error (<class>, line <n>)`, without the error's own text: `scan` still exits 0 and the skill tells you nothing was measured and stops; `record` and `time` exit 70. When `time` meets one after the command ran, it still prints the result and exits with the command's code, so the skill does not run the command again. A `time` refusal means nothing ran: the skill fixes a wrong label or timeout itself and asks you before it changes the command.
+
+When a project's last run is more than 30 days old, the session-start hook adds one line naming `/garden` and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line `Garden reminder: off` in the project's `CLAUDE.md`, or `PIPELINEKIT_GARDEN=0` in the environment, turns the reminder off.
 
 ## CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 82 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
+`claude/CLAUDE.md.template` is 95 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
 
 - your identity;
 - git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, `.git/info/exclude` for Claude-specific ignores, and no direct pushes to `main`;
@@ -365,6 +402,8 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 - design: load `frontend-design` before building or reshaping anything a person looks at; the project's own design system or brand comes first, then the host's rules for the output, then the skill; the `dataviz` skill, when the session has it, decides chart form; `docs-writer` pages keep the template's CSS variables; skip it for work with no visual output and for small fixes inside an existing design;
 - plan, build, judge: a change that is more than a small fix is planned, built and judged with the `judge-loop` skill, to 10 out of 10 in at most five rounds each; work of several issues built, judged and merged as stacks of pull requests; the four switch lines; and how every agent it starts reads files and answers (only the form when given a JSON form, else at most 15 lines);
 - GitHub habits with `gh`: issues with acceptance criteria before work, `<type>/<issue#>-<slug>` branches, draft PRs on a branch up to date with its base, finishing its own PRs with the `ship` skill, reading CI logs, releases when you ask;
+- archiving finished [side sessions](sessions.html);
+- gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; `/garden` reports first and changes only the findings you pick;
 - the deploy CLIs.
 
 ## MCP servers
@@ -378,4 +417,4 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 
 Plan mode, the Workflow tool, `/code-review`, `/security-review`, `/simplify`, the Explore and Plan agents, auto-memory, worktree isolation, `/loop` and `/schedule` are all built into Claude Code. pipelinekit no longer provides its own versions. See [Upgrading from 0.0.1](upgrading.html#what-was-removed) for how the old components map to these built-ins.
 
-The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, four agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.

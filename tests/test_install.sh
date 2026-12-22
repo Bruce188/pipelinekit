@@ -59,18 +59,18 @@ test ! -e "$T/win"
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
-for a in kit-planner kit-builder kit-judge; do
+for a in kit-planner kit-builder kit-judge kit-strong-judge; do
   grep -qF "$a" <<<"$help"
 done
 
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
-grep -qF '[install] copied 9 skills' "$T/install2.out"
+grep -qF '[install] copied 10 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
-grep -qF "[install] copied $n_skills skills, 3 agents, " "$T/install2.out"
+grep -qF "[install] copied $n_skills skills, 4 agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
 [ "$(tail -n 1 "$T/install2.out")" = \
-  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge)" ]
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)" ]
 
 python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
@@ -94,18 +94,22 @@ assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
+assert start["matcher"] == "startup|resume"
+assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
 ls "$CLAUDE_HOME"/settings.json.bak-* >/dev/null
 test -f "$CLAUDE_HOME/projects/keep/f"
 for s in dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship \
-         judge-loop; do
+         judge-loop garden; do
   test -f "$CLAUDE_HOME/skills/$s/SKILL.md"
 done
 test -x "$CLAUDE_HOME/skills/ship/ship.py"
 test -x "$CLAUDE_HOME/skills/judge-loop/loop.py"
+test -x "$CLAUDE_HOME/skills/garden/garden.py"
+# The garden scan runs anywhere, a git repository or not, and changes nothing.
+(cd "$T" && python3 "$CLAUDE_HOME/skills/garden/garden.py" scan | grep -qx '## Pruning')
 # Outside a git repository the judge-loop helper refuses (exit 2).
 rc=0
 (cd "$T" && python3 "$CLAUDE_HOME/skills/judge-loop/loop.py" status) >/dev/null 2>&1 || rc=$?
@@ -116,11 +120,18 @@ done
 grep -q 'Merges: ask first' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Design' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Plan, build, judge' "$CLAUDE_HOME/CLAUDE.md"
+grep -qx '## Gardening' "$CLAUDE_HOME/CLAUDE.md"
 # The helper starts from its installed place and says why it cannot go on.
 (cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep -q 'not inside a git repository')
 # Its modules come along, and running it leaves no cache file in the install.
 for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
 test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
+# The standard checks come with the install, with no setting to turn them on.
+for f in ship/ship_checks.py ship/ship_combined.py judge-loop/loop_green.py kit/check_project.py; do
+  test -f "$CLAUDE_HOME/skills/$f" || { echo "test_install: $f not installed" >&2; exit 1; }
+done
+python3 "$CLAUDE_HOME/skills/ship/ship.py" green --help >/dev/null
+python3 "$CLAUDE_HOME/skills/ship/ship.py" combined --help >/dev/null
 test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
@@ -130,7 +141,7 @@ test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
 test -f "$CLAUDE_HOME/agents/other.md"
 [ "$(cat "$CLAUDE_HOME/agents/other.md")" = "mine" ]
-for a in kit-planner.md kit-builder.md kit-judge.md; do
+for a in kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md; do
   test -f "$CLAUDE_HOME/agents/$a"
   test ! -L "$CLAUDE_HOME/agents/$a"
   cmp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
@@ -167,6 +178,12 @@ PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# On resume only Claude gets a reminder.
+echo '{"source":"resume"}' | "$CLAUDE_HOME/hooks/session-check.py" | python3 -c '
+import json, sys
+out = json.load(sys.stdin)
+assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in out
+'
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
@@ -217,6 +234,15 @@ for key in 'Judge loop:' 'Judges:' 'Stacks:'; do
 done
 [ "$(grep -c 'had the line' "$T/install6.out")" -eq 3 ] ||
   { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
+# The tier keys, which the loop also reads at user level.
+printf 'Second family: codex\n- high risk: claude/hooks/\n' > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
+for key in 'Second family:' 'High risk:'; do
+  grep -qF "had the line '$key'" "$T/install7.out" ||
+    { echo "test_install: no warning for the line '$key'" >&2; exit 1; }
+done
+[ "$(grep -c 'had the line' "$T/install7.out")" -eq 2 ] ||
+  { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
 
 # verify notices a hook that is present but cannot start (CRLF checkout).
 G="$CLAUDE_HOME/hooks/bash-guard.py"
@@ -265,7 +291,7 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home passed verify" >&2; exit 1; }
   [ "$rc" -ne 0 ] || { echo "test_install: a failed verification exited 0 in the $3 home" >&2; exit 1; }
   [ "$(tail -n 1 "$T/$3.out")" = \
-    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge)" ] ||
+    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)" ] ||
     { echo "test_install: no closing line after a failed verification in the $3 home" >&2; exit 1; }
   grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
     { echo "test_install: no warning for the $3 home" >&2; exit 1; }
