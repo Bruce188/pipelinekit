@@ -120,6 +120,7 @@ OVER_SIZE = "over 200 kB"
 NOT_HALF_STEP = "not a step of 0.5"
 BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
+WRONG_COMMIT = "not the judged commit the brief names"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -140,6 +141,7 @@ WHY_PHRASES = (
     NOT_HALF_STEP,
     BELOW_NO_ITEM,
     TEN_NOT_FULL,
+    WRONG_COMMIT,
 )
 # The reasons of `round` that name no field.
 NO_RESULT = "no result saved"

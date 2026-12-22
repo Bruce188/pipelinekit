@@ -12,6 +12,7 @@ from loop_fixtures import (
     NAME,
     SHA_A,
     WHICH,
+    brief_of,
     ends,
     item,
     loop,
@@ -554,11 +555,12 @@ def test_save_stores_the_answer_byte_for_byte(sb):
     sb.run("brief")
     first = (
         b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": '
-        b'[{"id": "I1", "problem": "p", "evidence": "e", "fix": "f", "check": "c"}]}\n'
+        b'[{"id": "I1", "problem": "p", "evidence": "e", "fix": "f", "check": "c"}], '
+        b'"commit": "' + sb.head().encode() + b'"}\n'
     )
     assert sb.save("general", first).code == 0
     assert sb.stored("general").read_bytes() == first
-    second = obj(overall=8)
+    second = obj(overall=8, commit=sb.head())
     assert sb.save("general", second).code == 0
     assert sb.stored("general").read_bytes() == second
     run = sb.save("tests", VALID)
@@ -680,14 +682,14 @@ def test_two_saves_at_the_same_time(sb):
     sb.start_build()
     sb.run("brief")
     state = (sb.loopdir() / "state.json").read_bytes()
-    sb.answer("general", result(10))
-    sb.answer("tests", result(9))
+    general = sb.answer("general", result(10)).read_bytes()
+    tests = sb.answer("tests", result(9)).read_bytes()
     procs = [sb.spawn("save", role) for role in ("general", "tests")]
     for proc in procs:
         out, err = proc.communicate(timeout=60)
         assert proc.returncode == 0, (out, err)
-    assert sb.stored("general").read_bytes() == result(10)
-    assert sb.stored("tests").read_bytes() == result(9)
+    assert sb.stored("general").read_bytes() == general
+    assert sb.stored("tests").read_bytes() == tests
     assert (sb.loopdir() / "state.json").read_bytes() == state
 
 
@@ -749,11 +751,12 @@ def test_a_moved_base_is_named_before_the_stale_results(sb):
 def test_brief_again_without_a_change_keeps_the_results(sb):
     sb.start_build()
     sb.run("brief")
-    assert sb.save("general", 9).code == 0
+    answer = sb.answer("general", result(9)).read_bytes()
+    assert sb.run("save", "general").code == 0
     run = sb.run("brief")
     assert run.code == 0
     assert not any(line.startswith("The work changed") for line in run.lines)
-    assert sb.stored("general").read_bytes() == result(9)
+    assert sb.stored("general").read_bytes() == answer
     assert sb.run("round").code == 1
 
 
@@ -917,3 +920,58 @@ def test_round_refuses_an_edited_plan(sb, which):
     assert run.code == 2
     assert run.last.startswith(BRIEF)
     assert sb.rounds("plan", "p1") == 0
+
+
+# The judged commit ------------------------------------------------------------
+
+SHA_B = "b" * 40
+WRONG = "commit: not the judged commit the brief names"
+
+
+def test_a_build_result_names_the_judged_commit():
+    for data, reason in ((obj(), "commit: missing"), (obj(commit=SHA_A), WRONG)):
+        with pytest.raises(loop.NoScore) as err:
+            loop.check_result(data, "general", commit=SHA_B)
+        assert err.value.reason == reason
+        assert reason.split(": ", 1)[1] in loop.WHY_PHRASES
+    assert loop.check_result(obj(commit=SHA_B), "general", commit=SHA_B)
+    # a plan round names no commit: the field is not read
+    assert loop.check_result(obj(), "general")
+    assert loop.check_result(obj(commit="anything"), "general")
+
+
+def test_a_build_brief_names_the_judged_commit_and_a_plan_brief_none(sb):
+    sb.start_build()
+    run = sb.run("brief")
+    prompt = brief_of(run, sb.state()["panel"][0], 1)[1]
+    assert f"The judged commit: {sb.head()}" in prompt
+    sb.start_plan()
+    run = sb.run("brief", "--kind", "plan", "--name", "p1")
+    prompt = brief_of(run, sb.state("plan", "p1")["panel"][0], 1)[1]
+    assert not [line for line in prompt if line.startswith("The judged commit")]
+
+
+def test_a_build_round_stores_the_judged_commit(sb):
+    sb.start_build()
+    head = sb.head()
+    assert sb.run("brief").code == 0
+    for data, reason in ((nine("I1", commit=SHA_A), WRONG), (nine("I1"), "commit")):
+        sb.answer("general", data, stamp=False)
+        run = sb.run("save", "general")
+        assert run.code == 3 and reason in run.last, run
+    sb.answer("general", nine("I1", commit=head), stamp=False)
+    assert sb.run("save", "general").code == 0
+    assert sb.run("round").code == 1
+    assert sb.state()["rounds"][-1]["commit"] == head
+    assert json.loads(sb.stored("general", n=1).read_bytes())["commit"] == head
+
+
+def test_a_round_briefed_before_the_commit_line_needs_no_commit(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    st = sb.state()
+    del st["pending"]["sha_line"]
+    sb.put_state(st)
+    sb.answer("general", nine("I1"), stamp=False)
+    assert sb.run("save", "general").code == 0
+    assert sb.run("round").code == 1

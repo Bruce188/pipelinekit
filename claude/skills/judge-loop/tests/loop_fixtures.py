@@ -104,6 +104,23 @@ def result(overall=10, blocking=(), improvements=(), **extra):
     return json.dumps(data).encode()
 
 
+def stamped(data, pending):
+    """data with the judged commit of a build round added, as a judge adds it."""
+    if not pending.get("sha_line"):
+        return data
+    try:  # a byte order mark is left alone: it makes the answer no score
+        answer = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return data
+    if not isinstance(answer, dict) or not answer or "commit" in answer:
+        return data
+    # Put in after the opening brace; every other byte stays as it was.
+    at = data.index(b"{") + 1
+    extra = f'"commit": "{pending["commit"]}", '.encode()
+    pad = len(data) - len(data.rstrip(b" "))  # a padded answer keeps its size
+    return data[:at] + extra + data[at : len(data) - min(pad, len(extra))]
+
+
 class Run:
     def __init__(self, code, out, err=""):
         self.code = code
@@ -305,8 +322,12 @@ class Sandbox:
     def pending(self, kind="build", name=None):
         return self.state(kind, name)["pending"].get("round", 0)
 
-    def answer(self, role, data, kind="build", name=None, n=None):
+    def answer(self, role, data, kind="build", name=None, n=None, stamp=True):
+        """Write a judge's answer. A build answer that is one JSON object
+        without "commit" gets the commit its brief names, unless stamp=False."""
         n = n or self.pending(kind, name)
+        if stamp and kind == "build":
+            data = stamped(data, self.state(kind, name)["pending"])
         path = self.loopdir(kind, name) / "judge" / "in" / f"r{n}_{role}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
@@ -360,8 +381,8 @@ class Sandbox:
         self.on_base("CLAUDE.md", f"Judges: {roles}\n")
 
 
-def nine(*ids, blocking=()):
-    return result(9, blocking=blocking, improvements=ids)
+def nine(*ids, blocking=(), **extra):
+    return result(9, blocking=blocking, improvements=ids, **extra)
 
 
 def plan_stage(sb, name="p1"):

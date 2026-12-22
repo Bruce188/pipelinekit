@@ -36,12 +36,13 @@ def _text(item, key, field):
     return value
 
 
-def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
+def check_result(raw: bytes, role: str, open_ids=(), mode="full", commit="") -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
     `open_ids` are the ids that were open in this judge's last counted result;
     a `still_open` entry must be one of them. `mode` is the read of the brief,
-    which holds when the answer names none.
+    which holds when the answer names none. `commit` is the judged commit the
+    brief named: the answer must give it unchanged; empty for a plan round.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -57,6 +58,12 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
         raise NoScore("json", NOT_ONE_OBJECT) from None
     if not isinstance(data, dict):
         raise NoScore("json", NOT_ONE_OBJECT)
+
+    if commit:
+        if "commit" not in data:
+            raise NoScore("commit", MISSING)
+        if data["commit"] != commit:
+            raise NoScore("commit", WRONG_COMMIT)
 
     if "overall" not in data:
         raise NoScore("overall", MISSING)
