@@ -904,7 +904,7 @@ footer {
 <tr>
 <td><code>bash-guard.py</code></td>
 <td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3)</td>
-<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, and <code>curl \| sh</code>. Asks before <code>docker --privileged</code> and DROP/TRUNCATE</td>
+<td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, and <code>curl \| sh</code>. Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE</td>
 </tr>
 <tr>
 <td><code>block-bare-repo-markers.py</code></td>
@@ -1013,7 +1013,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-hookspath</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Changing <code>core.hooksPath</code>, also through a <code>GIT_CONFIG_*</code> variable</td>
+<td>Changing <code>core.hooksPath</code>, also through a <code>GIT_CONFIG_*</code> variable or a git alias</td>
 </tr>
 <tr>
 <td><code>git.config-global</code></td>
@@ -1061,7 +1061,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-all</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code></td>
+<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>, or, set with <code>-c</code> or written with <code>git config</code>, <code>push.default=matching</code>, a true <code>remote.&lt;name&gt;.mirror</code>, or a <code>remote.&lt;name&gt;.push</code> refspec with <code>+</code>, a wildcard, a bare <code>:</code> or main/master as its target</td>
+</tr>
+<tr>
+<td><code>git.force-push</code></td>
+<td><code>bash-guard</code></td>
+<td>ask</td>
+<td>A force push to any branch: <code>-f</code> in any option group (<code>-uf</code>), <code>--force</code>, <code>--force-with-lease</code>, <code>--force-if-includes</code> or a <code>+</code> refspec, also after <code>git -C</code> or through an alias</td>
 </tr>
 <tr>
 <td><code>git.hookless-commit</code></td>

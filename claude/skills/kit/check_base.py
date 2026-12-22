@@ -33,6 +33,11 @@ HELPER_LOSS = {
         "and commits and merges are not checked against the never-stage list"
     ),
 }
+HELPERS += ("gitconfigguard.py",)
+HELPER_LOSS["gitconfigguard.py"] = (
+    "bash-guard.py refuses git config, git commands with global options "
+    "and commands that may be git aliases"
+)
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
 # Used when there is no manifest; a test keeps it equal to claude/skills/.
 KIT_SKILLS = (

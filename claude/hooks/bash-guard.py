@@ -34,6 +34,7 @@ Groups:
          commit (commit-tree, fast-import), staging never-stage paths (git
          add/stage, update-index, commit -a, commit <paths>; in any case where
          core.ignorecase is set) and bulk staging outside .claude/worktrees/.
+         Asks before a force push to any branch (git.force-push).
   docker docker/podman run/create bind-mounts of sensitive host paths
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
@@ -44,9 +45,11 @@ other way (a terminal, `git add -f`, a path staged earlier), and
 `bash-guard.py pre-merge-commit` for merges git makes without conflicts: see
 pre_commit().
 
-Destructive-but-legitimate git (reset --hard, clean -f, push --force,
-branch -D, checkout/restore .) is handled by native `permissions.ask` rules,
-which are documented to prompt even in bypassPermissions mode.
+Destructive-but-legitimate git (reset --hard, clean -f, branch -D,
+checkout/restore .) is handled by native `permissions.ask` rules, which are
+documented to prompt even in bypassPermissions mode. Those match text only, so
+a force push is also asked about here, where `-uf` or `git -C .` are read.
+An ask waits until the whole command is checked: a refusal later in it wins.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ import shlex
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -71,12 +74,6 @@ from shellwords import (  # noqa: E402
     COMMIT_LONG,
     COMMIT_VALUE,
     COMMIT_WITH_ARG,
-    CONFIG_LONG,
-    CONFIG_MODES,
-    CONFIG_READS,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
-    CONFIG_WRITES,
     GIT_COMMON,
     PUSH_LONG,
     PUSH_VALUE,
@@ -86,7 +83,6 @@ from shellwords import (  # noqa: E402
     SU,
     UI_LONG,
     UI_MARK,
-    UNCLOSED,
     Command,
     Glob,
     ParseError,
@@ -101,7 +97,6 @@ from shellwords import (  # noqa: E402
     runtime,
     runtime_arg,
     skips_hooks,
-    split_words,
     strip_wrappers,
     var_name,
 )
@@ -340,21 +335,6 @@ def pre_commit(hook: str = "pre-commit") -> int:
 
 # ---------------------------------------------------------------- git
 
-GIT_GLOBAL_WITH_ARG = set(
-    [
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--config-env",
-        "--exec-path",
-        "--super-prefix",
-        "--list-cmds",
-    ]
-)
-
-
 def run_git(cwd: str, *args: str) -> tuple[int, str]:
     try:
         p = subprocess.run(
@@ -391,131 +371,43 @@ def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
         ctx["depth"] -= 1
 
 
-def split_git(
-    argv: list[str], cwd: str, ctx: dict, defs: dict[str, str]
-) -> tuple[str, list[str], str]:
-    """(subcommand, args, the directory git runs in) after git's global
-    options. Each -c or --config-env setting is checked on the way; an alias
-    one sets goes into `defs`."""
-    i = 1
-    while i < len(argv) and argv[i].startswith("-"):
-        key, eq, val = argv[i].partition("=")
-        if key in GIT_GLOBAL_WITH_ARG and not eq:
-            val = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 1
-        if key in ("-c", "--config-env"):
-            check_setting(key, val, cwd, ctx, defs)
-        elif key == "-C" and val:
-            cwd = os.path.join(cwd, os.path.expanduser(val))
-        i += 1
-    sub = argv[i] if i < len(argv) else ""
-    return sub, argv[i + 1 :], cwd
-
-
 def check_setting(
     how: str, setting: str, cwd: str, ctx: dict, defs: dict[str, str]
 ) -> None:
-    """A `-c key=value` or `--config-env key=VAR` given to git."""
+    import gitconfigguard
+
     if re.match(r"(?i)\s*core\.hookspath\b", setting):
         raise Block(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
-    key, _, value = setting.partition("=")
-    if "$" in key or "`" in key:
-        raise Block(
-            "a git config setting named at run time cannot be checked",
-            "parse.unparsable",
-            step="write the setting out literally.",
-        )
-    key = key.strip().lower()
-    by_name = how == "--config-env"
-    if key.startswith(("include.", "includeif.")) or (
-        by_name and key.startswith("alias.")
-    ):
-        raise Block(
-            "a git include, or an alias read from a variable, cannot be checked",
-            "git.config-indirect",
-        )
-    if by_name:
-        value = ctx["vars"].get(value, os.environ.get(value, ""))
+    key, value = gitconfigguard.read_setting(
+        how, setting, ctx["vars"], PROTECTED_BRANCHES, Block
+    )
     if key.startswith("alias."):
         defs[key[6:]] = value
-        check_alias_def(value, cwd, ctx)
-    else:
-        check_value(value, cwd, ctx)
+    check_config_value(key, value, cwd, ctx)
 
 
-def check_value(value: str, cwd: str, ctx: dict) -> None:
-    """A config value git may run as a command (core.pager, core.editor,
-    a credential.helper that starts with !, ...) is checked as one. A value
-    the shell could not read is left."""
-    value = value.lstrip()
-    value = value[1:] if value.startswith("!") else value  # run in a shell
-    try:
-        pipes = pipelines(value)
-    except ParseError as exc:
-        if str(exc) == UNCLOSED:
-            return
-        raise
-    with deeper(ctx):
-        walk(pipes, cwd, ctx, value)
+def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
+    import gitconfigguard
 
-
-def check_alias_def(value: str, cwd: str, ctx: dict) -> None:
-    """A git alias being set: refuse one that runs a shell command or that
-    skips the hooks."""
-    if value.lstrip().startswith("!"):
-        raise Block(
-            "a git alias that runs a shell command cannot be checked",
-            "git.config-indirect",
+    if key.startswith("alias."):
+        gitconfigguard.check_alias_def(
+            value, cwd, ctx, deeper, check_setting, read_commit, Block
         )
-    try:
-        words = split_words(value)
-    except ParseError:
-        return
-    with deeper(ctx):
-        sub, args, _ = split_git(["git", *words], cwd, ctx, {})
-    if skips_hooks(args):
-        raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if sub == "commit":
-        read_commit(args)
-
-
-BUILTINS: set[str] = set()  # git's builtins, read once
-
-
-def check_alias(
-    sub: str, args: list[str], cwd: str, ctx: dict, defs: dict[str, str]
-) -> None:
-    """A subcommand git does not have may be an alias: check what it runs."""
-    if not BUILTINS:
-        BUILTINS.update(run_git(cwd, "--list-cmds=builtins")[1].split())
-    if sub in BUILTINS:
-        return
-    value = defs.get(sub.lower())
-    if value is None:
-        rc, out = run_git(cwd, "config", "--get", f"alias.{sub}")
-        if rc != 0:
-            return
-        value = out.removesuffix("\n")
-    with deeper(ctx):
-        if value.lstrip().startswith("!"):
-            text = value.lstrip()[1:]
-            text = f"{text} {shlex.join(args)}" if args else text
-            walk(pipelines(text), cwd, ctx, text)
-            return
-        try:
-            words = split_words(value)
-        except ParseError:
-            return
-        check_git(["git", *words, *args], cwd, ctx, defs)
+    else:
+        gitconfigguard.check_value(value, cwd, ctx, deeper, walk)
 
 
 def check_git(
     argv: list[str], cwd: str, ctx: dict, defs: dict[str, str] | None = None
 ) -> None:
     defs = {} if defs is None else defs
-    sub, args, gcwd = split_git(argv, cwd, ctx, defs)
+    sub, args, gcwd = (argv[1] if len(argv) > 1 else ""), argv[2:], cwd
+    if sub.startswith("-"):
+        import gitconfigguard
+
+        sub, args, gcwd = gitconfigguard.split_git(argv, cwd, ctx, defs, check_setting)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
     if "$" in sub or "`" in sub or isinstance(sub, Glob):
@@ -538,7 +430,18 @@ def check_git(
             "such as that of -m, may be built at run time.",
         )
     if sub == "config":
-        check_git_config(args, gcwd, ctx)
+        import gitconfigguard
+
+        global_write, setting = gitconfigguard.read_config(
+            args, PROTECTED_BRANCHES, Block
+        )
+        if global_write:
+            raise Block(
+                "git config --global/--system writes are not allowed",
+                "git.config-global",
+            )
+        if setting:
+            check_config_value(*setting, gcwd, ctx)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
@@ -559,7 +462,12 @@ def check_git(
             "git.hookless-commit",
         )
     elif sub and sub not in GIT_COMMON:
-        check_alias(sub, args, gcwd, ctx, defs)
+        import gitconfigguard
+
+        gitconfigguard.check_alias(
+            sub, args, gcwd, ctx, defs, run_git, deeper, walk, check_git
+        )
+
 
 def in_worktree(cwd: str) -> bool:
     rc, top = run_git(cwd, "rev-parse", "--show-toplevel")
@@ -802,80 +710,13 @@ def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
     )
 
 
-def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
-    mode = args[0] if args and args[0] in CONFIG_MODES else ""
-    opts: set[str] = {mode} if mode else set()
-    positional: list[str] = []
-    i = 1 if mode else 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            positional += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, CONFIG_LONG) or key[2:]
-            opts.add(name)
-            if name in CONFIG_VALUE and not eq:
-                i += 1
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:]):
-                opts.add(CONFIG_SHORT.get(ch, ch))
-                if ch == "f":
-                    if j == len(a) - 2:
-                        i += 1
-                    break
-        else:
-            positional.append(a)
-        i += 1
-    if opts & CONFIG_READS:
-        return
-    if "edit" in opts:
-        raise Block(
-            "git config --edit opens the config in an editor, where any setting "
-            "can change",
-            "git.config-indirect",
-            step="use git config <key> <value> for the one setting instead of "
-            "the editor.",
-        )
-    if "rename-section" in opts:
-        raise Block(
-            "git config --rename-section can turn one setting into another, so "
-            "it cannot be checked",
-            "git.config-indirect",
-        )
-    if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
-        return
-    if any(p.lower() == "core.hookspath" for p in positional):
-        raise Block(
-            "changing core.hooksPath bypasses the git hooks",
-            "git.config-hookspath",
-        )
-    if opts & {"global", "system"}:
-        raise Block(
-            "git config --global/--system writes are not allowed",
-            "git.config-global",
-        )
-    if len(positional) < 2 or opts & {"unset", "unset-all", "remove-section"}:
-        return
-    key, value = positional[0].lower(), positional[1]
-    if key.startswith(("include.", "includeif.")):
-        raise Block(
-            "a git include, or an alias read from a variable, cannot be checked",
-            "git.config-indirect",
-        )
-    if key.startswith("alias."):
-        check_alias_def(value, cwd, ctx)
-    else:
-        check_value(value, cwd, ctx)
-
-
 REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def check_push(args: list[str], cwd: str) -> None:
     positional: list[str] = []
     remote = None
+    force = ""
     i = 0
     while i < len(args):
         a = args[i]
@@ -890,14 +731,19 @@ def check_push(args: list[str], cwd: str) -> None:
                     f"git push --{name} would push main/master too",
                     "git.push-all",
                 )
+            if name.startswith("force"):  # also -with-lease and -if-includes
+                force = f"--{name}"
             if name in PUSH_VALUE and not eq:
                 val = args[i + 1] if i + 1 < len(args) else ""
                 i += 1
             if name == "repo":
                 remote = val
         elif a.startswith("-") and len(a) > 1:
-            if a.find("o") == len(a) - 1:  # -o takes the next word
-                i += 1
+            for j, ch in enumerate(a[1:]):
+                force = "-f" if ch == "f" else force
+                if ch == "o":  # the rest of the word, or the next one, is its value
+                    i += j == len(a) - 2
+                    break
         else:
             positional.append(a)
         i += 1
@@ -930,6 +776,12 @@ def check_push(args: list[str], cwd: str) -> None:
                 f"direct push to {dst} is not allowed",
                 "git.push-protected",
             )
+        force = force or ("a + refspec" if spec.startswith("+") else "")
+    if force:
+        raise Ask(
+            f"git push with {force} can overwrite commits on the remote branch",
+            "git.force-push",
+        )
 
 # ---------------------------------------------------------------- docker
 
@@ -1251,15 +1103,24 @@ def walk(
                 run_cwd = os.path.join(run_cwd, os.path.expanduser(argv[1]))
             elif name == "git" and "git" in groups:
                 where = os.path.join(run_cwd, cmd.chdir) if cmd.chdir else run_cwd
-                check_git(argv, where, ctx)
+                later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
-                check_docker(argv, run_cwd)
+                later(ctx, check_docker, argv, run_cwd)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
                     walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
     if "sql" in groups:
-        check_sql(pipes, raw)
+        later(ctx, check_sql, pipes, raw)
+
+
+def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
+    """Run a check; a question it raises waits until the whole command is
+    checked, so a refusal further on still wins."""
+    try:
+        check(*args)
+    except Ask as exc:
+        ctx.setdefault("ask", exc)
 
 
 def guard(cmd: str, cwd: str, groups: set[str]) -> None:
@@ -1276,6 +1137,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None
+    if "ask" in ctx:
+        raise ctx["ask"]
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql"}
 
