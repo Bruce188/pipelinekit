@@ -3,12 +3,12 @@
 # Scans staged content with gitleaks, checks the file size limit, then runs the
 # repo's own pre-commit hook (.git/hooks/pre-commit or .githooks/pre-commit) if
 # there is one.
-#   - gitleaks missing: warn and allow.
+#   - gitleaks missing: warn, log it and allow.
 #   - PIPELINEKIT_ALLOW_SECRET=1: skip the scan for one commit (humans only;
 #     the Claude bash-guard hook refuses that assignment).
 #   - gitleaks >= 8.19: `gitleaks git --staged`; older: `gitleaks protect --staged`.
-#   - A finding, a gitleaks failure and a use of the override each leave one
-#     line in the kit's event log.
+#   - A finding, a gitleaks failure, a missing gitleaks and a use of the
+#     override each leave one line in the kit's event log.
 #   - File size limit (../hooks/filesize.py): a commit that adds a hand-written
 #     file over 1,500 lines or 50,000 bytes, or takes one past that, is refused;
 #     a file that was over before only warns. A check that fails warns and
@@ -36,6 +36,7 @@ scan() {
   fi
   if ! command -v gitleaks >/dev/null 2>&1; then
     echo "pre-commit: warning: gitleaks not installed, staged secrets NOT scanned (https://github.com/gitleaks/gitleaks)" >&2
+    git diff --cached --quiet || kitlog error pre-commit.no-gitleaks "gitleaks not installed: staged changes not scanned"
     return 0
   fi
   git diff --cached --quiet && return 0

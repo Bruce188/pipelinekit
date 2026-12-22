@@ -198,3 +198,87 @@ def test_leaves_nothing_beside_the_hooks(home):
     run(home, checker(("fail", "broken")))
     names = sorted(f.name for f in (home / "hooks").iterdir())
     assert names == ["kitlog.py", "session-check.py"]
+
+
+HEALTHY = checker(("pass", "hook: bash-guard.py"))
+
+
+def ago(seconds=0):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+
+
+def put(home, *events, name="events.jsonl"):
+    log = home.parent / "state" / name
+    log.parent.mkdir(exist_ok=True)
+    with log.open("a") as f:
+        for kind, rule, ts in events:
+            row = {"ts": ts, "hook": "pre-commit", "kind": kind, "rule": rule}
+            f.write(json.dumps(row, separators=(",", ":")) + "\n")
+
+
+def test_unscanned_commits_and_overrides_are_counted_once(home):
+    put(
+        home,
+        ("error", "pre-commit.no-gitleaks", ago(60)),
+        ("error", "pre-commit.no-gitleaks", ago(50)),
+        ("override", "pre-commit.allow-secret", ago(40)),
+        ("block", "commit-msg.format", ago(30)),
+    )
+    message, context = said(run(home, HEALTHY))
+    assert message == (
+        "pipelinekit: since the last session, 2 commits went in without a secret "
+        "scan and 1 guard was overridden. Run /kit for the log."
+    )
+    assert "2 commits" in context and "/kit" in context
+    assert run(home, HEALTHY) == ""
+    time.sleep(1.1)
+    put(home, ("override", "pre-commit.allow-secret", ago()))
+    put(home, ("override", "pre-commit.allow-secret", ago()))
+    message, _ = said(run(home, HEALTHY))
+    assert message == (
+        "pipelinekit: since the last session, 2 guards were overridden. "
+        "Run /kit for the log."
+    )
+
+
+def test_old_events_and_other_rules_say_nothing(home):
+    put(
+        home,
+        ("error", "pre-commit.no-gitleaks", ago(8 * 86400)),
+        ("block", "pre-commit.secret", ago(10)),
+        ("error", "pre-commit.gitleaks-failed", ago(10)),
+    )
+    assert run(home, HEALTHY) == ""
+
+
+def test_events_moved_to_the_old_log_still_count(home):
+    put(home, ("error", "pre-commit.no-gitleaks", ago(10)), name="events.jsonl.1")
+    message, _ = said(run(home, HEALTHY))
+    assert "1 commit went in without a secret scan." in message
+
+
+def test_problems_and_counts_share_one_line(home):
+    put(home, ("error", "pre-commit.no-gitleaks", ago(10)))
+    message, context = said(run(home, checker(("fail", "x"))))
+    assert message == (
+        "pipelinekit: 1 problem in this install; since the last session, 1 commit "
+        "went in without a secret scan. Run /kit for the report."
+    )
+    assert "1 problem" in context and "1 commit" in context
+
+
+def test_a_count_is_kept_for_a_session_whose_check_did_not_run(home):
+    put(home, ("error", "pre-commit.no-gitleaks", ago(10)))
+    assert "could not run" in said(run(home))[0]
+    assert "1 commit" in said(run(home, HEALTHY))[0]
+
+
+def test_a_garbled_log_says_nothing(home):
+    log = home.parent / "state" / "events.jsonl"
+    log.parent.mkdir()
+    log.write_text(
+        'not json "kind":"override"\n[1, "pre-commit.no-gitleaks"]\n'
+        '{"ts": 5, "kind": "override"}\n'
+        '{"ts": "9999-99-99T99:99:99Z", "kind": "override"}\n'
+    )
+    assert run(home, HEALTHY) == ""
