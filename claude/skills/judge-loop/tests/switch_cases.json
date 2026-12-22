@@ -56,6 +56,10 @@
     {"name": "second family codex", "text": "Second family: codex\n", "switches": {"Second family": "codex"}},
     {"name": "second family in capitals", "text": "Second family: CODEX\n", "switches": {"Second family": "codex"}},
     {"name": "second family of another model", "text": "Second family: gemini\n", "switches": {}},
-    {"name": "second family in a comment", "text": "<!-- Second family: codex -->\n", "switches": {}}
+    {"name": "second family in a comment", "text": "<!-- Second family: codex -->\n", "switches": {}},
+    {"name": "final round full", "text": "Final round: full\n", "switches": {"Final round": "full"}},
+    {"name": "final round in capitals", "text": "Final round: FULL\n", "switches": {"Final round": "full"}},
+    {"name": "final round combined", "text": "Final round: combined\n", "switches": {"Final round": "combined"}},
+    {"name": "final round of another panel", "text": "Final round: six\n", "switches": {}}
   ]
 }

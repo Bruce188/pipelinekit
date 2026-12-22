@@ -459,7 +459,8 @@ def cmd_brief(args):
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
     if combines(st):
-        say(f"Panel of round {n}: {panel_kind(judges)} ({', '.join(judges)})")
+        marker = ", final round" if st.get("final") else ""
+        say(f"Panel of round {n}: {panel_kind(judges)}{marker} ({', '.join(judges)})")
     for role in briefed:
         if role in saved:
             continue
@@ -862,10 +863,10 @@ def count_round(loop, results):
     st["pending"] = {}
     _, open_blocking = open_counts(st)
     last = n >= st["budget"]
-    if not below and not open_blocking and kind == "combined":
+    if not below and not open_blocking and kind == "combined" and not st.get("final"):
         st["outcome"] = "open"
         st["final"] = True
-        return COMBINED_FINAL
+        return COMBINED_FINAL.format(next=FINAL_PANEL_NEXT[final_panel(st)])
     if not below and not open_blocking:
         st["outcome"] = "open" if earlier else "done"
         st["final"] = bool(earlier)

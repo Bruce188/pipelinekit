@@ -1,5 +1,6 @@
-"""Tests of the panels per round: the full panel in round 1 and in the final
-round, three combined judges in the rounds between, one judge for a small change."""
+"""Tests of the panels per round: the full panel in round 1, three combined
+judges in every round after it (the six roles in the final round with a
+Final round: full line), one judge for a small change."""
 
 from __future__ import annotations
 
@@ -140,6 +141,7 @@ def test_combined_items_keep_the_one_role_keys(sb):
 
 
 def test_all_combined_tens_lead_to_a_full_final_round(sb):
+    sb.on_base("CLAUDE.md", "Final round: full\n")
     run = two_rounds(sb, second=10)
     assert (run.code, run.last) == (1, FINAL_LINE), run
     st = sb.state()
@@ -152,6 +154,9 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     pending = sb.state()["pending"]
     assert pending["panel"] == "full"
     assert pending["modes"] == {role: "full" for role in loop.FULL_PANEL}
+    assert f"Panel of round 3: full, final round ({', '.join(loop.FULL_PANEL)})" in (
+        run.lines
+    )
     _, prompt = brief_of(run, "tests", 3)
     rel = "docs/loops/feat-1-x/build/judge"
     assert (
@@ -170,6 +175,7 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
 
 
 def test_a_final_round_below_ten_starts_another_combined_round(sb):
+    sb.on_base("CLAUDE.md", "Final round: full\n")
     two_rounds(sb, second=10)
     scores = {role: 10 for role in loop.FULL_PANEL}
     scores["tests"] = scored(9)
@@ -190,6 +196,7 @@ def test_a_final_round_below_ten_starts_another_combined_round(sb):
 
 
 def test_an_item_kept_open_by_a_combined_ten_is_answered_by_its_own_judge(sb):
+    sb.on_base("CLAUDE.md", "Final round: full\n")
     sb.start_build("--panel", "full")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
@@ -277,9 +284,9 @@ def test_the_stall_count_compares_rounds_of_one_panel(sb):
 def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
-        "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
-        "round between; at most 5 rounds and one final round after them, one fix "
-        "pass between rounds" in run.lines
+        "Expected cost: 6 judge runs in round 1, 3 in each round after it, the "
+        "final round included; at most 5 rounds and one final round after them, "
+        "one fix pass between rounds" in run.lines
     ), run
 
 

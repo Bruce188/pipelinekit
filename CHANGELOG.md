@@ -17,6 +17,13 @@
 
 ### Changed
 
+- A full-panel judge loop now runs the three combined judges in the final
+  round too, reading every touched file whole; `Final round: full` in a
+  project's CLAUDE.md brings back the six-role final round. Loops already
+  running change at their next final round; a final round already briefed
+  keeps its panel. `start` prints the panel of each round on a
+  `Panel by round:` line, and the installer names a `Final round:` line it
+  replaces.
 - The judge loop's strongest judge raises only correctness, security,
   data-loss and money items; a round that only re-checks fixes runs it on Opus
   when no round since its last read shows a T3 case. `brief` prints each

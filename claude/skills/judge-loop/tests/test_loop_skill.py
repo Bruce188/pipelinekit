@@ -487,7 +487,7 @@ def test_what_a_judge_reads():
         "its last counted result and `criteria.md`",
         "only for a fact the hunks do not show",
         'stops at about 30 tool calls and answers `"read": "part"`',
-        "In the final full round the brief asks for that read up front",
+        "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
         "removed in one hunk and added unchanged in another",
     ):
@@ -503,7 +503,7 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "reads the change from hunks.patch",
         "without the lines that only moved",
         "stops at about 30 tool calls",
-        "in the final full round the brief asks for that read up front",
+        "in the final round the brief asks for it up front",
         "the whole read before a 10 is not capped",
         "it then gets a full brief, not a delta, in the next round",
         "removed in one hunk and added unchanged in another",
@@ -618,7 +618,14 @@ NAMES = (
     "Judge loop: off",
     "Judge rounds:",
     "Judges:",
+    "Final round: full",
 )
+
+
+def test_the_skill_and_the_install_page_name_the_final_round_switch():
+    for rel in ("claude/skills/judge-loop/SKILL.md", "docs-source/installation.md"):
+        assert "Final round: full" in repo_text(rel), rel
+    assert "the final round included" in repo_text("claude/skills/judge-loop/SKILL.md")
 
 
 @pytest.mark.parametrize(

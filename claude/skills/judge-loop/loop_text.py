@@ -308,7 +308,10 @@ NO_GIT = (
 )
 FINAL_NEXT = "loop.py brief; those judges read everything once."
 FULL_PANEL_NEXT = "loop.py brief; the full panel reads everything once."
-COMBINED_FINAL = f"Final round: every combined judge is at 10. Next: {FULL_PANEL_NEXT}"
+COMBINED_PANEL_NEXT = "loop.py brief; the combined judges read everything once."
+# The next step after the combined judges' 10s, by the final-round panel.
+FINAL_PANEL_NEXT = {"full": FULL_PANEL_NEXT, "combined": COMBINED_PANEL_NEXT}
+COMBINED_FINAL = "Final round: every combined judge is at 10. Next: {next}"
 
 # The commands, filled in by the loop_* command modules: name -> (configure, run).
 COMMANDS: dict = {}

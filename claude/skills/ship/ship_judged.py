@@ -31,6 +31,8 @@ ROLES = (
     "user-experience",
     "scope",
 )
+# The judges the judge loop adds to a panel; its EXTRA_ROLES.
+EXTRA_ROLES = ("codex", "strongest")
 UNFINISHED = ("open", "stalled", "ask", "blocked")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
@@ -80,7 +82,7 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|high risk|second family|stacks)"
+    r"(judge loop|judge rounds|judges|high risk|second family|stacks|final round)"
     r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
@@ -91,6 +93,7 @@ KEYS = {
     "high risk": "High risk",
     "second family": "Second family",
     "stacks": "Stacks",
+    "final round": "Final round",
 }
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
@@ -121,6 +124,9 @@ def switch_value(key, value):
         return ([p for p in paths if p] or None), []
     if key == "Second family":
         return ("codex" if value.lower() == "codex" else None), []
+    if key == "Final round":
+        value = value.lower()
+        return (value if value in ("full", "combined") else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
@@ -418,6 +424,31 @@ def size_since(repo, span):
     return f"{count(len(files), 'file')}, {count(lines, 'line')} since", ""
 
 
+def judged_by(st):
+    """Who gave the last 10: the combined judges and the extras of a combined
+    last round, else the loop's panel. The record is untrusted: any other shape
+    gives the panel count."""
+    last = st["rounds"][-1] if st["rounds"] else None
+    if not (
+        isinstance(last, dict)
+        and last.get("panel") == "combined"
+        and isinstance(last.get("scores"), dict)
+    ):
+        return count(len(st["panel"]), "judge")
+    scores = last["scores"]
+    rest = [name for name in scores if name not in EXTRA_ROLES]
+    # only the known names of the panel; it may hold anything
+    extra = [
+        name
+        for name in st["panel"]
+        if isinstance(name, str) and name in EXTRA_ROLES and name in scores
+    ]
+    names = [count(len(rest), "combined judge"), *dict.fromkeys(extra)]
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def pass_reason(st, sha, before):
     outcome = st["outcome"]
     at = (
@@ -426,11 +457,8 @@ def pass_reason(st, sha, before):
         else short(sha)
     )
     if outcome == "done":
-        judges, rounds = len(st["panel"]), len(st["rounds"])
-        return (
-            f"done, 10 from {count(judges, 'judge')} in {count(rounds, 'round')} "
-            f"on {at}"
-        )
+        rounds = count(len(st["rounds"]), "round")
+        return f"done, 10 from {judged_by(st)} in {rounds} on {at}"
     if outcome == "budget":
         left, _ = open_counts(st)
         return f"budget used, {count(left, 'item')} left, on {at}"

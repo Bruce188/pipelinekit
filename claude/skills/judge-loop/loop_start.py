@@ -18,7 +18,7 @@ from loop_state import *
 # Switch lines -----------------------------------------------------------------
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|high risk|second family|stacks)"
+    r"(judge loop|judge rounds|judges|high risk|second family|stacks|final round)"
     r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
@@ -29,6 +29,7 @@ KEYS = {
     "high risk": "High risk",
     "second family": "Second family",
     "stacks": "Stacks",
+    "final round": "Final round",
 }
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
@@ -62,6 +63,9 @@ def switch_value(key, value):
         return ([p for p in paths if p] or None), []
     if key == "Second family":
         return ("codex" if value.lower() == "codex" else None), []
+    if key == "Final round":
+        value = value.lower()
+        return (value if value in ("full", "combined") else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
@@ -212,7 +216,10 @@ def read_switches(ctx, base):
                     f"{where}: {show_name(name, 'a name')} is not a role: dropped"
                 )
             if value is None:
-                said.append(f"switch line {where} ({key}) is not valid: not used")
+                valid = " (full or combined)" if key == "Final round" else ""
+                said.append(
+                    f"switch line {where} ({key}) is not valid{valid}: not used"
+                )
             elif key in used:
                 said.append(
                     f"switch line {where} ({key}): an earlier line wins, not used"
@@ -993,7 +1000,10 @@ def cmd_start(args):
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
     for entry in switches.values():
-        say(f"switch used: {clean(switch_text(entry))} ({entry['where']})")
+        line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
+        if entry["key"] == "Final round" and not combines(loop.st):
+            line += ": no effect, this loop keeps its judges every round"
+        say(line)
     for line in said:
         say(clean(line))
     say(f"Agents: {args.agents}")
@@ -1002,14 +1012,29 @@ def cmd_start(args):
     if "codex" in panel:
         say(CODEX_SENTENCE)
     j = len(panel)
-    if combines(loop.st):
-        runs = f"{j} judge runs in round 1 and in the final round, "
-        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round between; "
+    later = list(COMBINED) + extras(loop.st)
+    if combines(loop.st) and final_panel(loop.st) == "combined":
+        runs = f"{j} judge runs in round 1, {len(later)} in each round after it, "
+        runs += "the final round included; "
         runs += f"at most {count(budget, 'round')} and one final round after them"
+        by_round = (
+            f"round 1 full ({', '.join(panel)}); every round after it combined "
+            f"({', '.join(later)}), the final round included"
+        )
+    elif combines(loop.st):
+        runs = f"{j} judge runs in round 1 and in the final round, "
+        runs += f"{len(later)} in each round between; "
+        runs += f"at most {count(budget, 'round')} and one final round after them"
+        by_round = (
+            f"round 1 and the final round full ({', '.join(panel)}); "
+            f"the rounds between combined ({', '.join(later)})"
+        )
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
+        by_round = "the same judges every round"
     say(f"Expected cost: {runs}, one fix pass between rounds")
+    say(f"Panel by round: {by_round}")
     head = (
         f"Started: {kind} loop {name}, {count(j, 'judge')}, at most "
         f"{count(budget, 'round')}."

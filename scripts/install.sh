@@ -223,8 +223,9 @@ if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUD
   python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
 import re, sys
 keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:",
-        "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk|stacks)\s*:", re.I)
+        "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:",
+        "final round": "Final round:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk|stacks|final round)\s*:", re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
     m = pat.match(line)

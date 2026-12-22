@@ -1,5 +1,6 @@
-"""The judges of each round: the full panel in round 1 and in the final round,
-three combined judges in the rounds between, one judge for a small change."""
+"""The judges of each round: the full panel in round 1, three combined judges in
+every round after it (the final round too, unless a Final round: full line
+brings back the full panel there), one judge for a small change."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -66,10 +67,21 @@ def judges_of(st, kind):
     return list(st["panel"])
 
 
+def final_panel(st):
+    """The panel kind of a full-panel loop's final round: "full" when a used
+    Final round: full line asks for the six roles, else "combined"."""
+    for entry in st.get("switches", ()):
+        if isinstance(entry, dict) and entry.get("key") == "Final round":
+            return "full" if entry.get("value") == "full" else "combined"
+    return "combined"
+
+
 def next_judges(st):
-    """The judges of the next round: the loop's panel in round 1 and in the final
-    round; the combined judges between them in a full-panel loop."""
-    if combines(st) and st["rounds"] and not st.get("final"):
+    """The judges of the next round: the loop's panel in round 1; the combined
+    judges in every round after it in a full-panel loop, the final round
+    included unless its final panel is full."""
+    final_full = st.get("final") and final_panel(st) == "full"
+    if combines(st) and st["rounds"] and not final_full:
         return list(COMBINED) + extras(st)
     return list(st["panel"])
 

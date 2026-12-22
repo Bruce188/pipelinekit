@@ -32,7 +32,7 @@ def next_text(loop):
         return "loop.py round."
     if st.get("final"):
         if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
-            return FULL_PANEL_NEXT
+            return FINAL_PANEL_NEXT[final_panel(st)]
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)

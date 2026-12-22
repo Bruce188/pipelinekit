@@ -106,6 +106,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
+| `Final round: full` | The final round of a full-panel loop runs the six roles, not the three combined judges |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
@@ -172,8 +173,9 @@ You can safely run the installer again to update. It:
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
    one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:`, `Judges:`, `Second family:`, `High risk:` or `Stacks:` line, it
-   names the line: add it again, or put it in the project's `CLAUDE.md`;
+   `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or
+   `Final round:` line, it names the line: add it again, or put it in the
+   project's `CLAUDE.md`;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
