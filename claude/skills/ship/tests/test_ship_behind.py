@@ -7,6 +7,7 @@ and ship.py itself never rebases, merges or pushes to bring a branch up to date.
 
 import json
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -831,7 +832,30 @@ def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
     text = repo_text(rel)
     assert "`up-to-date`" in text or "<code>up-to-date</code>" in text, rel
     assert "a rebase while" in text and "a merge once" in text, rel
-    assert "--force" not in text, rel
+    gate = up_to_date_blocks(text)
+    assert gate, rel
+    for block in gate:
+        assert "--force" not in block and "push -f" not in block, (rel, block)
+
+
+def up_to_date_blocks(text):
+    """The paragraphs, list items and table rows that describe the gate.
+
+    The page also lists the guard's force-push rule, which names the flags
+    it asks before; only the text about bringing a branch up to date must
+    not tell anyone to force push.
+    """
+    blocks = re.split(r"\n\s*\n|</tr>|</li>|</p>|\n(?=\| |- )", text)
+    return [b for b in blocks if "up-to-date" in b or "rebase" in b]
+
+
+def test_the_gate_blocks_catch_a_force_push_next_to_the_gate():
+    page = (
+        "| `git.force-push` | ask | `--force` |\n"
+        "| `up-to-date` | behind, it names a rebase, then `git push --force` |\n"
+    )
+    blocks = up_to_date_blocks(page)
+    assert len(blocks) == 1 and "--force" in blocks[0]
 
 
 @pytest.mark.parametrize("rel", ["docs-source/upgrading.md", "CHANGELOG.md"])
