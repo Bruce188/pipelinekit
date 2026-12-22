@@ -91,7 +91,8 @@ def release_reason(loop, paths):
 
 def tier3_reasons(loop, results):
     """The T3 cases of the round just counted, as helper text."""
-    panel = [r for r in loop.st["panel"] if r != "strongest"]
+    # the judges of the round just counted: combined ones in a middle round
+    panel = [r for r in loop.st["rounds"][-1]["scores"] if r != "strongest"]
     readers = [r for r in panel if r in results]
     data = {r: results[r][1] for r in readers}
     reasons = []
