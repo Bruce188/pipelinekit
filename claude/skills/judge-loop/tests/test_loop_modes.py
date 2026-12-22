@@ -58,12 +58,13 @@ def test_an_area_covers_a_folder_or_a_file():
         ([loop.area_path("claude/hooks/")], {"security"}),
         ([loop.area_path("app.py")], {"tests"}),
     ]
-    assert loop.roles_of("claude/hooks/x.py", areas) == {"security"}
-    assert loop.roles_of("claude/hooks/sub/y.py", areas) == {"security"}
-    assert loop.roles_of("claude/hooksx.py", areas) == set(loop.ROLES)
-    assert loop.roles_of("app.py", areas) == {"tests"}
-    assert loop.roles_of("app.py.bak", areas) == set(loop.ROLES)
-    assert loop.roles_of("app.py", None) == set(loop.ROLES)
+    whole = set(loop.EXTRA_ROLES)
+    assert loop.roles_of("claude/hooks/x.py", areas) == {"security"} | whole
+    assert loop.roles_of("claude/hooks/sub/y.py", areas) == {"security"} | whole
+    assert loop.roles_of("claude/hooksx.py", areas) == set(loop.ALL_ROLES)
+    assert loop.roles_of("app.py", areas) == {"tests"} | whole
+    assert loop.roles_of("app.py.bak", areas) == set(loop.ALL_ROLES)
+    assert loop.roles_of("app.py", None) == set(loop.ALL_ROLES)
 
 
 def test_lines_of_map_md_that_are_read_or_ignored(sb):
