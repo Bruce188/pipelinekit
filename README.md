@@ -106,7 +106,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
-| `Final round: full` | The final round of a full-panel loop runs the six roles, not the three combined judges |
+| `Final round: full` | The final round of a full-panel loop runs the six roles, not the three combined judges of the rounds after round 1 |
 
 A line counts once it is on the branch pull requests go to. The same lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a

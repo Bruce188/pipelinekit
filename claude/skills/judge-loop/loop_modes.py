@@ -436,9 +436,11 @@ def tokens_text(rnd):
 
 def scorecard_line(st, rnd):
     """One round of the scorecard; the gain is against the round before when the
-    same panel judged it. A full-panel loop names the panel of each round."""
+    same panel judged it. A full-panel loop names the panel of each round and
+    marks the final round."""
     kind = panel_of(st, rnd)
-    name = f"r{rnd['n']} ({kind} panel)" if combines(st) else f"r{rnd['n']}"
+    final = ", final" if rnd.get("final") else ""
+    name = f"r{rnd['n']} ({kind} panel{final})" if combines(st) else f"r{rnd['n']}"
     head = f"{name}: average {average_text(rnd['average'])}"
     before = st["rounds"][rnd["n"] - 2] if rnd["n"] > 1 else None
     if before is not None and panel_of(st, before) == kind:

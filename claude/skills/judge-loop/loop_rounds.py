@@ -841,6 +841,8 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if st.get("final"):
+        rnd["final"] = True
     if "fix_tokens" in pending:
         rnd["fix_tokens"] = pending["fix_tokens"]
     if pending.get("models"):

@@ -92,6 +92,10 @@ def test_all_combined_tens_lead_to_a_combined_final_round(sb):
     st = sb.state()
     assert st["outcome"] == "done"
     assert [r["panel"] for r in st["rounds"]] == ["full", "combined", "combined"]
+    assert [r.get("final", False) for r in st["rounds"]] == [False, False, True]
+    card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
+    assert card[1].startswith("r2 (combined panel): "), card
+    assert card[2].startswith("r3 (combined panel, final): "), card
 
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
@@ -123,6 +127,10 @@ def test_a_combined_round_at_ten_after_a_final_below_ten_is_final_again(sb):
     run = sb.judge(combined(10))
     assert (run.code, run.last) == (1, COMBINED_LINE), run
     assert sb.state()["final"] is True
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert sb.state()["pending"]["modes"] == dict.fromkeys(COMBINED, "full")
+    assert f"Panel of round 5: combined, final round ({PAIRS})" in run.lines, run
 
 
 def test_codex_keeps_its_own_skip_rule_in_the_combined_final_round(sb):
@@ -142,6 +150,13 @@ def test_codex_keeps_its_own_skip_rule_in_the_combined_final_round(sb):
     modes = dict.fromkeys(COMBINED, "full")
     modes["codex"] = "skipped"
     assert sb.state()["pending"]["modes"] == modes
+    for judge in COMBINED:
+        assert sb.save(judge, 10).code == 0
+    run = sb.run("round")
+    assert run.code == 0, run
+    st = sb.state()
+    assert st["outcome"] == "done"
+    assert st["rounds"][-1]["skipped"] == {"codex": 2}
 
 
 # Final round: full ------------------------------------------------------------
@@ -178,6 +193,15 @@ def test_a_final_round_combined_line_is_the_default(sb):
     sb.on_base("CLAUDE.md", "Final round: combined\n")
     run = sb.start_build("--panel", "full")
     assert f"switch used: Final round: combined {ON_MAIN}" in run.lines, run
+    assert (
+        "Expected cost: 6 judge runs in round 1, 3 in each round after it, the "
+        "final round included; at most 5 rounds and one final round after them, "
+        "one fix pass between rounds" in run.lines
+    ), run
+    assert (
+        f"Panel by round: round 1 full ({FULL}); every round after it combined "
+        f"({PAIRS}), the final round included" in run.lines
+    ), run
     sb.change("app.py", 4, tag="r1")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
@@ -383,3 +407,13 @@ def test_an_item_kept_open_by_a_ten_is_answered_in_the_combined_final(sb):
     kept = [item("tests:I3", needed_for_10=False)]
     data = result(10, improvements=kept, still_open=["tests:I3"])
     assert sb.save("correctness+tests", data).code == 0
+    for judge in COMBINED[1:]:
+        assert sb.save(judge, 10).code == 0
+    run = sb.run("round")
+    assert run.code == 0, run
+    st = sb.state()
+    assert "I3" not in st["items"]
+    kept = st["items"]["tests:I3"]
+    assert (kept["open"], kept["needed"], kept["last"]) == (True, False, 3)
+    assert st["outcome"] == "done"
+    assert st["rounds"][-1]["panel"] == "combined"

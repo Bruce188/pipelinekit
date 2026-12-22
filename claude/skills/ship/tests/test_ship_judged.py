@@ -679,6 +679,11 @@ COMBINED_PASSES = {
         ["codex", "strongest"],
         "3 combined judges, codex and strongest",
     ),
+    "panel order, not scores order": (
+        ["strongest", "codex"],
+        ["codex", "strongest"],
+        "3 combined judges, strongest and codex",
+    ),
     "a panel holding a non-string": ([{"x": 1}, 7, "codex"], ["codex"], None),
 }
 
