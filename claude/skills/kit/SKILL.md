@@ -15,13 +15,14 @@ Arguments given with the command: `$ARGUMENTS`. If the first word is `update`, f
 
 ## How to answer
 
-1. Lead with the `Result:` line. If it says healthy, say so in one sentence, add what the two exceptions of step 4 call for when those lines are there (`update available`: a newer kit is there and `/kit update` applies it; a `frontend-design` plugin: both copies are loaded and how to keep one), and stop.
+1. Lead with the `Result:` line. If it says healthy, say so in one sentence, add what the two exceptions of step 4 call for when those lines are there (`update available`: a newer kit is there and `/kit update` applies it; a `frontend-design` plugin: both copies are loaded and how to keep one), end with the sentence of step 8 and stop.
 2. List every `[fail]` first, in plain words: what is broken and what that means for the user (for example "pushes to main are no longer refused").
 3. Then the `[warn]` lines. A file that changed since install is only a problem if the user did not edit it.
 4. Mention `[info]` lines only when they explain a problem. Two exceptions: for `update available`, say in one sentence that a newer kit is there and that `/kit update` applies it; and always mention the line about a `frontend-design` plugin.
 5. In the Activity section a `[warn]` is a hook that failed while it ran: name the hook and the rule id. Blocks, asks and overrides are the kit doing its job; go through them only when the user asks what was refused, or when one explains a problem. The id at the start of a line (`git.no-verify`) is the one a refusal printed in square brackets; the components page of the kit's documentation lists every id.
 6. Give the repair command from the `Repair:` or `fix:` line. Do not run it, and do not edit the Claude config directory yourself: the installer is the repair path and the user runs it. `/kit update` is the one case where you start the installer, and only after the user said yes.
 7. When there is a real choice (repair now, or keep an edited file), ask it as an interactive question: two to four options, each with its upside and downside, the recommended one first.
+8. Close with one sentence as an extra tip. Claude Code Desktop has a setting that archives a session when its pull request closes, and the kit's rule in `CLAUDE.md` also covers finished side sessions with no pull request.
 
 ## Running it again
 
@@ -69,6 +70,7 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 | Changes since install | files against the hashes in the install manifest; the kit's hook entries and deny/ask rules in `settings.json` |
 | Live probe | every hook gets input it must block and input it must allow |
 | Environment | python3, Claude Code and gitleaks versions; whether `gh` and Playwright are available; WSL; a repository with its own `core.hooksPath`; a Bash sandbox that denies `gh` its own login file; a `frontend-design` plugin enabled next to the kit's copy; the project's `High risk:` and `Second family:` lines (information only, also in `--quick`) |
+| Standard checks of this repository | which of the `ship` skill's standard checks (green base, acceptance test, combined test) the repository in the current directory switched off with a line in its `CLAUDE.md` on the default branch, or that all three are on, and which branch it read: `ship.py` reads the lines on the base branch of each pull request, which can be another branch. Never a problem by itself |
 | Updates | whether the remote of the checkout has commits this install lacks: up to date, update available, or not checked. Never a problem by itself |
 | Activity | what the hooks blocked, asked about, let through on an override or failed on in the last 7 days, per rule, from their event log (`~/.local/state/pipelinekit/events.jsonl`). The log holds rule ids and reasons, never the command |
 
@@ -77,5 +79,5 @@ Never pass a commit id that did not come from the plan you just ran, and never a
 - A `permissions.deny` match and a prompt the user declined leave no trace, so they are not in the report.
 - Activity covers the kit's own hooks, from the first refusal after this version was installed. `PIPELINEKIT_LOG=0` switches the log off; `--quick` leaves the section out.
 - The update check asks the remote at most once a day and gives it 5 seconds; offline it says `not checked`. `PIPELINEKIT_UPDATE_CHECK=0` switches it off; `--quick` leaves it out.
-- `session-check.py` runs this checker with `--quick` when a session starts and prints one line only when something fails. `PIPELINEKIT_SESSION_CHECK=0` switches that off.
+- `session-check.py` runs this checker with `--quick` on startup and prints one line only when something fails. On resume it sends Claude a reminder about finished side sessions. `PIPELINEKIT_SESSION_CHECK=0` switches both off.
 - The report describes the session it runs in. Another environment (a different WSL distro, an SSH host, a sandboxed session) can differ; run the check there.

@@ -20,7 +20,7 @@
   {
     "title": "pipelinekit documentation",
     "slug": "index",
-    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, nine skills, four agents, a short CLAUDE.md template, and an installer that copies…",
+    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, ten skills, four agents, a short CLAUDE.md template, and an installer that copies…",
     "quadrant": "explanation"
   },
   {
@@ -28,6 +28,12 @@
     "slug": "installation",
     "excerpt": "Install pipelinekit into ~/.claude, or another CLAUDE_HOME, by running one script.",
     "quadrant": "how-to"
+  },
+  {
+    "title": "Side sessions",
+    "slug": "sessions",
+    "excerpt": "When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need…",
+    "quadrant": "explanation"
   },
   {
     "title": "Swarm rules",

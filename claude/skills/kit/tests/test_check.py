@@ -732,6 +732,7 @@ def test_json_report(kit):
         "drift",
         "probe",
         "environment",
+        "project",
         "update",
         "activity",
     }

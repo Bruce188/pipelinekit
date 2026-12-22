@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 
+import loop_green
 import loop_state
 from loop_tiers import *
 
@@ -767,6 +768,10 @@ def cmd_round(args):
     results = stored_results(loop, st["pending"]["round"])
     earlier = count_round(loop, results)
     t3_line, escalated = tier3_step(loop, results)
+    if loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        refused = loop_green.refusal(st["base"])
+        if refused:
+            raise Exit(2, refused)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Standard checks for every pull request the `ship` skill finishes, in this
+  order: green base, then acceptance, then review. `ship.py green` and the
+  `green` gate need a passed CI run on the base tip and the head, and the judge
+  loop's last build round asks for it too. `ship.py record` stores the issue's
+  checklist items a pass covered, and the `tested` gate names the ones still
+  missing; a session's own test no longer counts. `ship.py combined` merges the
+  open stack on a throwaway local branch and runs the project's checks, and the
+  `combined` gate holds a release until it passed on the head. A project
+  switches a check off with `Green base: off`, `Acceptance test: off` or
+  `Combined test: off` on its base branch; `/kit` lists those lines.
+
+### Changed
+
+- `ship.py merge` can now refuse a pull request it used to merge:
+  - the checks run in a new order: green base, then acceptance, then review;
+  - a test recorded with `--tester session` no longer counts for the merge;
+  - `record --result pass` refuses a branch that names no issue, and an issue
+    without an acceptance criteria checklist (a `chore/...` branch without an
+    issue, say), unless the base branch has `Acceptance test: off`;
+  - the base tip needs a passed CI run of its own, so a pull request into a
+    branch that CI does not run on push (`release/**` here) waits until
+    `gh workflow run ci.yml --ref <branch>` passed there;
+  - a release waits for a passed `ship.py combined` on its head.
+- The judge loop's last build round, ended by 10s or by the round budget, is
+  refused while CI on the base or the head is not green.
+
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the
@@ -243,6 +273,33 @@ kit used to ship, so those parts are gone.
 - `ship.py`, `check.py` and their tests are split into files under the limit,
   with unchanged behaviour and test names.
 
+### Gardening
+
+- `garden` skill (`/garden`): audits the project in the current directory and
+  reports ranked findings, each with an id, its evidence, the change and a
+  size, in four sections: Friction (median, longest and failed share of the
+  last 20 finished CI runs on the default branch, read with `gh`; commands
+  timed with `garden.py time`), Checks (lint, format, types, tests, CI, commit
+  hooks and secret scan for Node, Python, .NET, Go and Rust, with the file that
+  shows each), Pruning (Python tests that assert nothing, skipped tests, the
+  dead-code tools found) and Guidance (`CLAUDE.md` and the findings of the last
+  run that are still open). It asks before it changes anything and fixes each
+  picked finding as its own issue and pull request through `ship`;
+  `/garden report` stops after the report. The scan runs nothing from the
+  project. `garden.py record` keeps the run in `docs/garden/`, which goes into
+  `.git/info/exclude` and onto the never-stage list.
+- `garden`: a project folder that cannot be listed is reported as "file list
+  not available" instead of an empty project; an unexpected error is one line,
+  `internal error (<class>, line <n>)`, for `scan`, `record` and `time` alike
+  (`record` and `time` exit 70);
+  the skill says what to do when the scan, `time` or `record` fails.
+- `ship` gains a root cause step: a finding that comes from a pattern gets the
+  rule, hook, check or test that would have stopped it.
+- The session-start hook gives a one-line `/garden` reminder in a project whose
+  last run is more than 30 days old, at most once in 7 days; `Garden reminder:
+  off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off.
+- The `CLAUDE.md` template gains a "Gardening" section.
+
 ### Security
 
 - Native permission rules: `deny` Read/Edit of `.env*` (except
@@ -266,6 +323,9 @@ kit used to ship, so those parts are gone.
 
 ### Added
 
+- The `CLAUDE.md` template tells Claude to archive finished side sessions it
+  started. When you reopen the starting session, `session-check.py` reminds
+  Claude to check for any left in the sidebar. See [Sessions](documentation/sessions.html).
 - `exchange-api-keys` skill.
 - `mobile` skill, replacing `expo` and `ios`. It covers native Android builds
   from WSL2 (Gradle, adb through the Windows server or wireless debugging),
@@ -339,6 +399,10 @@ kit used to ship, so those parts are gone.
 - docs-writer: widgets and template features (search from `file://`, the
   mobile ToC button, comparison tabs, terminal simulator) now work.
 - `mobile` skill: an example path contained a personal home directory.
+- CI's ruff step checked only some folders, so docs-writer's scripts failed
+  lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
+  whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
+  runs), and docs-writer passes both.
 
 ### Removed
 

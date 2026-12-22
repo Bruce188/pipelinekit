@@ -65,7 +65,7 @@ done
 
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
-grep -qF '[install] copied 9 skills' "$T/install2.out"
+grep -qF '[install] copied 10 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
 grep -qF "[install] copied $n_skills skills, 4 agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
@@ -94,18 +94,22 @@ assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
+assert start["matcher"] == "startup|resume"
+assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
 ls "$CLAUDE_HOME"/settings.json.bak-* >/dev/null
 test -f "$CLAUDE_HOME/projects/keep/f"
 for s in dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship \
-         judge-loop; do
+         judge-loop garden; do
   test -f "$CLAUDE_HOME/skills/$s/SKILL.md"
 done
 test -x "$CLAUDE_HOME/skills/ship/ship.py"
 test -x "$CLAUDE_HOME/skills/judge-loop/loop.py"
+test -x "$CLAUDE_HOME/skills/garden/garden.py"
+# The garden scan runs anywhere, a git repository or not, and changes nothing.
+(cd "$T" && python3 "$CLAUDE_HOME/skills/garden/garden.py" scan | grep -qx '## Pruning')
 # Outside a git repository the judge-loop helper refuses (exit 2).
 rc=0
 (cd "$T" && python3 "$CLAUDE_HOME/skills/judge-loop/loop.py" status) >/dev/null 2>&1 || rc=$?
@@ -116,11 +120,18 @@ done
 grep -q 'Merges: ask first' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Design' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Plan, build, judge' "$CLAUDE_HOME/CLAUDE.md"
+grep -qx '## Gardening' "$CLAUDE_HOME/CLAUDE.md"
 # The helper starts from its installed place and says why it cannot go on.
 (cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep -q 'not inside a git repository')
 # Its modules come along, and running it leaves no cache file in the install.
 for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
 test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
+# The standard checks come with the install, with no setting to turn them on.
+for f in ship/ship_checks.py ship/ship_combined.py judge-loop/loop_green.py kit/check_project.py; do
+  test -f "$CLAUDE_HOME/skills/$f" || { echo "test_install: $f not installed" >&2; exit 1; }
+done
+python3 "$CLAUDE_HOME/skills/ship/ship.py" green --help >/dev/null
+python3 "$CLAUDE_HOME/skills/ship/ship.py" combined --help >/dev/null
 test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
@@ -164,6 +175,12 @@ PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# On resume only Claude gets a reminder.
+echo '{"source":"resume"}' | "$CLAUDE_HOME/hooks/session-check.py" | python3 -c '
+import json, sys
+out = json.load(sys.stdin)
+assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in out
+'
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
