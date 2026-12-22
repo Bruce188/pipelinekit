@@ -23,15 +23,15 @@ bash scripts/install.sh            # add --no-serena to skip serena
 
 You can safely run the installer again. To update, run `git pull` and then run the installer again, or type `/kit update` in a session: it lists the new commits, asks, and then does both.
 
-Start a new session after the install: Claude Code loads agents when a session starts, and the installer's last line says so. In Claude Code Desktop, ask the new session "which agents can you start?"; the answer names `kit-planner`, `kit-builder` and `kit-judge`.
+Start a new session after the install: Claude Code loads agents when a session starts, and the installer's last line says so. In Claude Code Desktop, ask the new session "which agents can you start?"; the answer names `kit-planner`, `kit-builder`, `kit-judge` and `kit-strong-judge`.
 
 ## What the installer does
 
-1. Copies the hooks, the global git hooks, the ten skills, the three agents (`kit-planner`, `kit-builder`, `kit-judge`) and `config/never-stage.txt` into `~/.claude`. It overwrites those files in place and never moves or deletes the directory. It leaves `projects/`, `sessions/`, `plugins/` and your credentials alone.
+1. Copies the hooks, the global git hooks, the ten skills, the four agents (`kit-planner`, `kit-builder`, `kit-judge`, `kit-strong-judge`) and `config/never-stage.txt` into `~/.claude`. It overwrites those files in place and never moves or deletes the directory. It leaves `projects/`, `sessions/`, `plugins/` and your credentials alone.
    The kit owns the folder `~/.claude/skills/frontend-design`: a copy of your own under that name is moved to `~/.claude/pipelinekit/backup/` once. The installer prints the folder it moved it to; a link of that name is removed, and the folder it points to is left alone.
-   In `~/.claude/agents/` the kit owns only its three files. A file of your own with one of those names that differs from the kit's, and that the last install did not put there, is moved to `~/.claude/pipelinekit/backup/` once, and the installer prints where. Your edit of the kit's own copy is replaced without a backup. A link of that name is removed, and the file it points to is left alone. Other agents in the folder are not touched.
+   In `~/.claude/agents/` the kit owns only its four files. A file of your own with one of those names that differs from the kit's, and that the last install did not put there, is moved to `~/.claude/pipelinekit/backup/` once, and the installer prints where. Your edit of the kit's own copy is replaced without a backup. A link of that name is removed, and the file it points to is left alone. Other agents in the folder are not touched.
 2. Removes skills, hooks and the `docs-writer` agent that earlier 0.1.0 builds installed (`commit-conventions`, `security-conventions`, `expo`, `ios`, the old guard hooks), but only if each is still byte-identical to a committed kit version. Edited copies are kept, with a warning.
-3. Renders `~/.claude/CLAUDE.md` from `claude/CLAUDE.md.template`. If the result differs from your existing file, the old one is saved as `CLAUDE.md.bak-<timestamp>`. When the old file held a `Judge loop:`, `Judge rounds:`, `Judges:` or `Stacks:` line, the installer names it and the backup: add it again, or put it in the project's `CLAUDE.md`.
+3. Renders `~/.claude/CLAUDE.md` from `claude/CLAUDE.md.template`. If the result differs from your existing file, the old one is saved as `CLAUDE.md.bak-<timestamp>`. When the old file held a `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:` or `Stacks:` line, the installer names it and the backup: add it again, or put it in the project's `CLAUDE.md`.
 4. Backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in `claude/config/settings.template.json`:
    - the kit's hook entries replace its older ones, and hook entries whose script is no longer in `~/.claude/hooks/` are removed; your own hooks stay;
    - the kit's `permissions.deny` and `permissions.ask` rules are added after yours; `allow` and other permission keys are untouched;
@@ -67,10 +67,10 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## The judge loop
 
-The `judge-loop` skill plans and builds a change on Opus and has fresh Fable judges score both; see [Plan, build, judge](components.html#plan-build-judge).
+The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR; see [Plan, build, judge](components.html#plan-build-judge).
 
-- **Models.** The loop needs both a Fable and an Opus model. An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
-- **Switch lines.** `Judge loop: off`, `Judge rounds: N`, `Judges: ...` and `Stacks: off` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` work only until the next install replaces that file.
+- **Models.** The loop needs both an Opus model (planner, builder, judges) and a Fable model (the T3 judge). An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
+- **Switch lines.** `Judge loop: off`, `Judge rounds: N`, `Judges: ...`, `Second family: codex`, `High risk: ...` and `Stacks: off` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` work only until the next install replaces that file.
 - **Another `CLAUDE_HOME`.** The skill names `loop.py` by its path. With `CLAUDE_HOME` set to another folder, the installer writes that folder into the installed `SKILL.md`, as long as it is an absolute path that holds only letters, digits and `. _ / @ + -`; otherwise it warns, and the skill keeps `~/.claude`. Keep `CLAUDE_HOME` set in the environment the session runs in; the helper reads the user-level switch lines from `$CLAUDE_HOME/CLAUDE.md`, else from `~/.claude/CLAUDE.md`.
 - **Permissions.** The session writes one answer file per judge with the Write tool. In the default permission mode each write may ask; "allow edits for this session" avoids one prompt per file.
 - **The record.** A loop keeps its record in `docs/loops/` of the checkout or worktree it runs in. A build in another worktree needs the plan loop's folder (`docs/loops/<name>/plan/`) copied there first. `docs/loops/` is not committed, so work judged in one checkout and shipped from another must be judged again there, or recorded there with `loop.py skip --reason ...`. Nothing removes old loop folders: delete one once its work is merged.
@@ -80,7 +80,7 @@ The `judge-loop` skill plans and builds a change on Opus and has fresh Fable jud
   - The user-level `Judge loop: off` is a local file the session can edit and no permission rule of the kit guards; the pass reason names where the line stands.
   - The agent files, the role files and `loop.py` are local files as well: a session can edit them without a prompt, and only `/kit` shows it, under "Changes since install".
   - After an update to this version, an open branch without a record shows `judged FAIL no judge record ...`; work built before the update is recorded with `loop.py skip --reason "built before the judge loop" --user-ok`, after asking the user.
-- **Agents load at session start.** After an install, start a new session so `kit-planner`, `kit-builder` and `kit-judge` show in the agent list. Where they do not show, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` says so: "fallback: the judge is not limited to reading by its tools".
+- **Agents load at session start.** After an install, start a new session so `kit-planner`, `kit-builder`, `kit-judge` and `kit-strong-judge` show in the agent list. Where they do not show, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` says so: "fallback: the judge is not limited to reading by its tools".
 
 ## Standard checks
 
@@ -167,4 +167,4 @@ bash scripts/verify.sh
 
 Both run the same checker, `claude/skills/kit/check.py`. Run it after every install or update, and whenever a hook blocks something you did not expect. [Components](components.html#self-check) lists what it checks.
 
-The script checks that the kit's hooks, git hooks, skills and agents are present, that `kit-judge.md` may only read (`Read, Grep, Glob`), that each hook starts when it is run the way Claude Code runs it, that every hook command in `settings.json` points to a file that exists, that attribution is off, and that the secret deny rules are in place. It reports whether the global `core.hooksPath` points at the kit and whether `gitleaks` is installed.
+The script checks that the kit's hooks, git hooks, skills and agents are present, that `kit-judge.md` and `kit-strong-judge.md` may only read (`Read, Grep, Glob`), that each hook starts when it is run the way Claude Code runs it, that every hook command in `settings.json` points to a file that exists, that attribution is off, and that the secret deny rules are in place. It reports whether the global `core.hooksPath` points at the kit and whether `gitleaks` is installed.

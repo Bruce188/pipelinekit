@@ -59,7 +59,7 @@ test ! -e "$T/win"
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
-for a in kit-planner kit-builder kit-judge; do
+for a in kit-planner kit-builder kit-judge kit-strong-judge; do
   grep -qF "$a" <<<"$help"
 done
 
@@ -67,10 +67,10 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
 grep -qF '[install] copied 10 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
-grep -qF "[install] copied $n_skills skills, 3 agents, " "$T/install2.out"
+grep -qF "[install] copied $n_skills skills, 4 agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
 [ "$(tail -n 1 "$T/install2.out")" = \
-  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge)" ]
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)" ]
 
 python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
@@ -141,7 +141,7 @@ test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
 test -f "$CLAUDE_HOME/agents/other.md"
 [ "$(cat "$CLAUDE_HOME/agents/other.md")" = "mine" ]
-for a in kit-planner.md kit-builder.md kit-judge.md; do
+for a in kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md; do
   test -f "$CLAUDE_HOME/agents/$a"
   test ! -L "$CLAUDE_HOME/agents/$a"
   cmp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
@@ -230,6 +230,15 @@ for key in 'Judge loop:' 'Judges:' 'Stacks:'; do
     { echo "test_install: no warning for the line '$key'" >&2; exit 1; }
 done
 [ "$(grep -c 'had the line' "$T/install6.out")" -eq 3 ] ||
+  { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
+# The tier keys, which the loop also reads at user level.
+printf 'Second family: codex\n- high risk: claude/hooks/\n' > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
+for key in 'Second family:' 'High risk:'; do
+  grep -qF "had the line '$key'" "$T/install7.out" ||
+    { echo "test_install: no warning for the line '$key'" >&2; exit 1; }
+done
+[ "$(grep -c 'had the line' "$T/install7.out")" -eq 2 ] ||
   { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
 
 # verify notices a hook that is present but cannot start (CRLF checkout).
