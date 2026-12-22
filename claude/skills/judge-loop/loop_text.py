@@ -19,6 +19,15 @@ ROLES = (
     "scope",
 )
 FULL_PANEL = ROLES[1:]
+# Judges the helper adds: the second model family and the T3 judge.
+EXTRA_ROLES = ("codex", "strongest")
+ALL_ROLES = ROLES + EXTRA_ROLES
+# Win is scored H, M or L; risk L, M or H (a step apart each).
+LEVELS = ("L", "M", "H")
+LOW_RISK = (
+    "Low risk means the exact diff can ship as it is; green CI alone is never a "
+    "reason for low risk."
+)
 KINDS = ("plan", "build")
 UNFINISHED = ("open", "stalled", "ask", "blocked")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
@@ -30,8 +39,13 @@ OUTCOME_WORDS = {
     "accepted": "accepted by the user",
     "skip": "skipped without a judge",
 }
-AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
+AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge", "kit-strong-judge")
 FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+CODEX_SENTENCE = (
+    "codex: the codex judge is not limited to reading by its tools; only the Codex "
+    "sandbox (--sandbox read-only) holds it, and its commands can read any file "
+    "the user can read"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5
@@ -135,6 +149,7 @@ BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
 NOT_IN_STACK = "not a pull request of the stack"
 NO_PLACE = "names no file:line, plan section or criterion"
+NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -158,6 +173,7 @@ WHY_PHRASES = (
     TEN_NOT_FULL,
     NOT_IN_STACK,
     NO_PLACE,
+    NOT_A_LEVEL,
 )
 # The evidence of an item names a place: a file:line (or a link's #L12), or a
 # section of the plan or of criteria.md by its name or number: a section mark

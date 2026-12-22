@@ -222,7 +222,7 @@ def test_the_layout_of_a_brief(sb):
     sb.change("app.py", 4)
     run = sb.run("brief", "--agents", "fallback")
     above, prompt = brief_of(run, "general", 2)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0].startswith("Read `") and prompt[0].endswith(
         "kit-judge.md` and follow it as your instructions."
     )
