@@ -100,3 +100,65 @@ def test_concluding_a_merge_that_grows_a_file_no_side_changed_is_refused(repo):
     repo.write("legacy.py", text(1700))
     (repo.root / ".git" / "MERGE_HEAD").write_text(other + "\n")
     refused_growth(repo, repo.commit("feat: merge other"), "legacy.py")
+
+
+def merge_other(repo, other: str) -> None:
+    """Leave a merge of `other` for git commit to conclude."""
+    repo.write("side.py", text(10))
+    (repo.root / ".git" / "MERGE_HEAD").write_text(other + "\n")
+
+
+def test_a_merge_that_grows_a_file_only_the_first_parent_changed_is_refused(repo):
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    other = branch_commit(repo, "side.py", text(10))
+    repo.write("legacy.py", text(1600, "value = 2\n"))
+    repo.commit_unchecked()
+    merge_other(repo, other)
+    repo.write("legacy.py", text(1700))
+    refused_growth(repo, repo.commit("feat: merge other"), "legacy.py")
+
+
+def test_a_merge_that_grows_a_file_new_on_the_first_parent_is_refused(repo):
+    repo.write("README.md", "start\n")
+    repo.commit_unchecked()
+    other = branch_commit(repo, "side.py", text(10))
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    merge_other(repo, other)
+    repo.write("legacy.py", text(1700))
+    refused_growth(repo, repo.commit("feat: merge other"), "legacy.py")
+
+
+def test_a_merge_that_renames_and_grows_a_file_is_refused(repo):
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    other = branch_commit(repo, "side.py", text(10))
+    merge_other(repo, other)
+    assert repo.git("mv", "legacy.py", "new.py").returncode == 0
+    repo.write("new.py", text(1610))
+    refused_growth(repo, repo.commit("feat: merge other"), "new.py")
+
+
+def test_a_merge_that_renames_a_file_the_other_parent_grew_only_warns(repo):
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    other = branch_commit(repo, "legacy.py", text(1700))
+    merge_other(repo, other)
+    repo.write("legacy.py", text(1700))
+    assert repo.git("mv", "legacy.py", "new.py").returncode == 0
+    p = repo.commit("feat: merge other")
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.splitlines() == [already_over("new.py", "1,700 lines, 17,012 bytes")]
+
+
+def test_a_clean_merge_into_a_file_the_first_parent_renamed_only_warns(repo):
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    branch_commit(repo, "legacy.py", text(1700))
+    assert repo.git("mv", "legacy.py", "new.py").returncode == 0
+    repo.commit_unchecked()
+    p = repo.git("merge", "-q", "--no-edit", "other")
+    assert p.returncode == 0, p.stderr
+    assert "warning: new.py is 1,700 lines" in p.stderr, p.stderr
+    assert repo.git("rev-parse", "-q", "--verify", "HEAD^2").returncode == 0

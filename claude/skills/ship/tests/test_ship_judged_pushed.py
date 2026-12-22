@@ -84,3 +84,23 @@ def test_status_shows_the_same_refusal(sb):
     done = sb.ship("status")
     assert "FAIL  judged " in done.stdout
     assert f"the judged commit {sha} is not on origin/{BRANCH}" in done.stdout
+
+
+def test_a_branch_pushed_under_another_name_is_checked_there(sb):
+    sb.judged(push=False)
+    sb.git("push", "-q", "-u", "origin", f"{BRANCH}:renamed")
+    sb.git("push", "-q", "origin", "--delete", BRANCH)
+    assert judged_detail(sb)["state"] == "pass"
+    sb.commit("feat: not pushed")
+    sha = sb.head()
+    sb.state()
+    sb.judged(push=False)
+    assert judged_detail(sb)["detail"].startswith(
+        f"the judged commit {sha} is not on origin/renamed; "
+    )
+
+
+def test_a_branch_tracking_the_base_is_checked_under_its_own_name(sb):
+    sb.judged()
+    sb.git("config", f"branch.{BRANCH}.merge", "refs/heads/main")
+    assert judged_detail(sb)["state"] == "pass"

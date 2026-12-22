@@ -241,9 +241,9 @@ kit used to ship, so those parts are gone.
   with unchanged behaviour and test names.
 - A commit that makes a file already over the limit larger, in lines or in
   bytes, is refused as well; one that keeps its size or shrinks it only
-  warns, and so does concluding a merge whose other side changed that file.
-  Growth typed into the merge commit itself, when no other side changed the
-  file, is refused.
+  warns, and so does concluding a merge whose other side changed that file
+  since the fork. Growth typed into the merge commit itself, when no other
+  side changed the file since the fork, is refused.
 
 ### Security
 

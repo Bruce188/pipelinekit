@@ -571,13 +571,19 @@ def holder(repo, sha):
     return None
 
 
-def on_remote(repo, sha):
+def on_remote(repo, sha, base):
     """None when the branch on the remote holds the judged commit sha, else
     why not, naming the full sha and the worktree that holds it. Fetches the
-    branch first, so the answer is the remote's, not a stale copy."""
-    branch, remote = show_branch(repo.branch), show_branch(repo.remote)
-    ref = f"refs/remotes/{repo.remote}/{repo.branch}"
-    fetch = f"+refs/heads/{repo.branch}:{ref}"
+    branch first, so the answer is the remote's, not a stale copy. The branch
+    is the upstream (branch.<name>.merge) when it is set and is not the base,
+    as in ship_behind.py; else the local branch's name."""
+    rc, out, _ = repo.try_git("config", "--get", f"branch.{repo.branch}.merge")
+    name = out.removeprefix("refs/heads/") if rc == 0 else ""
+    if not name or name == base:
+        name = repo.branch
+    branch, remote = show_branch(name), show_branch(repo.remote)
+    ref = f"refs/remotes/{repo.remote}/{name}"
+    fetch = f"+refs/heads/{name}:{ref}"
     rc, _, err = repo.try_git("fetch", "-q", repo.remote, fetch)
     if rc:
         return (
@@ -620,7 +626,7 @@ def outcome_gate(repo, st, head, base, unreadable, remote=False):
         return judged("fail", unreadable)  # the loop ends as blocked then
     sha = st["commit"]
     if remote:
-        why = on_remote(repo, sha)
+        why = on_remote(repo, sha, base)
         if why:
             return judged("fail", why)
     if outcome == "skip":
