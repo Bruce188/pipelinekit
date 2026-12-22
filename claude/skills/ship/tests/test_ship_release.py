@@ -355,7 +355,8 @@ def test_merge_refuses_a_change_of_the_version(sb, path, before, after, words):
     sb.passed()
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        f"STOP: release: {words}: a new version is a release. Ask the user."
+        f"STOP: release: {words}: a new version is a release. "
+        "Also not holding: combined. Ask the user."
     )
 
 
@@ -727,7 +728,7 @@ def test_merge_refuses_a_branch_that_pull_requests_were_merged_into(sb):
     done = refused(sb, "release", 3)
     assert last_line(done) == (
         "STOP: release: pull requests were merged into team-blue: merging it on "
-        "is a promotion. Ask the user."
+        "is a promotion. Also not holding: combined. Ask the user."
     )
     asked = sb.calls("pr list")[0]
     assert asked[asked.index("--base") + 1] == "team-blue"
@@ -756,7 +757,8 @@ def test_merge_refuses_what_the_record_calls_a_release(sb):
     sb.passed("yes")
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        "STOP: release: the test record says this is a release. Ask the user."
+        "STOP: release: the test record says this is a release. "
+        "Also not holding: combined. Ask the user."
     )
 
 
@@ -791,7 +793,7 @@ def test_merge_refuses_a_change_to_a_release_file_of_the_project(sb):
     done = refused(sb, "release", 3)
     assert last_line(done) == (
         "STOP: release: the diff changes app/build.txt, a release file of this "
-        "project. Ask the user."
+        "project. Also not holding: combined. Ask the user."
     )
 
 
@@ -805,7 +807,8 @@ def test_merge_refuses_a_release_branch_of_the_project(sb):
     sb.passed()
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        "STOP: release: feat/1-thing is a release branch of this project. Ask the user."
+        "STOP: release: feat/1-thing is a release branch of this project. "
+        "Also not holding: combined. Ask the user."
     )
 
 
