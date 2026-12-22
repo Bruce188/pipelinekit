@@ -575,6 +575,18 @@ def test_an_unknown_judged_commit_is_not_on_the_remote(sb):
     )
 
 
+def test_an_unknown_judged_commit_names_the_git_error_without_a_pull_request(
+    sb, monkeypatch
+):
+    sb.judged(commit="0" * 40)
+    found = gate_here(sb, monkeypatch)
+    assert found["state"] == "fail"
+    assert found["detail"].startswith(
+        "the judged commit 0000000 is no longer on this branch (rebased or "
+        "amended): judge again (fatal: "
+    ), found
+
+
 def judged_before_the_head(sb):
     """A done record one commit before the head; the judged commit, short."""
     sb.judged()

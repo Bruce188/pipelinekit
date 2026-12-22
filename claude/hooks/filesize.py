@@ -820,11 +820,12 @@ def findings() -> tuple[list[tuple], list[tuple], list[str]]:
     refused, warned = [], []
     for (path, old, _), size in big:
         prior = [next(before) for _ in range(1 + len(trees))]
-        # Outside a merge, a file already over the limit may not grow; a merge
-        # only combines two sides, so it keeps the warning.
+        # A file already over the limit may not grow. A merge keeps the warning
+        # when another parent changed the file; when every parent holds the
+        # first parent's blob, the growth was typed into the merge itself.
         old_size = prior[0]
         grew = over(old_size) and (size[0] > old_size[0] or size[1] > old_size[1])
-        if grew and not trees:
+        if grew and all(t.get(path) == old for t in trees):
             how = f"was over the limit at {describe(old_size)} and grew: {GREW}"
             refused.append((path, size, how))
         elif any(over(p) for p in prior):

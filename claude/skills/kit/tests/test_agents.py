@@ -206,15 +206,16 @@ def test_the_builder_limits():
     assert "never run `loop.py`" in body
     assert "never push or deploy" in body
     assert (
-        "Under `docs/loops/` you write only the rows of `changes.md` and "
-        "`build/tests.txt` of the checked-out branch."
+        "Under `docs/loops/` you write only the rows of `changes.md` and the test "
+        "log your brief names (`build/tests.txt` of the checked-out branch)."
     ) in flat(body)
     assert (
-        "After each full run of the suite, overwrite "
-        "`docs/loops/<branch slug>/build/tests.txt` with: the commit it ran on (or "
-        "`uncommitted`), the command, its exit code, then the last 30 lines of its "
-        "output."
+        "After each full run of the suite, overwrite the test log your brief names "
+        "(`docs/loops/<branch slug>/build/tests.txt`; use the path the brief gives, "
+        "never one you work out) with: the commit it ran on (or `uncommitted`), the "
+        "command, its exit code, then the last 30 lines of its output."
     ) in flat(body)
+    assert "a file name cannot hold" not in body
     assert "`plan.r<N>.md`" in body
     assert (
         "which the build loop folder keeps as `plan.md`; never the plan folder's "

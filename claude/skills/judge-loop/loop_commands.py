@@ -484,6 +484,34 @@ def configure_skip(sub):
 COMMANDS["skip"] = (configure_skip, cmd_skip)
 
 
+# testlog ----------------------------------------------------------------------
+
+
+def cmd_testlog(args):
+    """The file the builder overwrites after each full test run: the build
+    folder of the checked-out branch, as start build names it."""
+    ctx = Ctx()
+    if not ctx.branch:
+        raise Exit(
+            2, "Refused: no branch is checked out. Next: check out the work branch."
+        )
+    name = slug(ctx.branch)
+    if not NAME.fullmatch(name):
+        raise Exit(
+            2,
+            "Refused: the branch name cannot name a judge record. Next: rename the "
+            "branch.",
+        )
+    raise Exit(
+        0,
+        f"Test log: docs/loops/{name}/build/tests.txt. "
+        "Next: name it in the builder's prompt.",
+    )
+
+
+COMMANDS["testlog"] = (lambda sub: None, cmd_testlog)
+
+
 # main -------------------------------------------------------------------------
 
 
@@ -541,6 +569,7 @@ DESCRIPTIONS = {
     "settle": "Record the user's decision on one open item.",
     "leftovers": "List the items left after a finished loop.",
     "skip": "Record a change that is not judged.",
+    "testlog": "Print the file the builder writes its test runs to.",
 }
 
 

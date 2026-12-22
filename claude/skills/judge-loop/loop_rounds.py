@@ -424,9 +424,15 @@ def judged_commit(pending):
     return pending.get("commit", "") if pending.get("sha_line") else ""
 
 
-def miss_exit(role, reason, why, misses, answer):
+def miss_exit(role, reason, why, misses, answer, commit=""):
     if misses == 1:
         ask = FIRST_MISS.get(why, "ask that judge once for the JSON object alone")
+        if commit and (why == WRONG_COMMIT or reason == f"commit: {MISSING}"):
+            # The object was already alone; asking for it again repeats the miss.
+            ask = (
+                f'have that judge add "commit": "{commit}", the judged commit of '
+                "the brief"
+            )
         return Exit(
             3,
             f"STOP: not a score from {role} ({reason}). Next: {ask}; write it to "
@@ -514,7 +520,7 @@ def cmd_save(args):
         meta["tokens"] = tokens
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
     if result is None:
-        raise miss_exit(role, reason, why, misses, answer)
+        raise miss_exit(role, reason, why, misses, answer, judged_commit(pending))
     after = save_next(loop, st)
     raise Exit(
         0,

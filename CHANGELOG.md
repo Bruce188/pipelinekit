@@ -211,8 +211,10 @@ kit used to ship, so those parts are gone.
   `warnings`.
 - A judge's answer in a build round carries the judged commit the brief
   names, and the round stores it; an answer without it, or with another one,
-  is no score. The builder overwrites `build/tests.txt` in the loop folder
-  with the tail of each full test run, and `start build` keeps that file.
+  is no score; the stop line then asks that judge to add the `commit` field.
+  `loop.py testlog` prints the builder's test log, `build/tests.txt` in the
+  loop folder; every builder prompt names it, the builder overwrites it with
+  the tail of each full test run, and `start build` keeps that file.
 
 ### File size limit
 
@@ -239,7 +241,9 @@ kit used to ship, so those parts are gone.
   with unchanged behaviour and test names.
 - A commit that makes a file already over the limit larger, in lines or in
   bytes, is refused as well; one that keeps its size or shrinks it only
-  warns, and so does concluding a merge.
+  warns, and so does concluding a merge whose other side changed that file.
+  Growth typed into the merge commit itself, when no other side changed the
+  file, is refused.
 
 ### Security
 

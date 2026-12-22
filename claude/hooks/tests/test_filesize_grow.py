@@ -1,6 +1,7 @@
 """A file already over the limit may not grow (claude/hooks/filesize.py): a
 commit that makes it larger in lines or bytes is refused, one that keeps its
-size or shrinks it only warns, and a merge keeps the warning."""
+size or shrinks it only warns, and a merge keeps the warning when another
+parent brings the growth."""
 
 from __future__ import annotations
 
@@ -78,10 +79,10 @@ def test_exempt_files_that_grow_stay_exempt(repo):
     assert p.stderr == ""
 
 
-def test_concluding_a_merge_that_grows_a_file_already_over_only_warns(repo):
+def test_concluding_a_merge_that_brings_growth_from_the_other_side_only_warns(repo):
     repo.write("legacy.py", text(1600))
     repo.commit_unchecked()
-    other = branch_commit(repo, "side.py", text(10))
+    other = branch_commit(repo, "legacy.py", text(1700))
     repo.write("legacy.py", text(1700))
     (repo.root / ".git" / "MERGE_HEAD").write_text(other + "\n")
     p = repo.commit("feat: merge other")
@@ -89,3 +90,13 @@ def test_concluding_a_merge_that_grows_a_file_already_over_only_warns(repo):
     assert p.stderr.splitlines() == [
         already_over("legacy.py", "1,700 lines, 17,012 bytes")
     ]
+
+
+def test_concluding_a_merge_that_grows_a_file_no_side_changed_is_refused(repo):
+    repo.write("legacy.py", text(1600))
+    repo.commit_unchecked()
+    other = branch_commit(repo, "side.py", text(10))
+    repo.write("side.py", text(10))
+    repo.write("legacy.py", text(1700))
+    (repo.root / ".git" / "MERGE_HEAD").write_text(other + "\n")
+    refused_growth(repo, repo.commit("feat: merge other"), "legacy.py")

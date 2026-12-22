@@ -90,7 +90,7 @@ def test_every_command_of_the_helper_is_named():
         cwd=HERE,
     ).stdout
     names = re.search(r"\{([a-z,]+)\}", out).group(1).split(",")
-    assert len(names) == 12, names
+    assert len(names) == 13, names
     text = skill()
     for name in names:
         assert f"{LOOP} {name}" in text, name
@@ -779,11 +779,27 @@ def test_the_components_entry_links_the_record():
 
 
 def test_the_session_reads_the_builders_test_log():
+    text = flat(SKILL.read_text())
     assert (
-        "The builder leaves the tail of its last full test run in "
-        "`docs/loops/<branch slug>/build/tests.txt`; read it instead of running "
-        "the suite again."
-    ) in flat(SKILL.read_text())
+        "The builder leaves the tail of its last full test run in `<test log>`, "
+        "the path `loop.py testlog` printed; read it instead of running the suite "
+        "again."
+    ) in text
+    assert f"`<test log>` is the path `{LOOP} testlog` printed" in text
+
+
+def test_every_builder_prompt_asks_for_the_test_log():
+    """Every builder, whichever model runs it, gets the instruction in its prompt."""
+    prompts = SKILL.read_text().split("```")[1].split("\n\n")
+    builders = [p for p in prompts if p.startswith("Start: kit-builder")]
+    assert len(builders) == 2, builders
+    line = (
+        "After each full run of the suite, overwrite <test log> with: the commit it "
+        "ran on (or `uncommitted`), the command, its exit code, then the last 30 "
+        "lines of its output."
+    )
+    for prompt in builders:
+        assert line in prompt.splitlines(), prompt
 
 
 WORKFLOW_NOTES = (

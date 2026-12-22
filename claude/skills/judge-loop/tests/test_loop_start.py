@@ -925,3 +925,19 @@ def test_start_build_keeps_the_builders_test_log(sb):
     assert run.code == 0, run
     assert log.read_text().endswith("3 passed\n")
     assert sb.state()["kind"] == "build"
+
+
+def test_testlog_names_the_folder_the_build_loop_uses(sb):
+    """The builder's prompt names this path; start build keeps the file there."""
+    sb.git("checkout", "-q", "-b", "user@x/a+b")
+    run = sb.run("testlog")
+    assert run.code == 0, run
+    path = "docs/loops/user-x-a-b/build/tests.txt"
+    assert run.last == f"Test log: {path}. Next: name it in the builder's prompt."
+    assert sb.root / path == sb.loopdir() / "tests.txt"
+
+
+def test_testlog_needs_a_branch(sb):
+    sb.git("checkout", "-q", "--detach")
+    run = sb.run("testlog")
+    assert run.code == 2 and "no branch is checked out" in run.last, run

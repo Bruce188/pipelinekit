@@ -955,10 +955,13 @@ def test_a_build_round_stores_the_judged_commit(sb):
     sb.start_build()
     head = sb.head()
     assert sb.run("brief").code == 0
+    add = f'have that judge add "commit": "{head}"'
     for data, reason in ((nine("I1", commit=SHA_A), WRONG), (nine("I1"), "commit")):
         sb.answer("general", data, stamp=False)
         run = sb.run("save", "general")
         assert run.code == 3 and reason in run.last, run
+        assert add in run.last, run
+        (sb.loopdir() / "judge" / "r1_general.meta").unlink()
     sb.answer("general", nine("I1", commit=head), stamp=False)
     assert sb.run("save", "general").code == 0
     assert sb.run("round").code == 1
