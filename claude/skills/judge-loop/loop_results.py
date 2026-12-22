@@ -129,6 +129,24 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
                 raise NoScore(f"still_open[{i}]", NOT_OPEN_ID)
             still_open.append(item_id)
 
+    levels = {}
+    for key in ("win", "risk"):
+        if key not in data:
+            raise NoScore(key, MISSING)
+        if not isinstance(data[key], str):
+            raise NoScore(key, WRONG_TYPE)
+        if data[key] not in LEVELS:
+            raise NoScore(key, NOT_A_LEVEL)
+        levels[key] = data[key]
+    if "answers" not in data:
+        raise NoScore("answers", MISSING)
+    if not isinstance(data["answers"], dict):
+        raise NoScore("answers", WRONG_TYPE)
+    answers = {
+        key: _text(data["answers"], key, "answers")
+        for key in ("win", "risk", "complexity")
+    }
+
     read = mode if mode in READS else "full"
     if "read" in data:
         if data["read"] not in READS:
@@ -163,6 +181,9 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
         "improvements": items["improvements"],
         "still_open": still_open,
         "read": read,
+        "win": levels["win"],
+        "risk": levels["risk"],
+        "answers": answers,
     }
 
 
@@ -316,11 +337,15 @@ def below_ten(st):
 
 
 def judge_mode(rnd, role):
-    """A judge's mode in a round; a judge whose read differs from it says so."""
+    """A judge's mode in a round; a judge whose read differs from it says so,
+    and a judge that read gives its win and risk."""
     mode = rnd.get("modes", {}).get(role, "full")
     read = rnd.get("read", {}).get(role)
     if read and read != mode:
-        return f"{mode}, read {read}"
+        mode = f"{mode}, read {read}"
+    win, risk = rnd.get("win", {}).get(role), rnd.get("risk", {}).get(role)
+    if win and risk:
+        mode += f" win {win} risk {risk}"
     return mode
 
 

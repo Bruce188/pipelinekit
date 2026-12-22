@@ -18,8 +18,17 @@ from loop_state import *
 
 # Switch lines -----------------------------------------------------------------
 
-SWITCH = re.compile(r"(judge loop|judge rounds|judges):[ \t]*(.*?)[ \t]*", re.I | re.A)
-KEYS = {"judge loop": "Judge loop", "judge rounds": "Judge rounds", "judges": "Judges"}
+SWITCH = re.compile(
+    r"(judge loop|judge rounds|judges|high risk|second family):[ \t]*(.*?)[ \t]*",
+    re.I | re.A,
+)
+KEYS = {
+    "judge loop": "Judge loop",
+    "judge rounds": "Judge rounds",
+    "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
+}
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -46,6 +55,12 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
@@ -402,7 +417,36 @@ class Size:
             self.reason = f"auto: {lines} in {count(self.files, 'file')}"
 
 
+def second_family(switches):
+    """The entry of a `Second family: codex` line, from a dict or a stored list."""
+    entries = switches.values() if isinstance(switches, dict) else switches
+    for entry in entries:
+        if entry["key"] == "Second family":
+            return entry
+    return None
+
+
+def check_codex(switches, base, tail):
+    entry = second_family(switches)
+    if entry and not shutil.which("codex"):
+        where = show_branch(base) if base else "the base branch"
+        raise Exit(
+            3,
+            f"STOP: Second family: codex is set ({entry['where']}) and codex is not "
+            "installed; the loop never runs another model in its place or with fewer "
+            "judges. Next: tell the user: install Codex, or take the line out of "
+            f"CLAUDE.md on {where}, then {tail}",
+        )
+
+
 def choose_panel(kind, forced, switches, size):
+    panel, reason = base_panel(kind, forced, switches, size)
+    if second_family(switches):
+        panel.append("codex")
+    return panel, reason
+
+
+def base_panel(kind, forced, switches, size):
     if forced == "single":
         return ["general"], "--panel single"
     if forced == "full":
@@ -812,6 +856,7 @@ def new_state(**fields):
         "outcome": "open",
         "commit": "",
         "skip": {},
+        "tier3": {},
     }
     st.update(fields)
     return st
@@ -847,6 +892,7 @@ def cmd_start(args):
     panel, reason = choose_panel(kind, forced, switches, size)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
+    check_codex(switches, base, "the same command.")
     budget = (
         switches["Judge rounds"]["value"]
         if "Judge rounds" in switches
@@ -912,6 +958,8 @@ def cmd_start(args):
     say(f"Agents: {args.agents}")
     if args.agents == "fallback":
         say(FALLBACK_SENTENCE)
+    if "codex" in panel:
+        say(CODEX_SENTENCE)
     j = len(panel)
     say(
         f"Expected cost: {count(j, 'judge run')} per round, at most "
