@@ -33,6 +33,8 @@ which are documented to prompt even in bypassPermissions mode.
 from __future__ import annotations
 
 import fnmatch
+import glob
+import itertools
 import json
 import os
 import re
@@ -43,6 +45,14 @@ import sys
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_HOME", os.path.join(HOME, ".claude"))
 NEVER_STAGE = os.path.join(CLAUDE_HOME, "config", "never-stage.txt")
+# Where Claude Code reads managed policy settings.
+MANAGED = (
+    "/Library/Application Support/ClaudeCode"
+    if sys.platform == "darwin"
+    else "/etc/claude-code"
+)
+# Claude Code options that bring permission rules on the command line.
+RULE_FLAGS = ("--settings", "--disallowedTools", "--disallowed-tools")
 
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "\n", "(", ")", ";;"}
 WRAPPERS = {
@@ -235,26 +245,106 @@ def strip_wrappers(seg: list[str]) -> list[str]:
 # ---------------------------------------------------------------- user rules
 
 
-def user_rules(cwd: str) -> dict[str, list[str]]:
-    """The Bash deny and ask rules of the user, project and local settings.
-    A file Claude Code could not read either adds none."""
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+def add_rules(found: dict[str, list[str]], data: object) -> None:
+    perms = data.get("permissions") if isinstance(data, dict) else None
+    for kind, rules in found.items():
+        entries = perms.get(kind) if isinstance(perms, dict) else None
+        if isinstance(entries, list):
+            rules += [r for r in entries if isinstance(r, str)]
+
+
+def process(pid: int) -> tuple[int, list[str], bool, str]:
+    """A process's parent, command line, whether its words are known apart
+    (/proc) or only joined by spaces (ps), and working directory."""
+    if not os.path.isdir("/proc/self"):
+        out = subprocess.run(
+            ["ps", "-o", "ppid=", "-o", "command=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout.split(None, 1)
+        return int(out[0]), out[1].split(), False, ""
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        ppid = int(f.read().rpartition(")")[2].split()[1])
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        argv = os.fsdecode(f.read().rstrip(b"\0")).split("\0")
+    return ppid, argv, True, os.readlink(f"/proc/{pid}/cwd")
+
+
+def session_rules() -> dict[str, list[str]] | None:
+    """The deny and ask rules the Claude Code process running this hook, the
+    nearest `claude` above it, was started with (--settings, --disallowedTools).
+    None when there is no such process or its rules cannot be read."""
+    pid = os.getppid()
+    try:
+        for _ in range(64):
+            ppid, argv, exact, cwd = process(pid)
+            if any(
+                os.path.basename(a) == "claude"
+                or ("claude" in a and a.endswith("cli.js"))
+                for a in argv[:2]
+            ):
+                break
+            pid = ppid
+        else:
+            return None
+    except (OSError, ValueError, LookupError, subprocess.SubprocessError):
+        return None
     found: dict[str, list[str]] = {"deny": [], "ask": []}
-    for path in (
-        os.path.join(CLAUDE_HOME, "settings.json"),
-        os.path.join(project, ".claude", "settings.json"),
-        os.path.join(project, ".claude", "settings.local.json"),
-    ):
+    for i, word in enumerate(argv):
+        flag, eq, value = word.partition("=")
+        if flag not in RULE_FLAGS:
+            continue
+        if not exact:  # a rule or path with a space cannot be told apart
+            return None
+        values = (
+            [value]
+            if eq
+            else list(
+                itertools.takewhile(lambda v: not v.startswith("-"), argv[i + 1 :])
+            )
+        )
+        if flag != "--settings":
+            for v in values:
+                found["deny"] += re.findall(r"[^\s,()]+(?:\([^)]*\))?", v)
+            continue
+        value = values[0] if values else ""
+        try:
+            if value.lstrip().startswith("{"):
+                add_rules(found, json.loads(value))
+            else:
+                with open(os.path.join(cwd, value), encoding="utf-8") as f:
+                    add_rules(found, json.load(f))
+        except (OSError, ValueError, RecursionError):
+            return None  # Claude Code would not have started without it
+    return found
+
+
+def user_rules(cwd: str) -> dict[str, list[str]] | None:
+    """The Bash deny and ask rules of the session's command line and of the
+    managed, user, project and local settings; None when the command line's
+    cannot be read. A settings file Claude Code could not read either adds
+    none."""
+    found = session_rules()
+    if found is None:
+        return None
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    paths = [os.path.join(MANAGED, "managed-settings.json")]
+    paths += sorted(
+        glob.glob(os.path.join(glob.escape(MANAGED), "managed-settings.d", "*.json"))
+    )
+    paths.append(os.path.join(CLAUDE_HOME, "settings.json"))
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        paths.append(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"))
+    paths.append(os.path.join(project, ".claude", "settings.json"))
+    paths.append(os.path.join(project, ".claude", "settings.local.json"))
+    for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+                add_rules(found, json.load(f))
         except (OSError, ValueError, RecursionError):
             continue
-        perms = data.get("permissions") if isinstance(data, dict) else None
-        for kind, rules in found.items():
-            entries = perms.get(kind) if isinstance(perms, dict) else None
-            if isinstance(entries, list):
-                rules += [r for r in entries if isinstance(r, str)]
     return found
 
 
@@ -280,6 +370,13 @@ def check_user_rules(seg: list[str], argv: list[str], cwd: str, ctx: dict) -> No
     wrappers Claude Code skips too."""
     if "rules" not in ctx:
         ctx["rules"] = user_rules(cwd)
+    if ctx["rules"] is None:
+        raise Block(
+            "bash-guard cannot read the permission rules this session was started"
+            " with, so it cannot check the command behind the heavy-job gate; run"
+            " it without the gate",
+            "gate.unknown-rules",
+        )
     after = next(
         seg[i + 2 :]
         for i, t in enumerate(seg)

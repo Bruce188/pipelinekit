@@ -436,6 +436,23 @@ def drain(group: int) -> None:
         time.sleep(0.1)
 
 
+def reap(keep: set[int]) -> None:
+    """Reap the orphans that have exited, leaving the status of the pids in
+    keep to their own wait. Orphans come only with the subreaper (Linux), so
+    a Python without waitid has none to reap."""
+    if not hasattr(os, "waitid"):
+        return
+    while True:
+        try:
+            found = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return
+        if found is None or found.si_pid in keep:
+            return  # a kept pid that has exited is waited for next anyway
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(found.si_pid, 0)
+
+
 def keeper(group: int, marker: str | None) -> tuple[int, int]:
     """Fork a process that outlives a killed gate.
 
@@ -514,6 +531,7 @@ def run(
             with contextlib.suppress(subprocess.TimeoutExpired):
                 code = child.wait(timeout=POLL)
                 break
+            reap({group, pid})  # exited orphans, not the command or the keeper
             if slot is None or cancelled:
                 continue
             now = monotonic()

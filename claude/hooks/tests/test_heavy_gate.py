@@ -577,6 +577,26 @@ def test_killing_the_gate_ends_its_command_and_workers_with_the_slot(low_load, g
                 os.kill(pid, signal.SIGKILL)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl, /proc")
+def test_orphans_that_exit_are_reaped_while_the_command_runs(low_load):
+    command = (
+        "import subprocess,time; from pathlib import Path;"
+        "subprocess.run(['sh', '-c', 'sleep 0.1 & echo $! > orphan'])\n"
+        "while not Path('release').exists(): time.sleep(0.05)\n"
+        "raise SystemExit(7)"
+    )
+    job = subprocess.Popen([str(GATE), "--", sys.executable, "-c", command])
+    try:
+        (orphan,) = pids("orphan")
+        wait_for(lambda: state(orphan) == "gone")  # not a zombie of the gate
+        assert job.poll() is None
+        Path("release").touch()
+        assert job.wait(timeout=DEADLINE) == 7  # the command's own status
+    finally:
+        job.kill()
+        job.wait(timeout=DEADLINE)
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
 def test_a_cancelled_job_keeps_its_slot_until_its_workers_end(low_load):
     worker = (

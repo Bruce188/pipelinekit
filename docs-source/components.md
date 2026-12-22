@@ -95,7 +95,7 @@ A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or 
 
 ## Heavy jobs
 
-Run `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job and heavy command inside one. Agents (`claude`, `codex`) and heavy commands are counted apart. The permission rules cannot see a gated command, so bash-guard applies your Bash `deny` and `ask` rules to it and refuses git, gh, docker, podman, curl, wget and database clients there; the installer registers it a second time for this, with `if: Bash(*heavy_gate.py*)`. `/kit status` shows the tier, slots, agents and queues. See [Heavy jobs](heavy-jobs.html) for setup and examples.
+Run `python3 ~/.claude/hooks/heavy_gate.py -- <command>` for each headless job and heavy command inside one. The permission rules cannot see a gated command, so bash-guard applies the Bash `deny` and `ask` rules to it, or refuses it when it cannot read them, and refuses git, gh, docker, podman, curl, wget and database clients there (a second entry, `if: Bash(*heavy_gate.py*)`). `/kit status` shows the tier, slots, agents and queues. See [Heavy jobs](heavy-jobs.html).
 
 ## Rule ids and the event log
 
@@ -112,10 +112,11 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `gate.bypass` | `heavy-gate` | gate | The lock directory was unavailable |
 | `gate.pause` | `heavy-gate` | gate | A heavy job over a lowered limit was paused |
 | `gate.continue` | `heavy-gate` | gate | A paused heavy job fits again and continues |
-| `gate.wrapped-command` | `bash-guard` | block | A git, gh, docker, podman, curl, wget or database command behind the heavy-job gate, also under a launcher |
+| `gate.wrapped-command` | `bash-guard` | block | git, gh, docker, podman, curl, wget or a database client behind the gate, also under a launcher |
 | `gate.form` | `bash-guard` | block | The gate started in another form than `python3 PATH/heavy_gate.py -- COMMAND` |
-| `gate.deny-rule` | `bash-guard` | block | Your own Bash `deny` rule matches a gated command |
-| `gate.ask-rule` | `bash-guard` | ask | Your own Bash `ask` rule matches a gated command |
+| `gate.deny-rule` | `bash-guard` | block | A Bash `deny` rule matches a gated command |
+| `gate.ask-rule` | `bash-guard` | ask | A Bash `ask` rule matches a gated command |
+| `gate.unknown-rules` | `bash-guard` | block | A gated command whose session rules bash-guard cannot read |
 | `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes |
 | `git.no-verify` | `bash-guard` | block | `--no-verify`, or `git commit -n` |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |

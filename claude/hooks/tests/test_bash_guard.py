@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,16 @@ NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
 GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 # Project settings come from the hook's cwd, not the session running the tests.
 GIT_ENV.pop("CLAUDE_PROJECT_DIR", None)
+GIT_ENV.pop("CLAUDE_CONFIG_DIR", None)
+# The guard reads the rules the Claude Code session above it was started with.
+# This stand-in session runs what follows its `--`, so the session running the
+# tests adds none.
+CLAUDE = Path(tempfile.mkdtemp(prefix="pkit-claude-")) / "claude"
+CLAUDE.write_text(
+    "#!/usr/bin/env python3\nimport subprocess, sys\n"
+    "sys.exit(subprocess.run(sys.argv[sys.argv.index('--') + 1 :]).returncode)\n"
+)
+CLAUDE.chmod(0o755)
 
 
 def git(cwd, *args):
@@ -79,13 +91,18 @@ def env(tmp_path_factory):
     return {"home": home, "repo": repo, "wt": wt, "project": project, "root": root}
 
 
-def run(env, cmd, cwd=None, args=()):
-    e = dict(GIT_ENV, CLAUDE_HOME=str(env["home"]))
+def run(env, cmd, cwd=None, args=(), session=(), extra=None):
+    e = dict(GIT_ENV, CLAUDE_HOME=str(env["home"]), **(extra or {}))
     payload = json.dumps(
         {"tool_input": {"command": cmd}, "cwd": str(cwd or env["repo"])}
     )
     p = subprocess.run(
-        [str(GUARD), *args], input=payload, capture_output=True, text=True, env=e
+        [str(CLAUDE), *session, "--", str(GUARD), *args],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=e,
+        cwd=env["root"],
     )
     if p.returncode == 2:
         assert p.stderr.startswith("BLOCKED:"), p.stderr
@@ -444,12 +461,126 @@ def test_the_gate_keeps_the_users_deny_and_ask_rules(rules, cmd, want):
     ],
 )
 def test_permission_rule_matching(rule, cmd, want):
+    assert load_guard().rule_matches(rule, cmd) is want
+
+
+LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+
+
+@LINUX
+@pytest.mark.parametrize(
+    "session,cmd,want",
+    [
+        (["--disallowedTools", "Bash(npm publish*)"], "npm publish", "block"),
+        (["--disallowedTools", "Bash(npm publish*)"], "npm test", "allow"),
+        (["--disallowed-tools", "Edit,Bash(rm -rf *)", "-p"], "rm -rf b", "block"),
+        (["--disallowedTools=Bash(rm -rf *)"], "rm -rf b", "block"),
+        (["--settings", '{"permissions":{"ask":["Bash(make *)"]}}'], "make", "ask"),
+        (["--settings", "session.json"], "npm publish", "block"),
+        (["--settings", "session.json"], "npm test", "allow"),
+        (["--settings", "missing.json"], "npm test", "block"),
+        (["--settings", "{not json"], "npm test", "block"),
+    ],
+)
+def test_the_gate_keeps_the_rules_the_session_was_started_with(env, session, cmd, want):
+    (env["root"] / "session.json").write_text(
+        '{"permissions": {"deny": ["Bash(npm publish*)"]}}'
+    )
+    got = run(env, f"{GATE_PY} {cmd}", args=["gate", "heavy-gate"], session=session)
+    assert got == want
+    # Outside the gate Claude Code applies them itself.
+    assert run(env, cmd, args=["gate", "heavy-gate"], session=session) == "allow"
+
+
+def test_the_gate_keeps_the_rules_of_a_moved_user_settings_dir(env, tmp_path):
+    (tmp_path / "settings.json").write_text(
+        '{"permissions": {"deny": ["Bash(npm publish*)"]}}'
+    )
+    extra = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    assert run(env, f"{GATE_PY} npm publish", extra=extra) == "block"
+    assert run(env, f"{GATE_PY} npm test", extra=extra) == "allow"
+
+
+def load_guard():
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("guard", GUARD)
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
-    assert guard.rule_matches(rule, cmd) is want
+    return guard
+
+
+def test_the_gate_keeps_the_managed_rules(tmp_path, monkeypatch):
+    guard = load_guard()
+    managed = tmp_path / "managed"
+    (managed / "managed-settings.d").mkdir(parents=True)
+    (managed / "managed-settings.json").write_text(
+        '{"permissions": {"deny": ["Bash(npm publish*)"]}}'
+    )
+    (managed / "managed-settings.d" / "10-ask.json").write_text(
+        '{"permissions": {"ask": ["Bash(rm -rf *)"]}}'
+    )
+    monkeypatch.setattr(guard, "MANAGED", str(managed))
+    monkeypatch.setattr(guard, "CLAUDE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(guard, "session_rules", lambda: {"deny": [], "ask": []})
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    cwd, groups = str(tmp_path), guard.ALL_GROUPS
+    with pytest.raises(guard.Block) as refused:
+        guard.guard(f"{GATE_PY} npm publish", cwd, groups)
+    assert refused.value.rule == "gate.deny-rule"
+    with pytest.raises(guard.Ask) as asked:
+        guard.guard(f"{GATE_PY} rm -rf build", cwd, groups)
+    assert asked.value.rule == "gate.ask-rule"
+    guard.guard(f"{GATE_PY} npm test", cwd, groups)
+
+
+def test_a_session_whose_rules_cannot_be_read_runs_nothing_behind_the_gate(
+    tmp_path, monkeypatch
+):
+    guard = load_guard()
+    monkeypatch.setattr(guard, "CLAUDE_HOME", str(tmp_path))
+    monkeypatch.setattr(guard, "session_rules", lambda: None)
+    with pytest.raises(guard.Block) as refused:
+        guard.guard(f"{GATE_PY} npm test", str(tmp_path), guard.ALL_GROUPS)
+    assert refused.value.rule == "gate.unknown-rules"
+    guard.guard("npm test", str(tmp_path), guard.ALL_GROUPS)  # not gated
+
+
+@pytest.mark.parametrize(
+    "tree,want",
+    [
+        # No Claude Code process above the hook.
+        ({10: (1, ["bash", "-c", "x"])}, None),
+        # The nearest one counts, and only flags of its own.
+        (
+            {
+                10: (20, ["bash", "-c", "x --disallowedTools Bash(a)"]),
+                20: (30, ["claude", "-p", "--disallowedTools", "Bash(b)"]),
+                30: (1, ["claude", "--disallowedTools", "Bash(c)"]),
+            },
+            {"deny": ["Bash(b)"], "ask": []},
+        ),
+        ({10: (1, ["node", "/n/claude-code/cli.js", "-p"])}, {"deny": [], "ask": []}),
+        ({10: (1, ["python3", "/t/claude", "--", "x"])}, {"deny": [], "ask": []}),
+        # Without /proc the words of a command line are not known apart.
+        ({10: (1, ["claude", "-p"], False)}, {"deny": [], "ask": []}),
+        ({10: (1, ["claude", "--settings", "s.json"], False)}, None),
+        ({10: (1, ["claude", "--disallowedTools=Bash(x)"], False)}, None),
+        # An unreadable process.
+        ({}, None),
+    ],
+)
+def test_session_rules_come_from_the_nearest_claude_process(tree, want, monkeypatch):
+    guard = load_guard()
+
+    def process(pid):
+        ppid, argv, *exact = tree[pid]
+        return ppid, argv, exact[0] if exact else True, "/"
+
+    monkeypatch.setattr(guard, "process", process)
+    monkeypatch.setattr(guard.os, "getppid", lambda: 10)
+    assert guard.session_rules() == want
 
 
 def test_a_rule_refusal_is_logged_without_the_command(rules, tmp_path):
@@ -525,7 +656,11 @@ def raw(env, cmd, state, args=(), extra=None, payload=None, guard=GUARD):
             }
         )
     return subprocess.run(
-        [str(guard), *args], input=payload, capture_output=True, text=True, env=e
+        [str(CLAUDE), "--", str(guard), *args],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=e,
     )
 
 
