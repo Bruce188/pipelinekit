@@ -33,7 +33,7 @@ You are a judge of a judge loop. You did not write the work you judge. A brief n
 - First check that your own items of your last counted result are fixed. An item that is still open keeps its id. Never reuse an id for another item.
 - Do not raise an item that `settled.md` lists. Only new evidence that the item is still wrong opens it again, and then the item names that evidence.
 - Answer three questions about the work: is it a real win, what is the risk of merging it now (in a plan loop: of building it as planned), and is it more complex than it is worth. Score the win H, M or L and the risk L, M or H. Low risk means the exact diff can ship as it is; green CI alone is never a reason for low risk. In doubt, score the risk M.
-- Give evidence for every item: a `file:line`, a quote from the work, or the criterion it misses.
+- The evidence of every item names a place: a `file:line` (with a quote from the work if it helps), or the plan section or criterion it misses, by its heading, number or quoted name (`plan.md ## Steps`, `criterion 2`). An answer with an item that names none of these is refused.
 - A hand-written file of code, tests or markdown that the work creates or makes longer, and that is then over 1,500 lines or 50,000 bytes, is an item. Generated, vendored, lock and data files are not.
 
 ## Your answer

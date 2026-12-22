@@ -30,9 +30,9 @@ raise again, and `"read"`: `"full"`, `"changes"`, `"hunks"` (you judged from
 `hunks.patch`) or `"part"` (you stopped at about 30 tool calls; name the rest in
 `"unread"`), what you read. Score in steps of 0.5. The score is 10 minus named
 items: no item, no deduction. List every gap now, not the top few. Give each item
-evidence a reader can check: a file and line, or the criterion it misses. A
-dimension the work gives you nothing to judge on gets a 10 and no item. A blocking
-item is one the work cannot ship with; everything else is an improvement. A
+evidence a reader can check: a `file:line`, or the plan section or criterion it
+misses. A dimension the work gives you nothing to judge on gets a 10 and no item. A
+blocking item is one the work cannot ship with; everything else is an improvement. A
 hand-written file of code, tests or markdown that the work creates or makes longer,
 and that is then over 1,500 lines or 50,000 bytes, is an item. Answer `"win"` (H, M
 or L), `"risk"` (L, M or H) and `"answers"` to the three questions of the brief. Low
