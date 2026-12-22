@@ -317,6 +317,9 @@ kit used to ship, so those parts are gone.
 
 ### Added
 
+- The `CLAUDE.md` template tells Claude to archive finished side sessions it
+  started. When you reopen the starting session, `session-check.py` reminds
+  Claude to check for any left in the sidebar. See [Sessions](documentation/sessions.html).
 - `exchange-api-keys` skill.
 - `mobile` skill, replacing `expo` and `ios`. It covers native Android builds
   from WSL2 (Gradle, adb through the Windows server or wireless debugging),

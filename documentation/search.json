@@ -30,6 +30,12 @@
     "quadrant": "how-to"
   },
   {
+    "title": "Side sessions",
+    "slug": "sessions",
+    "excerpt": "When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need…",
+    "quadrant": "explanation"
+  },
+  {
     "title": "Upgrading from 0.0.1",
     "slug": "upgrading",
     "excerpt": "How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude.",

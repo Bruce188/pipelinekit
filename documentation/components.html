@@ -676,7 +676,7 @@ footer {
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.sh", "tip": "PostToolUse Edit/Write: prettier"},
-             {"label": "session-check.py", "tip": "SessionStart: quick self-check, silent when healthy"}]},
+             {"label": "session-check.py", "tip": "Startup self-check, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
@@ -920,8 +920,8 @@ footer {
 </tr>
 <tr>
 <td><code>session-check.py</code></td>
-<td>SessionStart <code>startup</code></td>
-<td>Runs the self-check in quick mode when a session starts. Says nothing when the install is healthy, otherwise one line with the number of problems that names <code>/kit</code>. Also gives the <code>/garden</code> reminder (see <a href="#gardening-a-project">Gardening a project</a>). Never blocks a session. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it off</td>
+<td>SessionStart <code>startup</code>, <code>resume</code></td>
+<td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="#gardening-a-project"><code>/garden</code> reminder</a>. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches both off</td>
 </tr>
 </tbody>
 </table>
@@ -1351,11 +1351,11 @@ footer {
 </table>
 <p>A line is <code>[fail]</code> when a guard is missing or does the wrong thing, <code>[warn]</code> when something changed but still works (for example a skill file you edited) or a hook failed while it ran, and <code>[info]</code> for context. The report ends with <code>Result: healthy</code>, or with the number of problems and the command that repairs the install. The check itself changes nothing in <code>~/.claude</code>.</p>
 <p>The report repeats a name from <code>settings.json</code> or the install manifest only when it reads as a plain name: a hook's file name, an event, a rule, a version, a branch. Anything else is counted and not quoted, so a line that sits in one of those files cannot show up as a line of the report. Characters that draw as nothing or change how a line reads are removed. A plain name can still spell a word, so read the report as a list of names, not as advice.</p>
-<p>The same check runs when a session starts. <code>session-check.py</code> is a SessionStart hook that runs <code>check.py --quick</code> on <code>startup</code> (not on resume or after <code>/clear</code>); it takes about 0.2 seconds. A healthy install, warnings included, gives no output. With a <code>[fail]</code> you get one line with the number of problems and no text from the report, and Claude is told the same:</p>
+<p>The <code>session-check.py</code> hook runs <code>check.py --quick</code> (about 0.2 seconds) only on <code>startup</code>. On <code>resume</code> it only sends Claude a <a href="sessions.html">side session</a> note; never after <code>/clear</code>. A healthy install, warnings included, gives no output. With a <code>[fail]</code> you get one line with the number of problems and no text from the report, and Claude is told the same:</p>
 <div class="codehilite"><pre><span></span><code>pipelinekit: 2 problems in this install. Run /kit for the report.
 </code></pre></div>
 
-<p>The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as <code>session-check.timeout</code>. <code>PIPELINEKIT_SESSION_CHECK=0</code> in the environment switches it off, and <code>/kit</code> then says so.</p>
+<p>The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as <code>session-check.timeout</code>. <code>PIPELINEKIT_SESSION_CHECK=0</code> in the environment switches both off, and <code>/kit</code> then says so.</p>
 <p>The checker is <code>claude/skills/kit/check.py</code>, stdlib only. It also runs outside a session:</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w">            </span><span class="c1"># full report, about a second</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--quick<span class="w">    </span><span class="c1"># no live probes</span>
@@ -1582,7 +1582,7 @@ python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w">
 <p>When the project's folder cannot be listed, the stacks, the check rows and the pruning counts say "not checked, file list not available" rather than "none" or 0, and no finding comes from them. An unexpected error in the helper is one line, <code>internal error (&lt;class&gt;, line &lt;n&gt;)</code>, without the error's own text: <code>scan</code> still exits 0 and the skill tells you nothing was measured and stops; <code>record</code> and <code>time</code> exit 70. When <code>time</code> meets one after the command ran, it still prints the result and exits with the command's code, so the skill does not run the command again. A <code>time</code> refusal means nothing ran: the skill fixes a wrong label or timeout itself and asks you before it changes the command.</p>
 <p>When a project's last run is more than 30 days old, the session-start hook adds one line naming <code>/garden</code> and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line <code>Garden reminder: off</code> in the project's <code>CLAUDE.md</code>, or <code>PIPELINEKIT_GARDEN=0</code> in the environment, turns the reminder off.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
-<p><code>claude/CLAUDE.md.template</code> is 87 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
+<p><code>claude/CLAUDE.md.template</code> is 94 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>
 <li>your identity;</li>
 <li>git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, <code>.git/info/exclude</code> for Claude-specific ignores, and no direct pushes to <code>main</code>;</li>
@@ -1594,6 +1594,7 @@ python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w">
 <li>design: load <code>frontend-design</code> before building or reshaping anything a person looks at; the project's own design system or brand comes first, then the host's rules for the output, then the skill; the <code>dataviz</code> skill, when the session has it, decides chart form; <code>docs-writer</code> pages keep the template's CSS variables; skip it for work with no visual output and for small fixes inside an existing design;</li>
 <li>plan, build, judge: a change that is more than a small fix is planned, built and judged with the <code>judge-loop</code> skill, to 10 out of 10 in at most five rounds each; the three switch lines; and how every agent it starts reads files and answers (only the form when given a JSON form, else at most 15 lines);</li>
 <li>GitHub habits with <code>gh</code>: issues with acceptance criteria before work, <code>&lt;type&gt;/&lt;issue#&gt;-&lt;slug&gt;</code> branches, draft PRs on a branch up to date with its base, finishing its own PRs with the <code>ship</code> skill, reading CI logs, releases when you ask;</li>
+<li>archiving finished <a href="sessions.html">side sessions</a>;</li>
 <li>gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; <code>/garden</code> reports first and changes only the findings you pick;</li>
 <li>the deploy CLIs.</li>
 </ul>
