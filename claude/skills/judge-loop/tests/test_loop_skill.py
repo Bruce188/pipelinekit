@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
+GATE = "python3 ~/.claude/hooks/heavy_gate.py"
 FALLBACK = "fallback: the judge is not limited to reading by its tools"
 ORDER = (
     "Blocking items always come first, in the printed order; among the rest "
@@ -101,7 +102,7 @@ def test_every_call_is_written_in_full():
     calls = [s.strip() for s in spans(text) if s.strip().startswith("python3")]
     assert len(calls) >= 12
     for call in calls:
-        assert call.startswith(LOOP + " "), call
+        assert call.startswith((LOOP + " ", GATE + " -- ")), call
     assert "python3 -" not in text
     assert "CLAUDE_SKILL_DIR" not in text
 

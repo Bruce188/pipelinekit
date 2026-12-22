@@ -18,6 +18,12 @@
     "quadrant": "reference"
   },
   {
+    "title": "Heavy jobs",
+    "slug": "heavy-jobs",
+    "excerpt": "Use one gate for headless jobs across projects and sessions on the same machine. It counts two kinds of job apart:",
+    "quadrant": "how-to"
+  },
+  {
     "title": "pipelinekit documentation",
     "slug": "index",
     "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, nine skills, three agents, a short CLAUDE.md template, and an installer that copies…",

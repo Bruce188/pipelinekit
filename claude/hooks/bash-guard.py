@@ -33,6 +33,8 @@ which are documented to prompt even in bypassPermissions mode.
 from __future__ import annotations
 
 import fnmatch
+import glob
+import itertools
 import json
 import os
 import re
@@ -43,6 +45,14 @@ import sys
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_HOME", os.path.join(HOME, ".claude"))
 NEVER_STAGE = os.path.join(CLAUDE_HOME, "config", "never-stage.txt")
+# Where Claude Code reads managed policy settings.
+MANAGED = (
+    "/Library/Application Support/ClaudeCode"
+    if sys.platform == "darwin"
+    else "/etc/claude-code"
+)
+# Claude Code options that bring permission rules on the command line.
+RULE_FLAGS = ("--settings", "--disallowedTools", "--disallowed-tools")
 
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "\n", "(", ")", ";;"}
 WRAPPERS = {
@@ -59,10 +69,34 @@ WRAPPERS = {
     "env",
     "xargs",
 }
+# Wrapper options whose value is the next word, not the command.
+WRAPPER_VALUES = {
+    "nice": {"-n", "--adjustment"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"}
+    | {"--user", "--group", "--close-from", "--chdir", "--host", "--prompt"}
+    | {"--role", "--type", "--other-user", "--command-timeout", "--chroot"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
+}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
 PROTECTED_BRANCHES = {"main", "master"}
+# The heavy-job gate runs what follows its `--`. Permission rules and the `if`
+# of this hook match a command's first word, so through the gate these would
+# skip them. The user's own deny and ask rules are applied to it here
+# (check_user_rules).
+GATE = "heavy_gate.py"
+GATE_HIDDEN = {"git", "gh", "docker", "podman", "curl", "wget"} | DB_CLIENTS
+# Commands that run another command after options of their own. Behind the
+# gate, every word of these is checked, and of any wrapper's command.
+LAUNCHERS = {"ionice", "taskset", "chrt", "flock", "setsid", "strace", "ltrace"}
+LAUNCHERS |= {"unbuffer", "watch", "chronic", "nsenter", "unshare", "firejail"}
+LAUNCHERS |= {"systemd-run", "xvfb-run", "parallel", "script", "doas", "runuser"}
+LAUNCHERS |= {"su", "chroot", "prlimit", "numactl", "cpulimit", "eval", "ssh"}
+PYTHON = re.compile(r"python(\d+(\.\d+)?)?$")
 OVERRIDE_VARS = re.compile(r"(ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET)=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2(?=\s|$)", re.S)
@@ -138,18 +172,31 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
             for tok in s:
                 for m in SUBST.finditer(tok):
                     extra += pipelines(m.group(1) or m.group(2) or "")
-            argv = strip_wrappers(s)
+            argv, gated = unwrap(s)
+            inner: list[list[list[str]]] = []
             if argv and os.path.basename(argv[0]) in SHELLS | {"eval"}:
                 if os.path.basename(argv[0]) == "eval":
-                    extra += pipelines(" ".join(argv[1:]))
-                elif "-c" in argv[1:-1]:
-                    extra += pipelines(argv[argv.index("-c") + 1])
+                    inner = pipelines(" ".join(argv[1:]))
+                else:
+                    # -c alone or in a cluster such as -lc or -ec
+                    flags = [
+                        i
+                        for i, a in enumerate(argv[1:-1], 1)
+                        if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)
+                    ]
+                    if flags:
+                        inner = pipelines(argv[flags[0] + 1])
+            if gated:  # a shell string run by the gate is run by the gate
+                inner = [[[GATE, "--", *x] for x in p] for p in inner]
+            extra += inner
     return out + extra
 
 
-def strip_wrappers(seg: list[str]) -> list[str]:
-    """Drop leading VAR=val assignments and wrapper commands (sudo, env, timeout...)."""
+def unwrap(seg: list[str]) -> tuple[list[str], bool]:
+    """Drop leading VAR=val assignments and wrapper commands (sudo, env, timeout,
+    the heavy-job gate...). Also says whether the heavy-job gate was one of them."""
     i = 0
+    gated = False
     while i < len(seg):
         t = seg[i]
         if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
@@ -163,10 +210,191 @@ def strip_wrappers(seg: list[str]) -> list[str]:
                 seg[i].startswith("-")
                 or (name == "timeout" and re.match(r"^\d", seg[i]))
             ):
-                i += 1
+                i += 2 if seg[i] in WRAPPER_VALUES.get(name, ()) else 1
             continue
+        if name == GATE and seg[i + 1 : i + 2] == ["--"]:
+            i, gated = i + 2, True
+            continue
+        if (
+            PYTHON.match(name)
+            and seg[i + 1 : i + 2]
+            and os.path.basename(seg[i + 1]) == GATE
+            and seg[i + 2 : i + 3] == ["--"]
+        ):
+            i, gated = i + 3, True
+            continue
+        # Any other launcher (python options, uv run, ...) would hide the command.
+        if any(
+            os.path.basename(a) == GATE and b == "--"
+            # No strict=: the guard runs on Python 3.9 too.
+            for a, b in zip(seg[i + 1 :], seg[i + 2 :])  # noqa: B905
+        ):
+            raise Block(
+                f"start the heavy-job gate as `python3 PATH/{GATE} -- COMMAND`"
+                " so the guard can check the command",
+                "gate.form",
+            )
         break
-    return seg[i:]
+    return seg[i:], gated
+
+
+def strip_wrappers(seg: list[str]) -> list[str]:
+    return unwrap(seg)[0]
+
+
+# ---------------------------------------------------------------- user rules
+
+
+def add_rules(found: dict[str, list[str]], data: object) -> None:
+    perms = data.get("permissions") if isinstance(data, dict) else None
+    for kind, rules in found.items():
+        entries = perms.get(kind) if isinstance(perms, dict) else None
+        if isinstance(entries, list):
+            rules += [r for r in entries if isinstance(r, str)]
+
+
+def process(pid: int) -> tuple[int, list[str], bool, str]:
+    """A process's parent, command line, whether its words are known apart
+    (/proc) or only joined by spaces (ps), and working directory."""
+    if not os.path.isdir("/proc/self"):
+        out = subprocess.run(
+            ["ps", "-o", "ppid=", "-o", "command=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout.split(None, 1)
+        return int(out[0]), out[1].split(), False, ""
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        ppid = int(f.read().rpartition(")")[2].split()[1])
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        argv = os.fsdecode(f.read().rstrip(b"\0")).split("\0")
+    return ppid, argv, True, os.readlink(f"/proc/{pid}/cwd")
+
+
+def session_rules() -> dict[str, list[str]] | None:
+    """The deny and ask rules the Claude Code process running this hook, the
+    nearest `claude` above it, was started with (--settings, --disallowedTools).
+    None when there is no such process or its rules cannot be read."""
+    pid = os.getppid()
+    try:
+        for _ in range(64):
+            ppid, argv, exact, cwd = process(pid)
+            if any(
+                os.path.basename(a) == "claude"
+                or ("claude" in a and a.endswith("cli.js"))
+                for a in argv[:2]
+            ):
+                break
+            pid = ppid
+        else:
+            return None
+    except (OSError, ValueError, LookupError, subprocess.SubprocessError):
+        return None
+    found: dict[str, list[str]] = {"deny": [], "ask": []}
+    for i, word in enumerate(argv):
+        flag, eq, value = word.partition("=")
+        if flag not in RULE_FLAGS:
+            continue
+        if not exact:  # a rule or path with a space cannot be told apart
+            return None
+        values = (
+            [value]
+            if eq
+            else list(
+                itertools.takewhile(lambda v: not v.startswith("-"), argv[i + 1 :])
+            )
+        )
+        if flag != "--settings":
+            for v in values:
+                found["deny"] += re.findall(r"[^\s,()]+(?:\([^)]*\))?", v)
+            continue
+        value = values[0] if values else ""
+        try:
+            if value.lstrip().startswith("{"):
+                add_rules(found, json.loads(value))
+            else:
+                with open(os.path.join(cwd, value), encoding="utf-8") as f:
+                    add_rules(found, json.load(f))
+        except (OSError, ValueError, RecursionError):
+            return None  # Claude Code would not have started without it
+    return found
+
+
+def user_rules(cwd: str) -> dict[str, list[str]] | None:
+    """The Bash deny and ask rules of the session's command line and of the
+    managed, user, project and local settings; None when the command line's
+    cannot be read. A settings file Claude Code could not read either adds
+    none."""
+    found = session_rules()
+    if found is None:
+        return None
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+    paths = [os.path.join(MANAGED, "managed-settings.json")]
+    paths += sorted(
+        glob.glob(os.path.join(glob.escape(MANAGED), "managed-settings.d", "*.json"))
+    )
+    paths.append(os.path.join(CLAUDE_HOME, "settings.json"))
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        paths.append(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"))
+    paths.append(os.path.join(project, ".claude", "settings.json"))
+    paths.append(os.path.join(project, ".claude", "settings.local.json"))
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                add_rules(found, json.load(f))
+        except (OSError, ValueError, RecursionError):
+            continue
+    return found
+
+
+def rule_matches(rule: str, command: str) -> bool:
+    """Claude Code's Bash rule syntax: `Bash` or `Bash(*)` for any command,
+    `*` for any text, a trailing ` *` or legacy `:*` also for no arguments,
+    else the exact command."""
+    found = re.fullmatch(r"Bash(?:\((.*)\))?", rule.strip(), re.S)
+    if not found:
+        return False
+    pattern = (found.group(1) or "*").strip()
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + " *"
+    if pattern.endswith(" *") and command == pattern[:-2]:
+        return True
+    regex = ".*".join(map(re.escape, pattern.split("*")))
+    return re.fullmatch(regex, command, re.S) is not None
+
+
+def check_user_rules(seg: list[str], argv: list[str], cwd: str, ctx: dict) -> None:
+    """A command behind the gate meets the user's deny and ask rules as it
+    would run bare: from the word after the gate's `--`, and without the
+    wrappers Claude Code skips too."""
+    if "rules" not in ctx:
+        ctx["rules"] = user_rules(cwd)
+    if ctx["rules"] is None:
+        raise Block(
+            "bash-guard cannot read the permission rules this session was started"
+            " with, so it cannot check the command behind the heavy-job gate; run"
+            " it without the gate",
+            "gate.unknown-rules",
+        )
+    after = next(
+        seg[i + 2 :]
+        for i, t in enumerate(seg)
+        if os.path.basename(t) == GATE and seg[i + 1 : i + 2] == ["--"]
+    )
+    texts = {" ".join(after), " ".join(argv)}
+    if any(rule_matches(r, t) for r in ctx["rules"]["deny"] for t in texts):
+        raise Block(
+            "a deny rule in your settings matches the command behind the heavy-job"
+            " gate",
+            "gate.deny-rule",
+        )
+    if any(rule_matches(r, t) for r in ctx["rules"]["ask"] for t in texts):
+        raise Ask(
+            "an ask rule in your settings matches the command behind the heavy-job"
+            " gate",
+            "gate.ask-rule",
+        )
 
 
 def name_of(argv: list[str]) -> str:
@@ -789,8 +1017,36 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         if "fetch" in groups:
             check_fetch(pipe, cmd)
         for seg in pipe:
-            argv = strip_wrappers(seg)
+            argv, gated = unwrap(seg)
             name = name_of(argv)
+            prefix = seg[: len(seg) - len(argv)]
+            # The command word, and the wrappers before it (an `env -S` string
+            # included). After a wrapper, or for a shell or launcher, every
+            # word: an option value the unwrapping does not know must not let a
+            # hidden command through. The operands of any other command are
+            # data, so `make docker` passes.
+            words = prefix + argv[:1]
+            if name in SHELLS | LAUNCHERS or any(
+                os.path.basename(t) in WRAPPERS for t in prefix
+            ):
+                words = prefix + argv
+            hidden = [
+                os.path.basename(w)
+                for t in words
+                for w in t.split()
+                if os.path.basename(w) in GATE_HIDDEN
+            ]
+            if gated and hidden:
+                raise Block(
+                    f"run {hidden[0]} without the heavy-job gate; the permission rules"
+                    " cannot see it there",
+                    "gate.wrapped-command",
+                )
+            if gated:
+                try:
+                    check_user_rules(seg, argv, cwd, ctx)
+                except Ask as exc:
+                    ctx.setdefault("ask", exc)  # once no other segment is refused
             if "git" in groups:
                 check_env(seg, argv)
             if name == "cd" and len(argv) > 1:
@@ -801,6 +1057,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
                 check_docker(argv, run_cwd)
     if "sql" in groups:
         check_sql(pipes, cmd)
+    if "ask" in ctx:
+        raise ctx["ask"]
 
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql"}
