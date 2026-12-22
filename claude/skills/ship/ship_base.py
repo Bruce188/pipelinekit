@@ -631,10 +631,12 @@ def stop_reason(rounds):
     return ""
 
 
-def cmd_record(args, repo, behind=None):
+def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
-    ''; a pass is not recorded while it says something."""
+    ''; a pass is not recorded while it says something. `green`: the same for
+    CI on the base. `criteria`: (the acceptance criteria the pass covers,
+    why there are none to test against)."""
     if repo.branch in {repo.default_branch(), "main", "master"}:
         raise ToolError(
             f"{repo.branch} is not the branch of a pull request: record the test "
@@ -647,10 +649,14 @@ def cmd_record(args, repo, behind=None):
             file=sys.stderr,
         )
         return EXIT_FAIL
-    reason = behind() if behind and args.result == "pass" else ""
-    if reason:
-        print(f"ship: not recorded: {reason}", file=sys.stderr)
-        return EXIT_FAIL
+    covered = []
+    if args.result == "pass":
+        reason = (behind and behind()) or (green and green()) or ""
+        if not reason and criteria:
+            covered, reason = criteria()
+        if reason:
+            print(f"ship: not recorded: {reason}", file=sys.stderr)
+            return EXIT_FAIL
     path = repo.record_file
     data = load_record(path)
     rounds = data["rounds"]
@@ -666,6 +672,8 @@ def cmd_record(args, repo, behind=None):
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
     )
+    if covered:
+        rounds[-1]["criteria"] = covered
     data.update(schema=SCHEMA, branch=repo.branch)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

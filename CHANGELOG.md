@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Standard checks for every pull request the `ship` skill finishes, in this
+  order: green base, then acceptance, then review. `ship.py green` and the
+  `green` gate need a passed CI run on the base tip and the head, and the judge
+  loop's last build round asks for it too. `ship.py record` stores the issue's
+  checklist items a pass covered, and the `tested` gate names the ones still
+  missing; a session's own test no longer counts. `ship.py combined` merges the
+  open stack on a throwaway local branch and runs the project's checks, and the
+  `combined` gate holds a release until it passed on the head. A project
+  switches a check off with `Green base: off`, `Acceptance test: off` or
+  `Combined test: off` on its base branch; `/kit` lists those lines.
+
+### Changed
+
+- `ship.py merge` can now refuse a pull request it used to merge:
+  - the checks run in a new order: green base, then acceptance, then review;
+  - a test recorded with `--tester session` no longer counts for the merge;
+  - `record --result pass` refuses a branch that names no issue, and an issue
+    without an acceptance criteria checklist (a `chore/...` branch without an
+    issue, say), unless the base branch has `Acceptance test: off`;
+  - the base tip needs a passed CI run of its own, so a pull request into a
+    branch that CI does not run on push (`release/**` here) waits until
+    `gh workflow run ci.yml --ref <branch>` passed there;
+  - a release waits for a passed `ship.py combined` on its head.
+- The judge loop's last build round, ended by 10s or by the round budget, is
+  refused while CI on the base or the head is not green.
+
 ## 0.1.0 — 2026-11-03
 
 Trimmed to a small config kit. Current Claude Code covers most of what the

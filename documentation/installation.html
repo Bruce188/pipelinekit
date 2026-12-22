@@ -622,6 +622,7 @@ footer {
       <li class="lvl-2"><a href="#what-the-installer-does">What the installer does</a></li>
       <li class="lvl-2"><a href="#options">Options</a></li>
       <li class="lvl-2"><a href="#the-judge-loop">The judge loop</a></li>
+      <li class="lvl-2"><a href="#standard-checks">Standard checks</a></li>
       <li class="lvl-2"><a href="#issue-links">Issue links</a></li>
       <li class="lvl-2"><a href="#up-to-date-with-the-base">Up to date with the base</a></li>
       <li class="lvl-2"><a href="#optional-context7">Optional: context7</a></li>
@@ -738,6 +739,14 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <li>After an update to this version, an open branch without a record shows <code>judged FAIL no judge record ...</code>; work built before the update is recorded with <code>loop.py skip --reason "built before the judge loop" --user-ok</code>, after asking the user.</li>
 <li><strong>Agents load at session start.</strong> After an install, start a new session so <code>kit-planner</code>, <code>kit-builder</code> and <code>kit-judge</code> show in the agent list. Where they do not show, the skill starts general-purpose agents with the same models and the installed agent text (<code>--agents fallback</code>), and <code>loop.py start</code> says so: "fallback: the judge is not limited to reading by its tools".</li>
 </ul>
+<h2 id="standard-checks">Standard checks</h2>
+<p>Every pull request the <code>ship</code> skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs <code>ship.py combined</code> (see <a href="components.html#shipping-a-pull-request">Shipping a pull request</a>). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its <code>CLAUDE.md</code> (or <code>.claude/CLAUDE.md</code>) on the base branch:</p>
+<ul>
+<li><code>Green base: off</code></li>
+<li><code>Acceptance test: off</code></li>
+<li><code>Combined test: off</code></li>
+</ul>
+<p>The same line on a feature branch, in the checkout or in <code>~/.claude/CLAUDE.md</code> does not count, so a branch cannot switch a check off for its own pull request. <code>/kit</code> lists the off lines of the repository it runs in under "Standard checks of this repository"; it reads them on the default branch and names that branch, while <code>ship.py</code> reads them on the base branch of each pull request, which can be another one. For <code>ship.py combined</code>, a <code>Checks:</code> line names the commands to run, each in backticks and nothing else after the colon: <code>Checks: `npm test` `npm run lint`</code>. A <code>Checks:</code> line with other words is refused. <code>combined</code> takes in your own drafts and leaves out forks and other people's pull requests unless <code>--include-others</code> is given. It can run longer than a foreground command may, so run it in the background; a killed run's branch and worktree are removed by the next run. When a check fails, it runs every check again on the release and after each pull request to name the one that broke it, so a failed run can take (pull requests + 2) times as long as one run (<code>--timeout</code> is per check, 1800 s by default).</p>
 <h2 id="issue-links">Issue links</h2>
 <p>GitHub closes an issue when a pull request that names it after a closing keyword merges into the default branch, and only then. A pull request into any other branch, a stacked one into <code>feat/12-base</code> for example, merges without closing its issue. <code>ship.py</code> has a <code>linked</code> gate for this (see <a href="components.html#shipping-a-pull-request">Shipping a pull request</a>) and follows up the issues after a merge.</p>
 <ul>
