@@ -334,7 +334,9 @@ def owner_waits(st):
         return []
     out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
     for entry in st.get("later") or []:
-        if entry.get("owner_kind") in kinds and not entry.get("decided"):
+        if entry.get("done") or entry.get("decided"):
+            continue
+        if entry.get("owner_kind") in kinds:
             out.append((f"{entry['role']}:{entry['id']}", entry))
     return out
 
@@ -652,9 +654,15 @@ def closing_line(loop):
         "blocked": blocked_line,
     }
     if st["outcome"] in lines:
-        return lines[st["outcome"]](st)
-    return {
-        "abandoned": ABANDONED,
-        "stalled": STALLED,
-        "ask": ASK,
-    }[st["outcome"]]
+        line = lines[st["outcome"]](st)
+    else:
+        line = {
+            "abandoned": ABANDONED,
+            "stalled": STALLED,
+            "ask": ASK,
+        }[st["outcome"]]
+    if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
+        # The owner's items still wait behind whatever else stopped the loop.
+        head, sep, tail = line.partition(" Next: ")
+        line = f"{head}{owner_text(st)}{sep}{tail}"
+    return line

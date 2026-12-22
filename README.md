@@ -106,10 +106,11 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
-| `Owner decides: money` | Kinds of item that wait for the owner: an open one keeps the pull request open when the loop ends with items left; the other open items become issues and it merges |
+| `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
+| `Merges: ask first` | Ask before merging any pull request. This setting also counts in the checkout |
 
-A line counts once it is on the branch pull requests go to. The same lines in
-`~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
+Judge and stack settings count on the branch pull requests go to. The same
+lines in `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both a Fable and an Opus model; an account
 without one sets `Judge loop: off`. See

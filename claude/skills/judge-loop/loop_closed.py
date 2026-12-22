@@ -96,25 +96,41 @@ def closed_prompt(loop, judge):
 
 
 def add_later(st, judge, entries, n):
-    """Keep a judge's later items in the state, once per role and problem."""
+    """Keep separate IDs for the same problem and new problems under a reused ID.
+
+    A new problem under an ID a later item already has gets the next free
+    `<id>-N`, so that settle and the reports name each one apart; `raised_as`
+    keeps the judge's ID to match a repeat of it.
+    """
     if not entries:
         return
     later = st.setdefault("later", [])
-    have = {(e["role"], e["problem"]) for e in later}
+    have = {(e["role"], e.get("raised_as", e["id"]), e["problem"]): e for e in later}
+    taken = {(e["role"], e["id"]) for e in later}
     for entry in entries:
         if is_combined(judge):
             role, _, bare = entry["id"].partition(":")
         else:
             role, bare = judge, entry["id"]
-        if (role, entry["problem"]) in have:
-            continue
-        have.add((role, entry["problem"]))
-        new = {"round": n, "judge": judge, "role": role, "id": bare}
-        new.update({field: entry.get(field, "") for field in ITEM_FIELDS})
-        for field in ("pr", "owner_kind"):
-            if field in entry:
-                new[field] = entry[field]
-        later.append(new)
+        key = (role, bare, entry["problem"])
+        saved = have.get(key)
+        if saved is None:
+            saved = {"round": n, "judge": judge, "role": role, "id": bare}
+            k = 1
+            while (role, saved["id"]) in taken:
+                k += 1
+                suffix = f"-{k}"
+                saved["id"] = bare[: 20 - len(suffix)] + suffix
+            if saved["id"] != bare:
+                saved["raised_as"] = bare
+            taken.add((role, saved["id"]))
+            saved.update({field: entry.get(field, "") for field in ITEM_FIELDS})
+            if "pr" in entry:
+                saved["pr"] = entry["pr"]
+            later.append(saved)
+            have[key] = saved
+        if "owner_kind" in entry:
+            saved["owner_kind"] = entry["owner_kind"]
 
 
 # A path on a WSL share (\\\\wsl.localhost\\<distro>\\home\\...) and a file URL name

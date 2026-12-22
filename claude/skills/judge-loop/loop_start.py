@@ -821,7 +821,9 @@ def existing(loop):
 
 
 def judged_plan(ctx, name):
-    """The judged plan of a plan loop: (bytes, criteria bytes, sha256)."""
+    """The judged plan, criteria, hash, question and settlement files and issues."""
+    from loop_issues import finish_current, follow_ups, issue_snapshot
+
     plan = Loop(ctx, "plan", name)
     if not os.path.lexists(plan.path("state.json")):
         raise Exit(
@@ -837,7 +839,7 @@ def judged_plan(ctx, name):
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
         why = f"that loop is {outcome_text(st)}"
-    elif not st.get("finished"):
+    elif not finish_current(plan, entries := follow_ups(plan)):
         why = "loop.py finish has not run on it"
     else:
         n = st["rounds"][-1]["n"]
@@ -856,12 +858,16 @@ def judged_plan(ctx, name):
             f"Refused: plan loop {name} has no judged plan ({why}). "
             "Next: finish that loop, or start without --plan-loop.",
         )
+    # Questions travel in questions.md. Only the issues of items left behind
+    # in the plan need a separate record in the build.
+    inherited = issue_snapshot([e for e in entries if e["kind"] != "question"])
     return (
         data,
         plan.read("criteria.md") or b"",
         sha256(data),
         plan.read("questions.md"),
         plan.read("settled.md"),
+        inherited,
     )
 
 
@@ -997,6 +1003,8 @@ def cmd_start(args):
     loop.mkdir()
     try:
         if plan:
+            if plan[5]["issues"]:
+                loop.st["plan_loop"].update(plan[5])
             loop.write("plan.md", plan[0])
             loop.write("criteria.md", plan[1])
             if plan[3]:

@@ -501,7 +501,9 @@ def test_every_refusal_has_a_rule_id():
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
-    rules |= {"input.invalid", "internal.crash", "bare-repo.marker", "wait.poll-loop"}
+    rules |= {"input.invalid", "internal.crash", "wait.poll-loop"}
+    writes = (HOOKS / "block-bare-repo-markers.py").read_text()
+    rules.update(re.findall(r'rule = "([a-z.-]+)"', writes))
     session = (HOOKS / "session-check.py").read_text()
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found

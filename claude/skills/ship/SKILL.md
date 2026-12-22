@@ -108,6 +108,8 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 
 ## Issue links
 
+When `Owner decides:` applies and a build stops below 10, settle any items that need the owner first. For the remaining open items, run `loop.py leftovers --file` and `loop.py finish` through `/judge-loop`. The `linked` gate requires one issue per open item in the closing report and each issue number in the pull request body. List them as `Follow-ups: #101, #102` so they stay open after the merge; the gate refuses a follow-up after a closing keyword such as `Closes`.
+
 The issues of a pull request are the number in its branch name (`<type>/<issue#>-<slug>`) and every issue its body names after a closing keyword (`Closes`, `Fixes`, `Resolves` and their other forms) or after a word that looks like a misspelt one (`Closing #4`). A keyword in an HTML comment or in code, inline or fenced, does not count. The rules:
 
 - One keyword per issue, each on its own line: `Closes #1, #2` closes only #1.

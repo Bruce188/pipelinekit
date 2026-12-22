@@ -487,6 +487,19 @@ def is_issue(value):
     return is_type(value, int) and value > 0
 
 
+def issue_snapshot_ok(record):
+    if not isinstance(record, dict):
+        return False
+    issues, owners = record.get("issues"), record.get("owners", [])
+    return (
+        isinstance(issues, list)
+        and all(is_issue(n) for n in issues)
+        and isinstance(owners, list)
+        and all(is_issue(n) for n in owners)
+        and set(owners) <= set(issues)
+    )
+
+
 def issue_fields_ok(st):
     """The issue numbers of items and later items, settled done, and the
     finished record; each optional."""
@@ -502,10 +515,9 @@ def issue_fields_ok(st):
             return False
     finished = st.get("finished", {"commit": "", "issues": []})
     return (
-        isinstance(finished, dict)
+        issue_snapshot_ok(finished)
         and is_type(finished.get("commit"), str)
-        and isinstance(finished.get("issues"), list)
-        and all(is_issue(n) for n in finished["issues"])
+        and ("abandoned_report" not in st or issue_snapshot_ok(st["abandoned_report"]))
     )
 
 
@@ -687,6 +699,7 @@ def state_ok(st, kind, name, git):
         and NAME.fullmatch(plan_loop["name"])
         and is_type(plan_loop.get("sha256"), str)
         and HEX64.fullmatch(plan_loop["sha256"])
+        and ("issues" not in plan_loop or issue_snapshot_ok(plan_loop))
     ):
         return False
     pending = st["pending"]
@@ -840,6 +853,14 @@ class Loop:
             old = None
         write_atomic(path, data)
         self.undo.append(("write", path, old))
+
+    def remove(self, sub):
+        """Remove a loop file, retaining its contents until the next save."""
+        old = self.read(sub)
+        if old is not None:
+            path = self.path(sub)
+            path.unlink()
+            self.undo.append(("write", path, old))
 
     def move(self, src, dst):
         """Move a file or folder of the loop, so that put_back can move it back."""

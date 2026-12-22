@@ -121,7 +121,7 @@ def test_without_the_line_nothing_waits(sb):
 
 def test_finish_names_and_records_what_waits(sb):
     stopped(sb, "money")
-    pushed_with_pr(sb)
+    pushed_with_pr(sb, "Follow-up #100")
     assert sb.run("leftovers", "--file").code == 0
     run = sb.run("finish")
     assert run.code == 0, run
@@ -139,7 +139,8 @@ def test_a_settled_item_no_longer_waits(sb):
     assert "Waits for the owner" not in sb.run("status").last
 
 
-def test_a_later_item_of_a_named_kind_waits_until_settled():
+@pytest.mark.parametrize("settled", [{"decided": True}, {"done": True}])
+def test_a_later_item_of_a_named_kind_waits_until_settled(settled):
     st = {
         "switches": [{"key": "Owner decides", "value": ["money"]}],
         "items": {},
@@ -151,8 +152,25 @@ def test_a_later_item_of_a_named_kind_waits_until_settled():
     )
     assert st["later"][0]["owner_kind"] == "money"
     assert [key for key, _ in loop.owner_waits(st)] == ["general:L1"]
-    st["later"][0]["decided"] = True
+    st["later"][0].update(settled)
     assert loop.owner_waits(st) == []
+
+
+def test_repeating_a_later_item_keeps_one_copy_and_its_owner_kind():
+    st = {}
+    entry = item("L1")
+    loop.add_later(st, "correctness+tests", [dict(entry, id="tests:L1")], 2)
+    loop.add_later(st, "tests", [dict(entry, owner_kind="money")], 3)
+    loop.add_later(st, "tests", [entry], 4)
+    assert len(st["later"]) == 1
+    assert st["later"][0]["owner_kind"] == "money"
+
+
+def test_a_new_problem_is_kept_when_a_later_round_reuses_an_id():
+    st = {}
+    loop.add_later(st, "general", [item("L1", problem="first")], 2)
+    loop.add_later(st, "general", [item("L1", problem="second")], 3)
+    assert [entry["problem"] for entry in st["later"]] == ["first", "second"]
 
 
 def test_a_later_none_does_not_clear_the_kind(sb):
@@ -176,3 +194,30 @@ def test_a_plan_loop_holds_nothing_for_the_owner(sb):
     )
     assert run.last.startswith("Stopped early"), run
     assert "owner" not in run.last, run
+
+
+def test_a_blocked_loop_still_names_what_waits_for_the_owner(sb):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_build()
+    sb.set_state(budget=1)
+    blocker = item("B1", label="blocker", owner_kind="none")
+    run = sb.judge(
+        {"general": result(8, blocking=[blocker], improvements=[nit("I1", "money")])}
+    )
+    assert sb.state()["outcome"] == "blocked", run
+    assert run.last.startswith("STOP: blocking items left after the last round.")
+    assert "Waits for the owner: [general I1] (money)" in run.last, run
+    assert run.last.count("Next:") == 1
+    assert sb.run("status").last == run.last
+
+
+def test_a_new_problem_under_a_reused_later_id_gets_its_own_id(sb):
+    st = {}
+    loop.add_later(st, "general", [item("L1", problem="first")], 2)
+    loop.add_later(st, "general", [item("L1", problem="second", owner_kind="money")], 3)
+    loop.add_later(st, "general", [item("L1", problem="second")], 4)
+    assert [(e["id"], e["problem"]) for e in st["later"]] == [
+        ("L1", "first"),
+        ("L1-2", "second"),
+    ]
+    assert st["later"][1]["owner_kind"] == "money"

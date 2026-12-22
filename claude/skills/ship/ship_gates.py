@@ -888,16 +888,17 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         ]
     # First, because it fetches the base branch, which the policy gate reads.
     up_to_date = base_gate(repo, pr, base)
+    judged = judged_gate(repo, pr.get("headRefOid") or "", pr.get("baseRefName") or "")
     return [
         first,
         own_gate(repo, pr),
         policy_gate(repo, pr),
         release_gate(repo, pr),
-        linked_gate(repo, pr),
+        linked_gate(repo, pr, judged.get("followups", ())),
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        judged_gate(repo, pr.get("headRefOid") or "", pr.get("baseRefName") or ""),
+        judged,
         tested_gate(repo, pr.get("headRefOid") or ""),
         ship_stack.stack_gate(repo, pr, gate),
         ci_gate(pr, repo.expects_checks() and not no_checks_ok),
