@@ -443,7 +443,7 @@ MODULES = (
     "loop_results",
     "loop_modes",
 )
-MODULES += ("loop_stack", "loop_rounds", "loop_commands", "loop_hunks")
+MODULES += ("loop_tiers", "loop_stack", "loop_rounds", "loop_commands", "loop_hunks")
 MISSING_ROLE = "Refused: roles/tests.md is not installed. Next: run /kit."
 
 

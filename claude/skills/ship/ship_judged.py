@@ -80,12 +80,16 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|stacks):[ \t]*(.*?)[ \t]*", re.I | re.A
+    r"(judge loop|judge rounds|judges|high risk|second family|stacks)"
+    r":[ \t]*(.*?)[ \t]*",
+    re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
     "stacks": "Stacks",
 }
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
@@ -111,6 +115,12 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
