@@ -24,6 +24,7 @@ Up to 0.0.1, pipelinekit was a multi-agent pipeline kit with its own orchestrato
 | [File size limit](file-size.html) | A commit or merge was refused over a file's size, or you want to exempt files from the limit |
 | [Upgrading from 0.0.1](upgrading.html) | You installed the old pipeline kit and want to move to 0.1.0 |
 | [Swarm rules](swarm.html) | You want to run several agents at once on one goal and need to know how many, and on what |
+| [Judge models](judge-models.html) | You want to know which model judged a round of the judge loop, and why |
 
 The full list of changes is in [CHANGELOG.md](https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md).
 

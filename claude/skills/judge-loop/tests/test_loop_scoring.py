@@ -327,6 +327,28 @@ def test_a_round_with_a_bad_win_or_risk_is_refused(field):
     assert loop.round_extras_ok({"n": 1, "win": {"general": "M"}}, ["general"])
 
 
+GOOD_MODEL = {"model": "opus", "why": "T2 judge"}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"models": {"general": {"model": "gpt", "why": "x"}}},
+        {"models": {"general": {"model": "opus"}}},
+        {"models": {"general": {"model": "opus", "why": 1}}},
+        {"models": {"general": {"model": "opus", "why": "x", "extra": 1}}},
+        {"models": []},
+        {"models": {"tests": GOOD_MODEL}},
+        {"t3": "x"},
+        {"t3": [1]},
+    ],
+)
+def test_a_round_with_a_bad_model_record_is_refused(field):
+    assert not loop.round_extras_ok({"n": 1, **field}, ["general"])
+    good = {"n": 1, "models": {"general": GOOD_MODEL}, "t3": []}
+    assert loop.round_extras_ok(good, ["general"])
+
+
 def test_the_item_counts_of_a_round(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2")}).code == 1
@@ -403,7 +425,7 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: not given | fix tokens: not given"
     ) in run.lines
-    assert "Pending round 2: general changes" in run.lines
+    assert "Pending round 2: general changes on opus" in run.lines
 
 
 NOTHING_NEW = (

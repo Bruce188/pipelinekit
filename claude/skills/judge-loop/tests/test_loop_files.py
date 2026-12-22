@@ -757,6 +757,13 @@ BAD_STATES = {
         outcome="skip", skip={"reason": "x", "files": 1, "lines": 1}
     ),
     "a skip outcome without a record": lambda st: st.update(outcome="skip"),
+    "a pending model as text": lambda st: st.update(
+        pending={**PENDING, "models": {"general": "opus"}}
+    ),
+    "a round t3 as text": lambda st: st["rounds"][0].update(t3="x"),
+    "a round model gpt": lambda st: st["rounds"][0].update(
+        models={"general": {"model": "gpt", "why": "x"}}
+    ),
 }
 
 
@@ -1050,6 +1057,14 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
     assert "1,500 lines or 50,000 bytes" in output
     assert parts["A 10 means"].strip()
     assert len(text.splitlines()) <= 40
+
+
+def test_the_strongest_role_raises_only_what_makes_the_work_wrong():
+    text = (ROLES_DIR / "strongest.md").read_text()
+    dims = re.findall(r"^- `([a-z_]+)`: \S", sections(text)["Dimensions"], re.M)
+    assert dims == ["correctness", "security", "data_loss", "money"]
+    assert "test gaps and polish" in " ".join(text.split())
+    assert "on the strongest model" not in text
 
 
 # slug -------------------------------------------------------------------------
