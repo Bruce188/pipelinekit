@@ -487,9 +487,11 @@ def tracked_loops(repo):
         os.environ.update(saved)
 
 
-def judged_gate(repo, head, base):
+def judged_gate(repo, head, base, remote=False):
     """The build loop of the branch ended on this commit or one before it, or a
-    skip record stands on the head; the judge loop is off; or why not."""
+    skip record stands on the head; the judge loop is off; or why not.
+    `remote`: the branch on the remote must hold the judged commit too (the
+    pull request path, where a merge follows)."""
     where = off_line(repo, base)
     if where:
         return judged("pass", f"off ({clean(where)})")
@@ -551,10 +553,54 @@ def judged_gate(repo, head, base):
     why = base_mismatch(st, base)
     if why:
         return judged("fail", why)
-    return outcome_gate(repo, st, head, base, unreadable)
+    return outcome_gate(repo, st, head, base, unreadable, remote)
 
 
-def outcome_gate(repo, st, head, base, unreadable):
+def holder(repo, sha):
+    """The path of the first local worktree whose HEAD holds sha; None when
+    no worktree does or git cannot list them."""
+    rc, out, _ = repo.try_git("worktree", "list", "--porcelain")
+    if rc:
+        return None
+    for block in out.split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        if "bare" in fields or not fields.get("HEAD") or "worktree" not in fields:
+            continue
+        if repo.try_git("merge-base", "--is-ancestor", sha, fields["HEAD"])[0] == 0:
+            return clean(fields["worktree"], 500)
+    return None
+
+
+def on_remote(repo, sha):
+    """None when the branch on the remote holds the judged commit sha, else
+    why not, naming the full sha and the worktree that holds it. Fetches the
+    branch first, so the answer is the remote's, not a stale copy."""
+    branch, remote = show_branch(repo.branch), show_branch(repo.remote)
+    ref = f"refs/remotes/{repo.remote}/{repo.branch}"
+    fetch = f"+refs/heads/{repo.branch}:{ref}"
+    rc, _, err = repo.try_git("fetch", "-q", repo.remote, fetch)
+    if rc:
+        return (
+            f"could not fetch {branch} from {remote}: {clean(git_said(err, rc))}; "
+            "push the branch first"
+        )
+    rc, _, err = repo.try_git("merge-base", "--is-ancestor", sha, ref)
+    if rc == 0:
+        return None
+    if rc not in (1, 128):  # 128: git does not know the commit here
+        return (
+            f"git merge-base could not place {sha} against {remote}/{branch}: "
+            f"{clean(git_said(err, rc))}"
+        )
+    head = f"the judged commit {sha} is not on {remote}/{branch}"
+    again = "judge what was pushed with /judge-loop (loop.py start build)"
+    where = holder(repo, sha)
+    if where:
+        return f"{head}; the worktree {where} holds it: push it from there, or {again}"
+    return f"{head}; no local worktree holds it: {again}"
+
+
+def outcome_gate(repo, st, head, base, unreadable, remote=False):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
@@ -573,6 +619,10 @@ def outcome_gate(repo, st, head, base, unreadable):
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
     sha = st["commit"]
+    if remote:
+        why = on_remote(repo, sha)
+        if why:
+            return judged("fail", why)
     if outcome == "skip":
         if sha != head:
             return judged(

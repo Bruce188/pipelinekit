@@ -297,15 +297,18 @@ class Sandbox:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def passed(self, release="no"):
+    def passed(self, release="no", push=True):
         """A judge record and a passed test record for the head."""
-        self.judged()
+        self.judged(push=push)
         done = self.ship("record", "--result", "pass", "--release", release)
         assert done.returncode == 0, done.stderr
 
-    def judged(self, outcome="done", commit=None, **fields):
-        """Write the judge loop's record of the current branch; return its path."""
+    def judged(self, outcome="done", commit=None, push=True, **fields):
+        """Write the judge loop's record of the current branch; return its path.
+        push: push the branch first, so the remote holds what was judged."""
         branch = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        if push:
+            self.git("push", "-q", "origin", branch)
         name = ship.slug(branch)
         commit = commit or self.head()
         state = {
