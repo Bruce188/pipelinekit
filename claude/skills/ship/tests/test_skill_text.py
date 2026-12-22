@@ -151,3 +151,24 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+ORDER = "green base, then acceptance, then review"
+COMPONENTS = Path(__file__).resolve().parents[4] / "docs-source" / "components.md"
+
+
+def test_the_standard_checks_are_described_in_order():
+    skill = flat(SKILL)
+    for word in (
+        "ship.py green`",
+        "ship.py combined`",
+        "`Green base: off`",
+        "`Acceptance test: off`",
+        "`Combined test: off`",
+    ):
+        assert word in skill, word
+    for path in (SKILL, TEMPLATE, COMPONENTS, JUDGE_LOOP, INSTALLATION):
+        assert ORDER in flat(path), path.name
+    order = ((3, "Green base"), (4, "Test"), (10, "Judge"), (11, "Merge"))
+    steps = [skill.index(f"{n}. **{name}.**") for n, name in order]
+    assert steps == sorted(steps)
