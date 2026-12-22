@@ -909,7 +909,7 @@ footer {
 <tr>
 <td><code>block-bare-repo-markers.py</code></td>
 <td>PreToolUse <code>Edit\|Write</code></td>
-<td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down</td>
+<td>Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues</td>
 </tr>
 <tr>
 <td><code>post-edit-format.sh</code></td>
@@ -1123,6 +1123,12 @@ footer {
 <td><code>block-bare-repo-markers</code></td>
 <td>block</td>
 <td>A file that would complete a bare git repository</td>
+</tr>
+<tr>
+<td><code>loop.report</code></td>
+<td><code>block-bare-repo-markers</code></td>
+<td>block</td>
+<td>A judge loop stop report written before the loop passes its checks or missing a follow-up issue number</td>
 </tr>
 <tr>
 <td><code>input.invalid</code></td>
@@ -1586,7 +1592,9 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <p>The two scope lines count only in the project's file on the base branch and name paths in backticks or kinds of work (<code>plans</code>, <code>builds</code>); <code>loop.py start</code> prints which one applies and why. Without a matching line a loop keeps to the budget, and going past it asks the user. A loop never takes another loop's line as its own.</p>
 <p>Weighted tokens are 5 x output + fresh input + 0.1 x cache read. <code>loop.py start</code> estimates the judges' cost from the input's size, the panel and the rounds, and cuts the rounds to fit the token budget; <code>status</code> shows the cost so far. When the next round would pass the budget, the loop stops as <code>spent</code> and the skill asks whether to spend more (<code>loop.py resume --tokens N</code>), take the work or end it. A <code>start</code> on work already judged asks first what decision a new result would change (<code>--rejudge</code>). Given the plan usage, <code>brief</code> starts no wave that, at the last round of its panel plus a quarter, does not fit; the loop waits until a <code>brief</code> whose usage fits, or <code>resume --note</code>.</p>
 <p>Before round 1 the read-only <code>kit-sweeper</code>, on the builder's model, lists slips in <code>sweep.md</code> (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. <code>start --no-sweep</code> skips it.</p>
-<p>The record of a loop lies in <code>docs/loops/&lt;name&gt;/plan/</code> and <code>docs/loops/&lt;branch&gt;/build/</code> of the checkout it runs in (a build loop is always named after its branch, with <code>/</code> turned into <code>-</code>, and its state names the plan loop it came from): <code>criteria.md</code>, <code>plan.md</code> and its judged copies, <code>questions.md</code>, the judges' answers, <code>scorecard.md</code> (one line per round, with the scores and the tokens), <code>changes.md</code> (one row per item: fixed, answered or owner), <code>settled.md</code>, <code>followups.md</code>, <code>map.md</code> with one notes file per area in <code>areas/&lt;name&gt;.md</code>, and the files <code>loop.py leftovers --dir</code> and <code>--file</code> write to <code>leftovers/</code> (one per item or follow-up, and <code>leftovers/all.md</code> with a checklist; the repository and your home folder are written as <code>&lt;repo&gt;</code> and <code>~</code>). A loop ends with <code>loop.py finish</code>, which holds it open while a follow-up (an open, settled or later item, an <code>owner:</code> row, or a question) has no issue number, or a branch of a build loop is not pushed or has no pull request; it then lists the issues. <code>docs/loops/</code> is on the never-stage list. A build in another worktree needs the plan loop's folder copied there first. Nothing removes old loop folders: delete one once its work is merged.</p>
+<p>Plans live in <code>docs/loops/&lt;name&gt;/plan/</code>, builds in <code>docs/loops/&lt;branch&gt;/build/</code> (replace <code>/</code> with <code>-</code>). The build records its plan. Copy the plan folder before building in another worktree. Never stage <code>docs/loops/</code>. Delete old folders after merge.</p>
+<p>Each loop keeps <code>criteria.md</code>, <code>plan.md</code> and judged copies, <code>questions.md</code>, judge answers, <code>scorecard.md</code> (scores and tokens per round), <code>changes.md</code> (one row per item: fixed, answered or owner), <code>settled.md</code>, <code>followups.md</code>, <code>map.md</code> and <code>areas/&lt;name&gt;.md</code>.</p>
+<p>After judging, <code>loop.py leftovers</code> files labelled issues linked to the parent, or lists failures. Use <code>--dir</code> to export item files and the <code>leftovers/all.md</code> checklist. Ask owner questions through the question tool or assign their issues to <code>@me</code>. List every follow-up as <code>#N</code> in each build PR. <code>loop.py finish</code> checks the numbers, assignments, pushes and PR bodies before writing <code>stop-report.md</code>.</p>
 <p>Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. <code>accept</code>, <code>settle</code> and <code>skip</code> rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both a Fable and an Opus model; an account without one sets <code>Judge loop: off</code>. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (<code>--agents fallback</code>), and <code>loop.py start</code> prints "fallback: the judge and the sweeper are not limited to reading by their tools": the judge's read-only rule then rests on its role text alone.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 89 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>

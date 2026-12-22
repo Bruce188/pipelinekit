@@ -364,7 +364,7 @@ def test_status_and_leftovers_after_budget_used(sb):
     assert status.code == 0, status
     assert status.last.startswith("Budget used:")
     leftovers = sb.run("leftovers")
-    assert leftovers.code == 0, leftovers
+    assert leftovers.code == 3, leftovers
     assert "general I1" in leftovers.out
 
 

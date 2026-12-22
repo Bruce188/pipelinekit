@@ -76,7 +76,7 @@ def test_messages_walk_a_build_loop(sb):
     assert run.lines[0] == "Round 1 of 3: average 9.0; general 9 full"
     ends(run, 1, "Fix: 1 item (0 blocking).", FIX_BUILD)
     ends(sb.run("status"), 0, "Open: round 2 of 3", FIX_BUILD.removeprefix("Next: "))
-    ends(sb.run("leftovers"), 0, "Open: 1 item open (0 blocking), the loop is not")
+    ends(sb.run("leftovers"), 3, "Open: 1 item open (0 blocking), the loop is not")
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (

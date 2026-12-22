@@ -783,7 +783,7 @@ def test_leftovers_of_a_loop_on_another_branch_only_reads(sb):
     sb.git("checkout", "-q", "-b", "feat/9-other")
     run = sb.run("leftovers", "--kind", "build", "--name", NAME)
     assert (run.code, run.last) == (
-        0,
+        3,
         "Open: 1 item open (0 blocking), the loop is not finished. "
         "Next: loop.py status.",
     ), run

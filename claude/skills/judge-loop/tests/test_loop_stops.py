@@ -202,7 +202,7 @@ def test_a_round_of_nits_alone_stops_the_loop(sb):
     st = sb.state()
     assert st["outcome"] == "budget"
     assert st["stop"] == {"rule": "all-nits", "round": 1, "why": st["stop"]["why"]}
-    assert sb.run("leftovers").code == 0
+    assert sb.run("leftovers").code == 3
     status = sb.run("status")
     assert status.last == run.last
     assert line in status.lines
