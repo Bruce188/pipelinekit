@@ -271,9 +271,25 @@ def as_list(value: object) -> list:
     return value if isinstance(value, list) else []
 
 
+# What a remote URL can carry as a secret, removed by the rules kitlog.py
+# uses for the event log (a test holds that): user:password@, also with a
+# slash in the password, a user in front of the host, a query string or a
+# fragment, also written as %3F or %23, and path parameters after a ;.
+URL_SECRETS = (
+    (re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@"), ""),
+    (re.compile(r"//[^\s/@:'\"]*:.{0,400}@"), "//"),
+    (re.compile(r"//[^/]{0,400}@"), "//"),
+    (re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[Ff]|%23)[^\s'\"]*"), ""),
+    (re.compile(r"(/[^\s'\";]*);[^\s'\"]+"), r"\1"),
+)
+
+
 def without_credentials(url: str) -> str:
-    """A remote URL can carry a token; keep scheme, host and path."""
-    return re.sub(r"://[^/@]*@", "://", url)
+    """A remote URL without what it can carry as a secret; scheme, host and
+    path stay."""
+    for pattern, replacement in URL_SECRETS:
+        url = pattern.sub(replacement, url)
+    return url
 
 
 def same_path(a: str, b: str) -> bool:
