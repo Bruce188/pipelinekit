@@ -658,11 +658,11 @@ def probe(c: Check) -> None:
             if probe_results(c, "block-bare-repo-markers.py", results):
                 expected.append(("block-bare-repo-markers", "bare-repo.marker"))
 
-        rel = "hooks/post-edit-format.sh"
+        rel = "hooks/post-edit-format.py"
         if rel not in c.broken:
             probe_results(
                 c,
-                "post-edit-format.sh",
+                "post-edit-format.py",
                 [("empty input", "allow", hook(rel, [], "{}", plain))],
             )
 

@@ -338,7 +338,7 @@ def test_session_check_names_kit_when_a_hook_is_gone(kit):
 
 
 def test_session_check_keeps_quiet_about_warnings(kit):
-    with open(kit["home"] / "hooks" / "post-edit-format.sh", "a") as f:
+    with open(kit["home"] / "hooks" / "post-edit-format.py", "a") as f:
         f.write("# my own note\n")
     rc, out = check(kit, "--quick")
     assert rc == 0 and "[warn] changed since install" in out, out

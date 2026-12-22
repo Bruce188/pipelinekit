@@ -22,7 +22,7 @@ old() { # print the last committed version of a path that no longer exists
   c="$(git -C "$REPO_ROOT" rev-list -1 --all -- "$1")"
   git -C "$REPO_ROOT" show "$c:$1" 2>/dev/null || git -C "$REPO_ROOT" show "$c^:$1"
 }
-for f in skills/commit-conventions/SKILL.md skills/expo/SKILL.md hooks/block-push-main.sh \
+for f in skills/commit-conventions/SKILL.md skills/expo/SKILL.md hooks/block-push-main.sh hooks/post-edit-format.sh \
          hooks/denial_tracker.py agents/docs-writer.md; do
   old "claude/$f" > "$CLAUDE_HOME/$f"
 done
@@ -42,6 +42,8 @@ cat > "$CLAUDE_HOME/settings.json" <<JSON
  "env": {"FOO": "1"},
  "permissions": {"allow": ["Bash(ls *)"], "deny": ["Read(secret.txt)"]},
  "hooks": {"Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": "$H/gone.sh"}]}],
+           "PostToolUse": [{"matcher": "Edit|Write", "hooks": [
+              {"type": "command", "command": "$H/post-edit-format.sh"}]}],
            "PreToolUse": [{"matcher": "Bash", "hooks": [
               {"type": "command", "command": "$H/block-push-main.sh"},
               {"type": "command", "command": "$H/env-scrub.py"},
@@ -92,6 +94,8 @@ assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
 assert sum(c.endswith("/bash-guard.py") for c in cmds) == 9
 assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
+post = [h["command"].rsplit("/", 1)[-1] for g in d["hooks"]["PostToolUse"] for h in g["hooks"]]
+assert post == ["post-edit-format.py"], post
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
 assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
@@ -125,6 +129,8 @@ test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
 test ! -e "$CLAUDE_HOME/hooks/block-push-main.sh"
+test ! -e "$CLAUDE_HOME/hooks/post-edit-format.sh"
+test -x "$CLAUDE_HOME/hooks/post-edit-format.py"
 test ! -e "$CLAUDE_HOME/hooks/denial_tracker.py"
 test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
