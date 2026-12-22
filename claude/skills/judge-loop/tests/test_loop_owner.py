@@ -121,7 +121,7 @@ def test_without_the_line_nothing_waits(sb):
 
 def test_finish_names_and_records_what_waits(sb):
     stopped(sb, "money")
-    pushed_with_pr(sb)
+    pushed_with_pr(sb, "Follow-up #100")
     assert sb.run("leftovers", "--file").code == 0
     run = sb.run("finish")
     assert run.code == 0, run

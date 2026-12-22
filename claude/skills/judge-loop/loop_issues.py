@@ -905,25 +905,23 @@ def cmd_finish(args):
     for entry in entries:
         if entry["issue"]:
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
-            if entry["issue"] not in issues:
-                issues.append(entry["issue"])
     waits = owner_waits(st) if st["outcome"] in ("done", "budget") else []
     for key, item in waits:
         say(
             f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
             f"{field_text(item['problem'])}"
         )
-    st["finished"] = {"commit": ctx.head() or "", "issues": issues}
     held = owner = ""
     if waits:
+        # Added to the snapshot save_with_report verified, not in place of it.
         st["finished"]["waits"] = [key for key, _ in waits]
+        loop.save()
         verb = "waits" if len(waits) == 1 else "wait"
         held = (
             f" The pull request stays open: {count(len(waits), 'item')} named "
             f"above {verb} for the owner, as the project's Owner decides: line asks."
         )
         owner = OWNER_AFTER
-    loop.save()
     say(f"Closing report: {loop.rel}/{STOP_REPORT}")
     if not issues:
         raise Exit(
@@ -931,7 +929,6 @@ def cmd_finish(args):
         )
     raise Exit(
         0,
-        f"Finished: {count(len(issues), 'follow-up issue')} listed above.{held} Next: "
-        "list each by number in the closing report and the pull request body, "
-        f"then {owner}{after_next(st)}",
+        f"Finished: {count(len(issues), 'follow-up issue')} listed above.{held} "
+        f"Next: {owner}{after_next(st)}",
     )
