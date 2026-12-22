@@ -506,6 +506,17 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
+    # The skills log through kitlog too, for example the stall watchdog.
+    skills = "".join(
+        f.read_text()
+        for f in (REPO / "claude" / "skills").rglob("*.py")
+        if "tests" not in f.parts
+    )
+    logged = set(
+        re.findall(r'kitlog\.log\(\s*"[^"]+",\s*"[a-z]+",\s*"([^"]+)"', skills)
+    )
+    assert {"watch.stall", "watch.run"} <= logged, logged
+    rules |= logged
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
     missing = sorted(rules - listed)

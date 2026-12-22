@@ -78,7 +78,9 @@ def test_the_skill_frontmatter():
             'fix."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": (
+            f"Bash({LOOP} *), Bash(python3 ~/.claude/skills/judge-loop/watch.py *)"
+        ),
     }
 
 
@@ -101,7 +103,9 @@ def test_every_call_is_written_in_full():
     calls = [s.strip() for s in spans(text) if s.strip().startswith("python3")]
     assert len(calls) >= 12
     for call in calls:
-        assert call.startswith(LOOP + " "), call
+        assert call.startswith(
+            (LOOP + " ", "python3 ~/.claude/skills/judge-loop/watch.py ")
+        ), call
     assert "python3 -" not in text
     assert "CLAUDE_SKILL_DIR" not in text
 

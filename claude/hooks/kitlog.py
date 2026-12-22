@@ -24,7 +24,7 @@ import sys
 import time
 
 VERSION = 1
-KINDS = ("block", "ask", "override", "error")
+KINDS = ("block", "ask", "override", "error", "info")
 HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
 MAX_BYTES = 1_000_000  # rotate at this size; one older file is kept

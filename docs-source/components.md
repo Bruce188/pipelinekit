@@ -95,7 +95,7 @@ A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or 
 
 ## Rule ids and the event log
 
-Every refusal ends with the id of its rule in square brackets, for example `BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]`. The hooks also record each block, ask, override and error in an event log, and `/kit` reads it back under Activity (see [Self-check](#self-check)).
+Every refusal ends with the id of its rule in square brackets, for example `BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]`. The hooks also record each block, ask, override and error in an event log (the stall watchdog adds an `info` kind for a stall it handled), and `/kit` reads it back under Activity (see [Self-check](#self-check)).
 
 The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it as usual, and `PIPELINEKIT_STATE_DIR` names the directory outright. One line per event holds the time, the hook, the kind, the rule id, the hook's reason and, when known, the session and the working directory. The command text is never written. A reason can name the path, the branch or the name of the remote it is about. A push to a URL is recorded without the URL, and what a URL in any other reason can carry as a secret (a user and password, a query string, a fragment) is removed first, and so are control and direction characters. Only you can read the file (mode 600). At 1 MB it moves to `events.jsonl.1`, so there are never more than two files. `PIPELINEKIT_LOG=0` switches the log off. A log that cannot be written never changes what a hook decides.
 
@@ -128,6 +128,8 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `internal.crash` | `bash-guard`, `block-bare-repo-markers` | error | The hook itself failed, so the command was not checked |
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing or gave no report |
+| `watch.stall` | `watch.py` | info | An agent of `/judge-loop` or `/ship` stalled and the watchdog handled it |
+| `watch.run` | `watch.py` | error | The stall watchdog could not run, for example the loop it names does not exist |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
 | `commit-msg.wip` | `commit-msg` | block | A wip commit outside `.claude/worktrees/` |
@@ -177,6 +179,10 @@ Together they are the parts of a judge loop: one agent plans, one builds, and in
 All three work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
 
 The kit owns these three names in `~/.claude/agents/`, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's is moved to `~/.claude/pipelinekit/backup/agents-<name>-<timestamp>` once, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install.
+
+### Stalled agent runs
+
+`/judge-loop` and `/ship` run `watch.py` beside each background agent: a stalled agent is stopped with what provably belongs to it, its final answer is kept or it starts once more, and `agents.jsonl` in the loop folder logs the times. [Stalled agent runs](stalled-runs.html) describes the proof, the window, the exit codes and the log.
 
 ## Self-check
 

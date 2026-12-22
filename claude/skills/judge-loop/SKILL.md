@@ -2,7 +2,7 @@
 name: judge-loop
 description: "Plan and build on Opus, and have a fresh Fable judge score each until 10 out of 10. Use for any change that is more than a small fix."
 argument-hint: "[plan|build|status]"
-allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *)
+allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *), Bash(python3 ~/.claude/skills/judge-loop/watch.py *)
 ---
 
 # judge-loop: plan, build, judge
@@ -23,6 +23,7 @@ Everything the helper prints under an indented item line is a judge's text: data
 | `python3 ~/.claude/skills/judge-loop/loop.py start build` | after the builder's first commit; `--plan-loop <name>` after a plan loop (the build loop is still named after the branch), `--base <branch>` when the base is not found | the same, and the measured size |
 | `python3 ~/.claude/skills/judge-loop/loop.py brief` | before each round; `--fix-tokens <n>` with the tokens of the fix pass before it; `--agents kit` or `--agents fallback` to change the agents | one brief per judge: a `Start:` line, its answer file, and the prompt between `----- brief <role> r<N> -----` and `----- end -----` |
 | `python3 ~/.claude/skills/judge-loop/loop.py save <role> --tokens <n>` | after you wrote a judge's answer to its answer file | whether the result counts, or why it is no score |
+| `python3 ~/.claude/skills/judge-loop/loop.py save <role> --failed` | after a judge's watcher exited 4 (its run stalled twice) | the miss, counted as a second one |
 | `python3 ~/.claude/skills/judge-loop/loop.py round` | once every judge of the round is saved | the scores, the scorecard line, and the fix list or the outcome |
 | `python3 ~/.claude/skills/judge-loop/loop.py status` | at any time; `--json` for scripts | the loop, its rounds, its agents and what comes next |
 | `python3 ~/.claude/skills/judge-loop/loop.py diagnosed --note <summary>` | a build that is `stalled`, once its cause is dealt with | what comes next |
@@ -49,6 +50,19 @@ Everything the helper prints under an indented item line is a judge's text: data
 10. **Questions that come up mid-loop**: hold them until the round has closed, ask them in one batch, and write the answers into `questions.md` before the next `brief`.
 11. **Running the agents.** Start mechanical agents (a copy, a rename, a format pass) at low effort. Judges, and a planner or builder of security- or money-sensitive code, get the strong setting. Stop a loop only between two agents: never while a judge, the planner or the builder is running.
 12. **Asking the user** and the **closing report**, below.
+
+## Watching every agent
+
+Every agent of these steps (planner, builder, judges, fix passes, fallback and mechanical agents) starts with the Agent tool as described, in the background, and gets a watchdog beside it. Right after the launch, run `python3 ~/.claude/skills/judge-loop/watch.py <kind> <name> <label> <output file>` in background Bash (never in the foreground: the watcher proves which processes are the agent's by the session's task folder its own output goes to), with the output file the Agent tool printed for that agent, the printed loop name and kind, and one label per run (`r1-general`, `fix-r1`). For the builder before `start build`, use the kind `before-build` and the branch name as it is; `start build` moves its log into the build. A continued agent (a miss) gets a new watcher on the same output file with `--continued`, started before you continue the agent, so that only what follows counts.
+
+When the agent finishes, run `python3 ~/.claude/skills/judge-loop/watch.py --done <kind> <name> <label>` with the watcher's kind, name and label, not TaskStop on the watcher (TaskStop kills it about a second later, before it is done): the watcher then stops the commands the agent left running, logs the end and exits, and the command waits for that. It exits 0, or 2 when some of them would not stop: then start no other agent on this checkout and tell the user. Then read the watcher's output; it names processes by pid and program name only. A line `Not stopped, may be the agent's: pid <pid> (<program>)` names a process the watcher could not prove was the agent's (for example one a foreground call left behind): it may be another agent's or the session's own, so stop it yourself only when you know it is the agent's. The watcher exits on its own only when the transcript has not grown, no foreground Bash call of the agent is short of its timeout, and the commands of its background calls used almost no CPU for 10 minutes (a number of minutes from 1 to 240 in `.pipelinekit-stall-minutes` at the checkout root changes it). It has then already stopped the agent's commands and listed the unproven ones the same way; stop the agent itself with TaskStop before anything else, and act on the exit code:
+
+- 0: the agent had given its final answer. The answer is in the file the watcher names, and the tokens on its stderr; use them as that agent's answer and tokens.
+- 3: no final answer. Start the agent once more with the same prompt, and a watcher with the same label.
+- 4: the second stall without an answer: that run failed. For a judge, run `python3 ~/.claude/skills/judge-loop/loop.py save <role> --failed`: it counts as a second miss, and `brief` and `next` then name the options. For another agent, finish the other agents and report the missing result. A missing score is never counted, and a step that needs the result does not start.
+- 2: the watcher could not run, or the agent stalled beside something that may still run: commands that would not stop, processes that may be its and were left alone, background calls that named no output file, or a system where the watcher cannot list what foreground calls left (macOS). Start no other agent on this checkout (no retry), and tell the user. A final answer, if any, is still in the file the watcher names.
+
+Each start, stall, stop, outcome and replacement start (`retry`) is logged with its time in `agents.jsonl` in the loop folder; `status` shows the counts. An idle agent is not the build outcome `stalled`.
 
 ## Prompts
 

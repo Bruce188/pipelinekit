@@ -374,6 +374,13 @@ def cmd_brief(args):
     )
     if not missing:
         raise Exit(0, f"{head} Next: loop.py round.")
+    failed = failed_roles(loop)
+    if failed:
+        raise Exit(
+            0,
+            f"{head} Next: {failed_next(failed)}; start only the missing judges, "
+            "write each answer to its answer file, loop.py save <role>.",
+        )
     raise Exit(
         0,
         f"{head} Next: start only the missing judges, write each answer to its answer "
@@ -454,7 +461,8 @@ def cmd_save(args):
     n = pending["round"]
     answer = f"{loop.rel}/judge/in/r{n}_{role}.txt"
     loop.path("judge/in")
-    data = read_plain(ctx.root / answer, MAX_RESULT)
+    # A judge whose run stalled twice has no answer to read.
+    data = b"" if args.failed else read_plain(ctx.root / answer, MAX_RESULT)
     if data is None:
         raise Exit(
             2,
@@ -477,23 +485,29 @@ def cmd_save(args):
     if not is_type(misses, int) or misses < 0:
         misses = 0
     same = old.get("briefed") == briefed and old.get("round") == n
-    if tokens is None and same and old.get("sha256") == sha256(data):
-        kept = old.get("tokens")
-        tokens = kept if tokens_ok(kept, False) else None
-    try:
-        result = check_result(data, role, open_ids(st, role), mode)
-        reason = why = ""
-    except NoScore as err:
-        result, reason, why = None, err.reason, err.why
-        misses += 1
-    loop.write(f"judge/r{n}_{role}.json", data)
+    if args.failed:
+        # Counts as a second miss at least: never a fresh pair of attempts.
+        result, reason, why = None, "its run stalled twice", ""
+        misses = max(misses + 1, 2)
+    else:
+        if tokens is None and same and old.get("sha256") == sha256(data):
+            kept = old.get("tokens")
+            tokens = kept if tokens_ok(kept, False) else None
+        try:
+            result = check_result(data, role, open_ids(st, role), mode)
+            reason = why = ""
+        except NoScore as err:
+            result, reason, why = None, err.reason, err.why
+            misses += 1
+        loop.write(f"judge/r{n}_{role}.json", data)
     meta = {
         "round": n,
         "briefed": briefed,
-        "sha256": sha256(data),
         "misses": misses,
         "mode": mode,
     }
+    if not args.failed:
+        meta["sha256"] = sha256(data)
     if result is not None:
         meta["read"] = result["read"]
     if tokens is not None:
@@ -514,6 +528,11 @@ def configure_save(sub):
     sub.add_argument("role", help="the judge's role")
     add_which(sub)
     sub.add_argument("--tokens", help="the tokens the judge used")
+    sub.add_argument(
+        "--failed",
+        action="store_true",
+        help="the judge's run stalled twice (watch.py exit 4): a second miss",
+    )
 
 
 COMMANDS["save"] = (configure_save, cmd_save)

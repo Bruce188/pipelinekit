@@ -2,7 +2,7 @@
 name: ship
 description: Finishes a pull request you opened instead of asking the user to merge it - acceptance-tests the change against the issue's criteria, fixes what the test finds, repeats until it passes, then merges once CI is green. Use right after opening a pull request, when a change is ready to land, or when the user asks to test, ship or merge your own work. Stops and asks for releases, other people's pull requests, required reviews and projects that opted out.
 argument-hint: "[status | test | merge]"
-allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)
+allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *), Bash(python3 ~/.claude/skills/judge-loop/watch.py *)
 ---
 
 # ship: test, fix, merge
@@ -63,7 +63,9 @@ Playwright: check with `python3 -m playwright --version`, or `npx playwright --v
 
 ## Tester brief
 
-Start a fresh agent and give it:
+Start a fresh agent in the background for every test and retest, and a watchdog beside it: `python3 ~/.claude/skills/judge-loop/watch.py <kind> <name> test-<n> <output file>` in background Bash, with the output file the Agent tool printed, `<name>` the branch name, `<kind>` `build` when the branch has a judge-loop build and `before-build` otherwise, and `<n>` counting the tests. When the tester finishes, run `python3 ~/.claude/skills/judge-loop/watch.py --done <kind> <name> test-<n>`, not TaskStop on the watcher; it stops what the tester left running and logs the end, and the command waits for that. Run the watcher in background Bash, never in the foreground. `--done` exits 0, or 2 when some of what the tester ran would not stop: then start no other agent on this checkout, do not merge, tell the user. When the watcher exits first, the tester stalled and its commands are stopped: stop the tester with TaskStop. Exit 0: its final answer is in the file the watcher names. Exit 3: start it once more, with a watcher of the same label. Exit 4: the test failed; report it and do not merge. Exit 2: the watcher could not run, or the tester stalled beside something that may still run (commands that would not stop, processes that may be its, or a system where the watcher cannot list them, such as macOS); start no other agent on this checkout, do not merge, tell the user. Either way read the watcher's output, which names processes by pid and program name only: `Not stopped, may be the agent's: pid <pid> (<program>)` names a process it could not prove was the tester's, and it may be another agent's or the session's; stop it yourself only when you know it is the tester's. The timed log is `agents.jsonl` in that loop folder.
+
+Give the tester only these details.
 
 - the acceptance criteria, word for word;
 - how to reach the build: the URL, the command, or the install path;
