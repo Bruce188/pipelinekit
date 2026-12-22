@@ -109,6 +109,7 @@ def test_kit_and_ship_name_their_helper_by_the_skill_folder():
     assert allowed_tools("kit") == [
         'Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *)',
         'Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)',
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/tidy.py" list)',
     ]
     assert allowed_tools("ship") == [
         'Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *)',
@@ -128,11 +129,16 @@ def test_ship_runs_only_the_status_and_skip_of_the_judge_loop_unasked():
 
 @pytest.mark.parametrize("home", HOMES)
 @pytest.mark.parametrize("name", ["kit", "ship"])
-def test_the_helper_runs_without_a_prompt_from_any_home(name, home):
+def test_helper_permissions_from_any_home(name, home):
     skill_dir = f"{home}/skills/{name}"
     assert allowed(name, skill_dir, preload(name, skill_dir)), preload(name, skill_dir)
     calls = helper_calls(name, skill_dir)
     assert len(calls) >= 6, calls
+    if name == "kit":
+        protect = f'python3 "{skill_dir}/tidy.py" protect'
+        assert "/kit protect" in skill_text(name) and protect in calls
+        assert not allowed(name, skill_dir, protect)
+        calls.remove(protect)
     for call in calls:
         assert allowed(name, skill_dir, call), call
 

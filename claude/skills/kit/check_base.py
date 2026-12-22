@@ -56,6 +56,7 @@ SECTIONS = (
     ("probe", "Live probe"),
     ("environment", "Environment"),
     ("update", "Updates"),
+    ("repository", "Repository"),
     ("activity", "Activity"),
 )
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
