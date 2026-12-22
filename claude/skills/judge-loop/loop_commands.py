@@ -21,6 +21,8 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
+    if st.get("waiting"):
+        return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             return (
@@ -29,6 +31,8 @@ def next_text(loop):
             )
         return "loop.py round."
     if st.get("final"):
+        if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
+            return FULL_PANEL_NEXT
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)
@@ -50,6 +54,7 @@ def status_data(loop):
         "scores": [
             {
                 "round": r["n"],
+                "panel": panel_of(st, r),
                 "scores": r["scores"],
                 "modes": r.get("modes", {}),
                 "models": r.get("models", {}),
@@ -63,6 +68,9 @@ def status_data(loop):
         ],
         "scorecard": [scorecard_line(st, r) for r in st["rounds"]],
         "final": bool(st.get("final")),
+        "next_panel": panel_kind(round_judges(st)),
+        "waiting": st.get("waiting") or {},
+        "stack": st.get("stack") or {},
         "pending_modes": pending.get("modes", {}) if pending else {},
         "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
@@ -96,6 +104,8 @@ def cmd_status(args):
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
     if loop.kind == "build":
         say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
+    if st.get("stack"):
+        say(f"Stack: {stack_list(st['stack'])}")
     if st["outcome"] == "skip":
         skip = st.get("skip") if isinstance(st.get("skip"), dict) else {}
         asked = "yes" if skip.get("user_ok") else "no"
@@ -108,6 +118,8 @@ def cmd_status(args):
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
         say(judged_line(st, rnd))
+    if waiting_line(st):
+        say(waiting_line(st))
     if st["pending"]:
         say(pending_line(st))
     for note in st["notes"]:
@@ -123,8 +135,9 @@ def cmd_status(args):
         say(note)
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
-    j = len(briefed_roles(st)) if st["pending"] else len(st["panel"])
-    missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(st["panel"])
+    judges = round_judges(st)
+    j = len(briefed_roles(st)) if st["pending"] else len(judges)
+    missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(judges)
     raise Exit(
         0,
         f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
@@ -288,8 +301,8 @@ def cmd_settle(args):
     loop = pick(ctx, args, "settle")
     st = loop.st
     check_branch(loop)
-    role = show_name(args.role, "that role")
-    item_id = args.id if ITEM_ID.fullmatch(args.id or "") else "that id"
+    role = shown_value(args.role or "") or "that role"
+    item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
     if item is None or not effective_open(item):
         raise Exit(
@@ -345,12 +358,26 @@ COMMANDS["settle"] = (configure_settle, cmd_settle)
 # leftovers --------------------------------------------------------------------
 
 
-def body_lines(item):
-    return [
-        f"    {field}: {clean(item[field], MAX_FIELD)}"
-        for field in ("kind", "problem", "evidence", "fix", "check")
-        if field in item
-    ]
+def body_lines(item, places=()):
+    """The fields of an item; each local folder in places (path, mark) is
+    named by its mark, so a filed issue shows no local path."""
+    lines = []
+    for field in ("kind", "problem", "evidence", "fix", "check"):
+        if field not in item:
+            continue
+        text = clean(item[field], MAX_FIELD)
+        for path, mark in places:
+            pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
+            text = re.sub(pattern, mark, text)
+        lines.append(f"    {field}: {text}")
+    return lines
+
+
+def local_places(ctx):
+    """The repository first, as it may lie inside the home folder."""
+    places = [(str(ctx.root).rstrip("/"), "<repo>")]
+    places.append((os.path.expanduser("~").rstrip("/"), "~"))
+    return [(path, mark) for path, mark in places if len(path) > 1]
 
 
 def cmd_leftovers(args):
@@ -375,6 +402,7 @@ def cmd_leftovers(args):
             "",
         ]
         checklist = []
+        places = local_places(ctx)
         for key, item in items:
             role, _, item_id = key.partition(":")
             rel = f"leftovers/{role}-{item_id}.md"
@@ -383,11 +411,11 @@ def cmd_leftovers(args):
                 "loop; "
                 "the text below is the judge's, unverified.",
                 "",
-                *body_lines(item),
+                *body_lines(item, places),
             ]
             loop.write(rel, "\n".join(body) + "\n")
-            everything += [f"    [{role} {item_id}]", *body_lines(item), ""]
-            checklist.append(f"- [ ] {role} {item_id}")
+            everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
+            checklist.append(f"- [ ] `{role} {item_id}`")
             say(f"[{role} {item_id}] {loop.rel}/{rel}")
         loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
         say(f"all items in one file: {loop.rel}/leftovers/all.md")

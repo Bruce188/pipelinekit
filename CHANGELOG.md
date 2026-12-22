@@ -164,6 +164,13 @@ kit used to ship, so those parts are gone.
   skipped. A pull request without any check is not green where workflows run
   on pull requests, and a check that was skipped on the draft does not count
   as a run (`--allow-no-checks` says otherwise).
+- A pull request of a judged stack merges bottom-up: a `stack` gate holds it
+  until the stack's last round is counted, nothing is open on it or below
+  it while the loop runs, no unjudged commit came on its branch, and the
+  pull request below it, also the top of a stack it is based on, merged. After a merge, your own
+  pull requests based on the merged branch move to its base and get that
+  base merged in; others are named, not moved. A loop record the gate cannot
+  read holds the pull request until it is repaired or moved away.
 - `gh pr merge --admin` is on the `permissions.ask` list, `docs/uat/` (local
   test reports) is on the never-stage list, and `/kit` reports whether `gh`
   and Playwright are available.
@@ -200,11 +207,17 @@ kit used to ship, so those parts are gone.
 - The installer moves an agent file of your own with one of those names to
   `~/.claude/pipelinekit/backup/` once and prints where; a link of that name is
   removed without touching its target. Other agents are left alone. Its last
-  line says to start a new session to load the agents. When your own file
-  cannot be backed up, the installer stops with one line and leaves the file
-  as it was.
-- `/kit` fails when an agent file is missing or `kit-judge.md` or
-  `kit-strong-judge.md` allows more than reading, and lists an edited agent file under "Changes since install".
+  line says to start a new session to load the agents, also when the
+  verification fails. An old copy of the kit's own agent, left by an install
+  that stopped before its manifest, is replaced without a backup. Your own
+  files are moved before any kit file is copied: when one cannot be backed up,
+  the installer stops with one line, leaves the file as it was and has copied
+  nothing of the kit.
+- `/kit` fails when an agent file is missing, when `kit-judge.md` or
+  `kit-strong-judge.md` has a frontmatter key other than `name`,
+  `description`, `model` and `tools`, or when it does not have the kit's tools
+  line `Read, Grep, Glob`; it lists an edited agent file under "Changes since
+  install".
 
 ### Judge loop
 
@@ -215,6 +228,13 @@ kit used to ship, so those parts are gone.
   user experience), until each gives 10 within a round budget.
   `claude/skills/judge-loop/loop.py` keeps the state under `docs/loops/` and
   says what comes next; `docs/loops/` is on the never-stage list.
+- A build judge reads `hunks.patch` first: the changed hunks with five lines
+  of context, without the lines that only moved. Then `map.md`, its last
+  result and `criteria.md`; it opens a source file only for a fact the hunks
+  do not show and answers `"read": "hunks"`, or stops at about 30 tool calls
+  with `"read": "part"`. A 10
+  still needs every file the change touches read whole, and that read is not
+  capped.
 - Tiered review: judges run on Opus and answer three questions with `win`
   (H/M/L) and `risk` (L/M/H), both on the scorecard; low risk means the exact
   diff can ship as it is, never green CI alone. `loop.py round` calls the
@@ -234,6 +254,13 @@ kit used to ship, so those parts are gone.
 - A project sets its own terms in its `CLAUDE.md`: `Judge loop: off`,
   `Judge rounds: N`, `Judges: correctness, tests`. The installer warns when
   the user-level `CLAUDE.md` it replaces held one of these lines.
+- Work of several issues is built and judged as stacks of pull requests:
+  `loop.py stacks` groups issues that touch the same files into ordered
+  chains of at most five pull requests and about 2,500 changed lines, and
+  `start build --stack` judges a chain in one loop once each of its pull
+  requests is built and self-reviewed, each item naming its pull request.
+  `loop.py wait` marks a loop whose judges cannot run yet.
+  `Stacks: off` keeps one loop per pull request.
 - A judge lists a hand-written file over 1,500 lines or 50,000 bytes that the
   work creates or makes longer as an item.
 - Installed into another `CLAUDE_HOME` that is an absolute path of letters,
@@ -253,6 +280,41 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
+- `brief` refuses a round on unchanged work with one note per item that holds
+  it, giving the `changes.md` row to write and the agent that writes it; a row
+  marked with a round not counted yet does not count. `save` gives a 10 with
+  a blocking item its own reason and hint.
+- `save` refuses an item whose evidence names no place, neither a `file:line`
+  nor a section of the plan or a criterion by its heading, number or quoted
+  name (the bare words "this section" or "any criteria" name none), and says
+  which form it expects.
+- `start` does not ask `gh pr view` for the base in a repository without a
+  remote, and a remote that `gh` does not know as GitHub reads as no pull
+  request, without a note.
+- The installer leaves the `judge-loop` tests in the repo, and `/kit` no
+  longer expects them in `~/.claude/skills/judge-loop/`.
+- A command whose new `state.json` would be too big to save puts back what it
+  changed in the loop folder: the files it wrote or moved (such as a brief's
+  judge files) and, for `start`, the earlier loop it moved aside. The refusal
+  says how many files were put back, or which could not be; once the cause
+  is fixed, the same command runs as if the first try had not happened.
+- `start build` on the base branch also names the way to a plan loop
+  (`loop.py start plan --name <issue>-<slug>`), which still starts there; with
+  `--stack` it names the stack's top branch to switch to.
+- Without a remote, `start build` and `skip` on the base branch also say to
+  move the base branch back to the commit the work began on. `skip` above the
+  exempt size has its own question for the user; a question needs no skip
+  record. `leftovers --dir` writes the repository and home folders as `<repo>`
+  and `~`, and its checklist names each item in code. A refused role or id of
+  `settle` and `save` is shown cut, odd characters as `?`. Size limits are
+  decimal, as their messages say (200 kB is 200,000 bytes).
+- A full-panel loop runs the six roles in round 1 and in the final round, and
+  three combined judges at high effort in the rounds between
+  (`correctness+tests`, `security+operations`, `user-experience+scope`). The
+  state, `status` and `scorecard.md` name the panel of each round. Six roles a
+  `Judges:` line chose keep their judges every round. A judge after a combined
+  round starts from the results of the judges who judged its roles in that
+  round.
 
 ### File size limit
 
@@ -399,6 +461,9 @@ kit used to ship, so those parts are gone.
 
 ### Fixed
 
+- The installer names the backup of your own agent or `frontend-design` folder
+  by an absolute path without a doubled slash, also for a relative
+  `CLAUDE_HOME` or one that ends in `/`.
 - docs-writer: the richness check counted inline script/style as prose words.
 - docs-writer: before-after-slider dropped its placeholder children.
 - docs-writer: widgets and template features (search from `file://`, the

@@ -35,15 +35,15 @@ def snapshot(folder):
 
 # The branch check ---------------------------------------------------------------
 
+# A build loop: only a plan loop stops at ask, so no row here uses it.
 ON_ANOTHER_BRANCH = [
     ("open", ("save", "general")),
     ("open", ("brief",)),
     ("open", ("round",)),
     ("stalled", ("diagnosed", "--note", "the cause")),
-    ("ask", ("resume", "--note", "go on")),
     ("blocked", ("resume", "--note", "go on", "--rounds", "1")),
-    ("ask", ("accept", "--note", "good enough")),
-    ("ask", ("settle", "general", "I1", "--note", "not needed")),
+    ("stalled", ("accept", "--note", "good enough")),
+    ("blocked", ("settle", "general", "I1", "--note", "not needed")),
 ]
 
 
@@ -75,7 +75,7 @@ def test_a_loop_command_on_a_detached_head(sb):
 
 def test_reading_and_abandoning_work_from_another_branch(sb):
     judged_and_briefed(sb)
-    sb.set_state(outcome="ask")
+    sb.set_state(outcome="blocked")
     sb.git("checkout", "-q", "-b", OTHER)
     run = sb.run("status", *WHICH)
     assert run.code == 0, run
@@ -196,8 +196,8 @@ def test_settle_names_the_next_step_for_each_outcome(sb, outcome, tail):
     "role, item_id, shown",
     [
         ("nobody", "I1", "nobody I1"),
-        ("general", "I1;rm", "general that id"),
-        ("x" * 300, "I1", "that role I1"),
+        ("general", "I1;rm", "general I1?rm"),
+        ("x" * 300, "I1", "x" * 40 + " I1"),
         ("general", "I7", "general I7"),
     ],
     ids=["unknown role", "odd id", "long role", "no such item"],

@@ -113,7 +113,8 @@ def test_the_diff_is_read_through_the_limit(sb, monkeypatch):
     monkeypatch.setattr(loop.loop_state.Git, "capped", spy)
     sb.start_build()
     assert sb.run("brief").code == 0
-    assert calls == [("diff", loop.MAX_DIFF)]
+    # The full diff, then the diff of hunks.patch.
+    assert calls == [("diff", loop.MAX_DIFF)] * 2
 
 
 def moved_base(sb, how):
@@ -319,6 +320,12 @@ def test_a_rename_counts_as_two_files(sb):
     )
 
 
+SKIP_STOP = (
+    "STOP: this change is 1 file and {lines}, {cause}. Next: ask the user before "
+    "skipping the judge; with their yes, the same command with --user-ok."
+)
+
+
 def test_a_binary_file_gets_the_full_panel(sb):
     sb.write("img.bin", b"\x00\x01\x02\x00")
     run = sb.start_build(lines=0)
@@ -340,7 +347,10 @@ def test_a_path_the_base_marks_without_diff(sb):
     sb.git("merge", "-q", "--ff-only", "origin/main")
     sb.change("data.txt", 1)
     run = sb.run("skip", "--reason", "small")
-    assert run.code == 3, run
+    assert (run.code, run.last) == (
+        3,
+        SKIP_STOP.format(lines="0 lines", cause="data.txt has no line count"),
+    ), run
     run = sb.start_build(lines=0)
     assert panel_line(run) == f"Panel: {FULL} (auto: data.txt has no line count)"
 
@@ -350,7 +360,10 @@ def test_a_submodule_pointer_alone(sb):
     sb.git("commit", "-q", "-m", "feat: sub")
     (sb.root / "sub").mkdir()  # how a submodule that is not checked out looks
     run = sb.run("skip", "--reason", "small")
-    assert run.code == 3, run
+    assert (run.code, run.last) == (
+        3,
+        SKIP_STOP.format(lines="1 line", cause="sub is a submodule pointer"),
+    ), run
     run = sb.start_build(lines=0)
     assert panel_line(run) == f"Panel: {FULL} (auto: sub is a submodule pointer)"
 
@@ -592,11 +605,31 @@ def test_gh_that_gives_no_base_says_so(sb, how, setup, why):
     assert sb.state()["base"] == "main"
 
 
-@pytest.mark.parametrize("setup", [no_pull_request, gh_develop])
+def not_github(sb):
+    sb.fake_gh(
+        code=1,
+        err="none of the git remotes configured for this repository point to a "
+        "known GitHub host",
+    )
+
+
+@pytest.mark.parametrize("setup", [no_pull_request, gh_develop, not_github])
 def test_gh_that_answers_gives_no_note(sb, setup):
     setup(sb)
     run = sb.start_build()
     assert not [line for line in run.lines if "gh pr view" in line], run
+
+
+def test_no_remote_leaves_gh_alone(sb):
+    only_local("main")(sb)
+    ran = sb.bin / "gh-ran"
+    sb.fake_gh('{"baseRefName": "develop"}')
+    (sb.bin / "gh").write_text(f"#!/bin/sh\n: > '{ran}'\nexit 1\n")
+    run = sb.start_build()
+    assert run.code == 0, run
+    assert not ran.exists(), "gh ran in a repository without a remote"
+    assert not [line for line in run.lines if "gh pr view" in line], run
+    assert sb.state()["base"] == "main"
 
 
 BASES = [

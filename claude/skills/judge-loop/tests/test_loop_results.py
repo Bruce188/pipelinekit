@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 
 import pytest
 from loop_fixtures import (
@@ -332,6 +333,61 @@ REJECTED = [
         "improvements[1].evidence: empty",
     ),
     (
+        "vague evidence",
+        obj(improvements=[item("I1", evidence="somewhere vague")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a time is not a line",
+        obj(blocking=[item("B1", evidence="seen at 10:30 in the log")]),
+        "blocking[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a word of 2000 letters",
+        obj(improvements=[item("I1", evidence="z" * 1999 + ":")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "bare criteria",
+        obj(improvements=[item("I1", evidence="not covered by any criteria")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare criterion",
+        obj(improvements=[item("I1", evidence="misses the criterion")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare section",
+        obj(improvements=[item("I1", evidence="this section is unclear")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section without a name",
+        obj(improvements=[item("I1", evidence="The section is too long")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "section as a plain word",
+        obj(improvements=[item("I1", evidence="a gap in section headers")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a step without a number",
+        obj(improvements=[item("I1", evidence="a step is missing")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section mark without a name",
+        obj(improvements=[item("I1", evidence="ends with a \u00a7")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a capital word that starts the evidence",
+        obj(improvements=[item("I1", evidence="Missing section on rollback")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
         "field of 2001",
         obj(improvements=[item("I1", problem="x" * 2001)]),
         "improvements[1].problem: too long",
@@ -349,7 +405,12 @@ REJECTED = [
     (
         "10 with blocking",
         obj(overall=10, blocking=[item("B1")]),
-        "overall: a 10 with open items",
+        "overall: a 10 with a blocking item",
+    ),
+    (
+        "10 with blocking not needed for 10",
+        obj(overall=10, blocking=[item("B1", needed_for_10=False)]),
+        "overall: a 10 with a blocking item",
     ),
     (
         "10 with still_open",
@@ -406,6 +467,11 @@ REJECTED = [
     (
         "10 from a read of the changes",
         obj(overall=10, read="changes", improvements=[]),
+        "overall: a 10 without a full read",
+    ),
+    (
+        "10 from a read of the hunks",
+        obj(overall=10, read="hunks", improvements=[]),
         "overall: a 10 without a full read",
     ),
     ("no dimensions", obj(dimensions=None), "dimensions: missing"),
@@ -474,10 +540,36 @@ def padded(data, size):
     return data + b" " * (size - len(data))
 
 
+EVIDENCE_PLACES = (
+    "loop.py:42",
+    "claude/skills/judge-loop/loop_start.py:10-12 says so",
+    "see Makefile:3",
+    "(C:\\work\\app.py:7)",
+    "https://github.com/o/r/blob/main/a.py#L5",
+    "plan.md ## Steps",
+    "plan.md \u00a7 Steps",
+    "the Tests section of plan.md",
+    "plan step 3",
+    "criterion 2 is not met",
+    "criterion #2",
+    'criterion "a works" is not met',
+    "section 4 of plan.md",
+    "\u00a73 of plan.md",
+    'the "Out of scope" section',
+    "the `Steps` section",
+    "criteria.md ## #11",
+)
+
+
 ACCEPTED = [
+    *(
+        (f"evidence {e}", obj(improvements=[item("I1", evidence=e)]))
+        for e in EVIDENCE_PLACES
+    ),
     ("overall 0", obj(overall=0)),
     ("overall 10", obj(overall=10, read="full", improvements=[])),
     ("9 from a read of the changes", obj(read="changes")),
+    ("9 from a read of the hunks", obj(read="hunks")),
     ("a blocking item alone", obj(improvements=[], blocking=[item("B1")])),
     ("overall 9.5", obj(overall=9.5)),
     ("exactly 200 kB", padded(VALID, loop.MAX_RESULT)),
@@ -509,6 +601,18 @@ def test_result_rules_alone():
         assert loop.check_result(data, "general", {"I1"}), name
     with pytest.raises(loop.NoScore) as err:
         loop.check_result(padded(VALID, loop.MAX_RESULT + 1), "general")
+    assert err.value.reason == "size: over 200 kB"
+
+
+def test_a_kilobyte_in_a_limit_is_1000_bytes():
+    """The messages say kB and MB; the limits hold the same decimal sizes."""
+    sizes = (loop.MAX_RESULT, loop.MAX_AGENT_FILE, loop.MAX_AREA_FILE)
+    assert sizes == (200_000, 64_000, 200_000)
+    sizes = (loop.MAX_TEXT_FILE, loop.MAX_DIFF, loop.MAX_STATE)
+    assert sizes == (1_000_000, 2_000_000, 5_000_000)
+    assert sys.modules["loop_stack"].MAX_STACK_FILE == 256_000
+    with pytest.raises(loop.NoScore) as err:
+        loop.check_result(padded(VALID, 200_001), "general")
     assert err.value.reason == "size: over 200 kB"
 
 
@@ -591,7 +695,8 @@ def test_save_stores_the_answer_byte_for_byte(sb):
     sb.run("brief")
     first = (
         b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": '
-        b'[{"id": "I1", "problem": "p", "evidence": "e", "fix": "f", "check": "c"}], '
+        b'[{"id": "I1", "problem": "p", "evidence": "a.py:1", "fix": "f", '
+        b'"check": "c"}], '
         b'"win": "M", "risk": "L", "answers": {"win": "w", "risk": "r", '
         b'"complexity": "c"}}\n'
     )
@@ -606,6 +711,21 @@ def test_save_stores_the_answer_byte_for_byte(sb):
         run.last
         == "Refused: tests is not on the panel (general). Next: loop.py status."
     )
+
+
+@pytest.mark.parametrize(
+    "role, shown",
+    [("ge;n", "ge?n"), ("x" * 300, "x" * 40), ("", "that role")],
+    ids=["odd role", "long role", "empty role"],
+)
+def test_save_of_a_role_off_the_panel_shows_it_cut(sb, role, shown):
+    sb.start_build()
+    sb.run("brief")
+    run = sb.run("save", role)
+    assert (run.code, run.last) == (
+        2,
+        f"Refused: {shown} is not on the panel (general). Next: loop.py status.",
+    ), run
 
 
 @pytest.mark.parametrize("how", ["link inside", "link outside", "too big", "missing"])

@@ -3,7 +3,6 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -19,7 +18,8 @@ from loop_state import *
 # Switch lines -----------------------------------------------------------------
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|high risk|second family):[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judges|high risk|second family|stacks)"
+    r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -28,6 +28,7 @@ KEYS = {
     "judges": "Judges",
     "high risk": "High risk",
     "second family": "Second family",
+    "stacks": "Stacks",
 }
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
@@ -49,7 +50,7 @@ BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
-    if key == "Judge loop":
+    if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
@@ -205,7 +206,7 @@ def read_switches(ctx, base):
         data = None
         said.append(f"{shown} is a folder where a file was expected: not used")
     if data is False:
-        said.append(f"{shown} is a link or over 1 MB: not used")
+        said.append(f"{shown} is a link or over {size_text(MAX_TEXT_FILE)}: not used")
     sources.append((shown, data.decode("utf-8", "replace") if data else "", ""))
     for rel, text, on in sources:
         for key, value, number, dropped in parse_switches(text):
@@ -257,10 +258,19 @@ def plain_base(ctx, value):
     return value
 
 
+# What gh says when there is no pull request to read: not a fault of gh.
+GH_NO_PULL_REQUEST = ("no pull requests found", "known GitHub host")
+
+
 def gh_base(ctx):
-    """The base branch of the pull request; None, with a note when gh misbehaved."""
+    """The base branch of the pull request; None, with a note when gh misbehaved.
+
+    Without a remote there is no pull request, so gh is not asked.
+    """
+    if not ctx.branch or not ctx.has_remote:
+        return None
     gh = shutil.which("gh")
-    if not gh or not ctx.branch:
+    if not gh:
         return None
     try:
         proc = subprocess.run(
@@ -276,9 +286,9 @@ def gh_base(ctx):
         return gh_note("did not run")
     if proc.returncode:
         said = proc.stderr.decode("utf-8", "replace")
-        if proc.returncode == 4 or "no pull requests found" not in said:
+        if proc.returncode == 4 or not any(s in said for s in GH_NO_PULL_REQUEST):
             return gh_note(f"failed (code {proc.returncode})")
-        return None  # no pull request for this branch
+        return None  # no pull request for this branch, or no GitHub remote
     try:
         data = json.loads(proc.stdout.decode("utf-8"))
     except ValueError:
@@ -452,7 +462,7 @@ def base_panel(kind, forced, switches, size):
     if forced == "full":
         return list(FULL_PANEL), "--panel full"
     if "Judges" in switches:
-        return list(switches["Judges"]["value"]), "Judges line"
+        return list(switches["Judges"]["value"]), JUDGES_LINE
     if kind == "plan":
         return ["general"], "auto: plan"
     return (list(FULL_PANEL) if size.full else ["general"]), size.reason
@@ -660,8 +670,9 @@ def check_agents(ctx, agents, command, panel=()):
         raise Exit(
             3,
             f"STOP: {show_path(rel)} cannot be checked for an agent name (a link, "
-            "over 64 kB or not readable). Next: ask the user: make it a plain, "
-            "readable file or folder, or the same command with --agents fallback.",
+            f"over {size_text(MAX_AGENT_FILE)} or not readable). Next: ask the user: "
+            "make it a plain, readable file or folder, or the same command with "
+            "--agents fallback.",
         )
     again = "start ..." if command == "start" else command
     raise Exit(
@@ -692,7 +703,28 @@ def no_history(
     )
 
 
-def prepare(args):
+def on_base(base, starting, stack, has_remote=True):
+    """The refusal of a build loop or skip on its base branch."""
+    if stack:
+        top = show_branch(stack["prs"][-1]["branch"])
+        then = f"git switch {top} (the top of the stack), then the same command"
+    else:
+        then = "git switch -c <work branch>, then the same command"
+        if not has_remote:
+            # Without a remote the local base branch is the base: work already
+            # committed on it would leave the work branch with an empty diff.
+            name = show_branch(base)
+            then = (
+                f"git switch -c <work branch>; with no remote, git branch -f {name} "
+                f"<commit the work began on> when work is committed on {name}; "
+                "then the same command"
+            )
+        if starting:
+            then += "; for a plan loop, loop.py start plan --name <issue>-<slug>"
+    return Exit(2, f"Refused: {show_branch(base)} is the base branch. Next: {then}.")
+
+
+def prepare(args, stack=None, starting=False):
     """The checks `start` and `skip` share, in their fixed order."""
     kind = getattr(args, "loop_kind", "build")
     if kind == "build" and getattr(args, "name", None) is not None:
@@ -740,11 +772,7 @@ def prepare(args):
             "<branch>.",
         )
     if kind == "build" and ctx.branch == base:
-        raise Exit(
-            2,
-            f"Refused: {show_branch(base)} is the base branch. "
-            "Next: git switch -c <work branch>, then the same command.",
-        )
+        raise on_base(base, starting, stack, ctx.has_remote)
     if kind == "build":
         name = slug(ctx.branch)
         if not NAME.fullmatch(name):
@@ -782,7 +810,7 @@ def move_aside(loop):
     i = 1
     while os.path.lexists(parent / f"{loop.kind}.{i}"):
         i += 1
-    os.rename(loop.path(), parent / f"{loop.kind}.{i}")
+    loop.move(loop.path(), parent / f"{loop.kind}.{i}")
     return f"docs/loops/{loop.name}/{loop.kind}.{i}"
 
 
@@ -863,8 +891,13 @@ def new_state(**fields):
 
 
 def cmd_start(args):
+    stack = None
+    if args.stack is not None:
+        import loop_stack
+
+        stack = stack_args(args, loop_stack)
     ctx, kind, name, base, base_ref, base_sha, source, switches, said, size = prepare(
-        args
+        args, stack, starting=True
     )
     if kind == "build" and size.files == 0:
         raise Exit(
@@ -873,6 +906,15 @@ def cmd_start(args):
             "is "
             "only for a head with nothing to judge.",
         )
+    if stack:
+        if "Stacks" in switches:
+            raise Exit(
+                2,
+                f"Refused: stacks are switched off by {switches['Stacks']['where']}. "
+                "Next: loop.py start build on each pull request's branch, without "
+                "--stack.",
+            )
+        loop_stack.check_stack(ctx, stack, size)
     loop = Loop(ctx, kind, name)
     others = [lp for lp in scan(ctx, load=False) if (lp.kind, lp.name) != (kind, name)]
     left_out([lp for lp in others if lenient(lp) is None], args)
@@ -888,7 +930,7 @@ def cmd_start(args):
     if args.plan_loop is not None:
         plan = judged_plan(ctx, args.plan_loop)
     check_agents(ctx, args.agents, "start")
-    forced = "" if args.panel == "auto" else args.panel
+    forced = "full" if stack else ("" if args.panel == "auto" else args.panel)
     panel, reason = choose_panel(kind, forced, switches, size)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
@@ -898,6 +940,8 @@ def cmd_start(args):
         if "Judge rounds" in switches
         else DEFAULT_BUDGET
     )
+    if stack:
+        budget = min(budget, loop_stack.STACK_BUDGET)
     moved = move_aside(loop) if old else ""
     loop.st = new_state(
         kind=kind,
@@ -914,6 +958,7 @@ def cmd_start(args):
         switches=list(switches.values()),
         agents=args.agents,
         plan_loop={"name": args.plan_loop, "sha256": plan[2]} if plan else {},
+        **({"stack": stack} if stack else {}),
     )
     loop.mkdir()
     try:
@@ -922,9 +967,7 @@ def cmd_start(args):
             loop.write("criteria.md", plan[1])
         loop.save()
     except OSError:
-        for sub in ("plan.md", "criteria.md") if plan else ():
-            with contextlib.suppress(OSError):
-                os.unlink(loop.path(sub))
+        loop.put_back()
         raise
     if others:
         QUALIFY.extend([True, (kind, name)])
@@ -951,6 +994,8 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
+    if stack:
+        say(f"Stack: {loop_stack.stack_list(stack)}")
     for entry in switches.values():
         say(f"switch used: {clean(switch_text(entry))} ({entry['where']})")
     for line in said:
@@ -961,11 +1006,14 @@ def cmd_start(args):
     if "codex" in panel:
         say(CODEX_SENTENCE)
     j = len(panel)
-    say(
-        f"Expected cost: {count(j, 'judge run')} per round, at most "
-        f"{count(budget, 'round')} ({count(j * budget, 'judge run')}), one fix pass "
-        "between rounds"
-    )
+    if combines(loop.st):
+        runs = f"{j} judge runs in round 1 and in the final round, "
+        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round between; "
+        runs += f"at most {count(budget, 'round')} and one final round after them"
+    else:
+        runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
+        runs += f" ({count(j * budget, 'judge run')})"
+    say(f"Expected cost: {runs}, one fix pass between rounds")
     head = (
         f"Started: {kind} loop {name}, {count(j, 'judge')}, at most "
         f"{count(budget, 'round')}."
@@ -984,7 +1032,26 @@ def cmd_start(args):
             f"{agent_word(args.agents, 'kit-planner')} write plan.md, then loop.py "
             "brief.",
         )
-    raise Exit(0, f"{head} Next: write criteria.md, then loop.py brief.")
+    what = "criteria.md, one section per issue (## #N)" if stack else "criteria.md"
+    raise Exit(0, f"{head} Next: write {what}, then loop.py brief.")
+
+
+def stack_args(args, loop_stack):
+    """The stack of `start build --stack`; its base is the base of the loop."""
+    if args.loop_kind != "build":
+        raise Exit(
+            2,
+            "Refused: --stack is for start build. Next: loop.py start plan without it.",
+        )
+    stack = loop_stack.load_stack(args.stack)
+    if args.base is not None and args.base != stack["base"]:
+        raise Exit(
+            2,
+            f"Refused: --base {show_branch(args.base)} is not the base of the stack, "
+            f"{show_branch(stack['base'])}. Next: the same command without --base.",
+        )
+    args.base = stack["base"]
+    return stack
 
 
 def configure_start(sub):
@@ -1005,6 +1072,11 @@ def configure_start(sub):
     sub.add_argument("--base", help="the branch the work is compared with")
     sub.add_argument(
         "--plan-loop", dest="plan_loop", help="the plan loop this build follows"
+    )
+    sub.add_argument(
+        "--stack",
+        help="a stack file: judge the pull requests of a stack together, from its "
+        "top branch",
     )
     sub.add_argument(
         "--agents", choices=("kit", "fallback"), default="kit", help=AGENTS_HELP

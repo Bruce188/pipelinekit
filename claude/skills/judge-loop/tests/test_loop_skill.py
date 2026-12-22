@@ -90,7 +90,7 @@ def test_every_command_of_the_helper_is_named():
         cwd=HERE,
     ).stdout
     names = re.search(r"\{([a-z,]+)\}", out).group(1).split(",")
-    assert len(names) == 12, names
+    assert len(names) == 14, names
     text = skill()
     for name in names:
         assert f"{LOOP} {name}" in text, name
@@ -186,7 +186,11 @@ ROWS = {
         ),
         (),
     ],
-    "`skip` exits 3": [
+    "`skip` exits 3 for a change above the exempt size": [
+        ("start build`",),
+        ("skip --reason <summary> --user-ok`",),
+    ],
+    "`skip` exits 3 for a change within the exempt size": [
         ("start build --panel single`",),
         ("skip --reason <summary> --user-ok`",),
         ("start build`",),
@@ -265,8 +269,27 @@ def test_the_skip_record_lies_in_the_loop_folder():
     assert "records it in the loop folder" in flat(skill())
 
 
+def test_a_question_needs_no_record():
+    text = flat(section(skill(), "Three sizes of change"))
+    assert (
+        "A question changes nothing and needs no record, on the base branch too" in text
+    )
+    assert "a question changes nothing and needs no record" in plain(
+        "claude/CLAUDE.md.template"
+    )
+
+
+def test_a_git_line_and_a_diff_file_are_named_as_data():
+    text = flat(skill())
+    assert "So is the indented line above an `Error:` line: git's own" in text
+    assert "a path that looks like a secret (`.env`, a key) included" in text
+
+
 def test_the_skip_row_names_the_base():
-    assert "`--base <branch>` when the base is not found" in skip_row()
+    assert (
+        "`--base <branch>` when the pull request goes to a branch other than the "
+        "default one and is not open yet, or the base is not found"
+    ) in skip_row()
 
 
 def test_the_hand_over():
@@ -451,6 +474,56 @@ def test_the_stated_limits():
         "no permission rule of the kit guards it",
     ):
         assert words in text, words
+
+
+def test_what_a_judge_reads():
+    text = flat(section(skill(), "What a judge reads"))
+    for words in (
+        "`brief` writes `<loop>/hunks.patch`",
+        "five lines of context, without the lines that only moved",
+        "A changed line inside a moved block stays.",
+        "Its first line names the full diff, `<loop>/judge/r<N>.diff`.",
+        "in this order: `hunks.patch`, `map.md`",
+        "its last counted result and `criteria.md`",
+        "only for a fact the hunks do not show",
+        'stops at about 30 tool calls and answers `"read": "part"`',
+        "In the final full round the brief asks for that read up front",
+        "The whole read before a 10 is not capped.",
+        "removed in one hunk and added unchanged in another",
+    ):
+        assert words in text, words
+
+
+@pytest.mark.parametrize(
+    "rel", ("docs-source/components.md", "documentation/components.html")
+)
+def test_the_components_name_the_hunks_and_the_cap(rel):
+    text = plain(rel)
+    for words in (
+        "reads the change from hunks.patch",
+        "without the lines that only moved",
+        "stops at about 30 tool calls",
+        "in the final full round the brief asks for that read up front",
+        "the whole read before a 10 is not capped",
+        "it then gets a full brief, not a delta, in the next round",
+        "removed in one hunk and added unchanged in another",
+    ):
+        assert words in text, words
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
+    text = plain(rel)
+    assert "a self-review" in text
+    assert "built and self-reviewed" in text
 
 
 NUMBER_WORDS = {10: "ten"}

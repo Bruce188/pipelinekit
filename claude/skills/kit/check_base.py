@@ -50,8 +50,13 @@ KIT_AGENTS = (
     "kit-judge.md",
     "kit-strong-judge.md",
 )
+# Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
+NO_TESTS_SKILLS = ("judge-loop",)
 # The judges read and never write or run anything.
 JUDGE_TOOLS = ("Read", "Grep", "Glob")
+# The keys kit-judge.md may have; any other (hooks, mcpServers,
+# permissionMode, ...) can give the judge more than its tools line says.
+JUDGE_KEYS = ("name", "description", "model", "tools")
 PLACEHOLDERS = ("${USER_NAME}", "${USER_EMAIL}", "${CLAUDE_HOME}")
 SECTIONS = (
     ("install", "Install"),
@@ -307,8 +312,10 @@ def kit_files(repo: str) -> list[str]:
         f"git-hooks/{n}" for n in sorted(os.listdir(os.path.join(src, "git-hooks")))
     ]
     for skill in skill_dirs(repo):
-        for root, dirs, files in os.walk(os.path.join(src, "skills", skill)):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        top = os.path.join(src, "skills", skill)
+        for root, dirs, files in os.walk(top):
+            skip = {"tests"} if root == top and skill in NO_TESTS_SKILLS else set()
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS | skip)
             for n in sorted(files):
                 if not n.endswith(".pyc"):
                     out.append(os.path.relpath(os.path.join(root, n), src))

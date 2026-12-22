@@ -24,6 +24,8 @@ SERENA_REF="${SERENA_REF:-9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop garden)
 KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md)
+# Skills whose tests/ stay in the repo; the same list as NO_TESTS_SKILLS in check_base.py.
+NO_TESTS_SKILLS=(judge-loop)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
@@ -80,12 +82,11 @@ kit_file() {
 }
 
 # ---------- files ----------
-# Hooks: copy runtime files only (tests stay in the repo).
-find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
-  -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
-chmod +x "$CLAUDE_HOME"/hooks/*.sh "$CLAUDE_HOME"/hooks/*.py
-cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
-chmod +x "$CLAUDE_HOME"/git-hooks/*
+# Your own files of a kit name are moved aside before any kit file is
+# copied: an install that stops on one has copied nothing yet.
+# Where your own files of a kit name are kept: an absolute path without a
+# doubled slash, whether CLAUDE_HOME is relative or ends in a slash.
+BACKUPS="$(CDPATH='' cd -- "$CLAUDE_HOME" && pwd)/pipelinekit/backup"
 # frontend-design is a public skill name, so a user may already have a folder of
 # that name; the kit owns it from now on. A link is removed (never followed); a
 # folder the kit did not install and that differs from the kit's is moved to a
@@ -102,16 +103,50 @@ if [[ -L "$FD" ]]; then
   log "removed the link skills/frontend-design -> $target"
 elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   ! diff -rq "$FD" "$REPO_ROOT/claude/skills/frontend-design" >/dev/null 2>&1; }; }; then
-  FD_BACKUPS="$CLAUDE_HOME/pipelinekit/backup"
-  FD_BACKUP="$FD_BACKUPS/skills-frontend-design-$(date -u +%Y%m%dT%H%M%SZ)"
+  FD_BACKUP="$BACKUPS/skills-frontend-design-$(date -u +%Y%m%dT%H%M%SZ)"
   # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
-  { mkdir -p "$FD_BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
-    die "could not move your own skills/frontend-design to $FD_BACKUPS. It is untouched and the skills were not installed. Move or rename it yourself, then run the installer again."
+  { mkdir -p "$BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
+    die "could not move your own skills/frontend-design to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
+# agents/ is the user's folder too: only the kit's four files are touched. A
+# link is removed (never followed). A file the last install did not list in its
+# manifest, that differs from the kit's and that is no committed version of it
+# (an install that stopped before its manifest leaves the kit's old text) is
+# moved to a backup once, and so is anything else of that name. A missing or
+# damaged manifest lists nothing.
+listed_files="$(python3 -c 'import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+f = m.get("files") if isinstance(m, dict) else None
+for k in f if isinstance(f, dict) else ():
+    if "\n" not in k and "\r" not in k:
+        print(k)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null)" || listed_files=""
+for a in "${KIT_AGENTS[@]}"; do
+  dst="$CLAUDE_HOME/agents/$a"
+  if [[ -L "$dst" ]]; then
+    rm -f "$dst"
+    log "removed the link agents/$a (its target is untouched)"
+  elif [[ -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
+    ! grep -qxF "agents/$a" <<<"$listed_files" && ! kit_file "$dst" "claude/agents/$a"; }; }; then
+    backup="$BACKUPS/agents-$a-$TS"
+    # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
+    { mkdir -p "$BACKUPS" && mv "$dst" "$backup"; } 2>/dev/null ||
+      die "could not move your own agents/$a to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
+    log "kept your own $a in $backup"
+  fi
+done
+# Hooks: copy runtime files only (tests stay in the repo).
+find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
+  -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
+chmod +x "$CLAUDE_HOME"/hooks/*.sh "$CLAUDE_HOME"/hooks/*.py
+cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
+chmod +x "$CLAUDE_HOME"/git-hooks/*
 for s in "${KIT_SKILLS[@]}"; do
   rm -rf "${CLAUDE_HOME:?}/skills/$s"
   cp -R "$REPO_ROOT/claude/skills/$s" "$CLAUDE_HOME/skills/$s"
+done
+for s in "${NO_TESTS_SKILLS[@]}"; do
+  rm -rf "${CLAUDE_HOME:?}/skills/$s/tests"
 done
 find "$CLAUDE_HOME/skills" -name __pycache__ -type d -prune -exec rm -rf {} +
 chmod +x "$CLAUDE_HOME/skills/kit/check.py" "$CLAUDE_HOME/skills/ship/ship.py" \
@@ -138,31 +173,10 @@ PY
     warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the judge-loop and ship skills still name ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
   fi
 fi
-# agents/ is the user's folder too: only the kit's three files are touched. A
-# link is removed (never followed). A file the last install did not list in its
-# manifest and that differs from the kit's is moved to a backup once, and so is
-# anything else of that name. A missing or damaged manifest lists nothing.
-listed_files="$(python3 -c 'import json, sys
-m = json.load(open(sys.argv[1], encoding="utf-8"))
-f = m.get("files") if isinstance(m, dict) else None
-for k in f if isinstance(f, dict) else ():
-    if "\n" not in k and "\r" not in k:
-        print(k)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null)" || listed_files=""
+# The kit's agents, now that your own files of those names are moved aside.
 for a in "${KIT_AGENTS[@]}"; do
-  dst="$CLAUDE_HOME/agents/$a"
-  if [[ -L "$dst" ]]; then
-    rm -f "$dst"
-    log "removed the link agents/$a (its target is untouched)"
-  elif [[ -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
-    ! grep -qxF "agents/$a" <<<"$listed_files"; }; }; then
-    backup="$CLAUDE_HOME/pipelinekit/backup/agents-$a-$TS"
-    # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
-    { mkdir -p "$CLAUDE_HOME/pipelinekit/backup" && mv "$dst" "$backup"; } 2>/dev/null ||
-      die "could not move your own agents/$a to $CLAUDE_HOME/pipelinekit/backup. It is untouched and the kit's $a was not installed. Move or rename it yourself, then run the installer again."
-    log "kept your own $a in $backup"
-  fi
-  rm -f "$dst"
-  cp "$REPO_ROOT/claude/agents/$a" "$dst"
+  rm -f "$CLAUDE_HOME/agents/$a"
+  cp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
 done
 cp -p "$REPO_ROOT/claude/config/never-stage.txt" "$CLAUDE_HOME/config/never-stage.txt"
 log "copied ${#KIT_SKILLS[@]} skills, ${#KIT_AGENTS[@]} agents, hooks, git hooks, config"
@@ -209,8 +223,8 @@ if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUD
   python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
 import re, sys
 keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:",
-        "second family": "Second family:", "high risk": "High risk:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk)\s*:", re.I)
+        "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk|stacks)\s*:", re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
     m = pat.match(line)
@@ -398,5 +412,9 @@ CLAUDE_HOME="$CLAUDE_HOME" CLAUDE_INSTALL_SKIP_SERENA="${CLAUDE_INSTALL_SKIP_SER
 log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 
 # ---------- verify ----------
-CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh"
+# The agents are copied whatever the verification finds, so the closing line
+# is shown either way; a failed verification still fails the install.
+rc=0
+CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" || rc=$?
 log "start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)"
+exit "$rc"

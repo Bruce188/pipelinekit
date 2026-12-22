@@ -24,24 +24,36 @@ def _number(value, field):
 
 
 def _text(item, key, field):
+    """A string field, not empty and not too long; field is the place of item
+    in the answer, empty for the top level."""
+    name = f"{field}.{key}" if field else key
     if key not in item:
-        raise NoScore(f"{field}.{key}", MISSING)
+        raise NoScore(name, MISSING)
     value = item[key]
     if not isinstance(value, str):
-        raise NoScore(f"{field}.{key}", NOT_A_STRING)
+        raise NoScore(name, NOT_A_STRING)
     if not value.strip():
-        raise NoScore(f"{field}.{key}", EMPTY)
+        raise NoScore(name, EMPTY)
     if len(value) > MAX_FIELD:
-        raise NoScore(f"{field}.{key}", TOO_LONG)
+        raise NoScore(name, TOO_LONG)
     return value
 
 
-def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
+def names_a_place(text):
+    """True when evidence names a file:line or a section of the plan."""
+    if SECTION.search(text):
+        return True
+    return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
+
+
+def check_result(raw: bytes, role: str, open_ids=(), mode="full", prs=()) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
     `open_ids` are the ids that were open in this judge's last counted result;
     a `still_open` entry must be one of them. `mode` is the read of the brief,
-    which holds when the answer names none.
+    which holds when the answer names none. `prs` are the pull requests of a
+    stack loop; each item must name one of them. A combined judge names each
+    item <role>:<id>, with one of its two roles.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -95,7 +107,11 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
             item_id = item["id"]
             if not isinstance(item_id, str):
                 raise NoScore(f"{field}.id", NOT_A_STRING)
-            if not ITEM_ID.fullmatch(item_id):
+            if is_combined(role):
+                owner, _, bare = item_id.partition(":")
+                if owner not in covers(role) or not ITEM_ID.fullmatch(bare):
+                    raise NoScore(f"{field}.id", NOT_ROLE_ID)
+            elif not ITEM_ID.fullmatch(item_id):
                 raise NoScore(f"{field}.id", NOT_AN_ID)
             if item_id in seen:
                 raise NoScore(f"{field}.id", NOT_UNIQUE)
@@ -107,10 +123,14 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
                 "fix": _text(item, "fix", field),
                 "check": _text(item, "check", field),
             }
+            if not names_a_place(entry["evidence"]):
+                raise NoScore(f"{field}.evidence", NO_PLACE)
             if "needed_for_10" in item:
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
                 entry["needed_for_10"] = item["needed_for_10"]
+            if prs:
+                entry["pr"] = item_pr(item, f"{field}.pr", prs)
             seen[item_id] = entry
             items[name].append(entry)
 
@@ -149,6 +169,8 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
         if data["read"] not in READS:
             raise NoScore("read", WRONG_TYPE)
         read = data["read"]
+    if "unread" in data:
+        _text(data, "unread", "")
 
     if "judge" in data:
         if not isinstance(data["judge"], str):
@@ -164,7 +186,7 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
 
     if overall == 10:
         if items["blocking"]:
-            raise NoScore("overall", TEN_WITH_OPEN)
+            raise NoScore("overall", TEN_WITH_BLOCKING)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
         if read != "full":
@@ -182,11 +204,14 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
     }
 
 
-def open_ids(st, role):
+def open_ids(st, judge):
+    """The open ids of a judge's roles: bare for a one-role judge, <role>:<id>
+    for a combined one."""
+    mine = covers(judge)
     return {
-        key.partition(":")[2]
+        key if is_combined(judge) else key.partition(":")[2]
         for key, item in st["items"].items()
-        if key.startswith(f"{role}:") and item["open"]
+        if key.partition(":")[0] in mine and item["open"]
     }
 
 
@@ -253,10 +278,21 @@ def is_cut(item):
     return any(len(clean(item.get(f, ""), MAX_FIELD)) > LIMIT for f in fields)
 
 
+def item_pr(item, field, prs):
+    if "pr" not in item:
+        raise NoScore(field, MISSING)
+    if not is_type(item["pr"], int):
+        raise NoScore(field, WRONG_TYPE)
+    if item["pr"] not in prs:
+        raise NoScore(field, NOT_IN_STACK)
+    return item["pr"]
+
+
 def item_line(key, item):
     role, _, item_id = key.partition(":")
+    on = f" on #{item['pr']}" if "pr" in item else ""
     line = (
-        f"  [{role} {item_id}] {field_text(item['problem'])} | evidence: "
+        f"  [{role} {item_id}{on}] {field_text(item['problem'])} | evidence: "
         f"{field_text(item['evidence'])} | fix: {field_text(item['fix'])}"
     )
     if item.get("check"):
@@ -293,7 +329,8 @@ def print_items(loop, questions_since=None):
             say(line)
     files = []
     for key, it in items:
-        path = f"{loop.rel}/judge/r{it['last']}_{key.partition(':')[0]}.json"
+        judge = it.get("judge") or key.partition(":")[0]
+        path = f"{loop.rel}/judge/r{it['last']}_{judge}.json"
         if is_cut(it) and path not in files:
             files.append(path)
     for path in files:
@@ -307,6 +344,12 @@ def fix_next(st):
         who = agent_word(agents, "kit-planner")
         return f"have {who} fix these items, then loop.py brief."
     who = agent_word(agents, "kit-builder")
+    if st.get("stack"):
+        return (
+            f"have {who} fix each item on its pull request's branch and commit, "
+            "merge that branch up through the branches above it (never rebase), "
+            "then loop.py brief."
+        )
     return f"have {who} fix these items and commit, then loop.py brief."
 
 
@@ -332,26 +375,32 @@ def below_ten(st):
 
 
 def judge_mode(rnd, role):
-    """A judge's mode in a round; a changes judge that read in full says so,
+    """A judge's mode in a round; a judge whose read differs from it says so,
     and a judge that read gives its win and risk."""
     mode = rnd.get("modes", {}).get(role, "full")
-    if mode == "changes" and rnd.get("read", {}).get(role) == "full":
-        mode = "changes, read full"
+    read = rnd.get("read", {}).get(role)
+    if read and read != mode:
+        mode = f"{mode}, read {read}"
     win, risk = rnd.get("win", {}).get(role), rnd.get("risk", {}).get(role)
     if win and risk:
         mode += f" win {win} risk {risk}"
     return mode
 
 
+def in_order(st, scores):
+    """The judges of a round: the panel's order, then the rest as saved."""
+    judges = [role for role in st.get("panel", ()) if role in scores]
+    return judges + [judge for judge in scores if judge not in judges]
+
+
 def progress_line(st):
     r = st["rounds"][-1]
     text = f"Round {r['n']} of {st['budget']}: average {average_text(r['average'])}"
-    if len(st["rounds"]) > 1:
+    if len(st["rounds"]) > 1 and panel_of(st, st["rounds"][-2]) == panel_of(st, r):
         text += f" (round before: {average_text(st['rounds'][-2]['average'])})"
     scores = ", ".join(
         f"{role} {score_text(r['scores'][role])} {judge_mode(r, role)}"
-        for role in st["panel"]
-        if role in r["scores"]
+        for role in in_order(st, r["scores"])
     )
     return f"{text}; {scores}"
 
