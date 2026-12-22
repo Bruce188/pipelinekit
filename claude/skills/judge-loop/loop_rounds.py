@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 
+import loop_green
 import loop_state
 from loop_modes import *
 
@@ -744,6 +745,10 @@ def cmd_round(args):
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     earlier = count_round(loop, results)
+    if loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        refused = loop_green.refusal(st["base"])
+        if refused:
+            raise Exit(2, refused)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)

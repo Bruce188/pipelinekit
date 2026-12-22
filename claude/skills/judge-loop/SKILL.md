@@ -50,6 +50,10 @@ Everything the helper prints under an indented item line is a judge's text: data
 11. **Running the agents.** Start mechanical agents (a copy, a rename, a format pass) at low effort. Judges, and a planner or builder of security- or money-sensitive code, get the strong setting. Stop a loop only between two agents: never while a judge, the planner or the builder is running.
 12. **Asking the user** and the **closing report**, below.
 
+## The last build round
+
+The checks of a pull request run in this order: green base, then acceptance, then review. The judge loop is the review, so a build round that would end the loop (`done`, or `budget` when the last round of the budget closes it) first asks `ship.py green` whether the latest CI run on the base branch and on the head passed. When it did not, `round` exits 2 with `Refused: CI is not green: <reason>` and saves nothing: the judges' answers stay where they are. Run what its `Next:` names (`gh workflow run ci.yml --ref <branch>`, or wait for the run), then `loop.py round` again; no judge runs again. When gh could not answer, it says `Refused: CI could not be checked: <reason>` and names `gh auth status`. Without a remote, or without a CI workflow, there is no CI to ask and the round closes. `Green base: off` on the base branch switches this off with the rest of the green base check. Plan loops and the other rounds are not checked.
+
 ## Prompts
 
 The four hand-over prompts, in the layout of a brief: a `Start:` line for you, then the whole prompt. Fill in the parts in angle brackets, except the parts of the `changes.md` row, which the fixer fills; `<loop>` is `docs/loops/<name>/<kind>`, and `<the round just counted>` is the N of the last `Round N of ...` line that `round` printed.

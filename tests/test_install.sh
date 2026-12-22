@@ -125,6 +125,12 @@ grep -qx '## Gardening' "$CLAUDE_HOME/CLAUDE.md"
 # Its modules come along, and running it leaves no cache file in the install.
 for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
 test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
+# The standard checks come with the install, with no setting to turn them on.
+for f in ship/ship_checks.py ship/ship_combined.py judge-loop/loop_green.py kit/check_project.py; do
+  test -f "$CLAUDE_HOME/skills/$f" || { echo "test_install: $f not installed" >&2; exit 1; }
+done
+python3 "$CLAUDE_HOME/skills/ship/ship.py" green --help >/dev/null
+python3 "$CLAUDE_HOME/skills/ship/ship.py" combined --help >/dev/null
 test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept

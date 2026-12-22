@@ -1,4 +1,4 @@
-"""The judged gate: the build was judged before the acceptance test."""
+"""The judged gate: the build was judged after the acceptance test."""
 
 import json
 import os
@@ -58,9 +58,10 @@ def short(sb, ref="HEAD"):
 # ---------------------------------------------------------------- the gate in place
 
 
-def test_the_judged_gate_stands_just_before_tested(sb):
+def test_green_then_tested_then_judged(sb):
     names = list(gates(sb.ship("status", "--json")))
-    assert names.index("judged") == names.index("tested") - 1
+    assert names.index("green") + 1 == names.index("tested")
+    assert names.index("tested") + 1 == names.index("judged")
 
 
 def test_a_passed_test_without_a_judge_record_is_not_merged(sb):
@@ -871,12 +872,10 @@ def test_the_components_page_says_where_an_off_line_counts():
     )
 
 
-def test_the_ship_skill_judges_the_build_before_the_acceptance_test():
+def test_the_ship_skill_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/skills/ship/SKILL.md")
-    judge = text.index(
-        "\n3. **Judge.** Before the acceptance test, the build is judged"
-    )
-    assert judge < text.index("\n4. **Test.**")
+    judge = text.index("\n10. **Judge.** After the passed test, the build is judged")
+    assert text.index("\n4. **Test.**") < text.index("\n9. **Record.**") < judge
     assert "`python3 ~/.claude/skills/judge-loop/loop.py <command>`" in text
     assert "\n- The branch's judge loop is waiting for the user." in text
 
@@ -892,11 +891,11 @@ def test_the_gate_names_start_and_abandon_with_the_judge_loop_skill():
     assert "; `start`, `abandon` and the rounds go through `/judge-loop`" in text
 
 
-def test_the_template_judges_the_build_before_the_acceptance_test():
+def test_the_template_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/CLAUDE.md.template")
     assert (
-        "- A PR you opened is yours to finish. The build is judged before the"
-        " acceptance test. Use the `ship` skill:"
+        "- A PR you opened is yours to finish. Its checks run in this order: green"
+        " base, then acceptance, then review (the judge loop). Use the `ship` skill:"
     ) in text
     assert "user says so. Record them with `loop.py skip --reason`.\n" in text
 

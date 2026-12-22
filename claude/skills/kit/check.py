@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from check_core import *
+    from check_project import check_project
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"check.py: cannot load its modules ({e}); install the kit again",
@@ -552,6 +553,7 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    check_project(c)
     if not quick:
         check_update(c)
         check_activity(c)

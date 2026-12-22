@@ -82,6 +82,16 @@ The `judge-loop` skill plans and builds a change on Opus and has fresh Fable jud
   - After an update to this version, an open branch without a record shows `judged FAIL no judge record ...`; work built before the update is recorded with `loop.py skip --reason "built before the judge loop" --user-ok`, after asking the user.
 - **Agents load at session start.** After an install, start a new session so `kit-planner`, `kit-builder` and `kit-judge` show in the agent list. Where they do not show, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` says so: "fallback: the judge is not limited to reading by its tools".
 
+## Standard checks
+
+Every pull request the `ship` skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs `ship.py combined` (see [Shipping a pull request](components.html#shipping-a-pull-request)). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its `CLAUDE.md` (or `.claude/CLAUDE.md`) on the base branch:
+
+- `Green base: off`
+- `Acceptance test: off`
+- `Combined test: off`
+
+The same line on a feature branch, in the checkout or in `~/.claude/CLAUDE.md` does not count, so a branch cannot switch a check off for its own pull request. `/kit` lists the off lines of the repository it runs in under "Standard checks of this repository"; it reads them on the default branch and names that branch, while `ship.py` reads them on the base branch of each pull request, which can be another one. For `ship.py combined`, a `Checks:` line names the commands to run, each in backticks and nothing else after the colon: ``Checks: `npm test` `npm run lint` ``. A `Checks:` line with other words is refused. `combined` takes in your own drafts and leaves out forks and other people's pull requests unless `--include-others` is given. It can run longer than a foreground command may, so run it in the background; a killed run's branch and worktree are removed by the next run. When a check fails, it runs every check again on the release and after each pull request to name the one that broke it, so a failed run can take (pull requests + 2) times as long as one run (`--timeout` is per check, 1800 s by default).
+
 ## Issue links
 
 GitHub closes an issue when a pull request that names it after a closing keyword merges into the default branch, and only then. A pull request into any other branch, a stacked one into `feat/12-base` for example, merges without closing its issue. `ship.py` has a `linked` gate for this (see [Shipping a pull request](components.html#shipping-a-pull-request)) and follows up the issues after a merge.
