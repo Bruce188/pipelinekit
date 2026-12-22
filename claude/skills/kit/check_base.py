@@ -37,16 +37,22 @@ KIT_SKILLS = (
     "dotnet-conventions",
     "exchange-api-keys",
     "frontend-design",
+    "garden",
     "judge-loop",
     "kit",
     "mobile",
     "ship",
 )
 # A test keeps it equal to claude/agents/ and to the installer's list.
-KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md")
+KIT_AGENTS = (
+    "kit-planner.md",
+    "kit-builder.md",
+    "kit-judge.md",
+    "kit-strong-judge.md",
+)
 # Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
 NO_TESTS_SKILLS = ("judge-loop",)
-# The judge reads and never writes or runs anything.
+# The judges read and never write or run anything.
 JUDGE_TOOLS = ("Read", "Grep", "Glob")
 # The keys kit-judge.md may have; any other (hooks, mcpServers,
 # permissionMode, ...) can give the judge more than its tools line says.
@@ -57,6 +63,7 @@ SECTIONS = (
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("project", "Standard checks of this repository"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )
