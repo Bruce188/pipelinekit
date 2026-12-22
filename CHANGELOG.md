@@ -210,6 +210,13 @@ kit used to ship, so those parts are gone.
   user experience), until each gives 10 within a round budget.
   `claude/skills/judge-loop/loop.py` keeps the state under `docs/loops/` and
   says what comes next; `docs/loops/` is on the never-stage list.
+- A build judge reads `hunks.patch` first: the changed hunks with five lines
+  of context, without the lines that only moved. Then `map.md`, its last
+  result and `criteria.md`; it opens a source file only for a fact the hunks
+  do not show and answers `"read": "hunks"`, or stops at about 30 tool calls
+  with `"read": "part"`. A 10
+  still needs every file the change touches read whole, and that read is not
+  capped.
 - Tiered review: judges run on Opus and answer three questions with `win`
   (H/M/L) and `risk` (L/M/H), both on the scorecard; low risk means the exact
   diff can ship as it is, never green CI alone. `loop.py round` calls the
