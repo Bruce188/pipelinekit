@@ -80,7 +80,8 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|high risk|second family):[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judges|high risk|second family|stacks)"
+    r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -89,6 +90,7 @@ KEYS = {
     "judges": "Judges",
     "high risk": "High risk",
     "second family": "Second family",
+    "stacks": "Stacks",
 }
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
@@ -107,7 +109,7 @@ BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
-    if key == "Judge loop":
+    if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:

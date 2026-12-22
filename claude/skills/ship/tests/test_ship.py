@@ -35,6 +35,7 @@ def test_status_lists_every_gate_with_its_reason(sb):
         "up-to-date",
         "judged",
         "tested",
+        "stack",
         "ci",
     ):
         assert f" {name} " in done.stdout

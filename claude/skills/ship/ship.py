@@ -32,6 +32,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import ship_stack
     from ship_behind import (
         base_gate,
         behind_refusal,
@@ -375,6 +376,14 @@ def refusal(gates):
     return f"STOP: {line} Ask the user." if first["stop"] else f"Not merged: {line}"
 
 
+def login(repo):
+    """The user's login, '' when gh cannot say."""
+    try:
+        return repo.user()
+    except ToolError:
+        return ""
+
+
 def finish(args, repo, pr):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line."""
     number, base = str(pr.get("number")), pr.get("baseRefName")
@@ -430,6 +439,10 @@ def finish(args, repo, pr):
     # whatever it finds. The outcome is still the last line.
     print(f"{done[:-1]}; checking its issues...", flush=True)
     for line in after_merge(repo, pr):
+        print(line)
+    for line in ship_stack.retarget(
+        repo, pr.get("headRefName"), base, lambda: login(repo)
+    ):
         print(line)
     print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0

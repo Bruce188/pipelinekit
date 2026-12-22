@@ -56,6 +56,8 @@ MAX_AGENT_FILE = 64 * 1024
 MAX_STATE = 5 * 1024 * 1024
 MAX_TEXT_FILE = 1024 * 1024
 MAX_DIFF = 2 * 1024 * 1024
+# The most pull requests one stack loop judges together.
+STACK_MAX_PRS = 5
 MAX_FIELD = 2000
 MAX_ITEMS = 50
 MAX_DIMENSIONS = 20
@@ -134,6 +136,7 @@ OVER_SIZE = "over 200 kB"
 NOT_HALF_STEP = "not a step of 0.5"
 BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
+NOT_IN_STACK = "not a pull request of the stack"
 NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
@@ -155,6 +158,7 @@ WHY_PHRASES = (
     NOT_HALF_STEP,
     BELOW_NO_ITEM,
     TEN_NOT_FULL,
+    NOT_IN_STACK,
     NOT_A_LEVEL,
 )
 # The reasons of `round` that name no field.
@@ -194,6 +198,11 @@ READ_CHANGES = (
 READ_ORDER = (
     "Read these first, in this order: hunks.patch, map.md, your last counted result, "
     "criteria.md."
+)
+# A stack brief reads stack.md before the rest.
+STACK_READ_ORDER = (
+    "Read these first, in this order: stack.md, hunks.patch, map.md, your last "
+    "counted result, criteria.md."
 )
 READ_HUNKS = (
     "Judge from the hunks. Open a source file only for a fact the hunks do not "
