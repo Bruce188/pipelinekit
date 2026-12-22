@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from loop_fixtures import brief_of, item, loop, result, scored
 
 COMBINED = list(loop.COMBINED)
