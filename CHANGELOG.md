@@ -132,6 +132,10 @@ kit used to ship, so those parts are gone.
 - `gh pr merge --admin` is on the `permissions.ask` list, `docs/uat/` (local
   test reports) is on the never-stage list, and `/kit` reports whether `gh`
   and Playwright are available.
+- `ship.py merge` refuses when the branch on the remote does not hold the
+  judged commit, and names that commit and the local worktree that holds it
+  (or says none does), so a judged commit that was never pushed cannot pass
+  for the pull request's head.
 
 ### Design
 
@@ -205,6 +209,10 @@ kit used to ship, so those parts are gone.
   has no notes file `areas/<name>.md` yet, or a note to rename an area whose
   name cannot be a file name, and `status --json` lists the same notes under
   `warnings`.
+- A judge's answer in a build round carries the judged commit the brief
+  names, and the round stores it; an answer without it, or with another one,
+  is no score. The builder overwrites `build/tests.txt` in the loop folder
+  with the tail of each full test run, and `start build` keeps that file.
 
 ### File size limit
 
@@ -229,6 +237,9 @@ kit used to ship, so those parts are gone.
   `pre-commit` and `pre-merge-commit` refuse a new file over it.
 - `ship.py`, `check.py` and their tests are split into files under the limit,
   with unchanged behaviour and test names.
+- A commit that makes a file already over the limit larger, in lines or in
+  bytes, is refused as well; one that keeps its size or shrinks it only
+  warns, and so does concluding a merge.
 
 ### Security
 
