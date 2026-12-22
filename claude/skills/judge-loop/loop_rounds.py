@@ -26,7 +26,8 @@ after it, UTF-8 without a byte order mark, at most 200 kB:
   "read" (optional): "full" or "changes", what you read in this round; without
   it, the read of this brief;
   "still_open" (optional): the ids open in your last counted result that you
-  raise again in this answer.
+  raise again in this answer;
+  "commit" (a build round, required): the judged commit, as the brief names it.
 A 10 is refused for a read that is not full, a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
@@ -113,6 +114,7 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         lines.append(
             f"The work: {rel}/judge/r{n}.diff; the checkout is at the judged commit."
         )
+        lines.append(f"The judged commit: {st['pending']['commit']}")
     lines.append(f"Acceptance criteria: {rel}/criteria.md")
     lines.append(
         "Settled by the user, do not raise again without new evidence: "
@@ -315,6 +317,10 @@ def cmd_brief(args):
     else:
         modes = decide_modes(loop, n, moved, work, areas)
         st["pending"] = {**work, "modes": modes}
+        if loop.kind == "build":
+            # The brief names the judged commit and the answer must give it; a
+            # round briefed before this line existed needs no commit.
+            st["pending"]["sha_line"] = True
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
     loop.check_size()
@@ -412,9 +418,21 @@ FIRST_MISS = {
 }
 
 
-def miss_exit(role, reason, why, misses, answer):
+def judged_commit(pending):
+    """The commit a build answer must name; empty for a plan round and for a
+    round briefed before the brief named it."""
+    return pending.get("commit", "") if pending.get("sha_line") else ""
+
+
+def miss_exit(role, reason, why, misses, answer, commit=""):
     if misses == 1:
         ask = FIRST_MISS.get(why, "ask that judge once for the JSON object alone")
+        if commit and (why == WRONG_COMMIT or reason == f"commit: {MISSING}"):
+            # The object was already alone; asking for it again repeats the miss.
+            ask = (
+                f'have that judge add "commit": "{commit}", the judged commit of '
+                "the brief"
+            )
         return Exit(
             3,
             f"STOP: not a score from {role} ({reason}). Next: {ask}; write it to "
@@ -481,7 +499,9 @@ def cmd_save(args):
         kept = old.get("tokens")
         tokens = kept if tokens_ok(kept, False) else None
     try:
-        result = check_result(data, role, open_ids(st, role), mode)
+        result = check_result(
+            data, role, open_ids(st, role), mode, judged_commit(pending)
+        )
         reason = why = ""
     except NoScore as err:
         result, reason, why = None, err.reason, err.why
@@ -500,7 +520,7 @@ def cmd_save(args):
         meta["tokens"] = tokens
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
     if result is None:
-        raise miss_exit(role, reason, why, misses, answer)
+        raise miss_exit(role, reason, why, misses, answer, judged_commit(pending))
     after = save_next(loop, st)
     raise Exit(
         0,
@@ -594,7 +614,10 @@ def stored_results(loop, n):
             raise no_score(role, RESULT_CHANGED)
         mode = modes.get(role, "full")
         try:
-            out[role] = (data, check_result(data, role, open_ids(st, role), mode))
+            result = check_result(
+                data, role, open_ids(st, role), mode, judged_commit(st["pending"])
+            )
+            out[role] = (data, result)
         except NoScore as err:
             raise no_score(role, err.reason) from None
         tokens = meta.get("tokens")

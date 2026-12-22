@@ -90,7 +90,7 @@ def test_every_command_of_the_helper_is_named():
         cwd=HERE,
     ).stdout
     names = re.search(r"\{([a-z,]+)\}", out).group(1).split(",")
-    assert len(names) == 12, names
+    assert len(names) == 13, names
     text = skill()
     for name in names:
         assert f"{LOOP} {name}" in text, name
@@ -776,3 +776,51 @@ def test_the_components_entry_links_the_record():
     page = repo_text("documentation/components.html")
     assert 'href="installation.html#the-judge-loop"' in page
     assert 'id="the-judge-loop"' in repo_text("documentation/installation.html")
+
+
+def test_the_session_reads_the_builders_test_log():
+    text = flat(SKILL.read_text())
+    assert (
+        "The builder leaves the tail of its last full test run in `<test log>`, "
+        "the path `loop.py testlog` printed; read it instead of running the suite "
+        "again."
+    ) in text
+    assert f"`<test log>` is the path `{LOOP} testlog` printed" in text
+
+
+def test_every_builder_prompt_asks_for_the_test_log():
+    """Every builder, whichever model runs it, gets the instruction in its prompt."""
+    prompts = SKILL.read_text().split("```")[1].split("\n\n")
+    builders = [p for p in prompts if p.startswith("Start: kit-builder")]
+    assert len(builders) == 2, builders
+    line = (
+        "After each full run of the suite, overwrite <test log> with: the commit it "
+        "ran on (or `uncommitted`), the command, its exit code, then the last 30 "
+        "lines of its output."
+    )
+    for prompt in builders:
+        assert line in prompt.splitlines(), prompt
+    assert (
+        "Do not push.`, then the same `After each full run of the suite, overwrite "
+        "<test log> with: …` line as the build prompt above."
+    ) in flat(SKILL.read_text())
+
+
+WORKFLOW_NOTES = (
+    "A workflow that judges a pull request records the judged sha in its journal.",
+    "A result sent to another session also goes to an issue comment or a file, "
+    "not only a message: a message is lost when that session ends or compacts.",
+    "When a workflow's journal and the session's reminders disagree, check whether "
+    "its agents still run before acting on either.",
+)
+
+
+@pytest.mark.parametrize(
+    "rel", ("docs-source/components.md", "documentation/components.html")
+)
+def test_the_docs_say_which_source_to_trust_for_a_workflow(rel):
+    text = repo_text(rel)
+    if rel.endswith(".html"):
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    for sentence in WORKFLOW_NOTES:
+        assert sentence in flat(text), sentence

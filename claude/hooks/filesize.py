@@ -8,10 +8,12 @@
 A hand-written text file has at most 1,500 lines and 50,000 bytes, so that a
 person or an agent can read it whole in one go. The check refuses a commit
 that adds a file over the limit, or that takes a file from under the limit to
-over it. A file that was already over the limit before the commit gets a
-warning and the commit goes through. Git runs neither hook for rebase,
-cherry-pick, revert, am or stash, so what those commands record is not
-checked.
+over it. A file that was already over the limit before the commit is
+refused when the commit makes it larger, in lines or in bytes; when it stays
+the same size or shrinks, and in a merge when another parent changed the file
+since the fork, it gets a warning and the commit goes through. Git runs
+neither hook for rebase, cherry-pick, revert, am or stash, so what those
+commands record is not checked.
 
 Never counted: binary files (a NUL byte in the first 8,000 bytes, or `-diff`
 or `binary` in a staged .gitattributes), deleted files, symlinks and
@@ -61,6 +63,7 @@ CHUNK = 1 << 16  # a blob over MAX_BYTES is read in pieces of this size
 PATHS_PER_CALL = 200  # paths per `git ls-tree` call
 TIMEOUT = 60  # seconds any one git call may take
 ALREADY_OVER = "New code goes in a new file; split this one only when asked."
+GREW = "move the new code to a new file"
 # Exempt in every repository: generated, vendored, lock and data files, and
 # the project and designer files an IDE writes. A pattern ending in / names a
 # folder at any depth; any other pattern without a / matches the file name.
@@ -654,25 +657,59 @@ def merge_heads() -> list[str]:
         return []
 
 
-def staged() -> list[tuple[str, str | None, str]]:
-    """(path, old blob or None, new blob) for every regular file the commit
-    adds or changes. Deleted files, symlinks and submodules are left out; a
-    renamed file keeps the blob it had under its old name. The index is the
-    one git commit uses, so `commit -a` and `commit -- <path>` are checked."""
-    raw = git(
-        "diff-index", "--cached", "--raw", "-z", "-M", "--no-abbrev", base()
-    ).split(b"\0")
+def raw_diff(*args: str) -> list[tuple[str, str, str, str, str, str, str]]:
+    """(old mode, new mode, old blob, new blob, status, old path, path) of each
+    entry of `git <args> --raw -z`; the old path is the path unless renamed."""
+    raw = git(*args, "--raw", "-z", "--no-abbrev").split(b"\0")
     out = []
     i = 0
     while i < len(raw) and raw[i].startswith(b":"):
         old_mode, new_mode, old_sha, new_sha, status = raw[i][1:].decode().split()
         paths = 2 if status[0] in "RC" else 1
-        path = decoded(raw[i + paths])
+        src, path = decoded(raw[i + 1]), decoded(raw[i + paths])
         i += 1 + paths
+        out.append((old_mode, new_mode, old_sha, new_sha, status, src, path))
+    return out
+
+
+def staged() -> list[tuple[str, str | None, str, str]]:
+    """(path, old blob or None, new blob, old path) for every regular file the
+    commit adds or changes. Deleted files, symlinks and submodules are left
+    out; a renamed file keeps the blob it had under its old name. The index is
+    the one git commit uses, so `commit -a` and `commit -- <path>` are
+    checked."""
+    out = []
+    for old_mode, new_mode, old_sha, new_sha, status, src, path in raw_diff(
+        "diff-index", "--cached", "-M", base()
+    ):
         if status[0] in "DU" or new_mode not in REGULAR:
             continue
         old = old_sha if status[0] in "MRT" and old_mode in REGULAR else None
-        out.append((path, old, new_sha))
+        out.append((path, old, new_sha, src))
+    return out
+
+
+def brought(heads: list[str], files: list[tuple]) -> set[str]:
+    """The paths of `files` that another parent changed since it forked from
+    HEAD, under any name the file had: in the merge base, in HEAD or in this
+    commit. Growth of any other file was typed into the merge itself. With no
+    merge base, every path counts as brought."""
+    out: set[str] = set()
+    for head in heads:
+        try:
+            bases = git("merge-base", "--all", "HEAD", head).decode().split()
+        except RuntimeError:  # unrelated histories
+            bases = []
+        if not bases:
+            return {f[0] for f in files}
+        for b in bases:
+            ours = {e[6]: e[5] for e in raw_diff("diff-tree", "-r", "-M", b, "HEAD")}
+            theirs = {
+                e[6] for e in raw_diff("diff-tree", "-r", "--no-renames", b, head)
+            }
+            for path, _, _, src in files:
+                if {path, src, ours.get(src, src)} & theirs:
+                    out.add(path)
     return out
 
 
@@ -808,16 +845,26 @@ def findings() -> tuple[list[tuple], list[tuple], list[str]]:
     if not big:
         return [], [], []
     paths = [b[0][0] for b in big]
-    trees = [parent_blobs(p, paths) for p in merge_heads()]
+    heads = merge_heads()
+    trees = [parent_blobs(p, paths) for p in heads]
     names: list[str] = []
-    for (path, old, _), _ in big:
+    for (path, old, *_), _ in big:
         names.append(old or "")
         names += [t.get(path, "") for t in trees]
     before = iter(sizes(names))
+    others = brought(heads, [b[0] for b in big]) if heads else set()
     refused, warned = [], []
-    for (path, old, _), size in big:
+    for (path, old, *_), size in big:
         prior = [next(before) for _ in range(1 + len(trees))]
-        if any(over(p) for p in prior):
+        # A file already over the limit may not grow. A merge keeps the warning
+        # when another parent changed the file since the fork; otherwise the
+        # growth was typed into the merge itself.
+        old_size = prior[0]
+        grew = over(old_size) and (size[0] > old_size[0] or size[1] > old_size[1])
+        if grew and path not in others:
+            how = f"was over the limit at {describe(old_size)} and grew: {GREW}"
+            refused.append((path, size, how))
+        elif any(over(p) for p in prior):
             warned.append((path, size, prior[0]))
         elif old is not None and prior[0] is not None:
             refused.append((path, size, f"was {describe(prior[0])}"))

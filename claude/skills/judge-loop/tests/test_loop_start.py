@@ -913,3 +913,39 @@ def test_off_on_the_base_writes_nothing(sb):
         )
     assert not (sb.root / "docs").exists()
     assert (exclude.read_bytes() if exclude.exists() else None) == before
+
+
+def test_start_build_keeps_the_builders_test_log(sb):
+    """The builder may write build/tests.txt before any loop starts."""
+    sb.change()
+    log = sb.loopdir() / "tests.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("uncommitted\npython3 -m pytest -q\n0\n3 passed\n")
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert log.read_text().endswith("3 passed\n")
+    assert sb.state()["kind"] == "build"
+    # a finished loop moves to build.1; the fresh log stays where testlog says
+    assert sb.run("abandon", "--note", "again").code == 0
+    log.write_text("abc1234\npython3 -m pytest -q\n0\n4 passed\n")
+    sb.change("app.py", 5)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert log.read_text().endswith("4 passed\n")
+    assert not (sb.loopdir().parent / "build.1" / "tests.txt").exists()
+
+
+def test_testlog_names_the_folder_the_build_loop_uses(sb):
+    """The builder's prompt names this path; start build keeps the file there."""
+    sb.git("checkout", "-q", "-b", "user@x/a+b")
+    run = sb.run("testlog")
+    assert run.code == 0, run
+    path = "docs/loops/user-x-a-b/build/tests.txt"
+    assert run.last == f"Test log: {path}. Next: name it in the builder's prompt."
+    assert sb.root / path == sb.loopdir() / "tests.txt"
+
+
+def test_testlog_needs_a_branch(sb):
+    sb.git("checkout", "-q", "--detach")
+    run = sb.run("testlog")
+    assert run.code == 2 and "no branch is checked out" in run.last, run

@@ -556,19 +556,32 @@ def test_commits_merged_in_from_the_base_are_not_counted(sb):
 
 
 def test_a_judged_commit_no_longer_on_the_branch(sb):
+    # The remote holds the judged commit; this checkout does not.
     tree = sb.git("rev-parse", "HEAD^{tree}")
-    other = sb.git("commit-tree", tree, "-m", "elsewhere")
-    sb.judged(commit=other)
+    other = sb.git("commit-tree", tree, "-p", "HEAD", "-m", "elsewhere")
+    sb.git("push", "-q", "origin", f"{other}:refs/heads/{BRANCH}")
+    sb.judged(commit=other, push=False)
     assert detail(sb) == (
         f"the judged commit {other[:7]} is no longer on this branch (rebased or "
         "amended): judge again"
     )
 
 
-def test_an_unknown_judged_commit_names_the_git_error(sb):
+def test_an_unknown_judged_commit_is_not_on_the_remote(sb):
     sb.judged(commit="0" * 40)
-    found = detail(sb)
-    assert found.startswith(
+    assert detail(sb) == (
+        f"the judged commit {'0' * 40} is not on origin/{BRANCH}; no local worktree "
+        "holds it: judge what was pushed with /judge-loop (loop.py start build)"
+    )
+
+
+def test_an_unknown_judged_commit_names_the_git_error_without_a_pull_request(
+    sb, monkeypatch
+):
+    sb.judged(commit="0" * 40)
+    found = gate_here(sb, monkeypatch)
+    assert found["state"] == "fail"
+    assert found["detail"].startswith(
         "the judged commit 0000000 is no longer on this branch (rebased or "
         "amended): judge again (fatal: "
     ), found
@@ -742,10 +755,11 @@ def rewrite(sb, **fields):
 def judge_round(sb, score):
     """brief, the answer file, save, round: the loop's exit code."""
     ok(loop(sb, "brief"))
-    n = record(sb)["pending"]["round"]
+    pending = record(sb)["pending"]
+    n = pending["round"]
     folder = sb.work / FOLDER / "judge" / "in"
     folder.mkdir(parents=True, exist_ok=True)
-    data = dict(ANSWERS[score], dimensions={"fit": score})
+    data = dict(ANSWERS[score], dimensions={"fit": score}, commit=pending["commit"])
     (folder / f"r{n}_general.txt").write_text(json.dumps(data))
     ok(loop(sb, "save", "general"))
     return loop(sb, "round").returncode

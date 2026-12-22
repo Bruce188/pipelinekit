@@ -733,13 +733,28 @@ def prepare(args):
 
 
 def move_aside(loop):
-    """A finished loop's folder becomes <kind>.1, <kind>.2, ..."""
+    """A finished loop's folder becomes <kind>.1, <kind>.2, ...; the builder's
+    test log stays in the new folder, where loop.py testlog names it."""
     parent = loop.path().parent
     i = 1
     while os.path.lexists(parent / f"{loop.kind}.{i}"):
         i += 1
-    os.rename(loop.path(), parent / f"{loop.kind}.{i}")
+    moved = parent / f"{loop.kind}.{i}"
+    os.rename(loop.path(), moved)
+    log = moved / "tests.txt"
+    if loop.kind == "build" and log.is_file() and not log.is_symlink():
+        os.rename(log, loop.mkdir() / "tests.txt")
     return f"docs/loops/{loop.name}/{loop.kind}.{i}"
+
+
+def builder_log(loop, entry):
+    """The builder's test log (build/tests.txt), which it may write before a
+    build loop starts; a plain file, never a link."""
+    return (
+        loop.kind == "build"
+        and entry.name == "tests.txt"
+        and entry.is_file(follow_symlinks=False)
+    )
 
 
 def existing(loop):
@@ -747,7 +762,7 @@ def existing(loop):
     folder = loop.path()
     if os.path.lexists(loop.path("state.json")):
         return loop.load()
-    if folder.is_dir() and any(os.scandir(folder)):
+    if folder.is_dir() and any(not builder_log(loop, e) for e in os.scandir(folder)):
         rel = show_path(loop.rel)
         raise Exit(
             2,

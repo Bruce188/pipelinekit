@@ -895,7 +895,13 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        judged_gate(repo, pr.get("headRefOid") or "", pr.get("baseRefName") or ""),
+        judged_gate(
+            repo,
+            pr.get("headRefOid") or "",
+            pr.get("baseRefName") or "",
+            remote=True,
+            head_ref=pr.get("headRefName") or "",
+        ),
         tested_gate(repo, pr.get("headRefOid") or ""),
         ci_gate(pr, repo.expects_checks() and not no_checks_ok),
     ]

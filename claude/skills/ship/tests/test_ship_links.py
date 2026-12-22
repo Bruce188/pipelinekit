@@ -53,6 +53,8 @@ def merged(sb, pr=None, base=None, **state):
     over = {"isDraft": False, "mergeStateStatus": "CLEAN", **onto(sb, base, pr)}
     sb.state(pr=sb.pr(**over), **state)
     passed(sb, base)
+    # the pull request's head branch holds the judged commit
+    sb.git("push", "-q", "origin", f"HEAD:refs/heads/{sb.pr(**over)['headRefName']}")
     done = sb.ship("merge", "--stay")
     assert done.returncode == 0, done.stdout + done.stderr
     into = over.get("baseRefName", "main")
@@ -688,6 +690,7 @@ def test_merge_survives_odd_types_in_the_answer(sb):
         issues={"4": "CLOSED"},
     )
     sb.passed()
+    sb.git("push", "-q", "origin", "HEAD:refs/heads/chore/odd")
     done = sb.ship("merge", "--stay")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Traceback" not in done.stderr

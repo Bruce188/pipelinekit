@@ -51,7 +51,8 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
         }
     ).encode()
     outs = [sb.judge({"general": data})]
-    assert sb.stored("general", n=1).read_bytes() == data
+    stored = json.loads(sb.stored("general", n=1).read_bytes())
+    assert stored == {**json.loads(data), "commit": sb.head()}
     outs.append(sb.run("status"))
     assert sb.run("accept", "--note", "ok").code == 0
     outs.append(sb.run("leftovers"))

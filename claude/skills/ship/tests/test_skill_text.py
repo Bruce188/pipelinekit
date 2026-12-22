@@ -140,3 +140,14 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+def test_the_judged_gate_needs_the_judged_commit_on_the_remote():
+    docs = Path(__file__).resolve().parents[4] / "docs-source"
+    phrase = (
+        "and the pull request's head branch on the remote holds the judged commit; "
+        "when it does not, "
+        "the refusal names the commit and the worktree that holds it"
+    )
+    for path in (SKILL, docs / "components.md", docs / "installation.md"):
+        assert phrase in flat(path), path

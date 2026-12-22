@@ -357,7 +357,7 @@ def test_a_branch_pushed_from_another_clone_is_told_to_merge(sb):
 def test_a_judged_branch_is_shared_and_told_to_merge(sb):
     """The judge results cite the branch's commits: a rebase would void them."""
     unshared(sb)
-    sb.judged()
+    sb.judged(push=False)
     judged_at = sb.head()
     sb.advance_base()
     done = sb.ship("status")
@@ -385,7 +385,7 @@ def test_a_judged_branch_is_shared_and_told_to_merge(sb):
 )
 def test_a_record_that_cites_no_commit_of_the_branch_does_not_share_it(sb, over):
     unshared(sb)
-    sb.judged(**over)
+    sb.judged(push=False, **over)
     sb.advance_base()
     done = sb.ship("status")
     assert line("up-to-date", "FAIL", f"1 commit behind origin/main: {REBASE}") in (
@@ -396,7 +396,7 @@ def test_a_record_that_cites_no_commit_of_the_branch_does_not_share_it(sb, over)
 def test_a_pending_round_shares_the_branch(sb):
     unshared(sb)
     head = sb.head()
-    sb.judged("open", commit="", rounds=[], pending={"commit": head})
+    sb.judged("open", push=False, commit="", rounds=[], pending={"commit": head})
     sb.advance_base()
     done = sb.ship("status")
     behind = f"1 commit behind origin/main: {judged_step(head)}"
@@ -786,7 +786,7 @@ def build_record(sb):
 @pytest.mark.parametrize("kind", ["symlink", "not json"])
 def test_a_record_that_cannot_be_read_does_not_share_the_branch(sb, kind):
     unshared(sb)
-    path = sb.judged()
+    path = sb.judged(push=False)
     if kind == "symlink":
         real = path.with_name("real.json")
         os.replace(path, real)

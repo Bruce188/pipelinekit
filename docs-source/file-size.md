@@ -10,7 +10,8 @@ A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,
 
 - A commit or merge that adds a file over the limit, or takes a file from under the limit to over it, is refused with `[pre-commit.file-size]`. The refusal names each file, its lines and bytes, and what it was before; a control character in a path is shown as `?`, and a byte that is not UTF-8 as an escape. The event log gets the first path and its size, never the content.
 - A refused merge is left unfinished: split the file, then `git commit` concludes the merge, and `pre-commit` checks it again.
-- A file that was already over the limit before the commit gets a warning with `[pre-commit.file-size-over]`, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or `git merge` records one, a file over the limit in either parent counts as already over.
+- A commit that makes a file already over the limit larger, in lines or in bytes, is refused with `[pre-commit.file-size]`; the refusal names the file, its size before, and says to move the new code to a new file.
+- A file that was already over the limit before the commit, and stays the same size or shrinks, gets a warning with `[pre-commit.file-size-over]`, and the commit goes on. A merge keeps the warning when such a file grows and another parent changed it since the two sides forked (under any name the file had): it only combines two sides. When no other parent changed the file since the fork, growth typed into the merge commit itself is refused like any other, also when the first parent changed the file, added it, or the merge renames it. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or `git merge` records one, a file over the limit in either parent counts as already over.
 - A check that fails to run warns with `[pre-commit.file-size-failed]`, records an error and lets the commit or merge through.
 
 ### A sample refusal
@@ -79,7 +80,7 @@ A line that is not a valid pattern, such as one with the reversed range `[z-a]` 
 
 ## Silencing the over-limit warning
 
-`[pre-commit.file-size-over]` comes back each time a file that is already over the limit changes; it is not logged. To stop it, split the file under the limit. A generated, vendored or data file can instead be listed in `.file-size-exempt`, staged with the commit.
+`[pre-commit.file-size-over]` comes back each time a file that is already over the limit changes without growing; it is not logged. To stop it, split the file under the limit. A generated, vendored or data file can instead be listed in `.file-size-exempt`, staged with the commit.
 
 ## Merges and the repository's own hook
 
