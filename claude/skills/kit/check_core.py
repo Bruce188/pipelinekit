@@ -592,6 +592,50 @@ def session_decision(rc: int | None, out: str) -> str:
     return "report" if named and event == "SessionStart" else "bad output"
 
 
+def fresh_decision(rc: int | None, out: str) -> str:
+    """What the Stop hook did: said nothing, or suggested a fresh session."""
+    if rc is None:
+        return "cannot start"
+    if rc != 0:
+        return f"exit {rc}"
+    if not out.strip():
+        return "silent"
+    try:
+        said = as_dict(json.loads(out))
+    except ValueError:
+        return "bad output"
+    told = "fresh session" in str(said.get("systemMessage"))
+    return "suggests" if told and said.get("decision") == "block" else "bad output"
+
+
+def fresh_probes(script: str, tmp: str, env: dict, cwd: str) -> list:
+    """(label, expected, got) for fresh-session.py on a small and a large session."""
+    results = []
+    for label, want, tokens in (
+        ("a small session", "silent", 50_000),
+        ("a large session", "suggests", 150_000),
+    ):
+        path = os.path.join(tmp, f"fresh-{tokens}.jsonl")
+        prompt = {"type": "user", "uuid": "p1", "message": {"content": "probe"}}
+        lines = [prompt] + [
+            {"type": "assistant", "message": {"usage": {"input_tokens": n}}}
+            for n in (20_000, tokens)
+        ]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in lines))
+        stdin = json.dumps(
+            {
+                "session_id": f"kit-probe-{tokens}",
+                "hook_event_name": "Stop",
+                "transcript_path": path,
+                "stop_hook_active": False,
+            }
+        )
+        rc, out, _ = run([script], stdin=stdin, env=env, cwd=cwd)
+        results.append((label, want, fresh_decision(rc, out)))
+    return results
+
+
 def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> bool:
     """results: (label, expected, got). One line per hook, or one per mismatch.
 
@@ -744,6 +788,11 @@ def probe(c: Check) -> None:
                 )
             else:
                 probe_results(c, "session-check.py", results)
+
+        rel = "hooks/fresh-session.py"
+        if rel not in c.broken:
+            fresh = fresh_probes(c.path(rel), tmp, env, plain)
+            probe_results(c, "fresh-session.py", fresh)
 
         rc, _, _ = run(["git", "init", "-q", "--template=", repo], env=env)
         if rc != 0:

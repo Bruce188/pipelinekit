@@ -21,6 +21,7 @@ SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
     "block-bare-repo-markers.py",
+    "fresh-session.py",
     "post-edit-format.sh",
     "session-check.py",
 )
