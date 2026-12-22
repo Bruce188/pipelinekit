@@ -17,6 +17,11 @@
 
 ### Changed
 
+- The judge loop's strongest judge raises only correctness, security,
+  data-loss and money items; a round that only re-checks fixes runs it on Opus
+  when no round since its last read shows a T3 case. `brief` prints each
+  judge's model and why, and `loop.py status` prints which model judged each
+  round and why (`judged by`).
 - `ship.py merge` can now refuse a pull request it used to merge:
   - the checks run in a new order: green base, then acceptance, then review;
   - a test recorded with `--tester session` no longer counts for the merge;

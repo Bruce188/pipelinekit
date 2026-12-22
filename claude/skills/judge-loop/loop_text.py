@@ -71,6 +71,7 @@ MAX_AREA_FILE = 200 * 1024
 MAX_AREA_PATH = 120
 MODES = ("full", "changes", "skipped")
 READS = ("full", "changes")
+JUDGE_MODELS = ("opus", "fable", "codex")
 CUT_MARK = " [cut]"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -181,6 +182,20 @@ HALF_STEPS = "Score in steps of 0.5."
 READ_FULL = (
     "Read a file you judge whole, once. For a single fact, search first and read "
     "those lines. Read nothing twice."
+)
+STRONG_SCOPE = (
+    "You raise only correctness, security, data-loss and money items: what makes "
+    "the work wrong, unsafe, lose data or cost money. Test gaps and polish (names, "
+    "wording, structure, comments, docs) are left to the other judges of the "
+    "panel: do not raise them and do not mark down for them."
+)
+CHEAP_SCOPE = (
+    "The strongest judge raises only correctness, security, data-loss and money "
+    "items; test gaps and polish are yours to raise."
+)
+RECHECK = (
+    "This round only re-checks the fixes since your round {m}, and no round since "
+    "then shows a T3 case, so you run on Opus; your scope stays as above."
 )
 START_FROM_LAST = (
     "Start from your last result and the delta. Read only what changed and what it "

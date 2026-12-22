@@ -821,3 +821,72 @@ def test_the_skill_names_the_review_tiers():
         "`Escalated:`",
     ):
         assert words in text, words
+
+
+ROLE_STRONGEST = (
+    "The role strongest is the T3 role: it raises only correctness, security, "
+    "data-loss and money items, and leaves test gaps and polish to the other "
+    "judges; it runs on Fable unless the round only re-checks fixes and no round "
+    "since its last read shows a T3 case."
+)
+FIX_ONLY = (
+    "A round that only re-checks fixes runs the strongest judge on Opus when no "
+    "round since its last read shows a T3 case; its first read, the final full "
+    "read, a moved base and every round with a T3 case run it on Fable."
+)
+
+
+def skill_plain():
+    return flat(skill().replace("`", ""))
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ("SKILL.md", "docs-source/judge-models.md", "documentation/judge-models.html"),
+)
+def test_the_docs_describe_the_split_of_the_strongest_judge(rel):
+    text = skill_plain() if rel == "SKILL.md" else plain(rel)
+    assert ROLE_STRONGEST in text
+    assert FIX_ONLY in text
+
+
+def test_the_judge_models_page():
+    text = repo_text("docs-source/judge-models.md")
+    assert text.startswith("---\ndiataxis: ")
+    for word in ("st[", "`t3` key", "m..n-1", "m = n-1", "m < n-1"):
+        assert word not in text, word
+    for why in (
+        "T2 judge",
+        "second model family",
+        "T3 called after round",
+        "base moved",
+        "final full read",
+        "T3 reads the whole work",
+        "T3 case in this round's work",
+        "T3 case in round",
+        "not recorded",
+        "re-checks the fixes of round",
+        "re-checks the fixes since round",
+    ):
+        assert why in text, why
+    rows = [line for line in text.splitlines() if "T3 reads the whole work" in line]
+    assert any("full read" in line for line in rows)
+    row = "| [Judge models](judge-models.html) | You want to know which model judged"
+    assert row in repo_text("docs-source/index.md")
+    assert 'href="judge-models.html"' in repo_text("documentation/index.html")
+    assert "(judge-models.html)" in repo_text("docs-source/installation.md")
+    assert 'href="judge-models.html"' in repo_text("documentation/installation.html")
+
+
+def test_the_skill_names_the_model_of_each_judge():
+    text = skill()
+    assert "which model judged each one and why" in text
+    assert (
+        "Never put in a model of your own: start each judge on the agent and model "
+        "its `Start:` line names."
+    ) in text
+    assert "Never switch model mid-loop." not in text
+    assert "or model `opus` for a fix-only re-check" in text
+    log = repo_text("CHANGELOG.md")
+    unreleased = log.split("## Unreleased", 1)[1].split("\n## ", 1)[0]
+    assert "judged by" in unreleased

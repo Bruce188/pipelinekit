@@ -52,6 +52,7 @@ def status_data(loop):
                 "round": r["n"],
                 "scores": r["scores"],
                 "modes": r.get("modes", {}),
+                "models": r.get("models", {}),
                 "read": r.get("read", {}),
                 "skipped": r.get("skipped", {}),
                 "tokens": r.get("tokens", {}),
@@ -63,6 +64,7 @@ def status_data(loop):
         "scorecard": [scorecard_line(st, r) for r in st["rounds"]],
         "final": bool(st.get("final")),
         "pending_modes": pending.get("modes", {}) if pending else {},
+        "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
@@ -103,8 +105,9 @@ def cmd_status(args):
         say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
-    for line in data["scorecard"]:
+    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        say(judged_line(st, rnd))
     if st["pending"]:
         say(pending_line(st))
     for note in st["notes"]:

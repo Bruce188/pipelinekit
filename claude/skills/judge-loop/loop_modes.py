@@ -420,5 +420,24 @@ def write_scorecard(loop):
 def pending_line(st):
     pending = st["pending"]
     modes = pending.get("modes", {})
-    roles = ", ".join(f"{role} {modes.get(role, 'full')}" for role in st["panel"])
+    models = pending.get("models", {})
+    roles = ", ".join(
+        f"{role} {modes.get(role, 'full')}"
+        + (f" on {models[role]['model']}" if role in models else "")
+        for role in st["panel"]
+    )
     return f"Pending round {pending['round']}: {roles}"
+
+
+def judged_line(st, rnd):
+    """Which model judged a round and why: the judges grouped by model and why."""
+    models = rnd.get("models") or {}
+    groups = {}
+    for role in [r for r in st["panel"] if r in models]:
+        entry = models[role]
+        groups.setdefault((entry["model"], clean(entry["why"])), []).append(role)
+    text = "; ".join(
+        f"{', '.join(roles)} on {model} ({why})"
+        for (model, why), roles in groups.items()
+    )
+    return f"r{rnd['n']} judged by: {text or 'not recorded'}"

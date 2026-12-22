@@ -330,6 +330,18 @@ def modes_ok(modes, panel):
     )
 
 
+def models_ok(models, panel):
+    """{role: {"model": ..., "why": ...}} of the judges briefed on a round."""
+    return isinstance(models, dict) and all(
+        r in panel
+        and isinstance(v, dict)
+        and set(v) == {"model", "why"}
+        and v["model"] in JUDGE_MODELS
+        and is_type(v["why"], str)
+        for r, v in models.items()
+    )
+
+
 def tokens_ok(value, absent_ok=True):
     if value is None:
         return absent_ok
@@ -339,6 +351,11 @@ def tokens_ok(value, absent_ok=True):
 def round_extras_ok(rnd, panel):
     """The fields of a counted round that the amendment added; each optional."""
     if "modes" in rnd and not modes_ok(rnd["modes"], panel):
+        return False
+    if "models" in rnd and not models_ok(rnd["models"], panel):
+        return False
+    t3 = rnd.get("t3", [])
+    if not (isinstance(t3, list) and all(is_type(r, str) for r in t3)):
         return False
     read = rnd.get("read", {})
     if not (
@@ -453,6 +470,8 @@ def state_ok(st, kind, name, git):
         ):
             return False
         if not modes_ok(pending.get("modes", {}), st["panel"]):
+            return False
+        if not models_ok(pending.get("models", {}), st["panel"]):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False

@@ -1026,6 +1026,14 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
     assert len(text.splitlines()) <= 40
 
 
+def test_the_strongest_role_raises_only_what_makes_the_work_wrong():
+    text = (ROLES_DIR / "strongest.md").read_text()
+    dims = re.findall(r"^- `([a-z_]+)`: \S", sections(text)["Dimensions"], re.M)
+    assert dims == ["correctness", "security", "data_loss", "money"]
+    assert "test gaps and polish" in " ".join(text.split())
+    assert "on the strongest model" not in text
+
+
 # slug -------------------------------------------------------------------------
 
 SLUGS = [

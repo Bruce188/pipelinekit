@@ -414,7 +414,7 @@ def brief_of(run, role, n):
     """The lines above the marker and the prompt of one judge."""
     marker = run.lines.index(f"----- brief {role} r{n} -----")
     end = run.lines.index("----- end -----", marker)
-    return run.lines[marker - 3 : marker], run.lines[marker + 1 : end]
+    return run.lines[marker - 4 : marker], run.lines[marker + 1 : end]
 
 
 def panel_line(run):

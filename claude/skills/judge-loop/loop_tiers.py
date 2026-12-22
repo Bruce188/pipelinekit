@@ -53,10 +53,9 @@ def default_branch(ctx):
     return target[len(prefix) :] if target.startswith(prefix) else ""
 
 
-def round_paths(loop):
-    rnd = loop.st["rounds"][-1]
-    rows, _ = changed_rows(loop.ctx, rnd["base_sha"], rnd["commit"], "..")
-    return [path for path, _, _ in rows]
+def round_base(st):
+    """The base of the round before (in round 1 the one of start)."""
+    return st["rounds"][-1]["base_sha"] if st["rounds"] else st["base_sha"]
 
 
 def base_texts(loop):
@@ -111,7 +110,15 @@ def tier3_reasons(loop, results):
         reasons.append(f"medium or high risk: {', '.join(raised)}")
     if loop.kind != "build":
         return reasons
-    paths = round_paths(loop)
+    rnd = loop.st["rounds"][-1]
+    return reasons + work_reasons(loop, rnd["base_sha"], rnd["commit"])
+
+
+def work_reasons(loop, base_sha, commit):
+    """The T3 cases of the work base_sha..commit: a high-risk path, a release PR."""
+    rows, _ = changed_rows(loop.ctx, base_sha, commit, "..")
+    paths = [path for path, _, _ in rows]
+    reasons = []
     patterns = high_risk_patterns(loop.st)
     hits = [p for p in paths if path_listed(patterns, p)]
     if hits:
@@ -128,10 +135,11 @@ def tier3_step(loop, results):
     st = loop.st
     n = st["rounds"][-1]["n"]
     t3 = st.get("tier3") or {}
+    reasons = tier3_reasons(loop, results)
+    st["rounds"][-1]["t3"] = reasons
     if t3:
         why = "; ".join(t3["reasons"])
         return f"T3: on the panel since round {t3['round']} ({why}).", False
-    reasons = tier3_reasons(loop, results)
     if not reasons:
         if st["outcome"] not in ("done", "budget"):
             return "T3: no case in this round.", False
@@ -161,4 +169,47 @@ def escalated_line(st):
         f"Escalated: every judge is at 10; T3 runs in round {t3['round'] + 1} "
         f"({'; '.join(t3['reasons'])}). Next: loop.py brief; the strongest judge "
         "reads the whole work."
+    )
+
+
+def judge_model(loop, role, mode):
+    """(model, why) of a briefed judge: the strongest judge runs on Opus only for
+    a re-check of fixes when no round since its last read shows a T3 case."""
+    if role == "codex":
+        return "codex", "second model family"
+    if role != "strongest":
+        return "opus", "T2 judge"
+    st = loop.st
+    m = last_counted(st, role)
+    if not m:
+        t3 = st.get("tier3") or {}
+        if t3:
+            why = clean("; ".join(t3["reasons"]))
+            return "fable", f"T3 called after round {t3['round']}: {why}"
+        return "fable", "T3 reads the whole work"
+    pending = st["pending"]
+    if loop.kind == "build" and pending["base_sha"] != round_base(st):
+        return "fable", "base moved"
+    if st.get("final"):
+        return "fable", "final full read"
+    if mode != "changes":
+        return "fable", "T3 reads the whole work"
+    if loop.kind == "build":
+        reasons = work_reasons(loop, pending["base_sha"], pending["commit"])
+        if reasons:
+            return "fable", f"T3 case in this round's work: {clean('; '.join(reasons))}"
+    for rnd in st["rounds"][m - 1 :]:
+        if "t3" not in rnd:
+            return "fable", f"T3 case of round {rnd['n']} not recorded"
+        if rnd["t3"]:
+            return (
+                "fable",
+                f"T3 case in round {rnd['n']}: {clean('; '.join(rnd['t3']))}",
+            )
+    last = len(st["rounds"])
+    if m == last:
+        return "opus", f"re-checks the fixes of round {m}; no T3 case in it"
+    return (
+        "opus",
+        f"re-checks the fixes since round {m}; no T3 case in rounds {m} to {last}",
     )

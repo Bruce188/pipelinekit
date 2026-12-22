@@ -202,6 +202,7 @@ def test_the_layout_of_a_brief(sb):
     rel = "docs/loops/feat-1-x/build"
     assert above == [
         "Start: kit-judge",
+        "Model: opus (T2 judge)",
         f"Repository: {sb.root}",
         f"Answer file: {rel}/judge/in/r1_general.txt",
     ]
