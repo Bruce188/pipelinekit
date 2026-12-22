@@ -800,6 +800,10 @@ def test_every_builder_prompt_asks_for_the_test_log():
     )
     for prompt in builders:
         assert line in prompt.splitlines(), prompt
+    assert (
+        "Do not push.`, then the same `After each full run of the suite, overwrite "
+        "<test log> with: …` line as the build prompt above."
+    ) in flat(SKILL.read_text())
 
 
 WORKFLOW_NOTES = (

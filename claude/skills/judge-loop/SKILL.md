@@ -98,7 +98,7 @@ After each full run of the suite, overwrite <test log> with: the commit it ran o
 
 - The printed fix list puts blocking items first, then the items carried from earlier rounds, then the new ones. The fix prompts above and the fixer rules in the agent files give one rule for the order, in the same words: "Blocking items always come first, in the printed order; among the rest the printed order is the default, and you may fix first what gains the most points."
 - With `--agents fallback` the planner and the builder start as "Start: general-purpose, model opus" (a judge's brief says "Start: general-purpose, model fable"), and each prompt begins with "Read `<path of the installed agent file>` and follow it as your instructions.", then the lines above. Where a helper line says `kit-planner` or `kit-builder`, the fallback agent of that role is meant too.
-- A build without a plan loop: the builder's first prompt holds, after the `Repository:` line, `Build this request on the checked-out work branch: <the user's request>. Run the project's checks and commit. Do not push.`
+- A build without a plan loop: the builder's first prompt holds, after the `Repository:` line, `Build this request on the checked-out work branch: <the user's request>. Run the project's checks and commit. Do not push.`, then the same `After each full run of the suite, overwrite <test log> with: …` line as the build prompt above.
 - A prompt may add the notes file of the area the work is in (`<loop>/areas/<name>.md`), and nothing else.
 - The builder leaves the tail of its last full test run in `<test log>`, the path `loop.py testlog` printed; read it instead of running the suite again. Every builder prompt names that path, whichever model runs the builder.
 
