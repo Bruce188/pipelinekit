@@ -78,9 +78,7 @@ def ci_workflow(repo, base=""):
             texts[path.name] = ""
     if base:
         ref = f"refs/remotes/{repo.remote}/{base}"
-        rc, out, _ = repo.try_git(
-            "ls-tree", "--name-only", f"{ref}:.github/workflows"
-        )
+        rc, out, _ = repo.try_git("ls-tree", "--name-only", f"{ref}:.github/workflows")
         for name in sorted(out.splitlines()) if not rc else ():
             if name.endswith((".yml", ".yaml")):
                 data = base_blob(repo, f"{ref}:.github/workflows/{name}")
