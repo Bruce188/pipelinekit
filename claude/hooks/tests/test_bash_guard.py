@@ -499,16 +499,24 @@ def test_every_refusal_has_a_rule_id():
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
-    docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
     rules |= {"input.invalid", "internal.crash", "bare-repo.marker"}
     session = (HOOKS / "session-check.py").read_text()
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
+    listed = {}
+    for page in sorted((REPO / "docs-source").glob("*.md")):
+        for line in page.read_text().splitlines():
+            row = re.match(r"\| `([a-z-]+\.[a-z-]+)` \|", line)
+            if row and row.group(1) in rules:
+                listed.setdefault(row.group(1), []).append(page.name)
+    missing = sorted(rules - set(listed))
+    assert not missing, f"rule ids missing from docs-source/hooks.md: {missing}"
+    twice = {rule: pages for rule, pages in listed.items() if len(pages) != 1}
+    assert not twice, f"rule ids listed more than once: {twice}"
+    assert {pages[0] for pages in listed.values()} == {"hooks.md"}, listed
+    docs = (REPO / "docs-source" / "hooks.md").read_text()
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
-    listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
-    missing = sorted(rules - listed)
-    assert not missing, f"rule ids missing from docs-source/components.md: {missing}"
-    stale = sorted(listed - rules)
-    assert not stale, f"rule ids no hook uses in docs-source/components.md: {stale}"
+    stale = sorted(set(re.findall(r"^\| `([^`]+)` \|", table, re.M)) - rules)
+    assert not stale, f"rule ids no hook uses in docs-source/hooks.md: {stale}"

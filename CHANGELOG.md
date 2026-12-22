@@ -37,7 +37,7 @@
 - kit, ship: the skills pre-approve their installed helper only
   (`"${CLAUDE_SKILL_DIR}/check.py"`, `update.py plan`, `ship.py`, in quotes so
   that a home with a space works), no longer any script whose path ends the
-  same way; the components page lists what each skill runs without asking.
+  same way; the skills page lists what each skill runs without asking.
 - ship: the `judged` gate reads a user-level `CLAUDE.md` that is a link,
   through the same reader as the `policy` gate; a link to a named pipe, a
   folder or nothing is named in one line by both gates.
@@ -45,6 +45,9 @@
   `verify_toc.py`, `richness_check.py` and its two test scripts, named by
   `"${CLAUDE_SKILL_DIR}"` in double quotes, so a home with a space works), no
   longer every Bash command; any other command asks while the skill is active.
+- docs: the components page is split under the file size limit; the hooks
+  and rule ids, the skills and agents, the self-check and shipping a pull
+  request each have their own page, and the components page links to them.
 
 ## 0.1.0 — 2026-11-03
 
