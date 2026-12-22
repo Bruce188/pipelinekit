@@ -1,4 +1,4 @@
-"""session-check.py: silent on a healthy install, one line when it is not."""
+"""session-check.py: install check on startup and a note for Claude on resume."""
 
 import json
 import os
@@ -12,6 +12,7 @@ import pytest
 
 HOOKS = Path(__file__).resolve().parents[1]
 START = '{"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}'
+RESUME = '{"session_id": "s1", "hook_event_name": "SessionStart", "source": "resume"}'
 CRASH = "import sys\nprint('pipelinekit check failed: KeyError')\nsys.exit(2)\n"
 NOTE_HOME = (
     "import json, os\n"
@@ -71,11 +72,62 @@ def said(out):
     return data["systemMessage"], data["hookSpecificOutput"]["additionalContext"]
 
 
+def noted(out):
+    assert len(out.splitlines()) == 1, out
+    data = json.loads(out)
+    assert "systemMessage" not in data
+    assert data["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    return data["hookSpecificOutput"]["additionalContext"]
+
+
 def logged(home):
     log = home.parent / "state" / "events.jsonl"
     if not log.exists():
         return []
     return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_resume_tells_claude_to_archive_finished_side_sessions(home):
+    context = noted(run(home, NOTE_HOME, stdin=RESUME))
+    for phrase in (
+        "side sessions it started",
+        "pull request merged or closed",
+        "reported done and its branch, pull request or files were checked",
+        "still working",
+        "the user drove themself",
+        "pinned",
+        "open pull request of its own",
+        "waiting on the user",
+        "in one line",
+        "with none to archive, say nothing",
+        "Without those tools, as in the CLI, skip this and say nothing",
+    ):
+        assert phrase in context
+    assert not (home / "skills/kit/seen-home").exists()
+    assert logged(home) == []
+
+
+def test_resume_note_holds_no_input_text(home):
+    data = dict(json.loads(RESUME), session_id="PLANTED-\u202e", cwd="/PLANTED")
+    out = run(home, stdin=json.dumps(data))
+    assert "PLANTED" not in out
+    assert noted(out) == noted(run(home, stdin=RESUME))
+
+
+def test_resume_with_a_broken_install_still_only_notes(home):
+    out = run(home, checker(("fail", "x")), stdin=RESUME)
+    assert noted(out)
+    assert "/kit" not in out
+
+
+def test_resume_switched_off(home):
+    assert run(home, stdin=RESUME, PIPELINEKIT_SESSION_CHECK="0") == ""
+
+
+@pytest.mark.parametrize("source", ["startup", "clear", "compact"])
+def test_other_sources_take_the_startup_path(home, source):
+    assert run(home, NOTE_HOME, stdin=json.dumps({"source": source})) == ""
+    assert (home / "skills/kit/seen-home").exists()
 
 
 def test_healthy_install_says_nothing(home):
@@ -196,5 +248,6 @@ def test_works_without_the_log_helper(home):
 def test_leaves_nothing_beside_the_hooks(home):
     run(home)
     run(home, checker(("fail", "broken")))
+    run(home, stdin=RESUME)
     names = sorted(f.name for f in (home / "hooks").iterdir())
     assert names == ["kitlog.py", "session-check.py"]

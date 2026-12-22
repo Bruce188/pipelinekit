@@ -57,6 +57,7 @@ def status_data(loop):
                 "panel": panel_of(st, r),
                 "scores": r["scores"],
                 "modes": r.get("modes", {}),
+                "models": r.get("models", {}),
                 "read": r.get("read", {}),
                 "skipped": r.get("skipped", {}),
                 "tokens": r.get("tokens", {}),
@@ -74,6 +75,7 @@ def status_data(loop):
         "waiting": st.get("waiting") or {},
         "stack": st.get("stack") or {},
         "pending_modes": pending.get("modes", {}) if pending else {},
+        "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
@@ -119,8 +121,9 @@ def cmd_status(args):
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
             say(cost_line(st))
-    for line in data["scorecard"]:
+    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        say(judged_line(st, rnd))
     if waiting_line(st):
         say(waiting_line(st))
     if st["pending"]:
@@ -259,7 +262,8 @@ def cmd_resume(args):
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
             f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
             f"round about {amount_text(next_cost(st))}. Next: the same command with "
-            + (larger if more else larger + "the user adds") + ".",
+            + (larger if more else larger + "the user adds")
+            + ".",
         )
     add_note(st, "resume", note)
     loop.save()

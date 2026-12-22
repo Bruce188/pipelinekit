@@ -22,6 +22,15 @@ FULL_PANEL = ROLES[1:]
 # The panel reason of the judges a Judges: line chose; they judge every round,
 # all six roles included.
 JUDGES_LINE = "Judges line"
+# Judges the helper adds: the second model family and the T3 judge.
+EXTRA_ROLES = ("codex", "strongest")
+ALL_ROLES = ROLES + EXTRA_ROLES
+# Win is scored H, M or L; risk L, M or H (a step apart each).
+LEVELS = ("L", "M", "H")
+LOW_RISK = (
+    "Low risk means the exact diff can ship as it is; green CI alone is never a "
+    "reason for low risk."
+)
 KINDS = ("plan", "build")
 UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
@@ -34,8 +43,13 @@ OUTCOME_WORDS = {
     "skip": "skipped without a judge",
     "spent": "stopped at its token budget",
 }
-AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
+AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge", "kit-strong-judge")
 FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+CODEX_SENTENCE = (
+    "codex: the codex judge is not limited to reading by its tools; only the Codex "
+    "sandbox (--sandbox read-only) holds it, and its commands can read any file "
+    "the user can read"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5
@@ -69,6 +83,7 @@ MAX_AREA_FILE = 200 * KB
 MAX_AREA_PATH = 120
 MODES = ("full", "changes", "skipped")
 READS = ("full", "changes", "part", "hunks")
+JUDGE_MODELS = ("opus", "fable", "codex")
 CUT_MARK = " [cut]"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -143,6 +158,7 @@ BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
 NOT_IN_STACK = "not a pull request of the stack"
 NO_PLACE = "names no file:line, plan section or criterion"
+NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -167,6 +183,7 @@ WHY_PHRASES = (
     TEN_NOT_FULL,
     NOT_IN_STACK,
     NO_PLACE,
+    NOT_A_LEVEL,
 )
 # The evidence of an item names a place: a file:line (or a link's #L12), or a
 # section of the plan or of criteria.md by its name or number: a section mark
@@ -213,6 +230,20 @@ HALF_STEPS = "Score in steps of 0.5."
 READ_FULL = (
     "Read a file you judge whole, once. For a single fact, search first and read "
     "those lines. Read nothing twice."
+)
+STRONG_SCOPE = (
+    "You raise only correctness, security, data-loss and money items: what makes "
+    "the work wrong, unsafe, lose data or cost money. Test gaps and polish (names, "
+    "wording, structure, comments, docs) are left to the other judges of the "
+    "panel: do not raise them and do not mark down for them."
+)
+CHEAP_SCOPE = (
+    "The strongest judge raises only correctness, security, data-loss and money "
+    "items; test gaps and polish are yours to raise."
+)
+RECHECK = (
+    "This round only re-checks the fixes since your round {m}, and no round since "
+    "then shows a T3 case, so you run on Opus; your scope stays as above."
 )
 START_FROM_LAST = (
     "Start from your last result and the delta. Read only what changed and what it "
