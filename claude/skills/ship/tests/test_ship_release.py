@@ -723,6 +723,7 @@ def test_no_answer_about_a_branch_is_not_taken_for_no(answer):
 
 def test_merge_refuses_a_branch_that_pull_requests_were_merged_into(sb):
     sb.passed()
+    sb.git("push", "-q", "origin", "HEAD:refs/heads/team-blue")
     sb.state(pr=sb.pr(headRefName="team-blue"), merged_into=[{"number": 3}])
     done = refused(sb, "release", 3)
     assert last_line(done) == (

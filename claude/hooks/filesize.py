@@ -657,9 +657,9 @@ def merge_heads() -> list[str]:
         return []
 
 
-def raw_diff(*args: str) -> list[tuple[str, str, str, str, str, str]]:
-    """(old mode, new mode, old blob, status, old path, path) of each entry
-    of `git <args> --raw -z`; the old path is the path unless renamed."""
+def raw_diff(*args: str) -> list[tuple[str, str, str, str, str, str, str]]:
+    """(old mode, new mode, old blob, new blob, status, old path, path) of each
+    entry of `git <args> --raw -z`; the old path is the path unless renamed."""
     raw = git(*args, "--raw", "-z", "--no-abbrev").split(b"\0")
     out = []
     i = 0
@@ -704,7 +704,9 @@ def brought(heads: list[str], files: list[tuple]) -> set[str]:
             return {f[0] for f in files}
         for b in bases:
             ours = {e[6]: e[5] for e in raw_diff("diff-tree", "-r", "-M", b, "HEAD")}
-            theirs = {e[6] for e in raw_diff("diff-tree", "-r", "--no-renames", b, head)}
+            theirs = {
+                e[6] for e in raw_diff("diff-tree", "-r", "--no-renames", b, head)
+            }
             for path, _, _, src in files:
                 if {path, src, ours.get(src, src)} & theirs:
                     out.add(path)

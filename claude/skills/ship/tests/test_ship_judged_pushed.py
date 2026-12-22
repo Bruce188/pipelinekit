@@ -87,13 +87,15 @@ def test_status_shows_the_same_refusal(sb):
 
 
 def test_a_branch_pushed_under_another_name_is_checked_there(sb):
+    """The pull request's head branch names the branch on the remote."""
     sb.judged(push=False)
     sb.git("push", "-q", "-u", "origin", f"{BRANCH}:renamed")
     sb.git("push", "-q", "origin", "--delete", BRANCH)
+    sb.state(pr=sb.pr(headRefName="renamed"))
     assert judged_detail(sb)["state"] == "pass"
     sb.commit("feat: not pushed")
     sha = sb.head()
-    sb.state()
+    sb.state(pr=sb.pr(headRefName="renamed"))
     sb.judged(push=False)
     assert judged_detail(sb)["detail"].startswith(
         f"the judged commit {sha} is not on origin/renamed; "
@@ -103,4 +105,22 @@ def test_a_branch_pushed_under_another_name_is_checked_there(sb):
 def test_a_branch_tracking_the_base_is_checked_under_its_own_name(sb):
     sb.judged()
     sb.git("config", f"branch.{BRANCH}.merge", "refs/heads/main")
+    assert judged_detail(sb)["state"] == "pass"
+
+
+def test_the_pull_requests_head_branch_wins_over_an_upstream_elsewhere(sb):
+    """`git switch -c feat origin/develop`, pushed without -u: the upstream is
+    develop, but the pull request's head branch holds the judged commit."""
+    sb.judged()
+    sb.git("push", "-q", "origin", "main:develop")
+    sb.git("config", f"branch.{BRANCH}.merge", "refs/heads/develop")
+    gate = judged_detail(sb)
+    assert gate["state"] == "pass", gate
+
+
+def test_without_a_head_branch_the_upstream_is_checked(sb):
+    sb.judged(push=False)
+    sb.git("push", "-q", "-u", "origin", f"{BRANCH}:renamed")
+    sb.git("push", "-q", "origin", "--delete", BRANCH)
+    sb.state(pr=sb.pr(headRefName=""))
     assert judged_detail(sb)["state"] == "pass"

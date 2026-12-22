@@ -135,7 +135,8 @@ kit used to ship, so those parts are gone.
 - `ship.py merge` refuses when the branch on the remote does not hold the
   judged commit, and names that commit and the local worktree that holds it
   (or says none does), so a judged commit that was never pushed cannot pass
-  for the pull request's head.
+  for the pull request's head. The branch it checks is the pull request's
+  head branch; without one, the upstream, then the local name.
 
 ### Design
 
@@ -223,7 +224,8 @@ kit used to ship, so those parts are gone.
   new code that would take a file past it goes in a new file.
 - The global `pre-commit` hook refuses a commit that adds a file over the
   limit or takes one past it (`[pre-commit.file-size]`, logged with the path
-  and size, never the content). A file already over the limit only warns.
+  and size, never the content). A file already over the limit only warns
+  while it does not grow.
   A new global `pre-merge-commit` hook runs the same check before `git merge`
   records a merge it made without conflicts, which skips `pre-commit`.
   Binary and deleted files are not counted; generated, vendored, lock and

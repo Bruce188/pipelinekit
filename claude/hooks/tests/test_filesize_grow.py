@@ -149,7 +149,8 @@ def test_a_merge_that_renames_a_file_the_other_parent_grew_only_warns(repo):
     assert repo.git("mv", "legacy.py", "new.py").returncode == 0
     p = repo.commit("feat: merge other")
     assert p.returncode == 0, p.stderr
-    assert p.stderr.splitlines() == [already_over("new.py", "1,700 lines, 17,012 bytes")]
+    size = "1,700 lines, 17,012 bytes"
+    assert p.stderr.splitlines() == [already_over("new.py", size)]
 
 
 def test_a_clean_merge_into_a_file_the_first_parent_renamed_only_warns(repo):

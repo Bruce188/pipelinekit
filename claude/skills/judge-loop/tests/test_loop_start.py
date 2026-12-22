@@ -925,6 +925,14 @@ def test_start_build_keeps_the_builders_test_log(sb):
     assert run.code == 0, run
     assert log.read_text().endswith("3 passed\n")
     assert sb.state()["kind"] == "build"
+    # a finished loop moves to build.1; the fresh log stays where testlog says
+    assert sb.run("abandon", "--note", "again").code == 0
+    log.write_text("abc1234\npython3 -m pytest -q\n0\n4 passed\n")
+    sb.change("app.py", 5)
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert log.read_text().endswith("4 passed\n")
+    assert not (sb.loopdir().parent / "build.1" / "tests.txt").exists()
 
 
 def test_testlog_names_the_folder_the_build_loop_uses(sb):

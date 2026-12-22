@@ -487,11 +487,12 @@ def tracked_loops(repo):
         os.environ.update(saved)
 
 
-def judged_gate(repo, head, base, remote=False):
+def judged_gate(repo, head, base, remote=False, head_ref=""):
     """The build loop of the branch ended on this commit or one before it, or a
     skip record stands on the head; the judge loop is off; or why not.
     `remote`: the branch on the remote must hold the judged commit too (the
-    pull request path, where a merge follows)."""
+    pull request path, where a merge follows); `head_ref` is the pull
+    request's head branch, the one that is checked."""
     where = off_line(repo, base)
     if where:
         return judged("pass", f"off ({clean(where)})")
@@ -553,7 +554,7 @@ def judged_gate(repo, head, base, remote=False):
     why = base_mismatch(st, base)
     if why:
         return judged("fail", why)
-    return outcome_gate(repo, st, head, base, unreadable, remote)
+    return outcome_gate(repo, st, head, base, unreadable, remote, head_ref)
 
 
 def holder(repo, sha):
@@ -571,14 +572,16 @@ def holder(repo, sha):
     return None
 
 
-def on_remote(repo, sha, base):
+def on_remote(repo, sha, base, name=""):
     """None when the branch on the remote holds the judged commit sha, else
     why not, naming the full sha and the worktree that holds it. Fetches the
     branch first, so the answer is the remote's, not a stale copy. The branch
-    is the upstream (branch.<name>.merge) when it is set and is not the base,
-    as in ship_behind.py; else the local branch's name."""
-    rc, out, _ = repo.try_git("config", "--get", f"branch.{repo.branch}.merge")
-    name = out.removeprefix("refs/heads/") if rc == 0 else ""
+    is `name`, the pull request's head branch; without one, the upstream
+    (branch.<name>.merge) when it is set and is not the base, as in
+    ship_behind.py; else the local branch's name."""
+    if not name:
+        rc, out, _ = repo.try_git("config", "--get", f"branch.{repo.branch}.merge")
+        name = out.removeprefix("refs/heads/") if rc == 0 else ""
     if not name or name == base:
         name = repo.branch
     branch, remote = show_branch(name), show_branch(repo.remote)
@@ -606,7 +609,7 @@ def on_remote(repo, sha, base):
     return f"{head}; no local worktree holds it: {again}"
 
 
-def outcome_gate(repo, st, head, base, unreadable, remote=False):
+def outcome_gate(repo, st, head, base, unreadable, remote=False, head_ref=""):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
@@ -626,7 +629,7 @@ def outcome_gate(repo, st, head, base, unreadable, remote=False):
         return judged("fail", unreadable)  # the loop ends as blocked then
     sha = st["commit"]
     if remote:
-        why = on_remote(repo, sha, base)
+        why = on_remote(repo, sha, base, head_ref)
         if why:
             return judged("fail", why)
     if outcome == "skip":

@@ -733,12 +733,17 @@ def prepare(args):
 
 
 def move_aside(loop):
-    """A finished loop's folder becomes <kind>.1, <kind>.2, ..."""
+    """A finished loop's folder becomes <kind>.1, <kind>.2, ...; the builder's
+    test log stays in the new folder, where loop.py testlog names it."""
     parent = loop.path().parent
     i = 1
     while os.path.lexists(parent / f"{loop.kind}.{i}"):
         i += 1
-    os.rename(loop.path(), parent / f"{loop.kind}.{i}")
+    moved = parent / f"{loop.kind}.{i}"
+    os.rename(loop.path(), moved)
+    log = moved / "tests.txt"
+    if loop.kind == "build" and log.is_file() and not log.is_symlink():
+        os.rename(log, loop.mkdir() / "tests.txt")
     return f"docs/loops/{loop.name}/{loop.kind}.{i}"
 
 
