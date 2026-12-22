@@ -21,12 +21,16 @@ HOOKS = (
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py")
+HELPERS = ("kitlog.py", "filesize.py", "shellwords.py")
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "filesize.py": (
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
+    ),
+    "shellwords.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
     ),
 }
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
