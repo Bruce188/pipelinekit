@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 
+import loop_green
 import loop_state
 from loop_stack import *
+from loop_tiers import *
 
 # brief ------------------------------------------------------------------------
 
@@ -31,7 +34,14 @@ after it, UTF-8 without a byte order mark, at most 200 kB:
   "unread" (optional): with "part", what you did not finish (a string, not
   empty, at most 2000 characters);
   "still_open" (optional): the ids open in your last counted result that you
-  raise again in this answer.
+  raise again in this answer;
+  "win": "H", "M" or "L", how much the work gains; "risk": "L", "M" or "H",
+  the risk of merging it now (in a plan loop: of building it as planned);
+  "answers": an object with the strings "win" (is it a real win), "risk" (what
+  is the risk of merging it now) and "complexity" (is it more complex than it
+  is worth), each not empty and at most 2000 characters.
+Low risk means the exact diff can ship as it is; green CI alone is never a
+reason for low risk.
 A 10 is refused for a read that is not full, a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
@@ -99,12 +109,23 @@ def move_stale(loop, n):
     return moved
 
 
+def start_of(agents, role):
+    """The agent that starts a judge: the strongest model only for T3."""
+    if role == "codex":
+        return "codex"
+    if agents == "kit":
+        return "kit-strong-judge" if role == "strongest" else "kit-judge"
+    model = "fable" if role == "strongest" else "opus"
+    return f"general-purpose, model {model}"
+
+
 def judge_prompt(loop, role, n, mode, agents, rows):
     st, rel = loop.st, loop.rel
     lines = []
-    if agents == "fallback":
+    if agents == "fallback" or role == "codex":
+        name = "kit-strong-judge.md" if role == "strongest" else "kit-judge.md"
         lines.append(
-            f"Read `{loop_state.agents_dir() / 'kit-judge.md'}` and follow it as your "
+            f"Read `{loop_state.agents_dir() / name}` and follow it as your "
             "instructions."
         )
     lines += [
@@ -112,6 +133,12 @@ def judge_prompt(loop, role, n, mode, agents, rows):
         f"You are the {role} judge of round {n} of a {loop.kind} loop.",
         f"Your role file, the rubric: {skill_dir() / 'roles' / (role + '.md')}",
     ]
+    t3 = st.get("tier3") or {}
+    if role == "strongest" and t3:
+        lines.append(
+            f"You are the T3 judge, called after round {t3['round']}: "
+            f"{'; '.join(t3['reasons'])}."
+        )
     m = last_counted(st, role)
     if m:
         last = f"Your last counted result (round {m}): {rel}/judge/r{m}_{role}.json"
@@ -301,6 +328,7 @@ def cmd_brief(args):
         raise state_exit(loop)
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
+    check_codex(st["switches"], st["base"], "loop.py abandon and loop.py start again.")
     plan = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
@@ -386,15 +414,32 @@ def cmd_brief(args):
     for role in st["panel"]:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
-    start = "kit-judge" if agents == "kit" else "general-purpose, model fable"
     for role in briefed:
         if role in saved:
             continue
-        say(f"Start: {start}")
+        say(f"Start: {start_of(agents, role)}")
+        if role == "codex":
+            say(CODEX_SENTENCE)
         say(f"Repository: {clean(ctx.root, 4096)}")
         say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
+        prompt = judge_prompt(loop, role, n, modes[role], agents, rows)
+        if role == "codex":
+            # codex writes the answer file itself: no judge text passes the shell
+            loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
+            root, answer, source = (
+                shlex.quote(str(path))
+                for path in (
+                    ctx.root,
+                    loop.path(f"judge/in/r{n}_codex.txt"),
+                    loop.path(f"judge/in/r{n}_codex.prompt.txt"),
+                )
+            )
+            say(
+                f"Run: codex exec --sandbox read-only --cd {root} "
+                f"--output-last-message {answer} - < {source}"
+            )
         say(f"----- brief {role} r{n} -----")
-        say(judge_prompt(loop, role, n, modes[role], agents, rows))
+        say(prompt)
         say("----- end -----")
     j = len(briefed)
     if not kept:
@@ -718,6 +763,8 @@ def count_round(loop, results):
         "questions_sha256": questions_sha(loop),
         "modes": modes,
         "read": {r: results[r][1]["read"] for r in results},
+        "win": {r: results[r][1]["win"] for r in results},
+        "risk": {r: results[r][1]["risk"] for r in results},
         "skipped": skipped,
         "tokens": {
             r: v[1]["tokens"] for r, v in results.items() if v[1]["tokens"] is not None
@@ -772,6 +819,11 @@ def cmd_round(args):
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     earlier = count_round(loop, results)
+    t3_line, escalated = tier3_step(loop, results)
+    if loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        refused = loop_green.refusal(st["base"])
+        if refused:
+            raise Exit(2, refused)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
@@ -780,13 +832,19 @@ def cmd_round(args):
     say(scorecard_line(st, st["rounds"][-1]))
     outcome = st["outcome"]
     if outcome in ("done", "budget"):
+        say(t3_line)
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled"):
         say(averages_line(st))
         say(below_ten(st))
         print_items(loop)
+        say(t3_line)
         raise Exit(3, closing_line(loop))
+    if escalated:
+        say(t3_line)
+        raise Exit(1, escalated_line(st))
     if earlier:
+        say(t3_line)
         raise Exit(
             1,
             f"Final round: every judge is at 10, {earlier} of them on earlier work. "
@@ -800,6 +858,7 @@ def cmd_round(args):
     ):
         since = rounds[-2]["n"]
     k, b = print_items(loop, since)
+    say(t3_line)
     raise Exit(
         1,
         f"Fix: {count(k, 'item')} ({b} blocking). Next: {fix_next(st)}",

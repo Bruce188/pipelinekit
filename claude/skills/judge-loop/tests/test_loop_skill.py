@@ -73,9 +73,9 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan and build on Opus, and have a fresh Fable judge score each '
-            "until 10 out of 10. Use for any change that is more than a small "
-            'fix."'
+            '"Plan and build on Opus, have fresh Opus judges score each until 10 '
+            "out of 10, and call the strongest model (Fable) only on "
+            'disagreement, risk or a release."'
         ),
         "argument-hint": '"[plan|build|status]"',
         "allowed-tools": f"Bash({LOOP} *)",
@@ -532,7 +532,9 @@ def test_the_sizes_match_the_helper():
 CRITERION_3 = (
     "plan it on Opus (`kit-planner`)",
     "build it on Opus (`kit-builder`)",
-    "judged by a fresh Fable agent that did not write it (`kit-judge`)",
+    "have each judged by fresh Opus agents that did not write it (`kit-judge`)",
+    "the strongest model, Fable (`kit-strong-judge`), judges only on disagreement, "
+    "medium or high risk, a high-risk path or a release PR",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",
     "ask the user every open question in one batch",
@@ -653,7 +655,8 @@ def test_what_you_get_names_the_agents():
         "### Agents",
         "`kit-planner` | Opus",
         "`kit-builder` | Opus",
-        "`kit-judge` | Fable",
+        "`kit-judge` | Opus",
+        "`kit-strong-judge` | Fable",
     ):
         assert words in part, words
 
@@ -826,3 +829,45 @@ def test_the_components_entry_links_the_record():
     page = repo_text("documentation/components.html")
     assert 'href="installation.html#the-judge-loop"' in page
     assert 'id="the-judge-loop"' in repo_text("documentation/installation.html")
+
+
+LOW_RISK = (
+    "Low risk means the exact diff can ship as it is; green CI alone is never a "
+    "reason for low risk."
+)
+THREE_QUESTIONS = (
+    "is it a real win",
+    "what is the risk of merging it now",
+    "is it more complex than it is worth",
+)
+
+
+def test_the_brief_asks_the_three_questions():
+    text = " ".join(loop.SCHEMA_TEXT.split())
+    assert LOW_RISK in text
+    for words in THREE_QUESTIONS:
+        assert words in text, words
+    for key in ('"win"', '"risk"', '"answers"', '"complexity"'):
+        assert key in text, key
+
+
+def test_the_swarm_page():
+    text = flat(repo_text("docs-source/swarm.md"))
+    for words in ("no fixed number of workers", "workflows rather than roles", "#430"):
+        assert words in text, words
+    assert "(swarm.html)" in repo_text("docs-source/index.md")
+
+
+def test_the_skill_names_the_review_tiers():
+    text = flat(skill())
+    for words in (
+        "## Review tiers",
+        "`High risk:",
+        "`Second family: codex`",
+        "`kit-strong-judge`",
+        "run the printed `Run:` line through Bash as it is",
+        "`python3 ~/.claude/skills/judge-loop/loop.py save codex`",
+        "`T3:`",
+        "`Escalated:`",
+    ):
+        assert words in text, words
