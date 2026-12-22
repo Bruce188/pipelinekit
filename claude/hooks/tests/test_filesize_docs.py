@@ -22,7 +22,7 @@ def test_the_upgrade_page_notes_the_file_size_refusal():
     for words in (
         "refuses a commit",
         "1,500 lines or 50,000 bytes",
-        "already over the limit only warns",
+        "already over the limit only warns while it does not grow",
         "`.file-size-exempt`",
         "file-size.html",
         "`pre-merge-commit`",

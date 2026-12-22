@@ -10,9 +10,10 @@
 #   - A finding, a gitleaks failure and a use of the override each leave one
 #     line in the kit's event log.
 #   - File size limit (../hooks/filesize.py): a commit that adds a hand-written
-#     file over 1,500 lines or 50,000 bytes, or takes one past that, is refused;
-#     a file that was over before only warns. A check that fails warns and
-#     lets the commit through.
+#     file over 1,500 lines or 50,000 bytes, or takes one past that, is refused,
+#     and so is one that makes a file already over the limit larger; a file
+#     that was over before and does not grow only warns, as does a merge. A
+#     check that fails warns and lets the commit through.
 set -u
 
 chain() {

@@ -453,12 +453,12 @@ def test_the_refusal_stands_with_the_log_switched_off(repo):
 def test_a_file_already_over_the_limit_only_warns(repo):
     repo.write("legacy.py", text(1600))
     repo.commit_unchecked()
-    repo.write("legacy.py", text(1700))
+    repo.write("legacy.py", text(1600, "value = 2\n"))
     p = repo.commit()
     assert p.returncode == 0, p.stderr
-    assert repo.git("show", "HEAD:legacy.py").stdout.count("\n") == 1700
+    assert "value = 2" in repo.git("show", "HEAD:legacy.py").stdout
     assert p.stderr.splitlines() == [
-        already_over("legacy.py", "1,700 lines, 17,012 bytes")
+        already_over("legacy.py", "1,600 lines, 16,012 bytes")
     ]
     assert repo.events() == []
 
@@ -478,12 +478,12 @@ def test_a_renamed_file_keeps_the_size_it_had(repo):
     repo.write("old_name.py", text(1600))
     repo.commit_unchecked()
     assert repo.git("mv", "old_name.py", "new_name.py").returncode == 0
-    repo.write("new_name.py", text(1610))
+    repo.write("new_name.py", text(1599) + "value = 2\n")
     p = repo.commit()
     assert p.returncode == 0, p.stderr
     # A refusal would say (new file): the warning shows the old size was kept.
     assert p.stderr.splitlines() == [
-        already_over("new_name.py", "1,610 lines, 16,112 bytes")
+        already_over("new_name.py", "1,600 lines, 16,012 bytes")
     ]
 
 
