@@ -97,6 +97,7 @@ Plan, when there is one: <loop>/plan.md. Criteria: <loop>/criteria.md. Settled, 
 - With `--agents fallback` the planner and the builder start as "Start: general-purpose, model opus" (a judge's brief says "Start: general-purpose, model fable"), and each prompt begins with "Read `<path of the installed agent file>` and follow it as your instructions.", then the lines above. Where a helper line says `kit-planner` or `kit-builder`, the fallback agent of that role is meant too.
 - A build without a plan loop: the builder's first prompt holds, after the `Repository:` line, `Build this request on the checked-out work branch: <the user's request>. Run the project's checks and commit. Do not push.`
 - A prompt may add the notes file of the area the work is in (`<loop>/areas/<name>.md`), and nothing else.
+- The builder leaves the tail of its last full test run in `docs/loops/<branch slug>/build/tests.txt`; read it instead of running the suite again.
 
 ## Asking the user
 

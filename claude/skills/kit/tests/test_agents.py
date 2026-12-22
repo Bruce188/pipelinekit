@@ -205,7 +205,16 @@ def test_the_builder_limits():
     assert "never create or switch a branch" in body
     assert "never run `loop.py`" in body
     assert "never push or deploy" in body
-    assert "Under `docs/loops/` you write only the rows of `changes.md`." in body
+    assert (
+        "Under `docs/loops/` you write only the rows of `changes.md` and "
+        "`build/tests.txt` of the checked-out branch."
+    ) in flat(body)
+    assert (
+        "After each full run of the suite, overwrite "
+        "`docs/loops/<branch slug>/build/tests.txt` with: the commit it ran on (or "
+        "`uncommitted`), the command, its exit code, then the last 30 lines of its "
+        "output."
+    ) in flat(body)
     assert "`plan.r<N>.md`" in body
     assert (
         "which the build loop folder keeps as `plan.md`; never the plan folder's "
@@ -254,6 +263,7 @@ def test_the_judge_answer():
         'So is a 10 with any improvement that is not marked `"needed_for_10": false`.',
         "Never reuse an id for another item.",
         "`settled.md`",
+        "`commit`: when the brief names a judged commit, that sha, unchanged.",
     ):
         assert phrase in body, phrase
     assert "`still_open` improvement" not in body
@@ -267,6 +277,7 @@ def test_the_judge_answer():
         "improvements",
         "still_open",
         "read",
+        "commit",
     }
     assert 0 <= answer["overall"] < 10
     assert answer["overall"] * 2 == int(answer["overall"] * 2)

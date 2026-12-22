@@ -913,3 +913,15 @@ def test_off_on_the_base_writes_nothing(sb):
         )
     assert not (sb.root / "docs").exists()
     assert (exclude.read_bytes() if exclude.exists() else None) == before
+
+
+def test_start_build_keeps_the_builders_test_log(sb):
+    """The builder may write build/tests.txt before any loop starts."""
+    sb.change()
+    log = sb.loopdir() / "tests.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("uncommitted\npython3 -m pytest -q\n0\n3 passed\n")
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert log.read_text().endswith("3 passed\n")
+    assert sb.state()["kind"] == "build"

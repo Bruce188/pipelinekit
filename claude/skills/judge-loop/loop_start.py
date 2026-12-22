@@ -742,12 +742,22 @@ def move_aside(loop):
     return f"docs/loops/{loop.name}/{loop.kind}.{i}"
 
 
+def builder_log(loop, entry):
+    """The builder's test log (build/tests.txt), which it may write before a
+    build loop starts; a plain file, never a link."""
+    return (
+        loop.kind == "build"
+        and entry.name == "tests.txt"
+        and entry.is_file(follow_symlinks=False)
+    )
+
+
 def existing(loop):
     """None, or the loaded state of a loop folder; a folder of files is refused."""
     folder = loop.path()
     if os.path.lexists(loop.path("state.json")):
         return loop.load()
-    if folder.is_dir() and any(os.scandir(folder)):
+    if folder.is_dir() and any(not builder_log(loop, e) for e in os.scandir(folder)):
         rel = show_path(loop.rel)
         raise Exit(
             2,

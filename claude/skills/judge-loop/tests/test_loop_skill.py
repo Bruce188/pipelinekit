@@ -776,3 +776,31 @@ def test_the_components_entry_links_the_record():
     page = repo_text("documentation/components.html")
     assert 'href="installation.html#the-judge-loop"' in page
     assert 'id="the-judge-loop"' in repo_text("documentation/installation.html")
+
+
+def test_the_session_reads_the_builders_test_log():
+    assert (
+        "The builder leaves the tail of its last full test run in "
+        "`docs/loops/<branch slug>/build/tests.txt`; read it instead of running "
+        "the suite again."
+    ) in flat(SKILL.read_text())
+
+
+WORKFLOW_NOTES = (
+    "A workflow that judges a pull request records the judged sha in its journal.",
+    "A result sent to another session also goes to an issue comment or a file, "
+    "not only a message: a message is lost when that session ends or compacts.",
+    "When a workflow's journal and the session's reminders disagree, check whether "
+    "its agents still run before acting on either.",
+)
+
+
+@pytest.mark.parametrize(
+    "rel", ("docs-source/components.md", "documentation/components.html")
+)
+def test_the_docs_say_which_source_to_trust_for_a_workflow(rel):
+    text = repo_text(rel)
+    if rel.endswith(".html"):
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    for sentence in WORKFLOW_NOTES:
+        assert sentence in flat(text), sentence
