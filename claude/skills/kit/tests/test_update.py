@@ -19,8 +19,15 @@ _spec = importlib.util.spec_from_file_location("kit_update", KIT / "update.py")
 update_py = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(update_py)
 
+# Under Astra, TMPDIR (and thus the copy's destination) is in .astra/tmp.
 SKIP = shutil.ignore_patterns(
-    ".git", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules", "docs"
+    ".git",
+    ".astra",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "node_modules",
+    "docs",
 )
 
 

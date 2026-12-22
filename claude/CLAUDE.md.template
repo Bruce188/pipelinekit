@@ -7,6 +7,7 @@ Identity: ${USER_NAME} <${USER_EMAIL}>.
 - Commit, push, or open PRs only when asked. Being asked to build or fix something through a PR, or to carry out a plan, covers the commits, pushes and PRs that work needs.
 - Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `perf:`, `style:`, `build:`, `ci:`, `revert:`); enforced by the global git commit-msg hook (`git-hooks/commit-msg`). No emojis.
 - No AI attribution anywhere: no `Co-Authored-By`, no "Generated with", no AI comments. `settings.json` sets `attribution` to empty strings.
+- The one exception to the no-attribution rule: a PR body names the model that built the change on one line, `Built by: GPT-6.3 Astra through Codex (xhigh effort)`, `Built by: Claude Opus` or, when both built commits, `Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus`; commits carry no attribution.
 - No workflow jargon in commit or PR text (`wip:`, `stream A`, `review-vN`, finding counts); write what a human developer would.
 - Never stage paths in `${CLAUDE_HOME}/config/never-stage.txt` (`.env*`, `credentials*`, keys, `docs/` workflow files); `hooks/bash-guard.py` enforces it.
 - Claude-specific ignores go in `.git/info/exclude`, never `.gitignore`.
@@ -44,7 +45,7 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 
 ## Plan, build, judge
 
-- A change that is more than a small fix: plan it on Opus (`kit-planner`), build it on Opus (`kit-builder`), and have each judged by a fresh Fable agent that did not write it (`kit-judge`); only the judges run on Fable. Follow the `judge-loop` skill; its helper keeps the state and says what comes next.
+- A change that is more than a small fix: plan and build it through the `judge-loop` skill. Plan, build and fix on GPT-6.3 Astra through Codex. At the usage limit, go on with Opus by default. A project can put `Codex at limit: wait` on its own line in the base branch's CLAUDE.md to wait for the reset and resume on Astra instead. When Codex is missing or signed out, use Opus (`kit-planner`, `kit-builder`). Have each judged by a fresh Fable agent that did not write it (`kit-judge`); only the judges run on Fable. The skill's helper keeps the state and says what comes next.
 - The target is 10 out of 10 with nothing blocking, in at most five judge rounds for a plan and five for a build. What is left after the last round becomes follow-up issues; with a blocking item left, stop and ask.
 - Before the first round, ask the user every open question in one batch, and say in one line what the loop is expected to cost.
 - No score back from a judge: stop. Never fix without a score.

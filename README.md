@@ -14,9 +14,11 @@ Code covers most of that natively, so v0.1.0 drops those parts and keeps only
 what Claude Code does not ship. See [What was removed](#what-was-removed) and
 the [CHANGELOG](CHANGELOG.md).
 
-One thing it adds is the judge loop: a change that is more than a small fix is
-planned and built on Opus (`kit-planner`, `kit-builder`) and scored by
-fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
+For changes larger than a small fix, GPT-6.3 Astra plans, builds and fixes
+the work through Codex. Fresh Fable judges (`kit-judge`) score each pass
+until it reaches 10 out of 10. At the Codex usage limit Opus takes over by
+default; `Codex at limit: wait` makes the loop wait for the reset instead.
+If Codex is missing or signed out, Opus takes over. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 
@@ -41,7 +43,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 ### Git hooks
 
-`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards.
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. With `PIPELINEKIT_NO_REPO_HOOKS=1` (set by `astra.py` for the commit after a Codex run; bash-guard refuses it for Claude) `commit-msg` and `pre-commit` skip the repository's hooks and run only the kit's checks; `pre-push` and `pre-merge-commit` have no such switch, since `astra.py` never pushes or merges.
 
 | Hook | What it does |
 |------|--------------|
@@ -71,11 +73,11 @@ off. Every rule id is in
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
 | `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `judge-loop` | Run as `/judge-loop`: plans, builds and fixes on Astra through Codex and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 81 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 82 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a design rule (load `frontend-design` before visual
@@ -98,8 +100,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
 | `Judges: correctness, tests` | The judges of the panel |
+| `Codex at limit: wait` | Wait for the Codex reset and resume on Astra. The default `opus` goes on with Opus. Project only |
 
-A line counts once it is on the branch pull requests go to. The same lines in
+A line counts once it is on the branch pull requests go to. The first three lines in
 `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both a Fable and an Opus model; an account

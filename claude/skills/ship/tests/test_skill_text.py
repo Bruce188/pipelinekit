@@ -125,9 +125,10 @@ def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
     head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
     loop = "python3 ~/.claude/skills/judge-loop/loop.py"
+    astra = "python3 ~/.claude/skills/judge-loop/astra.py"
     assert line == (
         "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
-        f"Bash({loop} status*), Bash({loop} skip *)"
+        f"Bash({loop} status*), Bash({loop} skip *), Bash({astra} built-by*)"
     )
 
 
@@ -140,3 +141,21 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+def test_the_pr_body_names_the_model_that_built_the_change():
+    for text in (SKILL.read_text(encoding="utf-8"), TEMPLATE.read_text()):
+        assert "`Built by: GPT-6.3 Astra through Codex (xhigh effort)`" in text
+        assert "`Built by: Claude Opus`" in text
+        assert "commits carry no attribution" in text
+        assert (
+            "`Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus`"
+            in text
+        )
+    skill = SKILL.read_text(encoding="utf-8")
+    # One helper prints the line; the matching rules live in astra_git.built_by.
+    assert (
+        "`python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>`"
+        in skill
+    )
+    assert "patch id" in skill

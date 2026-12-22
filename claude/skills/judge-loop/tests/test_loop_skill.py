@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
+ASTRA = "python3 ~/.claude/skills/judge-loop/astra.py"
 FALLBACK = "fallback: the judge is not limited to reading by its tools"
 ORDER = (
     "Blocking items always come first, in the printed order; among the rest "
@@ -73,13 +74,52 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan and build on Opus, and have a fresh Fable judge score each '
+            '"Plan, build and fix on GPT-6.3 Astra through Codex, go on with Opus '
+            "at its usage limit by default, and have a fresh Fable judge score each "
             "until 10 out of 10. Use for any change that is more than a small "
             'fix."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": f"Bash({LOOP} *), Bash({ASTRA} *)",
     }
+
+
+def test_the_builder_model_section():
+    text = flat(section(skill(), "Builder model"))
+    for words in (
+        f"`{ASTRA} status`",
+        f"`{ASTRA} run --role <role> --prompt-file <that file>`",
+        "`<loop>/astra-<role>-r<N>.md`",
+        "in the background",
+        "the printed `fallback:` line",
+        "Exit 75",
+        "continue from <sha>",
+        "Exit 4",
+        "never switch",
+        "judges stay on Claude",
+        "`planner` for a plan or its fixes",
+        "`builder` for a build",
+        "`fixer` for a build fix",
+        "the runner puts the role file of `kit-planner` or `kit-builder` before "
+        "the brief",
+        "run `python3 ~/.claude/skills/judge-loop/astra.py status --worktree "
+        "<worktree>` before anything else commits in that worktree, the Opus "
+        "fallback included",
+        "`astra: held back for review`",
+        "Exit 5 (from `run` or `status`)",
+        "the builder at xhigh effort",
+        "`Codex at limit: opus`",
+        "`Codex at limit: wait`",
+        "Exit 6",
+        f"`{ASTRA} status --wait`",
+        "same brief",
+        "`astra: the repository's own commit hooks were not run`",
+        f"`{ASTRA} hooks --commit <sha>`",
+        "No later run commits what a stopped one left",
+        "`bwrap` cannot set up the run's sandbox",
+    ):
+        assert words in text, words
+    assert "docs/loops/<loop>" not in text  # <loop> is already the folder
 
 
 def test_every_command_of_the_helper_is_named():
@@ -101,7 +141,7 @@ def test_every_call_is_written_in_full():
     calls = [s.strip() for s in spans(text) if s.strip().startswith("python3")]
     assert len(calls) >= 12
     for call in calls:
-        assert call.startswith(LOOP + " "), call
+        assert call.startswith((LOOP + " ", ASTRA + " ")), call
     assert "python3 -" not in text
     assert "CLAUDE_SKILL_DIR" not in text
 
@@ -480,8 +520,10 @@ def test_the_sizes_match_the_helper():
 # The template rule ------------------------------------------------------------
 
 CRITERION_3 = (
-    "plan it on Opus (`kit-planner`)",
-    "build it on Opus (`kit-builder`)",
+    "plan and build it through the `judge-loop` skill",
+    "Plan, build and fix on GPT-6.3 Astra through Codex",
+    "At the usage limit, go on with Opus by default",
+    "`Codex at limit: wait`",
     "judged by a fresh Fable agent that did not write it (`kit-judge`)",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",

@@ -91,10 +91,11 @@ def git_entry():
 class Ctx:
     """The checkout a command runs in."""
 
-    def __init__(self):
+    def __init__(self, cwd=None):
         try:
             proc = subprocess.run(
                 ["git", "rev-parse", "--show-toplevel"],
+                cwd=cwd,
                 capture_output=True,
                 check=False,
                 env={**os.environ, "LC_ALL": "C"},
@@ -258,6 +259,28 @@ def user_home():
     if home:
         return Path(home), "$CLAUDE_HOME/CLAUDE.md"
     return Path(os.path.expanduser("~")) / ".claude", "~/.claude/CLAUDE.md"
+
+
+def waiting_jobs():
+    """Unfinished Astra briefs, including builds before their first commit.
+    A removed brief (cancelled work or a deleted worktree) no longer counts."""
+    jobs = []
+    folder = user_home()[0] / "state"
+    for path in sorted(folder.glob("astra-wait-*.json")):
+        if not path.is_file():
+            continue
+        try:
+            job = json.loads(read_plain(path, MAX_TEXT_FILE) or b"{}")
+        except (OSError, ValueError):
+            continue
+        fields = ("worktree", "branch", "role", "prompt_file")
+        if not isinstance(job, dict) or not all(
+            isinstance(job.get(k), str) for k in fields
+        ):
+            continue
+        if os.path.isfile(job["prompt_file"]):
+            jobs.append(job)
+    return jobs
 
 
 def agents_dir():

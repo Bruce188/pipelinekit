@@ -126,6 +126,8 @@ BLOCK = [
     "git config --global --unset core.hooksPath",
     "ALLOW_MAIN_PUSH=1 git push origin main",
     "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
+    "PIPELINEKIT_NO_REPO_HOOKS=1 git commit -m 'feat: x'",
+    "env PIPELINEKIT_NO_REPO_HOOKS=1 git push origin feat",
     "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/x'\" git commit -m 'feat: x'",
     # staging
     "git add .env",
@@ -506,6 +508,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found
     rules |= found
+    for f in (REPO / "claude" / "skills" / "judge-loop").glob("astra*.py"):
+        rules |= set(re.findall(r'"(astra\.[a-z-]+)"', f.read_text()))
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
     missing = sorted(rules - listed)

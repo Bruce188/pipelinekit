@@ -63,6 +63,12 @@ for a in kit-planner kit-builder kit-judge; do
   grep -qF "$a" <<<"$help"
 done
 
+# A codex on PATH that records every call: the installer's check runs
+# check.py --no-remote, which must not ask Codex for its login.
+mkdir "$T/codexbin"
+printf '#!/bin/sh\necho "$*" >> "%s/codex-calls"\nexit 1\n' "$T" > "$T/codexbin/codex"
+chmod +x "$T/codexbin/codex"
+export PATH="$T/codexbin:$PATH"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
 grep -qF '[install] copied 9 skills' "$T/install2.out"
@@ -162,6 +168,9 @@ assert "skills/ship/ship_gates.py" in m["files"], "manifest missed a module of s
 assert "skills/kit/check_core.py" in m["files"], "manifest missed a module of check.py"
 PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
+if [ -e "$T/codex-calls" ]; then
+  echo "test_install: the install called codex: $(head -3 "$T/codex-calls")" >&2; exit 1
+fi
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
 # The checker's modules are installed, and running it leaves no cache file there.
@@ -228,10 +237,12 @@ echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the re
 # home's path, and the self-check sees the rewritten files as the installed ones.
 KH="$HOME/kit-home"
 CLAUDE_HOME="$KH" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-home.out" 2>&1
-grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *)" "$KH/skills/judge-loop/SKILL.md"
+grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *), Bash(python3 $KH/skills/judge-loop/astra.py *)" "$KH/skills/judge-loop/SKILL.md"
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
 fi
+grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py skip *), Bash(python3 $KH/skills/judge-loop/astra.py built-by*)" "$KH/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill does not name astra.py in this home" >&2; exit 1; }
 grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py status*), Bash(python3 $KH/skills/judge-loop/loop.py skip *)" "$KH/skills/ship/SKILL.md" ||
   { echo "test_install: the ship skill does not name loop.py in this home" >&2; exit 1; }
 grep -qF "python3 $KH/skills/judge-loop/loop.py <command>" "$KH/skills/ship/SKILL.md" ||
@@ -272,8 +283,10 @@ mkdir -p "$KB" && printf '{' >"$KB/settings.json"
 if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
   echo "test_install: an install over a broken settings.json passed" >&2; exit 1
 fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *)" "$KB/skills/judge-loop/SKILL.md" ||
+grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/judge-loop/astra.py *)" "$KB/skills/judge-loop/SKILL.md" ||
   { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
+grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py skip *), Bash(python3 $KB/skills/judge-loop/astra.py built-by*)" "$KB/skills/ship/SKILL.md" ||
+  { echo "test_install: the ship skill does not name astra.py in this home" >&2; exit 1; }
 grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status*), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
   { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 

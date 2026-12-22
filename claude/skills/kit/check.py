@@ -8,10 +8,12 @@ Usage:
 
 Sections: install, changes since install (against the install manifest), a
 live probe of every hook (must block, must allow), the environment, whether
+the judge loop can build on Codex (see check_codex.py), whether
 the remote has a newer kit (asked once a day, never a failure), and the
 activity of the hooks: what they blocked, asked about or failed on in the
 last N days (default 7), read from their event log.
 `--quick` skips the probes, the update check, the activity and everything slow.
+`--no-remote` asks neither the remote for updates nor Codex for its login.
 
 Exit 0 = healthy, 1 = problems found, 2 = the checker itself failed.
 Stdlib only. Reads $CLAUDE_HOME (default ~/.claude) and changes nothing in it.
@@ -36,6 +38,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    from check_codex import check_codex
     from check_core import *
 except ImportError as e:  # a module missing or broken in the install
     print(
@@ -552,6 +555,7 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    check_codex(c)
     if not quick:
         check_update(c)
         check_activity(c)
@@ -586,7 +590,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; an answer from today is still shown",
+        help="do not ask the remote for updates (an answer from today is still "
+        "shown) or Codex for its login",
     )
     ap.add_argument("--write-manifest", metavar="REPO_ROOT", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)

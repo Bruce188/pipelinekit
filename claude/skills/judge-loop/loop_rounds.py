@@ -272,6 +272,18 @@ def cmd_brief(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    # A limit can leave a nonempty but unfinished plan or fix in the loop.
+    for job in loop_state.waiting_jobs():
+        if (
+            job["worktree"] == str(ctx.root)
+            and job["branch"] == ctx.branch
+            and os.path.dirname(job["prompt_file"]) == str(loop.path())
+        ):
+            raise Exit(
+                3,
+                "STOP: this loop is waiting for Codex. Next: check astra.py "
+                "status and resume the same brief on Astra before loop.py brief.",
+            )
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
     plan = brief_inputs(loop, agents)

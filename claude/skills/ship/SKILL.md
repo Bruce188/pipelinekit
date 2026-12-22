@@ -2,7 +2,7 @@
 name: ship
 description: Finishes a pull request you opened instead of asking the user to merge it - acceptance-tests the change against the issue's criteria, fixes what the test finds, repeats until it passes, then merges once CI is green. Use right after opening a pull request, when a change is ready to land, or when the user asks to test, ship or merge your own work. Stops and asks for releases, other people's pull requests, required reviews and projects that opted out.
 argument-hint: "[status | test | merge]"
-allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *)
+allowed-tools: Bash(python3 *skills/ship/ship.py*), Bash(python3 ~/.claude/skills/judge-loop/loop.py status*), Bash(python3 ~/.claude/skills/judge-loop/loop.py skip *), Bash(python3 ~/.claude/skills/judge-loop/astra.py built-by*)
 ---
 
 # ship: test, fix, merge
@@ -40,7 +40,7 @@ Stop and ask, with an interactive question, when any of these is true. The helpe
 
 A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything.
 
-The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers.
+The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers. It also gets one line that names the model that built the change: `python3 ~/.claude/skills/judge-loop/astra.py built-by --base origin/<base>` prints it, `Built by: GPT-6.3 Astra through Codex (xhigh effort)` when Codex built every commit (another effort or model is named as it was run), `Built by: Claude Opus` when it built none, `Built by: GPT-6.3 Astra through Codex (xhigh effort) and Claude Opus` for some. It matches commits by SHA or patch id, so a rebase keeps them. That line is in the pull request body only; commits carry no attribution.
 
 ## Up to date with the base
 
