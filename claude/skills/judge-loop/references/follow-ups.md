@@ -20,6 +20,10 @@ clear it.
 an approved decision for later on a `Later:` line and its issue on an
 `Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Text before
 the first `Q:` line counts as one question without an answer.
+Each `Later:` line needs its own `Issue: #N` line (matched in order), and every
+`Issue:` line of a question is a follow-up the report and pull request list. An
+`A:` line that only says the question waits (`Not asked yet`, `Pending`) is no
+answer.
 
 ## Where the loop stops
 

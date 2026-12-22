@@ -33,7 +33,10 @@ PENDING_ANSWER = re.compile(
     r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
     r"(?: (?:answer|response|reply|decision|input))?"
     r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
-    r"|unanswered|tbd|todo|to be decided|to be determined",
+    r"|unanswered|tbd|todo|to be decided|to be determined"
+    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
+    r"|(?:still )?to (?:be )?ask(?:ed)?"
+    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
     re.I,
 )
 LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
@@ -58,10 +61,11 @@ ITEM_HEAD = (
 
 
 def question_entries(text):
-    """The entries of questions.md, each {n, line, end, answered, later, issue}.
+    """The entries of questions.md, each {n, line, end, answered, laters, issues}.
 
     An entry starts at a Q: line and holds the lines up to the next one: A: is
-    the answer, Later: a decision to build later, Issue: #N its issue. Text
+    the answer, each Later: a decision to build later (its line number), each
+    Issue: #N an issue, matched to the decisions in order. Text
     before the first Q: line that is not a heading is one entry too; it has
     no answer unless it holds an A: line."""
     entries = []
@@ -81,9 +85,9 @@ def question_entries(text):
         entry["end"] = i
         hit = ISSUE_LINE.fullmatch(line)
         if hit:
-            entry["issue"] = int(hit.group(1))
+            entry["issues"].append(int(hit.group(1)))
         elif LATER_LINE.fullmatch(line):
-            entry["later"] = True
+            entry["laters"].append(i)
         elif answer := A_LINE.fullmatch(line):
             value = " ".join(COMMENT.sub("", answer[1]).split())
             entry["answered"] = bool(
@@ -97,7 +101,7 @@ def question_entries(text):
 
 
 def new_entry(line):
-    return {"line": line, "end": line, "answered": False, "later": False, "issue": 0}
+    return {"line": line, "end": line, "answered": False, "laters": [], "issues": []}
 
 
 def add_issue_line(loop, n, number):
@@ -194,16 +198,7 @@ def follow_ups(loop):
             }
         )
     for entry in question_entries(loop.text(QUESTIONS)):
-        where = f"question {entry['n']} ({QUESTIONS} line {entry['line']})"
-        out.append(
-            {
-                "what": f"decision for later: {where}" if entry["later"] else where,
-                "kind": "question",
-                "entry": entry,
-                "issue": entry["issue"],
-                "done": entry["answered"] and not entry["later"],
-            }
-        )
+        out.extend(question_follow_ups(entry))
     # The build copies questions.md, but plan items stay in the plan folder.
     plan = st["plan_loop"]
     present = {e["issue"] for e in out}
@@ -224,6 +219,31 @@ def follow_ups(loop):
     return out
 
 
+def question_follow_ups(entry):
+    """One follow-up per Later: line (or one for the question), and one more for
+    each Issue: line past those, so every number is listed."""
+    n, laters, issues = entry["n"], entry["laters"], entry["issues"]
+    out = []
+    for slot in range(max(1, len(laters), len(issues))):
+        if len(laters) > 1 and slot < len(laters):
+            what = f"decision for later {slot + 1} of question {n}"
+            where = laters[slot]
+        else:
+            what = f"decision for later: question {n}" if laters else f"question {n}"
+            where = entry["line"]
+        out.append(
+            {
+                "what": f"{what} ({QUESTIONS} line {where})",
+                "kind": "question",
+                "entry": entry,
+                "slot": slot,
+                "issue": issues[slot] if slot < len(issues) else 0,
+                "done": entry["answered"] and not laters,
+            }
+        )
+    return out
+
+
 def missing(entries):
     """The follow-ups with no issue number and no done."""
     return [e for e in entries if not e["issue"] and not e["done"]]
@@ -233,7 +253,7 @@ def needs_owner(entry):
     """A later decision is already approved. An open question needs the owner."""
     return not entry["done"] and (
         entry.get("owner")
-        or (entry["kind"] == "question" and not entry["entry"]["later"])
+        or (entry["kind"] == "question" and not entry["entry"]["laters"])
     )
 
 
@@ -599,7 +619,8 @@ def body_name(entry):
         return entry["key"].replace(":", "-")
     if entry["kind"] == "later":
         return "later-" + entry["what"].split("[", 1)[1].rstrip("]").replace(" ", "-")
-    return f"question-{entry['entry']['n']}"
+    slot = f"-{entry['slot'] + 1}" if entry["slot"] else ""
+    return f"question-{entry['entry']['n']}{slot}"
 
 
 def record_issue(loop, entry, number):
@@ -672,9 +693,11 @@ def file_follow_ups(loop, todo):
 def fresh_question(loop, entry):
     """The entry of the same question read again: each Issue: line filed
     before it moves the lines below."""
-    n = entry["entry"]["n"]
+    key = (entry["entry"]["n"], entry["slot"])
     for current in follow_ups(loop):
-        if current["kind"] == "question" and current["entry"]["n"] == n:
+        if current["kind"] == "question" and (
+            (current["entry"]["n"], current["slot"]) == key
+        ):
             return current
     return entry
 

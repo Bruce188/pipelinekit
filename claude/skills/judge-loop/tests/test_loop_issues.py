@@ -1024,3 +1024,55 @@ def test_correcting_a_question_keeps_a_plan_owner_item_that_shared_its_issue(sb)
     (sb.bin / "gh.assignees").write_text("owner")
     assert sb.run("finish").code == 0
     assert set(sb.state()["finished"]["issues"]) == {41, 42}
+
+
+def test_each_later_decision_under_one_question_needs_its_own_issue(sb):
+    done_build(sb)
+    pushed_with_pr(sb, "Follow-ups #21 #22")
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: export?\nLater1: CSV, approved\nLater2: XML, approved\n")
+    questions.write_text(questions.read_text() + "Issue1: #21\n")
+    report = sb.loopdir() / "stop-report.md"
+    run = sb.run("finish")
+    assert run.code == 3 and not report.exists(), run
+    assert "No issue yet: decision for later 2 of question 1" in run.out
+    questions.write_text(questions.read_text() + "Issue2: #22\n")
+    run = sb.run("finish")
+    assert run.code == 0, run
+    assert sb.state()["finished"]["issues"] == [21, 22]
+
+
+def test_leftovers_files_each_later_decision_of_one_question(sb):
+    sb.start_build()
+    fake_gh(sb)
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: export?\nLater: CSV\nLater: XML\n")
+    assert sb.run("abandon", "--note", "stop").code == 3
+    assert sb.run("leftovers", "--file").code == 0
+    assert questions.read_text().endswith("Issue: #100\nIssue: #101\n")
+
+
+def test_every_issue_of_one_question_is_in_the_pr_and_the_report(sb):
+    done_build(sb)
+    pushed_with_pr(sb, "Follow-up #505")
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: export?\nA: yes\nIssue1: #504\nIssue2: #505\n")
+    run = sb.run("finish")
+    assert run.code == 3 and "#504" in run.out, run
+    fake_gh(sb, prs=[pr(7, body="Follow-ups #504 #505")])
+    assert sb.run("finish").code == 0
+    text = (sb.loopdir() / "stop-report.md").read_text()
+    assert "#504" in text and "#505" in text
+    assert sb.state()["finished"]["issues"] == [504, 505]
+
+
+@pytest.mark.parametrize("answer", ["Not asked yet", "not yet asked.", "To ask"])
+@pytest.mark.parametrize("command", ["brief", "finish"])
+def test_a_question_not_asked_yet_is_not_answered(sb, command, answer):
+    sb.start_build()
+    if command == "finish":
+        assert sb.judge({"general": 10}).code == 0
+        pushed_with_pr(sb)
+    (sb.loopdir() / "questions.md").write_text(f"Q: What delimiter?\nA: {answer}\n")
+    run = sb.run(command)
+    assert run.code == 3 and "question 1" in run.out, run
