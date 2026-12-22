@@ -30,6 +30,12 @@
     "quadrant": "how-to"
   },
   {
+    "title": "Judge models",
+    "slug": "judge-models",
+    "excerpt": "The judge loop runs most judges on Opus and keeps Fable for the reads where the strongest model pays off. This page says which model judges which round, and why, so you can read the Model: line of a…",
+    "quadrant": "explanation"
+  },
+  {
     "title": "Side sessions",
     "slug": "sessions",
     "excerpt": "When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need…",

@@ -374,6 +374,18 @@ def modes_ok(modes, panel):
     )
 
 
+def models_ok(models, panel):
+    """{role: {"model": ..., "why": ...}} of the judges briefed on a round."""
+    return isinstance(models, dict) and all(
+        r in panel
+        and isinstance(v, dict)
+        and set(v) == {"model", "why"}
+        and v["model"] in JUDGE_MODELS
+        and is_type(v["why"], str)
+        for r, v in models.items()
+    )
+
+
 def tokens_ok(value, absent_ok=True):
     if value is None:
         return absent_ok
@@ -393,6 +405,11 @@ def panel_field_ok(st, kind):
 def round_extras_ok(rnd, panel):
     """The fields of a counted round that the amendment added; each optional."""
     if "modes" in rnd and not modes_ok(rnd["modes"], panel):
+        return False
+    if "models" in rnd and not models_ok(rnd["models"], panel):
+        return False
+    t3 = rnd.get("t3", [])
+    if not (isinstance(t3, list) and all(is_type(r, str) for r in t3)):
         return False
     read = rnd.get("read", {})
     if not (
@@ -478,7 +495,7 @@ def later_ok(entry, rounds):
         and is_type(entry.get("round"), int)
         and 1 <= entry["round"] <= rounds
         and isinstance(entry.get("judge"), str)
-        and (entry["judge"] in ROLES or is_combined(entry["judge"]))
+        and (entry["judge"] in ALL_ROLES or is_combined(entry["judge"]))
         and entry.get("role") in covers(entry["judge"])
         and isinstance(entry.get("id"), str)
         and bool(ITEM_ID.fullmatch(entry["id"]))
@@ -609,6 +626,8 @@ def state_ok(st, kind, name, git):
             return False
         judges = judges_of(st, pending.get("panel"))
         if not modes_ok(pending.get("modes", {}), judges):
+            return False
+        if not models_ok(pending.get("models", {}), judges):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False

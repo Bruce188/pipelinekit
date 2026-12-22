@@ -259,8 +259,8 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     assert sb.run("brief").code == 0
     shown = [line for line in sb.run("status").lines if line.startswith("Pending")]
     assert shown == [
-        "Pending round 3 (combined panel): correctness+tests changes, "
-        "security+operations changes, user-experience+scope changes"
+        "Pending round 3 (combined panel): correctness+tests changes on opus, "
+        "security+operations changes on opus, user-experience+scope changes on opus"
     ]
 
 

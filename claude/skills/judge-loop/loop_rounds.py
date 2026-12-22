@@ -9,6 +9,7 @@ import shlex
 
 import loop_green
 import loop_state
+import loop_tiers  # noqa: F401 - binds the module: loop.loop_tiers
 from loop_closed import *
 from loop_stack import *
 from loop_tiers import *
@@ -90,11 +91,6 @@ def counted_results_ok(loop):
             )
 
 
-def round_base(st):
-    """The base of the round before (in round 1 the one of start)."""
-    return st["rounds"][-1]["base_sha"] if st["rounds"] else st["base_sha"]
-
-
 def move_stale(loop, n):
     stamp = utc_stamp()
     moved = 0
@@ -145,21 +141,20 @@ def last_text(st, rel, judge, m):
     return text
 
 
-def start_of(agents, role):
-    """The agent that starts a judge: the strongest model only for T3."""
+def start_of(agents, role, model):
+    """The agent that starts a judge on the model judge_model chose."""
     if role == "codex":
         return "codex"
     if agents == "kit":
-        return "kit-strong-judge" if role == "strongest" else "kit-judge"
-    model = "fable" if role == "strongest" else "opus"
+        return "kit-strong-judge" if model == "fable" else "kit-judge"
     return f"general-purpose, model {model}"
 
 
-def judge_prompt(loop, role, n, mode, agents, rows):
+def judge_prompt(loop, role, n, mode, agents, rows, model):
     st, rel = loop.st, loop.rel
     lines = []
     if agents == "fallback" or role == "codex":
-        name = "kit-strong-judge.md" if role == "strongest" else "kit-judge.md"
+        name = "kit-strong-judge.md" if model == "fable" else "kit-judge.md"
         lines.append(
             f"Read `{loop_state.agents_dir() / name}` and follow it as your "
             "instructions."
@@ -173,6 +168,12 @@ def judge_prompt(loop, role, n, mode, agents, rows):
             f"{'; '.join(t3['reasons'])}."
         )
     m = last_seen(st, role)
+    if role == "strongest":
+        lines.append(STRONG_SCOPE)
+        if model == "opus":
+            lines.append(RECHECK.format(m=m))
+    elif "strongest" in st["panel"]:
+        lines.append(CHEAP_SCOPE)
     last = last_text(st, rel, role, m)
     criteria = f"Acceptance criteria: {rel}/criteria.md"
     settled = (
@@ -410,6 +411,17 @@ def cmd_brief(args):
         st["pending"] = {**work, "modes": modes, "panel": panel_kind(judges)}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
+    # computed at every brief from the state; a judge that saved its result keeps
+    # the record of the brief it ran on
+    ran = saved_roles(loop) if kept else []
+    old = st["pending"].get("models", {})
+    st["pending"]["models"] = {
+        role: old[role]
+        if role in ran and role in old
+        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
+        for role, mode in modes.items()
+        if mode != "skipped"
+    }
     loop.check_size()
     if not kept:
         if stale:
@@ -445,7 +457,7 @@ def cmd_brief(args):
     loop.write("settled.md", settled_text(st))
     loop.save()
     briefed = briefed_roles(st)
-    saved = saved_roles(loop) if kept else []
+    saved = ran
     for role in judges:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
@@ -454,15 +466,18 @@ def cmd_brief(args):
     for role in briefed:
         if role in saved:
             continue
-        start = start_of(agents, role)
+        chosen = st["pending"]["models"][role]
+        model, why = chosen["model"], chosen["why"]
+        start = start_of(agents, role, model)
         if is_combined(role):
             start += ", effort high"
         say(f"Start: {start}")
+        say(f"Model: {model} ({why})")
         if role == "codex":
             say(CODEX_SENTENCE)
         say(f"Repository: {clean(ctx.root, 4096)}")
         say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
-        prompt = judge_prompt(loop, role, n, modes[role], agents, rows)
+        prompt = judge_prompt(loop, role, n, modes[role], agents, rows, model)
         if role == "codex":
             # codex writes the answer file itself: no judge text passes the shell
             loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
@@ -847,6 +862,8 @@ def count_round(loop, results):
         rnd["fix_tokens"] = pending["fix_tokens"]
     if given:
         rnd["given"] = given
+    if pending.get("models"):
+        rnd["models"] = pending["models"]
     below = any(s != 10 for s in scores.values())
     if st["rounds"] and panel_of(st, st["rounds"][-1]) != kind:
         st["streak"] = 0
