@@ -628,6 +628,7 @@ footer {
       <li class="lvl-2"><a href="#self-check">Self-check</a></li>
       <li class="lvl-2"><a href="#shipping-a-pull-request">Shipping a pull request</a></li>
       <li class="lvl-2"><a href="#plan-build-judge">Plan, build, judge</a></li>
+      <li class="lvl-2"><a href="#gardening-a-project">Gardening a project</a></li>
       <li class="lvl-2"><a href="#claude-md-template">CLAUDE.md template</a></li>
       <li class="lvl-2"><a href="#mcp-servers">MCP servers</a></li>
       <li class="lvl-2"><a href="#what-is-not-included">What is not included</a></li>
@@ -675,20 +676,21 @@ footer {
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.sh", "tip": "PostToolUse Edit/Write: prettier"},
-             {"label": "session-check.py", "tip": "Quick self-check on startup, side session reminder on resume"}]},
+             {"label": "session-check.py", "tip": "Startup self-check, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
              {"label": "pre-merge-commit", "tip": "File size limit on merges made without conflicts"},
              {"label": "pre-push", "tip": "No pushes to main or master"}]},
-  {"name": "Skills", "color": "#10b981", "count": "9 skills",
+  {"name": "Skills", "color": "#10b981", "count": "10 skills",
    "chips": [{"label": "dotnet-conventions"}, {"label": "deploy"}, {"label": "exchange-api-keys"},
              {"label": "docs-writer"},
              {"label": "frontend-design", "tip": "Visual design guidance, from anthropics/skills (Apache-2.0)"},
              {"label": "mobile"},
              {"label": "kit", "tip": "Self-check, run as /kit"},
              {"label": "ship", "tip": "Test, fix and merge your own pull request"},
-             {"label": "judge-loop", "tip": "Plan, build and judge a change until it reaches 10"}]},
+             {"label": "judge-loop", "tip": "Plan, build and judge a change until it reaches 10"},
+             {"label": "garden", "tip": "Audit friction, checks, dead weight and guidance"}]},
   {"name": "Agents", "color": "#ec4899", "count": "3 agents",
    "chips": [{"label": "kit-planner", "tip": "Model: opus"},
              {"label": "kit-builder", "tip": "Model: opus"},
@@ -919,7 +921,7 @@ footer {
 <tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code>, <code>resume</code></td>
-<td>On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming <code>/kit</code>. On resume, sends Claude a reminder about finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches both off</td>
+<td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="#gardening-a-project"><code>/garden</code> reminder</a>. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches both off</td>
 </tr>
 </tbody>
 </table>
@@ -1262,11 +1264,15 @@ footer {
 </tr>
 <tr>
 <td><code>ship</code></td>
-<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then <code>ship.py</code> merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
+<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then <code>ship.py</code> merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
 </tr>
 <tr>
 <td><code>judge-loop</code></td>
 <td>Run as <code>/judge-loop</code>: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. See <a href="#plan-build-judge">Plan, build, judge</a>. Its record lives in <code>docs/loops/</code> of the one checkout it runs in and is never committed; see <a href="installation.html#the-judge-loop">The judge loop</a>.</td>
+</tr>
+<tr>
+<td><code>garden</code></td>
+<td>Run as <code>/garden</code>: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's <code>CLAUDE.md</code> and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through <code>ship</code>. <code>/garden report</code> stops after the report. See <a href="#gardening-a-project">Gardening a project</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -1345,12 +1351,11 @@ footer {
 </table>
 <p>A line is <code>[fail]</code> when a guard is missing or does the wrong thing, <code>[warn]</code> when something changed but still works (for example a skill file you edited) or a hook failed while it ran, and <code>[info]</code> for context. The report ends with <code>Result: healthy</code>, or with the number of problems and the command that repairs the install. The check itself changes nothing in <code>~/.claude</code>.</p>
 <p>The report repeats a name from <code>settings.json</code> or the install manifest only when it reads as a plain name: a hook's file name, an event, a rule, a version, a branch. Anything else is counted and not quoted, so a line that sits in one of those files cannot show up as a line of the report. Characters that draw as nothing or change how a line reads are removed. A plain name can still spell a word, so read the report as a list of names, not as advice.</p>
-<p>The <code>session-check.py</code> hook runs <code>check.py --quick</code> only on <code>startup</code>. It takes about 0.2 seconds. A healthy install, warnings included, gives no output. With a <code>[fail]</code> you get one line with the number of problems and no text from the report, and Claude is told the same:</p>
+<p>The <code>session-check.py</code> hook runs <code>check.py --quick</code> (about 0.2 seconds) only on <code>startup</code>. On <code>resume</code> it only sends Claude a <a href="sessions.html">side session</a> note; never after <code>/clear</code>. A healthy install, warnings included, gives no output. With a <code>[fail]</code> you get one line with the number of problems and no text from the report, and Claude is told the same:</p>
 <div class="codehilite"><pre><span></span><code>pipelinekit: 2 problems in this install. Run /kit for the report.
 </code></pre></div>
 
-<p>On <code>resume</code>, the hook sends only a fixed reminder to Claude about finished <a href="sessions.html">side sessions</a>. It displays nothing. The hook does not run after <code>/clear</code>.</p>
-<p>The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as <code>session-check.timeout</code>. <code>PIPELINEKIT_SESSION_CHECK=0</code> in the environment switches off both the check and the reminder, and <code>/kit</code> then says so.</p>
+<p>The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as <code>session-check.timeout</code>. <code>PIPELINEKIT_SESSION_CHECK=0</code> in the environment switches both off, and <code>/kit</code> then says so.</p>
 <p>The checker is <code>claude/skills/kit/check.py</code>, stdlib only. It also runs outside a session:</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w">            </span><span class="c1"># full report, about a second</span>
 python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--quick<span class="w">    </span><span class="c1"># no live probes</span>
@@ -1386,6 +1391,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <li>The build is judged with the judge loop until it reaches 10 (see <a href="#plan-build-judge">Plan, build, judge</a>); a small fix is recorded with <code>loop.py skip --reason</code> instead.</li>
 <li>A fresh agent tests the change. It gets the criteria and the running build, not the code or the builder's notes. A web page is driven with Playwright, a command-line tool or installer runs in a throwaway directory, an API is started and called. A change with nothing user-visible gets a smoke run instead.</li>
 <li>Findings are fixed, each bug with a regression test, and the test runs again until it passes.</li>
+<li>A finding that comes from a pattern rather than a slip gets its root cause fixed as well: the rule, hook, check or test that would have stopped it, in the same pull request when it is small, otherwise as a new issue.</li>
 <li><code>ship.py record</code> notes the result for the tested commit, and with a pass whether the pull request is a release (<code>--release yes</code> or <code>--release no</code>). <code>ship.py merge</code> waits for CI and merges.</li>
 </ol>
 <p><code>ship.py merge</code> refuses unless every gate holds:</p>
@@ -1531,8 +1537,45 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <p>A line counts in the project's <code>CLAUDE.md</code> or <code>.claude/CLAUDE.md</code> once it is on the base branch (the branch pull requests go to), and in <code>~/.claude/CLAUDE.md</code>; the first one found wins, in that order. A line only in your checkout is named and not used. The installer replaces <code>~/.claude/CLAUDE.md</code> after a backup, so a line there lasts until the next install; when the file it replaces held one, the installer names the line and the backup.</p>
 <p>The record of a loop lies in <code>docs/loops/&lt;name&gt;/plan/</code> and <code>docs/loops/&lt;branch&gt;/build/</code> of the checkout it runs in (a build loop is always named after its branch, with <code>/</code> turned into <code>-</code>, and its state names the plan loop it came from): <code>criteria.md</code>, <code>plan.md</code> and its judged copies, <code>questions.md</code>, the judges' answers, <code>scorecard.md</code> (one line per round, with the scores and the tokens), <code>changes.md</code> (one row per item: fixed, answered or owner), <code>settled.md</code>, <code>map.md</code> with one notes file per area in <code>areas/&lt;name&gt;.md</code>, and the files <code>loop.py leftovers --dir</code> writes to <code>leftovers/</code> (one per item, and <code>leftovers/all.md</code>). <code>docs/loops/</code> is on the never-stage list. A build in another worktree needs the plan loop's folder copied there first. Nothing removes old loop folders: delete one once its work is merged.</p>
 <p>Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. <code>accept</code>, <code>settle</code> and <code>skip</code> rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both a Fable and an Opus model; an account without one sets <code>Judge loop: off</code>. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (<code>--agents fallback</code>), and <code>loop.py start</code> prints "fallback: the judge is not limited to reading by its tools": the judge's read-only rule then rests on its role text alone.</p>
+<h2 id="gardening-a-project">Gardening a project</h2>
+<p><code>/garden</code> audits the ground a project is built on. When the skill loads, <code>claude/skills/garden/garden.py scan</code> reads the project's files and, with <code>gh</code> and a GitHub remote, its CI runs. It runs nothing from the project. The report has four sections:</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>What it measures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Friction</td>
+<td>Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. Commands you had timed with <code>garden.py time</code></td>
+</tr>
+<tr>
+<td>Checks</td>
+<td>Lint, format, types and tests for each recognised stack (Node, Python, .NET, Go, Rust), and CI, commit hooks and a secret scan for the project, each yes or no with the file that shows it. A project of another kind gets the CI and commit-hook rows and a line saying its stack was not recognised</td>
+</tr>
+<tr>
+<td>Pruning</td>
+<td>Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted</td>
+</tr>
+<tr>
+<td>Guidance</td>
+<td>Whether the project has a <code>CLAUDE.md</code> and how long it is, and the date of the last run with its findings that are still open</td>
+</tr>
+</tbody>
+</table>
+<p>Then come the findings, ranked, each with an id (<code>G1</code>), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. <code>/garden report</code> stops after the report. Each picked finding becomes its own issue and its own small pull request through the <code>ship</code> skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.</p>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>scan<span class="w">             </span><span class="c1"># the report; --json for scripts</span>
+python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>record<span class="w"> </span>--scan<span class="w"> </span>1a2b3c4d<span class="w"> </span>--picked<span class="w"> </span>G1<span class="w"> </span>G3
+python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span><span class="nb">time</span><span class="w"> </span>--label<span class="w"> </span>tests<span class="w"> </span>--<span class="w"> </span>pytest<span class="w"> </span>-q
+</code></pre></div>
+
+<p>The report names the scan with a short id on its findings line. <code>record</code> takes that id with the picked findings and refuses when the findings changed since, because the ids are ranks and G1 could name another finding. It saves the report and <code>last.json</code> under <code>docs/garden/</code> and adds that folder to <code>.git/info/exclude</code>; <code>docs/garden/</code> is also on the never-stage list. <code>time</code> runs the command you name, keeps its duration and exit code (not its output) and ends it, with everything it started, after 600 seconds (<code>--timeout N</code>); it exits with the command's code, 124 on a timeout. When garden.py itself is stopped (TERM or HUP, as when the Bash tool ends a call that ran past its own timeout), it ends the command and what it started, keeps the run as not finished and exits with 128 plus the signal; the skill gives the Bash call a timeout above <code>--timeout</code>. The skill runs <code>scan</code> and <code>record</code> without a prompt; <code>time</code> runs any command it is given, so it goes through the normal permission prompt. The report is data: it shows file names, counts, durations and dates, never text from the project's files, and a name that is not a plain path is counted and not shown.</p>
+<p>When the project's folder cannot be listed, the stacks, the check rows and the pruning counts say "not checked, file list not available" rather than "none" or 0, and no finding comes from them. An unexpected error in the helper is one line, <code>internal error (&lt;class&gt;, line &lt;n&gt;)</code>, without the error's own text: <code>scan</code> still exits 0 and the skill tells you nothing was measured and stops; <code>record</code> and <code>time</code> exit 70. When <code>time</code> meets one after the command ran, it still prints the result and exits with the command's code, so the skill does not run the command again. A <code>time</code> refusal means nothing ran: the skill fixes a wrong label or timeout itself and asks you before it changes the command.</p>
+<p>When a project's last run is more than 30 days old, the session-start hook adds one line naming <code>/garden</code> and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line <code>Garden reminder: off</code> in the project's <code>CLAUDE.md</code>, or <code>PIPELINEKIT_GARDEN=0</code> in the environment, turns the reminder off.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
-<p><code>claude/CLAUDE.md.template</code> is 88 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
+<p><code>claude/CLAUDE.md.template</code> is 94 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>
 <li>your identity;</li>
 <li>git rules: commit only when asked, conventional commits, no AI attribution, no workflow jargon in commit text, the never-stage list, <code>.git/info/exclude</code> for Claude-specific ignores, and no direct pushes to <code>main</code>;</li>
@@ -1544,7 +1587,8 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <li>design: load <code>frontend-design</code> before building or reshaping anything a person looks at; the project's own design system or brand comes first, then the host's rules for the output, then the skill; the <code>dataviz</code> skill, when the session has it, decides chart form; <code>docs-writer</code> pages keep the template's CSS variables; skip it for work with no visual output and for small fixes inside an existing design;</li>
 <li>plan, build, judge: a change that is more than a small fix is planned, built and judged with the <code>judge-loop</code> skill, to 10 out of 10 in at most five rounds each; the three switch lines; and how every agent it starts reads files and answers (only the form when given a JSON form, else at most 15 lines);</li>
 <li>GitHub habits with <code>gh</code>: issues with acceptance criteria before work, <code>&lt;type&gt;/&lt;issue#&gt;-&lt;slug&gt;</code> branches, draft PRs on a branch up to date with its base, finishing its own PRs with the <code>ship</code> skill, reading CI logs, releases when you ask;</li>
-<li>when to archive finished <a href="sessions.html">side sessions</a>, which five kinds to keep and why Claude skips the rule without session tools.</li>
+<li>archiving finished <a href="sessions.html">side sessions</a>;</li>
+<li>gardening: friction met during a task gets a small pull request or an issue, not a workaround; a pattern an agent introduced is fixed at its cause; <code>/garden</code> reports first and changes only the findings you pick;</li>
 <li>the deploy CLIs.</li>
 </ul>
 <h2 id="mcp-servers">MCP servers</h2>

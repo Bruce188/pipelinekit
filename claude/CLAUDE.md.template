@@ -75,6 +75,12 @@ Use `gh` and keep work traceable on GitHub:
 - When this session is opened again, `session-check.py` reminds you to list the side sessions it started. Archive the finished ones still in the sidebar by these rules and name them in one line. With none to archive, say nothing.
 - This needs the tools that list and archive sessions (Claude Code Desktop). Without them, as in the CLI, skip it and say nothing about it.
 
+## Gardening
+
+- Friction met during a task (a slow or flaky test, a missing check, a confusing name, a stale doc): a small pull request or an issue for it, not a workaround.
+- A pattern an agent introduced (the same mistake in more than one place) is fixed at its cause: the rule, hook, check or test that would have stopped it, not only the instances.
+- `/garden` audits a project: it reports first and changes only the findings the user picks.
+
 ## Deploy platforms
 
 Use the `deploy` skill. If a CLI is missing, stop and ask the user to install it.

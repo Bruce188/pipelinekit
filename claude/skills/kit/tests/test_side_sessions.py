@@ -29,7 +29,7 @@ def test_template_has_the_side_session_rule():
     headings = re.findall(r"^## (.+)$", template, re.M)
     i = headings.index("Side sessions")
     assert headings[i - 1].startswith("GitHub")
-    assert headings[i + 1] == "Deploy platforms"
+    assert "Deploy platforms" in headings[i + 1 :]
     rule = " ".join(section(template, "Side sessions").split())
     for phrase in (
         "side session you started",
