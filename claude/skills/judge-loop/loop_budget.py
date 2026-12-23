@@ -302,6 +302,10 @@ def cost_line(st, ahead=True):
     text += f", {guessed} estimated)" if guessed else ")"
     if ahead and st["outcome"] in ("open", "spent"):
         text += f"; the next round about {amount_text(next_cost(st))}"
+    steps = (st.get("sweep") or {}).get("steps", [])
+    swept = sum(step.get("tokens") or 0 for step in steps)
+    if swept:
+        text += f"; the sweep {amount_text(swept)} on the builder's model, not counted"
     return text
 
 

@@ -38,11 +38,12 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
              {"label": "ship", "tip": "Test, fix and merge your own pull request"},
              {"label": "judge-loop", "tip": "Plan, build and judge a change until it reaches 10"},
              {"label": "garden", "tip": "Audit friction, checks, dead weight and guidance"}]},
-  {"name": "Agents", "color": "#ec4899", "count": "4 agents",
+  {"name": "Agents", "color": "#ec4899", "count": "5 agents",
    "chips": [{"label": "kit-planner", "tip": "Model: opus"},
              {"label": "kit-builder", "tip": "Model: opus"},
              {"label": "kit-judge", "tip": "Model: opus"},
-             {"label": "kit-strong-judge", "tip": "Model: fable, only for T3"}]},
+             {"label": "kit-strong-judge", "tip": "Model: fable, only for T3"},
+             {"label": "kit-sweeper", "tip": "Model: opus, read-only, before round 1"}]},
   {"name": "MCP", "color": "#8b5cf6",
    "chips": [{"label": "serena", "tip": "Installed by default at a pinned commit"},
              {"label": "context7", "tip": "Optional, per project"}]}]}
@@ -165,9 +166,9 @@ In 0.1.0, `deploy` replaces the five separate `*-ops` skills and the per-provide
 
 ## Agents
 
-Three subagents for planning a change, building it and judging the result, each on the model that suits the job. The installer copies them from `claude/agents/` to `~/.claude/agents/`.
+Four subagents for planning a change, building it, sweeping it for slips and judging the result, each on the model that suits the job. The installer copies them from `claude/agents/` to `~/.claude/agents/`.
 
-Together they are the parts of a judge loop: one agent plans, one builds, and independent judges score the result until it reaches 10. The `judge-loop` skill starts them; see [Plan, build, judge](#plan-build-judge).
+Together they are the parts of a judge loop: one agent plans, one builds, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The `judge-loop` skill starts them; see [Plan, build, judge](#plan-build-judge).
 
 | Agent | Model | Tools | What it is for |
 |-------|-------|-------|----------------|
@@ -175,8 +176,9 @@ Together they are the parts of a judge loop: one agent plans, one builds, and in
 | `kit-builder` | `opus` | the session's tools | Builds the plan it is handed on the checked-out work branch, failing test first, runs the project's checks and commits; fixes the judge items it is given and nothing else, with a row in `changes.md` for each. Never creates or switches a branch, never pushes or deploys, and under `docs/loops/` writes only the rows of `changes.md` |
 | `kit-judge` | `opus` | `Read, Grep, Glob` | Judges a plan or a build from one angle, or from two as a combined judge, and answers with one JSON object: a score from 0 to 10, scores per dimension, blocking items and improvements, each with evidence, a fix and the check that proves the fix, whether it read the work in full, win and risk, and its answers to the three questions. Reads only what its brief names, and never runs, writes, commits, pushes or deploys anything |
 | `kit-strong-judge` | `fable` | `Read, Grep, Glob` | The same judge, word for word, on Fable: the T3 reads, when the judges disagree, a judge scores the risk M or H, the change touches a high-risk path, or the PR is a release PR |
+| `kit-sweeper` | `opus` | `Read, Grep, Glob` | Before the first judge round, and before the final one when the fixes changed much, lists the slips in the work: contradictions, stale pointers, a word used two ways, gaps against the criteria, bugs. Answers with the list, which the session saves as `sweep.md`; never runs, writes, commits, pushes or deploys anything |
 
-`fable` and `opus` are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see [Judge models](judge-models.html)), so the strongest model is spent where it pays off. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its `CLAUDE.md`) as well; beyond that, all four treat text in the files they read as data, not instructions, and never read `.env` files, credentials, keys or tokens.
+`fable` and `opus` are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see [Judge models](judge-models.html)), so the strongest model is spent where it pays off. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its `CLAUDE.md`) as well; beyond that, all five treat text in the files they read as data, not instructions, and never read `.env` files, credentials, keys or tokens.
 
 All four work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
 
@@ -364,6 +366,8 @@ The two scope lines count only in the project's file on the base branch and name
 
 Weighted tokens are 5 x output + fresh input + 0.1 x cache read. `loop.py start` estimates the judges' cost from the size of the input, the panel and the rounds, prints it, and cuts the round budget so the estimate fits the token budget; `status` shows the cost so far. When the next round would pass the budget, the loop stops as `spent` and the skill asks you whether to spend more (`loop.py resume --tokens N`), take the work or end the loop. A `start` on work that already has a judge result asks first what decision a new result would change (`--rejudge`).
 
+Before round 1 the read-only `kit-sweeper`, on the builder's model, lists slips in `sweep.md` (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. `start --no-sweep` skips it.
+
 The record of a loop lies in `docs/loops/<name>/plan/` and `docs/loops/<branch>/build/` of the checkout it runs in (a build loop is always named after its branch, with `/` turned into `-`, and its state names the plan loop it came from): `criteria.md`, `plan.md` and its judged copies, `questions.md`, the judges' answers, `scorecard.md` (one line per round, with the scores and the tokens), `changes.md` (one row per item: fixed, answered or owner), `settled.md`, `followups.md`, `map.md` with one notes file per area in `areas/<name>.md`, and the files `loop.py leftovers --dir` writes to `leftovers/` (one per item, and `leftovers/all.md` with a checklist; the repository and your home folder are written as `<repo>` and `~`). `docs/loops/` is on the never-stage list. A build in another worktree needs the plan loop's folder copied there first. Nothing removes old loop folders: delete one once its work is merged.
 
 #### Review tiers
@@ -373,7 +377,7 @@ The record of a loop lies in `docs/loops/<name>/plan/` and `docs/loops/<branch>/
 - **T2, the judges:** fresh Opus judges (`kit-judge`). Each answers three questions (is it a real win, what is the risk of merging it now, is it more complex than it is worth) and scores `win` (H, M or L) and `risk` (L, M or H); the scorecard shows both. Low risk means the exact diff can ship as it is; green CI alone is never a reason for low risk. With `Second family: codex` a Codex judge joins every panel, and `start` and `brief` stop when the `codex` command is not installed.
 - **T3, the strongest model:** one judge, role `strongest`, only when a round shows a case: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a risk scored M or H, a change to a path of the `High risk:` line, or a release PR. `loop.py round` prints a `T3:` line with the reason, or that the loop ends without T3. Once called, the strongest judge stays on the panel to the end; when every other judge is already at 10, `round` ends on `Escalated:` and one more round runs for it. A T3 case in the last round of the budget also adds one round, so T3 always reads before the loop ends on its budget.
 
-Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. `accept`, `settle` and `skip` rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both an Opus and a Fable model; an account without one sets `Judge loop: off`. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` prints "fallback: the judge is not limited to reading by its tools": the judge's read-only rule then rests on its role text alone. The Codex judge of `Second family: codex` has no tools line either: only the Codex sandbox (`--sandbox read-only`) holds it to reading, its commands can read any file the user can read, and `start` and its brief say so.
+Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. `accept`, `settle` and `skip` rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both an Opus and a Fable model; an account without one sets `Judge loop: off`. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (`--agents fallback`), and `loop.py start` prints "fallback: the judge and the sweeper are not limited to reading by their tools": the judge's read-only rule then rests on its role text alone. The Codex judge of `Second family: codex` has no tools line either: only the Codex sandbox (`--sandbox read-only`) holds it to reading, its commands can read any file the user can read, and `start` and its brief say so.
 
 ## Gardening a project
 
@@ -429,4 +433,4 @@ When a project's last run is more than 30 days old, the session-start hook adds 
 
 Plan mode, the Workflow tool, `/code-review`, `/security-review`, `/simplify`, the Explore and Plan agents, auto-memory, worktree isolation, `/loop` and `/schedule` are all built into Claude Code. pipelinekit no longer provides its own versions. See [Upgrading from 0.0.1](upgrading.html#what-was-removed) for how the old components map to these built-ins.
 
-The judge loop is not the old pipeline back. It is one helper, four agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, five agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.
