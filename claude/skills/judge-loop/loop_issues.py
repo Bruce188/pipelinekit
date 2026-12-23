@@ -315,7 +315,7 @@ def left_out_hold(loop, lines):
 
 def hold_plan(loop, rnd):
     """Keep a plan that every judge passed open while its left-out work has no
-    issue; `round` ends it done once the numbers are added (release_hold)."""
+    issue; `round` ends it done once the numbers are added (held_check)."""
     st = loop.st
     st["held"] = {"round": rnd["n"], "budget": st["budget"]}
     st["outcome"], st["final"] = "open", False
@@ -909,14 +909,6 @@ def record_issue(loop, entry, number):
 def add_work_mark(loop, entry, number):
     """Append (#N) to the left-out line of plan.md or the followup: row of
     changes.md the entry was read from."""
-    if entry["file"] != "plan.md" and entry["kind"] == "left-out":
-        raise Exit(
-            3,
-            f"STOP: {loop.rel}/plan.md changed since the judged copy "
-            f"{entry['file']}, so issue #{number} is not added to it. Next: put "
-            f"plan.md back to {entry['file']} (only (#N) marks may differ) and "
-            f"add (#{number}) to line {entry['line'] + 1}, then the same command.",
-        )
     lines = loop.text(entry["file"]).split("\n")
     lines[entry["line"]] = f"{lines[entry['line']].rstrip()} (#{number})"
     loop.write(entry["file"], "\n".join(lines))
@@ -929,6 +921,16 @@ def file_follow_ups(loop, todo, one=False):
     ctx, st = loop.ctx, loop.st
     if not todo:
         return 0
+    # Before any issue is opened: its number could not be recorded.
+    judged = {e["file"] for e in todo if e["kind"] == "left-out"} - {"plan.md"}
+    if judged:
+        name = judged.pop()
+        raise Exit(
+            3,
+            f"STOP: {loop.rel}/plan.md changed since the judged copy {name}, so no "
+            f"issue is opened. Next: put plan.md back to {name} (only (#N) marks "
+            "may differ), then the same command.",
+        )
     if report_key(st) in st:
         save_with_report(loop)
     parent = loop_issue(st)
@@ -957,7 +959,7 @@ def file_follow_ups(loop, todo, one=False):
         assign = any(e["kind"] == "question" or e.get("owner") for e in todo)
         title = f"Follow-ups of #{parent}: {count(len(todo), 'item')}"
         number = create_issue(loop, todo, title, rel, names, assign)
-        for i, entry in enumerate(todo):
+        for entry in todo:
             if entry["kind"] == "question":
                 entry = fresh_question(loop, entry)
             record_issue(loop, entry, number)

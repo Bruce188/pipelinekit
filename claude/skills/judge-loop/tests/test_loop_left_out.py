@@ -376,3 +376,23 @@ def test_gh_is_pointed_at_the_remote_repository():
         assert loop_issues.repo_of(url) == "o/r", url
     assert loop_issues.repo_of("/srv/git/r.git") == ""
     assert loop_issues.repo_of("https://github.com/o") is None
+
+
+@pytest.mark.parametrize("flags", [("--file",), ("--file", "--one")])
+def test_no_issue_is_opened_when_its_number_cannot_be_recorded(sb, flags):
+    from test_loop_issues import creates, fake_gh
+
+    loop = ("--kind", "plan", "--name", "1-x")
+    sb.start_plan("1-x", plan=PLAN)
+    sb.judge({"general": result(9, improvements=[item("I1")])}, "plan", "1-x")
+    assert sb.run("accept", *loop, "--note", "ok").code == 0
+    plan = sb.loopdir("plan", "1-x") / "plan.md"
+    plan.write_text(PLAN.replace("step one", "step two"))
+    fake_gh(sb)
+    run = sb.run("leftovers", *loop, *flags)
+    assert run.code == 3 and "so no issue is opened" in run.last, run
+    assert creates(sb) == []
+    plan.write_text(PLAN)
+    run = sb.run("leftovers", *loop, *flags)
+    assert run.code == 0, run
+    assert "- the export page, which the (#10" in plan.read_text()
