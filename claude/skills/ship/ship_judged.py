@@ -82,7 +82,8 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks|final round)"
+    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks"
+    r"|final round)"
     r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
