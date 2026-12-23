@@ -85,6 +85,41 @@ def item(x, **extra):
     }
 
 
+def labelled(entries, label):
+    """Items with a label: this one unless an item names its own; an item whose
+    label is None has none."""
+    out = []
+    for x in entries:
+        entry = item(x)
+        if isinstance(entry, dict):
+            entry = dict(entry)
+            entry.setdefault("label", label)
+            if entry["label"] is None:
+                del entry["label"]
+        out.append(entry)
+    return out
+
+
+def with_labels(data):
+    """A judge answer as a dict, with a label on each item that names none and
+    a verdict that follows the labels unless it names one."""
+    entries = []
+    for name, label in (
+        ("blocking", "blocker"),
+        ("improvements", "should"),
+        ("later", "nit"),
+    ):
+        if isinstance(data.get(name), list):
+            for entry in data[name]:
+                if isinstance(entry, dict):
+                    entry.setdefault("label", label)
+                    entries.append(entry)
+    if "verdict" not in data:
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    return data
+
+
 # the tiered review's answer fields, as a judge with nothing to flag gives them
 TIERS = {
     "win": "H",
@@ -95,8 +130,10 @@ TIERS = {
 
 def result(overall=10, blocking=(), improvements=(), **extra):
     """A judge answer. A score below 10 with no item gets one improvement; a 10
-    reads the work in full unless `read` is given. Win H, risk L and the three
-    answers by default; None leaves a field out."""
+    reads the work in full unless `read` is given (None leaves the field out).
+    An item is a blocker in blocking, a should in improvements and a nit in later
+    unless it names its label; the verdict follows the labels unless it is given.
+    Win H, risk L and the three answers by default; None leaves a field out."""
     if overall != 10 and not blocking and not improvements:
         improvements = [item("I1")]
     if overall == 10 and "read" not in extra:
@@ -104,12 +141,24 @@ def result(overall=10, blocking=(), improvements=(), **extra):
     data = {
         "overall": overall,
         "dimensions": {"fit": 10},
-        "blocking": [item(x) for x in blocking],
-        "improvements": [item(x) for x in improvements],
+        "blocking": labelled(blocking, "blocker"),
+        "improvements": labelled(improvements, "should"),
         **TIERS,
     }
+    if isinstance(extra.get("later"), list):
+        extra["later"] = labelled(extra["later"], "nit")
     data.update(extra)
-    for key in ("read", "win", "risk", "answers"):
+    if "verdict" not in data:
+        entries = [
+            e
+            for name in ("blocking", "improvements", "later")
+            if isinstance(data.get(name), list)
+            for e in data[name]
+            if isinstance(e, dict)
+        ]
+        real = any(e.get("label") in ("blocker", "should") for e in entries)
+        data["verdict"] = "CHANGES" if real else "APPROVE"
+    for key in ("read", "verdict", "win", "risk", "answers"):
         if key in data and data[key] is None:
             del data[key]
     return json.dumps(data).encode()
@@ -139,8 +188,14 @@ CANNOT_CHECK = (
     "readable). Next: ask the user: make it a plain, readable file or folder, or "
     "the same command with --agents fallback."
 )
-FIX_BUILD = "Next: have kit-builder fix these items and commit, then loop.py brief."
-FIX_PLAN = "Next: have kit-planner fix these items, then loop.py brief."
+FIX_BUILD = (
+    "Next: have kit-builder fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
+)
+FIX_PLAN = (
+    "Next: have kit-planner fix these items, then loop.py brief --usage-left "
+    "N --usage-reset <time>."
+)
 
 
 class Sandbox:
@@ -319,6 +374,17 @@ class Sandbox:
     def put_state(self, st, kind="build", name=None):
         (self.loopdir(kind, name) / "state.json").write_text(json.dumps(st))
 
+    def filed(self, kind="build", name=None, number=99):
+        """As with leftovers --file, the owner is assigned to owner rows."""
+        st = self.state(kind, name)
+        for entry in [*st["items"].values(), *(st.get("later") or [])]:
+            entry.setdefault("issue", number)
+        self.put_state(st, kind, name)
+        changes = self.loopdir(kind, name) / "changes.md"
+        if self.gh is None and changes.exists() and "owner:" in changes.read_text():
+            owner = {"login": "owner"}
+            self.fake_gh(json.dumps({**owner, "number": number, "assignees": [owner]}))
+
     def rounds(self, kind="build", name=None):
         return len(self.state(kind, name)["rounds"])
 
@@ -397,6 +463,7 @@ def plan_stage(sb, name="p1"):
     sb.start_plan(name)
     run = sb.judge({"general": 10}, "plan", name)
     assert run.code == 0, run
+    assert sb.run("finish", "--kind", "plan", "--name", name).code == 0
     return run
 
 

@@ -60,7 +60,27 @@ CODEX_SENTENCE = (
 )
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
-DEFAULT_BUDGET = 5
+# The round cap: 3, or 5 for a change that touches security, auth,
+# permissions, data loss or concurrency (start --high-risk).
+DEFAULT_BUDGET = 3
+HIGH_RISK_BUDGET = 5
+# The labels of a judge's items: a blocker and a should are real catches.
+LABELS = ("blocker", "should", "nit")
+REAL_LABELS = ("blocker", "should")
+VERDICTS = ("APPROVE", "CHANGES")
+# The rules that stop a loop early, and the cap and final round rules; a
+# "Judge rules off:" line turns any of them off.
+STOP_RULES = (
+    "all-nits",
+    "two-dry",
+    "docs-only",
+    "growth",
+    "round-cap",
+    "combined-final",
+)
+# The lines the fixes after a round may add before the loop stops.
+DEFAULT_GROWTH = 400
+MAX_GROWTH = 100_000
 MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
 # The token budget of a loop in weighted tokens; see loop_budget.py.
@@ -169,9 +189,19 @@ BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
 NOT_IN_STACK = "not a pull request of the stack"
 NO_PLACE = "names no file:line, plan section or criterion"
+NOT_A_VERDICT = "not APPROVE or CHANGES"
+NOT_A_LABEL = "not blocker, should or nit"
+WRONG_LIST = "a blocker goes in blocking, should and nit in improvements"
+APPROVE_WITH_CATCH = "APPROVE with a blocker or should item"
+NOT_AN_OWNER_KIND = "not none or a kind of the Owner decides: line"
+OWNER_KIND_RULE = (
+    "This project's owner decides items of these kinds: {kinds}. Give each item "
+    '"owner_kind": the kind it touches, or "none".'
+)
 NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
+    NOT_AN_OWNER_KIND,
     WRONG_TYPE,
     NOT_A_NUMBER,
     OUT_OF_RANGE,
@@ -194,6 +224,10 @@ WHY_PHRASES = (
     TEN_NOT_FULL,
     NOT_IN_STACK,
     NO_PLACE,
+    NOT_A_VERDICT,
+    NOT_A_LABEL,
+    WRONG_LIST,
+    APPROVE_WITH_CATCH,
     NOT_A_LEVEL,
 )
 # The evidence of an item names a place: a file:line (or a link's #L12), or a
@@ -224,10 +258,21 @@ RESULT_CHANGED = "the result changed after it was saved"
 OTHER_WORK = "other work"
 
 # The sentences of every judge brief, word for word.
-TEN_MINUS = (
-    "Your score is 10 minus named items: each lost point needs an item that says "
-    "where, what is wrong, the smallest fix and the check that proves it. No item, "
-    "no deduction."
+LABEL_RULE = (
+    'Label each item: "blocker" when an acceptance criterion is not met or the '
+    'change does not do what it is for; "should" for a real bug that callers will '
+    'hit; "nit" for everything else. A blocker goes in "blocking", a should or a '
+    'nit in "improvements". Once the list is closed, a security hole, data loss, a '
+    'failing test or a regression is a blocker, under "blocking". Each item says '
+    "where, what is wrong, the smallest fix and the check that proves it."
+)
+NIT_RULE = (
+    "A request for a test is a nit unless you name a realistic regression and why "
+    "the existing checks miss it. Rare edge cases and polish are always nits."
+)
+VERDICT_RULE = (
+    'End with "verdict": "APPROVE" when you raise no blocker and no should item, '
+    'else "CHANGES".'
 )
 EVERY_GAP = "List every gap you can find in this round, not the top few."
 NO_MARK_DOWN = (
@@ -266,12 +311,12 @@ READ_CHANGES = (
     "lines. The full read before a 10 is the one second read."
 )
 READ_ORDER = (
-    "Read these first, in this order: hunks.patch, map.md, your last counted result, "
+    "Read these first, in this order: {hunks}, map.md, your last counted result, "
     "criteria.md."
 )
 # A stack brief reads stack.md before the rest.
 STACK_READ_ORDER = (
-    "Read these first, in this order: stack.md, hunks.patch, map.md, your last "
+    "Read these first, in this order: stack.md, {hunks}, map.md, your last "
     "counted result, criteria.md."
 )
 READ_HUNKS = (
@@ -280,7 +325,8 @@ READ_HUNKS = (
     '"hunks".'
 )
 TEN_READ_WHOLE = (
-    "Before you give a 10, read every file the change touches whole and answer "
+    "Before you give a 10, read every hand-written file the change touches "
+    "whole (not the generated files the hunks name) and answer "
     '"read": "full".'
 )
 READ_CAP = (
@@ -289,8 +335,9 @@ READ_CAP = (
     "cap."
 )
 READ_TOUCHED = (
-    "This round may end in a 10: read every file the change touches whole, once, "
-    "before you score. The cap of about 30 tool calls does not hold in this round."
+    "This round may end in a 10: read every hand-written file the change touches "
+    "whole (not the generated files the hunks name), once, before you score. The "
+    "cap of about 30 tool calls does not hold in this round."
 )
 ONE_OBJECT = "Answer with one compact JSON object and nothing else."
 REAL_DEFECT = (
@@ -321,8 +368,11 @@ NO_GIT = (
     "Error: git could not be started. "
     "Next: install git or fix PATH, then the same command."
 )
-FINAL_NEXT = "loop.py brief; those judges read everything once."
-FULL_PANEL_NEXT = "loop.py brief; the full panel reads everything once."
+# The brief of a wave of agents names the flags of the plan usage.
+USAGE_FLAGS = "--usage-left N --usage-reset <time>"
+BRIEF_WAVE = f"loop.py brief {USAGE_FLAGS}"
+FINAL_NEXT = f"{BRIEF_WAVE}; those judges read everything once."
+FULL_PANEL_NEXT = f"{BRIEF_WAVE}; the full panel reads everything once."
 COMBINED_FINAL = f"Final round: every combined judge is at 10. Next: {FULL_PANEL_NEXT}"
 
 # The commands, filled in by the loop_* command modules: name -> (configure, run).
@@ -425,6 +475,26 @@ def sha256(data: bytes) -> str:
 def outcome_words(outcome) -> str:
     """An outcome as plain words: "the loop is <words>"."""
     return OUTCOME_WORDS.get(outcome, outcome)
+
+
+def stop_now(st):
+    """The stop rule that ended the loop after its last round, or None."""
+    stop = st.get("stop")
+    if (
+        st.get("outcome") in ("budget", "blocked")
+        and isinstance(stop, dict)
+        and stop.get("round") == len(st.get("rounds") or [])
+    ):
+        return stop
+    return None
+
+
+def outcome_text(st) -> str:
+    """A loop's outcome as plain words; an early stop names its rule."""
+    stop = stop_now(st)
+    if stop:
+        return f"stopped early by {stop['rule']} after round {stop['round']}"
+    return outcome_words(st["outcome"])
 
 
 def agent_word(agents, name):

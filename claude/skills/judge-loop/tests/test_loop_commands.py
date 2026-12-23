@@ -43,7 +43,7 @@ ON_ANOTHER_BRANCH = [
     ("stalled", ("diagnosed", "--note", "the cause")),
     ("blocked", ("resume", "--note", "go on", "--rounds", "1")),
     ("stalled", ("accept", "--note", "good enough")),
-    ("blocked", ("settle", "general", "I1", "--note", "not needed")),
+    ("blocked", ("settle", "--done", "general", "I1", "--note", "not needed")),
 ]
 
 
@@ -81,6 +81,10 @@ def test_reading_and_abandoning_work_from_another_branch(sb):
     assert run.code == 0, run
     assert run.lines[0].startswith("Loop: build feat-1-x"), run
     run = sb.run("abandon", "--note", "wrong branch", *WHICH)
+    assert run.code == 3, run
+    assert "No issue yet: open item [general I1]" in run.lines, run
+    sb.filed(name="feat-1-x")
+    run = sb.run("abandon", "--note", "wrong branch", *WHICH)
     assert (run.code, run.last) == (0, loop.ABANDONED), run
     sb.git("checkout", "-q", "feat/1-x")
     assert sb.state()["outcome"] == "abandoned"
@@ -91,9 +95,15 @@ def test_status_json_names_the_loop_in_next_when_there_are_two(sb):
     sb.start_build("--plan-loop", "p1")
     run = sb.run("status", "--json", *WHICH)
     assert run.code == 0, run
-    assert json.loads(run.out)["next"] == "loop.py brief --kind build --name feat-1-x."
+    assert (
+        json.loads(run.out)["next"] == "loop.py brief --kind build --name feat-1-x"
+        " --usage-left N --usage-reset <time>."
+    )
     run = sb.run("status", *WHICH)
-    assert run.last.endswith(" Next: loop.py brief --kind build --name feat-1-x."), run
+    assert run.last.endswith(
+        " Next: loop.py brief --kind build --name feat-1-x"
+        " --usage-left N --usage-reset <time>."
+    ), run
 
 
 @pytest.mark.parametrize("flags, asked", [((), "no"), (("--user-ok",), "yes")])
@@ -151,6 +161,8 @@ NOTES = [
 def test_each_decision_leaves_a_clean_note(sb, outcome, argv, action, first):
     one_round(sb)
     sb.set_state(outcome=outcome)
+    if action == "abandon":
+        sb.filed()
     run = sb.run(*argv, "--note", NOTE)
     assert run.code == 0, run
     assert run.last.startswith(first), run
@@ -162,7 +174,7 @@ def test_each_decision_leaves_a_clean_note(sb, outcome, argv, action, first):
 
 
 SETTLE_NEXT = [
-    ("open", "Next: loop.py brief."),
+    ("open", "Next: loop.py brief --usage-left N --usage-reset <time>."),
     (
         "ask",
         "Next: settle what else the decision closes, then loop.py resume --note "
@@ -184,7 +196,7 @@ SETTLE_NEXT = [
 def test_settle_names_the_next_step_for_each_outcome(sb, outcome, tail):
     one_round(sb)
     sb.set_state(outcome=outcome)
-    run = sb.run("settle", "general", "I1", "--note", NOTE)
+    run = sb.run("settle", "--done", "general", "I1", "--note", NOTE)
     assert run.code == 0, run
     assert run.last == f"Settled: general I1 (1 settled, 0 blocking). {tail}"
     text = loop.clean(NOTE)
@@ -205,10 +217,11 @@ def test_settle_names_the_next_step_for_each_outcome(sb, outcome, tail):
 def test_settle_of_an_item_that_is_not_open(sb, role, item_id, shown):
     one_round(sb)
     before = (sb.loopdir() / "state.json").read_bytes()
-    run = sb.run("settle", role, item_id, "--note", "n")
+    run = sb.run("settle", "--done", role, item_id, "--note", "n")
     assert (run.code, run.last) == (
         2,
-        f"Refused: {shown} is not an open item. Next: loop.py status.",
+        f"Refused: {shown} is not an open item or a follow-up of this loop. "
+        "Next: loop.py status.",
     ), run
     assert (sb.loopdir() / "state.json").read_bytes() == before
 

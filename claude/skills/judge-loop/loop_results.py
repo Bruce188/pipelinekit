@@ -39,6 +39,40 @@ def _text(item, key, field):
     return value
 
 
+def _label(item, name, field):
+    """The label of one item: blocker in blocking, should or nit elsewhere."""
+    if "label" not in item:
+        raise NoScore(f"{field}.label", MISSING)
+    label = item["label"]
+    if not isinstance(label, str) or label not in LABELS:
+        raise NoScore(f"{field}.label", NOT_A_LABEL)
+    if (label == "blocker") != (name == "blocking"):
+        raise NoScore(f"{field}.label", WRONG_LIST)
+    return label
+
+
+def _owner_kind(item, field, kinds):
+    """The owner kind of one item: "none" or a kind of the Owner decides: line."""
+    if "owner_kind" not in item:
+        raise NoScore(f"{field}.owner_kind", MISSING)
+    kind = item["owner_kind"]
+    if not isinstance(kind, str) or (kind != "none" and kind not in kinds):
+        raise NoScore(f"{field}.owner_kind", NOT_AN_OWNER_KIND)
+    return kind
+
+
+def _verdict(data, entries):
+    """APPROVE or CHANGES; APPROVE holds no blocker and no should item."""
+    if "verdict" not in data:
+        raise NoScore("verdict", MISSING)
+    verdict = data["verdict"]
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
+        raise NoScore("verdict", NOT_A_VERDICT)
+    if verdict == "APPROVE" and any(e.get("label") in REAL_LABELS for e in entries):
+        raise NoScore("verdict", APPROVE_WITH_CATCH)
+    return verdict
+
+
 def names_a_place(text):
     """True when evidence names a file:line or a section of the plan."""
     if SECTION.search(text):
@@ -47,7 +81,14 @@ def names_a_place(text):
 
 
 def check_result(
-    raw: bytes, role: str, open_ids=(), mode="full", prs=(), closed=False
+    raw: bytes,
+    role: str,
+    open_ids=(),
+    mode="full",
+    prs=(),
+    closed=False,
+    legacy=False,
+    kinds=(),
 ) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
@@ -58,7 +99,9 @@ def check_result(
     item <role>:<id>, with one of its two roles. `closed` says the list is
     closed: an improvement whose id is not open and each entry of "later" is a
     later item, which does not lower the counted score; "given" keeps the score
-    the judge wrote.
+    the judge wrote. Each item carries a label and the result a verdict;
+    `legacy` reads a result stored before labels, which may lack both. With
+    `kinds`, the project's Owner decides: line, each item carries "owner_kind".
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -134,6 +177,10 @@ def check_result(
             }
             if not names_a_place(entry["evidence"]):
                 raise NoScore(f"{field}.evidence", NO_PLACE)
+            if not legacy or "label" in item:
+                entry["label"] = _label(item, name, field)
+            if kinds and _owner_kind(item, field, kinds) != "none":
+                entry["owner_kind"] = item["owner_kind"]
             if "needed_for_10" in item:
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
@@ -142,6 +189,10 @@ def check_result(
                 entry["pr"] = item_pr(item, f"{field}.pr", prs)
             seen[item_id] = entry
             items[name].append(entry)
+
+    verdict = None
+    if not legacy or "verdict" in data:
+        verdict = _verdict(data, seen.values())
 
     later = items["later"]
     if closed:
@@ -224,6 +275,8 @@ def check_result(
     }
     if closed:
         out.update(later=later, given=given)
+    if verdict:
+        out["verdict"] = verdict
     return out
 
 
@@ -286,6 +339,61 @@ def ordered_open(st):
     carried = [x for x in items if x[1]["kind"] != "blocking" and x[1]["first"] < last]
     new = [x for x in items if x[1]["kind"] != "blocking" and x[1]["first"] >= last]
     return blocking + carried + new
+
+
+def item_tag(key):
+    role, _, item_id = key.partition(":")
+    return f"[{role} {item_id}]"
+
+
+def owner_waits(st):
+    """The open items, and the later items not settled, of a kind the project's
+    Owner decides: line names, as (key, item): the pull request waits for the
+    owner while there is one."""
+    kinds = owner_kinds(st["switches"])
+    if not kinds or st.get("kind") == "plan":
+        return []
+    out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
+    for entry in st.get("later") or []:
+        if entry.get("done") or entry.get("decided"):
+            continue
+        if entry.get("owner_kind") in kinds:
+            out.append((f"{entry['role']}:{entry['id']}", entry))
+    return out
+
+
+def owner_text(st):
+    """What the stop report says about the Owner decides: line; '' without it."""
+    kinds = owner_kinds(st["switches"])
+    if not kinds or st.get("kind") == "plan":
+        return ""
+    waits = owner_waits(st)
+    if not waits:
+        if not (open_counts(st)[0] or st.get("later")):
+            return ""
+        return f" No open item waits for the owner (Owner decides: {', '.join(kinds)})."
+    tags = ", ".join(f"{item_tag(k)} ({it['owner_kind']})" for k, it in waits)
+    return (
+        f" Waits for the owner: {tags}, a kind the Owner decides: line names; the "
+        "pull request stays open."
+    )
+
+
+OWNER_NEXT = (
+    "ask the owner (the question tool) before anything is filed and record the "
+    "answer with loop.py settle <role> <id> --note <why> and --done (fixed) or "
+    "--issue N (an issue opened for it, in private if it must not be public), then "
+)
+OWNER_AFTER = (
+    "ask the owner (the question tool) and record the answer with loop.py settle "
+    "<role> <id> --note <why> and --issue N (its issue above) or --done (fixed), "
+    "then "
+)
+
+
+def owner_next(st):
+    """The first step of Next: while an item waits for the owner; else ''."""
+    return OWNER_NEXT if owner_waits(st) else ""
 
 
 def field_text(text):
@@ -365,15 +473,20 @@ def fix_next(st):
     agents = st.get("agents", "kit")
     if st["kind"] == "plan":
         who = agent_word(agents, "kit-planner")
-        return f"have {who} fix these items, then loop.py brief."
+        return f"have {who} fix these items, then {BRIEF_WAVE}."
     who = agent_word(agents, "kit-builder")
     if st.get("stack"):
-        return (
-            f"have {who} fix each item on its pull request's branch and commit, "
-            "merge that branch up through the branches above it (never rebase), "
-            "then loop.py brief."
-        )
-    return f"have {who} fix these items and commit, then loop.py brief."
+        return stack_fix_next(who, "fix only its items (on #N) and commit")
+    return f"have {who} fix these items and commit, then {BRIEF_WAVE}."
+
+
+def stack_fix_next(who, work):
+    """The Next words of a stack fix pass: one fixer per pull request."""
+    return (
+        f"one fixer per pull request, bottom first: check out its branch, have "
+        f"{who} {work}, then merge that branch into the next pull request up "
+        f"(never rebase) before the next fixer starts; then {BRIEF_WAVE}."
+    )
 
 
 def plan_handover(st):
@@ -454,9 +567,22 @@ BLOCKED = (
     "options for blocked); then loop.py resume --rounds N, accept or abandon."
 )
 ABANDONED = (
-    "Abandoned: nothing counts as judged. "
-    "Next: loop.py start when the work is to be judged again."
+    "Abandoned: nothing counts as judged. Next: loop.py leftovers lists the "
+    "follow-up issues for the closing report; loop.py start when the work is to "
+    "be judged again."
 )
+
+
+def blocked_line(st):
+    stop = stop_now(st)
+    if not stop:
+        return BLOCKED
+    return (
+        f"STOP: stopped early by {stop['rule']} after round {stop['round']}; the "
+        "fixes since that round are not judged. Next: ask the user (the skill's "
+        "options for blocked); then loop.py resume --note to judge them, accept, or "
+        "abandon to split the work."
+    )
 
 
 def open_counts(st):
@@ -464,18 +590,17 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
-def later_step(st):
-    """The step that opens the later items as issues, or ''."""
-    n = len(st.get("later") or [])
-    if not n:
-        return ""
-    rel = f"docs/loops/{st['name']}/{st['kind']}"
-    return f"open the {count(n, 'later item')} in {rel}/followups.md as issues, "
-
-
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
+
+
+def finish_step(st, left):
+    """The steps that end a finished loop: file what is left, push, finish."""
+    step = "loop.py leftovers --file, " if left else ""
+    if st["kind"] == "plan":
+        return f"{step}loop.py finish, then "
+    return f"{step}push the branch, open its pull request, loop.py finish, then "
 
 
 def done_line(st):
@@ -485,30 +610,27 @@ def done_line(st):
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
-    later = later_step(st)
-    if k:
-        return (
-            f"{head}. Next: loop.py leftovers, file each as an issue, {later}"
-            f"then {after_next(st)}"
-        )
-    if later:
-        return f"{head}. Next: {later}then {after_next(st)}"
-    return f"{head}. Next: {after_next(st)}"
+    left = bool(k or st.get("later"))
+    owner = owner_text(st)
+    steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
+    return f"{head}.{owner} Next: {steps}"
 
 
 def leftovers_next(st):
-    later = later_step(st)
-    if st["kind"] == "plan":
-        return f"loop.py leftovers, file each as an issue, {later}{plan_handover(st)}"
-    return f"loop.py leftovers, file each as an issue, {later}then the acceptance test."
+    return f"{owner_next(st)}{finish_step(st, True)}{after_next(st)}"
 
 
 def budget_line(st):
     k, _ = open_counts(st)
     avg = average_text(st["rounds"][-1]["average"])
+    head = "Budget used: "
+    stop = stop_now(st)
+    if stop:
+        head = f"Stopped early by {stop['rule']} after round {stop['round']}: "
     return (
-        f"Budget used: {count(len(st['rounds']), 'round')}, average {avg}, "
-        f"{count(k, 'item')} left{settled_suffix(st)}. Next: {leftovers_next(st)}"
+        f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
+        f"{count(k, 'item')} left{settled_suffix(st)}.{owner_text(st)} "
+        f"Next: {leftovers_next(st)}"
     )
 
 
@@ -532,6 +654,8 @@ def skipped_line(st):
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
+    if outcome == "blocked" and stop_now(loop.st):
+        return Exit(3, blocked_line(loop.st))
     if outcome == "stalled":
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
@@ -540,7 +664,7 @@ def state_exit(loop):
         return Exit(3, spent_line(loop.st))
     return Exit(
         2,
-        f"Refused: this loop ended ({outcome_words(outcome)}). Next: loop.py status.",
+        f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
     )
 
 
@@ -552,12 +676,18 @@ def closing_line(loop):
         "accepted": accepted_line,
         "skip": skipped_line,
         "spent": spent_line,
+        "blocked": blocked_line,
     }
     if st["outcome"] in lines:
-        return lines[st["outcome"]](st)
-    return {
-        "abandoned": ABANDONED,
-        "stalled": STALLED,
-        "ask": ASK,
-        "blocked": BLOCKED,
-    }[st["outcome"]]
+        line = lines[st["outcome"]](st)
+    else:
+        line = {
+            "abandoned": ABANDONED,
+            "stalled": STALLED,
+            "ask": ASK,
+        }[st["outcome"]]
+    if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
+        # The owner's items still wait behind whatever else stopped the loop.
+        head, sep, tail = line.partition(" Next: ")
+        line = f"{head}{owner_text(st)}{sep}{tail}"
+    return line

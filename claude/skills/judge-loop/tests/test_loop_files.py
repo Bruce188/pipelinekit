@@ -26,6 +26,7 @@ from loop_fixtures import (
     plan_stage,
     play,
     result,
+    with_labels,
 )
 
 # Cleaning, names and reasons --------------------------------------------------
@@ -44,13 +45,15 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
         "check": DIRTY_TEXT,
     }
     data = json.dumps(
-        {
-            "overall": 9,
-            "dimensions": {"fit": 9},
-            "blocking": [],
-            "improvements": [entry],
-            **TIERS,
-        }
+        with_labels(
+            {
+                "overall": 9,
+                "dimensions": {"fit": 9},
+                "blocking": [],
+                "improvements": [entry],
+                **TIERS,
+            }
+        )
     ).encode()
     outs = [sb.judge({"general": data})]
     assert sb.stored("general", n=1).read_bytes() == data
@@ -114,13 +117,15 @@ HOSTILE_RESULTS = {
     "a still_open entry": result(9, still_open=[HOSTILE]),
     "a judge value": result(9, judge=HOSTILE),
     "an id": json.dumps(
-        {
-            "overall": 9,
-            "dimensions": {},
-            "blocking": [],
-            "improvements": [item(HOSTILE)],
-            **TIERS,
-        }
+        with_labels(
+            {
+                "overall": 9,
+                "dimensions": {},
+                "blocking": [],
+                "improvements": [item(HOSTILE)],
+                **TIERS,
+            }
+        )
     ).encode(),
 }
 
@@ -362,7 +367,7 @@ def test_status_and_leftovers_after_budget_used(sb):
     assert status.code == 0, status
     assert status.last.startswith("Budget used:")
     leftovers = sb.run("leftovers")
-    assert leftovers.code == 0, leftovers
+    assert leftovers.code == 3, leftovers
     assert "general I1" in leftovers.out
 
 
@@ -807,6 +812,8 @@ def test_an_accepted_plan_edited_later(sb):
     sb.start_plan()
     assert sb.judge({"general": nine("I1")}, "plan", "p1").code == 1
     assert sb.run("accept", "--note", "ok").code == 0
+    assert sb.run("settle", "general", "I1", "--note", "ok", "--done").code == 0
+    assert sb.run("finish", "--kind", "plan", "--name", "p1").code == 0
     plan = sb.loopdir("plan", "p1")
     (plan / "plan.md").write_text("# Changed later\n")
     sb.change()
@@ -998,7 +1005,7 @@ def test_a_second_start(sb):
     run = sb.run("start", "build")
     assert (run.code, run.last) == (
         2,
-        "Refused: this loop is not finished (open, round 1 of 5). "
+        "Refused: this loop is not finished (open, round 1 of 3). "
         "Next: loop.py status; loop.py accept or abandon ends it.",
     )
     assert sb.judge({"general": 10}).code == 0
@@ -1036,7 +1043,16 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
         assert f"`{dim}`" in parts["Output"], dim
     for key in ("overall", "dimensions", "blocking", "improvements", "still_open"):
         assert f'`"{key}"`' in parts["Output"], key
-    for key in ("id", "problem", "evidence", "fix", "check", "read"):
+    for key in (
+        "id",
+        "label",
+        "verdict",
+        "problem",
+        "evidence",
+        "fix",
+        "check",
+        "read",
+    ):
         assert f'`"{key}"`' in parts["Output"], key
     for key in ("win", "risk", "answers"):
         assert f'`"{key}"`' in parts["Output"], key
@@ -1047,7 +1063,8 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
     ) in output
     for words in (
         "Score in steps of 0.5.",
-        "The score is 10 minus named items: no item, no deduction.",
+        "A request for a test is a nit unless you name a realistic regression",
+        "rare edge cases and polish are always nits.",
         "List every gap now, not the top few.",
         "a `file:line`, or the plan section or criterion it misses.",
         "A dimension the work gives you nothing to judge on gets a 10 and no item.",

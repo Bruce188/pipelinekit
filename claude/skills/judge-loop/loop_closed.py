@@ -21,10 +21,13 @@ BLOCKING_KINDS = (
 )
 CLOSED_HEAD = (
     "The list is closed since round {k}: re-check only your open items below and "
-    f"raise a new blocking item only for {BLOCKING_KINDS}."
+    f'raise a new blocking item (label "blocker") only for {BLOCKING_KINDS}.'
 )
 OPEN_LIST = "Your open items, word for word:"
-EMPTY_LIST = "Your open list is empty: give 10 unless you find a new blocking item."
+EMPTY_LIST = (
+    "Your open list is empty: give 10 unless you find a new blocking item (label "
+    '"blocker").'
+)
 CLOSED_CHANGES = (
     "Start from your open items and the delta. Read the delta once and what it "
     "touches; for a single fact outside it, search first and read those lines. A 10 "
@@ -33,7 +36,8 @@ CLOSED_CHANGES = (
 )
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
-    "improvement, counted in the 50 items. An improvement whose id is not one of "
+    "improvement, labelled should or nit, counted in the 50 items. An improvement "
+    "whose id is not one of "
     "your open items is a later item too. A later item never lowers your score; "
     'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
     "not."
@@ -52,7 +56,8 @@ def closed_asks(path):
         "Answer three things:",
         "1. Which of these items are still open: raise each again under its id and "
         'name it in "still_open"; an item you do not raise again is closed.',
-        f'2. New blocking items, under "blocking": only {BLOCKING_KINDS}.',
+        f'2. New blocking items, under "blocking" with the label "blocker": only '
+        f"{BLOCKING_KINDS}.",
         f'3. Later items, under "later": every other gap. They go to {path} as '
         "follow-ups; they do not lower your score and do not keep the loop open. Do "
         "not repeat what that file holds.",
@@ -91,24 +96,60 @@ def closed_prompt(loop, judge):
 
 
 def add_later(st, judge, entries, n):
-    """Keep a judge's later items in the state, once per role and problem."""
+    """Keep separate IDs for the same problem and new problems under a reused ID.
+
+    A new problem under an ID a later item already has gets the next free
+    `<id>-N`, so that settle and the reports name each one apart; `raised_as`
+    keeps the judge's ID to match a repeat of it.
+    """
     if not entries:
         return
     later = st.setdefault("later", [])
-    have = {(e["role"], e["problem"]) for e in later}
+    have = {(e["role"], e.get("raised_as", e["id"]), e["problem"]): e for e in later}
+    taken = {(e["role"], e["id"]) for e in later}
     for entry in entries:
         if is_combined(judge):
             role, _, bare = entry["id"].partition(":")
         else:
             role, bare = judge, entry["id"]
-        if (role, entry["problem"]) in have:
-            continue
-        have.add((role, entry["problem"]))
-        new = {"round": n, "judge": judge, "role": role, "id": bare}
-        new.update({field: entry.get(field, "") for field in ITEM_FIELDS})
-        if "pr" in entry:
-            new["pr"] = entry["pr"]
-        later.append(new)
+        key = (role, bare, entry["problem"])
+        saved = have.get(key)
+        if saved is None:
+            saved = {"round": n, "judge": judge, "role": role, "id": bare}
+            k = 1
+            while (role, saved["id"]) in taken:
+                k += 1
+                suffix = f"-{k}"
+                saved["id"] = bare[: 20 - len(suffix)] + suffix
+            if saved["id"] != bare:
+                saved["raised_as"] = bare
+            taken.add((role, saved["id"]))
+            saved.update({field: entry.get(field, "") for field in ITEM_FIELDS})
+            if "pr" in entry:
+                saved["pr"] = entry["pr"]
+            later.append(saved)
+            have[key] = saved
+        if "owner_kind" in entry:
+            saved["owner_kind"] = entry["owner_kind"]
+
+
+# A path on a WSL share (\\\\wsl.localhost\\<distro>\\home\\...) and a file URL name
+# the same local folder as the plain path.
+WSL_SHARE = re.compile(
+    r"(?:\\\\|//)wsl(?:\.localhost|\$)[\\/][^\\/\s]+((?:[\\/][^\\/\s\"'`<>|]*)+)",
+    re.I,
+)
+FILE_URL = re.compile(r"file://(?=/)", re.I)
+
+
+def hide_local(text, places):
+    """text with each local folder in places (path, mark) named by its mark."""
+    text = WSL_SHARE.sub(lambda m: m.group(1).replace("\\", "/"), text)
+    text = FILE_URL.sub("", text)
+    for path, mark in places:
+        pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
+        text = re.sub(pattern, mark, text)
+    return text
 
 
 def body_lines(item, places=()):
@@ -118,10 +159,7 @@ def body_lines(item, places=()):
     for field in ("kind", "problem", "evidence", "fix", "check"):
         if field not in item:
             continue
-        text = clean(item[field], MAX_FIELD)
-        for path, mark in places:
-            pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
-            text = re.sub(pattern, mark, text)
+        text = hide_local(clean(item[field], MAX_FIELD), places)
         lines.append(f"    {field}: {text}")
     return lines
 
@@ -204,8 +242,7 @@ def cmd_close(args):
     if st["outcome"] not in UNFINISHED:
         raise Exit(
             2,
-            f"Refused: the loop is {outcome_words(st['outcome'])}. "
-            "Next: loop.py status.",
+            f"Refused: the loop is {outcome_text(st)}. Next: loop.py status.",
         )
     if st.get("closed"):
         raise Exit(
@@ -251,7 +288,7 @@ def cmd_close(args):
     if st["outcome"] != "open":
         after = "loop.py status."
     else:
-        after = fix_next(st) if k else "loop.py brief."
+        after = fix_next(st) if k else f"{BRIEF_WAVE}."
     raise Exit(
         0,
         f"Closed: the list of round {m}; {count(k, 'item')} stay open ({b} blocking), "

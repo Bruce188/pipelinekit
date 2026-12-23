@@ -37,7 +37,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 |------|-------|--------------|
 | `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
-| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on polling loops |
+| `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
 | `session-check.py` | SessionStart `startup`, `resume` | On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming `/kit`. In a project whose last `/garden` run is more than 30 days old, a one-line reminder, at most once in 7 days (`Garden reminder: off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off). On resume, sends Claude a reminder about finished [side sessions](documentation/sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches both off |
@@ -79,12 +79,14 @@ off. Every rule id is in
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 95 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 102 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
-detection, serena vs Grep, the file size limit, a design rule (load `frontend-design` before visual
-work; a project's own design system and the host's rules for the output come
-first; skip it for small fixes inside an existing design), the plan, build,
+detection, serena vs Grep, the file size limit, a new session from a handoff
+file per job (`docs/loops/handoff-<name>.md`) after each loop, stack or phase,
+a design rule (load `frontend-design` before visual work; a project's own
+design system and the host's rules for the output come first; skip it for
+small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
 stay yours), archiving finished side sessions, gardening (friction gets a fix,
@@ -101,7 +103,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop for this project |
-| `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
+| `Judge rounds: N` | The round budget of a plan and of a build (3 by default; at least 5 when `start` gets `--high-risk`) |
+| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round |
+| `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
@@ -109,13 +113,24 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
+| `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
+| `Merges: ask first` | Ask before merging any pull request. This setting also counts in the checkout |
 
-A line counts once it is on the branch pull requests go to. The same lines in
-`~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
+Judge and stack settings count on the branch pull requests go to. The same
+lines in `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both an Opus and a Fable model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
+
+Judges label each item `blocker`, `should` or `nit` and end with a verdict,
+`APPROVE` or `CHANGES`. A loop stops early once a round leaves only nits, after
+two rounds in a row without a blocker or a should, when the fixes after a round
+changed only docs, comments or formatting, or when they added more than 400
+lines; what is open becomes follow-up issues. The rules, and how to turn each
+off, are in `claude/skills/judge-loop/references/stopping.md`. The reviewer
+brief follows the `sol-loop` reviewer rules of
+[t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT).
 
 `ship.py` merges a pull request only once its `judged` gate holds: the
 branch's build loop ended in 10, a used budget or your accept, or
@@ -337,6 +352,8 @@ bash tests/test_install.sh
 bash claude/skills/docs-writer/tests/test_render.sh
 bash claude/skills/docs-writer/tests/test_richness_threshold.sh
 ```
+
+A run of the whole suite (all five folders above, or the repo root) takes a lock in `/tmp`, so a second full run waits for the first, naming the run that holds it, and gives up after `PIPELINEKIT_TEST_LOCK_WAIT` seconds (480 by default). Runs of single files or folders, `-k`/`-m` selections and `--collect-only` take no lock. `PIPELINEKIT_TEST_LOCK` names another lock file.
 
 ## License
 

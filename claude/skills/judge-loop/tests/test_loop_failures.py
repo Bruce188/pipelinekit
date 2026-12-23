@@ -121,12 +121,12 @@ PUT_BACK = re.compile(
     r"put back as they were\. Next: "
 )
 KEEP_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items, then "
+    "loop.py leftovers --dir to keep the open items, file each as an issue, then "
     f"move the folder {FOLDER} away and loop.py start again."
 )
 KEEP_ROUND_ITEMS = (
-    "loop.py abandon, then loop.py leftovers --dir to keep the open items (the "
-    f"refused round's results stay in {FOLDER}/judge/), then move the folder "
+    "loop.py leftovers --dir to keep the open items (the refused round's results "
+    f"stay in {FOLDER}/judge/), file each as an issue, then move the folder "
     f"{FOLDER} away and loop.py start again."
 )
 COPY_ITEMS = (
@@ -190,7 +190,7 @@ def test_a_settle_too_big_to_save_writes_nothing(sb):
     folder = sb.loopdir()
     before = files_of(folder)
     limit_state(sb, len(before["state.json"]))
-    run = sb.run("settle", "general", "I1", "--note", "not needed")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "not needed")
     assert run.code == 2, run
     assert run.last.endswith(f"; {NOTHING_ELSE}. Next: tell the user; {KEEP_ITEMS}")
     assert "refused round" not in run.last, run
@@ -239,7 +239,6 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
     assert sb.run("status").code == 0
     assert f" (the refused round's results stay in {FOLDER}/judge/), " in run.last
     assert (sb.loopdir() / "judge" / "r2_general.json").is_file()
-    assert sb.run("abandon", "--note", "too big").code == 0
     run = sb.run("leftovers", "--dir")
     assert run.code == 0, run
     assert (sb.loopdir() / "leftovers" / "general-I1.md").is_file()
@@ -249,6 +248,7 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
 
 def test_an_abandon_too_big_to_save_points_to_status(sb):
     one_round(sb)
+    sb.filed()
     state = sb.loopdir() / "state.json"
     before = state.read_bytes()
     limit_state(sb, len(before))
@@ -324,8 +324,8 @@ def test_a_round_refused_at_its_save_puts_its_scorecard_back(sb):
     run = sb.run("round")
     assert run.code == 2, run
     assert (
-        "; the saved one is kept and the other file this command changed is put "
-        f"back as it was. Next: tell the user; {KEEP_ROUND_ITEMS}"
+        "; the saved one is kept and the 2 other files this command changed are put "
+        f"back as they were. Next: tell the user; {KEEP_ROUND_ITEMS}"
     ) in run.last, run
     assert files_of(folder) == before
     on.clear()
@@ -480,7 +480,7 @@ EMPTY = [
     ("ask", ("resume", "--note", " "), "the user's answer"),
     ("ask", ("accept", "--note", " "), "the user's answer"),
     ("open", ("abandon", "--note", " "), "the user's answer"),
-    ("open", ("settle", "general", "I1", "--note", " "), "the user's answer"),
+    ("open", ("settle", "--done", "general", "I1", "--note", " "), "the user's answer"),
 ]
 
 
@@ -524,6 +524,7 @@ def test_round_and_status_on_an_ascii_terminal(sb):
     assert run.code == 1, run
     assert "Traceback" not in run.err
     assert "\\u2192" in run.out
+    sb.filed()
     run = sb.command("abandon", "--note", "na\u00efve \u2192 done")
     assert run.code == 0, run
     run = sb.command("status")
@@ -606,19 +607,20 @@ def test_cut_diff_keeps_a_body_at_the_limit():
 
 
 def test_a_long_change_is_cut_in_the_delta(sb):
-    sb.two_judges()
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rules off: growth\n")
     sb.start_build()
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
-    sb.change("app.py", 200, tag="r2")
-    sb.mp.setattr(sys.modules["loop_modes"], "MAX_DIFF", 200)
+    sb.change("app.py", 2000, tag="r2")
+    sb.mp.setattr(sys.modules["loop_inputs"], "HUNKS_CAP", 8000)
     assert sb.run("brief").code == 0
     deltas = sorted((sb.loopdir() / "judge").glob("r2_*.delta.diff"))
     assert deltas
     for path in deltas:
-        body = path.read_bytes().partition(b"\n\n")[2]
-        assert body.startswith(b"diff --git"), path
-        assert body.endswith(CUT) and len(body) == 200 + len(CUT), path
+        data = path.read_bytes()
+        assert b"\ndiff --git" in data and len(data) <= 8000, path
+        assert b"the hunks of app.py are not all here" in data, path
+        assert data.endswith(b'name them in "unread" -----\n'), path
 
 
 LONG = "x" * 400
@@ -710,8 +712,9 @@ def test_status_with_a_result_missing_names_brief(sb):
     assert sb.run("brief").code == 0
     assert sb.save("general", nine("I1")).code == 0
     want = (
-        "loop.py brief prints the briefs of the missing judges again; start them, "
-        "write each answer to its answer file, loop.py save <role>."
+        "write the answer of each missing judge to its answer file, loop.py save "
+        "<role>; resume a judge that died by its agent id; loop.py brief prints "
+        "the briefs of the judges that never started."
     )
     run = sb.run("status")
     assert run.last.endswith(f"Next: {want}"), run
@@ -734,10 +737,14 @@ def test_a_brief_that_waits_for_the_user_says_so_last(sb, row, first):
     )
     sb.change("app.py", 4, tag="r2")
     run = sb.run("brief")
+    if first:
+        assert run.code == 3, run
+        assert run.lines[0] == "waits for the user: owner row [general G1]", run
+        assert run.last.startswith("STOP: 1 decision waits for the user. "), run
+        return
     assert run.code == 0, run
-    lead = "ask the user first (the note above), then " if first else ""
     assert run.last.endswith(
-        f"Next: {lead}start each judge, write its answer to its answer file, "
+        "Next: start each judge, write its answer to its answer file, "
         "loop.py save <role>."
     ), run
 
@@ -776,7 +783,7 @@ def test_leftovers_of_a_loop_on_another_branch_only_reads(sb):
     sb.git("checkout", "-q", "-b", "feat/9-other")
     run = sb.run("leftovers", "--kind", "build", "--name", NAME)
     assert (run.code, run.last) == (
-        0,
+        3,
         "Open: 1 item open (0 blocking), the loop is not finished. "
         "Next: loop.py status.",
     ), run

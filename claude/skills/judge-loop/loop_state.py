@@ -507,6 +507,44 @@ def later_ok(entry, rounds):
     )
 
 
+def is_issue(value):
+    return is_type(value, int) and value > 0
+
+
+def issue_snapshot_ok(record):
+    if not isinstance(record, dict):
+        return False
+    issues, owners = record.get("issues"), record.get("owners", [])
+    return (
+        isinstance(issues, list)
+        and all(is_issue(n) for n in issues)
+        and isinstance(owners, list)
+        and all(is_issue(n) for n in owners)
+        and set(owners) <= set(issues)
+    )
+
+
+def issue_fields_ok(st):
+    """The issue numbers of items and later items, settled done, and the
+    finished record; each optional."""
+    for item in st["items"].values():
+        if "issue" in item and not is_issue(item["issue"]):
+            return False
+        if not is_type(item["settled"].get("done", False), bool):
+            return False
+    for entry in st.get("later") or []:
+        if "issue" in entry and not is_issue(entry["issue"]):
+            return False
+        if not is_type(entry.get("done", False), bool):
+            return False
+    finished = st.get("finished", {"commit": "", "issues": []})
+    return (
+        issue_snapshot_ok(finished)
+        and is_type(finished.get("commit"), str)
+        and ("abandoned_report" not in st or issue_snapshot_ok(st["abandoned_report"]))
+    )
+
+
 def closed_fields_ok(st):
     """The closed list, its later items and the loop's scope; each optional."""
     rounds = len(st["rounds"])
@@ -555,6 +593,8 @@ def stack_fields_ok(st):
         isinstance(waiting, dict)
         and is_type(waiting.get("since"), str)
         and is_type(waiting.get("note"), str)
+        and is_type(waiting.get("until", ""), str)
+        and tokens_ok(waiting.get("fix_tokens"))
     )
 
 
@@ -619,6 +659,36 @@ def sweep_fields_ok(st):
     return len(steps) == 1 or steps[0]["state"] not in ("waiting", "saved")
 
 
+def stop_fields_ok(st):
+    """The labels of items and rounds, the final round choice and the stop rule
+    that ended the loop; each optional."""
+    if any(it.get("label", "nit") not in LABELS for it in st["items"].values()):
+        return False
+    names = (*LABELS, "unlabelled")
+    for rnd in st["rounds"]:
+        labels = rnd.get("labels", {})
+        if not isinstance(labels, dict) or not all(
+            k in names and is_type(v, int) and v >= 0 for k, v in labels.items()
+        ):
+            return False
+    if not is_type(st.get("full_final", True), bool):
+        return False
+    if not is_type(st.get("high_risk", False), bool):
+        return False
+    passed = st.get("passed_stops", [])
+    if not isinstance(passed, list) or not all(r in STOP_RULES for r in passed):
+        return False
+    stop = st.get("stop")
+    return stop is None or (
+        isinstance(stop, dict)
+        and stop.get("rule") in STOP_RULES
+        and is_type(stop.get("round"), int)
+        and stop["round"] >= 1
+        and is_type(stop.get("why"), str)
+        and tokens_ok(stop.get("fix_tokens"))
+    )
+
+
 def tier3_ok(t3):
     """The T3 record: empty, or the round that called T3 and why."""
     if not isinstance(t3, dict):
@@ -666,6 +736,7 @@ def state_ok(st, kind, name, git):
         and NAME.fullmatch(plan_loop["name"])
         and is_type(plan_loop.get("sha256"), str)
         and HEX64.fullmatch(plan_loop["sha256"])
+        and ("issues" not in plan_loop or issue_snapshot_ok(plan_loop))
     ):
         return False
     pending = st["pending"]
@@ -765,6 +836,8 @@ def state_ok(st, kind, name, git):
         and stack_fields_ok(st)
         and budget_fields_ok(st)
         and sweep_fields_ok(st)
+        and stop_fields_ok(st)
+        and issue_fields_ok(st)
     )
 
 
@@ -820,6 +893,14 @@ class Loop:
             old = None
         write_atomic(path, data)
         self.undo.append(("write", path, old))
+
+    def remove(self, sub):
+        """Remove a loop file, retaining its contents until the next save."""
+        old = self.read(sub)
+        if old is not None:
+            path = self.path(sub)
+            path.unlink()
+            self.undo.append(("write", path, old))
 
     def move(self, src, dst):
         """Move a file or folder of the loop, so that put_back can move it back."""
@@ -917,8 +998,9 @@ class Loop:
         rel = show_path(self.rel)
         kept = f" (the refused round's results stay in {rel}/judge/)" if results else ""
         return (
-            "loop.py abandon, then loop.py leftovers --dir to keep the open items"
-            f"{kept}, then move the folder {rel} away and loop.py start again."
+            "loop.py leftovers --dir to keep the open items"
+            f"{kept}, file each as an issue, then move the folder {rel} away and "
+            "loop.py start again."
         )
 
     def check_size(self, after=None):
@@ -999,7 +1081,16 @@ def lenient(loop):
     outcome, branch = st.get("outcome"), st.get("branch")
     if not (is_type(outcome, str) and outcome in OUTCOMES and is_type(branch, str)):
         return None
-    return {"outcome": outcome, "branch": branch}
+    plan_loop = st.get("plan_loop")
+    name = plan_loop.get("name") if isinstance(plan_loop, dict) else None
+    plan_loop = name if is_type(name, str) else ""
+    finished = isinstance(st.get("finished"), dict)
+    return {
+        "outcome": outcome,
+        "branch": branch,
+        "plan_loop": plan_loop,
+        "finished": finished,
+    }
 
 
 def left_out(loops, args):
@@ -1055,10 +1146,13 @@ def pick(ctx, args, command):
             f"Refused: more than one loop is open ({names}). "
             "Next: the same command with --kind and --name.",
         )
-    elif command in ("status", "leftovers") and found:
+    elif command in ("status", "leftovers", "settle", "finish") and found:
         # the branch's own build first: a file time moves with a copied folder
         # or a clock that steps back, so it decides only among the rest
         loop = max(own or found, key=lambda lp: lp.mtime())
+    elif command == "resume" and own:
+        # a loop a stop rule ended can be resumed; cmd_resume refuses the rest
+        loop = max(own, key=lambda lp: lp.mtime())
     if loop is None:
         for lp in damaged:
             lp.load()  # nothing else is meant: the damaged loop may be the one
@@ -1078,7 +1172,7 @@ def chosen(loop):
 
 QUALIFIED = re.compile(
     r"(loop\.py (?:brief|save|round|status|diagnosed|resume|accept|abandon|settle"
-    r"|leftovers|close))"
+    r"|leftovers|close|finish))"
     r"(?![\w-])"
 )
 

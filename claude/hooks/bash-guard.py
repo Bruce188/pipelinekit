@@ -25,14 +25,17 @@ Groups:
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
-  wait   warns only, never logged, about a waiting loop: a `while`/`until`
+  wait   warns only (logged as a warn) about a waiting loop: a `while`/`until`
          loop that sleeps, spins idle on a command or breaks out of `while
-         true`/`until false`, or a `for` loop that sleeps and breaks. The
-         note gives the foreground alternative. Within one run a refusal or
-         a question wins over it. Each `if` entry passes its keyword (`wait
-         sleep`, `wait while`, ...) and warns only about a loop it owns, so a
-         line gets one note. On its own it refuses no command (unreadable
-         hook input is still refused).
+         true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
+         by `exit` or `return` counts as breaking. A `for` loop that sleeps
+         but never breaks (a counted batch) gets no warning. The note gives
+         the foreground alternative. Within one run a refusal or a question
+         wins over it. Each `if` entry passes its keyword (`wait sleep`,
+         `wait while`, ...) and warns only about a loop it owns: the first of
+         those words that starts a command of the line, `sleep` when none
+         does. So a line gets one note. On its own it refuses no command
+         (unreadable hook input is still refused).
 
 Destructive-but-legitimate git (reset --hard, clean -f, push --force,
 branch -D, checkout/restore .) is handled by native `permissions.ask` rules,
@@ -774,6 +777,7 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
 
 # A waiting loop: a `while`/`until` loop that sleeps, spins idle on a command or
 # breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks.
+EXITS = {"break", "exit", "return"}
 LOOP_KEYWORDS = {"if", "then", "elif", "else", "fi", "{", "}", "!"}
 IDLE = {":", "true", "echo", "printf"}
 FOREVER = {"while": {"true", ":"}, "until": {"false"}}
@@ -781,11 +785,12 @@ WAIT_ENTRIES = ("sleep", "while", "until", "for")
 MASK = str.maketrans("$`", "\x01\x02")
 UNMASK = str.maketrans("\x01\x02", "$`")
 WAIT_NOTE = (
-    "This command waits in a sleep or polling loop, which holds the tool call"
-    " or spends a call on every check. The foreground alternative: run the"
-    " long command itself (the test suite, the build, `gh run watch`)"
-    " in the foreground with a timeout of at most 10 minutes (600000 ms)."
-    " [wait.poll-loop]"
+    "Warning only, the command runs. This command is a waiting loop (a sleep"
+    " or polling loop), which holds the tool call or spends a call on every"
+    " check. The foreground alternative: run the long command itself (the test"
+    " suite, the build, `gh run watch`) in the foreground with a timeout of at"
+    " most 10 minutes (600000 ms). If it needs longer, run the same blocking"
+    " command again rather than sleeping. [wait.poll-loop]"
 )
 
 
@@ -810,13 +815,16 @@ def mask_single_quoted(cmd: str) -> str:
     return "".join(out)
 
 
-def segments(cmd: str) -> list[tuple[list[str], list[str], list[str]]]:
+def segments(
+    cmd: str, bodies: list[tuple[str, bool]]
+) -> list[tuple[list[str], list[str], list[str]]]:
     """The simple commands of a line in order, keywords kept, redirects dropped.
 
     Each comes with the text a heredoc or here-string feeds to its stdin, and
     the bodies of its unquoted heredocs, whose substitutions this shell runs.
+    `bodies` holds the heredocs of the outer lines, whose markers a
+    substitution keeps; this line's heredocs are added to it.
     """
-    bodies: list[tuple[str, bool]] = []
 
     def keep(m: re.Match) -> str:
         head, _, rest = m.group(0).partition("\n")
@@ -852,60 +860,58 @@ def segments(cmd: str) -> list[tuple[list[str], list[str], list[str]]]:
 def waits(kind: str, cond: list[str], body: list[str]) -> bool:
     """Whether a loop is a waiting loop (see above); `while read` loops do work."""
     if kind == "for":
-        return "sleep" in body and "break" in body
+        return "sleep" in body and bool(EXITS & set(body))
     if "read" in cond:
         return False
     if "sleep" in cond + body:
         return True
     if cond and set(cond) <= FOREVER[kind]:
-        return "break" in body and "read" not in body
+        return bool(EXITS & set(body)) and "read" not in body
     return set(body) <= IDLE and bool(set(cond) - {"true", "false", ":"})
 
 
-def poll_loop(cmd: str, depth: int = 0) -> str:
+def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
     """The `if` entry that owns the first waiting loop of the line, or "".
 
     The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
     heredoc or here-string fed to a shell's stdin, or a substitution outside
-    single quotes (an unquoted heredoc body included). A loop that opens a
-    top-level command starting with `while`, `until` or `for` is owned by that
-    entry, the outermost open loop owns what is found inside it, and `sleep`
-    owns the rest. Each open loop is a frame [kind, part, {part: command
-    names}, owner]; `do` moves from the condition (or a for head) to the
-    body, `done` judges it, and its `break` stays with it.
+    single quotes (an unquoted heredoc body included). The owner is the first
+    of `sleep`, `while`, `until` and `for` that starts a command of the line
+    itself, in reading order, and `sleep` when none does. Each open loop is a
+    frame [kind, part, {part: command names}]; `do` moves from the condition
+    (or a for head) to the body, `done` judges it, and its exits stay with it.
     """
     if depth > 5:
         return ""
     frames: list[list] = []
-    for seg, fed, expanded in segments(cmd):
+    first = ""
+    found = False
+    bodies = list(outer)
+    for seg, fed, expanded in segments(cmd, bodies):
+        if found and first:
+            return first
         inner = [
             m.group(1) or m.group(2) or ""
             for t in seg + expanded
             for m in SUBST.finditer(t)
         ]
-        size = len(seg)
         while seg:
             word = seg[0]
-            lead = depth == 0 and len(seg) == size and word in WAIT_ENTRIES
-            owner = word if lead else "sleep"
+            if depth == 0 and not first and word in WAIT_ENTRIES:
+                first = word
             if word in ("while", "until"):
-                frames.append(
-                    [word, "cond", {"cond": [], "head": [], "body": []}, owner]
-                )
+                frames.append([word, "cond", {"cond": [], "head": [], "body": []}])
             elif word in ("for", "select"):
-                frames.append(
-                    ["for", "head", {"cond": [], "head": [], "body": []}, owner]
-                )
+                frames.append(["for", "head", {"cond": [], "head": [], "body": []}])
                 seg = []
                 break
             elif word == "do" and frames:
                 frames[-1][1] = "body"
             elif word == "done" and frames:
-                kind, _, parts, own = frames.pop()
-                if waits(kind, parts["cond"], parts["body"]):
-                    return frames[0][3] if frames else own
+                kind, _, parts = frames.pop()
+                found = found or waits(kind, parts["cond"], parts["body"])
                 if frames:
-                    names = [n for n in parts["cond"] + parts["body"] if n != "break"]
+                    names = [n for n in parts["cond"] + parts["body"] if n not in EXITS]
                     frames[-1][2][frames[-1][1]] += names
             elif word not in LOOP_KEYWORDS:
                 break
@@ -920,9 +926,12 @@ def poll_loop(cmd: str, depth: int = 0) -> str:
             inner.append(argv[argv.index("-c") + 1])
         elif name in SHELLS and reads_stdin_code(argv):
             inner += fed
-        if any(poll_loop(text.translate(UNMASK), depth + 1) for text in inner):
-            return frames[0][3] if frames else "sleep"
-    return ""
+        if not found and any(
+            poll_loop(text.translate(UNMASK), depth + 1, tuple(bodies))
+            for text in inner
+        ):
+            found = True
+    return (first or "sleep") if found else ""
 
 
 def polls(cmd: str) -> str:
@@ -1040,6 +1049,7 @@ def main() -> int:
     owner = polls(cmd) if "wait" in groups else ""
     entry = sys.argv[2:3] if sys.argv[1:2] == ["wait"] else []
     if owner and entry in ([], [owner]):
+        record("warn", "wait.poll-loop", "a waiting loop", data)
         hook = {"hookEventName": "PreToolUse", "additionalContext": WAIT_NOTE}
         print(json.dumps({"systemMessage": WAIT_NOTE, "hookSpecificOutput": hook}))
     return 0

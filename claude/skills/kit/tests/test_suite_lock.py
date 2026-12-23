@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -54,29 +55,21 @@ def pytest_collection_modifyitems(config, items):
 """
 
 
-def runs(tmp_path, *argsets, timeout=60):
-    """Start one pytest run per set of arguments at once: (start, end) each."""
+def start(tmp_path, *argsets, lock=None, **env_extra):
+    """Start one pytest run per set of arguments at once."""
     (tmp_path / "probe.py").write_text(textwrap.dedent(PROBE))
     env = dict(
         os.environ,
         PYTHONPATH=str(tmp_path),
         PROBE_OUT=str(tmp_path),
         PROBE_RUNS=str(len(argsets)),
-        PIPELINEKIT_TEST_LOCK=str(tmp_path / "suite.lock"),
+        PIPELINEKIT_TEST_LOCK=str(lock or tmp_path / "suite.lock"),
+        **env_extra,
     )
-    cmd = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-q",
-        "-p",
-        "probe",
-        "-p",
-        "no:cacheprovider",
-    ]
-    procs = [
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "probe"]
+    return [
         subprocess.Popen(
-            [*cmd, NO_FILES, *args],
+            [*cmd, "-p", "no:cacheprovider", NO_FILES, *args],
             cwd=REPO,
             env=env,
             stdout=subprocess.PIPE,
@@ -85,31 +78,150 @@ def runs(tmp_path, *argsets, timeout=60):
         )
         for args in argsets
     ]
+
+
+def finish(procs, timeout=60):
+    """(return code, output) of each run."""
     try:
-        for p in procs:
-            out, _ = p.communicate(timeout=timeout)
-            assert p.returncode in (0, 5), out
+        outs = [p.communicate(timeout=timeout)[0] for p in procs]
+        return [(p.returncode, out) for p, out in zip(procs, outs, strict=True)]
     finally:
         for p in procs:
             p.kill()
             p.wait()
+
+
+def runs(tmp_path, *argsets, timeout=60, **kw):
+    """Run them at once: the (start, end) of each run's tests, and its output."""
+    results = finish(start(tmp_path, *argsets, **kw), timeout)
+    for code, out in results:
+        assert code in (0, 5), out
     lines = (tmp_path / "runs.jsonl").read_text().splitlines()
-    return sorted(json.loads(ln) for ln in lines)
+    return sorted(json.loads(ln) for ln in lines), [out for _, out in results]
 
 
 def test_a_second_full_run_waits_for_the_first(tmp_path):
-    first, second = runs(tmp_path, SUITE, SUITE)
+    (first, second), outs = runs(tmp_path, SUITE, SUITE)
     assert first[1] <= second[0], f"the full runs overlapped: {first} {second}"
+    waited = [o for o in outs if "Another full test run (pid " in o]
+    assert len(waited) == 1, outs
+    assert f"holds {tmp_path / 'suite.lock'}; this one starts when it ends" in waited[0]
+
+
+def hold(path, holder=""):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)  # as if a full run were going
+    os.write(fd, holder.encode())
+    return fd
 
 
 def test_part_of_the_suite_takes_no_lock(tmp_path):
-    fd = os.open(tmp_path / "suite.lock", os.O_RDWR | os.O_CREAT, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX)  # as if a full run were going
+    fd = hold(tmp_path / "suite.lock")
     try:
-        (run,) = runs(tmp_path, SUITE[:3])
+        ((run,), _) = runs(tmp_path, SUITE[:3], timeout=15)
+    except subprocess.TimeoutExpired:
+        pytest.fail("a partial run waited for the lock")
     finally:
         os.close(fd)
     assert run[1] > run[0]
+
+
+def test_a_waiting_run_names_the_holder_even_with_capture_off(tmp_path):
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock, "pid 4242, started then, in somewhere")
+    (proc,) = start(
+        tmp_path, [*SUITE, "-p", "no:capture"], PIPELINEKIT_TEST_LOCK_WAIT="30"
+    )
+    # Free the lock only once the run says it waits, however slow its start.
+    out = ""
+    while "Another full test run" not in out and (line := proc.stdout.readline()):
+        out += line
+    os.close(fd)
+    ((code, rest),) = finish([proc])
+    out += rest
+    assert code in (0, 5), out
+    assert (
+        f"Another full test run (pid 4242, started then, in somewhere) holds {lock}"
+        in out
+    )
+    assert "AttributeError" not in out
+    assert lock.read_text().startswith("pid ")  # the run wrote itself in
+    assert "pid 4242" not in lock.read_text()
+
+
+def test_a_holder_that_has_not_written_its_line_yet_is_still_named(
+    tmp_path, monkeypatch
+):
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock)  # the lock is taken, the line is not there yet
+    conftest = root_conftest()
+    said = []
+
+    def sleep(_):
+        if said:
+            os.close(fd)
+        else:
+            os.pwrite(fd, b"pid 4242, started now, in here", 0)
+
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK", str(lock))
+    monkeypatch.setattr(conftest, "full_run", lambda config: True)
+    monkeypatch.setattr(conftest, "say", lambda config, line: said.append(line))
+    monkeypatch.setattr(conftest, "time", SimpleNamespace(**vars(time)))
+    conftest.time.sleep = sleep
+    conftest.pytest_configure(SimpleNamespace())
+    conftest.pytest_unconfigure(None)
+    assert len(said) == 1, said
+    assert "Another full test run (pid 4242, started now, in here) holds" in said[0]
+
+
+def test_a_wait_gives_up_at_its_limit_and_names_the_lock(tmp_path):
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock)
+    try:
+        began = time.monotonic()
+        ((code, out),) = finish(
+            start(tmp_path, SUITE, PIPELINEKIT_TEST_LOCK_WAIT="1"), timeout=30
+        )
+    finally:
+        os.close(fd)
+    assert code not in (0, 5), out
+    assert time.monotonic() - began < 20
+    assert f"waiting for the test lock {lock}" in out
+    assert "or set PIPELINEKIT_TEST_LOCK_WAIT to wait longer" in out
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-1", "x", ""])
+def test_a_wait_limit_that_is_not_a_usable_number_falls_back_to_480(value, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK_WAIT", value)
+    assert root_conftest().wait_limit() == 480.0
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK_WAIT", "0")
+    assert root_conftest().wait_limit() == 0.0
+
+
+@pytest.mark.parametrize("make", ["missing", "symlink", "shared", "foreign"])
+def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
+    target = tmp_path / "target"
+    target.write_text("keep")
+    lock = tmp_path / "suite.lock"
+    if make == "missing":
+        lock = tmp_path / "missing" / "dir" / "x.lock"
+        want = "running without it. Set PIPELINEKIT_TEST_LOCK to a writable file."
+    elif make == "symlink":
+        lock.symlink_to(target)
+        want = "running without it. Set PIPELINEKIT_TEST_LOCK to a writable file."
+    elif make == "shared":
+        lock.write_text("")
+        lock.chmod(0o666)
+        want = "is not yours alone (owner or mode); running without it."
+    else:  # a file of the user's that is no lock: never overwritten
+        lock.write_text("keep me")
+        lock.chmod(0o600)
+        want = "holds other data; running without it."
+    _, (out,) = runs(tmp_path, SUITE, lock=lock)
+    assert want in out and str(lock) in out
+    assert target.read_text() == "keep"
+    if make == "foreign":
+        assert lock.read_text() == "keep me"
 
 
 def test_the_suite_is_the_folders_ci_runs():

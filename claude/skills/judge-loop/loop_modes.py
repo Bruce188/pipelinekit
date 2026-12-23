@@ -3,13 +3,11 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
 from fractions import Fraction
 
-from loop_hunks import unmoved
 from loop_results import *
 
 ROW = re.compile(
@@ -36,10 +34,6 @@ NAME_NOTE = (
     "write areas/<new name>.md"
 )
 AREA_NAME = re.compile(r"[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*")
-WAIT_NOTE = (
-    "note: {items} {verb} for the user. Ask in one batch and record the answers "
-    "(questions.md, loop.py settle) before the judges run."
-)
 
 
 def work_id(pending):
@@ -312,9 +306,7 @@ def counting_rows(st, rows, role):
 
 
 def print_notes(st, rows):
-    """The notes before the first brief of a round: missing rows, waiting items.
-    True when items wait for the user."""
-    waiting = set()
+    """The notes before the first brief of a round: the missing rows."""
     form = ROW_FORM
     for key, item in st["items"].items():
         if not effective_open(item):
@@ -326,14 +318,6 @@ def print_notes(st, rows):
             row = form.format(n=len(st["rounds"]), key=key_text)
             say(f"note: no changes.md row for [{key_text}]{row}")
             form = ""
-        if any(r[3] == "owner" for r in mine):
-            waiting.add(key)
-    if waiting:
-        k = len(waiting)
-        say(
-            WAIT_NOTE.format(items=count(k, "item"), verb="waits" if k == 1 else "wait")
-        )
-    return bool(waiting)
 
 
 # Diffs ------------------------------------------------------------------------
@@ -360,41 +344,6 @@ def diff_text(ctx, base, head):
     out.append("")
     body = ctx.git.capped("diff", *DIFF_FLAGS, base, head, limit=MAX_DIFF)
     return "\n".join(out).encode() + b"\n" + cut_diff(body)
-
-
-HUNKS_HEAD = (
-    "# Moved lines are left out: {kept} of {total} changed lines kept. "
-    "The full diff: {full}"
-)
-
-
-def hunks_text(ctx, base, head, full):
-    """hunks.patch: the diff of base..head with five lines of context, without
-    the lines that only moved; its first line names the full diff."""
-    body = ctx.git.capped("diff", *DIFF_FLAGS, "-U5", base, head, limit=MAX_DIFF)
-    patch, kept, total = unmoved(body[:MAX_DIFF])
-    first = HUNKS_HEAD.format(kept=kept, total=total, full=full)
-    out = first.encode() + b"\n" + patch
-    if len(body) > MAX_DIFF:
-        out += DIFF_CUT
-    return out
-
-
-def write_delta(loop, role, n):
-    """The delta of a changes judge: since the last round that read its roles."""
-    st = loop.st
-    m = last_seen(st, role)
-    if loop.kind == "build":
-        data = diff_text(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD")
-    else:
-        old = loop.text(f"plan.r{m}.md").splitlines(keepends=True)
-        new = loop.text("plan.md").splitlines(keepends=True)
-        data = cut_diff(
-            "".join(difflib.unified_diff(old, new, f"plan.r{m}.md", "plan.md")).encode(
-                "utf-8"
-            )
-        )
-    loop.write(f"judge/r{n}_{role}.delta.diff", data)
 
 
 # Tokens and the scorecard -----------------------------------------------------

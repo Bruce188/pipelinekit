@@ -225,7 +225,23 @@ def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
     ) in text
 
 
-# The same words in the ship skill: tests/test_skill_text.py there.
+def test_the_builder_hands_on_what_is_left_to_a_fresh_fixer():
+    text = flat(parts("kit-builder.md")[1])
+    for words in (
+        "At about 150 tool calls, finish the current item, write its rows (in "
+        "`changes.md`, or its `## Fixed` line in `sweep.md`) and return what is "
+        "left, so a fresh fixer takes the rest.",
+        "A fix that changes more than 200 lines of one file gets its own fresh "
+        "fixer: when one comes up beside other items, fix those, then return it "
+        "with what is left; handed it alone, fix it.",
+        "In a stack your brief holds the items of one pull request, on its "
+        "checked-out branch: fix only those; the session merges the branch up.",
+        "Those two stops are the one exception to fixing the whole list: an "
+        "item you return keeps its place in the order for the fresh fixer.",
+    ):
+        assert words in text, words
+
+
 FOREGROUND_RULE = (
     "in the foreground with a timeout of at most 10 minutes; never sleep, "
     "poll or end the turn to wait for your own background job."
@@ -320,7 +336,10 @@ def test_the_judge_reads_what_its_brief_names():
         "by its heading, number or quoted name (`plan.md ## Steps`, `criterion 2`). "
         "An answer with an item that names none of these is refused.",
         'Before you give a 10, read the whole work again and answer "read": "full".',
-        "Your score is 10 minus named items",
+        "Label every item. `blocker`: an acceptance criterion is not met",
+        "A request for a test is a nit. It is a should only when you name a "
+        "realistic regression",
+        'End with `"verdict"`: `APPROVE` when you raise no blocker and no should',
         "List every gap you can find in this round, not the top few.",
         "Score in steps of 0.5.",
         "When your brief names the last counted results for your roles, they are "
@@ -411,13 +430,15 @@ def test_the_judge_answer():
         "improvements",
         "still_open",
         "read",
+        "verdict",
         "win",
         "risk",
         "answers",
     }
+    assert answer["verdict"] in ("APPROVE", "CHANGES")
     assert answer["win"] in ("H", "M", "L") and answer["risk"] in ("L", "M", "H")
     assert set(answer["answers"]) == {"win", "risk", "complexity"}
     assert 0 <= answer["overall"] < 10
     assert answer["overall"] * 2 == int(answer["overall"] * 2)
     for item in answer["blocking"] + answer["improvements"]:
-        assert {"id", "problem", "evidence", "fix", "check"} <= set(item)
+        assert {"id", "label", "problem", "evidence", "fix", "check"} <= set(item)

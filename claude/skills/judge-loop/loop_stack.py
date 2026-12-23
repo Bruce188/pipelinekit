@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from loop_modes import *
+from loop_inputs import *
 
 # The cap of one stack (STACK_MAX_PRS pull requests and these lines), so that
 # a judge's input stays bounded. Past it the stack splits: the part above is
@@ -47,16 +47,20 @@ STACK_READ = (
     "below. Read {rel}/stack.md first: it lists each pull request, its issue, its "
     "branch and its hunks file; for a pull request judged before, that file holds "
     "only its own changes since then. A full brief reads the whole change all "
-    "the same: {rel}/hunks.patch holds it, against the base of the stack."
+    "the same, from the hunks file it names, against the base of the stack. "
+    "Past 240 kB a hunks file is cut, and the test files' hunks stand apart in "
+    "the files its first lines name."
 )
 STACK_ITEMS = (
     'Every item names the pull request it belongs to: "pr", one of {prs}. '
     "Its fix goes on that pull request's branch."
 )
 FIX_RULE = (
-    "Every item names its pull request. Its fix is committed on that pull "
-    "request's branch and merged up through the branches above it, bottom first; "
-    "never rebased or force pushed."
+    "Every item names its pull request. A fix pass starts one fixer per pull "
+    "request, bottom-up and one after another: each fixes only its own pull "
+    "request's items, on that branch, and the branch is merged into the next pull "
+    "request up before the next fixer starts; never rebased or force pushed. A fix "
+    "that changes more than 200 lines of one file gets its own fresh fixer."
 )
 
 
@@ -423,6 +427,7 @@ def own_changes(ctx, old, head, below, base, m):
         f"^{below}",
         f"^{base}",
         "--",
+        *kept_specs(ctx, base, head),
         limit=MAX_DIFF,
     )
     first = (
@@ -469,8 +474,12 @@ def write_stack(loop, n, work):
         else:
             since = f"rewritten since round {last['n']}" if old else "new"
             start = ctx.git.out("merge-base", below_sha, head, ok=(0, 1))
-            data = hunks_text(ctx, start or below_sha, head, full)
-        loop.write(rel, data)
+            hunks = Hunks(ctx, start or below_sha, head, full)
+            data = None
+        if data is None:
+            write_hunks(loop, rel, hunks, bool(st.get("final")))
+        else:
+            write_kinds(loop, rel, {"code": data})
         rows.append(
             f"| {k} | #{entry['pr']} | #{entry['issue']} | {entry['branch']} | "
             f"{show_branch(below_name)} | {loop.rel}/{rel} | {since} |"
@@ -490,6 +499,8 @@ def write_stack(loop, n, work):
         "round |",
         "|---|---|---|---|---|---|---|",
         *rows,
+        "",
+        f"Heads this input was built for: {heads_text(st, heads)}",
         "",
         f"Criteria: {loop.rel}/criteria.md, one section per issue.",
         f"Items: {STACK_ITEMS.format(prs=prs)}",
@@ -525,7 +536,8 @@ def waiting_line(st):
     waiting = st.get("waiting")
     if not waiting:
         return ""
-    return f"Waiting since {clean(waiting['since'])}: {clean(waiting['note'])}"
+    until = f" until {clean(waiting['until'])}" if waiting.get("until") else ""
+    return f"Waiting since {clean(waiting['since'])}{until}: {clean(waiting['note'])}"
 
 
 def cmd_wait(args):
