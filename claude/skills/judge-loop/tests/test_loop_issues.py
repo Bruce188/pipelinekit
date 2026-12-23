@@ -558,7 +558,7 @@ def test_the_write_hook_checks_the_live_loop_and_report(sb):
     assert edit.returncode == 2
 
 
-@pytest.mark.parametrize("flags", [(), ("--file",)])
+@pytest.mark.parametrize("flags", [("--file",)])
 def test_numeric_plan_name_on_main_files_labelled_linked_issues(sb, flags):
     sb.git("checkout", "-q", "main")
     name = "395-demo"
@@ -849,13 +849,16 @@ def test_bare_leftovers_lists_other_branch_gaps_without_filing(sb):
     assert not creates(sb)
 
 
-def test_automatic_filing_lists_previous_and_new_issue_numbers(sb):
+def test_filing_lists_previous_and_new_issue_numbers(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1")}).code == 1
     assert sb.run("accept", "--note", "later").code == 0
     (sb.loopdir() / "questions.md").write_text("Q: export?\nLater: yes\nIssue: #42\n")
     fake_gh(sb)
     run = sb.run("leftovers")
+    assert run.code == 3 and "Next: loop.py leftovers --file" in run.last, run
+    assert creates(sb) == []
+    run = sb.run("leftovers", "--file")
     assert run.code == 0 and "#42" in run.out and "#100" in run.out, run
     assert len(creates(sb)) == 1
 
@@ -979,7 +982,7 @@ def test_filing_a_new_question_after_abandon_checks_and_refreshes_the_report(sb)
     (sb.loopdir() / "questions.md").write_text("Q: Which delimiter?\n")
     fake_gh(sb)
     (sb.bin / "gh.assignees").write_text("other")
-    run = sb.run("leftovers")
+    run = sb.run("leftovers", "--file")
     assert run.code == 3 and "#100" in run.out and "assign" in run.out, run
     assert not (sb.loopdir() / "stop-report.md").exists()
     (sb.bin / "gh.assignees").write_text("owner")
@@ -1076,3 +1079,20 @@ def test_a_question_not_asked_yet_is_not_answered(sb, command, answer):
     (sb.loopdir() / "questions.md").write_text(f"Q: What delimiter?\nA: {answer}\n")
     run = sb.run(command)
     assert run.code == 3 and "question 1" in run.out, run
+
+
+def test_leftovers_file_one_opens_one_checklist_issue_for_all(sb):
+    sb.start_build()
+    sb.judge({"general": nine("I1", "I2")})
+    assert sb.run("accept", "--note", "good enough").code == 0
+    fake_gh(sb)
+    assert sb.run("leftovers", "--one").code == 2
+    run = sb.run("leftovers", "--file", "--one")
+    assert run.code == 0, run
+    made = creates(sb)
+    assert len(made) == 1 and made[0][3] == "Follow-ups of #1: 2 items"
+    st = sb.state()
+    assert [st["items"][k]["issue"] for k in ("general:I1", "general:I2")] == [100, 100]
+    body = made[0][made[0].index("--body-file") + 1]
+    with open(body) as fh:
+        assert "- [ ] open item [general I2]" in fh.read()

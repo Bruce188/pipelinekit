@@ -141,23 +141,45 @@ def test_a_stack_patch_leaves_rendered_pages_out(sb):
 @pytest.mark.parametrize(
     "path, attributes",
     [
-        ("package-lock.json", ""),
-        ("web/yarn.lock", ""),
         ("gen/api.py", "gen/** linguist-generated\n"),
         ("data/blob.txt", "*.txt -diff\n"),
     ],
 )
-def test_lockfiles_and_marked_files_are_left_out(sb, path, attributes):
-    if attributes:
-        sb.write(".gitattributes", attributes)
+def test_files_the_base_marks_generated_are_left_out(sb, path, attributes):
+    sb.on_base(".gitattributes", attributes)
+    sb.git("merge", "-q", "--no-edit", "main")
     sb.write(path, "generated line\n")
     sb.start_build()
     assert sb.run("brief").code == 0
     patch = (sb.loopdir() / "hunks.patch").read_text()
     assert "generated line" not in patch and "+line 0" in patch
-    line = f"# Lockfiles and files marked generated left out: {path}"
+    line = f"# Files marked generated left out: {path}"
     assert line in patch.split("\n"), patch
     assert "generated line" in (sb.loopdir() / "judge" / "r1.diff").read_text()
+
+
+@pytest.mark.parametrize(
+    "path, attributes, on_base",
+    [
+        ("package-lock.json", "", False),
+        ("web/yarn.lock", "", False),
+        ("gen/api.py", "gen/** linguist-generated\n", False),
+        ("auth/secrets.py", "auth/** linguist-generated\n", True),
+    ],
+    ids=["lockfile", "nested lockfile", "marked by the work", "sensitive"],
+)
+def test_lockfiles_and_files_the_work_marks_stay_in_the_hunks(
+    sb, path, attributes, on_base
+):
+    if attributes:
+        (sb.on_base if on_base else sb.write)(".gitattributes", attributes)
+        if on_base:
+            sb.git("merge", "-q", "--no-edit", "main")
+    sb.write(path, "generated line\n")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    patch = (sb.loopdir() / "hunks.patch").read_text()
+    assert "+generated line" in patch and "generated left out" not in patch
 
 
 def test_a_delta_leaves_rendered_pages_out_and_is_cut(sb):

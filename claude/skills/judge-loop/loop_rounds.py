@@ -378,6 +378,8 @@ def cmd_brief(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    if not st["pending"] and st.get("held"):
+        held_check(loop, briefing=True)
     if not st["pending"] and stop_at_budget(loop):
         loop.save()
         say(cost_line(st, ahead=False))
@@ -1007,6 +1009,9 @@ def cmd_round(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    if not st["pending"] and st.get("held"):
+        held_check(loop, briefing=False)
+        raise Exit(0, closing_line(loop))
     if not st["pending"]:
         after = "status" if st["rounds"] and open_counts(st)[0] else "brief"
         raise Exit(2, f"Refused: no round is briefed. Next: loop.py {after}.")
@@ -1019,6 +1024,7 @@ def cmd_round(args):
     rnd = st["rounds"][-1]
     rnd["labels"] = label_counts(st)
     if not final_line and not was_final:
+        rescope(loop)
         stop_after_round(st)
     t3_line, escalated = tier3_step(loop, results)
     if loop.kind == "build" and st["outcome"] in ("done", "budget"):
@@ -1030,8 +1036,7 @@ def cmd_round(args):
     unfiled = unfiled_work(loop) if st["outcome"] == "done" else []
     if unfiled:
         hold_unfiled(loop, unfiled)
-        st["outcome"], st["final"] = "open", False
-        st["budget"] = max(st["budget"], rnd["n"] + 1)
+        hold_plan(loop, rnd)
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
@@ -1049,9 +1054,7 @@ def cmd_round(args):
     if stop_now(st):
         say(stop_line(st))
     if unfiled:
-        say_unfiled(loop, unfiled)
-        n = count(len(unfiled), "line")
-        raise Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel))
+        raise left_out_hold(loop, unfiled)
     if outcome in ("done", "budget"):
         if outcome == "budget":
             say_unfiled(loop, unfiled_work(loop))

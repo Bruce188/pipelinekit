@@ -156,6 +156,16 @@ def may_stop(st):
     return not scope_ten(st)
 
 
+def rescope(loop):
+    """A build whose diff has come to touch a Judge to 10 path since start is
+    judged to 10 from then on, so no stop rule can end it."""
+    st = loop.st
+    if loop.kind == "build" and not scope_ten(st) and st.get("base_sha"):
+        scope = loop_scope(loop.ctx, st["base"], "build", st["base_sha"])
+        if scope["to"] == "ten":
+            st["scope"] = scope
+
+
 def rule_on(st, rule):
     """A rule the project did not turn off and the user did not go past."""
     return rule not in rules_off(st["switches"]) and rule not in (
@@ -269,6 +279,8 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
     always for growth, and for docs-only while a blocker or should is open. The
     reason, or ''."""
     st = loop.st
+    if loop.kind == "build" and not st["pending"]:
+        rescope(loop)
     if loop.kind != "build" or st["pending"] or moved or not may_stop(st):
         return ""
     growth, docs = rule_on(st, "growth"), rule_on(st, "docs-only")

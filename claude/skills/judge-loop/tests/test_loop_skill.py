@@ -870,7 +870,8 @@ def test_the_leftovers_row_names_the_flag():
         for line in skill().splitlines()
         if line.startswith(f"| `{LOOP} leftovers`")
     )
-    assert "`--file` opens the issues with gh" in row
+    assert "lists the follow-ups; `--file` opens an issue for each with gh" in row
+    assert "`--one`" in row
     assert "`--dir`" in row
     assert "the follow-ups and their issues" in row
 
@@ -1171,3 +1172,14 @@ def test_the_skill_names_the_model_of_each_judge():
     log = repo_text("CHANGELOG.md")
     unreleased = log.split("## Unreleased", 1)[1].split("\n## ", 1)[0]
     assert "judged by" in unreleased
+
+
+def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
+    template = (Path(__file__).resolve().parents[3] / "CLAUDE.md.template").read_text()
+    tokens = template.split("## Spending tokens", 1)[1].split("\n## ", 1)[0]
+    assert "`docs/loops/handoff-<name>.md`" in tokens
+    for part in ("the state", "the open pull requests", "the run ids", "the next step"):
+        assert part in tokens
+    assert "Do not start a new job in a session that has already compacted" in tokens
+    last = [line for line in skill().splitlines() if line.startswith("13. ")][0]
+    assert "`docs/loops/handoff-<name>.md`" in last

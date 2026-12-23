@@ -578,6 +578,7 @@ def test_status_json_without_a_loop(sb):
     assert json.loads(run.out) == {
         "outcome": "none",
         "next": "loop.py start plan --name <issue>-<slug> or loop.py start build.",
+        "unbuilt_plans": [],
     }
 
 

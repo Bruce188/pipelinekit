@@ -12,7 +12,7 @@ For a plan loop, judge whether the plan's steps match the criteria one to one.
 - `criteria_coverage`: each criterion is addressed by the work
 - `focus`: no unrelated change or unasked-for feature is mixed in
 - `size`: the change is as small as the criteria allow
-- `follow_ups`: work left out is filed: each `## Left out` line carries `(#N)`
+- `follow_ups`: work left out is filed: each `## Left out` line carries `(#N)`, and in a build each `- followup:` row of changes.md does too
 
 ## A 10 means
 

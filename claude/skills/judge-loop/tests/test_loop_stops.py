@@ -454,6 +454,16 @@ def test_a_judge_to_10_loop_never_stops_early(sb):
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
 
 
+def test_a_build_that_comes_to_touch_a_judge_to_10_path_never_stops_early(sb):
+    sb.on_base("CLAUDE.md", "Judge to 10: `secret.py`\n")
+    sb.start_build()
+    assert sb.state()["scope"]["to"] == "cap"
+    sb.change("secret.py", 2, tag="late")
+    run = sb.judge({"general": result(9, improvements=[nit("I1")])})
+    assert run.code == 1 and run.last.startswith("Fix: 1 item"), run
+    assert sb.state()["scope"]["to"] == "ten"
+
+
 def test_a_project_turns_every_rule_off(sb):
     sb.on_base("CLAUDE.md", "Judge rules off: all\n")
     run = sb.start_build()

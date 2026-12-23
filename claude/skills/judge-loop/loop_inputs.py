@@ -71,7 +71,7 @@ HUNKS_HEAD = (
     "The full diff: {full}"
 )
 GENERATED_LINE = "# Generated files left out (rendered from {source}/): {names}"
-MARKED_LINE = "# Lockfiles and files marked generated left out: {names}"
+MARKED_LINE = "# Files marked generated left out: {names}"
 TESTS_APART = "# Test files left out: the hunks are over {cap}; {where}"
 TESTS_WHERE = (
     "the judge of the tests reads them in {tests}, the other judges whose role "
@@ -130,15 +130,15 @@ def rendered(ctx, head):
     return ctx.git.code("cat-file", "-e", f"{head}:{DOCS_SOURCE}") == 0
 
 
-def marked_generated(ctx, head, names):
+def marked_generated(ctx, base, names):
     """The names .gitattributes marks linguist-generated or -diff, read from the
-    judged commit (from the checkout with a git older than 2.40)."""
+    judged base, so the work cannot hide its own lines; none with a git older
+    than 2.40. A sensitive path is never hidden."""
     out = set()
+    names = [n for n in names if not is_sensitive(n)]
     for i in range(0, len(names), ATTR_BATCH):
         args = ("-z", "linguist-generated", "diff", "--", *names[i : i + ATTR_BATCH])
-        proc = ctx.git.run("check-attr", "--source", head, *args, ok=None)
-        if proc.returncode:
-            proc = ctx.git.run("check-attr", *args, ok=None)
+        proc = ctx.git.run("check-attr", "--source", base, *args, ok=None)
         if proc.returncode:
             return out
         fields = os.fsdecode(proc.stdout).split("\0")
@@ -157,7 +157,7 @@ def generated_names(ctx, base, head):
         pages = diff_names(ctx, base, head, globs)
     shown = set(pages)
     rest = [n for n in diff_names(ctx, base, head, (".",)) if n not in shown]
-    marked = marked_generated(ctx, head, rest)
+    marked = marked_generated(ctx, base, rest)
     others = [n for n in rest if n.rsplit("/", 1)[-1] in LOCKFILES or n in marked]
     return pages, others
 
@@ -174,7 +174,9 @@ class Hunks:
 
     def __init__(self, ctx, base, head, full):
         self.full = full
-        self.pages, self.marked = generated_names(ctx, base, head)
+        self.pages, made = generated_names(ctx, base, head)
+        # Lockfiles stay: a dependency change is the security judge's to read.
+        self.marked = [n for n in made if n.rsplit("/", 1)[-1] not in LOCKFILES]
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
