@@ -1,10 +1,10 @@
 """One full run of the kit's tests at a time.
 
-A run that covers the whole suite (the four folders CI runs, or the repo
-root) takes an exclusive lock on a file of the user's in /tmp (the system
-temp folder where there is none), whatever TMPDIR says, so a second full run
-waits for the first instead of running beside it. Runs of a
-few files, `-k`/`-m` selections and `--collect-only` take no lock.
+A run that covers the whole suite (the folders CI runs, or the repo root)
+takes an exclusive lock on a file of the user's in /tmp (the system temp
+folder where there is none), whatever TMPDIR says, so a second full run
+waits for the first instead of running beside it. Runs of a few files,
+`-k`/`-m` selections and `--collect-only` take no lock.
 `PIPELINEKIT_TEST_LOCK` names another lock file. Stdlib only; where there is
 no `fcntl` (Windows) nothing is locked.
 """
@@ -26,6 +26,7 @@ SUITE = (
     "claude/skills/kit/tests",
     "claude/skills/ship/tests",
     "claude/skills/judge-loop/tests",
+    "claude/skills/garden/tests",
 )
 _held: list[int] = []
 

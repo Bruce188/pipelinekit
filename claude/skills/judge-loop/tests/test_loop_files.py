@@ -15,6 +15,7 @@ from loop_fixtures import (
     ROLES_DIR,
     SHA_A,
     SHIP_PY,
+    TIERS,
     brief_of,
     item,
     load,
@@ -50,6 +51,7 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
                 "dimensions": {"fit": 9},
                 "blocking": [],
                 "improvements": [entry],
+                **TIERS,
             }
         )
     ).encode()
@@ -121,6 +123,7 @@ HOSTILE_RESULTS = {
                 "dimensions": {},
                 "blocking": [],
                 "improvements": [item(HOSTILE)],
+                **TIERS,
             }
         )
     ).encode(),
@@ -282,7 +285,7 @@ def test_fallback_from_the_start(sb):
     sb.criteria()
     run = sb.run("brief")
     above, prompt = brief_of(run, sb.state()["panel"][0], 1)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0] == (
         f"Read `{sb.agents / 'kit-judge.md'}` and follow it as your instructions."
     )
@@ -759,6 +762,13 @@ BAD_STATES = {
         outcome="skip", skip={"reason": "x", "files": 1, "lines": 1}
     ),
     "a skip outcome without a record": lambda st: st.update(outcome="skip"),
+    "a pending model as text": lambda st: st.update(
+        pending={**PENDING, "models": {"general": "opus"}}
+    ),
+    "a round t3 as text": lambda st: st["rounds"][0].update(t3="x"),
+    "a round model gpt": lambda st: st["rounds"][0].update(
+        models={"general": {"model": "gpt", "why": "x"}}
+    ),
 }
 
 
@@ -1022,7 +1032,7 @@ def sections(text):
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-@pytest.mark.parametrize("role", loop.ROLES)
+@pytest.mark.parametrize("role", loop.ALL_ROLES)
 def test_a_role_file_names_its_dimensions_and_the_output(role):
     text = (ROLES_DIR / f"{role}.md").read_text()
     parts = sections(text)
@@ -1044,7 +1054,13 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
         "read",
     ):
         assert f'`"{key}"`' in parts["Output"], key
+    for key in ("win", "risk", "answers"):
+        assert f'`"{key}"`' in parts["Output"], key
     output = " ".join(parts["Output"].split())
+    assert (
+        "Low risk means the exact diff can ship as it is; green CI alone is never "
+        "a reason for low risk."
+    ) in output
     for words in (
         "Score in steps of 0.5.",
         "A request for a test is a nit unless you name a realistic regression",
@@ -1058,6 +1074,14 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
     assert "1,500 lines or 50,000 bytes" in output
     assert parts["A 10 means"].strip()
     assert len(text.splitlines()) <= 40
+
+
+def test_the_strongest_role_raises_only_what_makes_the_work_wrong():
+    text = (ROLES_DIR / "strongest.md").read_text()
+    dims = re.findall(r"^- `([a-z_]+)`: \S", sections(text)["Dimensions"], re.M)
+    assert dims == ["correctness", "security", "data_loss", "money"]
+    assert "test gaps and polish" in " ".join(text.split())
+    assert "on the strongest model" not in text
 
 
 # slug -------------------------------------------------------------------------

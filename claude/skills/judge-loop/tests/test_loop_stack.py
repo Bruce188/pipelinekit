@@ -188,13 +188,14 @@ def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     sb.change("b.py", 5, tag="fixed")
     run = sb.run("brief")
     assert run.code == 0, run
-    judges = ", ".join(loop.COMBINED)
+    # a judge at 10 next to a blocker is a T3 case: the strongest joins
+    judges = ", ".join([*loop.COMBINED, "strongest"])
     assert f"Panel of round 2: combined ({judges})" in run.lines
     first = loop.COMBINED[0]
     run = sb.save(first, result(9, improvements=["tests:I2"]))
     assert run.code == 3, run
     assert sb.save(first, result(9, improvements=[item("tests:I2", pr=22)])).code == 0
-    for judge in loop.COMBINED[1:]:
+    for judge in [*loop.COMBINED[1:], "strongest"]:
         assert sb.save(judge, result(10)).code == 0
     run = sb.run("round")
     assert run.code == 1, run

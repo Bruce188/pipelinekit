@@ -15,7 +15,7 @@ import loop_state
 from loop_closed import *
 from loop_usage import *
 
-# The judges' model; the sweep never runs on it.
+# The strongest judge's model (kit-strong-judge); the sweep never runs on it.
 JUDGE_MODEL = "fable"
 BUILDER_FALLBACK = "opus"
 STEP_WORDS = {"first": "before round 1", "final": "before the final round"}

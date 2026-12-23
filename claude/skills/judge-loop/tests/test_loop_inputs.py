@@ -250,7 +250,7 @@ def test_past_the_cap_a_file_too_big_gives_way_to_the_small_ones(sb):
     cut = patch.rstrip(b"\n").rsplit(b"\n", 1)[-1].decode()
     assert cut == (
         f"----- cut here at {loop.size_text(loop.HUNKS_CAP)}: the hunks of "
-        f'a_big.py are not all here. Read them in {REL}/judge/r1.diff, or '
+        f"a_big.py are not all here. Read them in {REL}/judge/r1.diff, or "
         'answer "read": "part" and name them in "unread" -----'
     )
     assert not (sb.loopdir() / "hunks-tests.patch").exists()

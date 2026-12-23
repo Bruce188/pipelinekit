@@ -68,6 +68,7 @@ def status_data(loop):
                 "panel": panel_of(st, r),
                 "scores": r["scores"],
                 "modes": r.get("modes", {}),
+                "models": r.get("models", {}),
                 "read": r.get("read", {}),
                 "skipped": r.get("skipped", {}),
                 "tokens": r.get("tokens", {}),
@@ -86,6 +87,7 @@ def status_data(loop):
         "waiting": st.get("waiting") or {},
         "stack": st.get("stack") or {},
         "pending_modes": pending.get("modes", {}) if pending else {},
+        "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
@@ -142,6 +144,7 @@ def cmd_status(args):
         say(line)
         if labels_line(rnd):
             say(labels_line(rnd))
+        say(judged_line(st, rnd))
     if waiting_line(st):
         say(waiting_line(st))
     if st["pending"]:

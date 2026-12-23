@@ -90,7 +90,7 @@ def show_branch(name):
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|stacks|owner decides):[ \t]*(.*?)[ \t]*",
+    r"|high risk|second family|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -100,6 +100,8 @@ KEYS = {
     "judge rules off": "Judge rules off",
     "judge growth": "Judge growth",
     "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
     "stacks": "Stacks",
     "owner decides": "Owner decides",
 }
@@ -156,6 +158,12 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):

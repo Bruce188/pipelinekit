@@ -1,5 +1,6 @@
 """check.py: a healthy install passes and each way it can break is reported."""
 
+import fnmatch
 import json
 import os
 import re
@@ -357,6 +358,7 @@ def test_installed_agents_pass(kit):
     for name in check_py.KIT_AGENTS:
         assert f"[pass] agent: {name}" in out
     assert "[pass] kit-judge.md only reads" in out
+    assert "[pass] kit-strong-judge.md only reads" in out
     assert "[pass] kit-sweeper.md only reads" in out
 
 
@@ -489,6 +491,19 @@ def test_judge_with_a_folded_description_still_only_reads(kit):
     rc, out = check(kit, "--quick", "--verbose")
     assert rc == 0, out
     assert "[pass] kit-judge.md only reads" in out
+
+
+def test_strong_judge_that_may_do_more_than_read(kit):
+    judge = kit["home"] / "agents" / "kit-strong-judge.md"
+    text = judge.read_text()
+    judge.write_text(text.replace(JUDGE_TOOLS_LINE, "tools: Read, Grep, Glob, Bash\n"))
+    rc, out = check(kit, "--quick")
+    assert rc == 1
+    assert (
+        "[fail] kit-strong-judge.md does not have the kit's tools line "
+        "(Read, Grep, Glob): run the installer"
+    ) in out
+    assert "[fail] kit-judge.md" not in out
 
 
 def test_judge_tools_line_outside_the_frontmatter_does_not_count(kit):
@@ -675,6 +690,81 @@ def test_repository_with_its_own_hooks_path(kit, tmp_path):
     assert "[warn] this repository sets its own core.hooksPath (.husky)" in out
 
 
+HIGH_RISK_INFO = (
+    "[info] High risk: claude/hooks/, scripts/install.sh (CLAUDE.md:1; the judge "
+    "loop reads it from the base branch)"
+)
+
+
+def repo_with(kit, tmp_path, text):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=kit["env"])
+    (tmp_path / "CLAUDE.md").write_text(text)
+    return tmp_path
+
+
+@pytest.mark.parametrize("flags", [(), ("--quick",)])
+def test_the_project_high_risk_line_is_shown(kit, tmp_path, flags):
+    repo = repo_with(kit, tmp_path, "High risk: claude/hooks/, scripts/install.sh\n")
+    rc, out = check(kit, *flags, cwd=repo)
+    assert rc == 0, out
+    assert HIGH_RISK_INFO in out
+
+
+def test_the_project_second_family_line_is_shown(kit, tmp_path):
+    repo = repo_with(kit, tmp_path, "# Project\n\nSecond family: Codex\n")
+    rc, out = check(kit, "--quick", cwd=repo)
+    assert rc == 0, out
+    assert (
+        "[info] Second family: codex (CLAUDE.md:3; the judge loop reads it from the "
+        "base branch)"
+    ) in out
+
+
+@pytest.mark.parametrize(
+    "text", ["```\nHigh risk: claude/hooks/\n```\n", "# Project\n", "High risk:\n"]
+)
+def test_no_project_line_shows_nothing(kit, tmp_path, text):
+    repo = repo_with(kit, tmp_path, text)
+    rc, out = check(kit, "--quick", cwd=repo)
+    assert rc == 0, out
+    assert "High risk" not in out
+    _, plain = check(kit, "--quick", cwd=kit["root"])
+    assert out.count("[warn]") == plain.count("[warn]")
+    assert out.count("[fail]") == plain.count("[fail]")
+
+
+def test_outside_a_repository_no_project_line_is_shown(kit, tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("High risk: a.py\n")
+    rc, out = check(kit, "--quick", cwd=tmp_path)
+    assert rc == 0, out
+    assert "High risk" not in out
+
+
+def test_the_kit_names_its_own_high_risk_paths():
+    lines = [
+        line
+        for line in (REPO / "CLAUDE.md").read_text().splitlines()
+        if line.startswith("High risk: ")
+    ]
+    assert len(lines) == 1
+    for path in (
+        "claude/hooks/bash-guard.py",
+        "claude/config/never-stage.txt",
+        "claude/git-hooks/",
+        "claude/skills/ship/ship_gates.py",
+        "claude/skills/ship/ship_judged.py",
+        "claude/skills/ship/ship_base.py",
+        "claude/agents/",
+        "claude/skills/judge-loop/loop*.py",
+    ):
+        assert path in lines[0].removeprefix("High risk: ").split(", ")
+    # Every file that decides whether T3 runs or which model it starts on.
+    for name in ("tiers", "rounds", "start", "text", "state"):
+        path = f"claude/skills/judge-loop/loop_{name}.py"
+        assert (REPO / path).is_file()
+        assert fnmatch.fnmatchcase(path, "claude/skills/judge-loop/loop*.py")
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -705,6 +795,7 @@ def test_json_report(kit):
         "drift",
         "probe",
         "environment",
+        "project",
         "update",
         "activity",
     }
@@ -761,6 +852,7 @@ def test_manifest_describes_the_install(kit):
         "agents/kit-planner.md",
         "agents/kit-builder.md",
         "agents/kit-judge.md",
+        "agents/kit-strong-judge.md",
         "agents/kit-sweeper.md",
     ):
         assert rel in files

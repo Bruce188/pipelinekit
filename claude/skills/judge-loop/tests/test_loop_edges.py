@@ -142,7 +142,8 @@ def test_status_lists_judges_in_panel_order(sb):
     run = sb.judge({j: nine(f"{loop.covers(j)[1]}:I1") for j in loop.COMBINED})
     assert run.code in (1, 3), run
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
-    shown = [line for line in sb.run("status").lines if line.startswith("r")]
+    lines = sb.run("status").lines
+    shown = [x for x in lines if x.startswith("r") and " judged by: " not in x]
     assert shown[:2] == card
     for line, panel in zip(card, (loop.FULL_PANEL, loop.COMBINED), strict=True):
         judges = line.split(" | ")[1].split(", ")

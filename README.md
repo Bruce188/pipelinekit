@@ -4,7 +4,7 @@
 [![CI](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml/badge.svg)](https://github.com/Bruce188/pipelinekit/actions/workflows/ci.yml)
 
 A small Claude Code config kit. It contains guard hooks, permission rules,
-global git hooks, a few skills, four agents, a short `CLAUDE.md` template, and
+global git hooks, a few skills, five agents, a short `CLAUDE.md` template, and
 an installer that copies them into `~/.claude` while leaving everything else in that
 directory alone.
 
@@ -16,7 +16,10 @@ the [CHANGELOG](CHANGELOG.md).
 
 One thing it adds is the judge loop: a change that is more than a small fix is
 planned and built on Opus (`kit-planner`, `kit-builder`) and scored by
-fresh Fable judges (`kit-judge`) until it reaches 10 out of 10. The
+fresh Opus judges (`kit-judge`) until it reaches 10 out of 10. The strongest
+model, Fable (`kit-strong-judge`), judges only when the judges disagree, the
+risk is medium or high, the change touches a high-risk path, or it is a
+release PR. The
 `judge-loop` skill runs it, and the "Plan, build, judge" section of the
 `CLAUDE.md` template makes it the rule. See [Plan, build, judge](#plan-build-judge).
 
@@ -37,7 +40,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on polling loops |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.sh` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
-| `session-check.py` | SessionStart `startup` | Quick self-check when a session starts: silent when the install is healthy, one line naming `/kit` when something is broken. Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it off |
+| `session-check.py` | SessionStart `startup`, `resume` | On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming `/kit`. In a project whose last `/garden` run is more than 30 days old, a one-line reminder, at most once in 7 days (`Garden reminder: off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off). On resume, sends Claude a reminder about finished [side sessions](documentation/sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches both off |
 
 ### Git hooks
 
@@ -70,12 +73,13 @@ off. Every rule id is in
 | `frontend-design` | Visual design guidance, loaded before building or reshaping anything a person looks at: app or site UI, HTML pages and Artifacts, `docs-writer` snippets, charts and dashboards. From [`anthropics/skills`](https://github.com/anthropics/skills), unchanged, under Apache-2.0 (see its `SOURCE.md`) |
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
-| `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again, then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Fable judges score the plan and the build until each gets 10 out of 10, within a round budget. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
+| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `garden` | Run as `/garden`: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's `CLAUDE.md` and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through `ship`. `/garden report` stops after the report. `garden.py` keeps its record in `docs/garden/` (local, on the never-stage list) |
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 89 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 102 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a new session from a handoff
@@ -85,7 +89,8 @@ design system and the host's rules for the output come first; skip it for
 small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
-stay yours), and the deploy CLIs.
+stay yours), archiving finished side sessions, gardening (friction gets a fix,
+a pattern is fixed at its cause, `/garden` reports first), and the deploy CLIs.
 The installer renders it to `~/.claude/CLAUDE.md`.
 
 ### Plan, build, judge
@@ -103,6 +108,8 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
+| `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
+| `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
@@ -112,7 +119,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 Judge and stack settings count on the branch pull requests go to. The same
 lines in `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
-replaces held one. The loop needs both a Fable and an Opus model; an account
+replaces held one. The loop needs both an Opus and a Fable model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 
@@ -135,14 +142,15 @@ before the update with
 
 ### Agents
 
-The installer puts four agents into `~/.claude/agents/`, and the `judge-loop`
+The installer puts five agents into `~/.claude/agents/`, and the `judge-loop`
 skill starts them:
 
 | Agent | Model | What it does |
 |-------|-------|--------------|
 | `kit-planner` | Opus | Writes the plan of a change and fixes the judges' items in it; it reads and writes files and runs nothing |
 | `kit-builder` | Opus | Builds the judged plan on the work branch, failing test first, runs the checks, commits, and fixes the judges' items |
-| `kit-judge` | Fable | Scores a plan or a build from one angle; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-judge` | Opus | Scores a plan or a build from one angle, with win and risk; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-strong-judge` | Fable | The same judge on the strongest model, started only on disagreement, medium or high risk, a high-risk path or a release PR |
 | `kit-sweeper` | Opus | Lists the slips in the work for the builder to fix before the first judge round; its tools are `Read`, `Grep` and `Glob` only |
 
 ### MCP servers
@@ -169,8 +177,9 @@ bash scripts/install.sh            # add --no-serena to skip serena, --git-hooks
 You can safely run the installer again to update. It:
 
 1. copies the hooks, git hooks, skills, the agents `kit-planner` (Opus),
-   `kit-builder` (Opus), `kit-judge` (Fable, read-only), `kit-sweeper` (Opus,
-   read-only) and `config/never-stage.txt` into `~/.claude`, overwriting them in place without
+   `kit-builder` (Opus), `kit-judge` (Opus, read-only), `kit-strong-judge`
+   (Fable, read-only), `kit-sweeper` (Opus, read-only) and
+   `config/never-stage.txt` into `~/.claude`, overwriting them in place without
    moving the directory. A copy of your own under
    `~/.claude/skills/frontend-design`, or an agent file of your own with one of
    the four names, that differs from the kit's is moved to
@@ -182,8 +191,8 @@ You can safely run the installer again to update. It:
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
    one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:`, `Judges:` or `Stacks:` line, it names the line: add it again, or put
-   it in the project's `CLAUDE.md`;
+   `Judge rounds:`, `Judges:`, `Second family:`, `High risk:` or `Stacks:` line, it
+   names the line: add it again, or put it in the project's `CLAUDE.md`;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
@@ -199,6 +208,12 @@ You can safely run the installer again to update. It:
 
 Start a new session after the install: Claude Code loads agents when a session
 starts.
+
+After pulling a kit with the tiered judge review, run the installer again and
+start a new session: until then `loop.py` refuses every loop with
+`agents/kit-strong-judge.md is not installed`. A judge loop left open across
+the upgrade needs its judges asked again: an answer written from an old brief
+has no `win`, `risk` or `answers` and is no score.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -230,7 +245,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, four agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, five agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](CHANGELOG.md) lists every removed file.
 
@@ -326,7 +341,7 @@ python3 claude/skills/docs-writer/render.py   # renders every docs-source/*.md; 
 ```bash
 for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks
 python3 -m pytest claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests \
-  claude/skills/judge-loop/tests
+  claude/skills/judge-loop/tests claude/skills/garden/tests
 bash tests/test_install.sh
 bash claude/skills/docs-writer/tests/test_render.sh
 bash claude/skills/docs-writer/tests/test_richness_threshold.sh

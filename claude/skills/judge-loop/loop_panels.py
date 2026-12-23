@@ -30,18 +30,28 @@ def is_combined(judge):
     return judge in COMBINED
 
 
+def core(judges):
+    """The judges a panel kind is told by: all but codex and the T3 judge."""
+    return [judge for judge in judges if judge not in EXTRA_ROLES]
+
+
+def extras(st):
+    """Codex and the T3 judge: on the loop's panel, they judge every round."""
+    return [judge for judge in st["panel"] if judge in EXTRA_ROLES]
+
+
 def combines(st):
     """True for a loop of the full panel, chosen by size or by --panel full: its
     rounds after round 1 run combined judges. The six roles a Judges: line chose keep
     their judges every round."""
     return (
-        set(st.get("panel", ())) == set(FULL_PANEL)
+        set(core(st.get("panel", ()))) == set(FULL_PANEL)
         and st.get("panel_reason") != JUDGES_LINE
     )
 
 
 def panel_kind(judges):
-    judges = list(judges)
+    judges = core(judges)
     if judges == list(COMBINED):
         return "combined"
     if set(judges) == set(FULL_PANEL):
@@ -53,7 +63,9 @@ def panel_kind(judges):
 
 def judges_of(st, kind):
     """The judges of a panel kind in this loop; the loop's panel by default."""
-    return list(COMBINED) if kind == "combined" else list(st["panel"])
+    if kind == "combined":
+        return list(COMBINED) + extras(st)
+    return list(st["panel"])
 
 
 def wants_full_final(st):
@@ -66,10 +78,11 @@ def wants_full_final(st):
 def next_judges(st):
     """The judges of the next round: the loop's panel in round 1; the combined
     judges after it in a full-panel loop, and the full panel again in the final
-    round when the loop was started with --full-final."""
+    round when the loop was started with --full-final. Codex and the T3 judge on
+    the loop's panel judge every round."""
     final = st.get("final") and wants_full_final(st)
     if combines(st) and st["rounds"] and not final:
-        return list(COMBINED)
+        return list(COMBINED) + extras(st)
     return list(st["panel"])
 
 

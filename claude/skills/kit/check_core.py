@@ -235,7 +235,7 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md and kit-sweeper.md may only read."""
+    """kit-judge.md, kit-strong-judge.md and kit-sweeper.md may only read."""
     for name in READ_ONLY_AGENTS:
         check_reads_only(c, name)
 

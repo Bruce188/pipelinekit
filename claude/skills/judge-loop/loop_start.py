@@ -20,7 +20,7 @@ from loop_state import *
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|stacks|owner decides):[ \t]*(.*?)[ \t]*",
+    r"|high risk|second family|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -30,6 +30,8 @@ KEYS = {
     "judge rules off": "Judge rules off",
     "judge growth": "Judge growth",
     "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
     "stacks": "Stacks",
     "owner decides": "Owner decides",
 }
@@ -68,6 +70,12 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
@@ -447,7 +455,36 @@ class Size:
             self.reason = f"auto: {lines} in {count(self.files, 'file')}"
 
 
+def second_family(switches):
+    """The entry of a `Second family: codex` line, from a dict or a stored list."""
+    entries = switches.values() if isinstance(switches, dict) else switches
+    for entry in entries:
+        if entry["key"] == "Second family":
+            return entry
+    return None
+
+
+def check_codex(switches, base, tail):
+    entry = second_family(switches)
+    if entry and not shutil.which("codex"):
+        where = show_branch(base) if base else "the base branch"
+        raise Exit(
+            3,
+            f"STOP: Second family: codex is set ({entry['where']}) and codex is not "
+            "installed; the loop never runs another model in its place or with fewer "
+            "judges. Next: tell the user: install Codex, or take the line out of "
+            f"CLAUDE.md on {where}, then {tail}",
+        )
+
+
 def choose_panel(kind, forced, switches, size):
+    panel, reason = base_panel(kind, forced, switches, size)
+    if second_family(switches):
+        panel.append("codex")
+    return panel, reason
+
+
+def base_panel(kind, forced, switches, size):
     if forced == "single":
         return ["general"], "--panel single"
     if forced == "full":
@@ -895,6 +932,7 @@ def new_state(**fields):
         "outcome": "open",
         "commit": "",
         "skip": {},
+        "tier3": {},
     }
     st.update(fields)
     return st
@@ -968,6 +1006,7 @@ def cmd_start(args):
     panel, reason = choose_panel(kind, forced, switches, size)
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
+    check_codex(switches, base, "the same command.")
     budget = start_budget(switches, args.high_risk)
     full_final = args.full_final or "combined-final" in rules_off(switches)
     if stack:
@@ -1061,14 +1100,17 @@ def cmd_start(args):
     say(f"Agents: {args.agents}")
     if args.agents == "fallback":
         say(FALLBACK_SENTENCE)
+    if "codex" in panel:
+        say(CODEX_SENTENCE)
     j = len(panel)
     if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
-        runs += f"{len(COMBINED)} in each round between; at most "
-        runs += f"{count(budget, 'round')} and one final round after them"
+        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round between; "
+        runs += f"at most {count(budget, 'round')} and one final round after them"
     elif combines(loop.st):
-        runs = f"{j} judge runs in round 1, {len(COMBINED)} in each round after "
-        runs += f"it; at most {count(budget, 'round')}"
+        runs = f"{j} judge runs in round 1, "
+        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round after it; "
+        runs += f"at most {count(budget, 'round')}"
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
