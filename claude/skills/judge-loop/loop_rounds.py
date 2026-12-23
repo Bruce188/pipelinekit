@@ -12,6 +12,7 @@ import loop_state
 import loop_tiers  # noqa: F401 - binds the module: loop.loop_tiers
 from loop_closed import *
 from loop_stack import *
+from loop_sweep import *
 from loop_tiers import *
 
 # brief ------------------------------------------------------------------------
@@ -380,6 +381,8 @@ def cmd_brief(args):
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
+    if not st["pending"]:
+        sweep_gate(loop, work, agents)
     areas = read_areas(loop)
     rows = change_rows(loop)
     waiting = False

@@ -59,7 +59,7 @@ test ! -e "$T/win"
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
-for a in kit-planner kit-builder kit-judge kit-strong-judge; do
+for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
   grep -qF "$a" <<<"$help"
 done
 
@@ -67,10 +67,12 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
 grep -qF '[install] copied 10 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
-grep -qF "[install] copied $n_skills skills, 4 agents, " "$T/install2.out"
+n_agents="$(sed -n 's/^KIT_AGENTS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
+[ "$n_agents" = 5 ]
+grep -qF "[install] copied $n_skills skills, $n_agents agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
 [ "$(tail -n 1 "$T/install2.out")" = \
-  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)" ]
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ]
 
 python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
@@ -141,7 +143,7 @@ test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
 test -f "$CLAUDE_HOME/agents/other.md"
 [ "$(cat "$CLAUDE_HOME/agents/other.md")" = "mine" ]
-for a in kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md; do
+for a in kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md kit-sweeper.md; do
   test -f "$CLAUDE_HOME/agents/$a"
   test ! -L "$CLAUDE_HOME/agents/$a"
   cmp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
@@ -291,7 +293,7 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home passed verify" >&2; exit 1; }
   [ "$rc" -ne 0 ] || { echo "test_install: a failed verification exited 0 in the $3 home" >&2; exit 1; }
   [ "$(tail -n 1 "$T/$3.out")" = \
-    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge)" ] ||
+    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
     { echo "test_install: no closing line after a failed verification in the $3 home" >&2; exit 1; }
   grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
     { echo "test_install: no warning for the $3 home" >&2; exit 1; }

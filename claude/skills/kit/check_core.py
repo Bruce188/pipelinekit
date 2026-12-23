@@ -235,13 +235,13 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """Each judge agent may only read: the kit's keys only, and one tools
-    line."""
-    for name in ("kit-judge.md", "kit-strong-judge.md"):
-        check_one_judge(c, name)
+    """kit-judge.md, kit-strong-judge.md and kit-sweeper.md may only read."""
+    for name in READ_ONLY_AGENTS:
+        check_reads_only(c, name)
 
 
-def check_one_judge(c: Check, name: str) -> None:
+def check_reads_only(c: Check, name: str) -> None:
+    """An agent that may only read: the kit's keys only, and one tools line."""
     path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing

@@ -694,7 +694,7 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>The judge loop is not the old pipeline back. It is one helper, four agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.</p>
+<p>The judge loop is not the old pipeline back. It is one helper, five agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.</p>
 <p>The <a href="https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md">CHANGELOG</a> lists every removed file.</p>
 <h2 id="upgrade-steps">Upgrade steps</h2>
 <p>The 0.0.1 installer copied the whole kit into <code>~/.claude</code>. The new installer
@@ -739,8 +739,8 @@ rm<span class="w"> </span>-f<span class="w"> </span>hooks/<span class="o">{</spa
 <code>rules/</code> or <code>modes/</code>. It also prunes <code>settings.json</code> hook entries whose script
 you just deleted, removes the old guard hooks and skills it replaced (only
 unmodified copies), and asks whether to enable the global git hooks.</p>
-<p>It installs the judge loop's four agents, <code>kit-planner</code>, <code>kit-builder</code>,
-<code>kit-judge</code> and <code>kit-strong-judge</code>, into <code>~/.claude/agents/</code>; other files in that folder are left
+<p>It installs the judge loop's five agents, <code>kit-planner</code>, <code>kit-builder</code>,
+<code>kit-judge</code>, <code>kit-strong-judge</code> and <code>kit-sweeper</code>, into <code>~/.claude/agents/</code>; other files in that folder are left
 alone. It replaces <code>~/.claude/CLAUDE.md</code> with the kit's own, so a
 <code>Judge loop:</code>, <code>Judge rounds:</code>, <code>Judges:</code>, <code>Second family:</code>, <code>High risk:</code> or <code>Stacks:</code> line you kept there is dropped:
 the installer warns and names the backup that holds it. Keep such a line in

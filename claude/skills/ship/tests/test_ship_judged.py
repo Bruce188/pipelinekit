@@ -731,7 +731,8 @@ def ok(done, code=0):
 
 
 def start(sb, *flags):
-    ok(loop(sb, "start", "build", *flags))
+    # no sweep step: these tests read the records of judge rounds
+    ok(loop(sb, "start", "build", "--no-sweep", *flags))
     (sb.work / FOLDER / "criteria.md").write_text("- it works\n")
 
 
