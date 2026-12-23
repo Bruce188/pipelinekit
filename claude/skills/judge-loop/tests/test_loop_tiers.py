@@ -409,7 +409,9 @@ def fix_only(sb, r2=None, claude="", rel="app.py", fix="app.py", flags=()):
     every other judge at 10, then a fix commit: round 3 is not briefed yet."""
     sb.on_base("CLAUDE.md", f"Judges: general, tests\n{claude}")
     sb.start_build(*flags, rel=rel)
-    run = sb.judge({"general": result(9, risk="M"), "tests": nine("T1")})
+    # a blocker keeps the list open through round 1
+    tests = nine("T1", blocking=("B1",))
+    run = sb.judge({"general": result(9, risk="M"), "tests": tests})
     assert run.code == 1, run
     sb.change(rel, tag="two")
     scores = {"general": r2 or result(10), "tests": 10, "strongest": nine("S1")}
@@ -473,8 +475,10 @@ def test_a_t3_case_in_the_last_round_keeps_fable(sb):
 def test_a_high_risk_path_keeps_fable(sb):
     sb.on_base("CLAUDE.md", "High risk: `App.py`, claude/hooks/\n")
     sb.start_build()
-    assert sb.judge({"general": 10}).code == 1
-    assert sb.judge({"strongest": nine("S1")}).code == 1
+    # a blocker keeps the list open through round 1
+    assert sb.judge({"general": nine("G1", blocking=("B1",))}).code == 1
+    sb.change(tag="two")
+    assert sb.judge({"general": 10, "strongest": nine("S1")}).code == 1
     assert sb.state()["rounds"][1]["t3"] == ["high-risk path: app.py"]
     sb.change(tag="fix")
     run = brief3(sb)
@@ -807,7 +811,8 @@ def test_a_plan_loop_runs_a_fix_only_round_on_opus(sb):
     sb.two_judges()
     sb.start_plan("p1")
     plan = sb.loopdir("plan", "p1") / "plan.md"
-    run = sb.judge({"general": result(9, risk="M"), "tests": nine("T1")}, "plan", "p1")
+    tests = nine("T1", blocking=("B1",))  # keeps the list open through round 1
+    run = sb.judge({"general": result(9, risk="M"), "tests": tests}, "plan", "p1")
     assert run.code == 1, run
     plan.write_text("# Plan\n\nstep two\n")
     scores = {"general": 10, "tests": 10, "strongest": nine("S1")}

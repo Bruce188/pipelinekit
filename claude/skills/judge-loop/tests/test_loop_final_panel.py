@@ -27,13 +27,14 @@ def full(score=9):
     return {role: scored(score) for role in loop.FULL_PANEL}
 
 
-def combined(score=9, x="I1"):
-    """Answers of the three combined judges, an item of the second role each."""
+def combined(score=9, x="I1", blocking=False):
+    """Answers of the three combined judges, an item of the second role each;
+    blocking once the list is closed, where only a blocker keeps a judge below 10."""
     if score == 10:
         return {judge: result(10) for judge in COMBINED}
+    kind = "blocking" if blocking else "improvements"
     return {
-        judge: result(9, improvements=[f"{judge.split('+')[1]}:{x}"])
-        for judge in COMBINED
+        judge: result(9, **{kind: [f"{judge.split('+')[1]}:{x}"]}) for judge in COMBINED
     }
 
 
@@ -99,7 +100,7 @@ def test_all_combined_tens_lead_to_a_combined_final_round(sb):
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
     two_rounds(sb, second=10)
-    run = sb.judge(combined(9, x="I2"))
+    run = sb.judge(combined(9, x="I2", blocking=True))
     assert run.code == 1, run
     st = sb.state()
     assert st["final"] is False and st["streak"] == 0
@@ -110,7 +111,7 @@ def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
     assert sb.state()["pending"]["modes"] == dict.fromkeys(COMBINED, "changes")
     assert f"Panel of round 4: combined ({PAIRS})" in run.lines, run
     assert not any("final round" in line for line in run.lines if "Panel of" in line)
-    for judge, data in combined(9, x="I3").items():
+    for judge, data in combined(9, x="I3", blocking=True).items():
         assert sb.save(judge, data).code == 0
     run = sb.run("round")
     assert run.code == 1, run
@@ -120,7 +121,7 @@ def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
 
 def test_a_combined_round_at_ten_after_a_final_below_ten_is_final_again(sb):
     two_rounds(sb, second=10)
-    assert sb.judge(combined(9, x="I2")).code == 1
+    assert sb.judge(combined(9, x="I2", blocking=True)).code == 1
     sb.change("app.py", 7, tag="r4")
     rows(sb, 3, "I2")
     run = sb.judge(combined(10))
@@ -395,7 +396,9 @@ def test_a_plan_loop_reads_in_full_in_its_combined_final_round(sb):
 
 def test_an_item_kept_open_by_a_ten_is_answered_in_the_combined_final(sb):
     sb.start_build("--panel", "full")
-    assert sb.judge(full()).code == 1
+    first = full()
+    first["tests"] = scored(9, blocking=True)
+    assert sb.judge(first).code == 1
     sb.change("app.py", 5, tag="r2")
     answers = combined(10)
     answers["correctness+tests"] = result(
