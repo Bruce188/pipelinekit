@@ -205,6 +205,7 @@ def test_the_layout_of_a_brief(sb):
     rel = "docs/loops/feat-1-x/build"
     assert above == [
         "Start: kit-judge",
+        "Model: opus (T2 judge)",
         f"Repository: {sb.root}",
         f"Answer file: {rel}/judge/in/r1_general.txt",
     ]
@@ -224,7 +225,7 @@ def test_the_layout_of_a_brief(sb):
     sb.change("app.py", 4)
     run = sb.run("brief", "--agents", "fallback")
     above, prompt = brief_of(run, "general", 2)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0].startswith("Read `") and prompt[0].endswith(
         "kit-judge.md` and follow it as your instructions."
     )
@@ -1009,11 +1010,14 @@ def test_where_a_switch_line_counts(sb, key, where):
     }[key]
     if not used:
         panel = ["general"] if where != "checkout" else list(loop.FULL_PANEL)
-        assert value == {
-            "Judge rounds": 5,
-            "Judges": panel,
-            "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
-        }[key]
+        assert (
+            value
+            == {
+                "Judge rounds": 5,
+                "Judges": panel,
+                "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
+            }[key]
+        )
         return
     used_value = {"Judge rounds": 3, "Judges": ["tests"], "Judge budget": 200_000}
     assert value == used_value[key]

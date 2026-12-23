@@ -51,6 +51,15 @@
     {"name": "a div with text after the tag", "text": "<div>some text\nJudge loop: off\n</div>\n", "switches": {}},
     {"name": "a block tag closed on its own line", "text": "<div>x</div>\nJudge loop: off\n", "switches": {}},
     {"name": "a closing tag does not end the block", "text": "<div>\nintro\n</div>\nJudge loop: off\n", "switches": {}},
-    {"name": "a void tag alone runs to a blank line", "text": "<img src=\"a.png\">\nJudge loop: off\n", "switches": {}}
+    {"name": "a void tag alone runs to a blank line", "text": "<img src=\"a.png\">\nJudge loop: off\n", "switches": {}},
+    {"name": "high risk paths and a glob", "text": "High risk: claude/hooks/, *.lock\n", "switches": {"High risk": ["claude/hooks/", "*.lock"]}},
+    {"name": "high risk in backticks, lowercased", "text": "High risk: `A/B.py`\n", "switches": {"High risk": ["a/b.py"]}},
+    {"name": "high risk split on spaces", "text": "- High risk: a.py b/\n", "switches": {"High risk": ["a.py", "b/"]}},
+    {"name": "high risk without a path", "text": "High risk:\n", "switches": {}},
+    {"name": "high risk in a fence", "text": "```\nHigh risk: a.py\n```\n", "switches": {}},
+    {"name": "second family codex", "text": "Second family: codex\n", "switches": {"Second family": "codex"}},
+    {"name": "second family in capitals", "text": "Second family: CODEX\n", "switches": {"Second family": "codex"}},
+    {"name": "second family of another model", "text": "Second family: gemini\n", "switches": {}},
+    {"name": "second family in a comment", "text": "<!-- Second family: codex -->\n", "switches": {}}
   ]
 }
