@@ -17,6 +17,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 | `scripts/install.sh` | In-place overlay into `~/.claude`, settings merge, global git hooks, serena registration |
 | `scripts/verify.sh` | Post-install checks: runs `claude/skills/kit/check.py`, then greps for personal paths |
 | `scripts/ci-report.sh` | Opens or updates the issue for a failed scheduled CI run (the `report` job in `.github/workflows/ci.yml`); test in `tests/test_ci_report.sh` |
+| `conftest.py` | The lock that keeps a second full test run waiting for the first (`PIPELINEKIT_TEST_LOCK` names another lock file, `PIPELINEKIT_TEST_LOCK_WAIT` the wait limit); test in `claude/skills/kit/tests/test_suite_lock.py` |
 | `tests/test_install.sh` | Installer test in a throwaway HOME |
 | `docs-source/` | Markdown sources for the docs site |
 | `documentation/` | Rendered HTML docs; regenerate with `python3 claude/skills/docs-writer/render.py` |

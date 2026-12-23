@@ -225,12 +225,35 @@ def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
     ) in text
 
 
+FOREGROUND_RULE = (
+    "in the foreground with a timeout of at most 10 minutes; never sleep, "
+    "poll or end the turn to wait for your own background job."
+)
+
+
+def test_the_builder_runs_long_commands_in_the_foreground():
+    text = flat(parts("kit-builder.md")[1])
+    assert (
+        "Run long commands (the test suite, a build, watching CI) " + FOREGROUND_RULE
+    ) in text
+    # In a judge loop one runner runs the full suite for the wave.
+    assert (
+        "run the whole suite once at the end, unless your brief says a runner "
+        "runs it for the wave."
+    ) in text
+
+
 def test_the_planner_gets_no_lint_rule():
     # The planner has no shell and never pushes; only the plan is its work.
     assert "lint" not in flat(parts("kit-planner.md")[1])
 
 
-SHELL_RULES = ("shell commands", "run the whole suite", "run only the tests")
+SHELL_RULES = (
+    "shell commands",
+    "run the whole suite",
+    "run only the tests",
+    "in the foreground",
+)
 
 
 def test_an_agent_without_bash_gets_no_shell_rules():

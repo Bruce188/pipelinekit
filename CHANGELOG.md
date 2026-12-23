@@ -4,6 +4,17 @@
 
 ### Added
 
+- `bash-guard.py` warns, without blocking, on waiting loops (sleep and
+  polling loops) and names the foreground alternative: rule
+  `wait.poll-loop`, four new `if` entries (`sleep`, `while`, `until`, `for`)
+  in `settings.json`, logged as a `warn` that `/kit` counts under Activity.
+- A run of the kit's whole test suite takes a lock, so a second full run
+  waits for the first (`PIPELINEKIT_TEST_LOCK`, `PIPELINEKIT_TEST_LOCK_WAIT`).
+- The builder agent runs long commands in the foreground with a timeout of at
+  most 10 minutes. In the judge loop one low-effort runner runs the full suite
+  and watches CI per wave, and the session starts its agents in the
+  foreground.
+
 - Standard checks for every pull request the `ship` skill finishes, in this
   order: green base, then acceptance, then review. `ship.py green` and the
   `green` gate need a passed CI run on the base tip and the head, and the judge
