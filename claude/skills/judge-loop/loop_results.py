@@ -24,24 +24,41 @@ def _number(value, field):
 
 
 def _text(item, key, field):
+    """A string field, not empty and not too long; field is the place of item
+    in the answer, empty for the top level."""
+    name = f"{field}.{key}" if field else key
     if key not in item:
-        raise NoScore(f"{field}.{key}", MISSING)
+        raise NoScore(name, MISSING)
     value = item[key]
     if not isinstance(value, str):
-        raise NoScore(f"{field}.{key}", NOT_A_STRING)
+        raise NoScore(name, NOT_A_STRING)
     if not value.strip():
-        raise NoScore(f"{field}.{key}", EMPTY)
+        raise NoScore(name, EMPTY)
     if len(value) > MAX_FIELD:
-        raise NoScore(f"{field}.{key}", TOO_LONG)
+        raise NoScore(name, TOO_LONG)
     return value
 
 
-def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
+def names_a_place(text):
+    """True when evidence names a file:line or a section of the plan."""
+    if SECTION.search(text):
+        return True
+    return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
+
+
+def check_result(
+    raw: bytes, role: str, open_ids=(), mode="full", prs=(), closed=False
+) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
     `open_ids` are the ids that were open in this judge's last counted result;
     a `still_open` entry must be one of them. `mode` is the read of the brief,
-    which holds when the answer names none.
+    which holds when the answer names none. `prs` are the pull requests of a
+    stack loop; each item must name one of them. A combined judge names each
+    item <role>:<id>, with one of its two roles. `closed` says the list is
+    closed: an improvement whose id is not open and each entry of "later" is a
+    later item, which does not lower the counted score; "given" keeps the score
+    the judge wrote.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -80,11 +97,15 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
         if not isinstance(data[name], list):
             raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
-    if len(lists["blocking"]) + len(lists["improvements"]) > MAX_ITEMS:
+    if closed and "later" in data:
+        if not isinstance(data["later"], list):
+            raise NoScore("later", WRONG_TYPE)
+        lists["later"] = data["later"]
+    if sum(len(entries) for entries in lists.values()) > MAX_ITEMS:
         raise NoScore("improvements", TOO_MANY)
 
     seen = {}
-    items = {"blocking": [], "improvements": []}
+    items = {"blocking": [], "improvements": [], "later": []}
     for name, entries in lists.items():
         for i, item in enumerate(entries, 1):
             field = f"{name}[{i}]"
@@ -95,7 +116,11 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
             item_id = item["id"]
             if not isinstance(item_id, str):
                 raise NoScore(f"{field}.id", NOT_A_STRING)
-            if not ITEM_ID.fullmatch(item_id):
+            if is_combined(role):
+                owner, _, bare = item_id.partition(":")
+                if owner not in covers(role) or not ITEM_ID.fullmatch(bare):
+                    raise NoScore(f"{field}.id", NOT_ROLE_ID)
+            elif not ITEM_ID.fullmatch(item_id):
                 raise NoScore(f"{field}.id", NOT_AN_ID)
             if item_id in seen:
                 raise NoScore(f"{field}.id", NOT_UNIQUE)
@@ -107,12 +132,23 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
                 "fix": _text(item, "fix", field),
                 "check": _text(item, "check", field),
             }
+            if not names_a_place(entry["evidence"]):
+                raise NoScore(f"{field}.evidence", NO_PLACE)
             if "needed_for_10" in item:
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
                 entry["needed_for_10"] = item["needed_for_10"]
+            if prs:
+                entry["pr"] = item_pr(item, f"{field}.pr", prs)
             seen[item_id] = entry
             items[name].append(entry)
+
+    later = items["later"]
+    if closed:
+        kept = [e for e in items["improvements"] if e["id"] in open_ids]
+        later = [e for e in items["improvements"] if e not in kept] + later
+        items["improvements"] = kept
+    raised = {e["id"] for e in items["blocking"] + items["improvements"]}
 
     still_open = []
     if "still_open" in data:
@@ -122,15 +158,35 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
         for i, item_id in enumerate(entries, 1):
             if not isinstance(item_id, str):
                 raise NoScore(f"still_open[{i}]", WRONG_TYPE)
-            if item_id not in open_ids or item_id not in seen:
+            if item_id not in open_ids or item_id not in raised:
                 raise NoScore(f"still_open[{i}]", NOT_OPEN_ID)
             still_open.append(item_id)
+
+    levels = {}
+    for key in ("win", "risk"):
+        if key not in data:
+            raise NoScore(key, MISSING)
+        if not isinstance(data[key], str):
+            raise NoScore(key, WRONG_TYPE)
+        if data[key] not in LEVELS:
+            raise NoScore(key, NOT_A_LEVEL)
+        levels[key] = data[key]
+    if "answers" not in data:
+        raise NoScore("answers", MISSING)
+    if not isinstance(data["answers"], dict):
+        raise NoScore("answers", WRONG_TYPE)
+    answers = {
+        key: _text(data["answers"], key, "answers")
+        for key in ("win", "risk", "complexity")
+    }
 
     read = mode if mode in READS else "full"
     if "read" in data:
         if data["read"] not in READS:
             raise NoScore("read", WRONG_TYPE)
         read = data["read"]
+    if "unread" in data:
+        _text(data, "unread", "")
 
     if "judge" in data:
         if not isinstance(data["judge"], str):
@@ -141,31 +197,44 @@ def check_result(raw: bytes, role: str, open_ids=(), mode="full") -> dict:
     named = items["blocking"] + [
         e for e in items["improvements"] if e.get("needed_for_10") is not False
     ]
+    given = overall
+    if closed and later and not named:
+        overall = 10
     if overall < 10 and not named:
         raise NoScore("overall", BELOW_NO_ITEM)
 
     if overall == 10:
         if items["blocking"]:
-            raise NoScore("overall", TEN_WITH_OPEN)
+            raise NoScore("overall", TEN_WITH_BLOCKING)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
-        if read != "full":
+        part = read == "part" or (mode == "full" and read != "full")
+        if read != "full" and (part or not closed):
             raise NoScore("overall", TEN_NOT_FULL)
 
-    return {
+    out = {
         "overall": overall,
         "blocking": items["blocking"],
         "improvements": items["improvements"],
         "still_open": still_open,
         "read": read,
+        "win": levels["win"],
+        "risk": levels["risk"],
+        "answers": answers,
     }
+    if closed:
+        out.update(later=later, given=given)
+    return out
 
 
-def open_ids(st, role):
+def open_ids(st, judge):
+    """The open ids of a judge's roles: bare for a one-role judge, <role>:<id>
+    for a combined one."""
+    mine = covers(judge)
     return {
-        key.partition(":")[2]
+        key if is_combined(judge) else key.partition(":")[2]
         for key, item in st["items"].items()
-        if key.startswith(f"{role}:") and item["open"]
+        if key.partition(":")[0] in mine and item["open"]
     }
 
 
@@ -232,10 +301,21 @@ def is_cut(item):
     return any(len(clean(item.get(f, ""), MAX_FIELD)) > LIMIT for f in fields)
 
 
+def item_pr(item, field, prs):
+    if "pr" not in item:
+        raise NoScore(field, MISSING)
+    if not is_type(item["pr"], int):
+        raise NoScore(field, WRONG_TYPE)
+    if item["pr"] not in prs:
+        raise NoScore(field, NOT_IN_STACK)
+    return item["pr"]
+
+
 def item_line(key, item):
     role, _, item_id = key.partition(":")
+    on = f" on #{item['pr']}" if "pr" in item else ""
     line = (
-        f"  [{role} {item_id}] {field_text(item['problem'])} | evidence: "
+        f"  [{role} {item_id}{on}] {field_text(item['problem'])} | evidence: "
         f"{field_text(item['evidence'])} | fix: {field_text(item['fix'])}"
     )
     if item.get("check"):
@@ -272,7 +352,8 @@ def print_items(loop, questions_since=None):
             say(line)
     files = []
     for key, it in items:
-        path = f"{loop.rel}/judge/r{it['last']}_{key.partition(':')[0]}.json"
+        judge = it.get("judge") or key.partition(":")[0]
+        path = f"{loop.rel}/judge/r{it['last']}_{judge}.json"
         if is_cut(it) and path not in files:
             files.append(path)
     for path in files:
@@ -286,6 +367,12 @@ def fix_next(st):
         who = agent_word(agents, "kit-planner")
         return f"have {who} fix these items, then loop.py brief."
     who = agent_word(agents, "kit-builder")
+    if st.get("stack"):
+        return (
+            f"have {who} fix each item on its pull request's branch and commit, "
+            "merge that branch up through the branches above it (never rebase), "
+            "then loop.py brief."
+        )
     return f"have {who} fix these items and commit, then loop.py brief."
 
 
@@ -311,22 +398,32 @@ def below_ten(st):
 
 
 def judge_mode(rnd, role):
-    """A judge's mode in a round; a changes judge that read in full says so."""
+    """A judge's mode in a round; a judge whose read differs from it says so,
+    and a judge that read gives its win and risk."""
     mode = rnd.get("modes", {}).get(role, "full")
-    if mode == "changes" and rnd.get("read", {}).get(role) == "full":
-        return "changes, read full"
+    read = rnd.get("read", {}).get(role)
+    if read and read != mode:
+        mode = f"{mode}, read {read}"
+    win, risk = rnd.get("win", {}).get(role), rnd.get("risk", {}).get(role)
+    if win and risk:
+        mode += f" win {win} risk {risk}"
     return mode
+
+
+def in_order(st, scores):
+    """The judges of a round: the panel's order, then the rest as saved."""
+    judges = [role for role in st.get("panel", ()) if role in scores]
+    return judges + [judge for judge in scores if judge not in judges]
 
 
 def progress_line(st):
     r = st["rounds"][-1]
     text = f"Round {r['n']} of {st['budget']}: average {average_text(r['average'])}"
-    if len(st["rounds"]) > 1:
+    if len(st["rounds"]) > 1 and panel_of(st, st["rounds"][-2]) == panel_of(st, r):
         text += f" (round before: {average_text(st['rounds'][-2]['average'])})"
     scores = ", ".join(
         f"{role} {score_text(r['scores'][role])} {judge_mode(r, role)}"
-        for role in st["panel"]
-        if role in r["scores"]
+        for role in in_order(st, r["scores"])
     )
     return f"{text}; {scores}"
 
@@ -342,10 +439,10 @@ USER_WAIT = (
     "Next: ask the user, then loop.py resume, accept or abandon."
 )
 STALLED = (
-    "STOP: stalled, less than 0.2 gain in two rounds. Next: read the judge items and "
-    "find the cause (judges disagree, a fix trades one gap for another, or a decision "
-    "of the user is missing); when it needs the user, ask (the skill's options for a "
-    "stalled build); then loop.py diagnosed --note."
+    "STOP: stalled, less than 0.2 above the best average in two rounds. Next: read "
+    "the judge items and find the cause (judges disagree, a fix trades one gap for "
+    "another, or a decision of the user is missing); when it needs the user, ask (the "
+    "skill's options for a stalled build); then loop.py diagnosed --note."
 )
 ASK = (
     "STOP: ask the user, less than 0.2 gain in two rounds. Next: explain what holds "
@@ -367,6 +464,15 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
+def later_step(st):
+    """The step that opens the later items as issues, or ''."""
+    n = len(st.get("later") or [])
+    if not n:
+        return ""
+    rel = f"docs/loops/{st['name']}/{st['kind']}"
+    return f"open the {count(n, 'later item')} in {rel}/followups.md as issues, "
+
+
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
@@ -379,18 +485,22 @@ def done_line(st):
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
+    later = later_step(st)
     if k:
         return (
-            f"{head}. Next: loop.py leftovers, file each as an issue, "
+            f"{head}. Next: loop.py leftovers, file each as an issue, {later}"
             f"then {after_next(st)}"
         )
+    if later:
+        return f"{head}. Next: {later}then {after_next(st)}"
     return f"{head}. Next: {after_next(st)}"
 
 
 def leftovers_next(st):
+    later = later_step(st)
     if st["kind"] == "plan":
-        return f"loop.py leftovers, file each as an issue, {plan_handover(st)}"
-    return "loop.py leftovers, file each as an issue, then the acceptance test."
+        return f"loop.py leftovers, file each as an issue, {later}{plan_handover(st)}"
+    return f"loop.py leftovers, file each as an issue, {later}then the acceptance test."
 
 
 def budget_line(st):
@@ -426,6 +536,8 @@ def state_exit(loop):
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
         return Exit(3, USER_WAIT)
+    if outcome == "spent":
+        return Exit(3, spent_line(loop.st))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_words(outcome)}). Next: loop.py status.",
@@ -439,6 +551,7 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
+        "spent": spent_line,
     }
     if st["outcome"] in lines:
         return lines[st["outcome"]](st)

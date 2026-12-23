@@ -19,8 +19,20 @@ ROLES = (
     "scope",
 )
 FULL_PANEL = ROLES[1:]
+# The panel reason of the judges a Judges: line chose; they judge every round,
+# all six roles included.
+JUDGES_LINE = "Judges line"
+# Judges the helper adds: the second model family and the T3 judge.
+EXTRA_ROLES = ("codex", "strongest")
+ALL_ROLES = ROLES + EXTRA_ROLES
+# Win is scored H, M or L; risk L, M or H (a step apart each).
+LEVELS = ("L", "M", "H")
+LOW_RISK = (
+    "Low risk means the exact diff can ship as it is; green CI alone is never a "
+    "reason for low risk."
+)
 KINDS = ("plan", "build")
-UNFINISHED = ("open", "stalled", "ask", "blocked")
+UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 OUTCOME_WORDS = {
@@ -29,19 +41,44 @@ OUTCOME_WORDS = {
     "budget": "out of rounds",
     "accepted": "accepted by the user",
     "skip": "skipped without a judge",
+    "spent": "stopped at its token budget",
 }
-AGENT_NAMES = ("kit-planner", "kit-builder", "kit-judge")
-FALLBACK_SENTENCE = "fallback: the judge is not limited to reading by its tools"
+AGENT_NAMES = (
+    "kit-planner",
+    "kit-builder",
+    "kit-judge",
+    "kit-strong-judge",
+    "kit-sweeper",
+)
+FALLBACK_SENTENCE = (
+    "fallback: the judge and the sweeper are not limited to reading by their tools"
+)
+CODEX_SENTENCE = (
+    "codex: the codex judge is not limited to reading by its tools; only the Codex "
+    "sandbox (--sandbox read-only) holds it, and its commands can read any file "
+    "the user can read"
+)
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
 DEFAULT_BUDGET = 5
 MAX_SWITCH_ROUNDS = 20
 MAX_RESUME_ROUNDS = 5
-MAX_RESULT = 200 * 1024
-MAX_AGENT_FILE = 64 * 1024
-MAX_STATE = 5 * 1024 * 1024
-MAX_TEXT_FILE = 1024 * 1024
-MAX_DIFF = 2 * 1024 * 1024
+# The token budget of a loop in weighted tokens; see loop_budget.py.
+DEFAULT_TOKEN_BUDGET = 2_500_000
+# The sweep before the final round: when the fixes since round 1 changed more
+# than this percent of the changed lines.
+SWEEP_SHARE = 30
+MIN_TOKEN_BUDGET = 10_000
+# Sizes are decimal, as the messages name them: a kB is 1000 bytes.
+KB = 1000
+MB = 1000 * KB
+MAX_RESULT = 200 * KB
+MAX_AGENT_FILE = 64 * KB
+MAX_STATE = 5 * MB
+MAX_TEXT_FILE = 1 * MB
+MAX_DIFF = 2 * MB
+# The most pull requests one stack loop judges together.
+STACK_MAX_PRS = 5
 MAX_FIELD = 2000
 MAX_ITEMS = 50
 MAX_DIMENSIONS = 20
@@ -53,10 +90,11 @@ LIMIT = 300
 REFUSED_SHOWN = 40
 MAX_PATH_SHOWN = 120
 MAX_TOKENS = 1_000_000_000
-MAX_AREA_FILE = 200 * 1024
+MAX_AREA_FILE = 200 * KB
 MAX_AREA_PATH = 120
 MODES = ("full", "changes", "skipped")
-READS = ("full", "changes")
+READS = ("full", "changes", "part", "hunks")
+JUDGE_MODELS = ("opus", "fable", "codex")
 CUT_MARK = " [cut]"
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
@@ -113,13 +151,25 @@ NOT_UNIQUE = "not unique"
 NOT_AN_ID = "not a valid id"
 NOT_OPEN_ID = "not an open id"
 NOT_THE_ROLE = "not the role"
+NOT_ROLE_ID = "not a role:id of its two roles"
 TEN_WITH_OPEN = "a 10 with open items"
+TEN_WITH_BLOCKING = "a 10 with a blocking item"
 NOT_ONE_OBJECT = "not one JSON object"
 NOT_UTF8 = "not UTF-8"
-OVER_SIZE = "over 200 kB"
+
+
+def size_text(size) -> str:
+    """A size limit as the messages name it: 2 MB, 200 kB."""
+    return f"{size // MB} MB" if size % MB == 0 else f"{size // KB} kB"
+
+
+OVER_SIZE = f"over {size_text(MAX_RESULT)}"
 NOT_HALF_STEP = "not a step of 0.5"
 BELOW_NO_ITEM = "below 10 without an item"
 TEN_NOT_FULL = "a 10 without a full read"
+NOT_IN_STACK = "not a pull request of the stack"
+NO_PLACE = "names no file:line, plan section or criterion"
+NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
     WRONG_TYPE,
@@ -133,14 +183,40 @@ WHY_PHRASES = (
     NOT_AN_ID,
     NOT_OPEN_ID,
     NOT_THE_ROLE,
+    NOT_ROLE_ID,
     TEN_WITH_OPEN,
+    TEN_WITH_BLOCKING,
     NOT_ONE_OBJECT,
     NOT_UTF8,
     OVER_SIZE,
     NOT_HALF_STEP,
     BELOW_NO_ITEM,
     TEN_NOT_FULL,
+    NOT_IN_STACK,
+    NO_PLACE,
+    NOT_A_LEVEL,
 )
+# The evidence of an item names a place: a file:line (or a link's #L12), or a
+# section of the plan or of criteria.md by its name or number: a section mark
+# or a markdown heading with its name; a section, step or criterion with its
+# number or a quoted name; or a section after its quoted or capitalised name
+# (the Tests section), a capital that does not start a sentence. The bare words
+# (this section, any criteria, a step) name none. A file:line is a word of path
+# characters with a letter in it, so a time such as 10:30 is none.
+FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
+UNNAMED = (
+    "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
+    "Some|Which|What|Whole|Same|Other|Another|Such|In|Of|On|For"
+)
+SECTION = re.compile(
+    r"\u00a7\s*\w"
+    r"|(?:^|\s)#{1,6}\s+\S"
+    r"|\b(?:sections?|steps?|criteri(?:on|a))\s+(?:#?\d|[\"'`\u2018\u201c]\s*\w)"
+    r"|[\"'`\u2019\u201d]\s+section\b"
+    rf"|(?-i:(?<=[^\s.!?]\s)(?!(?:{UNNAMED})\b)[A-Z][\w-]*\s+[Ss]ection\b)",
+    re.IGNORECASE,
+)
+LETTER = re.compile(r"[^\W\d_]")
 # The reasons of `round` that name no field.
 NO_RESULT = "no result saved"
 SAVE_UNFINISHED = "the save did not finish"
@@ -166,6 +242,20 @@ READ_FULL = (
     "Read a file you judge whole, once. For a single fact, search first and read "
     "those lines. Read nothing twice."
 )
+STRONG_SCOPE = (
+    "You raise only correctness, security, data-loss and money items: what makes "
+    "the work wrong, unsafe, lose data or cost money. Test gaps and polish (names, "
+    "wording, structure, comments, docs) are left to the other judges of the "
+    "panel: do not raise them and do not mark down for them."
+)
+CHEAP_SCOPE = (
+    "The strongest judge raises only correctness, security, data-loss and money "
+    "items; test gaps and polish are yours to raise."
+)
+RECHECK = (
+    "This round only re-checks the fixes since your round {m}, and no round since "
+    "then shows a T3 case, so you run on Opus; your scope stays as above."
+)
 START_FROM_LAST = (
     "Start from your last result and the delta. Read only what changed and what it "
     'touches. Before you give a 10, read the whole work again and answer "read": '
@@ -174,6 +264,33 @@ START_FROM_LAST = (
 READ_CHANGES = (
     "Read the delta once. For a single fact outside it, search first and read those "
     "lines. The full read before a 10 is the one second read."
+)
+READ_ORDER = (
+    "Read these first, in this order: hunks.patch, map.md, your last counted result, "
+    "criteria.md."
+)
+# A stack brief reads stack.md before the rest.
+STACK_READ_ORDER = (
+    "Read these first, in this order: stack.md, hunks.patch, map.md, your last "
+    "counted result, criteria.md."
+)
+READ_HUNKS = (
+    "Judge from the hunks. Open a source file only for a fact the hunks do not "
+    'show: search first, then read those lines. After this read, answer "read": '
+    '"hunks".'
+)
+TEN_READ_WHOLE = (
+    "Before you give a 10, read every file the change touches whole and answer "
+    '"read": "full".'
+)
+READ_CAP = (
+    'Stop at about 30 tool calls: answer with what you found, "read": "part", and '
+    'name in "unread" what you did not finish. The whole read before a 10 has no '
+    "cap."
+)
+READ_TOUCHED = (
+    "This round may end in a 10: read every file the change touches whole, once, "
+    "before you score. The cap of about 30 tool calls does not hold in this round."
 )
 ONE_OBJECT = "Answer with one compact JSON object and nothing else."
 REAL_DEFECT = (
@@ -185,6 +302,16 @@ CHANGE_LOG = (
     "r{m} or later: check a `fixed` row in the work, weigh the evidence of an "
     "`answered` row, and do not mark down what an `owner` row leaves to the user."
 )
+COMBINED_TEN = "Give a 10 only when each of your two roles would give 10."
+COMBINED_IDS = (
+    "Name each item <role>:<id>: one of your two roles, a colon and an id of the "
+    "form above, such as tests:I1. An item with the id I1 in a one-role result is "
+    '<role>:I1. Use the same names in "still_open".'
+)
+BARE_IDS = (
+    "Its items for your role are named {role}:<id>; name them by the id alone, such "
+    'as I1, in "still_open" and when you raise one again.'
+)
 
 NOT_A_REPO = (
     "Refused: not in a git repository. "
@@ -195,6 +322,8 @@ NO_GIT = (
     "Next: install git or fix PATH, then the same command."
 )
 FINAL_NEXT = "loop.py brief; those judges read everything once."
+FULL_PANEL_NEXT = "loop.py brief; the full panel reads everything once."
+COMBINED_FINAL = f"Final round: every combined judge is at 10. Next: {FULL_PANEL_NEXT}"
 
 # The commands, filled in by the loop_* command modules: name -> (configure, run).
 COMMANDS: dict = {}

@@ -79,8 +79,26 @@ def show_branch(name):
 
 # ---------------------------------------------------------------- switch lines
 
-SWITCH = re.compile(r"(judge loop|judge rounds|judges):[ \t]*(.*?)[ \t]*", re.I | re.A)
-KEYS = {"judge loop": "Judge loop", "judge rounds": "Judge rounds", "judges": "Judges"}
+SWITCH = re.compile(
+    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks)"
+    r":[ \t]*(.*?)[ \t]*",
+    re.I | re.A,
+)
+KEYS = {
+    "judge loop": "Judge loop",
+    "judge rounds": "Judge rounds",
+    "judge budget": "Judge budget",
+    "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
+    "stacks": "Stacks",
+}
+# A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
+# 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
+BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
+BUDGET_UNITS = {"": 1, "k": 1000, "m": 1000 * 1000}
+MIN_BUDGET_TOKENS = 10_000
+MAX_BUDGET_TOKENS = 1_000_000_000
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -96,14 +114,37 @@ BLOCK_NAMES = (
 BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 
+def budget_tokens(text):
+    """An amount of weighted tokens, as 2.5M, 800k or 3000000; None: not one."""
+    m = BUDGET_TOKENS.fullmatch(text or "")
+    if not m:
+        return None
+    whole, part, unit = m.groups()
+    if part and not unit:
+        return None
+    scale = BUDGET_UNITS[unit.lower()]
+    value = int(whole) * scale
+    if part:
+        value += int(part.ljust(3, "0")) * scale // 1000
+    return value if MIN_BUDGET_TOKENS <= value <= MAX_BUDGET_TOKENS else None
+
+
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
-    if key == "Judge loop":
+    if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
+    if key == "Judge budget":
+        return budget_tokens(value), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()

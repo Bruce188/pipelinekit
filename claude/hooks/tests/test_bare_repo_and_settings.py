@@ -88,7 +88,10 @@ def test_template_shape():
                 assert (HOOKS / script).is_file(), script
                 assert "timeout" in h
     pre = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
-    assert all(h.get("onFailure") == "block" for h in pre)
+    # The warn-only wait entries refuse nothing, not even when they cannot start.
+    warn = [h for h in pre if h.get("args", [])[:1] == ["wait"]]
+    assert warn and not any("onFailure" in h for h in warn)
+    assert all(h.get("onFailure") == "block" for h in pre if h not in warn)
     assert all(h.get("if") for h in pre if h["command"].endswith("bash-guard.py"))
     handlers = [json.dumps(h, sort_keys=True) for h in pre]
     assert len(handlers) == len(set(handlers))

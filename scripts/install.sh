@@ -22,10 +22,10 @@ TS="$(date +%Y%m%d-%H%M%S)"
 # serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
 SERENA_REF="${SERENA_REF:-5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc}"
 
-KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop)
-KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md)
+KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop garden)
+KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md kit-sweeper.md)
 # The skill files that run as programs; no other installed skill file is executable.
-KIT_SKILL_SCRIPTS=(kit/check.py kit/update.py ship/ship.py judge-loop/loop.py)
+KIT_SKILL_SCRIPTS=(kit/check.py kit/update.py ship/ship.py judge-loop/loop.py garden/garden.py)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
@@ -42,9 +42,10 @@ usage() {
 pipelinekit v$VERSION
 Usage: bash scripts/install.sh [--no-serena] [--git-hooks|--no-git-hooks] [--help]
 
-Copies hooks, git hooks, skills, the agents kit-planner, kit-builder and
-kit-judge, and config into \$CLAUDE_HOME (default ~/.claude),
-keeps files of your own found in the kit's skill folders in a backup,
+Copies hooks, git hooks, skills, the agents kit-planner, kit-builder,
+kit-judge, kit-strong-judge and kit-sweeper, and config into \$CLAUDE_HOME
+(default ~/.claude), keeps files of your own found in the kit's skill folders
+in a backup,
 removes unmodified files that older kit versions installed, renders CLAUDE.md,
 merges hook wiring, permissions (deny/ask) and attribution-off into
 settings.json (backing it up first), installs global git hooks (asks first),
@@ -87,7 +88,10 @@ kit_file() {
 # nothing of the kit. A skills/frontend-design link it removed stays removed,
 # the backups it made stay in pipelinekit/backup/, and the backup folders it
 # made and left empty are removed.
-BACKUPS="$CLAUDE_HOME/pipelinekit/backup"
+# Where they are kept: an absolute path without a doubled slash, whether
+# CLAUDE_HOME is relative or ends in a slash.
+mkdir -p "$CLAUDE_HOME"
+BACKUPS="$(CDPATH='' cd -- "$CLAUDE_HOME" && pwd)/pipelinekit/backup"
 made_pk=0 made_bk=0
 [[ -e "$CLAUDE_HOME/pipelinekit" || -L "$CLAUDE_HOME/pipelinekit" ]] || made_pk=1
 [[ -e "$BACKUPS" || -L "$BACKUPS" ]] || made_bk=1
@@ -126,12 +130,11 @@ fi
 # edited copy, an older install's tests/, caches. A link is kept as a link, and
 # a file in place of a skill folder is kept as it is. All skills are looked at
 # before any is replaced, so a copy that fails leaves every skill as it was.
-python3 - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
+python3 - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
 import json, os, shutil, sys
 
-src, home, ts, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 CACHES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
-backups = os.path.join(home, "pipelinekit", "backup")
 try:
     with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
         listed = json.load(f).get("files")
@@ -220,9 +223,11 @@ for skill in skills:
     if len(rels) > 10:
         print(f"[install]   and {len(rels) - 10} more")
 PY
-# agents/ is the user's folder too: only the kit's three files are touched. A
-# link is removed when the kit's files are copied (never followed). A file the
-# last install did not list in its manifest and that differs from the kit's is
+# agents/ is the user's folder too: only the kit's files are touched. A link is
+# removed when the kit's files are copied (never followed). A file the last
+# install did not list in its manifest, that differs from the kit's and that is
+# no committed version of it (an install that stopped before its manifest
+# leaves the kit's old text) is
 # moved to a backup once, and so is anything else of that name. A missing or
 # damaged manifest lists nothing.
 listed_files="$(python3 -c 'import json, sys
@@ -234,7 +239,7 @@ for k in f if isinstance(f, dict) else ():
 for a in "${KIT_AGENTS[@]}"; do
   dst="$CLAUDE_HOME/agents/$a"
   if [[ ! -L "$dst" && -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
-    ! grep -qxF "agents/$a" <<<"$listed_files"; }; }; then
+    ! grep -qxF "agents/$a" <<<"$listed_files" && ! kit_file "$dst" "claude/agents/$a"; }; }; then
     backup="$BACKUPS/agents-$a-$TS"
     # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
     { mkdir -p "$BACKUPS" && mv "$dst" "$backup"; } 2>/dev/null ||
@@ -341,8 +346,9 @@ if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUD
   # A judge-loop switch line in the replaced file is lost: name it and the backup.
   python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
 import re, sys
-keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges)\s*:", re.I)
+keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judges": "Judges:",
+        "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judges|second family|high risk|stacks)\s*:", re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
     m = pat.match(line)
@@ -575,5 +581,9 @@ CLAUDE_HOME="$CLAUDE_HOME" CLAUDE_INSTALL_SKIP_SERENA="${CLAUDE_INSTALL_SKIP_SER
 log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 
 # ---------- verify ----------
-CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh"
-log "start a new session to load the agents (kit-planner, kit-builder, kit-judge)"
+# The agents are copied whatever the verification finds, so the closing line
+# is shown either way; a failed verification still fails the install.
+rc=0
+CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" || rc=$?
+log "start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)"
+exit "$rc"

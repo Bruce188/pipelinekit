@@ -125,7 +125,7 @@ def test_a_user_file_that_is_a_folder_is_a_notice(sb):
     run = sb.run("start", "build")
     assert run.code == 0, run
     assert (
-        "$CLAUDE_HOME/CLAUDE.md is a folder where a file was expected: not used"
+        "cannot read $CLAUDE_HOME/CLAUDE.md (a folder, not a file): not used"
         in run.lines
     ), run
     assert sb.state()["outcome"] == "open"
@@ -139,14 +139,15 @@ def test_status_lists_judges_in_panel_order(sb):
     run = sb.judge({role: scored(9) for role in loop.FULL_PANEL})
     assert run.code == 1, run
     sb.change("app.py", 5, tag="r2")
-    run = sb.judge({role: scored(9) for role in loop.FULL_PANEL})
+    run = sb.judge({j: nine(f"{loop.covers(j)[1]}:I1") for j in loop.COMBINED})
     assert run.code in (1, 3), run
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
-    shown = [line for line in sb.run("status").lines if line.startswith("r")]
+    lines = sb.run("status").lines
+    shown = [x for x in lines if x.startswith("r") and " judged by: " not in x]
     assert shown[:2] == card
-    for line in card:
+    for line, panel in zip(card, (loop.FULL_PANEL, loop.COMBINED), strict=True):
         judges = line.split(" | ")[1].split(", ")
-        assert [j.split()[0] for j in judges] == list(loop.FULL_PANEL), line
+        assert [j.split()[0] for j in judges] == list(panel), line
 
 
 # What status counts -------------------------------------------------------------
@@ -269,6 +270,36 @@ def test_a_ten_with_an_unmarked_improvement_is_no_score(sb):
         0,
         "Saved: general scored 10 (0 blocking, 1 improvement). Next: loop.py round.",
     )
+
+
+def test_a_ten_with_a_blocking_item_has_its_own_hint(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    run = sb.save("general", result(10, blocking=["B1"]))
+    assert (run.code, run.last) == (
+        3,
+        "STOP: not a score from general (overall: a 10 with a blocking item). Next: "
+        "have that judge score below 10, since a blocking item rules out a 10; write "
+        "it to docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save "
+        "general.",
+    ), run
+
+
+def test_evidence_without_a_place_says_the_form(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    vague = result(9, improvements=[item("I1", evidence="somewhere vague")])
+    run = sb.save("general", vague)
+    assert (run.code, run.last) == (
+        3,
+        "STOP: not a score from general (improvements[1].evidence: names no "
+        "file:line, plan section or criterion). Next: have that judge give each "
+        "item evidence "
+        "that names a place: a file:line such as app.py:42, a plan section such as "
+        "plan.md ## Steps, or a criterion such as criterion 2; write it to "
+        "docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save general.",
+    ), run
+    assert sb.save("general", result(9)).code == 0
 
 
 def test_every_option_has_help():

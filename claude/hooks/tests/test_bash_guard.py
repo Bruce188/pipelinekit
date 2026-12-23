@@ -45,6 +45,7 @@ def env(tmp_path_factory):
         "docs/planning-notes.md",
         "docs/plan.md",
         "docs/loops/12-x/plan/plan.md",
+        "docs/garden/last.json",
         ".claude/skills/x/SKILL.md",
         ".claude/projects/p/log.jsonl",
         "sub/README.md",
@@ -137,6 +138,7 @@ BLOCK = [
     "git add id_rsa",
     "git add docs/plan.md",
     "git add docs/loops/12-x/plan/plan.md",
+    "git add docs/garden/last.json",
     "git add .claude/projects/p/log.jsonl",
     "git add src/app.ts && git add .env",
     "git add -A",
@@ -501,7 +503,7 @@ def test_every_refusal_has_a_rule_id():
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
-    rules |= {"input.invalid", "internal.crash", "bare-repo.marker"}
+    rules |= {"input.invalid", "internal.crash", "bare-repo.marker", "wait.poll-loop"}
     session = (HOOKS / "session-check.py").read_text()
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 2, found

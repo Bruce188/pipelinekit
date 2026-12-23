@@ -15,6 +15,7 @@ from loop_fixtures import (
     ROLES_DIR,
     SHA_A,
     SHIP_PY,
+    TIERS,
     brief_of,
     item,
     load,
@@ -38,7 +39,7 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
     entry = {
         "id": "I1",
         "problem": DIRTY_TEXT,
-        "evidence": "z" * 301,
+        "evidence": "z" * 301 + " app.py:1",
         "fix": DIRTY_TEXT,
         "check": DIRTY_TEXT,
     }
@@ -48,6 +49,7 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
             "dimensions": {"fit": 9},
             "blocking": [],
             "improvements": [entry],
+            **TIERS,
         }
     ).encode()
     outs = [sb.judge({"general": data})]
@@ -117,6 +119,7 @@ HOSTILE_RESULTS = {
             "dimensions": {},
             "blocking": [],
             "improvements": [item(HOSTILE)],
+            **TIERS,
         }
     ).encode(),
 }
@@ -277,7 +280,7 @@ def test_fallback_from_the_start(sb):
     sb.criteria()
     run = sb.run("brief")
     above, prompt = brief_of(run, sb.state()["panel"][0], 1)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0] == (
         f"Read `{sb.agents / 'kit-judge.md'}` and follow it as your instructions."
     )
@@ -506,6 +509,19 @@ IS_BASE = (
     "Refused: main is the base branch. "
     "Next: git switch -c <work branch>, then the same command."
 )
+START_ON_BASE = (
+    "Refused: main is the base branch. Next: git switch -c <work branch>, then the "
+    "same command; for a plan loop, loop.py start plan --name <issue>-<slug>."
+)
+MOVE_BACK = (
+    "Refused: main is the base branch. Next: git switch -c <work branch>; with no "
+    "remote, git branch -f main <commit the work began on> when work is committed "
+    "on main; then the same command"
+)
+IS_BASE_NO_REMOTE = MOVE_BACK + "."
+START_ON_BASE_NO_REMOTE = (
+    MOVE_BACK + "; for a plan loop, loop.py start plan --name <issue>-<slug>."
+)
 BAD_PLAN = (
     "Refused: {v} cannot name a judge record "
     "(letters, digits, '.', '_', '-'; at most 80). Next: {t}."
@@ -520,25 +536,26 @@ REFUSALS = [
     # id, set-up, command, exit, last line (or its start)
     ("build --name", missing_plan, ("start", "build", "--name", "x"), 2, BUILD_NAME),
     ("build --name detached", detach, ("start", "build", "--name", "x"), 2, BUILD_NAME),
-    ("start on main", on_main, ("start", "build"), 2, IS_BASE),
+    ("start on main", on_main, ("start", "build"), 2, START_ON_BASE),
     ("skip on main", on_main, ("skip", "--reason", "x"), 2, IS_BASE),
     (
         "start on main, no remote",
         on_main_without_remote,
         ("start", "build"),
         2,
-        IS_BASE,
+        START_ON_BASE_NO_REMOTE,
     ),
     (
         "skip on main, no remote",
         on_main_without_remote,
         ("skip", "--reason", "x"),
         2,
-        IS_BASE,
+        IS_BASE_NO_REMOTE,
     ),
     ("build detached", detach, ("start", "build"), 2, NO_BRANCH),
     ("plan without a name", None, ("start", "plan"), 2, NO_PLAN_NAME),
     ("plan detached, no name", detach, ("start", "plan"), 2, NO_PLAN_NAME),
+    ("plan on main, no name", on_main, ("start", "plan"), 2, NO_PLAN_NAME),
     (
         "plan ../x",
         None,
@@ -653,6 +670,17 @@ def test_a_plan_on_a_detached_head(sb):
     assert run.code == 0, run
 
 
+@pytest.mark.parametrize("setup", [on_main, on_main_without_remote])
+def test_a_plan_with_a_name_starts_on_the_base_branch(sb, setup):
+    setup(sb)
+    run = sb.run("start", "plan", "--name", "p1")
+    assert run.code == 0, run
+    assert "Loop: plan p1 in docs/loops/p1/plan/" in run.lines
+    st = sb.state("plan", "p1")
+    assert (st["branch"], st["base"]) == ("main", "main")
+    assert not (sb.root / "docs" / "loops" / "main").exists()
+
+
 def test_a_plan_without_a_name_opens_no_loop(sb):
     run = sb.run("start", "plan")
     assert run.code == 2, run
@@ -717,6 +745,7 @@ BAD_STATES = {
         notes=[{"round": 1, "action": "accept", "text": ["t"]}]
     ),
     "a check that is a number": lambda st: st["items"]["general:I1"].update(check=5),
+    "needed as text": lambda st: st["items"]["general:I1"].update(needed="yes"),
     "a skip record on an open loop": lambda st: st.update(
         skip={"reason": "x", "files": 1, "lines": 1, "user_ok": False}
     ),
@@ -728,6 +757,13 @@ BAD_STATES = {
         outcome="skip", skip={"reason": "x", "files": 1, "lines": 1}
     ),
     "a skip outcome without a record": lambda st: st.update(outcome="skip"),
+    "a pending model as text": lambda st: st.update(
+        pending={**PENDING, "models": {"general": "opus"}}
+    ),
+    "a round t3 as text": lambda st: st["rounds"][0].update(t3="x"),
+    "a round model gpt": lambda st: st["rounds"][0].update(
+        models={"general": {"model": "gpt", "why": "x"}}
+    ),
 }
 
 
@@ -967,7 +1003,7 @@ def test_a_second_start(sb):
     )
     assert sb.judge({"general": 10}).code == 0
     sb.change("app.py", 6)
-    run = sb.run("start", "build")
+    run = sb.run("start", "build", "--rejudge", "whether to merge")
     assert run.code == 0, run
     assert f"Earlier loop moved to docs/loops/{NAME}/build.1" in run.lines
     old = json.loads((sb.loopdir().parent / "build.1" / "state.json").read_text())
@@ -989,7 +1025,7 @@ def sections(text):
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-@pytest.mark.parametrize("role", loop.ROLES)
+@pytest.mark.parametrize("role", loop.ALL_ROLES)
 def test_a_role_file_names_its_dimensions_and_the_output(role):
     text = (ROLES_DIR / f"{role}.md").read_text()
     parts = sections(text)
@@ -1002,12 +1038,18 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
         assert f'`"{key}"`' in parts["Output"], key
     for key in ("id", "problem", "evidence", "fix", "check", "read"):
         assert f'`"{key}"`' in parts["Output"], key
+    for key in ("win", "risk", "answers"):
+        assert f'`"{key}"`' in parts["Output"], key
     output = " ".join(parts["Output"].split())
+    assert (
+        "Low risk means the exact diff can ship as it is; green CI alone is never "
+        "a reason for low risk."
+    ) in output
     for words in (
         "Score in steps of 0.5.",
         "The score is 10 minus named items: no item, no deduction.",
         "List every gap now, not the top few.",
-        "a file and line, or the criterion it misses.",
+        "a `file:line`, or the plan section or criterion it misses.",
         "A dimension the work gives you nothing to judge on gets a 10 and no item.",
     ):
         assert words in output, words
@@ -1015,6 +1057,14 @@ def test_a_role_file_names_its_dimensions_and_the_output(role):
     assert "1,500 lines or 50,000 bytes" in output
     assert parts["A 10 means"].strip()
     assert len(text.splitlines()) <= 40
+
+
+def test_the_strongest_role_raises_only_what_makes_the_work_wrong():
+    text = (ROLES_DIR / "strongest.md").read_text()
+    dims = re.findall(r"^- `([a-z_]+)`: \S", sections(text)["Dimensions"], re.M)
+    assert dims == ["correctness", "security", "data_loss", "money"]
+    assert "test gaps and polish" in " ".join(text.split())
+    assert "on the strongest model" not in text
 
 
 # slug -------------------------------------------------------------------------

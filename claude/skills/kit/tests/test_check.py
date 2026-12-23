@@ -1,5 +1,6 @@
 """check.py: a healthy install passes and each way it can break is reported."""
 
+import fnmatch
 import json
 import os
 import re
@@ -36,7 +37,7 @@ def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     for line in (
-        "[pass] bash-guard.py: 5 probes as expected",
+        "[pass] bash-guard.py: 6 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.sh: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
@@ -49,7 +50,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: filesize.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 12 kit hook entries wired",
+        "[pass] settings.json: 16 kit hook entries wired",
     ):
         assert line in out, out
 
@@ -446,6 +447,20 @@ def test_installed_agents_pass(kit):
     for name in check_py.KIT_AGENTS:
         assert f"[pass] agent: {name}" in out
     assert "[pass] kit-judge.md only reads" in out
+    assert "[pass] kit-strong-judge.md only reads" in out
+    assert "[pass] kit-sweeper.md only reads" in out
+
+
+def test_a_sweeper_that_can_write_fails(kit):
+    sweeper = kit["home"] / "agents" / "kit-sweeper.md"
+    text = sweeper.read_text()
+    assert text.count(JUDGE_TOOLS_LINE) == 1
+    wide = "tools: Read, Grep, Glob, Write\n"
+    sweeper.write_text(text.replace(JUDGE_TOOLS_LINE, wide))
+    rc, out = check(kit, "--quick")
+    assert rc == 1
+    assert NO_TOOLS_LINE.replace("kit-judge", "kit-sweeper") in out
+    assert NO_TOOLS_LINE not in out
 
 
 @pytest.mark.parametrize("mode", [(), ("--quick",)])
@@ -462,7 +477,8 @@ def test_removed_judge_is_not_also_a_tools_problem(kit):
     rc, out = check(kit)
     assert rc == 1
     assert "[fail] agent missing: kit-judge.md: run the installer" in out
-    assert "allows more than reading" not in out
+    assert "kit-judge.md does not have" not in out
+    assert "kit-judge.md has frontmatter keys" not in out
 
 
 def test_edited_agent_is_a_change_since_install(kit):
@@ -483,6 +499,14 @@ def test_other_agents_of_the_user_are_not_reported(kit):
 
 
 JUDGE_TOOLS_LINE = "tools: Read, Grep, Glob\n"
+NO_TOOLS_LINE = (
+    "[fail] kit-judge.md does not have the kit's tools line (Read, Grep, Glob): "
+    "run the installer"
+)
+OTHER_KEYS = (
+    "[fail] kit-judge.md has frontmatter keys other than name, description, "
+    "model and tools: run the installer"
+)
 
 
 @pytest.mark.parametrize(
@@ -490,6 +514,9 @@ JUDGE_TOOLS_LINE = "tools: Read, Grep, Glob\n"
     [
         (JUDGE_TOOLS_LINE, "tools: Read, Grep, Glob, Write\n"),
         (JUDGE_TOOLS_LINE, "tools: Read, Grep, Glob, Bash\n"),
+        # Narrower or reordered: not the kit's line either.
+        (JUDGE_TOOLS_LINE, "tools: Read, Grep\n"),
+        (JUDGE_TOOLS_LINE, "tools: Grep, Read, Glob\n"),
         (JUDGE_TOOLS_LINE, "tools: Read, Grep, Glob\ntools: Edit\n"),
         (JUDGE_TOOLS_LINE, "tools:\n  - Read\n"),
         (JUDGE_TOOLS_LINE, ""),  # no tools line: every tool
@@ -501,21 +528,71 @@ JUDGE_TOOLS_LINE = "tools: Read, Grep, Glob\n"
         # YAML joins an indented line to the value above it, empty lines or not.
         (JUDGE_TOOLS_LINE, JUDGE_TOOLS_LINE + "  , Bash\n"),
         (JUDGE_TOOLS_LINE, JUDGE_TOOLS_LINE + "\n  , Bash\n"),
+        (JUDGE_TOOLS_LINE, JUDGE_TOOLS_LINE + "\t, Bash\n"),
+        # A no-break space is not a YAML space: this key is not tools.
+        (JUDGE_TOOLS_LINE, "tools\u00a0: Read, Grep, Glob\n"),
         # An indented --- closes no frontmatter either.
         ("tools: Read, Grep, Glob\n---\n", "tools: Read, Grep, Glob\n ---\n"),
         # An indented --- opens no frontmatter.
         ("---\nname: kit-judge\n", " ---\nname: kit-judge\n"),
     ],
 )
-def test_judge_that_may_do_more_than_read(kit, old, new):
+def test_judge_without_the_kits_tools_line(kit, old, new):
     judge = kit["home"] / "agents" / "kit-judge.md"
-    text = judge.read_text()
+    text = judge.read_text(encoding="utf-8")
     assert text.count(JUDGE_TOOLS_LINE) == 1
     assert text.count(old) == 1
-    judge.write_text(text.replace(old, new))
+    judge.write_text(text.replace(old, new), encoding="utf-8")
     rc, out = check(kit, "--quick")
     assert rc == 1
-    assert "[fail] kit-judge.md allows more than reading: run the installer" in out
+    assert NO_TOOLS_LINE in out
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "hooks: x\n",
+        "mcpServers: x\n",
+        "permissionMode: bypassPermissions\n",
+        '"hooks": x\n',
+        "hooks:\n  PreToolUse: x\n",
+        "- x\n",
+    ],
+)
+def test_judge_with_another_frontmatter_key(kit, extra):
+    judge = kit["home"] / "agents" / "kit-judge.md"
+    text = judge.read_text()
+    judge.write_text(text.replace(JUDGE_TOOLS_LINE, JUDGE_TOOLS_LINE + extra))
+    rc, out = check(kit, "--quick")
+    assert rc == 1
+    assert OTHER_KEYS in out
+    assert "does not have the kit's tools line" not in out
+
+
+def test_judge_with_a_folded_description_still_only_reads(kit):
+    judge = kit["home"] / "agents" / "kit-judge.md"
+    lines = judge.read_text().split("\n")
+    i = next(i for i, x in enumerate(lines) if x.startswith("description: "))
+    words = lines[i].removeprefix("description: ").split(" ")
+    lines[i : i + 1] = ["description: >", "  " + " ".join(words[:5])]
+    lines.insert(i + 2, "\t" + " ".join(words[5:]))
+    judge.write_text("\n".join(lines))
+    rc, out = check(kit, "--quick", "--verbose")
+    assert rc == 0, out
+    assert "[pass] kit-judge.md only reads" in out
+
+
+def test_strong_judge_that_may_do_more_than_read(kit):
+    judge = kit["home"] / "agents" / "kit-strong-judge.md"
+    text = judge.read_text()
+    judge.write_text(text.replace(JUDGE_TOOLS_LINE, "tools: Read, Grep, Glob, Bash\n"))
+    rc, out = check(kit, "--quick")
+    assert rc == 1
+    assert (
+        "[fail] kit-strong-judge.md does not have the kit's tools line "
+        "(Read, Grep, Glob): run the installer"
+    ) in out
+    assert "[fail] kit-judge.md" not in out
 
 
 def test_judge_tools_line_outside_the_frontmatter_does_not_count(kit):
@@ -524,7 +601,7 @@ def test_judge_tools_line_outside_the_frontmatter_does_not_count(kit):
     judge.write_text(text + "\ntools: Read, Grep, Glob\n")
     rc, out = check(kit, "--quick")
     assert rc == 1
-    assert "kit-judge.md allows more than reading" in out
+    assert NO_TOOLS_LINE in out
 
 
 def test_judge_with_crlf_line_endings_still_only_reads(kit):
@@ -709,6 +786,81 @@ def test_repository_with_its_own_hooks_path(kit, tmp_path):
     assert "[warn] this repository sets its own core.hooksPath (.husky)" in out
 
 
+HIGH_RISK_INFO = (
+    "[info] High risk: claude/hooks/, scripts/install.sh (CLAUDE.md:1; the judge "
+    "loop reads it from the base branch)"
+)
+
+
+def repo_with(kit, tmp_path, text):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=kit["env"])
+    (tmp_path / "CLAUDE.md").write_text(text)
+    return tmp_path
+
+
+@pytest.mark.parametrize("flags", [(), ("--quick",)])
+def test_the_project_high_risk_line_is_shown(kit, tmp_path, flags):
+    repo = repo_with(kit, tmp_path, "High risk: claude/hooks/, scripts/install.sh\n")
+    rc, out = check(kit, *flags, cwd=repo)
+    assert rc == 0, out
+    assert HIGH_RISK_INFO in out
+
+
+def test_the_project_second_family_line_is_shown(kit, tmp_path):
+    repo = repo_with(kit, tmp_path, "# Project\n\nSecond family: Codex\n")
+    rc, out = check(kit, "--quick", cwd=repo)
+    assert rc == 0, out
+    assert (
+        "[info] Second family: codex (CLAUDE.md:3; the judge loop reads it from the "
+        "base branch)"
+    ) in out
+
+
+@pytest.mark.parametrize(
+    "text", ["```\nHigh risk: claude/hooks/\n```\n", "# Project\n", "High risk:\n"]
+)
+def test_no_project_line_shows_nothing(kit, tmp_path, text):
+    repo = repo_with(kit, tmp_path, text)
+    rc, out = check(kit, "--quick", cwd=repo)
+    assert rc == 0, out
+    assert "High risk" not in out
+    _, plain = check(kit, "--quick", cwd=kit["root"])
+    assert out.count("[warn]") == plain.count("[warn]")
+    assert out.count("[fail]") == plain.count("[fail]")
+
+
+def test_outside_a_repository_no_project_line_is_shown(kit, tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("High risk: a.py\n")
+    rc, out = check(kit, "--quick", cwd=tmp_path)
+    assert rc == 0, out
+    assert "High risk" not in out
+
+
+def test_the_kit_names_its_own_high_risk_paths():
+    lines = [
+        line
+        for line in (REPO / "CLAUDE.md").read_text().splitlines()
+        if line.startswith("High risk: ")
+    ]
+    assert len(lines) == 1
+    for path in (
+        "claude/hooks/bash-guard.py",
+        "claude/config/never-stage.txt",
+        "claude/git-hooks/",
+        "claude/skills/ship/ship_gates.py",
+        "claude/skills/ship/ship_judged.py",
+        "claude/skills/ship/ship_base.py",
+        "claude/agents/",
+        "claude/skills/judge-loop/loop*.py",
+    ):
+        assert path in lines[0].removeprefix("High risk: ").split(", ")
+    # Every file that decides whether T3 runs or which model it starts on.
+    for name in ("tiers", "rounds", "start", "text", "state"):
+        path = f"claude/skills/judge-loop/loop_{name}.py"
+        assert (REPO / path).is_file()
+        assert fnmatch.fnmatchcase(path, "claude/skills/judge-loop/loop*.py")
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -739,6 +891,7 @@ def test_json_report(kit):
         "drift",
         "probe",
         "environment",
+        "project",
         "update",
         "activity",
     }
@@ -797,6 +950,8 @@ def test_manifest_describes_the_install(kit):
         "agents/kit-planner.md",
         "agents/kit-builder.md",
         "agents/kit-judge.md",
+        "agents/kit-strong-judge.md",
+        "agents/kit-sweeper.md",
     ):
         assert rel in files
     assert all(files.values()), "a file was listed but not installed"
@@ -817,7 +972,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 12
+    assert len(m["settings"]["hooks"]) == 16
     assert "Read(.env)" in m["settings"]["deny"]
 
 
@@ -851,6 +1006,35 @@ def test_only_a_folder_with_skill_md_counts_as_a_skill(tmp_path, monkeypatch):
     )
     assert m["skills"] == ["kept"]
     assert [f for f in m["files"] if f.startswith("skills/")] == skills
+
+
+def test_the_tests_of_a_listed_skill_are_no_kit_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    src = tmp_path / "repo" / "claude"
+    for d in ("hooks", "git-hooks", "config", "skills/judge-loop/tests/fixtures"):
+        (src / d).mkdir(parents=True)
+    for d in ("skills/docs-writer/tests", "skills/judge-loop/lib/tests"):
+        (src / d).mkdir(parents=True)
+    (src / "config" / "settings.template.json").write_text("{}\n")
+    for rel in (
+        "judge-loop/SKILL.md",
+        "judge-loop/loop.py",
+        "judge-loop/lib/tests/kept.py",
+        "judge-loop/tests/conftest.py",
+        "judge-loop/tests/test_loop.py",
+        "judge-loop/tests/fixtures/case.json",
+        "docs-writer/SKILL.md",
+        "docs-writer/tests/test_render.sh",
+    ):
+        (src / "skills" / rel).write_text("")
+    repo = str(tmp_path / "repo")
+    skills = [f for f in check_py.kit_files(repo) if f.startswith("skills/")]
+    # No tests/ folder is installed, at any depth, as the installer drops them.
+    assert skills == [
+        "skills/docs-writer/SKILL.md",
+        "skills/judge-loop/SKILL.md",
+        "skills/judge-loop/loop.py",
+    ]
 
 
 def test_agent_list_matches_the_repo_and_the_installer():

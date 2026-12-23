@@ -78,16 +78,25 @@ def item(x, **extra):
     return {
         "id": x,
         "problem": f"problem {x}",
-        "evidence": f"evidence {x}",
+        "evidence": f"evidence {x} at app.py:1",
         "fix": f"fix {x}",
         "check": f"check {x}",
         **extra,
     }
 
 
+# the tiered review's answer fields, as a judge with nothing to flag gives them
+TIERS = {
+    "win": "H",
+    "risk": "L",
+    "answers": {"win": "w", "risk": "r", "complexity": "c"},
+}
+
+
 def result(overall=10, blocking=(), improvements=(), **extra):
     """A judge answer. A score below 10 with no item gets one improvement; a 10
-    reads the work in full unless `read` is given (None leaves the field out)."""
+    reads the work in full unless `read` is given. Win H, risk L and the three
+    answers by default; None leaves a field out."""
     if overall != 10 and not blocking and not improvements:
         improvements = [item("I1")]
     if overall == 10 and "read" not in extra:
@@ -97,10 +106,12 @@ def result(overall=10, blocking=(), improvements=(), **extra):
         "dimensions": {"fit": 10},
         "blocking": [item(x) for x in blocking],
         "improvements": [item(x) for x in improvements],
+        **TIERS,
     }
     data.update(extra)
-    if data.get("read", "") is None:
-        del data["read"]
+    for key in ("read", "win", "risk", "answers"):
+        if key in data and data[key] is None:
+            del data[key]
     return json.dumps(data).encode()
 
 
@@ -139,6 +150,8 @@ class Sandbox:
         self.tmp = tmp
         self.mp = monkeypatch
         self.capsys = capsys
+        # loops start with --no-sweep unless a test sets this
+        self.sweep = False
         self.home = tmp / "home"
         self.claude_home = tmp / "claude-home"
         self.bin = tmp / "bin"
@@ -164,14 +177,19 @@ class Sandbox:
             )
             (self.agents / f"{name}.md").write_text(text)
         monkeypatch.setattr(loop.loop_state, "agents_dir", lambda: self.agents)
+        monkeypatch.setattr(loop.loop_green, "ci_green", lambda base: (0, ""))
         self.fake_gh(code=1, err="no pull requests found")
         self.gh = None
+        self.codex = None
         real_which = shutil.which
-        monkeypatch.setattr(
-            loop.shutil,
-            "which",
-            lambda cmd, *a, **k: self.gh if cmd == "gh" else real_which(cmd, *a, **k),
-        )
+
+        def which(cmd, *a, **k):
+            if cmd in ("gh", "codex"):
+                return getattr(self, cmd)
+            return real_which(cmd, *a, **k)
+
+        monkeypatch.setattr(loop.shutil, "which", which)
+        self.briefs = []
         self.origin = tmp / "origin.git"
         work = tmp / "work"
         if template is None:
@@ -246,6 +264,8 @@ class Sandbox:
 
     def run(self, *argv):
         self.capsys.readouterr()
+        if argv and argv[0] == "start" and not self.sweep:
+            argv = (*argv, "--no-sweep")
         code = loop.main([str(a) for a in argv])
         captured = self.capsys.readouterr()
         return Run(code, captured.out, captured.err)
@@ -348,6 +368,7 @@ class Sandbox:
         """One round: brief, save every result, round. A score is a number or bytes."""
         run = self.run("brief", *which)
         assert run.code == 0, run
+        self.briefs.append(run.out)
         skipped = {line.split(":")[0] for line in run.lines if ": skipped, " in line}
         for role, data in scores.items():
             if role in skipped:
@@ -358,6 +379,13 @@ class Sandbox:
 
     def two_judges(self, roles="general, tests"):
         self.on_base("CLAUDE.md", f"Judges: {roles}\n")
+
+    def fake_codex(self):
+        path = self.bin / "codex"
+        path.write_text("#!/bin/sh\nexit 0\n")
+        path.chmod(0o755)
+        self.codex = str(path)
+        return path
 
 
 def nine(*ids, blocking=()):
@@ -390,7 +418,7 @@ def brief_of(run, role, n):
     """The lines above the marker and the prompt of one judge."""
     marker = run.lines.index(f"----- brief {role} r{n} -----")
     end = run.lines.index("----- end -----", marker)
-    return run.lines[marker - 3 : marker], run.lines[marker + 1 : end]
+    return run.lines[marker - 4 : marker], run.lines[marker + 1 : end]
 
 
 def panel_line(run):

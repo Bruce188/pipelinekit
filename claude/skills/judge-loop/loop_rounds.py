@@ -5,28 +5,46 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 
+import loop_green
 import loop_state
-from loop_modes import *
+import loop_tiers  # noqa: F401 - binds the module: loop.loop_tiers
+from loop_closed import *
+from loop_stack import *
+from loop_sweep import *
+from loop_tiers import *
 
 # brief ------------------------------------------------------------------------
 
-SCHEMA_TEXT = """\
+SCHEMA_TEXT = f"""\
 Your whole answer is one JSON object, with no code fence and no text before or
-after it, UTF-8 without a byte order mark, at most 200 kB:
+after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   "judge": your role (optional); "overall": a number from 0 to 10 in steps of 0.5;
   "dimensions": an object of at most 20 names, each a number from 0 to 10 in
   steps of 0.5;
   "blocking" and "improvements": lists, together at most 50 items, each with
   "id" (a capital letter, then at most 19 letters, digits, "_" or "-"; unique),
   "problem", "evidence", "fix" and "check" (strings, not empty, at most 2000
-  characters; "check" is the check that proves the fix);
+  characters; "check" is the check that proves the fix; "evidence" names a
+  place: a file:line such as app.py:42, a plan section such as plan.md ## Steps,
+  or a criterion such as criterion 2);
   an improvement may carry "needed_for_10": false when you would give a 10
   without it; an unmarked improvement is a reason for a score below 10;
-  "read" (optional): "full" or "changes", what you read in this round; without
-  it, the read of this brief;
+  "read" (optional): "full" (the whole work), "changes" (the delta), "hunks"
+  (you judged a build from its hunks alone) or "part" (you stopped before the
+  end), what you read in this round; without it, the read of this brief;
+  "unread" (optional): with "part", what you did not finish (a string, not
+  empty, at most 2000 characters);
   "still_open" (optional): the ids open in your last counted result that you
-  raise again in this answer.
+  raise again in this answer;
+  "win": "H", "M" or "L", how much the work gains; "risk": "L", "M" or "H",
+  the risk of merging it now (in a plan loop: of building it as planned);
+  "answers": an object with the strings "win" (is it a real win), "risk" (what
+  is the risk of merging it now) and "complexity" (is it more complex than it
+  is worth), each not empty and at most 2000 characters.
+Low risk means the exact diff can ship as it is; green CI alone is never a
+reason for low risk.
 A 10 is refused for a read that is not full, a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
@@ -74,11 +92,6 @@ def counted_results_ok(loop):
             )
 
 
-def round_base(st):
-    """The base of the round before (in round 1 the one of start)."""
-    return st["rounds"][-1]["base_sha"] if st["rounds"] else st["base_sha"]
-
-
 def move_stale(loop, n):
     stamp = utc_stamp()
     moved = 0
@@ -89,58 +102,131 @@ def move_stale(loop, n):
         for entry in sorted(os.listdir(folder)):
             if entry.startswith(f"r{n}_") or entry == f"r{n}.diff":
                 target = loop.mkdir(f"judge/stale/{stamp}")
-                os.replace(loop.path(f"{sub}/{entry}"), target / entry)
+                loop.move(loop.path(f"{sub}/{entry}"), target / entry)
                 moved += 1
     return moved
 
 
-def judge_prompt(loop, role, n, mode, agents, rows):
+def who_prompt(loop, judge, n):
+    """Which judge this is and its rubric: one role file, or two for a combined
+    judge."""
+    roles = skill_dir() / "roles"
+    if not is_combined(judge):
+        return [
+            f"You are the {judge} judge of round {n} of a {loop.kind} loop.",
+            f"Your role file, the rubric: {roles / (judge + '.md')}",
+        ]
+    first, second = covers(judge)
+    return [
+        f"You are the {judge} judge of round {n} of a {loop.kind} loop: one judge "
+        f"for two roles, {first} and {second}.",
+        f"Your role files, the rubrics: {roles / (first + '.md')} and "
+        f"{roles / (second + '.md')}",
+        COMBINED_TEN,
+    ]
+
+
+def last_text(st, rel, judge, m):
+    """The line naming the results a judge starts from: its own, or those of the
+    judges of another panel that read its roles."""
+    if not m:
+        return "This is your first round: there is no result of yours before it."
+    seen = seen_by(st["rounds"][m - 1], judge)
+    paths = ", ".join(f"{rel}/judge/r{m}_{other}.json" for other in seen)
+    if seen == [judge]:
+        text = f"Your last counted result (round {m}): {paths}"
+    else:
+        text = f"The last counted results for your roles (round {m}): {paths}"
+    if not is_combined(judge) and seen != [judge]:
+        text += "\n" + BARE_IDS.format(role=judge)
+    return text
+
+
+def start_of(agents, role, model):
+    """The agent that starts a judge on the model judge_model chose."""
+    if role == "codex":
+        return "codex"
+    if agents == "kit":
+        return "kit-strong-judge" if model == "fable" else "kit-judge"
+    return f"general-purpose, model {model}"
+
+
+def judge_prompt(loop, role, n, mode, agents, rows, model):
     st, rel = loop.st, loop.rel
     lines = []
-    if agents == "fallback":
+    if agents == "fallback" or role == "codex":
+        name = "kit-strong-judge.md" if model == "fable" else "kit-judge.md"
         lines.append(
-            f"Read `{loop_state.agents_dir() / 'kit-judge.md'}` and follow it as your "
+            f"Read `{loop_state.agents_dir() / name}` and follow it as your "
             "instructions."
         )
-    lines += [
-        f"Repository: {clean(loop.ctx.root, 4096)}",
-        f"You are the {role} judge of round {n} of a {loop.kind} loop.",
-        f"Your role file, the rubric: {skill_dir() / 'roles' / (role + '.md')}",
-    ]
-    if loop.kind == "plan":
-        lines.append(f"The work: {rel}/plan.r{n}.md")
-    else:
+    lines.append(f"Repository: {clean(loop.ctx.root, 4096)}")
+    lines += who_prompt(loop, role, n)
+    t3 = st.get("tier3") or {}
+    if role == "strongest" and t3:
         lines.append(
-            f"The work: {rel}/judge/r{n}.diff; the checkout is at the judged commit."
+            f"You are the T3 judge, called after round {t3['round']}: "
+            f"{'; '.join(t3['reasons'])}."
         )
-    lines.append(f"Acceptance criteria: {rel}/criteria.md")
-    lines.append(
+    m = last_seen(st, role)
+    if role == "strongest":
+        lines.append(STRONG_SCOPE)
+        if model == "opus":
+            lines.append(RECHECK.format(m=m))
+    elif "strongest" in st["panel"]:
+        lines.append(CHEAP_SCOPE)
+    last = last_text(st, rel, role, m)
+    criteria = f"Acceptance criteria: {rel}/criteria.md"
+    settled = (
         "Settled by the user, do not raise again without new evidence: "
         f"{rel}/settled.md"
     )
-    if loop.kind == "build" and loop.exists("plan.md"):
-        lines.append(f"The plan this build follows: {rel}/plan.md")
-    m = last_counted(st, role)
-    if m:
-        lines.append(
-            f"Your last counted result (round {m}): {rel}/judge/r{m}_{role}.json"
-        )
+    if loop.kind == "plan":
+        lines += [f"The work: {rel}/plan.r{n}.md", criteria, settled, last]
     else:
-        lines.append("This is your first round: there is no result of yours before it.")
-    if mode == "changes":
+        areas = f"The areas of the change: {rel}/map.md"
+        if not loop.exists("map.md"):
+            areas += " (not written; skip it)"
+        if st.get("stack"):
+            lines += stack_prompt(loop)
         lines += [
-            f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff",
-            START_FROM_LAST,
-            READ_CHANGES,
+            STACK_READ_ORDER if st.get("stack") else READ_ORDER,
+            f"The changed hunks, moved lines left out: {rel}/hunks.patch",
+            areas,
+            last,
+            criteria,
+            f"The full diff, for a fact the hunks do not show: {rel}/judge/r{n}.diff; "
+            "the checkout is at the judged commit.",
+            settled,
         ]
-    else:
+        if loop.exists("plan.md"):
+            lines.append(f"The plan this build follows: {rel}/plan.md")
+    final = loop.kind == "build" and mode == "full" and bool(st.get("final"))
+    closed = bool(st.get("closed"))
+    if mode == "changes":
+        lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
+        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
+    elif loop.kind == "plan" or final:
         lines.append(READ_FULL)
+    else:
+        lines += [READ_HUNKS, TEN_READ_WHOLE]
+    if final:
+        lines.append(READ_TOUCHED)
+    elif loop.kind == "build":
+        lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
+    if closed:
+        lines += closed_prompt(loop, role)
     lines += [TEN_MINUS, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN, HALF_STEPS]
     if n >= 3:
         lines.append(REAL_DEFECT)
-    lines += [SCHEMA_TEXT, ONE_OBJECT, READ_ONLY]
+    lines.append(SCHEMA_TEXT)
+    if closed:
+        lines.append(LATER_SCHEMA)
+    if is_combined(role):
+        lines.append(COMBINED_IDS)
+    lines += [ONE_OBJECT, READ_ONLY]
     return "\n".join(lines)
 
 
@@ -236,8 +322,8 @@ def holding_items(st, rows):
 
 def unchanged_check(loop, work, agents, rows):
     """Refuse a new round on the work of the last counted round while an item
-    that keeps a judge below 10 has no answered: or owner: row; the final full
-    read goes on."""
+    that keeps a judge below 10 has no answered: or owner: row; each such item
+    is listed with the row to write. The final full read goes on."""
     st = loop.st
     if not st["rounds"] or st.get("final"):
         return
@@ -249,18 +335,23 @@ def unchanged_check(loop, work, agents, rows):
         if work["commit"] != last["commit"]:
             return
         what = "no new commit"
-        fix = f"have {agent_word(agents, 'kit-builder')} fix the open items and commit"
+        author = agent_word(agents, "kit-builder")
+        fix = f"have {author} fix the open items and commit"
     else:
         if work["sha256"] != last["plan_sha256"]:
             return
         what = "plan.md is the same"
-        fix = f"have {agent_word(agents, 'kit-planner')} fix the open items in plan.md"
+        author = agent_word(agents, "kit-planner")
+        fix = f"have {author} fix the open items in plan.md"
+    for key in holding:
+        role, _, item_id = key.partition(":")
+        say(HOLD_NOTE.format(key=f"{role} {item_id}", n=last["n"]))
     raise Exit(
         2,
         f"Refused: nothing changed since round {last['n']} ({what}). Next: {fix}, "
-        f"or write an answered: or owner: row to {loop.rel}/changes.md for each open "
-        f"item that has none ({count(len(holding), 'item')}; loop.py status lists "
-        "the items), then loop.py brief.",
+        f"or have {author} write an answered: or owner: row to {loop.rel}/changes.md "
+        f"for each item listed above ({count(len(holding), 'item')}), then loop.py "
+        "brief.",
     )
 
 
@@ -272,16 +363,26 @@ def cmd_brief(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    if not st["pending"] and stop_at_budget(loop):
+        loop.save()
+        say(cost_line(st, ahead=False))
+        raise Exit(3, spent_line(st))
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
+    check_codex(st["switches"], st["base"], "loop.py abandon and loop.py start again.")
     plan = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
+        if st.get("stack"):
+            check_criteria(loop)
+            work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
+    if not st["pending"]:
+        sweep_gate(loop, work, agents)
     areas = read_areas(loop)
     rows = change_rows(loop)
     waiting = False
@@ -307,16 +408,27 @@ def cmd_brief(args):
         st["agents"] = args.agents
         st["notes"].append({"round": n, "action": "agents", "text": args.agents})
     if kept:
-        modes = {
-            role: pending.get("modes", {}).get(role, "full") for role in st["panel"]
-        }
+        judges = round_judges(st)
+        modes = {j: pending.get("modes", {}).get(j, "full") for j in judges}
         if fix_tokens is not None:
             pending["fix_tokens"] = fix_tokens
     else:
-        modes = decide_modes(loop, n, moved, work, areas)
-        st["pending"] = {**work, "modes": modes}
+        judges = next_judges(st)
+        modes = decide_modes(loop, n, moved, work, areas, judges)
+        st["pending"] = {**work, "modes": modes, "panel": panel_kind(judges)}
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
+    # computed at every brief from the state; a judge that saved its result keeps
+    # the record of the brief it ran on
+    ran = saved_roles(loop) if kept else []
+    old = st["pending"].get("models", {})
+    st["pending"]["models"] = {
+        role: old[role]
+        if role in ran and role in old
+        else dict(zip(("model", "why"), judge_model(loop, role, mode), strict=True))
+        for role, mode in modes.items()
+        if mode != "skipped"
+    }
     loop.check_size()
     if not kept:
         if stale:
@@ -332,6 +444,13 @@ def cmd_brief(args):
             loop.write(
                 f"judge/r{n}.diff", diff_text(ctx, work["base_sha"], work["commit"])
             )
+            full = f"{loop.rel}/judge/r{n}.diff"
+            loop.write(
+                "hunks.patch",
+                hunks_text(ctx, work["base_sha"], work["commit"], full),
+            )
+            if st.get("stack"):
+                write_stack(loop, n, work)
         for role, mode in modes.items():
             if mode == "changes":
                 write_delta(loop, role, n)
@@ -341,22 +460,48 @@ def cmd_brief(args):
         say(f"Agents: {args.agents}")
         if args.agents == "fallback":
             say(FALLBACK_SENTENCE)
+    st.pop("waiting", None)
     loop.write("settled.md", settled_text(st))
     loop.save()
     briefed = briefed_roles(st)
-    saved = saved_roles(loop) if kept else []
-    for role in st["panel"]:
+    saved = ran
+    for role in judges:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
-    start = "kit-judge" if agents == "kit" else "general-purpose, model fable"
+    if combines(st):
+        say(f"Panel of round {n}: {panel_kind(judges)} ({', '.join(judges)})")
     for role in briefed:
         if role in saved:
             continue
+        chosen = st["pending"]["models"][role]
+        model, why = chosen["model"], chosen["why"]
+        start = start_of(agents, role, model)
+        if is_combined(role):
+            start += ", effort high"
         say(f"Start: {start}")
+        say(f"Model: {model} ({why})")
+        if role == "codex":
+            say(CODEX_SENTENCE)
         say(f"Repository: {clean(ctx.root, 4096)}")
         say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
+        prompt = judge_prompt(loop, role, n, modes[role], agents, rows, model)
+        if role == "codex":
+            # codex writes the answer file itself: no judge text passes the shell
+            loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
+            root, answer, source = (
+                shlex.quote(str(path))
+                for path in (
+                    ctx.root,
+                    loop.path(f"judge/in/r{n}_codex.txt"),
+                    loop.path(f"judge/in/r{n}_codex.prompt.txt"),
+                )
+            )
+            say(
+                f"Run: codex exec --sandbox read-only --cd {root} "
+                f"--output-last-message {answer} - < {source}"
+            )
         say(f"----- brief {role} r{n} -----")
-        say(judge_prompt(loop, role, n, modes[role], agents, rows))
+        say(prompt)
         say("----- end -----")
     j = len(briefed)
     if not kept:
@@ -409,6 +554,14 @@ FIRST_MISS = {
         "have that judge mark each improvement it does not need for the 10 as "
         '"needed_for_10": false, or score below 10'
     ),
+    TEN_WITH_BLOCKING: (
+        "have that judge score below 10, since a blocking item rules out a 10"
+    ),
+    NO_PLACE: (
+        "have that judge give each item evidence that names a place: a file:line "
+        "such as app.py:42, a plan section such as plan.md ## Steps, or a criterion "
+        "such as criterion 2"
+    ),
 }
 
 
@@ -435,11 +588,12 @@ def cmd_save(args):
     st = loop.st
     check_branch(loop)
     role = args.role
-    if role not in st["panel"]:
+    judges = round_judges(st)
+    if role not in judges:
         raise Exit(
             2,
-            f"Refused: {show_name(role, 'that role')} is not on the panel "
-            f"({', '.join(st['panel'])}). Next: loop.py status.",
+            f"Refused: {shown_value(role or '') or 'that role'} is not on the panel "
+            f"({', '.join(judges)}). Next: loop.py status.",
         )
     pending = st["pending"]
     if not pending or st["outcome"] != "open":
@@ -464,7 +618,8 @@ def cmd_save(args):
     if data is False:
         raise Exit(
             2,
-            f"Refused: {answer} is not a plain file of at most 200 kB. "
+            f"Refused: {answer} is not a plain file of at most "
+            f"{size_text(MAX_RESULT)}. "
             "Next: write the judge's answer there with the Write tool.",
         )
     briefed = work_id(pending)
@@ -481,7 +636,9 @@ def cmd_save(args):
         kept = old.get("tokens")
         tokens = kept if tokens_ok(kept, False) else None
     try:
-        result = check_result(data, role, open_ids(st, role), mode)
+        closed = bool(st.get("closed"))
+        ids = open_ids(st, role)
+        result = check_result(data, role, ids, mode, stack_prs(st), closed)
         reason = why = ""
     except NoScore as err:
         result, reason, why = None, err.reason, err.why
@@ -502,11 +659,17 @@ def cmd_save(args):
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
     after = save_next(loop, st)
+    given = later = ""
+    if result.get("given", result["overall"]) != result["overall"]:
+        given = f"given {score_text(result['given'])}; "
+    if "later" in result:
+        later = f", {len(result['later'])} later"
     raise Exit(
         0,
         f"Saved: {role} scored {score_text(result['overall'])} "
-        f"({len(result['blocking'])} blocking, "
-        f"{count(len(result['improvements']), 'improvement')}). Next: {after}.",
+        f"({given}{len(result['blocking'])} blocking, "
+        f"{count(len(result['improvements']), 'improvement')}{later}). "
+        f"Next: {after}.",
     )
 
 
@@ -594,13 +757,15 @@ def stored_results(loop, n):
             raise no_score(role, RESULT_CHANGED)
         mode = modes.get(role, "full")
         try:
-            out[role] = (data, check_result(data, role, open_ids(st, role), mode))
+            prs, closed = stack_prs(st), bool(st.get("closed"))
+            ids = open_ids(st, role)
+            out[role] = (data, check_result(data, role, ids, mode, prs, closed))
         except NoScore as err:
             raise no_score(role, err.reason) from None
         tokens = meta.get("tokens")
         out[role][1]["tokens"] = tokens if tokens_ok(tokens, False) else None
     for entry in saved:
-        if entry[len(f"r{n}_") : -len(".json")] not in st["panel"]:
+        if entry[len(f"r{n}_") : -len(".json")] not in round_judges(st):
             raise Exit(
                 3,
                 f"STOP: {show_path(loop.rel + '/judge/' + entry)} is from a judge that "
@@ -610,9 +775,12 @@ def stored_results(loop, n):
 
 
 def update_items(st, role, result, n):
+    """Record a judge's items under <role>:<id>; a combined judge names the role
+    in the id and is kept on the item. Its roles' items it did not raise close."""
     seen = set()
+    combined = is_combined(role)
     for entry in result["blocking"] + result["improvements"]:
-        key = f"{role}:{entry['id']}"
+        key = entry["id"] if combined else f"{role}:{entry['id']}"
         seen.add(key)
         item = st["items"].get(key)
         if item is None:
@@ -630,35 +798,51 @@ def update_items(st, role, result, n):
             needed=entry["kind"] == "blocking"
             or entry.get("needed_for_10") is not False,
         )
+        if "pr" in entry:
+            item["pr"] = entry["pr"]
+        if combined:
+            item["judge"] = role
+        else:
+            item.pop("judge", None)
+    mine = covers(role)
     for key, item in st["items"].items():
-        if key.startswith(f"{role}:") and key not in seen:
+        if key.partition(":")[0] in mine and key not in seen:
             item["open"] = False
 
 
 def count_round(loop, results):
-    """Count the pending round; the number of 10s given on earlier work."""
+    """Count the pending round; the closing line of a round that leads to the
+    final round, else ''."""
     st = loop.st
     pending = st["pending"]
     n = pending["round"]
-    panel = st["panel"]
+    panel = round_judges(st)
+    kind = panel_kind(panel)
     modes = {role: pending.get("modes", {}).get(role, "full") for role in panel}
     skipped = {r: last_counted(st, r) for r in panel if modes[r] == "skipped"}
     was_open = {key for key, item in st["items"].items() if effective_open(item)}
-    scores, digests, earlier = {}, {}, 0
+    scores, digests, given, earlier = {}, {}, {}, 0
     for role in panel:
         if role in skipped:
             rnd = st["rounds"][skipped[role] - 1]
             scores[role] = 10
             digests[role] = rnd["results"][role]
-            earlier += not same_work(loop.kind, rnd, pending)
+            earlier += (
+                not same_work(loop.kind, rnd, pending)
+                or rnd.get("read", {}).get(role, "full") != "full"
+            )
             continue
         result = results[role][1]
         scores[role] = result["overall"]
         digests[role] = sha256(results[role][0])
         earlier += result["read"] != "full"
         update_items(st, role, result, n)
+        add_later(st, role, result.get("later", []), n)
+        if result.get("given", result["overall"]) != result["overall"]:
+            given[role] = result["given"]
     rnd = {
         "n": n,
+        "panel": kind,
         "commit": pending.get("commit", ""),
         "base_sha": pending.get("base_sha", ""),
         "plan_sha256": pending.get("sha256", ""),
@@ -669,6 +853,8 @@ def count_round(loop, results):
         "questions_sha256": questions_sha(loop),
         "modes": modes,
         "read": {r: results[r][1]["read"] for r in results},
+        "win": {r: results[r][1]["win"] for r in results},
+        "risk": {r: results[r][1]["risk"] for r in results},
         "skipped": skipped,
         "tokens": {
             r: v[1]["tokens"] for r, v in results.items() if v[1]["tokens"] is not None
@@ -681,12 +867,24 @@ def count_round(loop, results):
     }
     if "fix_tokens" in pending:
         rnd["fix_tokens"] = pending["fix_tokens"]
+    if given:
+        rnd["given"] = given
+    if pending.get("models"):
+        rnd["models"] = pending["models"]
     below = any(s != 10 for s in scores.values())
-    if st["rounds"]:
-        flat = low_gain(doubled(rnd), doubled(st["rounds"][-1]), len(panel))
-        st["streak"] = (
-            0 if st.get("final") and below else st["streak"] + 1 if flat else 0
-        )
+    base = stall_base(st, kind, loop.kind == "build")
+    rose = base is not None and not low_gain(doubled_mean(rnd), base, 1)
+    if loop.kind == "plan":
+        flat = base is not None and not rose and not (st.get("final") and below)
+        st["streak"] = st["streak"] + 1 if flat else 0
+    elif rose:
+        st["streak"] = 0
+    elif base is not None and below:
+        st["streak"] += 1
+    # Else the count stays: the first round of a panel has nothing to compare
+    # with, and a round with every judge at 10 cannot rise above a best of 10.
+    if "heads" in pending:
+        rnd["heads"] = pending["heads"]
     st["rounds"].append(rnd)
     if below:
         st["final"] = False
@@ -694,7 +892,14 @@ def count_round(loop, results):
         st["commit"] = pending["commit"]
     st["pending"] = {}
     _, open_blocking = open_counts(st)
-    last = n >= st["budget"]
+    if not st.get("closed") and not open_blocking:
+        st["closed"] = n
+    ten = scope_ten(st)
+    last = n >= st["budget"] and not ten
+    if not below and not open_blocking and kind == "combined":
+        st["outcome"] = "open"
+        st["final"] = True
+        return COMBINED_FINAL
     if not below and not open_blocking:
         st["outcome"] = "open" if earlier else "done"
         st["final"] = bool(earlier)
@@ -704,7 +909,14 @@ def count_round(loop, results):
         st["outcome"] = "blocked" if open_blocking else "budget"
     else:
         st["outcome"] = "open"
-    return earlier if st.get("final") else 0
+    if ten and n >= st["budget"] and st["outcome"] == "open" and not st.get("final"):
+        st["budget"] = n + 1
+    if not st.get("final"):
+        return ""
+    return (
+        f"Final round: every judge is at 10, {earlier} of them on earlier work. "
+        f"Next: {FINAL_NEXT}"
+    )
 
 
 def cmd_round(args):
@@ -720,27 +932,44 @@ def cmd_round(args):
     plan_copy_ok(loop)
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
-    earlier = count_round(loop, results)
+    was_closed, budget = st.get("closed"), st["budget"]
+    final_line = count_round(loop, results)
+    t3_line, escalated = tier3_step(loop, results)
+    if loop.kind == "build" and st["outcome"] in ("done", "budget"):
+        refused = loop_green.refusal(st["base"])
+        if refused:
+            raise Exit(2, refused)
+    if stop_at_budget(loop):
+        final_line = ""
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
+    write_followups(loop)
     loop.save(after)
     say(progress_line(st))
     say(scorecard_line(st, st["rounds"][-1]))
     outcome = st["outcome"]
+    if st.get("closed") and not was_closed and outcome in UNFINISHED:
+        say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
+    if st["budget"] != budget:
+        say(PAST_BUDGET.format(n=st["budget"]))
     if outcome in ("done", "budget"):
+        say(t3_line)
         raise Exit(0, closing_line(loop))
-    if outcome in ("ask", "blocked", "stalled"):
+    if outcome in ("ask", "blocked", "stalled", "spent"):
         say(averages_line(st))
         say(below_ten(st))
         print_items(loop)
+        if outcome == "spent":
+            say(cost_line(st, ahead=False))
+        say(t3_line)
         raise Exit(3, closing_line(loop))
-    if earlier:
-        raise Exit(
-            1,
-            f"Final round: every judge is at 10, {earlier} of them on earlier work. "
-            f"Next: {FINAL_NEXT}",
-        )
+    if escalated:
+        say(t3_line)
+        raise Exit(1, escalated_line(st))
+    if final_line:
+        say(t3_line)
+        raise Exit(1, final_line)
     rounds = st["rounds"]
     since = None
     if (
@@ -749,6 +978,7 @@ def cmd_round(args):
     ):
         since = rounds[-2]["n"]
     k, b = print_items(loop, since)
+    say(t3_line)
     raise Exit(
         1,
         f"Fix: {count(k, 'item')} ({b} blocking). Next: {fix_next(st)}",

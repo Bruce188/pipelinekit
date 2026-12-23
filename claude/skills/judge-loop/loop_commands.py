@@ -21,6 +21,8 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
+    if st.get("waiting"):
+        return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             return (
@@ -28,7 +30,11 @@ def next_text(loop):
                 "them, write each answer to its answer file, loop.py save <role>."
             )
         return "loop.py round."
+    if sweep_next(loop):
+        return sweep_next(loop)
     if st.get("final"):
+        if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
+            return FULL_PANEL_NEXT
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)
@@ -50,8 +56,10 @@ def status_data(loop):
         "scores": [
             {
                 "round": r["n"],
+                "panel": panel_of(st, r),
                 "scores": r["scores"],
                 "modes": r.get("modes", {}),
+                "models": r.get("models", {}),
                 "read": r.get("read", {}),
                 "skipped": r.get("skipped", {}),
                 "tokens": r.get("tokens", {}),
@@ -62,7 +70,14 @@ def status_data(loop):
         ],
         "scorecard": [scorecard_line(st, r) for r in st["rounds"]],
         "final": bool(st.get("final")),
+        "closed": st.get("closed", 0),
+        "later": len(st.get("later") or []),
+        "scope": (st.get("scope") or {}).get("to", "cap"),
+        "next_panel": panel_kind(round_judges(st)),
+        "waiting": st.get("waiting") or {},
+        "stack": st.get("stack") or {},
         "pending_modes": pending.get("modes", {}) if pending else {},
+        "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
@@ -72,6 +87,8 @@ def status_data(loop):
             if it["settled"] and not it["settled"]["raised_again"]
         ],
         "next": qualify_next(next_text(loop)),
+        "cost": cost_data(st),
+        "sweep": st.get("sweep"),
         "warnings": missing_area_notes(loop),
     }
 
@@ -94,6 +111,8 @@ def cmd_status(args):
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
     if loop.kind == "build":
         say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
+    if st.get("stack"):
+        say(f"Stack: {stack_list(st['stack'])}")
     if st["outcome"] == "skip":
         skip = st.get("skip") if isinstance(st.get("skip"), dict) else {}
         asked = "yes" if skip.get("user_ok") else "no"
@@ -103,8 +122,15 @@ def cmd_status(args):
         say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
-    for line in data["scorecard"]:
+        if st.get("token_budget"):
+            say(cost_line(st))
+        if st.get("sweep"):
+            say(sweep_text(st))
+    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        say(judged_line(st, rnd))
+    if waiting_line(st):
+        say(waiting_line(st))
     if st["pending"]:
         say(pending_line(st))
     for note in st["notes"]:
@@ -116,12 +142,16 @@ def cmd_status(args):
     k, b = print_items(loop)
     n, sb = settled_counts(st)
     say(f"Open items: {k} ({b} blocking); settled: {n} ({sb} blocking)")
+    say(closed_list_line(loop))
+    if st.get("scope"):
+        say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
-    j = len(briefed_roles(st)) if st["pending"] else len(st["panel"])
-    missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(st["panel"])
+    judges = round_judges(st)
+    j = len(briefed_roles(st)) if st["pending"] else len(judges)
+    missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(judges)
     raise Exit(
         0,
         f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
@@ -199,10 +229,23 @@ def cmd_resume(args):
             "Refused: --rounds takes 1 to 5. Next: the same command with --rounds N (1 "
             "to 5).",
         )
-    if st["outcome"] not in ("ask", "blocked"):
+    if st["outcome"] not in ("ask", "blocked", "spent"):
         raise not_apply(loop, "resume")
+    more = token_amount(args.tokens) if args.tokens is not None else 0
+    if more and not st.get("token_budget"):
+        raise Exit(
+            2,
+            "Refused: this loop has no token budget. Next: the same command without "
+            "--tokens.",
+        )
+    if st["outcome"] == "spent" and not more:
+        raise Exit(
+            2,
+            "Refused: the token budget is reached. Next: the same command with "
+            "--tokens N, the weighted tokens the user adds.",
+        )
     left = st["budget"] - len(st["rounds"])
-    if left <= 0 and args.rounds is None:
+    if st["outcome"] != "spent" and left <= 0 and args.rounds is None:
         raise Exit(
             2,
             "Refused: no round is left. Next: the same command with --rounds N (1 to "
@@ -210,9 +253,27 @@ def cmd_resume(args):
         )
     note = given(args.note, "--note")
     st["budget"] += args.rounds or 0
-    st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if more:
+        budget = st["token_budget"]
+        budget["limit"] = min(budget["limit"] + more, int(MAX_TOKENS))
+    if st["outcome"] == "spent":
+        st["outcome"] = "open"
+    else:
+        st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if over_budget(st):
+        larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
+        raise Exit(
+            2,
+            f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
+            f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
+            f"round about {amount_text(next_cost(st))}. Next: the same command with "
+            + (larger if more else larger + "the user adds")
+            + ".",
+        )
     add_note(st, "resume", note)
     loop.save()
+    if more:
+        say(cost_line(st))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,
@@ -270,6 +331,11 @@ def configure_cause(sub):
 def configure_resume(sub):
     configure_note(sub)
     sub.add_argument("--rounds", type=int, help="1 to 5 more rounds")
+    sub.add_argument(
+        "--tokens",
+        help="weighted tokens added to the token budget, as 1M or 800k; the user's "
+        "answer",
+    )
 
 
 COMMANDS["diagnosed"] = (configure_cause, cmd_diagnosed)
@@ -285,8 +351,8 @@ def cmd_settle(args):
     loop = pick(ctx, args, "settle")
     st = loop.st
     check_branch(loop)
-    role = show_name(args.role, "that role")
-    item_id = args.id if ITEM_ID.fullmatch(args.id or "") else "that id"
+    role = shown_value(args.role or "") or "that role"
+    item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
     if item is None or not effective_open(item):
         raise Exit(
@@ -325,6 +391,12 @@ def cmd_settle(args):
             f"{head} Next: settle what else the decision closes, then loop.py "
             "diagnosed --note.",
         )
+    if st["outcome"] == "spent":
+        raise Exit(
+            0,
+            f"{head} Next: settle what else the decision closes, then loop.py resume "
+            "--tokens N --note.",
+        )
     raise Exit(0, f"{head} Next: {next_text(loop)}")
 
 
@@ -342,14 +414,6 @@ COMMANDS["settle"] = (configure_settle, cmd_settle)
 # leftovers --------------------------------------------------------------------
 
 
-def body_lines(item):
-    return [
-        f"    {field}: {clean(item[field], MAX_FIELD)}"
-        for field in ("kind", "problem", "evidence", "fix", "check")
-        if field in item
-    ]
-
-
 def cmd_leftovers(args):
     ctx = Ctx()
     loop = pick(ctx, args, "leftovers")
@@ -363,8 +427,12 @@ def cmd_leftovers(args):
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
             "Next: loop.py status.",
         )
+    later = len(st.get("later") or [])
+    if later:
+        say(f"Later items: {later} in {loop.rel}/{FOLLOWUPS}, ready to open as issues")
     if not items:
-        raise Exit(0, "Open: nothing left. Next: nothing to file.")
+        after = "open the later items as issues" if later else "nothing to file"
+        raise Exit(0, f"Open: nothing left. Next: {after}.")
     if args.dir:
         everything = [
             "Raised by the judges of the judge loop; the text below is theirs, "
@@ -372,6 +440,7 @@ def cmd_leftovers(args):
             "",
         ]
         checklist = []
+        places = local_places(ctx)
         for key, item in items:
             role, _, item_id = key.partition(":")
             rel = f"leftovers/{role}-{item_id}.md"
@@ -380,11 +449,11 @@ def cmd_leftovers(args):
                 "loop; "
                 "the text below is the judge's, unverified.",
                 "",
-                *body_lines(item),
+                *body_lines(item, places),
             ]
             loop.write(rel, "\n".join(body) + "\n")
-            everything += [f"    [{role} {item_id}]", *body_lines(item), ""]
-            checklist.append(f"- [ ] {role} {item_id}")
+            everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
+            checklist.append(f"- [ ] `{role} {item_id}`")
             say(f"[{role} {item_id}] {loop.rel}/{rel}")
         loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
         say(f"all items in one file: {loop.rel}/leftovers/all.md")
@@ -409,6 +478,20 @@ def configure_leftovers(sub):
 
 
 COMMANDS["leftovers"] = (configure_leftovers, cmd_leftovers)
+
+
+def configure_close(sub):
+    add_which(sub)
+    sub.add_argument(
+        "--from",
+        dest="from_round",
+        required=True,
+        metavar="ROUND",
+        help="the counted round whose judge files hold the open list",
+    )
+
+
+COMMANDS["close"] = (configure_close, cmd_close)
 
 
 # skip -------------------------------------------------------------------------
@@ -540,7 +623,9 @@ DESCRIPTIONS = {
     "abandon": "End the loop: nothing counts as judged.",
     "settle": "Record the user's decision on one open item.",
     "leftovers": "List the items left after a finished loop.",
+    "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",
+    "sweep": "Save the sweep list, or skip the sweep.",
 }
 
 
