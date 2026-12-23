@@ -1075,6 +1075,15 @@ def test_follow_ups_can_link_to_issues_in_this_repository(sb, host):
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
 
 
+def test_one_checklist_issue_for_every_follow_up_links_the_loop(stopped):
+    sb = stopped
+    listed(sb, 101)
+    ok(loop(sb, "leftovers", "--file", "--one"))
+    ok(loop(sb, "finish"))
+    assert record(sb)["finished"]["issues"] == [101]
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
 def test_a_later_item_completed_before_decided_needs_no_issue(stopped):
     sb = stopped
     later = dict(finding("L1", "nit"), role="general", judge="general", round=1)

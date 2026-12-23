@@ -165,8 +165,15 @@ def test_files_the_base_marks_generated_are_left_out(sb, path, attributes):
         ("web/yarn.lock", "", False),
         ("gen/api.py", "gen/** linguist-generated\n", False),
         ("auth/secrets.py", "auth/** linguist-generated\n", True),
+        ("package-lock.json", "package-lock.json -diff\n", True),
     ],
-    ids=["lockfile", "nested lockfile", "marked by the work", "sensitive"],
+    ids=[
+        "lockfile",
+        "nested lockfile",
+        "marked by the work",
+        "sensitive",
+        "lockfile marked by the base",
+    ],
 )
 def test_lockfiles_and_files_the_work_marks_stay_in_the_hunks(
     sb, path, attributes, on_base
@@ -246,6 +253,21 @@ def test_past_the_cap_test_hunks_go_only_to_the_judge_of_the_tests(sb):
     _, prompt = brief_of(run, "security", 1)
     text = "\n".join(prompt)
     assert f"{REL}/hunks.patch" in text and "hunks-tests.patch" not in text
+
+
+def test_test_hunks_over_the_cap_still_come_first_for_the_judge_of_the_tests(sb):
+    big_change(sb, code=2_000, tests=600_000)
+    assert sb.run("brief").code == 0
+    folder = sb.loopdir()
+    tests = (folder / "hunks-tests.patch").read_bytes()
+    assert tests.split(b"\n")[1:3] == [
+        loop.TESTS_FIRST.encode(),
+        b"diff --git a/tests/test_big.py b/tests/test_big.py",
+    ]
+    assert b"+code_0" not in tests and b"the hunks of tests/test_big.py" in tests
+    assert b"big.py are not all here" in tests
+    mixed = (folder / "hunks-with-tests.patch").read_bytes()
+    assert mixed.index(b"+code_0 = 0") < mixed.index(b"+check_0 = 0")
 
 
 def test_past_the_cap_the_general_judge_reads_the_code_first(sb):

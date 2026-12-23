@@ -510,6 +510,12 @@ def below_ten(st):
     return "Judges below 10: " + (", ".join(low) if low else "none")
 
 
+def brief_name(mode):
+    """A brief's mode as status shows it: "changes" next to a score reads like
+    the verdict CHANGES, so it shows as "delta"."""
+    return mode.replace("changes", "delta")
+
+
 def judge_mode(rnd, role):
     """A judge's mode in a round; a judge whose read differs from it says so,
     and a judge that read gives its win and risk."""
@@ -517,8 +523,7 @@ def judge_mode(rnd, role):
     read = rnd.get("read", {}).get(role)
     if read and read != mode:
         mode = f"{mode}, read {read}"
-    # "changes" next to a score reads like the verdict CHANGES.
-    mode = mode.replace("changes", "delta")
+    mode = brief_name(mode)
     win, risk = rnd.get("win", {}).get(role), rnd.get("risk", {}).get(role)
     if win and risk:
         mode += f" win {win} risk {risk}"

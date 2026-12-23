@@ -269,6 +269,21 @@ def test_the_stack_map_starts_one_fixer_per_pull_request(sb):
     ) in text
 
 
+def test_marks_a_lower_pull_request_adds_hide_no_lines_above_it(sb):
+    sb.git("checkout", "-q", "-b", "feat/11-a", "main")
+    sb.write(".gitattributes", "src/** linguist-generated\n")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    sb.git("checkout", "-q", "-b", "feat/12-b", "feat/11-a")
+    sb.write("src/x.py", "x = 2\n")
+    sb.commit()
+    assert sb.run("start", "build", "--stack", stack_file(sb)).code == 0
+    sb.criteria(text=CRITERIA)
+    assert sb.run("brief").code == 0
+    second = (sb.root / ROOT / "stack" / "pr22.patch").read_text()
+    assert "+x = 2" in second and "generated left out" not in second
+
+
 def test_the_brief_maps_the_stack(sb):
     start_stack(sb)
     run = sb.run("brief")

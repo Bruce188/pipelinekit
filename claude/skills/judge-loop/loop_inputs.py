@@ -151,7 +151,8 @@ def marked_generated(ctx, base, names):
 
 def generated_names(ctx, base, head, attrs=None):
     """(the rendered pages, the marked files) of base..head; the marks are read
-    from attrs, the judged base, when given, else from base."""
+    from attrs, the judged base, when given, else from base. A lockfile is never
+    one of the marked files."""
     pages = []
     if rendered(ctx, head):
         globs = [f":(glob){glob}" for glob in RENDERED]
@@ -159,7 +160,7 @@ def generated_names(ctx, base, head, attrs=None):
     shown = set(pages)
     rest = [n for n in diff_names(ctx, base, head, (".",)) if n not in shown]
     marked = marked_generated(ctx, attrs or base, rest)
-    return pages, [n for n in rest if n in marked]
+    return pages, [n for n in rest if n in marked and not is_lockfile(n)]
 
 
 def is_lockfile(name):
@@ -174,11 +175,12 @@ def kept_specs(ctx, base, head, left=None):
 
 class Hunks:
     """The diff of base..head with five lines of context, without generated
-    files and the lines that only moved, as one block per file."""
+    files and the lines that only moved, as one block per file. attrs is the
+    judged base the generated-file marks are read from (generated_names)."""
 
-    def __init__(self, ctx, base, head, full):
+    def __init__(self, ctx, base, head, full, attrs=None):
         self.full = full
-        self.pages, self.marked = generated_names(ctx, base, head)
+        self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
@@ -207,22 +209,28 @@ class Hunks:
         out = self.head() + b"".join(data for _, data in self.blocks)
         return out + DIFF_CUT if self.over else out
 
-    def capped(self, blocks, *notes):
+    def capped(self, blocks, *notes, then=()):
         """The head and the blocks that fit under the cap, in their order: a block
         that does not fit is passed over for the ones after it, and the first one
-        passed over fills the room left, cut at a line. The cut line names every
-        file passed over."""
+        passed over fills the room left, cut at a line. The blocks of then come
+        after: only when every block of blocks fits, laid out the same way. The cut
+        line names every file passed over."""
         out, left = bytearray(self.head(*notes)), []
         room = HUNKS_CAP - CUT_ROOM
-        for path, data in blocks:
-            if len(out) + len(data) <= room:
-                out += data
-            else:
-                left.append((path, data))
+        for group in (blocks, then):
+            if left:
+                left += group
+                continue
+            for path, data in group:
+                if len(out) + len(data) <= room:
+                    out += data
+                else:
+                    left.append((path, data))
+            if left:
+                part = left[0][1][: max(room - len(out), 0)]
+                out += part[: part.rfind(b"\n") + 1]
         if not left:
             return bytes(out)
-        part = left[0][1][: max(room - len(out), 0)]
-        out += part[: part.rfind(b"\n") + 1]
         names = names_text([path for path, _ in left])
         cut = HUNKS_CUT.format(cap=size_text(HUNKS_CAP), names=names, full=self.full)
         return bytes(out + cut.encode())
@@ -242,8 +250,8 @@ def cut_kinds(hunks, final, where):
     apart = TESTS_APART.format(cap=size_text(HUNKS_CAP), where=where)
     return {
         "code": hunks.capped(code, apart),
-        "tests": hunks.capped(tests + code, TESTS_FIRST),
-        "mixed": hunks.capped(code + tests, CODE_FIRST),
+        "tests": hunks.capped(tests, TESTS_FIRST, then=code),
+        "mixed": hunks.capped(code, CODE_FIRST, then=tests),
     }
 
 
@@ -304,7 +312,8 @@ def write_delta(loop, role, n):
     m = last_seen(st, role)
     if loop.kind == "build":
         full = f"{loop.rel}/judge/r{n}.diff"
-        hunks = Hunks(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD", full)
+        since = st["rounds"][m - 1]["commit"]
+        hunks = Hunks(loop.ctx, since, "HEAD", full, st["base_sha"])
         kinds = cut_kinds(hunks, bool(st.get("final")), DELTA_WHERE)
         data = kinds.get(hunks_kind(role), kinds["code"])
     else:

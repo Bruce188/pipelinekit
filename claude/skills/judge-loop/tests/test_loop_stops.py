@@ -375,6 +375,26 @@ def test_a_lockfile_is_never_cosmetic(sb):
     assert sb.state()["outcome"] == "open"
 
 
+def test_a_lockfile_the_base_marks_generated_is_never_cosmetic(sb):
+    sb.on_base(".gitattributes", "package-lock.json linguist-generated\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    test_a_lockfile_is_never_cosmetic(sb)
+    assert "stop" not in sb.state() or not sb.state()["stop"]
+
+
+def test_a_delta_shows_the_lines_of_files_the_work_marks_generated(sb):
+    sb.write(".gitattributes", "src/** linguist-generated\n")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    sb.start_build()
+    run = sb.judge({"general": result(9, improvements=["I1"])})
+    assert run.code == 1, run
+    sb.write("src/x.py", "x = 2\n")
+    sb.commit()
+    assert sb.run("brief").code == 0
+    assert "+x = 2" in sb.stored("general", ext="delta.diff").read_text()
+
+
 def test_files_the_work_marks_generated_still_count_as_code(sb):
     sb.write(".gitattributes", "src/** linguist-generated\n")
     sb.write("src/x.py", "x = 1\n")

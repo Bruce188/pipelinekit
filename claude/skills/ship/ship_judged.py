@@ -466,7 +466,8 @@ def owner_waits(st, kinds, every=False):
 
 
 def follow_up_issues(st):
-    """Issues the pull request must list, or None until finish lists each one."""
+    """Issues the pull request must list, or None until finish lists each one.
+    One issue may hold several items (a checklist from leftovers --file --one)."""
     issues = [it.get("issue") for _, _, it in open_follow_ups(st)]
     if not issues:
         return []
@@ -476,10 +477,9 @@ def follow_up_issues(st):
         return None
     if not all(is_int(n) and n > 0 for n in issues + reported):
         return None
-    unique = set(issues)
-    if len(unique) != len(issues) or not unique.issubset(reported):
+    if not set(issues).issubset(reported):
         return None
-    return issues
+    return list(dict.fromkeys(issues))
 
 
 def settled_counts(st):

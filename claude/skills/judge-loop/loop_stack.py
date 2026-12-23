@@ -475,7 +475,7 @@ def write_stack(loop, n, work):
         else:
             since = f"rewritten since round {last['n']}" if old else "new"
             start = ctx.git.out("merge-base", below_sha, head, ok=(0, 1))
-            hunks = Hunks(ctx, start or below_sha, head, full)
+            hunks = Hunks(ctx, start or below_sha, head, full, work["base_sha"])
             data = None
         if data is None:
             apart = write_hunks(loop, rel, hunks, bool(st.get("final"))) or apart

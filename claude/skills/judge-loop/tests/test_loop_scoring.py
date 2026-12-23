@@ -467,7 +467,7 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: not given | fix tokens: not given"
     ) in run.lines
-    assert "Pending round 2: general changes on opus" in run.lines
+    assert "Pending round 2: general delta on opus" in run.lines
 
 
 NOTHING_NEW = (
