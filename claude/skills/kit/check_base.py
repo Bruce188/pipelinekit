@@ -21,7 +21,7 @@ HOOKS = (
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py", "shellwords.py")
+HELPERS = ("kitlog.py", "filesize.py", "shellwords.py", "ghguard.py")
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "filesize.py": (
@@ -32,6 +32,7 @@ HELPER_LOSS = {
         "bash-guard.py cannot start, so the commands it checks are refused, "
         "and commits and merges are not checked against the never-stage list"
     ),
+    "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
 }
 HELPERS += ("gitconfigguard.py",)
 HELPER_LOSS["gitconfigguard.py"] = (

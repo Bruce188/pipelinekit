@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for the Bash tool. One process, one parse, four check groups.
+"""PreToolUse guard for the Bash tool. One process, one parse, five check groups.
 
-Usage: bash-guard.py [git|docker|fetch|sql]   (no argument = all groups)
+Usage: bash-guard.py [git|docker|fetch|sql|gh]   (no argument = all groups)
        bash-guard.py pre-commit        (run by the global pre-commit git hook)
        bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
@@ -39,6 +39,7 @@ Groups:
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
+  gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -46,10 +47,10 @@ other way (a terminal, `git add -f`, a path staged earlier), and
 pre_commit().
 
 Destructive-but-legitimate git (reset --hard, clean -f, branch -D,
-checkout/restore .) is handled by native `permissions.ask` rules, which are
-documented to prompt even in bypassPermissions mode. Those match text only, so
-a force push is also asked about here, where `-uf` or `git -C .` are read.
-An ask waits until the whole command is checked: a refusal later in it wins.
+checkout/restore .) is handled by native `permissions.ask` rules, which prompt
+even in bypassPermissions mode. They match text only, so a force push is asked
+about here too (`-uf`, `git -C .`). An ask waits for the whole command: a
+refusal later in it wins.
 """
 
 from __future__ import annotations
@@ -1106,6 +1107,10 @@ def walk(
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
+            elif name == "gh" and "gh" in groups:
+                import ghguard  # beside this file; only a gh command loads it
+
+                ghguard.check(argv, Block, cmd.wrappers)
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
@@ -1140,7 +1145,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
     if "ask" in ctx:
         raise ctx["ask"]
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql"}
+
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh"}
 
 
 def record(

@@ -158,3 +158,23 @@ bash scripts/verify.sh
 Both run the same checker, `claude/skills/kit/check.py`. Run it after every install or update, and whenever a hook blocks something you did not expect. [Components](components.html#self-check) lists what it checks.
 
 The script checks that the kit's hooks, git hooks, skills and agents are present, that `kit-judge.md` may only read (`Read, Grep, Glob`), that each hook starts when it is run the way Claude Code runs it, that every hook command in `settings.json` points to a file that exists, that attribution is off, and that the secret deny rules are in place. It reports whether the global `core.hooksPath` points at the kit and whether `gitleaks` is installed.
+
+## Protect the default branch on GitHub
+
+The kit's hooks see only what runs on this machine. A ruleset on GitHub also holds against a script, another machine or an agent the hooks do not see. In a repository on GitHub, type `/kit protect`. It shows what it would change and asks first. The ruleset it adds, named `Protect default branch`:
+
+- targets the default branch (`~DEFAULT_BRANCH`), so it follows a rename;
+- refuses the branch's deletion (`git push origin :main`) and every push that is not a fast-forward (`git push --force origin main`);
+- wants every change through a pull request, with no approval needed, so merging a pull request with green CI still works, `/ship` included;
+- lets nobody bypass it, administrators included.
+
+Running `/kit protect` again changes nothing and says so; so does a repository that already has an active ruleset doing the same. It needs `gh` logged in with admin rights on the repository, and a plan with rulesets (private repositories on a free plan have none). Without it, `/kit` warns about a GitHub repository whose default branch takes a force push or deletion.
+
+To take the ruleset off, open the repository on GitHub, go to Settings > Rules > Rulesets, open `Protect default branch`, and delete it or set its enforcement to Disabled. From your own terminal:
+
+```bash
+gh api repos/OWNER/REPO/rulesets --jq '.[] | "\(.id) \(.name)"'
+gh api -X DELETE repos/OWNER/REPO/rulesets/ID
+```
+
+The kit's `bash-guard` refuses that second command inside Claude Code (rule `gh.ruleset-write`): only you change rulesets and branch protection.
