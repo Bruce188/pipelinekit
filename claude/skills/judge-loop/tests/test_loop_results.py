@@ -72,14 +72,15 @@ def test_messages_walk_a_build_loop(sb):
         "loop.py round.",
     )
     run = sb.run("round")
-    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full"
+    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full win H risk L"
     ends(run, 1, "Fix: 1 item (0 blocking).", FIX_BUILD)
     ends(sb.run("status"), 0, "Open: round 2 of 5", FIX_BUILD.removeprefix("Next: "))
     ends(sb.run("leftovers"), 0, "Open: 1 item open (0 blocking), the loop is not")
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (
-        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full"
+        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full "
+        "win H risk L"
     )
     assert run.code == 0
     assert (
@@ -270,6 +271,9 @@ def obj(**fields):
         "dimensions": {"fit": 9},
         "blocking": [],
         "improvements": [item("I9")],
+        "win": "M",
+        "risk": "L",
+        "answers": {"win": "w", "risk": "r", "complexity": "c"},
     }
     for key, value in fields.items():
         if value is None:
@@ -503,6 +507,33 @@ REJECTED = [
         obj(blocking=[item("I9")]),
         "improvements[1].id: not unique",
     ),
+    ("no win", obj(win=None), "win: missing"),
+    ("no risk", obj(risk=None), "risk: missing"),
+    ("no answers", obj(answers=None), "answers: missing"),
+    ("win X", obj(win="X"), "win: not H, M or L"),
+    ("risk low", obj(risk="low"), "risk: not H, M or L"),
+    ("win a number", obj(win=1), "win: wrong type"),
+    ("answers a list", obj(answers=["w", "r", "c"]), "answers: wrong type"),
+    (
+        "no complexity answer",
+        obj(answers={"win": "w", "risk": "r"}),
+        "answers.complexity: missing",
+    ),
+    (
+        "empty complexity answer",
+        obj(answers={"win": "w", "risk": "r", "complexity": " "}),
+        "answers.complexity: empty",
+    ),
+    (
+        "risk answer a number",
+        obj(answers={"win": "w", "risk": 2, "complexity": "c"}),
+        "answers.risk: not a string",
+    ),
+    (
+        "win answer of 2001",
+        obj(answers={"win": "w" * 2001, "risk": "r", "complexity": "c"}),
+        "answers.win: too long",
+    ),
 ]
 
 
@@ -586,6 +617,12 @@ def test_a_kilobyte_in_a_limit_is_1000_bytes():
     assert err.value.reason == "size: over 200 kB"
 
 
+def test_a_result_carries_win_risk_and_the_answers():
+    got = loop.check_result(obj(win="H", risk="M"), "general")
+    assert (got["win"], got["risk"]) == ("H", "M")
+    assert got["answers"] == {"win": "w", "risk": "r", "complexity": "c"}
+
+
 def round_two(sb):
     """A build loop in round 2, briefed; general has I1 and B1 open from round 1,
     so the list is still open."""
@@ -659,8 +696,11 @@ def test_save_stores_the_answer_byte_for_byte(sb):
     sb.start_build()
     sb.run("brief")
     first = (
-        b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": [{"id": '
-        b'"I1", "problem": "p", "evidence": "a.py:1", "fix": "f", "check": "c"}]}\n'
+        b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": '
+        b'[{"id": "I1", "problem": "p", "evidence": "a.py:1", "fix": "f", '
+        b'"check": "c"}], '
+        b'"win": "M", "risk": "L", "answers": {"win": "w", "risk": "r", '
+        b'"complexity": "c"}}\n'
     )
     assert sb.save("general", first).code == 0
     assert sb.stored("general").read_bytes() == first

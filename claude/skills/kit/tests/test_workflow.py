@@ -105,7 +105,7 @@ def trigger_block(name, text=None):
     lines = text.splitlines()
     start = next(i for i, line in enumerate(lines) if re.match(rf"  {name}:", line))
     block = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() and not line.startswith("    "):
             break
         block.append(line)

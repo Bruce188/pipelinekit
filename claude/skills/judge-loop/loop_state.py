@@ -374,6 +374,18 @@ def modes_ok(modes, panel):
     )
 
 
+def models_ok(models, panel):
+    """{role: {"model": ..., "why": ...}} of the judges briefed on a round."""
+    return isinstance(models, dict) and all(
+        r in panel
+        and isinstance(v, dict)
+        and set(v) == {"model", "why"}
+        and v["model"] in JUDGE_MODELS
+        and is_type(v["why"], str)
+        for r, v in models.items()
+    )
+
+
 def tokens_ok(value, absent_ok=True):
     if value is None:
         return absent_ok
@@ -394,12 +406,24 @@ def round_extras_ok(rnd, panel):
     """The fields of a counted round that the amendment added; each optional."""
     if "modes" in rnd and not modes_ok(rnd["modes"], panel):
         return False
+    if "models" in rnd and not models_ok(rnd["models"], panel):
+        return False
+    t3 = rnd.get("t3", [])
+    if not (isinstance(t3, list) and all(is_type(r, str) for r in t3)):
+        return False
     read = rnd.get("read", {})
     if not (
         isinstance(read, dict)
         and all(r in panel and v in READS for r, v in read.items())
     ):
         return False
+    for key in ("win", "risk"):
+        levels = rnd.get(key, {})
+        if not (
+            isinstance(levels, dict)
+            and all(r in panel and v in LEVELS for r, v in levels.items())
+        ):
+            return False
     skipped = rnd.get("skipped", {})
     if not (
         isinstance(skipped, dict)
@@ -471,7 +495,7 @@ def later_ok(entry, rounds):
         and is_type(entry.get("round"), int)
         and 1 <= entry["round"] <= rounds
         and isinstance(entry.get("judge"), str)
-        and (entry["judge"] in ROLES or is_combined(entry["judge"]))
+        and (entry["judge"] in ALL_ROLES or is_combined(entry["judge"]))
         and entry.get("role") in covers(entry["judge"])
         and isinstance(entry.get("id"), str)
         and bool(ITEM_ID.fullmatch(entry["id"]))
@@ -595,6 +619,18 @@ def sweep_fields_ok(st):
     return len(steps) == 1 or steps[0]["state"] not in ("waiting", "saved")
 
 
+def tier3_ok(t3):
+    """The T3 record: empty, or the round that called T3 and why."""
+    if not isinstance(t3, dict):
+        return False
+    return not t3 or (
+        is_type(t3.get("round"), int)
+        and t3["round"] >= 1
+        and isinstance(t3.get("reasons"), list)
+        and all(is_type(r, str) for r in t3["reasons"])
+    )
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -603,7 +639,7 @@ def state_ok(st, kind, name, git):
     checks = [
         st["kind"] == kind and st["name"] == name and NAME.fullmatch(name),
         st["outcome"] in OUTCOMES,
-        st["panel"] and all(r in ROLES for r in st["panel"]),
+        st["panel"] and all(r in ALL_ROLES for r in st["panel"]),
         len(set(st["panel"])) == len(st["panel"]),
         st["panel_forced"] in ("", "single", "full"),
         st["agents"] in ("kit", "fallback"),
@@ -612,6 +648,7 @@ def state_ok(st, kind, name, git):
         not build or st["branch"],
         is_type(st.get("final", False), bool),
         skip_ok(st),
+        tier3_ok(st.get("tier3", {})),
     ]
     if not all(checks):
         return False
@@ -651,6 +688,8 @@ def state_ok(st, kind, name, git):
         judges = judges_of(st, pending.get("panel"))
         if not modes_ok(pending.get("modes", {}), judges):
             return False
+        if not models_ok(pending.get("models", {}), judges):
+            return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False
     for i, rnd in enumerate(st["rounds"], 1):
@@ -671,7 +710,8 @@ def state_ok(st, kind, name, git):
         if not panel_field_ok(st, rnd.get("panel")):
             return False
         judges = judges_of(st, rnd.get("panel"))
-        names = COMBINED if rnd.get("panel") == "combined" else ROLES
+        combined = rnd.get("panel") == "combined"
+        names = COMBINED + EXTRA_ROLES if combined else ALL_ROLES
         if not all(r in names and is_number(v) for r, v in scores.items()):
             return False
         if not all(is_type(v, str) for v in results.values()):
@@ -683,7 +723,7 @@ def state_ok(st, kind, name, git):
     for key, item in st["items"].items():
         role, _, item_id = key.partition(":")
         if (
-            role not in ROLES
+            role not in ALL_ROLES
             or not ITEM_ID.fullmatch(item_id)
             or not isinstance(item, dict)
             or item.get("judge", COMBINED[0]) not in COMBINED
