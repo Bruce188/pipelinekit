@@ -9,8 +9,8 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 |------|---------|
 | `claude/hooks/` | Claude Code hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `post-edit-format.sh`, and `session-check.py`, which runs the self-check when a session starts), `kitlog.py`, the event log they and the git hooks write to, and `filesize.py`, the file size limit `pre-commit` and `pre-merge-commit` run; tests for these and the git hooks in `claude/hooks/tests/` |
 | `claude/git-hooks/` | Global git hooks (`commit-msg`, `pre-commit`, `pre-merge-commit`, `pre-push`) installed to `~/.claude/git-hooks` |
-| `claude/skills/` | `dotnet-conventions`, `deploy`, `exchange-api-keys`, `docs-writer`, `frontend-design` (vendored from `anthropics/skills`, see its `SOURCE.md`; do not edit), `mobile`, `kit` (self-check: `check.py` and its `check_*.py` modules, update: `update.py`, tests in `claude/skills/kit/tests/`), `ship` (test, fix and merge your own pull request: `ship.py` and its `ship_*.py` modules, tests in `claude/skills/ship/tests/`), `judge-loop` (plan, build and judge a change until the judges give 10: `loop.py` and its `loop_*.py` modules, the judges' role files in `roles/`, tests in `claude/skills/judge-loop/tests/`) |
-| `claude/agents/` | `kit-planner.md` (model `opus`), `kit-builder.md` (`opus`), `kit-judge.md` (`fable`, tools `Read, Grep, Glob` only), `kit-sweeper.md` (`opus`, the same tools), installed to `~/.claude/agents/` and started by the `judge-loop` skill; listed in `KIT_AGENTS` in `check_base.py` and `scripts/install.sh`, text tests in `claude/skills/kit/tests/test_agents.py` |
+| `claude/skills/` | `dotnet-conventions`, `deploy`, `exchange-api-keys`, `docs-writer`, `frontend-design` (vendored from `anthropics/skills`, see its `SOURCE.md`; do not edit), `mobile`, `kit` (self-check: `check.py` and its `check_*.py` modules, update: `update.py`, tests in `claude/skills/kit/tests/`), `ship` (test, fix and merge your own pull request: `ship.py` and its `ship_*.py` modules, tests in `claude/skills/ship/tests/`), `judge-loop` (plan, build and judge a change until the judges give 10: `loop.py` and its `loop_*.py` modules, the judges' role files in `roles/`, tests in `claude/skills/judge-loop/tests/`), `garden` (audit a project's friction, checks, dead weight and guidance: `garden.py` and its `garden_*.py` modules, tests in `claude/skills/garden/tests/`) |
+| `claude/agents/` | `kit-planner.md` (model `opus`), `kit-builder.md` (`opus`), `kit-judge.md` (`opus`), `kit-strong-judge.md` (`fable`) and `kit-sweeper.md` (`opus`), the last three with tools `Read, Grep, Glob` only, installed to `~/.claude/agents/` and started by the `judge-loop` skill; listed in `KIT_AGENTS` in `check_base.py` and `scripts/install.sh`, text tests in `claude/skills/kit/tests/test_agents.py` |
 | `claude/config/never-stage.txt` | Paths `bash-guard.py` refuses to stage |
 | `claude/config/settings.template.json` | Hooks, permissions, env and attribution merged into `~/.claude/settings.json` |
 | `claude/CLAUDE.md.template` | Rendered to `~/.claude/CLAUDE.md` by the installer |
@@ -30,11 +30,17 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 - Self-check changes run `python3 -m pytest -q claude/skills/kit/tests`. A new hook or skill goes into the lists at the top of `check_base.py`, with a live probe for a hook in `check_core.py`. The update check only informs: it never adds a `[fail]` or `[warn]`, and `update.py` changes a checkout by fast-forward only.
 - Changes to the ship skill run `python3 -m pytest -q claude/skills/ship/tests`. `ship.py` gets no way past a review or branch protection (no `--admin`); a test holds that.
 - Changes to the judge-loop skill run `python3 -m pytest -q claude/skills/judge-loop/tests`.
+- Changes to the garden skill run `python3 -m pytest -q claude/skills/garden/tests`. The scan runs nothing from the project it reads; a test holds that.
 - Never commit personal paths; `scripts/verify.sh` greps for leaks.
+
+Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests` `bash tests/test_install.sh` `bash claude/hooks/tests/test_git_hooks.sh`
 
 ## Judging
 
 Judge to 10: the guard hooks and git hooks (`bash-guard.py`, `block-bare-repo-markers.py`, `never-stage.txt`, `filesize.py`, the `commit-msg`, `pre-commit`, `pre-merge-commit` and `pre-push` hooks), the permission and sandbox rules the installer writes into `settings.json`, and anything else that decides what an agent may run, stage or push.
-Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`), the installer's other steps, docs, README, CHANGELOG and tests.
+
+High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, claude/hooks/filesize.py, claude/config/never-stage.txt, claude/config/settings.template.json, claude/git-hooks/, scripts/install.sh, claude/skills/ship/ship.py, claude/skills/ship/ship_gates.py, claude/skills/ship/ship_judged.py, claude/skills/ship/ship_base.py, claude/agents/, claude/skills/judge-loop/loop*.py
+
+Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`, `garden`), the installer's other steps, docs, README, CHANGELOG and tests.
 
 Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (5 by default), and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.

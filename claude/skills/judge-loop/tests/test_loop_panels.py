@@ -89,7 +89,7 @@ def test_the_fallback_agents_also_run_combined_judges_at_high_effort(sb):
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
     run = sb.run("brief")
-    assert starts(run) == ["Start: general-purpose, model fable, effort high"] * 3
+    assert starts(run) == ["Start: general-purpose, model opus, effort high"] * 3
 
 
 def test_a_one_role_judge_is_refused_in_a_combined_round(sb):
@@ -260,8 +260,8 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     assert sb.run("brief").code == 0
     shown = [line for line in sb.run("status").lines if line.startswith("Pending")]
     assert shown == [
-        "Pending round 3 (combined panel): correctness+tests changes, "
-        "security+operations changes, user-experience+scope changes"
+        "Pending round 3 (combined panel): correctness+tests changes on opus, "
+        "security+operations changes on opus, user-experience+scope changes on opus"
     ]
 
 
@@ -315,10 +315,14 @@ def test_a_loop_that_swings_between_a_combined_ten_and_a_full_round_stalls(sb):
     final = full(10)
     final["tests"] = scored(9.5, blocking=True)
     assert sb.judge(final).code == 1
+    # a blocker beside a 10 calls T3: its judge is on every later round, and a
+    # full round of seven judges is held against the six of round 1 by the mean
+    assert sb.state()["panel"][-1] == "strongest"
+    final["strongest"] = result(10)
     seen = [sb.state()["streak"]]
     for n in (2, 4):
         sb.change("app.py", 3 + n, tag=f"r{n}")
-        assert sb.judge(combined(10)).last == FINAL_LINE
+        assert sb.judge({**combined(10), "strongest": result(10)}).last == FINAL_LINE
         seen.append(sb.state()["streak"])
         run = sb.judge(final)
         seen.append(sb.state()["streak"])
@@ -354,3 +358,11 @@ def test_a_round_scored_by_judges_off_its_panel_is_a_damaged_state(sb):
     sb.put_state(st)
     run = sb.run("status")
     assert run.code == 2 and "state.json" in run.last, run
+
+
+def test_codex_and_the_t3_judge_join_every_combined_round():
+    st = {"panel": [*loop.FULL_PANEL, "codex", "strongest"], "rounds": [{"n": 1}]}
+    assert loop.combines(st)
+    assert loop.next_judges(st) == [*COMBINED, "codex", "strongest"]
+    assert loop.panel_kind(loop.next_judges(st)) == "combined"
+    assert loop.panel_kind(st["panel"]) == "full"

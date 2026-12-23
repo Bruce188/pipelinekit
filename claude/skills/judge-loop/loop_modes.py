@@ -7,6 +7,7 @@ import difflib
 import json
 import os
 import re
+from fractions import Fraction
 
 from loop_hunks import unmoved
 from loop_results import *
@@ -147,14 +148,14 @@ def read_areas(loop):
         if (
             not name
             or None in paths
-            or not all(r in ROLES or r == "all" for r in roles)
+            or not all(r in ALL_ROLES or r == "all" for r in roles)
         ):
             raise Exit(
                 2,
                 f"Refused: map.md line {number} is not an area line. "
                 "Next: write it as name | paths | roles, then loop.py brief.",
             )
-        areas.append((paths, set(ROLES) if "all" in roles else set(roles)))
+        areas.append((paths, set(ALL_ROLES) if "all" in roles else set(roles)))
     return areas
 
 
@@ -204,9 +205,10 @@ def missing_area_notes(loop):
 
 
 def roles_of(path, areas):
-    """The roles a changed file belongs to."""
+    """The roles a changed file belongs to. codex and strongest judge the whole
+    work, so every file belongs to them."""
     if areas is None:
-        return set(ROLES)
+        return set(ALL_ROLES)
     found, covered = set(), False
     for paths, roles in areas:
         if any(
@@ -214,7 +216,7 @@ def roles_of(path, areas):
         ):
             covered = True
             found |= roles
-    return found if covered else set(ROLES)
+    return found | set(EXTRA_ROLES) if covered else set(ALL_ROLES)
 
 
 def changed_names(ctx, commit):
@@ -294,7 +296,7 @@ def change_rows(loop):
     rows = []
     for line in loop_file(loop, "changes.md").split("\n"):
         hit = ROW.fullmatch(line.removesuffix("\r"))
-        if hit and hit.group(2) in ROLES:
+        if hit and hit.group(2) in ALL_ROLES:
             rows.append((int(hit.group(1)), hit.group(2), hit.group(3), hit.group(4)))
     return rows
 
@@ -416,20 +418,26 @@ def doubled(rnd):
     return round(sum(rnd["scores"].values()) * 2)
 
 
+def doubled_mean(rnd):
+    """A round's average times 2, exact: rounds of different panel sizes (six
+    roles, three combined judges, a T3 judge added) compare by their means."""
+    return Fraction(doubled(rnd), len(rnd["scores"]))
+
+
 def low_gain(now, before, panel_size):
     """True when the average rose by less than 0.2 (a fall counts)."""
     return (now - before) * 5 < 2 * panel_size
 
 
 def stall_base(st, kind, build):
-    """The doubled sum a new round of this panel is held against for the stall
-    count, or None: in a build loop the best earlier round of the same panel, so
-    scores that swing up and down still stall; in a plan loop the round before
-    when it had the same panel."""
+    """The doubled mean a new round of this panel is held against for the stall
+    count (low_gain with a panel size of 1), or None: in a build loop the best
+    earlier round of the same panel, so scores that swing up and down still
+    stall; in a plan loop the round before when it had the same panel."""
     if not build:
         last = st["rounds"][-1] if st["rounds"] else None
-        return doubled(last) if last and panel_of(st, last) == kind else None
-    mine = (doubled(r) for r in st["rounds"] if panel_of(st, r) == kind)
+        return doubled_mean(last) if last and panel_of(st, last) == kind else None
+    mine = (doubled_mean(r) for r in st["rounds"] if panel_of(st, r) == kind)
     return max(mine, default=None)
 
 
@@ -459,7 +467,7 @@ def scorecard_line(st, rnd):
     head = f"{name}: average {average_text(rnd['average'])}"
     before = st["rounds"][rnd["n"] - 2] if rnd["n"] > 1 else None
     if before is not None and panel_of(st, before) == kind:
-        gain = gain_text(doubled(rnd), doubled(before), len(rnd["scores"]))
+        gain = gain_text(doubled_mean(rnd), doubled_mean(before), 1)
         head += f" (gain {gain})"
     scores = rnd["scores"]
     judges = ", ".join(
@@ -483,9 +491,28 @@ def write_scorecard(loop):
 def pending_line(st):
     pending = st["pending"]
     modes = pending.get("modes", {})
+    models = pending.get("models", {})
     judges = round_judges(st)
-    roles = ", ".join(f"{judge} {modes.get(judge, 'full')}" for judge in judges)
+    roles = ", ".join(
+        f"{judge} {modes.get(judge, 'full')}"
+        + (f" on {models[judge]['model']}" if judge in models else "")
+        for judge in judges
+    )
     name = f"Pending round {pending['round']}"
     if combines(st):
         name += f" ({panel_kind(judges)} panel)"
     return f"{name}: {roles}"
+
+
+def judged_line(st, rnd):
+    """Which model judged a round and why: the judges grouped by model and why."""
+    models = rnd.get("models") or {}
+    groups = {}
+    for role in [r for r in judges_of(st, rnd.get("panel")) if r in models]:
+        entry = models[role]
+        groups.setdefault((entry["model"], clean(entry["why"])), []).append(role)
+    text = "; ".join(
+        f"{', '.join(roles)} on {model} ({why})"
+        for (model, why), roles in groups.items()
+    )
+    return f"r{rnd['n']} judged by: {text or 'not recorded'}"

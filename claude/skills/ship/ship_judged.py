@@ -80,7 +80,8 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|stacks):[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks)"
+    r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -88,6 +89,8 @@ KEYS = {
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
     "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
     "stacks": "Stacks",
 }
 # A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
@@ -136,6 +139,12 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()

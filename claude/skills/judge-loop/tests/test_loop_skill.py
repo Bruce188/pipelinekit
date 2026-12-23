@@ -41,6 +41,10 @@ def skill():
     return SKILL.read_text(encoding="utf-8")
 
 
+def stacks():
+    return (SKILL.parent / "STACKS.md").read_text(encoding="utf-8")
+
+
 def fenced(text):
     """The lines of every fenced block."""
     out = []
@@ -75,9 +79,9 @@ def test_the_skill_frontmatter():
     assert head == {
         "name": "judge-loop",
         "description": (
-            '"Plan and build on Opus, and have a fresh Fable judge score each '
-            "until 10 out of 10. Use for any change that is more than a small "
-            'fix."'
+            '"Plan and build on Opus, have fresh Opus judges score each until 10 '
+            "out of 10, and call the strongest model (Fable) only on "
+            'disagreement, risk or a release."'
         ),
         "argument-hint": '"[plan|build|status]"',
         "allowed-tools": f"Bash({LOOP} *)",
@@ -556,7 +560,7 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
 @pytest.mark.parametrize(
     "rel",
     (
-        "claude/skills/judge-loop/SKILL.md",
+        "claude/skills/judge-loop/STACKS.md",
         "claude/CLAUDE.md.template",
         "docs-source/components.md",
         "documentation/components.html",
@@ -568,8 +572,13 @@ def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
     assert "built and self-reviewed" in text
 
 
-def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
+def test_the_stacks_section_sends_the_reader_to_stacks_md():
     text = flat(section(skill(), "Stacks"))
+    assert "read `STACKS.md` in this skill's folder whole" in text
+
+
+def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
+    text = flat(stacks())
     assert (
         "A red lower branch (one whose CI fails) is fixed on its own branch "
         "first and merged up once, through the branches above it; it is never "
@@ -596,7 +605,7 @@ def test_the_red_lower_branch_rule_is_repeated_with_the_stack_rules(rel):
 
 
 def test_a_stack_lints_as_ci_does_before_every_push():
-    text = flat(section(skill(), "Stacks"))
+    text = flat(stacks())
     assert (
         "Before every push, run the lint commands the project's CI runs (in "
         "pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, "
@@ -635,7 +644,9 @@ def test_the_sizes_match_the_helper():
 CRITERION_3 = (
     "plan it on Opus (`kit-planner`)",
     "build it on Opus (`kit-builder`)",
-    "judged by a fresh Fable agent that did not write it (`kit-judge`)",
+    "have each judged by fresh Opus agents that did not write it (`kit-judge`)",
+    "the strongest model, Fable (`kit-strong-judge`), judges only on disagreement, "
+    "medium or high risk, a high-risk path or a release PR",
     "10 out of 10 with nothing blocking",
     "at most five judge rounds for a plan and five for a build",
     "ask the user every open question in one batch",
@@ -756,7 +767,8 @@ def test_what_you_get_names_the_agents():
         "### Agents",
         "`kit-planner` | Opus",
         "`kit-builder` | Opus",
-        "`kit-judge` | Fable",
+        "`kit-judge` | Opus",
+        "`kit-strong-judge` | Fable",
     ):
         assert words in part, words
 
@@ -929,3 +941,116 @@ def test_the_components_entry_links_the_record():
     page = repo_text("documentation/components.html")
     assert 'href="installation.html#the-judge-loop"' in page
     assert 'id="the-judge-loop"' in repo_text("documentation/installation.html")
+
+
+LOW_RISK = (
+    "Low risk means the exact diff can ship as it is; green CI alone is never a "
+    "reason for low risk."
+)
+THREE_QUESTIONS = (
+    "is it a real win",
+    "what is the risk of merging it now",
+    "is it more complex than it is worth",
+)
+
+
+def test_the_brief_asks_the_three_questions():
+    text = " ".join(loop.SCHEMA_TEXT.split())
+    assert LOW_RISK in text
+    for words in THREE_QUESTIONS:
+        assert words in text, words
+    for key in ('"win"', '"risk"', '"answers"', '"complexity"'):
+        assert key in text, key
+
+
+def test_the_swarm_page():
+    text = flat(repo_text("docs-source/swarm.md"))
+    for words in ("no fixed number of workers", "workflows rather than roles", "#430"):
+        assert words in text, words
+    assert "(swarm.html)" in repo_text("docs-source/index.md")
+
+
+def test_the_skill_names_the_review_tiers():
+    text = flat(skill())
+    for words in (
+        "## Review tiers",
+        "`High risk:",
+        "`Second family: codex`",
+        "`kit-strong-judge`",
+        "run the printed `Run:` line through Bash as it is",
+        "`python3 ~/.claude/skills/judge-loop/loop.py save codex`",
+        "`T3:`",
+        "`Escalated:`",
+    ):
+        assert words in text, words
+
+
+ROLE_STRONGEST = (
+    "The role strongest is the T3 role: it raises only correctness, security, "
+    "data-loss and money items, and leaves test gaps and polish to the other "
+    "judges; it runs on Fable unless the round only re-checks fixes and no round "
+    "since its last read shows a T3 case."
+)
+FIX_ONLY = (
+    "Its first read, the final full read, a moved base and every round with a T3 "
+    "case run it on Fable."
+)
+
+
+def skill_plain():
+    return flat(skill().replace("`", ""))
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ("SKILL.md", "docs-source/judge-models.md", "documentation/judge-models.html"),
+)
+def test_the_docs_describe_the_split_of_the_strongest_judge(rel):
+    text = skill_plain() if rel == "SKILL.md" else plain(rel)
+    assert ROLE_STRONGEST in text
+    assert FIX_ONLY in text
+
+
+def test_the_judge_models_page():
+    text = repo_text("docs-source/judge-models.md")
+    assert text.startswith("---\ndiataxis: ")
+    for word in ("st[", "`t3` key", "m..n-1", "m = n-1", "m < n-1"):
+        assert word not in text, word
+    for why in (
+        "T2 judge",
+        "second model family",
+        "T3 called after round",
+        "base moved",
+        "final full read",
+        "T3 reads the whole work",
+        "T3 case in the work",
+        "the whole branch against its base",
+        "T3 case in round",
+        "has no T3 record",
+        "re-checks the fixes of round",
+        "re-checks the fixes since round",
+    ):
+        assert why in text, why
+    rows = [line for line in text.splitlines() if "T3 reads the whole work" in line]
+    assert any("full read" in line for line in rows)
+    row = "| [Judge models](judge-models.html) | You want to know which model judged"
+    assert row in repo_text("docs-source/index.md")
+    assert 'href="judge-models.html"' in repo_text("documentation/index.html")
+    assert "(judge-models.html)" in repo_text("docs-source/installation.md")
+    assert 'href="judge-models.html"' in repo_text("documentation/installation.html")
+
+
+def test_the_skill_names_the_model_of_each_judge():
+    text = skill()
+    assert "which model judged each one and why" in text
+    assert (
+        "Never put in a model of your own: start each judge on the agent and model "
+        "its `Start:` line names."
+    ) in text
+    assert "Never switch model mid-loop." not in text
+    assert "or model `opus` for a fix-only re-check" in text
+    row = next(line for line in text.splitlines() if "loop.py brief` |" in line)
+    assert "a `Start:` line, a `Model:` line (the model and why)" in row
+    log = repo_text("CHANGELOG.md")
+    unreleased = log.split("## Unreleased", 1)[1].split("\n## ", 1)[0]
+    assert "judged by" in unreleased
