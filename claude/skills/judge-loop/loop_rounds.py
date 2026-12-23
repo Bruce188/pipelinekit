@@ -362,6 +362,10 @@ def cmd_brief(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    if not st["pending"] and stop_at_budget(loop):
+        loop.save()
+        say(cost_line(st, ahead=False))
+        raise Exit(3, spent_line(st))
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
     check_codex(st["switches"], st["base"], "loop.py abandon and loop.py start again.")
@@ -928,6 +932,8 @@ def cmd_round(args):
         refused = loop_green.refusal(st["base"])
         if refused:
             raise Exit(2, refused)
+    if stop_at_budget(loop):
+        final_line = ""
     after = loop.keep_items(results=True)
     loop.check_size(after)
     write_scorecard(loop)
@@ -943,10 +949,12 @@ def cmd_round(args):
     if outcome in ("done", "budget"):
         say(t3_line)
         raise Exit(0, closing_line(loop))
-    if outcome in ("ask", "blocked", "stalled"):
+    if outcome in ("ask", "blocked", "stalled", "spent"):
         say(averages_line(st))
         say(below_ten(st))
         print_items(loop)
+        if outcome == "spent":
+            say(cost_line(st, ahead=False))
         say(t3_line)
         raise Exit(3, closing_line(loop))
     if escalated:

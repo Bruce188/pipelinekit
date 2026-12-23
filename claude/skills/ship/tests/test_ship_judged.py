@@ -794,7 +794,7 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     assert record(sb)["outcome"] == "budget"
     assert detail(sb) == f"budget used, 1 item left, on {short(sb)}"
     more(sb, 1)
-    start(sb)
+    start(sb, "--rejudge", "the commit since")
     rewrite(sb, budget=1)
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
@@ -814,7 +814,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
         f"on {short(sb)}"
     )
     more(sb, 1)
-    start(sb)
+    start(sb, "--rejudge", "the commit since")
     rewrite(sb, budget=5)
     rounds = 0
     while record(sb)["outcome"] == "open" and rounds < 4:
