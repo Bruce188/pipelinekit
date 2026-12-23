@@ -220,6 +220,12 @@ def test_a_round_that_adds_a_judge_is_held_against_the_best_mean():
     base = loop.stall_base({"rounds": [six]}, "full", True)
     assert loop.low_gain(loop.doubled_mean(seven), base, 1)
     assert loop.gain_text(loop.doubled_mean(seven), base, 1) == "+0.01"
+    # a plan loop holds a round against the one before, by the mean as well
+    assert loop.stall_base({"rounds": [six]}, "full", False) == base
+    # a higher sum with a lower mean is a fall
+    ten = loop.stall_base({"rounds": [round_of(1, [10] * 6)]}, "full", True)
+    assert loop.low_gain(loop.doubled_mean(seven), ten, 1)
+    assert loop.gain_text(loop.doubled_mean(seven), ten, 1) == "-0.07"
     # a mean that rose by exactly 0.2 does not count: 9.5 over six judges, then
     # 9.7 over five (48.5), which a float sum would put just under 0.2
     low = loop.stall_base({"rounds": [round_of(1, [9.5] * 6)]}, "full", True)
