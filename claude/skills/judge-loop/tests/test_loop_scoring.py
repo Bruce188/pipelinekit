@@ -142,7 +142,8 @@ def test_status_of_a_final_round_names_the_brief(sb):
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     sb.change("app.py", 4, tag="r2")
     optional = result(10, improvements=[item("T2", needed_for_10=False)])
-    run = sb.judge({"tests": optional})
+    # a judge at 10 next to a blocker is a T3 case: the strongest joins
+    run = sb.judge({"tests": optional, "strongest": 10})
     assert run.code == 1 and run.last.startswith("Final round:"), run
     want = "loop.py brief; those judges read everything once."
     run = sb.run("status")
@@ -287,6 +288,71 @@ def test_scorecard_lines_alone():
     )
 
 
+def test_the_scorecard_shows_win_and_risk(sb):
+    sb.start_build()
+    run = sb.judge({"general": result(9, improvements=["I1"], win="M", risk="L")})
+    assert run.code == 1, run
+    assert run.lines[0].endswith("; general 9 full win M risk L"), run
+    assert "| general 9 full win M risk L |" in run.lines[1], run
+    card = (sb.loopdir() / "scorecard.md").read_text()
+    assert "general 9 full win M risk L" in card
+    rnd = sb.state()["rounds"][0]
+    assert (rnd["win"], rnd["risk"]) == ({"general": "M"}, {"general": "L"})
+
+
+def test_a_skipped_judge_shows_no_win_or_risk():
+    first = a_round(1, {"general": 10}, {"general": "full"}, {})
+    first.update(win={"general": "H"}, risk={"general": "L"})
+    second = a_round(2, {"general": 10}, {"general": "skipped"}, {})
+    st = {"rounds": [first, second]}
+    assert "| general 10 full win H risk L |" in loop.scorecard_line(st, first)
+    assert "| general 10 skipped |" in loop.scorecard_line(st, second)
+
+
+def test_a_state_from_before_win_and_risk_still_loads(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    st = sb.state()
+    for rnd in st["rounds"]:
+        del rnd["win"], rnd["risk"]
+    st.pop("tier3", None)
+    sb.put_state(st)
+    run = sb.run("status")
+    assert run.code == 0, run
+    assert "r1: average 9.0 | general 9 full | items" in run.out
+
+
+@pytest.mark.parametrize(
+    "field", [{"win": {"general": "X"}}, {"risk": {"tests": "L"}}, {"win": ["H"]}]
+)
+def test_a_round_with_a_bad_win_or_risk_is_refused(field):
+    rnd = {"n": 1, **field}
+    assert not loop.round_extras_ok(rnd, ["general"])
+    assert loop.round_extras_ok({"n": 1, "win": {"general": "M"}}, ["general"])
+
+
+GOOD_MODEL = {"model": "opus", "why": "T2 judge"}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"models": {"general": {"model": "gpt", "why": "x"}}},
+        {"models": {"general": {"model": "opus"}}},
+        {"models": {"general": {"model": "opus", "why": 1}}},
+        {"models": {"general": {"model": "opus", "why": "x", "extra": 1}}},
+        {"models": []},
+        {"models": {"tests": GOOD_MODEL}},
+        {"t3": "x"},
+        {"t3": [1]},
+    ],
+)
+def test_a_round_with_a_bad_model_record_is_refused(field):
+    assert not loop.round_extras_ok({"n": 1, **field}, ["general"])
+    good = {"n": 1, "models": {"general": GOOD_MODEL}, "t3": []}
+    assert loop.round_extras_ok(good, ["general"])
+
+
 def test_the_item_counts_of_a_round(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2", blocking=("B1",))}).code == 1
@@ -323,10 +389,12 @@ def test_the_token_numbers(sb):
     rnd = sb.state()["rounds"][0]
     assert (rnd["tokens"], rnd["fix_tokens"]) == ({"general": 10**9}, 0)
     line = (
-        "r1: average 9.0 | general 9 full | items: 1 open, 0 closed, 1 new | "
+        "r1: average 9.0 | general 9 full win H risk L | "
+        "items: 1 open, 0 closed, 1 new | "
         "judge tokens: 1000000000 | fix tokens: 0"
     )
-    assert run.lines[:2] == ["Round 1 of 5: average 9.0; general 9 full", line]
+    first = "Round 1 of 5: average 9.0; general 9 full win H risk L"
+    assert run.lines[:2] == [first, line]
     assert (sb.loopdir() / "scorecard.md").read_text() == line + "\n"
 
 
@@ -361,10 +429,11 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
     run = sb.run("status")
     assert run.code == 0, run
     assert (
-        "r1: average 9.0 | general 9 full | items: 1 open, 0 closed, 1 new | "
+        "r1: average 9.0 | general 9 full win H risk L | "
+        "items: 1 open, 0 closed, 1 new | "
         "judge tokens: not given | fix tokens: not given"
     ) in run.lines
-    assert "Pending round 2: general changes" in run.lines
+    assert "Pending round 2: general changes on opus" in run.lines
 
 
 NOTHING_NEW = (

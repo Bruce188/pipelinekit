@@ -29,18 +29,32 @@ Stop and ask, with an interactive question, when any of these is true. The helpe
 
 1. **Criteria.** The issue lists acceptance criteria as a checklist, each one something a user can observe. If it has none, write them into the issue first.
 2. **Build.** Branch, change, run the project's tests, commit, bring the branch up to date with its base (see "Up to date with the base"), push, open the pull request as a draft with one `Closes #N` line per issue (see "Issue links").
-3. **Judge.** Before the acceptance test, the build is judged with the judge loop (`/judge-loop`) until it reaches 10. A small fix with nothing to judge is recorded with `loop.py skip --reason "..."` instead. The `judged` gate reads the loop's record.
-4. **Test.** Run `status` first: while `up-to-date` fails, the test does not start; bring the branch up to date as its line says. Pick the method from "How to test". A change a user can see or run is tested by a fresh agent that gets only the brief below. A change with nothing user-visible (refactor, CI, internal cleanup) gets a smoke run from you; record it with `--tester session`.
+3. **Green base.** Run `green`: the latest CI run on the base branch and on your branch's head passed. When it fails, run CI again with the `gh workflow run` command it prints, or read the log of the failed run and fix the base first (see "Standard checks").
+4. **Test.** Run `status` first: while `up-to-date` fails, the test does not start; bring the branch up to date as its line says. Pick the method from "How to test". A change a user can see or run is tested by a fresh agent that gets only the brief below. A change with nothing user-visible (refactor, CI, internal cleanup) is tested the same way: the tester runs the test suite and the affected path. A test the session ran itself (`--tester session`) is recorded but does not count for the merge.
 5. **Findings.** Each one has an id (`F1`, `F2`), the steps, what was expected, what happened, the evidence, and a severity: blocker, should-fix or note.
 6. **Fix.** Fix every blocker and should-fix. A bug gets a regression test. Something outside the issue's scope becomes a new issue, not a fix here. Commit, bring the branch up to date with its base, run the tests again and push.
-7. **Test again.** Same brief, all criteria, plus the findings that were open. A fix can break something that passed before.
-8. **Record.** `record --result pass --release no`, or `record --result fail --open F1 F3`. Say `--release yes` when the change is a release in a way the helper may not see: it sets a new version, publishes, deploys or promotes a stage. Exit 3 means stop and ask.
-9. **Merge.** A stack of pull requests merges bottom-up, one at a time. After each merge the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into theirs (`gh pr update-branch`); a line names each one moved, and each it could not move (someone else's, or a command that failed). `merge` waits for CI, marks the pull request ready, watches it for the settle time (30 seconds, 90 where a check is still to come) so that checks and reviews that only start then are seen, merges the commit that was tested and switches to the updated base branch. This takes a minute or more: let it finish. The last line it prints is the outcome: `Merged ...`, `Not merged: ...` or `STOP: ...`. Right after the merge it prints `Merged ...; checking its issues...` before following up the issues; that line is not the outcome.
-10. **After the merge.** Run the tests or start the app once on the base branch. Tell the user in one line what merged and how it was tested, and pass on what the helper printed about the issues, then go on with the next piece of work.
+7. **Root cause.** When a finding comes from a pattern rather than a slip (the same mistake in more than one place, or one the next change will make again), name the rule, hook, check or test that would have stopped it. Add it in the same pull request when it is small; otherwise open an issue for it.
+8. **Test again.** Same brief, all criteria, plus the findings that were open. A fix can break something that passed before.
+9. **Record.** `record --result pass --release no`, or `record --result fail --open F1 F3`. Say `--release yes` when the change is a release in a way the helper may not see: it sets a new version, publishes, deploys or promotes a stage. Exit 3 means stop and ask. A pass stores the issue's checklist items it covered; it is refused while CI on the base is red, and when the issue has no checklist.
+10. **Judge.** After the passed test, the build is judged with the judge loop (`/judge-loop`) until it reaches 10. A small fix with nothing to judge is recorded with `loop.py skip --reason "..."` instead. The `judged` gate reads the loop's record. The loop's last round needs green CI on the base and the head. When a judge fix changes the head, test again and record (steps 8 and 9): the `tested` gate compares commits.
+11. **Merge.** A stack of pull requests merges bottom-up, one at a time. After each merge the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into theirs (`gh pr update-branch`); a line names each one moved, and each it could not move (someone else's, or a command that failed). `merge` waits for CI, marks the pull request ready, watches it for the settle time (30 seconds, 90 where a check is still to come) so that checks and reviews that only start then are seen, merges the commit that was tested and switches to the updated base branch. This takes a minute or more: let it finish. The last line it prints is the outcome: `Merged ...`, `Not merged: ...` or `STOP: ...`. Right after the merge it prints `Merged ...; checking its issues...` before following up the issues; that line is not the outcome.
+12. **After the merge.** Run the tests or start the app once on the base branch. Tell the user in one line what merged and how it was tested, and pass on what the helper printed about the issues, then go on with the next piece of work.
 
 A commit pushed after a passed test needs a new test and a new record: the `tested` gate compares commits. When CI fails, read the log (`gh run view <id> --log-failed`) before changing anything. Before every push (steps 2 and 5), run the lint commands the project's CI runs (in pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, exactly as CI runs them. A lint error in lines this branch changed is fixed here; one that comes from a branch below is reported, not fixed here.
 
 The pull request body gets a short "Testing" section: what was tested, how, and the result. No finding counts, no round numbers.
+
+## Standard checks
+
+Every pull request goes through three checks, in this order: green base, then acceptance, then review.
+
+1. **Green base.** The latest CI run on the tip of the base branch, and on the pull request's head, passed. A tip with no run fails, and the reason names the command that runs CI again: `gh workflow run ci.yml --ref <branch>`. The CI workflow is `ci.yml` or `ci.yaml`, else the first workflow that runs on pull requests, on the base branch or in the checkout, so a branch that deletes its workflow still needs a green base; without one in either the check passes. `merge`, `record --result pass` and the judge loop's last round all check it.
+2. **Acceptance.** A fresh tester agent tests the change against every checklist item of the issue, and `record --result pass` stores those items. The `tested` gate names each item no passing round covered, also one added to the issue after the test. An issue without a checklist is refused: write the criteria first.
+3. **Review.** The judge loop (step 10) and the `judged` gate.
+
+A release also needs `combined`: it merges every open pull request stacked on the release branch, bottom-up, on a throwaway local branch, and runs the project's checks there: the commands of the `Checks:` lines in `CLAUDE.md` on the release branch, else `npm test`, `pytest` or `make test` where the project has them. A `Checks:` line holds nothing but commands in backticks; a line with other words after the colon is refused, so a sentence that mentions a command never runs it. In the kit itself it installs into a temporary HOME and feeds every hook its sample input. It never pushes, and it removes the branch afterwards. Your own drafts go in. Forks and other people's pull requests stay out, with every pull request that stands on one, and each is named; `--include-others` takes in other people's, and their code then runs on this machine. Without `--release`, the checkout must head an open pull request of the stack or be a release branch. Before merging it prints each pull request with its author. A conflict or a failing check names the pull request that caused it: to find it, a failed check runs every check again on the release and after each pull request, so a failed `combined` can take (pull requests + 2) times as long as one run. The `combined` gate holds a release until `combined` passed on its head; run it before you hand the release to the user. A run can outlast a foreground command's time limit: start it in the background (Bash `run_in_background`) or with a long timeout. A run that was killed leaves a `ship-combined/*` branch and a worktree; the next run removes them.
+
+Each check is on by default, also after a reinstall. A project switches one off with a line of its own in `CLAUDE.md` or `.claude/CLAUDE.md` on the base branch: `Green base: off`, `Acceptance test: off` or `Combined test: off`. The same line on the branch, in the checkout or in the user-level file does not count. `Acceptance test: off` drops only the checklist and the fresh tester: the `tested` gate still needs a passed record on the head. `/kit` lists the lines it finds.
 
 ## Up to date with the base
 
@@ -57,7 +71,7 @@ The helper never does this itself. The `up-to-date` gate fetches the base and na
 | API or service | Start it and call it: every endpoint in the criteria, bad input, missing credentials |
 | Library | A short script that uses the public interface the way a user would |
 | Documentation | Render it and open it: links resolve, commands and code samples run |
-| Nothing user-visible | The test suite plus one run of the affected path, by you |
+| Nothing user-visible | The test suite plus one run of the affected path, by the tester |
 
 Playwright: check with `python3 -m playwright --version`, or `npx playwright --version` in a Node project. If it is missing, use the session's own browser tools when it has them. Otherwise show the user `pip install --user playwright` and `python3 -m playwright install chromium` and ask once; do not install it yourself.
 
@@ -82,6 +96,8 @@ Run it through Bash in these forms only. The only text you add is finding ids an
 | `python3 ${CLAUDE_SKILL_DIR}/ship.py status` | every gate with its state and reason; `--json` for scripts; `--base BRANCH` names the base before there is a pull request |
 | `python3 ${CLAUDE_SKILL_DIR}/ship.py record --result pass --release no` | the test passed for the current commit, and the pull request is not a release (`--release yes`: it is one) |
 | `python3 ${CLAUDE_SKILL_DIR}/ship.py record --result fail --open F1 F3` | the test failed; these findings are open |
+| `python3 ${CLAUDE_SKILL_DIR}/ship.py green` | did the latest CI run on the base and on the head pass; `--base BRANCH` names the base before there is a pull request |
+| `python3 ${CLAUDE_SKILL_DIR}/ship.py combined` | merge the open stack on a throwaway local branch and run the checks; `--release BRANCH` names the release branch, `--include-others` takes in other people's pull requests; run it in the background |
 | `python3 ${CLAUDE_SKILL_DIR}/ship.py wait` | wait until every CI check has a conclusion |
 | `python3 ${CLAUDE_SKILL_DIR}/ship.py merge` | check every gate, wait for CI, merge; `--dry-run` checks the same and shows the command instead of running it |
 
@@ -97,12 +113,14 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 | `own` | you opened it, and it is not from a fork |
 | `policy` | the project has not opted out |
 | `release` | it is not a release (see "What stays with the user") |
+| `combined` | not a release, or `combined` passed on the head of this release |
 | `linked` | into the default branch: GitHub lists every issue the pull request names among those it closes; into another branch: no misspelt keyword, and names the release pull request that will close them, or in a stack the next pull request that carries the `Closes` lines on; fails when `gh` cannot answer |
 | `review` | no review is required, requested or asking for changes |
 | `current` | the local commit is the pull request's head and nothing tracked is uncommitted |
 | `up-to-date` | the branch contains its base branch, fetched from the remote, and does not conflict with it; the reason names the base, the commits missing and the next command (see "Up to date with the base") |
+| `green` | the latest CI run on the base tip and on the head passed (see "Standard checks") |
+| `tested` | the last record is a pass for this commit by a fresh tester, it covers every checklist item of the issue (the reason names those it does not), and the loop is not stuck |
 | `judged` | the branch's judge loop ended in 10, a used budget or the user's accept on this commit or an earlier one of the branch, or a skip was recorded for this commit; `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes and names where it stands; a loop waiting for the user exits 3 |
-| `tested` | the last record is a pass for this commit, and the loop is not stuck |
 | `stack` | outside a judged stack: always, as long as every judge loop record can be read. In one: its last round is counted, no item is open on it or on a pull request below it (once the loop ended done, at its budget or accepted, the items left are follow-up issues and do not hold it), no commit came on its branch since that round other than merges and the base's own, and the pull request below it, in its own stack or in the stack it is based on, merged first |
 | `ci` | every check passed; no check at all counts only where no workflow runs on pull requests |
 

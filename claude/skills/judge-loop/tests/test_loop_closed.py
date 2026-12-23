@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from loop_fixtures import ends, item, loop, nine, result
+from loop_fixtures import TIERS, ends, item, loop, nine, result
 
 REL = "docs/loops/feat-1-x/build"
 SCOPE_CAP = (
@@ -21,6 +21,7 @@ def answer(overall, blocking=(), improvements=(), later=(), read=None):
         "dimensions": {"fit": overall},
         "blocking": [item(x) for x in blocking],
         "improvements": [item(x) for x in improvements],
+        **TIERS,
     }
     if later:
         data["later"] = [item(x) for x in later]
@@ -164,15 +165,17 @@ def test_a_new_blocking_item_reopens_a_judge(sb):
     sb.change("app.py", 5, tag="r3")
     run = sb.run("brief")
     assert run.code == 0, run
-    assert modes(sb) == {"general": "changes", "tests": "changes"}
+    # general's kept 10 next to tests' blocker is a T3 case: the strongest joins
+    assert modes(sb) == {"general": "changes", "tests": "changes", "strongest": "full"}
     assert loop.EMPTY_LIST in brief_prompt(run, "general", 3)
     assert "- [B1] blocking" in brief_prompt(run, "tests", 3)
     assert sb.save("general", answer(10, read="changes")).code == 0
     assert sb.save("tests", answer(10, read="changes")).code == 0
+    assert sb.save("strongest", answer(10, read="full")).code == 0
     run = sb.run("round")
     ends(run, 1, "Final round: every judge is at 10, 2 of them on earlier work.")
     st = sb.state()
-    assert st["rounds"][2]["scores"] == {"general": 10, "tests": 10}
+    assert st["rounds"][2]["scores"] == {"general": 10, "tests": 10, "strongest": 10}
     assert st["items"]["tests:B1"]["open"] is False
 
 

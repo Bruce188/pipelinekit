@@ -67,6 +67,17 @@ def test_the_tester_brief_gives_the_rules_for_every_agent():
         assert words in brief, words
 
 
+def test_root_cause_comes_after_fix_and_before_test_again():
+    text = SKILL.read_text(encoding="utf-8")
+    fix, cause, again = (
+        text.index("**Fix.**"),
+        text.index("**Root cause.**"),
+        text.index("**Test again.**"),
+    )
+    assert fix < cause < again
+    assert "name the rule, hook, check or test that would have stopped it" in text
+
+
 def test_the_skill_and_the_template_state_the_issue_link_rules():
     skill = SKILL.read_text(encoding="utf-8")
     template = TEMPLATE.read_text(encoding="utf-8")
@@ -154,3 +165,24 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+ORDER = "green base, then acceptance, then review"
+COMPONENTS = Path(__file__).resolve().parents[4] / "docs-source" / "components.md"
+
+
+def test_the_standard_checks_are_described_in_order():
+    skill = flat(SKILL)
+    for word in (
+        "ship.py green`",
+        "ship.py combined`",
+        "`Green base: off`",
+        "`Acceptance test: off`",
+        "`Combined test: off`",
+    ):
+        assert word in skill, word
+    for path in (SKILL, TEMPLATE, COMPONENTS, JUDGE_LOOP, INSTALLATION):
+        assert ORDER in flat(path), path.name
+    order = ((3, "Green base"), (4, "Test"), (10, "Judge"), (11, "Merge"))
+    steps = [skill.index(f"{n}. **{name}.**") for n, name in order]
+    assert steps == sorted(steps)
