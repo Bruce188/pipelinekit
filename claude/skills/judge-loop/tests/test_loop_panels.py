@@ -315,10 +315,14 @@ def test_a_loop_that_swings_between_a_combined_ten_and_a_full_round_stalls(sb):
     final = full(10)
     final["tests"] = scored(9.5, blocking=True)
     assert sb.judge(final).code == 1
+    # a blocker beside a 10 calls T3: its judge is on every later round, and a
+    # full round of seven judges is held against the six of round 1 by the mean
+    assert sb.state()["panel"][-1] == "strongest"
+    final["strongest"] = result(10)
     seen = [sb.state()["streak"]]
     for n in (2, 4):
         sb.change("app.py", 3 + n, tag=f"r{n}")
-        assert sb.judge(combined(10)).last == FINAL_LINE
+        assert sb.judge({**combined(10), "strongest": result(10)}).last == FINAL_LINE
         seen.append(sb.state()["streak"])
         run = sb.judge(final)
         seen.append(sb.state()["streak"])

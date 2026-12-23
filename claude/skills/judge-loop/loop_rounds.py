@@ -873,7 +873,7 @@ def count_round(loop, results):
         rnd["models"] = pending["models"]
     below = any(s != 10 for s in scores.values())
     base = stall_base(st, kind, loop.kind == "build")
-    rose = base is not None and not low_gain(doubled(rnd), base, len(panel))
+    rose = base is not None and not low_gain(doubled_mean(rnd), base, 1)
     if loop.kind == "plan":
         flat = base is not None and not rose and not (st.get("final") and below)
         st["streak"] = st["streak"] + 1 if flat else 0
