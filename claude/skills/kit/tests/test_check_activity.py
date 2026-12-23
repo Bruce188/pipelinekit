@@ -81,6 +81,15 @@ def test_a_hook_error_is_a_warning(kit):
     assert out.rstrip().endswith("Result: working, 1 warning")
 
 
+def test_a_waiting_loop_warning_is_information(kit):
+    write_events(kit, ev("wait.poll-loop", "warn", reason="a waiting loop"))
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[info] wait.poll-loop (bash-guard): warned once, last 20" in out
+    assert "UTC: a waiting loop" in out
+    assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
+
+
 def test_activity_window(kit):
     write_events(kit, ev(age_days=10))
     rc, out = check(kit)
