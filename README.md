@@ -102,6 +102,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 |------|--------|
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
+| `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |

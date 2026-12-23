@@ -13,18 +13,20 @@ import unicodedata
 from pathlib import Path
 
 import loop_state
+from loop_budget import *
 from loop_state import *
 
 # Switch lines -----------------------------------------------------------------
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judges|high risk|second family|stacks|final round)"
+    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks|final round)"
     r":[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
+    "judge budget": "Judge budget",
     "judges": "Judges",
     "high risk": "High risk",
     "second family": "Second family",
@@ -53,6 +55,8 @@ def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
     if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
+    if key == "Judge budget":
+        return parse_tokens(value), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
@@ -247,6 +251,8 @@ def switch_text(entry):
     value = entry["value"]
     if isinstance(value, list):
         value = ", ".join(value)
+    elif entry["key"] == "Judge budget" and is_type(value, int):
+        value = limit_text(value)
     return f"{entry['key']}: {value}"
 
 
@@ -901,6 +907,18 @@ def new_state(**fields):
     return st
 
 
+def input_size(ctx, kind, base_sha, plan):
+    """(the bytes the judges read, assumed): the diff of a build and the plan it
+    follows; the plan of a plan loop is not written when the loop starts."""
+    if kind == "plan":
+        return PLAN_BYTES, True
+    diff = ctx.git.capped("diff", *DIFF_FLAGS, base_sha, "HEAD", limit=MAX_DIFF)
+    size = min(len(diff), MAX_DIFF)
+    if plan:
+        size += len(plan[0]) + len(plan[1])
+    return size, False
+
+
 def cmd_start(args):
     import loop_closed
 
@@ -939,6 +957,7 @@ def cmd_start(args):
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
+    rejudge, earlier = rejudge_check(args, old, kind, ctx)
     plan = None
     if args.plan_loop is not None:
         plan = judged_plan(ctx, args.plan_loop)
@@ -955,6 +974,9 @@ def cmd_start(args):
     )
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
+    nbytes, assumed = input_size(ctx, kind, base_sha, plan)
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens)
+    rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
@@ -970,9 +992,11 @@ def cmd_start(args):
         panel_reason=reason,
         panel_forced=forced,
         budget=budget,
+        token_budget={"limit": fit["limit"], "input": fit["input"]},
         switches=list(switches.values()),
         agents=args.agents,
         plan_loop={"name": args.plan_loop, "sha256": plan[2]} if plan else {},
+        notes=[{"round": 0, "action": "rejudge", "text": rejudge}] if rejudge else [],
         **({"stack": stack} if stack else {}),
     )
     loop.mkdir()
@@ -989,6 +1013,8 @@ def cmd_start(args):
     say(f"Repository: {clean(ctx.root)}")
     if moved:
         say(f"Earlier loop moved to {show_path(moved)}")
+    if rejudge:
+        say(f"Re-judge: {rejudge}; the earlier result: {earlier}")
     say(f"Loop: {kind} {name} in {loop.rel}/")
     if base_ref:
         say(
@@ -1009,6 +1035,8 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed):
+        say(line)
     say(loop_closed.scope_line(scope))
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
@@ -1114,6 +1142,16 @@ def configure_start(sub):
     )
     sub.add_argument(
         "--agents", choices=("kit", "fallback"), default="kit", help=AGENTS_HELP
+    )
+    sub.add_argument(
+        "--tokens",
+        help="the token budget of this loop in weighted tokens, as 2.5M or 800k; "
+        "the user's answer when one round does not fit the budget",
+    )
+    sub.add_argument(
+        "--rejudge",
+        help="the decision a new result would change; the user's answer when the "
+        "loop already has a judge result",
     )
 
 
