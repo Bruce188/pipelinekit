@@ -70,8 +70,7 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
     first = {
         "budget": "Budget used:",
         "ask": "STOP: ask the user, less than 0.2 gain in two rounds.",
-        "stalled": "STOP: stalled, less than 0.2 above the best average in two "
-        "rounds.",
+        "stalled": "STOP: stalled, less than 0.2 above the best average in two rounds.",
         "blocked": "STOP: blocking items left after the last round.",
     }[outcome]
     assert run.last.startswith(first)
