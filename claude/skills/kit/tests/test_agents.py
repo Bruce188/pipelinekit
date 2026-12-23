@@ -242,7 +242,6 @@ def test_the_builder_hands_on_what_is_left_to_a_fresh_fixer():
         assert words in text, words
 
 
-# The same words in the ship skill: tests/test_skill_text.py there.
 FOREGROUND_RULE = (
     "in the foreground with a timeout of at most 10 minutes; never sleep, "
     "poll or end the turn to wait for your own background job."

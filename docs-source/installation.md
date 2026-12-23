@@ -146,7 +146,7 @@ Install the kit inside WSL 2 and start sessions in the **WSL** environment. The 
 A **Local** session is a Windows process, even when its folder is a `\\wsl.localhost\<distro>\...` path:
 
 - It reads `%USERPROFILE%\.claude`, not the distro's `~/.claude`, so in most folders none of the kit is loaded. `~/...` permission rules refer to the Windows profile, which leaves `~/.ssh` and the other protected paths inside the distro uncovered.
-- If the folder is your WSL home directory, the kit's `settings.json` is picked up as project settings. Windows cannot start the hook scripts, and the `PreToolUse` hooks use `onFailure: "block"`, so every `Edit`, `Write` and guarded `Bash` call is refused with `its program could not be started (ENOENT)`.
+- If the folder is your WSL home directory, the kit's `settings.json` is picked up as project settings. Windows cannot start the hook scripts, and the `PreToolUse` guard hooks use `onFailure: "block"` (the warn-only wait entries do not), so every `Edit`, `Write` and guarded `Bash` call is refused with `its program could not be started (ENOENT)`.
 - Git for Windows has its own global config. Commits made by a Local session, GitHub Desktop or another Windows tool skip the kit's git hooks.
 
 The installer refuses to run from Git Bash, MSYS or Cygwin for the same reason.

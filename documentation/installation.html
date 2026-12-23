@@ -820,7 +820,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <p>A <strong>Local</strong> session is a Windows process, even when its folder is a <code>\\wsl.localhost\&lt;distro&gt;\...</code> path:</p>
 <ul>
 <li>It reads <code>%USERPROFILE%\.claude</code>, not the distro's <code>~/.claude</code>, so in most folders none of the kit is loaded. <code>~/...</code> permission rules refer to the Windows profile, which leaves <code>~/.ssh</code> and the other protected paths inside the distro uncovered.</li>
-<li>If the folder is your WSL home directory, the kit's <code>settings.json</code> is picked up as project settings. Windows cannot start the hook scripts, and the <code>PreToolUse</code> hooks use <code>onFailure: "block"</code>, so every <code>Edit</code>, <code>Write</code> and guarded <code>Bash</code> call is refused with <code>its program could not be started (ENOENT)</code>.</li>
+<li>If the folder is your WSL home directory, the kit's <code>settings.json</code> is picked up as project settings. Windows cannot start the hook scripts, and the <code>PreToolUse</code> guard hooks use <code>onFailure: "block"</code> (the warn-only wait entries do not), so every <code>Edit</code>, <code>Write</code> and guarded <code>Bash</code> call is refused with <code>its program could not be started (ENOENT)</code>.</li>
 <li>Git for Windows has its own global config. Commits made by a Local session, GitHub Desktop or another Windows tool skip the kit's git hooks.</li>
 </ul>
 <p>The installer refuses to run from Git Bash, MSYS or Cygwin for the same reason.</p>
