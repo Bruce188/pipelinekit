@@ -149,6 +149,31 @@ def test_a_waiting_run_names_the_holder_even_with_capture_off(tmp_path):
     assert "pid 4242" not in lock.read_text()
 
 
+def test_a_holder_that_has_not_written_its_line_yet_is_still_named(
+    tmp_path, monkeypatch
+):
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock)  # the lock is taken, the line is not there yet
+    conftest = root_conftest()
+    said = []
+
+    def sleep(_):
+        if said:
+            os.close(fd)
+        else:
+            os.pwrite(fd, b"pid 4242, started now, in here", 0)
+
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK", str(lock))
+    monkeypatch.setattr(conftest, "full_run", lambda config: True)
+    monkeypatch.setattr(conftest, "say", lambda config, line: said.append(line))
+    monkeypatch.setattr(conftest, "time", SimpleNamespace(**vars(time)))
+    conftest.time.sleep = sleep
+    conftest.pytest_configure(SimpleNamespace())
+    conftest.pytest_unconfigure(None)
+    assert len(said) == 1, said
+    assert "Another full test run (pid 4242, started now, in here) holds" in said[0]
+
+
 def test_a_wait_gives_up_at_its_limit_and_names_the_lock(tmp_path):
     lock = tmp_path / "suite.lock"
     fd = hold(lock)

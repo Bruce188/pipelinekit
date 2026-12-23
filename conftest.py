@@ -112,15 +112,17 @@ def pytest_configure(config) -> None:
         return
     limit = wait_limit()
     deadline = time.monotonic() + limit
-    told = False
+    told = tried = False
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
         except BlockingIOError:
             pass
-        if not told:
-            holder = os.pread(fd, 200, 0).decode(errors="replace").strip()
+        holder = os.pread(fd, 200, 0).decode(errors="replace").strip()
+        # A run that just took the lock writes its line a moment later: an
+        # empty file gets a second look before the wait is told without a name.
+        if not told and (holder or tried):
             who = f" ({holder})" if holder else ""
             say(
                 config,
@@ -136,6 +138,7 @@ def pytest_configure(config) -> None:
                 "another full test run still holds it. Stop that run, or set "
                 "PIPELINEKIT_TEST_LOCK_WAIT to wait longer."
             )
+        tried = True
         time.sleep(0.2)  # ponytail: flock has no timeout; poll until the deadline
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     os.ftruncate(fd, 0)
