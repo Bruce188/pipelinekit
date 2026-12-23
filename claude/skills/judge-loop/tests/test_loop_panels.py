@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from loop_fixtures import brief_of, item, loop, result, scored
 
 COMBINED = list(loop.COMBINED)
@@ -274,6 +275,61 @@ def test_the_stall_count_compares_rounds_of_one_panel(sb):
     assert "(round before: 9.0)" in run.lines[0]
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
     assert card[2].startswith("r3 (combined panel): average 9.0 (gain +0.00)")
+
+
+@pytest.mark.parametrize(
+    "scores, code, outcome, streak",
+    [
+        # Round 3 rose over the combined best (8), so only round 4 is flat.
+        ((8, 9, 9), 1, "open", 1),
+        # 8 and 8.5 stay below the combined best (9): a stall in round 4.
+        ((9, 8, 8.5), 3, "stalled", 2),
+    ],
+    ids=["rises-then-flat", "falls-then-rises"],
+)
+def test_the_best_average_of_another_panel_is_left_out(
+    sb, scores, code, outcome, streak
+):
+    # Counted with the combined rounds, the full round's 9.5 would make round 2
+    # flat already.
+    sb.start_build("--panel", "full")
+    first = {role: result(9.5, improvements=["I1"]) for role in loop.FULL_PANEL}
+    assert sb.judge(first).code == 1
+    for n, score in enumerate(scores, 2):
+        assert sb.state()["outcome"] == "open"
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        answers = {
+            judge: result(score, improvements=[f"{judge.split('+')[1]}:I1"])
+            for judge in COMBINED
+        }
+        run = sb.judge(answers)
+    st = sb.state()
+    assert [r["panel"] for r in st["rounds"]] == ["full"] + ["combined"] * 3
+    assert (run.code, st["outcome"], st["streak"]) == (code, outcome, streak), run
+
+
+def test_a_loop_that_swings_between_a_combined_ten_and_a_full_round_stalls(sb):
+    # A round of the other panel neither counts in nor resets the stall count.
+    sb.start_build("--panel", "full")
+    sb.set_state(budget=8)
+    final = full(10)
+    final["tests"] = scored(9.5, blocking=True)
+    assert sb.judge(final).code == 1
+    # a blocker beside a 10 calls T3: its judge is on every later round, and a
+    # full round of seven judges is held against the six of round 1 by the mean
+    assert sb.state()["panel"][-1] == "strongest"
+    final["strongest"] = result(10)
+    seen = [sb.state()["streak"]]
+    for n in (2, 4):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        assert sb.judge({**combined(10), "strongest": result(10)}).last == FINAL_LINE
+        seen.append(sb.state()["streak"])
+        run = sb.judge(final)
+        seen.append(sb.state()["streak"])
+    st = sb.state()
+    assert [r["panel"] for r in st["rounds"]] == ["full", "combined"] * 2 + ["full"]
+    assert seen == [0, 0, 1, 1, 2]
+    assert (run.code, st["outcome"]) == (3, "stalled"), run
 
 
 def test_the_start_names_the_cost_of_the_panels(sb):

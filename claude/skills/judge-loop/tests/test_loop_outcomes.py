@@ -44,6 +44,9 @@ STALLS = [
     ("plan", 6, [8, 9, 9, 9], False, 3, "ask"),
     ("build", 4, [9, 8, 8], False, 3, "stalled"),
     ("build", 4, [8, 8.5, 9, 9.5], False, 0, "budget"),
+    # A build swings up and down but never rises 0.2 above its best average.
+    ("build", 8, [9, 9.5, 9, 9.5], False, 3, "stalled"),
+    ("build", 6, [9, 8, 8.5], False, 3, "stalled"),
 ]
 
 
@@ -67,7 +70,7 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
     first = {
         "budget": "Budget used:",
         "ask": "STOP: ask the user, less than 0.2 gain in two rounds.",
-        "stalled": "STOP: stalled, less than 0.2 gain in two rounds.",
+        "stalled": "STOP: stalled, less than 0.2 above the best average in two rounds.",
         "blocked": "STOP: blocking items left after the last round.",
     }[outcome]
     assert run.last.startswith(first)
@@ -77,12 +80,58 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
         assert f"Averages: {shown}" in run.lines
 
 
-@pytest.mark.parametrize("kind", ["build", "plan"])
-def test_the_stall_rule_compares_with_the_round_before(sb, kind):
+def test_a_plan_compares_with_the_round_before(sb):
     # Against the best earlier average, 8.5 after 9 and 8 would stall in round 3.
-    run = play(sb, kind, 6, [9, 8, 8.5, 9])
-    st = sb.state(kind, "p1" if kind == "plan" else None)
+    run = play(sb, "plan", 6, [9, 8, 8.5, 9])
+    st = sb.state("plan", "p1")
     assert (run.code, st["outcome"], st["streak"]) == (1, "open", 0), run
+
+
+@pytest.mark.parametrize(
+    "scores, streaks",
+    [
+        # Flat: nothing rises above the first average.
+        ([9, 9, 9], [0, 1, 2]),
+        # Swings: 9.5 again is no rise over the best, 9.5.
+        ([9, 9.5, 9, 9.5], [0, 0, 1, 2]),
+        # 8.5 after 9 and 8 rises over the round before, not over the best.
+        ([9, 8, 8.5], [0, 1, 2]),
+    ],
+    ids=["flat", "swings", "falls-then-rises"],
+)
+def test_a_build_stalls_against_its_best_average_so_far(sb, scores, streaks):
+    play(sb, "build", 8, scores[:1])
+    seen = [sb.state()["streak"]]
+    for i, score in enumerate(scores[1:], 1):
+        sb.change("app.py", 3 + i, tag=f"r{i}")
+        run = sb.judge({"general": scored(score)})
+        seen.append(sb.state()["streak"])
+    assert seen == streaks
+    assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
+
+
+def test_a_final_round_below_ten_counts_against_the_best(sb):
+    # A 10 on the changes leads to a final full read; 9.5 there (a new blocking
+    # item) is no rise over the best average, 10, so 10, 9.5, 10, 9.5 stalls.
+    play(sb, "build", 8, [9.5])
+    seen = [sb.state()["streak"]]
+    for n in (2, 4):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        assert sb.judge({"general": result(10, read="changes")}).code == 1
+        seen.append(sb.state()["streak"])
+        run = sb.judge({"general": scored(9.5, blocking=True)})
+        seen.append(sb.state()["streak"])
+    # The second 10 does not rise above the first: it leaves the count as it is.
+    assert seen == [0, 0, 1, 1, 2]
+    assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
+
+
+def test_a_build_that_keeps_raising_its_best_average_runs_on(sb):
+    # Each dip counts once; each new best sets the count back to zero.
+    run = play(sb, "build", 8, [8, 7, 8.5, 8, 9, 8.5, 9.5])
+    st = sb.state()
+    assert (run.code, st["outcome"], st["streak"]) == (1, "open", 0), run
+    assert len(st["rounds"]) == 7
 
 
 def test_the_outcome_rows(sb):

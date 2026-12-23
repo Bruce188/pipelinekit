@@ -129,7 +129,8 @@ def test_a_final_round_with_a_judge_below_ten(sb):
         **dict.fromkeys(tens, "full"),
         "tests": "skipped",
     }
-    assert (st["outcome"], st["streak"], st["final"]) == ("open", 0, False)
+    # Round 2's 10 left the count as it was; 9.9 is no rise over that 10.
+    assert (st["outcome"], st["streak"], st["final"]) == ("open", 1, False)
 
 
 def test_status_of_a_final_round_names_the_brief(sb):
@@ -205,6 +206,32 @@ GAINS = [
 def test_the_gain_in_whole_numbers(before, now, judges, low, text):
     assert loop.low_gain(now, before, judges) is low
     assert loop.gain_text(now, before, judges) == text
+
+
+def round_of(n, scores):
+    return {"n": n, "panel": "full", "scores": dict(enumerate(scores))}
+
+
+def test_a_round_that_adds_a_judge_is_held_against_the_best_mean():
+    # six judges at 9.92 (59.5), then seven at 9.93 (69.5): the sum rose by 10,
+    # the mean by 0.01, so the round counts for the streak
+    six = round_of(1, [10] * 5 + [9.5])
+    seven = round_of(2, [10] * 6 + [9.5])
+    base = loop.stall_base({"rounds": [six]}, "full", True)
+    assert loop.low_gain(loop.doubled_mean(seven), base, 1)
+    assert loop.gain_text(loop.doubled_mean(seven), base, 1) == "+0.01"
+    # a plan loop holds a round against the one before, by the mean as well
+    assert loop.stall_base({"rounds": [six]}, "full", False) == base
+    # a higher sum with a lower mean is a fall
+    ten = loop.stall_base({"rounds": [round_of(1, [10] * 6)]}, "full", True)
+    assert loop.low_gain(loop.doubled_mean(seven), ten, 1)
+    assert loop.gain_text(loop.doubled_mean(seven), ten, 1) == "-0.07"
+    # a mean that rose by exactly 0.2 does not count: 9.5 over six judges, then
+    # 9.7 over five (48.5), which a float sum would put just under 0.2
+    low = loop.stall_base({"rounds": [round_of(1, [9.5] * 6)]}, "full", True)
+    five = round_of(2, [10, 10, 10, 9.5, 9])
+    assert not loop.low_gain(loop.doubled_mean(five), low, 1)
+    assert loop.gain_text(loop.doubled_mean(five), low, 1) == "+0.20"
 
 
 def test_a_rise_of_a_sixth_counts_for_the_streak(sb):

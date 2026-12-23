@@ -7,6 +7,7 @@ import difflib
 import json
 import os
 import re
+from fractions import Fraction
 
 from loop_hunks import unmoved
 from loop_results import *
@@ -417,9 +418,27 @@ def doubled(rnd):
     return round(sum(rnd["scores"].values()) * 2)
 
 
+def doubled_mean(rnd):
+    """A round's average times 2, exact: rounds of different panel sizes (six
+    roles, three combined judges, a T3 judge added) compare by their means."""
+    return Fraction(doubled(rnd), len(rnd["scores"]))
+
+
 def low_gain(now, before, panel_size):
     """True when the average rose by less than 0.2 (a fall counts)."""
     return (now - before) * 5 < 2 * panel_size
+
+
+def stall_base(st, kind, build):
+    """The doubled mean a new round of this panel is held against for the stall
+    count (low_gain with a panel size of 1), or None: in a build loop the best
+    earlier round of the same panel, so scores that swing up and down still
+    stall; in a plan loop the round before when it had the same panel."""
+    if not build:
+        last = st["rounds"][-1] if st["rounds"] else None
+        return doubled_mean(last) if last and panel_of(st, last) == kind else None
+    mine = (doubled_mean(r) for r in st["rounds"] if panel_of(st, r) == kind)
+    return max(mine, default=None)
 
 
 def gain_text(now, before, panel_size):
@@ -448,7 +467,7 @@ def scorecard_line(st, rnd):
     head = f"{name}: average {average_text(rnd['average'])}"
     before = st["rounds"][rnd["n"] - 2] if rnd["n"] > 1 else None
     if before is not None and panel_of(st, before) == kind:
-        gain = gain_text(doubled(rnd), doubled(before), len(rnd["scores"]))
+        gain = gain_text(doubled_mean(rnd), doubled_mean(before), 1)
         head += f" (gain {gain})"
     scores = rnd["scores"]
     judges = ", ".join(
