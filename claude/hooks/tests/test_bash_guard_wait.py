@@ -1,7 +1,9 @@
-"""The warn-only `wait` group of bash-guard.py: sleep and polling loops."""
+"""The warn-only `wait` group of bash-guard.py: waiting loops."""
 
 import ast
+import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -44,8 +46,23 @@ WARN = [
     ),
     ("while :; do test -s out.log && break; done", "while"),
     ("until false; do curl -sf http://x && break; done", "until"),
-    ("if true; then while true; do sleep 1; done; fi", "sleep"),
+    ("if true; then while true; do sleep 1; done; fi", "while"),
+    ("if true; then\nwhile true; do sleep 1; done\nfi", "while"),
+    ("if x; then while :; do test -s f && break; done; fi", "while"),
+    ("for i in $(seq 30); do test -f out && exit 0; sleep 2; done", "for"),
+    ("while :; do test -s out.log && exit; done", "while"),
+    (
+        "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" && "
+        "while ! test -f x; do sleep 1; done",
+        "while",
+    ),
+    ("cat <<EOF > f\n$(until test -f x; do sleep 1; done)\nEOF", "sleep"),
+    # Apostrophes inside double quotes open no single quote.
+    ("echo \"Bob's and Al's $(while true; do sleep 1; done)\"", "sleep"),
+    ('echo \\\' "$(until test -f x; do sleep 1; done)"', "sleep"),
     ("bash -c 'while true; do sleep 1; done'", "sleep"),
+    # The owner is read over the whole line, also past a nested loop.
+    ("bash -c 'until test -f x; do sleep 1; done'; for f in a; do x; done", "for"),
     ("timeout 600 sh -c 'until curl -s x; do /bin/sleep 2; done'", "sleep"),
     ("eval 'while true; do sleep 1; done'", "sleep"),
     ('echo "$(while true; do sleep 1; done)"', "sleep"),
@@ -68,6 +85,9 @@ QUIET = [
     "while true; do read -r l || break; echo $l; done",
     "for f in *.py; do ruff check $f; done",
     "for f in a b c; do convert $f; sleep 1; done",
+    # A counted for loop that never breaks is left out on purpose (the docs say so).
+    "for i in $(seq 60); do gh run view 1 --json status; sleep 10; done",
+    "cat <<'EOF' > f\n$(until test -f x; do sleep 1; done)\nEOF",
     "i=0; while [ $i -lt 3 ]; do make test; i=$((i+1)); done",
     "until make; do git pull; done",
     "until false; do make test; done",
@@ -86,6 +106,16 @@ QUIET = [
 ]
 
 
+def load_guard():
+    spec = importlib.util.spec_from_file_location("bash_guard", GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+POLLS = load_guard().polls
+
+
 def guard(cmd, tmp_path, args=("wait",)):
     payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)})
     env = {"PATH": "/usr/bin:/bin", "PIPELINEKIT_STATE_DIR": str(tmp_path / "s")}
@@ -95,11 +125,32 @@ def guard(cmd, tmp_path, args=("wait",)):
 
 
 @pytest.mark.parametrize("cmd, owner", WARN)
+def test_a_waiting_loop_is_owned_by_one_entry_named_in_the_line(cmd, owner):
+    assert POLLS(cmd) == owner
+    assert owner in re.split(r"[^a-z]+", cmd)
+
+
+@pytest.mark.parametrize("cmd", QUIET)
+def test_other_commands_get_no_warning(cmd):
+    assert POLLS(cmd) == ""
+
+
+def test_a_line_break_does_not_change_the_owner():
+    one = "if true; then while true; do sleep 1; done; fi"
+    assert POLLS(one) == POLLS(one.replace("then ", "then\n")) == "while"
+
+
+# End to end: a few lines through the hook itself, one run per entry.
+@pytest.mark.parametrize(
+    "cmd, owner",
+    [WARN[0], WARN[2], WARN[7], ("bash -c 'while true; do sleep 1; done'", "sleep")],
+)
 def test_a_waiting_loop_gets_one_note_and_still_runs(cmd, owner, tmp_path):
     for entry in ENTRIES:
         if entry != owner:
             p = guard(cmd, tmp_path, ("wait", entry))
             assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), entry
+    assert not (tmp_path / "s").exists()  # the silent entries log nothing
     p = guard(cmd, tmp_path, ("wait", owner))
     assert p.returncode == 0 and p.stderr == "", p.stderr
     out = json.loads(p.stdout)
@@ -108,13 +159,19 @@ def test_a_waiting_loop_gets_one_note_and_still_runs(cmd, owner, tmp_path):
     assert "permissionDecision" not in hook
     note = hook["additionalContext"]
     assert note == out["systemMessage"]
+    assert note.startswith("Warning only, the command runs.")
     assert note.endswith("[wait.poll-loop]")
+    assert "This command is a waiting loop (a sleep or polling loop)" in note
     assert "in the foreground with a timeout of at most 10 minutes" in note
-    assert not (tmp_path / "s").exists()  # a warning is not logged
+    assert "If it needs longer, run the same blocking command again" in note
+    (line,) = (tmp_path / "s" / "events.jsonl").read_text().splitlines()
+    event = json.loads(line)
+    assert (event["kind"], event["rule"]) == ("warn", "wait.poll-loop")
+    assert cmd not in line and "sleep 1" not in line  # no command text
 
 
-@pytest.mark.parametrize("cmd", QUIET)
-def test_other_commands_get_no_warning(cmd, tmp_path):
+@pytest.mark.parametrize("cmd", [QUIET[0], QUIET[3], QUIET[8]])
+def test_the_hook_stays_silent_on_other_commands(cmd, tmp_path):
     p = guard(cmd, tmp_path)
     assert (p.returncode, p.stdout, p.stderr) == (0, "", "")
 

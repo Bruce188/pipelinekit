@@ -225,7 +225,6 @@ def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
     ) in text
 
 
-# The same words in the ship skill: tests/test_skill_text.py there.
 FOREGROUND_RULE = (
     "in the foreground with a timeout of at most 10 minutes; never sleep, "
     "poll or end the turn to wait for your own background job."

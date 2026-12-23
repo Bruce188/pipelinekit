@@ -105,6 +105,7 @@ EVENT_KINDS = {
     "ask": "asked",
     "override": "override used",
     "error": "failed",
+    "warn": "warned",
 }
 EVENT_HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
