@@ -815,13 +815,16 @@ def mask_single_quoted(cmd: str) -> str:
     return "".join(out)
 
 
-def segments(cmd: str) -> list[tuple[list[str], list[str], list[str]]]:
+def segments(
+    cmd: str, bodies: list[tuple[str, bool]]
+) -> list[tuple[list[str], list[str], list[str]]]:
     """The simple commands of a line in order, keywords kept, redirects dropped.
 
     Each comes with the text a heredoc or here-string feeds to its stdin, and
     the bodies of its unquoted heredocs, whose substitutions this shell runs.
+    `bodies` holds the heredocs of the outer lines, whose markers a
+    substitution keeps; this line's heredocs are added to it.
     """
-    bodies: list[tuple[str, bool]] = []
 
     def keep(m: re.Match) -> str:
         head, _, rest = m.group(0).partition("\n")
@@ -838,10 +841,7 @@ def segments(cmd: str) -> list[tuple[list[str], list[str], list[str]]]:
         if redirect == "<<<":
             fed.append(t)
         elif redirect == "<<" and re.fullmatch("\x03\\d+", t):
-            # A marker the outer line left in a substitution has no body here.
-            body, unquoted = (
-                bodies[int(t[1:])] if int(t[1:]) < len(bodies) else ("", False)
-            )
+            body, unquoted = bodies[int(t[1:])]
             fed.append(body)
             expanded += [body] if unquoted else []
         if redirect:
@@ -870,7 +870,7 @@ def waits(kind: str, cond: list[str], body: list[str]) -> bool:
     return set(body) <= IDLE and bool(set(cond) - {"true", "false", ":"})
 
 
-def poll_loop(cmd: str, depth: int = 0) -> str:
+def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
     """The `if` entry that owns the first waiting loop of the line, or "".
 
     The loop may sit in text the line hands to a shell: `sh -c`, `eval`, a
@@ -886,7 +886,8 @@ def poll_loop(cmd: str, depth: int = 0) -> str:
     frames: list[list] = []
     first = ""
     found = False
-    for seg, fed, expanded in segments(cmd):
+    bodies = list(outer)
+    for seg, fed, expanded in segments(cmd, bodies):
         if found and first:
             return first
         inner = [
@@ -926,7 +927,8 @@ def poll_loop(cmd: str, depth: int = 0) -> str:
         elif name in SHELLS and reads_stdin_code(argv):
             inner += fed
         if not found and any(
-            poll_loop(text.translate(UNMASK), depth + 1) for text in inner
+            poll_loop(text.translate(UNMASK), depth + 1, tuple(bodies))
+            for text in inner
         ):
             found = True
     return (first or "sleep") if found else ""

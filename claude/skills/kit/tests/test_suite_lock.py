@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,8 +129,17 @@ def test_part_of_the_suite_takes_no_lock(tmp_path):
 def test_a_waiting_run_names_the_holder_even_with_capture_off(tmp_path):
     lock = tmp_path / "suite.lock"
     fd = hold(lock, "pid 4242, started then, in somewhere")
-    threading.Timer(1.5, os.close, [fd]).start()
-    _, (out,) = runs(tmp_path, [*SUITE, "-p", "no:capture"])
+    (proc,) = start(
+        tmp_path, [*SUITE, "-p", "no:capture"], PIPELINEKIT_TEST_LOCK_WAIT="30"
+    )
+    # Free the lock only once the run says it waits, however slow its start.
+    out = ""
+    while "Another full test run" not in out and (line := proc.stdout.readline()):
+        out += line
+    os.close(fd)
+    ((code, rest),) = finish([proc])
+    out += rest
+    assert code in (0, 5), out
     assert (
         f"Another full test run (pid 4242, started then, in somewhere) holds {lock}"
         in out
@@ -154,9 +162,18 @@ def test_a_wait_gives_up_at_its_limit_and_names_the_lock(tmp_path):
     assert code not in (0, 5), out
     assert time.monotonic() - began < 20
     assert f"waiting for the test lock {lock}" in out
+    assert "or set PIPELINEKIT_TEST_LOCK_WAIT to wait longer" in out
 
 
-@pytest.mark.parametrize("make", ["missing", "symlink", "shared"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-1", "x", ""])
+def test_a_wait_limit_that_is_not_a_usable_number_falls_back_to_480(value, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK_WAIT", value)
+    assert root_conftest().wait_limit() == 480.0
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK_WAIT", "0")
+    assert root_conftest().wait_limit() == 0.0
+
+
+@pytest.mark.parametrize("make", ["missing", "symlink", "shared", "foreign"])
 def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
     target = tmp_path / "target"
     target.write_text("keep")
@@ -167,13 +184,19 @@ def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
     elif make == "symlink":
         lock.symlink_to(target)
         want = "running without it. Set PIPELINEKIT_TEST_LOCK to a writable file."
-    else:
+    elif make == "shared":
         lock.write_text("")
         lock.chmod(0o666)
         want = "is not yours alone (owner or mode); running without it."
+    else:  # a file of the user's that is no lock: never overwritten
+        lock.write_text("keep me")
+        lock.chmod(0o600)
+        want = "holds other data; running without it."
     _, (out,) = runs(tmp_path, SUITE, lock=lock)
     assert want in out and str(lock) in out
     assert target.read_text() == "keep"
+    if make == "foreign":
+        assert lock.read_text() == "keep me"
 
 
 def test_the_suite_is_the_folders_ci_runs():

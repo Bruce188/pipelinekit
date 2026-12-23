@@ -73,6 +73,8 @@ WARN = [
     ("bash <<'EOF'\nwhile true; do sleep 1; done\nEOF", "sleep"),
     ("sh -s <<EOF | tee log\nuntil test -f x; do sleep 1; done\nEOF", "sleep"),
     ("bash <<< 'while true; do sleep 1; done'", "sleep"),
+    # A heredoc inside a substitution keeps its body.
+    ("x=\"$(bash <<'EOF'\nwhile true; do sleep 1; done\nEOF\n)\"", "sleep"),
 ]
 
 QUIET = [
