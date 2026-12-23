@@ -41,6 +41,10 @@ def skill():
     return SKILL.read_text(encoding="utf-8")
 
 
+def stacks():
+    return (SKILL.parent / "STACKS.md").read_text(encoding="utf-8")
+
+
 def fenced(text):
     """The lines of every fenced block."""
     out = []
@@ -528,7 +532,7 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
 @pytest.mark.parametrize(
     "rel",
     (
-        "claude/skills/judge-loop/SKILL.md",
+        "claude/skills/judge-loop/STACKS.md",
         "claude/CLAUDE.md.template",
         "docs-source/components.md",
         "documentation/components.html",
@@ -538,6 +542,49 @@ def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
     text = plain(rel)
     assert "a self-review" in text
     assert "built and self-reviewed" in text
+
+
+def test_the_stacks_section_sends_the_reader_to_stacks_md():
+    text = flat(section(skill(), "Stacks"))
+    assert "read `STACKS.md` in this skill's folder whole" in text
+
+
+def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
+    text = flat(stacks())
+    assert (
+        "A red lower branch (one whose CI fails) is fixed on its own branch "
+        "first and merged up once, through the branches above it; it is never "
+        "merged red into the pull requests above it."
+    ) in text
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/CLAUDE.md.template",
+        "docs-source/components.md",
+        "documentation/components.html",
+    ),
+)
+def test_the_red_lower_branch_rule_is_repeated_with_the_stack_rules(rel):
+    text = plain(rel)
+    for words in (
+        "A red lower branch",
+        "is fixed on its own branch first and merged up once",
+        "never merged red into the pull requests above it",
+    ):
+        assert words in text, words
+
+
+def test_a_stack_lints_as_ci_does_before_every_push():
+    text = flat(stacks())
+    assert (
+        "Before every push, run the lint commands the project's CI runs (in "
+        "pipelinekit: the `lint` job of `.github/workflows/ci.yml`) locally, "
+        "exactly as CI runs them. A lint error in lines a branch changed is "
+        "fixed on that branch; one that comes from a branch below is fixed "
+        "there, as a red lower branch is."
+    ) in text
 
 
 NUMBER_WORDS = {10: "ten"}
