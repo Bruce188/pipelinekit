@@ -144,7 +144,7 @@ def test_the_outcome_rows(sb):
     run = sb.judge({"general": result(10)})
     assert run.code == 0
     assert run.lines[0] == (
-        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full "
+        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 delta, read full "
         "win H risk L"
     )
     assert run.last == (

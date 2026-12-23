@@ -108,7 +108,7 @@ def status_data(loop):
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
         "unfiled": unfiled_work(loop),
-        "unbuilt_plans": list(unbuilt_plans(loop.ctx)),
+        "unbuilt_plans": unbuilt_plans(loop.ctx),
     }
 
 
@@ -128,6 +128,7 @@ def cmd_status(args):
     st = loop.st
     data = status_data(loop)
     if args.json:
+        data["unbuilt_plans"] = list(data["unbuilt_plans"])
         say(json.dumps(data, sort_keys=True))
         return 0
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
@@ -172,7 +173,7 @@ def cmd_status(args):
     for note in data["warnings"]:
         say(note)
     say_unfiled(loop, data["unfiled"])
-    say_unbuilt_plans(ctx)
+    say_unbuilt_plans(ctx, data["unbuilt_plans"])
     if stop_now(st):
         say(stop_line(st))
     if st["outcome"] != "open":
@@ -347,15 +348,8 @@ def cmd_abandon(args):
     if st["outcome"] not in UNFINISHED and not unbuilt:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
-    if unbuilt:
-        st["outcome"] = "abandoned"
-        add_note(st, "abandon", note)
-        loop.save()
-        raise Exit(
-            0,
-            f"Abandoned: plan loop {loop.name} will not be built; status no longer "
-            "names it. Next: none.",
-        )
+    # An unbuilt plan goes through the same follow-up check: its open work
+    # gets an issue before the plan is dropped.
     entries = follow_ups(loop)
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
@@ -364,6 +358,12 @@ def cmd_abandon(args):
         f"{show_path(loop.rel)} away and loop.py start again."
     )
     save_with_report(loop, entries, after=after)
+    if unbuilt:
+        raise Exit(
+            0,
+            f"Abandoned: plan loop {loop.name} will not be built; status no longer "
+            "names it. Next: none.",
+        )
     raise Exit(0, ABANDONED)
 
 
@@ -503,7 +503,7 @@ def cmd_leftovers(args):
         check_branch(loop)
         for entry in entries:
             if entry["issue"]:
-                say(f"Filed: #{entry['issue']} {entry['what']}")
+                say(f"Has an issue already: #{entry['issue']} {entry['what']}")
         filed = file_follow_ups(loop, todo, one=args.one)
         if filed and st["outcome"] == "abandoned":
             save_with_report(loop, follow_ups(loop))

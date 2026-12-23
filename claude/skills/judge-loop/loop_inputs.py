@@ -16,8 +16,8 @@ from loop_modes import *
 # not the pages. Left out only in a repository that has docs-source/.
 DOCS_SOURCE = "docs-source"
 RENDERED = ("documentation/**/*.html", "documentation/search.json")
-# Written by a package manager, not by hand: left out like the files that
-# .gitattributes marks linguist-generated or -diff.
+# Written by a package manager, not by hand: kept in the hunks (a dependency
+# change is the security judge's to read), but not counted as growth.
 LOCKFILES = frozenset(
     (
         "Cargo.lock",
@@ -149,17 +149,21 @@ def marked_generated(ctx, base, names):
     return out
 
 
-def generated_names(ctx, base, head):
-    """(the rendered pages, the lockfiles and marked files) of base..head."""
+def generated_names(ctx, base, head, attrs=None):
+    """(the rendered pages, the marked files) of base..head; the marks are read
+    from attrs, the judged base, when given, else from base."""
     pages = []
     if rendered(ctx, head):
         globs = [f":(glob){glob}" for glob in RENDERED]
         pages = diff_names(ctx, base, head, globs)
     shown = set(pages)
     rest = [n for n in diff_names(ctx, base, head, (".",)) if n not in shown]
-    marked = marked_generated(ctx, base, rest)
-    others = [n for n in rest if n.rsplit("/", 1)[-1] in LOCKFILES or n in marked]
-    return pages, others
+    marked = marked_generated(ctx, attrs or base, rest)
+    return pages, [n for n in rest if n in marked]
+
+
+def is_lockfile(name):
+    return name.rsplit("/", 1)[-1] in LOCKFILES
 
 
 def kept_specs(ctx, base, head, left=None):
@@ -174,9 +178,7 @@ class Hunks:
 
     def __init__(self, ctx, base, head, full):
         self.full = full
-        self.pages, made = generated_names(ctx, base, head)
-        # Lockfiles stay: a dependency change is the security judge's to read.
-        self.marked = [n for n in made if n.rsplit("/", 1)[-1] not in LOCKFILES]
+        self.pages, self.marked = generated_names(ctx, base, head)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF

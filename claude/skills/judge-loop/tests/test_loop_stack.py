@@ -294,7 +294,10 @@ def test_the_brief_maps_the_stack(sb):
         "Bottom first; each pull request is based on the branch of the row before "
         "it (the pull request below it in the stack), and they merge in this order."
     ) in text
-    assert any('"pr", one of #21, #22' in line for line in prompt)
+    assert any(
+        '"pr", its number as a JSON integer (not a string), one of 21, 22' in line
+        for line in prompt
+    )
     assert any("A full brief reads the whole change" in line for line in prompt)
 
 
@@ -370,6 +373,16 @@ def test_a_pull_request_not_changed_since_is_not_read_again(sb):
     first = (sb.root / ROOT / "stack" / "pr21.patch").read_text()
     assert "nothing new to read" in first
     assert sb.state()["rounds"][0]["heads"]["22"] != sb.head()
+
+
+def test_a_lockfile_in_a_pull_requests_own_commits_is_shown(sb):
+    start_stack(sb)
+    sb.judge(tens(**{ROLE: nine_on(22)}))
+    sb.write("package-lock.json", '{"lockfileVersion": 3}\n')
+    sb.commit("fix: pin")
+    assert sb.run("brief").code == 0
+    second = (sb.root / ROOT / "stack" / "pr22.patch").read_text()
+    assert '+{"lockfileVersion": 3}' in second, second
 
 
 def test_the_base_merged_into_a_pull_request_above_is_not_its_own(sb):

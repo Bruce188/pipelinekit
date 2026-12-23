@@ -152,8 +152,13 @@ def write_settled(loop):
 LEFT_OUT = re.compile(r"left out\b.*", re.I)
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
 FILED = re.compile(r"\(#([1-9][0-9]*)\)")
-# "None.", "Nothing left out.", "None for this change.": an empty section.
-NOTHING = re.compile(r"(?:[-*+]\s+)?(?:none|nothing)\b[^#\n]{0,40}", re.I)
+# "None.", "Nothing is left out.", "None for this change.": an empty section,
+# when it is the section's only entry.
+NOTHING = re.compile(
+    r"(?:[-*+]\s+)?(?:none|nothing)"
+    r"(?:\s+(?:is\s+)?left\s+out|\s+yet|\s+for\s+this\s+change)?\.?",
+    re.I,
+)
 LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
 FOLLOWUP_ROW = re.compile(
     rf"\s*(?:{LIST_MARK})?"
@@ -212,7 +217,9 @@ def left_out_entries(text):
             entries[-1][2] += " " + entry
         else:
             entries.append([i, entry, entry])
-    return [tuple(e) for e in entries if not NOTHING.fullmatch(e[2])]
+    if len(entries) == 1 and NOTHING.fullmatch(entries[0][2]):
+        return []
+    return [tuple(e) for e in entries]
 
 
 def left_out_lines(text):
@@ -274,8 +281,9 @@ def work_follow_ups(loop):
     else:
         source, kind, label = "changes.md", "followup", "followup row"
         rows = [(i, r, r) for i, r in followup_rows(loop.text(source))]
-    out = []
+    out, places = [], local_places(loop.ctx)
     for i, first, whole in rows:
+        first = hide_places(first, places)
         for number in [int(n) for n in FILED.findall(whole)] or [0]:
             out.append(
                 {
@@ -376,9 +384,10 @@ def unbuilt_plans(ctx):
     return {name: st for name, st in plans.items() if name not in built}
 
 
-def say_unbuilt_plans(ctx):
-    """Name each unbuilt plan and its way on; the names, for status --json."""
-    plans = unbuilt_plans(ctx)
+def say_unbuilt_plans(ctx, plans=None):
+    """Name each unbuilt plan (unbuilt_plans, read again when not given) and
+    its way on; the names, for status --json."""
+    plans = unbuilt_plans(ctx) if plans is None else plans
     for name, st in plans.items():
         step = plan_handover({**st, "name": name, "rounds": [None] * st["rounds"]})
         if not st.get("finished"):
@@ -835,10 +844,15 @@ def issue_problems(loop, entries):
 
 
 def check_owners(loop, entries):
-    unknown, unassigned = issue_problems(loop, [e for e in entries if needs_owner(e)])
+    owners = [e for e in entries if needs_owner(e)]
+    unknown, unassigned = issue_problems(loop, owners)
     if unknown or unassigned:
+        whats = {}
+        for entry in owners:
+            whats.setdefault(entry["issue"], entry["what"])
         for line in unknown + unassigned:
-            say(line)
+            number = int(ISSUE_REF.search(line)[1])
+            say(f"{whats[number]}: {line}" if number in whats else line)
         raise Exit(
             3,
             "STOP: an owner question has no verified assignment. Next: ask with "
@@ -972,7 +986,7 @@ def file_follow_ups(loop, todo, one=False):
             entry = todo[i] = fresh_question(loop, entry)
         rel = f"leftovers/{body_name(entry)}.md"
         loop.write(rel, issue_body(loop, entry, parent, places))
-        title = f"Follow-up of #{parent}: {entry['what']}"
+        title = f"Follow-up of #{parent}: {hide_places(entry['what'], places)}"
         assign = entry["kind"] == "question" or entry.get("owner")
         number = create_issue(loop, todo[i:], title, rel, names, assign)
         record_issue(loop, entry, number)

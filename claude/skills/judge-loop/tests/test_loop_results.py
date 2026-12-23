@@ -80,7 +80,7 @@ def test_messages_walk_a_build_loop(sb):
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (
-        "Round 2 of 3: average 10.0 (round before: 9.0); general 10 changes, read full "
+        "Round 2 of 3: average 10.0 (round before: 9.0); general 10 delta, read full "
         "win H risk L"
     )
     assert run.code == 0

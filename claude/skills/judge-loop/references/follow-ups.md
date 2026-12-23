@@ -60,9 +60,9 @@ the kinds and every judge tags each item `"owner_kind"`: one of them, or
 `"none"`; `save` refuses an item without the tag. When the loop ends below 10
 (its budget or an early stop), or at 10 with improvements left:
 
-- No open item of a named kind: the stop report says `No open item waits for
-  the owner`, each open item becomes an issue as above, and the pull request
-  merges like any other.
+- No open item of a named kind: the closing line of `round` says `No open
+  item waits for the owner`, each open item becomes an issue as above, and
+  the pull request merges like any other.
 - An open item of a named kind, or a later item of one not settled yet: the
   stop report and `finish` name the item and its kind, `finish` records it
   (`finished.waits` in the state), and the ship `judged` gate fails and asks

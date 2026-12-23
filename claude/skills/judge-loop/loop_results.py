@@ -517,6 +517,8 @@ def judge_mode(rnd, role):
     read = rnd.get("read", {}).get(role)
     if read and read != mode:
         mode = f"{mode}, read {read}"
+    # "changes" next to a score reads like the verdict CHANGES.
+    mode = mode.replace("changes", "delta")
     win, risk = rnd.get("win", {}).get(role), rnd.get("risk", {}).get(role)
     if win and risk:
         mode += f" win {win} risk {risk}"

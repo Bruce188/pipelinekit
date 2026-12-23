@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from loop_fixtures import item, plan_stage, result
+from loop_fixtures import item, loop, plan_stage, result
 
 HERE = Path(__file__).resolve().parent
 PLAN = """# Plan
@@ -43,6 +43,10 @@ def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
     run = sb.run("round", "--kind", "plan", "--name", "p1")
     assert run.code == 1, run
     assert "Left out without an issue: - the export page" in run.out
+    run = sb.run("brief", "--kind", "plan", "--name", "p1")
+    assert run.code == 2, run
+    assert "waits only for issue numbers (1 line without one)" in run.last
+    assert "Left out without an issue: - the export page, which the" in run.out
     plan.write_text(PLAN.replace("needs first\n", "needs first (#13)\n"))
     run = sb.run("brief", "--kind", "plan", "--name", "p1")
     assert run.code == 2, run
@@ -275,6 +279,12 @@ def test_the_parsers_read_only_real_entries():
     empties = ("Nothing is left out.", "- none", "None for this change.", "- Nothing.")
     for empty in empties:
         assert loop_issues.left_out_lines(f"## Left out\n\n{empty}\n") == []
+    for real in ("- None of the admin pages", "- Nothing for the CLI flags yet"):
+        assert loop_issues.left_out_lines(f"## Left out\n\n{real}\n") == [real]
+    assert loop_issues.left_out_lines("## Left out\n\n- real\n- none\n") == [
+        "- real",
+        "- none",
+    ]
     fenced = "## Left out\n\n```\n# not a heading\n- not an entry\n```\n- real\n"
     assert loop_issues.left_out_lines(fenced) == ["- real"]
 
@@ -396,3 +406,122 @@ def test_no_issue_is_opened_when_its_number_cannot_be_recorded(sb, flags):
     run = sb.run("leftovers", *loop, *flags)
     assert run.code == 0, run
     assert "- the export page, which the (#10" in plan.read_text()
+
+
+@pytest.mark.parametrize("gap", ["open item", "left-out line"])
+def test_an_unbuilt_plan_is_dropped_only_once_its_work_has_an_issue(sb, gap):
+    from test_loop_issues import fake_gh
+
+    loop = ("--kind", "plan", "--name", "1-x")
+    if gap == "open item":
+        sb.start_plan("1-x")
+        found = "No issue yet: open item [general I1]"
+    else:
+        sb.start_plan("1-x", plan=PLAN)
+        found = "No issue yet: left-out work (plan.md line 7): - the export page"
+    sb.judge({"general": result(9, improvements=[item("I1")])}, "plan", "1-x")
+    assert sb.run("accept", *loop, "--note", "ok").code == 0
+    sb.git("checkout", "-q", "main")
+    run = sb.run("abandon", *loop, "--note", "not needed")
+    assert run.code == 3, run
+    assert found in run.out
+    assert run.last.startswith("STOP: ") and "leftovers --file" in run.last
+    assert sb.state("plan", "1-x")["outcome"] == "accepted"
+    assert "plan 1-x: judged, not built" in sb.run("status").out
+    fake_gh(sb)
+    assert sb.run("leftovers", *loop, "--file").code == 0
+    run = sb.run("abandon", *loop, "--note", "not needed")
+    assert run.code == 0, run
+    assert sb.state("plan", "1-x")["outcome"] == "abandoned"
+    assert "judged, not built" not in sb.run("status").out
+
+
+@pytest.mark.parametrize("end", ["budget", "accept"])
+def test_a_plan_ended_with_an_unfiled_line_finishes_once_it_has_its_number(sb, end):
+    from test_loop_issues import fake_gh
+
+    loop = ("--kind", "plan", "--name", "p1")
+    sb.start_plan("p1", plan=PLAN)
+    if end == "budget":
+        path = sb.loopdir("plan", "p1") / "state.json"
+        st = json.loads(path.read_text())
+        st["budget"] = 1
+        path.write_text(json.dumps(st))
+    sb.judge({"general": result(9, improvements=[item("I1")])}, "plan", "p1")
+    if end == "accept":
+        assert sb.run("accept", *loop, "--note", "ok").code == 0
+    assert sb.state("plan", "p1")["outcome"] == {"budget": "budget"}.get(
+        end, "accepted"
+    )
+    settle = ("settle", "general", "I1", *loop, "--issue", "5", "--note", "x")
+    assert sb.run(*settle).code == 0
+    fake_gh(sb)
+    run = sb.run("finish", *loop)
+    assert run.code == 3, run
+    assert run.last == (
+        "STOP: 1 left-out line has no issue. Next: loop.py leftovers --file opens "
+        "one for each and adds (#N) to its line; or open each by hand (gh issue "
+        "create) and add (#N) to its line in docs/loops/p1/plan/plan.md, changing "
+        "nothing else; then loop.py finish."
+    )
+    plan = sb.loopdir("plan", "p1") / "plan.md"
+    plan.write_text(PLAN.replace("needs first\n", "needs first (#13)\n"))
+    run = sb.run("finish", *loop)
+    assert run.code == 0, run
+    sb.git("checkout", "-q", "-b", "feat/2-y")
+    sb.start_build("--plan-loop", "p1")
+    assert sb.state("build", "feat-2-y")["plan_loop"]["issues"] == [5, 13, 12]
+
+
+@pytest.mark.parametrize(
+    ("url", "repo"),
+    [("https://github.com/o/r.git", "o/r"), ("https://github.com/o", None)],
+)
+def test_gh_issue_calls_name_the_remote_repository(sb, url, repo):
+    from test_loop_issues import creates, fake_gh, gh_calls
+
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_text("- followup: blank rows vanish\n")
+    nit = item("I1", label="nit")
+    assert sb.judge({"general": result(9, improvements=[nit])}).code == 0
+    sb.git("remote", "set-url", "origin", url)
+    fake_gh(sb)
+    run = sb.run("leftovers", "--file")
+    if repo is None:
+        assert run.code == 3 and "cannot read OWNER/REPO" in run.last, run
+        assert gh_calls(sb) == []
+        return
+    assert run.code == 0, run
+    assert creates(sb), gh_calls(sb)
+    calls = [c for c in gh_calls(sb) if c[0] in ("issue", "pr")]
+    assert calls and all(c[-2:] == ["--repo", repo] for c in calls), calls
+
+
+def test_an_issue_title_shows_no_local_path(sb):
+    from test_loop_issues import creates, fake_gh
+
+    sb.start_build()
+    row = f"- followup: tool missing at {sb.root}/bin/x"
+    (sb.loopdir() / "changes.md").write_text(row + "\n")
+    nit = item("I1", label="nit")
+    assert sb.judge({"general": result(9, improvements=[nit])}).code == 0
+    fake_gh(sb)
+    assert sb.run("leftovers", "--file").code == 0
+    titles = [c[c.index("--title") + 1] for c in creates(sb)]
+    title = next(t for t in titles if "followup row" in t)
+    assert "tool missing at <repo>/bin/x" in title
+    assert str(sb.tmp)[:10] not in title
+
+
+def test_status_reads_each_loop_state_once(sb):
+    plan_stage(sb, "p1")
+    seen, real = [], loop.loop_state.lenient
+
+    def counting(lp):
+        seen.append((lp.kind, lp.name))
+        return real(lp)
+
+    sb.mp.setattr(loop.loop_state, "lenient", counting)
+    run = sb.run("status", "--kind", "plan", "--name", "p1")
+    assert "plan p1: judged, not built" in run.out
+    assert seen and len(seen) == len(set(seen)), seen

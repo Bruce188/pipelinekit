@@ -273,11 +273,12 @@ def cosmetic(ctx, left, right, path):
 
 def stop_before_brief(loop, work, moved, fix_tokens=None):
     """Stop a build loop whose fixes since the last round changed only docs,
-    comments or formatting, or added more lines than the growth limit; generated
-    files (rendered pages, lockfiles, files marked linguist-generated) count for
-    neither. Fixes the judges have not seen end the loop for the user's call:
-    always for growth, and for docs-only while a blocker or should is open. The
-    reason, or ''."""
+    comments or formatting, or added more lines than the growth limit. Rendered
+    pages and the files the judged base's .gitattributes marks generated count
+    for neither; a lockfile is never cosmetic but its lines are not growth.
+    Fixes the judges have not seen end the loop for the user's call: always for
+    growth, and for docs-only while a blocker or should is open. The reason, or
+    ''."""
     st = loop.st
     if loop.kind == "build" and not st["pending"]:
         rescope(loop)
@@ -291,11 +292,11 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
         return ""
     try:
         rows, subs = changed_rows(loop.ctx, last, head, sep="..")
-        pages, others = generated_names(loop.ctx, last, head)
-        made = {*pages, *others}
+        pages, marked = generated_names(loop.ctx, last, head, work["base_sha"])
+        made = {*pages, *marked}
         rows = [row for row in rows if row[0] not in made]
         n = len(st["rounds"])
-        added = sum(a or 0 for _, a, _ in rows)
+        added = sum(a or 0 for path, a, _ in rows if not is_lockfile(path))
         limit = growth_limit(st)
         if growth and added > limit:
             return stop_loop(

@@ -365,6 +365,29 @@ def test_a_lockfile_does_not_count_as_growth(sb):
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
 
 
+def test_a_lockfile_is_never_cosmetic(sb):
+    first_round(sb, nits=True)
+    sb.write("package-lock.json", '{"version": "2.0.0"}\n')
+    sb.write("README.md", "more\n")
+    sb.commit()
+    run = sb.run("brief")
+    assert run.code == 0 and run.last.startswith("Open: round 2"), run
+    assert sb.state()["outcome"] == "open"
+
+
+def test_files_the_work_marks_generated_still_count_as_code(sb):
+    sb.write(".gitattributes", "src/** linguist-generated\n")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    first_round(sb, nits=True)
+    sb.write("src/x.py", "x = 2\n")
+    sb.write("README.md", "more\n")
+    sb.commit()
+    run = sb.run("brief")
+    assert run.code == 0 and run.last.startswith("Open: round 2"), run
+    assert "stop" not in sb.state() or not sb.state()["stop"]
+
+
 def test_a_moved_base_is_exempt_from_docs_only(sb):
     first_round(sb, nits=True)
     sb.on_base("OTHER.md", "from main\n")

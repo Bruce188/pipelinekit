@@ -30,8 +30,8 @@ The counts are the items still open after that round; items without a label are 
 |---|---|
 | `all-nits` | a round leaves only nits open: no blocker, no should |
 | `two-dry` | two rounds in a row with no blocker and no should; the backstop when `all-nits` is off |
-| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.yml`, `.yaml`, `.sh`, `.mk` and Makefiles, and generated files (rendered pages, lockfiles) are left out |
-| `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files left out |
+| `docs-only` | the fixes after a round changed only documentation, comments, blank lines or formatting, measured at the next `brief` between the round's commit and the new head; leading whitespace counts as code in `.py`, `.yml`, `.yaml`, `.sh`, `.mk` and Makefiles, rendered pages and files the judged base's `.gitattributes` marks generated are left out, and a changed lockfile is never docs-only |
+| `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files and lockfiles left out |
 
 All four are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
 
@@ -45,7 +45,7 @@ Stopped early (<rule>): <why>. Turn it off with 'Judge rules off: <rule>' (refer
 
 To go on after an early stop, `loop.py resume --note <summary>` reopens the loop; the next `brief` judges the fixes, and the rule that stopped it does not fire again in that loop. The other rules still do.
 
-The stop rules count the labels of the open items, not later items: a should raised after the list closed makes that judge's verdict `CHANGES`, but it does not keep the loop open. A loop judged to 10 (`Judge to 10:`) never stops early, nor does a final round. `docs-only` and `growth` apply to build loops only, and not when the base moved since the round. A stop is logged as a line in `rounds.jsonl`: `{"stop", "round", "fix_tokens"}`.
+The stop rules count the labels of the open items, not later items: a should raised after the list closed makes that judge's verdict `CHANGES`, but it does not keep the loop open. A loop judged to 10 (`Judge to 10:`) never stops early, nor does a final round. `docs-only` and `growth` apply to build loops only, and not when the base moved since the round. A `docs-only` or `growth` stop, measured at `brief`, is logged as a line in `rounds.jsonl`: `{"stop", "round", "fix_tokens"}`; an `all-nits` or `two-dry` stop writes no such line: `round` and `status` name it, and the state keeps it under `stop`.
 
 ## Defaults you can turn off
 
