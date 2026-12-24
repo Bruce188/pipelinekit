@@ -231,6 +231,7 @@ def test_a_finished_loop_gives_no_area_note(sb, end):
     assert area_notes(sb.run("status")) == [area_note("code")]
     if end == "abandon":
         sb.filed()
+        sb.published("#99")
     run = sb.run(end, "--note", "the user ends it here")
     assert run.code == 0, run
     run = sb.run("status")

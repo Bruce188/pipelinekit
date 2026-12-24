@@ -393,6 +393,7 @@ def test_a_rejudge_of_a_plan_asks_first(sb):
 
 def test_an_abandoned_loop_starts_again_without_asking(sb):
     sb.start_build()
+    sb.published()
     assert sb.run("abandon", "--note", "x").code == 0
     run = sb.run("start", "build")
     assert run.code == 0, run

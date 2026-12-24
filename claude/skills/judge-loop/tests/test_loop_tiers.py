@@ -93,6 +93,7 @@ def test_codex_is_added_to_a_forced_or_listed_panel(sb):
     codex_on(sb, "Judges: tests\n")
     run = sb.start_build()
     assert "Panel: tests, codex (Judges line)" in run.lines
+    sb.published()
     sb.run("abandon", "--note", "again")
     run = sb.run("start", "build", "--panel", "single")
     assert run.code == 0, run

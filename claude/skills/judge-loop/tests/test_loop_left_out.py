@@ -343,6 +343,7 @@ def test_status_names_a_plan_whose_only_build_was_abandoned_or_that_was_accepted
         plan_stage(sb, "p1")
         sb.git("checkout", "-q", "-b", "feat/2-y")
         sb.start_build("--plan-loop", "p1")
+        sb.published()
         assert sb.run("abandon", "--note", "wrong way").code == 0
     else:
         sb.start_plan("p1")

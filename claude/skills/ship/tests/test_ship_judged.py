@@ -887,6 +887,7 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     sb.git("commit", "-q", "-am", "feat: more")
     done = loop(sb, "start", "build")
     assert done.returncode == 0, done.stdout + done.stderr
+    sb.git("push", "-q")
     done = loop(sb, "abandon", "--note", "not needed")
     assert done.returncode == 0, done.stdout + done.stderr
     assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"

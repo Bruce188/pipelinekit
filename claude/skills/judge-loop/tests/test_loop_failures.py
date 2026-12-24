@@ -249,6 +249,7 @@ def test_a_state_too_big_to_save_keeps_its_open_items(sb):
 def test_an_abandon_too_big_to_save_points_to_status(sb):
     one_round(sb)
     sb.filed()
+    sb.published("#99")
     state = sb.loopdir() / "state.json"
     before = state.read_bytes()
     limit_state(sb, len(before))
@@ -525,6 +526,7 @@ def test_round_and_status_on_an_ascii_terminal(sb):
     assert "Traceback" not in run.err
     assert "\\u2192" in run.out
     sb.filed()
+    sb.published("#99")
     run = sb.command("abandon", "--note", "na\u00efve \u2192 done")
     assert run.code == 0, run
     run = sb.command("status")

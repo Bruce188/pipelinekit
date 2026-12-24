@@ -5,8 +5,8 @@ item, a settled item, a later item, or an entry of questions.md. It is resolved
 by an issue number, or, where the work is done, by settle --done (an answered
 question counts as done). brief stops while an owner row or a question waits
 for the user; abandon and finish stop while any follow-up has neither, and
-finish also stops while a branch of the loop is not pushed or has no pull
-request. See references/follow-ups.md.
+both stop while a branch of a build loop is not pushed or has no pull request.
+See references/follow-ups.md.
 """
 
 # ruff: noqa: F403, F405
@@ -1156,6 +1156,18 @@ def check_abandon(loop, entries):
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
+    branches = branch_problems(loop, issue_numbers(entries))
+    for line in branches:
+        say(line)
+    if branches:
+        fix_gh = any("cannot check its pull request" in line for line in branches)
+        raise Exit(
+            3,
+            f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
+            "Next: push each branch, open its pull request and list the missing "
+            f"issue numbers in its body{'; fix gh (gh auth status)' if fix_gh else ''}"
+            "; then the same command.",
+        )
 
 
 def check_finish(loop, entries):

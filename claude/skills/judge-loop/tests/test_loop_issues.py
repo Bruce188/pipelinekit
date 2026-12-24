@@ -272,6 +272,7 @@ def test_abandon_with_open_items_stops_until_each_has_an_issue(sb):
     assert "loop.py leftovers --file" in run.last
     assert sb.state()["outcome"] == "open"
     assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "5").code == 0
+    pushed_with_pr(sb, "#5")
     run = sb.run("abandon", "--note", "drop it")
     assert run.code == 0, run
     assert "loop.py leftovers" in run.last
@@ -466,6 +467,7 @@ def test_leftovers_after_abandon_ends_with_the_closing_report(sb):
     sb.start_build()
     sb.judge({"general": nine("I1")})
     assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "5").code == 0
+    pushed_with_pr(sb, "#5")
     assert sb.run("abandon", "--note", "drop it").code == 0
     run = sb.run("leftovers")
     assert "loop.py finish" not in run.last, run
@@ -679,12 +681,45 @@ def test_a_plan_issue_is_also_required_in_the_build_pr(sb):
     assert "#42" in (sb.loopdir() / "stop-report.md").read_text()
 
 
-def test_abandon_writes_the_report_without_a_pr(sb):
+def test_abandon_names_a_branch_that_is_not_pushed_or_has_no_pull_request(sb):
     sb.start_build()
     sb.judge({"general": nine("I1")})
     sb.filed(number=123)
+    fake_gh(sb, prs=[])
+    report = sb.loopdir() / "stop-report.md"
+    state = sb.state()
+    run = sb.run("abandon", "--note", "stop")
+    assert run.code == 3, run
+    assert f"branch {BRANCH}: not pushed" in run.out
+    assert "push each branch, open its pull request" in run.last, run
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    sb.change("app.py", 5, tag="more")
+    run = sb.run("abandon", "--note", "stop")
+    assert run.code == 3 and f"branch {BRANCH}: 1 commit not pushed" in run.out, run
+    sb.git("push", "-q")
+    run = sb.run("abandon", "--note", "stop")
+    assert run.code == 3 and f"branch {BRANCH}: no pull request" in run.out, run
+    assert sb.state() == state and not report.exists()
+    (sb.bin / "gh.prs").write_text(json.dumps([pr(7, body="#123")]))
     assert sb.run("abandon", "--note", "stop").code == 0
-    assert "#123" in (sb.loopdir() / "stop-report.md").read_text()
+    assert "#123" in report.read_text()
+
+
+def test_abandon_without_a_remote_or_off_github_notes_what_it_skips(sb):
+    sb.start_build()
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    sb.git("remote", "set-url", "origin", "git@gitlab.example.com:o/r.git")
+    run = sb.run("abandon", "--note", "stop")
+    assert run.code == 0 and "not on GitHub" in run.out, run
+
+
+def test_abandon_of_a_plan_needs_no_pull_request(sb):
+    sb.start_plan("p1")
+    sb.judge({"general": nine("I1")}, "plan", "p1")
+    assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "5").code == 0
+    assert (
+        sb.run("abandon", "--note", "stop", "--kind", "plan", "--name", "p1").code == 0
+    )
 
 
 def test_gh_failure_cannot_turn_an_unverified_owner_issue_into_an_answer(sb):
@@ -722,9 +757,10 @@ def test_a_pending_owner_response_is_not_an_answer(sb, command):
     sb.start_build()
     if command == "finish":
         assert sb.judge({"general": 10}).code == 0
-        pushed_with_pr(sb, "#19")
-    else:
+    if command == "brief":
         fake_gh(sb)
+    else:
+        pushed_with_pr(sb, "#19")
     questions = sb.loopdir() / "questions.md"
     questions.write_text("Q: What delimiter?\nA: Pending owner response.\n")
     args = ("--note", "stop") if command == "abandon" else ()
@@ -804,6 +840,7 @@ def test_changing_a_plan_item_to_an_owner_row_requires_a_new_check(sb, gate):
 
 def test_an_abandoned_report_needs_verification_for_a_new_question(sb):
     sb.start_build()
+    pushed_with_pr(sb, "#19")
     assert sb.run("abandon", "--note", "stop").code == 0
     folder = sb.loopdir()
     (folder / "questions.md").write_text("Q: when?\nIssue: #19\n")
@@ -905,6 +942,7 @@ def test_settle_after_abandon_refreshes_the_issue_in_the_report(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1")}).code == 1
     sb.filed(number=42)
+    pushed_with_pr(sb, "#42 #43 #44")
     assert sb.run("abandon", "--note", "stop").code == 0
     report = sb.loopdir() / "stop-report.md"
     assert "#42" in report.read_text()
@@ -922,9 +960,9 @@ def test_a_failed_state_write_rolls_back_the_report(sb, monkeypatch, command, no
 
     if command == "finish":
         done_build(sb)
-        pushed_with_pr(sb)
     else:
         sb.start_build()
+    pushed_with_pr(sb)
     state = sb.state()
     report = sb.loopdir() / "stop-report.md"
     if notes is not None:
@@ -950,9 +988,9 @@ def test_report_must_fit_the_read_limit_in_bytes(sb, command):
 
     if command == "finish":
         done_build(sb)
-        pushed_with_pr(sb)
     else:
         sb.start_build()
+    pushed_with_pr(sb)
     report = sb.loopdir() / "stop-report.md"
     notes = "é" * ((MAX_TEXT_FILE - 30) // 2)
     report.write_text(notes)
@@ -978,6 +1016,7 @@ def test_an_unreadable_report_cannot_keep_a_stale_finish_alive(sb):
 
 def test_filing_a_new_question_after_abandon_checks_and_refreshes_the_report(sb):
     sb.start_build()
+    pushed_with_pr(sb, "#100")
     assert sb.run("abandon", "--note", "stop").code == 0
     (sb.loopdir() / "questions.md").write_text("Q: Which delimiter?\n")
     fake_gh(sb)

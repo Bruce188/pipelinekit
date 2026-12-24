@@ -140,6 +140,7 @@ def test_the_five_outcome_lines_in_full(sb):
     )
     sb.git("checkout", "-q", "-b", "feat/4-w", "main")
     sb.start_build(rel="d.py")
+    sb.published()
     run = sb.run(
         "abandon", "--note", "dropped", "--kind", "build", "--name", "feat-4-w"
     )

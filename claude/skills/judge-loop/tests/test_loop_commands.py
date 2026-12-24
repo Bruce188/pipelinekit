@@ -84,6 +84,7 @@ def test_reading_and_abandoning_work_from_another_branch(sb):
     assert run.code == 3, run
     assert "No issue yet: open item [general I1]" in run.lines, run
     sb.filed(name="feat-1-x")
+    sb.published("#99", branch="feat/1-x")
     run = sb.run("abandon", "--note", "wrong branch", *WHICH)
     assert (run.code, run.last) == (0, loop.ABANDONED), run
     sb.git("checkout", "-q", "feat/1-x")
@@ -163,6 +164,7 @@ def test_each_decision_leaves_a_clean_note(sb, outcome, argv, action, first):
     sb.set_state(outcome=outcome)
     if action == "abandon":
         sb.filed()
+        sb.published("#99")
     run = sb.run(*argv, "--note", NOTE)
     assert run.code == 0, run
     assert run.last.startswith(first), run

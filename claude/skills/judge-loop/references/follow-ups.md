@@ -34,13 +34,12 @@ answer.
   For unanswered questions and owner rows, `brief`, `abandon` and `finish` check
   that the signed-in GitHub user (`@me`) is an assignee of the issue. If gh
   cannot verify the assignment, the command exits 3.
-- `abandon` exits 3 while any follow-up has no issue.
-- `finish` exits 3 while any follow-up has no issue, and, for a build, while a
-  branch of the loop (its own and the other branches of its stack) is not
-  pushed, has commits not pushed, or has no open or merged pull request (a
-  branch with a merged pull request passes, also when its remote branch is
-  deleted), and while gh cannot find a recorded issue number. A gh that cannot
-  answer counts as no pull request. Without a remote no branch is checked; with
+- `abandon` and `finish` exit 3 while any follow-up has no issue, and, for a
+  build, while a branch of the loop (its own and the other branches of its
+  stack) is not pushed, has commits not pushed, or has no open or merged pull
+  request (a branch with a merged pull request passes, also when its remote
+  branch is deleted). `finish` also exits 3 while gh cannot find a recorded
+  issue number. A gh that cannot answer counts as no pull request. Without a remote no branch is checked; with
   a remote off GitHub only the push is.
 - `start build --plan-loop` checks the current follow-ups against the plan's
   last successful `finish`. A failed recheck revokes that result.
@@ -158,6 +157,6 @@ issues from the plan the build follows. `loop.py finish` names any missing
 numbers and exits 3 so you can update the body and retry. A plan needs no PR.
 
 On success, `finish` records the numbers in the state and writes the closing
-report to `stop-report.md` in the loop folder. `abandon` writes the report
-without requiring a PR. The Write and Edit hook checks the current loop
+report to `stop-report.md` in the loop folder. `abandon` writes it after the
+same checks; a plan needs no PR there either. The Write and Edit hook checks the current loop
 and blocks changes that leave out a follow-up number.
