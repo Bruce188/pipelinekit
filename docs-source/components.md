@@ -23,7 +23,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
    "chips": [{"label": "bash-guard.py", "tip": "PreToolUse Bash: git, docker, fetch and SQL rules"},
              {"label": "block-bare-repo-markers.py", "tip": "PreToolUse Edit/Write"},
              {"label": "post-edit-format.sh", "tip": "PostToolUse Edit/Write: prettier"},
-             {"label": "session-check.py", "tip": "Startup self-check, resume side session note"}]},
+             {"label": "session-check.py", "tip": "Startup self-check and open-work count, resume side session note"}]},
   {"name": "Git hooks", "color": "#3b82f6", "count": "global core.hooksPath",
    "chips": [{"label": "commit-msg", "tip": "Conventional commits, no attribution or emoji"},
              {"label": "pre-commit", "tip": "gitleaks on staged changes, file size limit"},
@@ -61,7 +61,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues |
 | `post-edit-format.sh` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/js/json/yaml |
-| `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](#gardening-a-project). On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches both off |
+| `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](#gardening-a-project). When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, `loop.py wait`), the items waiting for your answer (open `owner:` items, unanswered `Q:` lines in `questions.md`) and the branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far and that more may wait; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
 
 <details markdown="1">
 <summary>How deny and ask behave in bypassPermissions mode</summary>
@@ -132,7 +132,8 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `input.invalid` | `bash-guard`, `block-bare-repo-markers` | error | The hook got input it could not read |
 | `internal.crash` | `bash-guard`, `block-bare-repo-markers` | error | The hook itself failed, so the command was not checked |
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
-| `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing, gave no report or printed more than 1 MB |
+| `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing, gave no report or printed more than 1 MB; or the open-work count failed, or had no time left after the install check |
+| `session-check.late` | `session-check` | warn | The open-work count was cut short (out of time, too much to read, or more loop folders or ship records than it reads); its line said what it found and that more may wait |
 | `session-check.stopped` | `session-check` | error | The session-start hook was ended from outside with SIGTERM, SIGHUP or SIGINT before the check finished; it ended the check first |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
@@ -210,9 +211,17 @@ The `session-check.py` hook runs `check.py --quick` only on `startup`. It takes 
 pipelinekit: the quick check found 2 problems in this install. Run /kit for the report.
 ```
 
+After that check, when something waits in the checkout, one more line counts it. Claude gets the same counts, with a `loop.py status --kind <kind> --name <name>` for each loop counted, and is told to open the loop files only when you ask:
+
+```text
+pipelinekit: 1 judge loop waits for you (loop.py status).
+```
+
+Each count clears by its own step: a loop that stopped for you with `loop.py accept`, `abandon` or `resume`; a loop on hold once its judges or the usage reset let it go on; an item waiting for your answer with an `A:` reply, a `Later:` or an `Issue: #N` line under its `Q:` in `questions.md`, or an `answered:` row in `changes.md`; a failed ship round with a passing one, or by deleting the branch. `PIPELINEKIT_OPEN_WORK=0` turns this line off and leaves the install check on.
+
 Two settings keep the hook from running at all, and `/kit` warns about both: a SessionStart entry of `session-check.py` whose type is no longer `command` or whose timeout is no longer 5 seconds (the installer writes the entry again), and `disableAllHooks`, which switches off every hook, the kit's guards included (the installer leaves it, so remove it from `settings.json` yourself).
 
-The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as `session-check.timeout`. On Linux that includes a process that left the check's process group with `setsid`, also after its parent ended, because the hook adopts what the check leaves behind; elsewhere only the process group is ended. When the hook itself is ended from outside with SIGTERM, SIGHUP or SIGINT, it ends the check first and records `session-check.stopped`. A SIGKILL cannot be caught: then nothing is recorded, and the check is left to end on its own. The hook reads at most 1 MB of the check's report, and waits at most a second for its own input to end. `PIPELINEKIT_SESSION_CHECK=0` in the environment switches both off, and `/kit` then says so. Only `0` does: `false`, `off` or `no` leave the check on, the same as for `PIPELINEKIT_LOG`, so a switch that is mistyped or means something else never silences the check.
+The hook never blocks a session. A check that takes longer than 4 seconds is dropped, together with anything it started, and shows up under Activity as `session-check.timeout`. On Linux that includes a process that left the check's process group with `setsid`, also after its parent ended, because the hook adopts what the check leaves behind; elsewhere only the process group is ended. When the hook itself is ended from outside with SIGTERM, SIGHUP or SIGINT, it ends the check first and records `session-check.stopped`. A SIGKILL cannot be caught: then nothing is recorded, and the check is left to end on its own. The hook reads at most 1 MB of the check's report, and waits at most a second for its own input to end. `PIPELINEKIT_SESSION_CHECK=0` in the environment switches it all off, and `/kit` then says so. Only `0` does: `false`, `off` or `no` leave the check on, the same as for `PIPELINEKIT_LOG`, so a switch that is mistyped or means something else never silences the check.
 
 The checker is `claude/skills/kit/check.py`, stdlib only. It also runs outside a session:
 

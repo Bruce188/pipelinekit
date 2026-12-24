@@ -43,7 +43,7 @@ def home(tmp_path):
     root = tmp_path / "claude"
     (root / "hooks").mkdir(parents=True)
     (root / "skills" / "kit").mkdir(parents=True)
-    for name in ("session-check.py", "kitlog.py"):
+    for name in ("session-check.py", "kitlog.py", "openwork.py"):
         shutil.copy(HOOKS / name, root / "hooks" / name)
     return root
 
@@ -65,6 +65,7 @@ def run(home, check=None, stdin=START, **extra):
         capture_output=True,
         text=True,
         env=hook_env(home, **extra),
+        cwd=home.parent,  # away from the checkout's docs/
     )
     assert p.returncode == 0 and p.stderr == "", p.stderr
     return p.stdout
@@ -288,6 +289,7 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.close()
@@ -327,6 +329,7 @@ def test_stdin_left_open_does_not_hold_up_the_hook(home):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.flush()  # and never closed, so no end of input arrives
@@ -401,4 +404,4 @@ def test_leaves_nothing_beside_the_hooks(home):
     run(home, checker(("fail", "broken")))
     run(home, stdin=RESUME)
     names = sorted(f.name for f in (home / "hooks").iterdir())
-    assert names == ["kitlog.py", "session-check.py"]
+    assert names == ["kitlog.py", "openwork.py", "session-check.py"]
