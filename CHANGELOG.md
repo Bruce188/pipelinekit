@@ -628,9 +628,10 @@ kit used to ship, so those parts are gone.
   another type or timeout than the installer wrote, or when
   `disableAllHooks` is set.
 - `/kit update`: whenever the checkout moved but the install did not
-  finish, `apply` ends with one `Partly updated` line that names how the
+  finish, `apply` ends with a `Partly updated` line that names how the
   installer ended and what the self-check said, always below a `By hand:`
-  line. A `check.py` that does not load no longer leaves `plan` and `apply`
+  line; when only the self-check did not run, the line says the installer
+  finished and to run /kit. A `check.py` that does not load no longer leaves `plan` and `apply`
   silent: they name the error and give a `By hand:` line that pulls the
   branch and runs the installer, after switching a checkout that is on
   another branch back to it. Without `installer_options.py` the last line

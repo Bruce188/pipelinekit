@@ -261,6 +261,19 @@ def test_a_version_that_is_not_one_is_not_shown(tmp_path, version):
     assert item["level"] == "info"
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_package_json_that_is_no_file_is_not_read(tmp_path):
+    root = project(tmp_path)
+    node_modules(root, tmp_path)
+    pkg = root / "node_modules" / "@playwright" / "test" / "package.json"
+    pkg.unlink()
+    os.mkfifo(pkg)  # open() on it would wait for a writer for good
+    r = Report()
+    tools.check_node_playwright(r, str(root), str(root))
+    [item] = r.items
+    assert item["msg"].endswith("its node_modules hold no Playwright")
+
+
 def test_no_node_project_no_line(tmp_path):
     work = tmp_path / "work"
     work.mkdir()

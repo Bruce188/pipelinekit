@@ -44,8 +44,11 @@ ln -s "$T/outside-agent.md" "$CLAUDE_HOME/agents/kit-builder.md"
 # Pre-existing settings: stale and old-kit hooks, a user hook, user rules, an unrelated key,
 # and a kit hook edited by hand to start through python3 (replaced, not doubled), and one
 # with a second command after `;` (read as a shell reads it: the kit hook, replaced and
-# named, since the second command goes with it).
+# named, since the second command goes with it). A user hook run by `bash -c`
+# stays; a kit hook after `-W ignore` is replaced.
 H="$CLAUDE_HOME/hooks"
+mkdir -p "$H"
+printf '#!/bin/sh\n' >"$H/mine.sh"
 cat > "$CLAUDE_HOME/settings.json" <<JSON
 {"model": "x", "includeCoAuthoredBy": false,
  "env": {"FOO": "1"},
@@ -55,6 +58,8 @@ cat > "$CLAUDE_HOME/settings.json" <<JSON
               {"type": "command", "command": "$H/block-push-main.sh"},
               {"type": "command", "command": "$H/env-scrub.py"},
               {"type": "command", "command": "$H/bash-guard.py;echo x"},
+              {"type": "command", "command": "bash -c \"$H/mine.sh arg || true\""},
+              {"type": "command", "command": "python3 -W ignore $H/bash-guard.py"},
               {"type": "command", "command": "echo my-hook"}]}],
            "SessionStart": [{"matcher": "startup", "hooks": [
               {"type": "command", "command": "python3 $H/session-check.py"}]}]}}
@@ -105,6 +110,7 @@ keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
 assert sum(c.endswith("/bash-guard.py") for c in cmds) == 13
 assert "echo my-hook" in cmds, "user hook lost"
+assert any("/mine.sh arg" in c for c in cmds), "bash -c hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
@@ -117,6 +123,9 @@ PY
 grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
 grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
+if grep -qF "mine.sh" "$T/install1.out"; then
+  echo "test_install: a bash -c hook was named as removed" >&2; exit 1
+fi
 if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
@@ -428,6 +437,15 @@ EOF
     { cat "$T/nogit.out" >&2; exit 1; }
   grep -qE "\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
     { echo "test_install: no word that the kept lines may be the kit's" >&2; grep -F CLAUDE.md "$T/nogit.out" >&2; exit 1; }
+  # A CLAUDE.md with no kit header keeps every line; none is an older kit rule.
+  printf '## Git\n\nJudge loop: off\n' >"$CLAUDE_HOME/CLAUDE.md"
+  bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit2.out" 2>&1 ||
+    { cat "$T/nogit2.out" >&2; exit 1; }
+  if grep -qF "older kit release" "$T/nogit2.out"; then
+    echo "test_install: a file of the user's said to hold kit rules" >&2; exit 1
+  fi
+  [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | grep -cxE '## Git|Judge loop: off')" -eq 2 ] ||
+    { echo "test_install: a user line was lost" >&2; cat "$CLAUDE_HOME/CLAUDE.md" >&2; exit 1; }
 )
 
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two

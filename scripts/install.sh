@@ -362,8 +362,11 @@ for text, base in ((template, home), (previous, installed_home(previous))):
 # Above "## Local", units: a fenced code block is one (the user's when any
 # line of it is; a fence that is never closed is a line of its own), every
 # other line is one. Moved units that were apart get a blank line between.
+# In a file that is no kit file (no kit header) every line is the user's.
 # A fence closes only on a run of its mark at least as long as the opener.
 # The warning names what is inside a block, not its fence lines.
+have = {l.rstrip() for l in old[:local_at]}
+kit = "# User-Level Instructions" in have
 moved, named, at, last = [], [], 0, None
 while at < local_at:
     line, end = old[at], at + 1
@@ -374,7 +377,7 @@ while at < local_at:
             end += 1
         end = end + 1 if end < local_at else at + 1
     lines = old[at:end]
-    if line.strip() and at not in fields and not all(l.rstrip() in exact for l in lines):
+    if line.strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines)):
         if moved and last != at:
             moved.append("")
         moved.extend(l.rstrip() for l in lines)
@@ -386,8 +389,7 @@ if local:
     with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
 # Kit lines of the replaced template that the old file lacks: edited or deleted.
-have = {l.rstrip() for l in old[:local_at]}
-edited = "# User-Level Instructions" in have and any(
+edited = kit and any(
     l.strip() and "${" not in l and l.rstrip() not in have for l in previous.splitlines())
 if named:
     def shown(line):
@@ -423,7 +425,7 @@ SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
-import json, os, shlex, sys
+import json, os, re, shlex, sys
 
 sys.dont_write_bytecode = True  # leave no __pycache__ in the checkout
 sys.path.insert(0, sys.argv[3])
@@ -453,15 +455,18 @@ REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sen
 prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
 
 def script(cmd):
+    # None unless the command surely runs a plain file under the hooks folder.
     first = program(cmd if isinstance(cmd, str) else "")
-    return next((first[len(p):] for p in prefixes if first.startswith(p)), None)
+    name = next((first[len(p):] for p in prefixes if first.startswith(p)), None)
+    return name if name and re.fullmatch(r"[\w./-]+", name) else None
 
 def extended(cmd):
-    # Words after the script, or a second command after ; && | and the like.
+    # Words after the script, a second command after ; && | and the like, or
+    # a script inside a command string (bash -c "...").
     lexer = shlex.shlex(" ".join(cmd.split()), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
-        return bool(split(cmd)[1]) or len(list(lexer)) != len(words(cmd))
+        return bool(split(cmd)[1]) or len(list(lexer)) != len(words(cmd)) or program(cmd) not in words(cmd)
     except ValueError:
         return True
 

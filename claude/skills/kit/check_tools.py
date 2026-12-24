@@ -176,9 +176,13 @@ def node_playwright(project: str, top: str) -> str:
         modules = os.path.join(here, "node_modules")
         if os.path.exists(os.path.join(modules, ".bin", "playwright")):
             for name in NODE_PACKAGES:
+                path = os.path.join(modules, name, "package.json")
                 try:
-                    with open(os.path.join(modules, name, "package.json")) as f:
-                        version = json.load(f).get("version")
+                    # A regular file, at most 1 MB read: a FIFO or /dev/zero hangs.
+                    if not os.path.isfile(path):
+                        continue
+                    with open(path) as f:
+                        version = json.loads(f.read(1_000_000)).get("version")
                 except (OSError, ValueError, AttributeError):
                     continue
                 if isinstance(version, str) and VERSION.fullmatch(version):

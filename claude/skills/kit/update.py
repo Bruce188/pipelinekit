@@ -13,8 +13,10 @@ Usage:
 `apply` takes the commit that `plan` printed and refuses when origin has moved
 on since. Its last line is one of
   Updated <old> -> <new>. Self-check: healthy.
-  Partly updated <old> -> <new>: ...   the checkout moved, but the installer
-                                       failed or the self-check did not run
+  Partly updated <old> -> <new>: the checkout is at ... but the install did
+                                       not finish ...   the installer failed
+  Partly updated <old> -> <new>: the installer finished but the self-check
+                                       did not run ...   run /kit
   Up to date: ...
   Not updated: <reason>.
 When the installer printed warnings, the Updated and Partly updated lines end
