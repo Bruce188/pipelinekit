@@ -337,6 +337,16 @@ for h in "$HOME/kit home" rel-home; do
   fi
 done
 
+# The default home in a HOME with a space: the install and verify pass. More on
+# such a home is in test_install_edges.sh.
+SU="$T/space user"
+mkdir -p "$SU"
+HOME="$SU" CLAUDE_HOME="$SU/.claude" GIT_CONFIG_GLOBAL="$SU/.gitconfig" XDG_CONFIG_HOME="$SU/.config" \
+  PIPELINEKIT_STATE_DIR="$SU/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/space.out" 2>&1 &&
+  HOME="$SU" CLAUDE_HOME="$SU/.claude" bash "$REPO_ROOT/scripts/verify.sh" >>"$T/space.out" 2>&1 ||
+  { echo "test_install: the install or verify failed in a HOME with a space" >&2; cat "$T/space.out" >&2; exit 1; }
+
 # A home outside HOME: its path rules name it from the root (//).
 # Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
 # the user's own stay.

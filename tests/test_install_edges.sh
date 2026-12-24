@@ -145,7 +145,7 @@ HOME="$H" CLAUDE_HOME="$T/space home" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONF
 # The default home in a HOME with a space, first with no email: the missing
 # email is named, and the line that says how to enable the git hooks later can
 # be pasted as it is printed. A second install with an email doubles no hook,
-# every hook starts from its path, and verify and the self-check are healthy.
+# every hook starts from its path, and the self-check is healthy.
 EMAIL='' install "space user"
 [ "$RC" -eq 0 ] || fail "the install into a HOME with a space failed" "$H/err"
 grep -qxF "[install][warn] no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again" "$H/err" ||
@@ -157,8 +157,6 @@ GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
   fail "the pasted line set another hooksPath: $cmd"
 install "space user"
 [ "$RC" -eq 0 ] || fail "a second install into a HOME with a space failed" "$H/err"
-HOME="$H" CLAUDE_HOME="$H/.claude" bash "$REPO_ROOT/scripts/verify.sh" >"$H/verify" 2>&1 ||
-  fail "verify failed in a HOME with a space" "$H/verify"
 HOME="$H" CLAUDE_HOME="$H/.claude" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
   PIPELINEKIT_STATE_DIR="$H/state" python3 "$H/.claude/skills/kit/check.py" --no-remote >"$H/check" 2>&1 &&
   ! grep -qE '\[(warn|fail)\]' "$H/check" && grep -qxF "Result: healthy" "$H/check" ||
