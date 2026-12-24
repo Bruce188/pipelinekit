@@ -150,7 +150,8 @@ languages:
 
 To stay on serena 1.x, run the installer with `--no-serena`: it leaves your
 serena and its registration as they are. To go back after the upgrade, run
-`uv tool install --force git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0`,
+`uv tool uninstall serena-agent`, then
+`uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0`,
 restore `~/.claude.json` from the `~/.claude.json.bak-<stamp>` the installer
 made, and add the `languages:` list above to each project's file.
 
