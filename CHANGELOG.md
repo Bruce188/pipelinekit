@@ -95,26 +95,20 @@
   `judge-loop` skill as it was. `/kit` measures the size of the `judge-loop`
   and `ship` skills as the kit ships them.
 
-- ship: a pull request without any check is not green where a workflow runs
-  on pushes to its branch either. The `on:` block of each workflow decides,
-  with its branch filters: those of a pull request trigger are read against
-  the base of the pull request, those of a push trigger against its branch; a
-  word in a comment does not count, and where no workflow runs for the pull
-  request nothing waits for a first check. Path filters are not read.
-- ship: `wait` and `merge` with `--allow-no-checks` no longer wait for a
-  first check; a `--release yes` record stands until a new commit; the
-  opt-out line counts in quotation marks; `Release files:` values are read
-  the way `.gitignore` reads them, and `status` names one that matches no
-  file; the release gate reads more version forms (a tuple, plugin and
-  userscript headers, Sphinx, Ant, `debian/changelog`, `.nix`, Vite).
-- ship: open work holds a merge: the new `criteria` gate wants every checklist
-  item ticked or named in a follow-up issue, and what a finished judge loop
-  left open, or a tester noted, needs an issue too. A stop for you (also the
-  new `ship.py park`) labels the pull request `needs-owner` and opens an issue.
-- kit, ship: the skills pre-approve their installed helper only
-  (`"${CLAUDE_SKILL_DIR}/check.py"`, `update.py plan`, `ship.py`, in quotes so
-  that a home with a space works), no longer any script whose path ends the
-  same way; the components page lists what each skill runs without asking.
+- ship: a pull request with no check is not green where a workflow runs on
+  pushes to its branch either; the `on:` block of each workflow decides, not
+  a word in a comment.
+- ship: `--allow-no-checks` no longer waits for a first check, a
+  `--release yes` record stands until a new commit, `status` names a
+  `Release files:` value that matches no file, and the release gate reads
+  more version forms.
+- ship: open work holds a merge: an unticked checklist item, and what a judge
+  loop or a tester left open, needs an issue. A stopped test, `ship.py park`
+  and a judge loop waiting for you label the pull request `needs-owner` and
+  open an issue for you.
+- kit, ship: the skills pre-approve only their installed helper, not any
+  script whose path ends the same way; the components page lists what each
+  skill runs without asking.
 
 ### Fixed
 
@@ -133,29 +127,19 @@
   keeps and names any other, which may be your own. A home that is a link,
   the default `~/.claude` too, also gets those rules for the folder it
   resolves to.
-- ship: a `CLAUDE.md` that cannot be read, such as a named pipe at
-  `~/.claude/CLAUDE.md`, is named and stops the merge instead of hanging
-  `ship.py status` and `merge`.
-- ship: `ship.py prepare` adds `docs/uat/` to `.git/info/exclude` before the
-  acceptance test and prints where the report and screenshots go, so
-  `git status` does not list the reports before the first `record`.
-  `ship.py status` and `merge --dry-run` still change nothing.
-- ship: `ship.py status` and `merge --dry-run` show the `ci` gate of a draft
-  whose checks were all skipped as pending where a workflow runs on pull
-  requests: a check is still to come, as `merge` finds after marking it
-  ready. The gate table and the waiting lines come out in order through a
-  pipe, and the docs say how `--grace` sets the settle time and which runs
-  do not end with an outcome line.
-- ship: `ship.py status`, `wait` and `merge` name the cause when the message
-  of the head commit asks GitHub to skip the workflows (`[skip ci]`,
-  `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`, a
-  `skip-checks: true` trailer) and no check is on it, and say to push a
-  commit without the tag, instead of waiting for a check that never comes.
+- ship: a `CLAUDE.md` that cannot be read, such as a named pipe, is named
+  and stops the merge instead of hanging `status` and `merge`; a linked one
+  is read alike by the `policy` and `judged` gates.
+- ship: `ship.py prepare` keeps the test reports out of `git status` before
+  the first `record`.
+- ship: on a draft whose checks were all skipped, `status`, `merge --dry-run`
+  and `merge` say a check is still to come. The gate table and the waiting
+  lines stay in order through a pipe.
+- ship: when the head commit asks GitHub to skip the workflows (`[skip ci]`
+  and the like), `status`, `wait` and `merge` say so and to push a commit
+  without the tag, instead of waiting.
 - kit: a `gh`, `claude` or `gitleaks` that fails on `--version` is a warning,
   not a pass.
-- ship: the `judged` gate reads a user-level `CLAUDE.md` that is a link,
-  through the same reader as the `policy` gate; a link to a named pipe, a
-  folder or nothing is named in one line by both gates.
 
 ## 0.1.0 — 2026-11-03
 
