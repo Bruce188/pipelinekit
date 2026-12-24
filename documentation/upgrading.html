@@ -860,10 +860,15 @@ the update can fail them once:</p>
   without a pull request it compares with <code>--base BRANCH</code>, like <code>status</code>.</li>
 </ul>
 <h2 id="judge-rounds">Judge rounds</h2>
-<p>A new judge loop has a budget of four rounds, on a high-risk path too. A loop
-that is open during the update keeps the number it started with.
-<code>loop.py start --high-risk</code> still works but adds no rounds; for another
-number, put <code>Judge rounds: N</code> in the project's <code>CLAUDE.md</code>.</p>
+<p>A new judge loop has a budget of four rounds, on a high-risk path too. The
+default was three, or five with <code>loop.py start --high-risk</code>, so a loop can now
+cost more; the flag still works but adds no rounds. For another number, put
+<code>Judge rounds: N</code> (<code>3</code> or <code>5</code> for the old one) in the project's <code>CLAUDE.md</code> on
+the base branch: it counts for loops started after that. A loop that is open
+during the update keeps the number it started with.</p>
+<p><code>start</code> still cuts the rounds, and says so on a <code>Round cap:</code> line, when the
+estimate for a large change does not fit the token budget (2.5M by default, or
+a <code>Judge budget:</code> line).</p>
 <h2 id="rolling-back">Rolling back</h2>
 <p>Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:</p>
 <div class="codehilite"><pre><span></span><code>mv<span class="w"> </span>~/.claude<span class="w"> </span>~/.claude.0.1.0

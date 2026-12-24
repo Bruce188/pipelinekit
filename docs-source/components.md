@@ -362,7 +362,7 @@ A project sets its own terms with one of these lines, on a line of its own:
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop, no agents, nothing recorded |
-| `Judge rounds: N` | The round budget of a plan and of a build, 1 to 20 (4 by default) |
+| `Judge rounds: N` | The round budget of a plan, a build or a stack, 1 to 20 (4 by default; a stack at most 5) |
 | `Judge rules off: all-nits, two-dry` | Turns the named stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round (a `Final round:` line wins) |
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens, as `2.5M` or `800k` (2.5M by default) |

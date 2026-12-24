@@ -1094,8 +1094,8 @@ def cmd_start(args):
     say(f"Budget: {count(budget, 'round')}")
     if args.high_risk:
         say(
-            "--high-risk no longer changes the number of rounds; use `Judge rounds: "
-            "N` for more"
+            "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
+            "line in CLAUDE.md on the base branch sets it for loops started after that"
         )
     for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
         say(line)
@@ -1226,8 +1226,9 @@ def configure_start(sub):
         "--high-risk",
         dest="high_risk",
         action="store_true",
-        help="recorded only: it no longer changes the number of rounds; use a "
-        "Judge rounds: line for more",
+        help="recorded only: it no longer changes the number of rounds; a Judge "
+        "rounds: N line in CLAUDE.md on the base branch sets it for loops started "
+        "after that (the token budget can still cut them)",
     )
     sub.add_argument(
         "--full-final",

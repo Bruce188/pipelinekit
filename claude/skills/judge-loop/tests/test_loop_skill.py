@@ -730,7 +730,7 @@ def test_the_builder_fix_prompt_hands_on_what_is_left():
     )
 
 
-NUMBER_WORDS = {10: "ten"}
+NUMBER_WORDS = {4: "four", 10: "ten"}
 
 
 def test_the_sizes_match_the_helper():
@@ -774,6 +774,56 @@ CRITERION_3 = (
 def test_the_template_rule(words):
     rule = flat(section(repo_text("claude/CLAUDE.md.template"), "Plan, build, judge"))
     assert words in rule
+
+
+FOUR = f"{NUMBER_WORDS[loop.DEFAULT_BUDGET]} rounds"
+ROUNDS_ROW = (
+    "The round budget of a plan, a build or a stack",
+    f"({loop.DEFAULT_BUDGET} by default; a stack at most {loop.STACK_BUDGET})",
+)
+COMPONENTS_ROUNDS = (
+    f"within a budget of {FOUR} each for the plan and the build",
+    *ROUNDS_ROW[1:],
+)
+UPGRADE_ROUNDS = (
+    f"A new judge loop has a budget of {FOUR}",
+    "on the base branch",
+    "Round cap:",
+)
+
+
+@pytest.mark.parametrize(
+    ("rel", "phrases"),
+    (
+        (
+            "claude/skills/judge-loop/SKILL.md",
+            (f"The round budget is {FOUR}", "or the token budget cuts it"),
+        ),
+        (
+            "claude/skills/judge-loop/STACKS.md",
+            (f"the round budget of any loop: {loop.DEFAULT_BUDGET},",),
+        ),
+        (
+            "claude/skills/judge-loop/references/stopping.md",
+            (
+                f"the round budget is {loop.DEFAULT_BUDGET} rounds",
+                f"A plan, a build and a stack get {loop.DEFAULT_BUDGET} rounds each",
+                "The token budget (2.5M by default, or a Judge budget: line)",
+            ),
+        ),
+        ("README.md", ROUNDS_ROW),
+        ("docs-source/components.md", COMPONENTS_ROUNDS),
+        ("documentation/components.html", COMPONENTS_ROUNDS),
+        ("docs-source/upgrading.md", UPGRADE_ROUNDS),
+        ("documentation/upgrading.html", UPGRADE_ROUNDS),
+    ),
+)
+def test_the_texts_name_the_default_rounds(rel, phrases):
+    text = plain(rel)
+    for words in phrases:
+        assert words in text, words
+    for old in ("3 by default", "at least 5"):
+        assert old not in text, old
 
 
 def test_the_rule_stands_after_design():
@@ -1065,7 +1115,9 @@ UPGRADE = (
 )
 def test_the_upgrade_steps_name_the_agents_and_the_switch_lines(rel):
     text = plain(rel)
-    steps = text[text.rindex("Upgrade steps") : text.rindex("Rolling back")]
+    # up to the next section: a later one names a switch line too
+    end = text.index("The installer pins serena 2")
+    steps = text[text.rindex("Upgrade steps") : end]
     for words in UPGRADE:
         assert words in steps, words
 

@@ -89,6 +89,8 @@ def test_combined_tens_on_a_full_read_end_the_loop_without_the_six_roles(sb):
 
 
 def test_a_combined_final_round_reads_every_touched_file_whole(sb):
+    # the final round is round 4: it may run past the budget
+    sb.on_base("CLAUDE.md", "Judge rounds: 3\n")
     run = to_final(sb)
     assert run.last == (
         f"Final round: every judge is at 10, 3 of them on earlier work. "

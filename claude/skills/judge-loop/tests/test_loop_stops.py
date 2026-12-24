@@ -580,6 +580,7 @@ def test_the_state_check_refuses_bad_stop_fields(sb):
         ("Judge rounds: 2\n", (), 2),
         ("Judge rounds: 2\n", ("--high-risk",), 2),
         ("Judge rounds: 8\n", ("--high-risk",), 8),
+        ("High risk: app.py\n", (), 4),
         ("Judge rules off: round-cap\n", (), 5),
         ("Judge rules off: round-cap\nJudge rounds: 6\n", (), 6),
     ),
@@ -597,8 +598,8 @@ def test_the_round_cap(sb, lines, flags, budget):
 def test_a_high_risk_path_gets_the_same_rounds(sb, flags):
     run = sb.start_build(*flags, rel="auth.py")
     note = (
-        "--high-risk no longer changes the number of rounds; use `Judge rounds: N` "
-        "for more"
+        "--high-risk no longer changes the number of rounds; a `Judge rounds: N` line "
+        "in CLAUDE.md on the base branch sets it for loops started after that"
     )
     assert (note in run.lines) is bool(flags), run
     assert "looks high-risk" not in run.out
