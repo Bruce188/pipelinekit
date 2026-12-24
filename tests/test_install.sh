@@ -230,7 +230,8 @@ assert "skills/kit/check_core.py" in m["files"], "manifest missed a module of ch
 PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
-[ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# Run from "$T" so open work in the checkout's docs/ is not counted.
+( cd "$T" && [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ] )
 # On resume only Claude gets a reminder.
 echo '{"source":"resume"}' | "$CLAUDE_HOME/hooks/session-check.py" | python3 -c '
 import json, sys
