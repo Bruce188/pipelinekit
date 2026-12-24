@@ -14,11 +14,13 @@ is left alone, wherever the hook is wired; an input that names no source
 counts as a startup.
 
 On startup, after the install check, openwork.py counts what waits in the
-checkout the session starts in: judge loops that stopped for the owner, items
-that wait for the owner's answer and branches whose last ship round failed.
-Those counts add one more line, after any install problem. The count ends 4
-seconds after the hook started; a count that fails or runs out of time is
-dropped, never the install check's line.
+checkout the session starts in: judge loops that stopped for the owner, loops
+on hold, items that wait for the owner's answer and branches whose last ship
+round failed. Those counts add one more line, after any install problem. The
+count ends 4 seconds after the hook started; a count that runs out of time
+gives what it counted so far and says more may wait (logged as a warning,
+`session-check.late`), a count that fails is dropped, never the install
+check's line. PIPELINEKIT_OPEN_WORK=0 switches that line off.
 
 It never holds up a session: every path exits 0, a check that takes too long
 is dropped without a word, together with every process it started (on Linux
@@ -86,12 +88,12 @@ NOT_PROSE = re.compile(
 )
 
 
-def record(rule, reason, data=None):
+def record(rule, reason, data=None, kind="error"):
     try:
         sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
         import kitlog
 
-        kitlog.log(HOOK, "error", rule, reason, data)
+        kitlog.log(HOOK, kind, rule, reason, data)
     except Exception:
         pass
 
@@ -225,8 +227,11 @@ class Out:
 def open_work(out, data, deadline):
     """Add openwork.summary() for the folder the session starts in, by deadline.
 
-    A failure, too, adds nothing: the event log records it.
+    A failure adds nothing and goes to the event log as an error; a count cut
+    short goes there as a warning, as its line already says so.
     """
+    if os.environ.get("PIPELINEKIT_OPEN_WORK") == "0":
+        return
     try:
         sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
         import openwork
@@ -234,10 +239,16 @@ def open_work(out, data, deadline):
         cwd = data.get("cwd")
         start = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         work = openwork.summary(start, deadline)
+        if openwork.Budget.late:
+            reason = "open work: cut short, more may wait"
+            record("session-check.late", reason, data, kind="warn")
     except Stopped:
         raise
     except Exception as exc:
-        record("session-check.failed", f"open work: {type(exc).__name__}", data)
+        name = type(exc).__name__
+        if name == "OutOfTime":  # the install check used up the time
+            name = "no time left after the install check"
+        record("session-check.failed", f"open work: {name}", data)
         return
     if work:
         out.say(*work)
@@ -253,17 +264,17 @@ def could_not_run(out, reason, advice, data):
 
 
 def project_root(start):
-    """The top of the git checkout holding `start`, else `start` itself."""
-    path = os.path.abspath(start)
-    here = path
-    for _ in range(64):
-        if os.path.exists(os.path.join(here, ".git")):
-            return here
-        parent = os.path.dirname(here)
-        if parent == here:
-            break
-        here = parent
-    return path
+    """The top of the git checkout holding `start`, else `start` itself.
+
+    Without a working openwork.py, `start` itself, so the reminder still runs.
+    """
+    try:
+        sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+        import openwork
+
+        return openwork.checkout_root(start) or os.path.abspath(start)
+    except Exception:
+        return os.path.abspath(start)
 
 
 def small_text(path):

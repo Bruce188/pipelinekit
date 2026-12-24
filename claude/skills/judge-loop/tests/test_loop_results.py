@@ -40,7 +40,7 @@ def test_messages_walk_a_build_loop(sb):
     ends(
         sb.run("start", "build"),
         0,
-        f"Started: build loop {NAME}, 1 judge, at most 3 rounds.",
+        f"Started: build loop {NAME}, 1 judge, at most 4 rounds.",
         "Next: write criteria.md, then loop.py brief.",
     )
     ends(
@@ -57,30 +57,30 @@ def test_messages_walk_a_build_loop(sb):
     ends(
         sb.run("brief"),
         0,
-        "Open: round 1 of 3 briefed for 1 judge.",
+        "Open: round 1 of 4 briefed for 1 judge.",
         "Next: start each judge, write its answer to its answer file, "
         "loop.py save <role>.",
     )
     status = sb.run("status")
-    ends(status, 0, "Open: round 1 of 3, 0 of 1 results saved (missing: general).")
+    ends(status, 0, "Open: round 1 of 4, 0 of 1 results saved (missing: general).")
     ends(sb.run("round"), 3, "STOP: round 1 has no results yet.", "do not fix.")
     ends(sb.run("save", "general"), 2, "Refused: no answer file for general.")
     ends(sb.save("general", nine("I1")), 0, "Saved: general scored 9", "loop.py round.")
     ends(
         sb.run("status"),
         0,
-        "Open: round 1 of 3, 1 of 1 results saved",
+        "Open: round 1 of 4, 1 of 1 results saved",
         "loop.py round.",
     )
     run = sb.run("round")
-    assert run.lines[0] == "Round 1 of 3: average 9.0; general 9 full win H risk L"
+    assert run.lines[0] == "Round 1 of 4: average 9.0; general 9 full win H risk L"
     ends(run, 1, "Fix: 1 item (0 blocking).", FIX_BUILD)
-    ends(sb.run("status"), 0, "Open: round 2 of 3", FIX_BUILD.removeprefix("Next: "))
+    ends(sb.run("status"), 0, "Open: round 2 of 4", FIX_BUILD.removeprefix("Next: "))
     ends(sb.run("leftovers"), 3, "Open: 1 item open (0 blocking), the loop is not")
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (
-        "Round 2 of 3: average 10.0 (round before: 9.0); general 10 delta, read full "
+        "Round 2 of 4: average 10.0 (round before: 9.0); general 10 delta, read full "
         "win H risk L"
     )
     assert run.code == 0
@@ -947,7 +947,7 @@ def test_status_lists_saved_and_missing_roles(sb):
     sb.start_build()
     run = sb.run("status")
     assert run.last == (
-        "Open: round 1 of 3, 0 of 2 results saved (missing: general, tests). "
+        "Open: round 1 of 4, 0 of 2 results saved (missing: general, tests). "
         "Next: loop.py brief --usage-left N --usage-reset <time>."
     )
     sb.run("brief")
@@ -955,7 +955,7 @@ def test_status_lists_saved_and_missing_roles(sb):
     run = sb.run("status")
     assert run.code == 0
     assert run.last == (
-        "Open: round 1 of 3, 1 of 2 results saved (missing: tests). Next: write the "
+        "Open: round 1 of 4, 1 of 2 results saved (missing: tests). Next: write the "
         "answer of each missing judge to its answer file, loop.py save <role>; "
         "resume a judge that died by its agent id; loop.py brief prints the briefs "
         "of the judges that never started."
@@ -963,7 +963,7 @@ def test_status_lists_saved_and_missing_roles(sb):
     sb.save("tests", 9)
     run = sb.run("status")
     assert run.last == (
-        "Open: round 1 of 3, 2 of 2 results saved (missing: none). Next: loop.py round."
+        "Open: round 1 of 4, 2 of 2 results saved (missing: none). Next: loop.py round."
     )
 
 

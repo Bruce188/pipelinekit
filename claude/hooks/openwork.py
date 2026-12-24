@@ -5,22 +5,30 @@ checkout the session starts in for:
 
 - judge loops that stopped for the owner: a loop folder,
   docs/loops/<name>/<plan|build>, whose state.json says ask, blocked, stalled
-  or spent, or an open loop kept waiting (`loop.py wait` or the usage guard);
+  or spent;
+- judge loops on hold: an open loop kept waiting for its judges or a usage
+  reset (`loop.py wait` or the usage guard), counted apart, as they wait for
+  no one;
 - items that wait for the owner's answer, in loops not yet finished: an open
-  item with an `owner:` row in changes.md from the last round that read for its
-  role up to the last counted round (judge-loop's counting_rows), and a `Q:`
+  item whose latest row in changes.md, from the last round that read for its
+  role up to the last counted round (judge-loop's counting_rows), is an
+  `owner:` row (judge-loop's owner_keys), and a `Q:`
   entry in questions.md with no reply: no `A:` line that is a real answer, no
   `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
   repeated in both files counts once;
-- branches whose last ship round failed: a test record, docs/uat/<branch>.json,
-  whose last round has result fail, for a branch that still exists here (every
-  such record when git cannot list the branches).
+- branches whose last ship round failed: a test record,
+  docs/uat/<branch-slug>.json (the branch name with / as -), whose last round
+  has result fail, for a branch that still exists here (every such record when
+  git cannot list the branches).
 
 What it returns holds counts and fixed text only, never text from those files.
 It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
 a size limit and MAX_TOTAL bytes in all; links, junctions, anything that is not
 a plain file and a file it cannot read are left out. Past the deadline
-summary() is given, or past MAX_TOTAL, it raises OutOfTime. Stdlib only.
+summary() is given, past MAX_TOTAL, or with more loop folders or records than
+it reads, it reports what it counted, saying more may wait, and sets
+Budget.late; a deadline that has passed before it starts raises OutOfTime.
+Stdlib only.
 """
 
 from __future__ import annotations
@@ -42,7 +50,9 @@ ROW = re.compile(
     r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
     r"(fixed|answered|owner): (\S.*)"
 )
-# questions.md, as judge-loop's loop_issues.py reads it.
+# questions.md, as judge-loop's loop_issues.py reads it; a test holds the copies
+# of NAME, ROW, UNFINISHED, MARK, Q_LINE, A_LINE, COMMENT and PENDING_ANSWER
+# equal; SETTLED_LINE is checked by behaviour only (PARITY_QUESTIONS).
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
@@ -66,6 +76,7 @@ MAX_RECORDS = 200
 MAX_STATE = 5 * 1024 * 1024  # as in judge-loop
 MAX_TEXT = 200_000  # changes.md and questions.md, as in judge-loop
 MAX_RECORD = 1_000_000
+MAX_NAMED = 10  # loops named in the note for Claude
 MAX_TOTAL = 32 * 1024 * 1024  # bytes read in all
 GIT_WAIT = 1  # seconds for the list of branches
 PARSE_RATE = 2_000_000  # bytes of JSON a second, slow side; json.loads cannot stop
@@ -80,6 +91,7 @@ class OutOfTime(Exception):
 class Budget:
     end = float("inf")
     left = MAX_TOTAL
+    late = False  # the last summary() stopped counting early
 
 
 def in_time():
@@ -152,14 +164,18 @@ def real_dir(path):
 
 
 def entries(folder, limit):
-    """Up to limit entries of a folder that is not a link."""
+    """Up to limit entries of a folder that is not a link; when it holds more,
+    the rest go uncounted and Budget.late is set."""
     if not real_dir(folder):
         return []
     try:
         with os.scandir(folder) as it:
-            return list(itertools.islice(it, limit))
+            found = list(itertools.islice(it, limit + 1))
     except OSError:
         return []
+    if len(found) > limit:
+        Budget.late = True
+    return found[:limit]
 
 
 def loop_folders(root):
@@ -212,29 +228,35 @@ def last_seen(st):
 
 
 def owner_items(folder, st):
-    """The latest qualifying owner: text for each open item, keyed by role and id."""
+    """The owner: text of each open item whose latest counted row is an owner:
+    row, keyed by role and id; a later round wins, then a later line."""
     items = st.get("items")
     if not isinstance(items, dict):
         return {}
-    (seen, top), waiting = last_seen(st), {}
+    (seen, top), latest = last_seen(st), {}
     lines = read_text(os.path.join(folder, "changes.md")).splitlines()
     for i, line in enumerate(lines):
         if i % CHECK_EVERY == 0:
             in_time()
         m = ROW.match(line)
-        if not m or m.group(4) != "owner":
+        if not m:
             continue
-        last, key = seen.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
-        if last and last <= int(m.group(1)) <= top and is_open(items.get(key)):
-            waiting[key] = m.group(5).rstrip()
-    return waiting
+        rnd, last = int(m.group(1)), seen.get(m.group(2), 0)
+        key = f"{m.group(2)}:{m.group(3)}"
+        if last and last <= rnd <= top and rnd >= latest.get(key, (0,))[0]:
+            latest[key] = (rnd, m.group(4), m.group(5).rstrip())
+    return {
+        key: text
+        for key, (_, kind, text) in latest.items()
+        if kind == "owner" and is_open(items.get(key))
+    }
 
 
 def waiting_items(folder, st):
     """Count each owner item and any extra unanswered questions in this loop."""
     owners = owner_items(folder, st)
     unmatched = Counter(owners.values())
-    open_questions = []  # [question text, still waiting]
+    open_questions = []  # [question text, settled, answered]
     lines = read_text(os.path.join(folder, "questions.md")).split("\n")
     for i, raw in enumerate(lines):
         if i % CHECK_EVERY == 0:
@@ -243,18 +265,18 @@ def waiting_items(folder, st):
         if not line or line.startswith("#"):
             continue
         if q := Q_LINE.fullmatch(line):
-            open_questions.append([q[1].strip(), True])
+            open_questions.append([q[1].strip(), False, False])
         elif not open_questions:
             continue  # text before the first Q: is no question of its own here
         elif SETTLED_LINE.fullmatch(line):
-            open_questions[-1][1] = False
+            open_questions[-1][1] = True  # a Later: or Issue: line settles it
         elif a := A_LINE.fullmatch(line):
             value = " ".join(COMMENT.sub("", a[1]).split())
             replied = value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
-            open_questions[-1][1] = not replied
+            open_questions[-1][2] = bool(replied)  # the last A: line counts
     found = len(owners)
-    for question, waiting in open_questions:
-        if not waiting:
+    for question, settled, answered in open_questions:
+        if settled or answered:
             continue
         # Only pair a question with one owner row of the same wording.
         if unmatched[question]:
@@ -264,33 +286,50 @@ def waiting_items(folder, st):
     return found
 
 
-def loops(root):
-    """(loops that wait for the owner, items that wait for an answer)."""
-    waiting = answers = 0
+def loops(root, tally, named):
+    """Add to tally the loops that wait for the owner (waiting), the loops on
+    hold (held) and the items that wait for an answer (answers); add each loop
+    counted to named as (kind, name), both checked folder names."""
     for folder in loop_folders(root):
         st = read_json(os.path.join(folder, "state.json"), MAX_STATE)
         outcome = st.get("outcome") if st else None
         if outcome not in UNFINISHED:
             continue
-        kept = outcome == "open" and isinstance(st.get("waiting"), dict)
-        waiting += outcome in WAITING or (kept and bool(st["waiting"]))
-        answers += waiting_items(folder, st)
-    return waiting, answers
+        before = sum(tally.values())
+        if outcome in WAITING:
+            tally["waiting"] += 1
+        elif isinstance(st.get("waiting"), dict) and st["waiting"]:
+            tally["held"] += 1
+        tally["answers"] += waiting_items(folder, st)
+        if sum(tally.values()) > before:
+            name = os.path.basename(os.path.dirname(folder))
+            named.append((os.path.basename(folder), name))
+
+
+def spellings(path):
+    """path as written and with its links resolved."""
+    return {os.path.normcase(f(path)) for f in (os.path.abspath, os.path.realpath)}
 
 
 def git_program(root):
-    """git from PATH, never from a folder inside the checkout or a relative one."""
+    """git from PATH, never from a folder inside the checkout or a relative one,
+    however either is spelled (a link to the checkout is inside it too)."""
     names = ("git.exe", "git") if os.name == "nt" else ("git",)
-    inside = os.path.normcase(os.path.abspath(root))
+    tops = spellings(root)
+
+    def inside(path):
+        return any(
+            where == top or where.startswith(top.rstrip(os.sep) + os.sep)
+            for where in spellings(path)
+            for top in tops
+        )
+
     for folder in os.environ.get("PATH", "").split(os.pathsep):
-        if not folder or not os.path.isabs(folder):
-            continue
-        where = os.path.normcase(os.path.abspath(folder))
-        if where == inside or where.startswith(inside.rstrip(os.sep) + os.sep):
+        if not folder or not os.path.isabs(folder) or inside(folder):
             continue
         for name in names:
             path = os.path.join(folder, name)
-            if os.path.isfile(path) and os.access(path, os.X_OK):
+            if os.path.isfile(path) and os.access(path, os.X_OK) and not inside(path):
                 return path
     return None
 
@@ -302,9 +341,13 @@ def branches(root):
     if git is None or wait <= 0:
         return None
     env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    # No command the checkout's git config names may run, whatever the arguments.
+    pinned = ["-c", "core.fsmonitor=false", "-c", "core.pager=cat"]
+    listing = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"]
     try:
         p = subprocess.run(
-            [git, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"],
+            [git, *pinned, *listing],
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -345,49 +388,81 @@ def count(n, word, plural=None):
     return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
 
 
+def verb(n, one, more):
+    return one if n == 1 else more
+
+
 def summary(start, deadline=None):
     """(line for the user, note for Claude), or None when nothing is open."""
     Budget.end = float("inf") if deadline is None else deadline
     Budget.left = MAX_TOTAL
+    Budget.late = False
     in_time()
     root = checkout_root(start)
     if root is None:
         return None
-    waiting, answers = loops(root)
-    failed = failed_ships(root)
+    tally, named = Counter(), []
+    try:
+        loops(root, tally, named)
+        tally["failed"] = failed_ships(root)
+    except OutOfTime:
+        Budget.late = True  # report what was counted rather than nothing
+    waiting, held, answers, failed = (
+        tally[k] for k in ("waiting", "held", "answers", "failed")
+    )
     parts = []
     loop_parts = []
     if waiting:
-        verb = "waits" if waiting == 1 else "wait"
-        loop_parts.append(f"{count(waiting, 'judge loop')} {verb} for you")
+        word = verb(waiting, "waits", "wait")
+        loop_parts.append(f"{count(waiting, 'judge loop')} {word} for you")
+    if held:
+        word = verb(held, "is", "are")
+        loop_parts.append(f"{count(held, 'judge loop')} {word} on hold")
     if answers:
-        verb = "waits" if answers == 1 else "wait"
-        loop_parts.append(f"{count(answers, 'item')} {verb} for your answer")
+        word = verb(answers, "waits", "wait")
+        loop_parts.append(f"{count(answers, 'item')} {word} for your answer")
     if loop_parts:
-        where = "loop.py status, questions.md" if answers else "loop.py status"
+        where = "loop.py status"
+        if answers:
+            where += ", docs/loops/<name>/<kind>/questions.md"
         parts.append(", ".join(loop_parts) + f" ({where})")
     if failed:
         branch = count(failed, "branch", "branches")
         parts.append(
-            f"the last ship round failed on {branch} (docs/uat, ship.py status)"
+            f"the last ship round failed on {branch} (docs/uat/<branch-slug>.json)"
         )
     if not parts:
         return None
+    if Budget.late:
+        parts.append("the count stopped early, so more may wait")
     found = "; ".join(parts)
     note = [
         f"The pipelinekit session-start hook found open work in this checkout: {found}."
     ]
     if loop_parts:
+        shown = [f"`--kind {kind} --name {name}`" for kind, name in named[:MAX_NAMED]]
+        if len(named) > MAX_NAMED:
+            shown.append(f"{len(named) - MAX_NAMED} more")
+        listed = f": {', '.join(shown)}" if shown else ""
         note.append(
-            "`python3 ~/.claude/skills/judge-loop/loop.py status` shows the loops "
-            "and their open items; questions wait in each loop's questions.md, "
-            "as a `Q:` line with no `A:` reply yet."
+            "`python3 ~/.claude/skills/judge-loop/loop.py status --kind <kind> "
+            "--name <name>` shows one loop and its open items. The loops "
+            f"counted{listed}."
+        )
+    if held:
+        note.append(
+            "A loop on hold waits for its judges or a usage reset, not for the "
+            "user; work on something else until it can go on."
         )
     if failed:
         note.append(
-            "docs/uat/<branch>.json holds each branch's ship record; "
-            "`python3 ~/.claude/skills/ship/ship.py status` shows the record of "
-            "the checked-out branch."
+            "docs/uat/<branch-slug>.json holds each branch's ship record, named "
+            "after the branch with / and other unsafe characters as -; "
+            "`python3 ~/.claude/skills/ship/ship.py status` shows only the "
+            "checked-out branch, so switch to the branch first."
         )
-    note.append("Tell the user about it before you start new work.")
+    note.append(
+        "Tell the user these counts before you start new work. Run those "
+        "commands or open the loop files only when the user asks."
+    )
     return f"pipelinekit: {found}.", " ".join(note)

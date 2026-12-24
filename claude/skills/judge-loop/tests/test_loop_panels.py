@@ -34,7 +34,8 @@ def combined(score=9, x="I1"):
 def two_rounds(sb, second=9):
     """Round 1 by the full panel at 9, round 2 by the combined judges; five
     rounds and a final round of the full panel."""
-    sb.start_build("--panel", "full", "--full-final", "--high-risk")
+    sb.on_base("CLAUDE.md", "Judge rounds: 5\n")
+    sb.start_build("--panel", "full", "--full-final")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
     return sb.judge(combined(second))
@@ -66,7 +67,7 @@ def test_the_rounds_between_run_three_combined_judges_at_high_effort(sb):
     assert sorted(pending["modes"]) == sorted(COMBINED)
     assert starts(run) == ["Start: kit-judge, effort high"] * 3
     assert f"Panel of round 2: combined ({', '.join(COMBINED)})" in run.lines
-    assert run.last.startswith("Open: round 2 of 3 briefed for 3 judges."), run
+    assert run.last.startswith("Open: round 2 of 4 briefed for 3 judges."), run
     _, prompt = brief_of(run, "correctness+tests", 2)
     text = "\n".join(prompt)
     assert (
@@ -299,7 +300,8 @@ def test_the_best_average_of_another_panel_is_left_out(
 ):
     # Counted with the combined rounds, the full round's 9.5 would make round 2
     # flat already.
-    sb.start_build("--panel", "full", "--high-risk")
+    sb.on_base("CLAUDE.md", "Judge rounds: 5\n")
+    sb.start_build("--panel", "full")
     first = {role: result(9.5, improvements=["I1"]) for role in loop.FULL_PANEL}
     assert sb.judge(first).code == 1
     for n, score in enumerate(scores, 2):
@@ -343,7 +345,7 @@ def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "3 rounds, one fix pass between rounds; a combined final round may follow "
+        "4 rounds, one fix pass between rounds; a combined final round may follow "
         "when a 10 rests on earlier work: at most 3 more judge runs, not in this "
         "estimate" in run.lines
     ), run
@@ -353,7 +355,7 @@ def test_the_start_names_the_cost_of_a_full_final_round(sb):
     run = sb.start_build("--panel", "full", "--full-final")
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
-        "round between; at most 3 rounds and one final round after them, one fix "
+        "round between; at most 4 rounds and one final round after them, one fix "
         "pass between rounds" in run.lines
     ), run
 

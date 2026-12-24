@@ -65,6 +65,7 @@ def run(home, check=None, stdin=START, **extra):
         capture_output=True,
         text=True,
         env=hook_env(home, **extra),
+        cwd=home.parent,  # away from the checkout's docs/
     )
     assert p.returncode == 0 and p.stderr == "", p.stderr
     return p.stdout
@@ -288,6 +289,7 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.close()
@@ -327,6 +329,7 @@ def test_stdin_left_open_does_not_hold_up_the_hook(home):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.flush()  # and never closed, so no end of input arrives
