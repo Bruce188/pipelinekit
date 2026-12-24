@@ -60,9 +60,9 @@ def git_config(kit, *args, cwd=None):
     )
 
 
-def add_hook(kit, command):
+def add_hook(kit, command, **fields):
     def change(data):
-        entry = {"hooks": [{"type": "command", "command": command}]}
+        entry = {"hooks": [{"type": "command", "command": command, **fields}]}
         data["hooks"].setdefault("SessionStart", []).append(entry)
 
     edit_json(kit, "settings.json", change)

@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
+import stat
 import subprocess
 import time
 import unicodedata
@@ -56,8 +58,6 @@ KIT_AGENTS = (
     "kit-strong-judge.md",
     "kit-sweeper.md",
 )
-# Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
-NO_TESTS_SKILLS = ("judge-loop",)
 # The judges read and never write or run anything.
 JUDGE_TOOLS = ("Read", "Grep", "Glob")
 # The keys kit-judge.md may have; any other (hooks, mcpServers,
@@ -75,7 +75,8 @@ SECTIONS = (
     ("update", "Updates"),
     ("activity", "Activity"),
 )
-SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
+# Left out of an installed skill: caches, and the tests (they stay in the repo).
+SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", "tests"}
 # Letters and symbols that draw as nothing: the fillers and the braille blank.
 BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 # What the report repeats from settings.json or the manifest has to read as a
@@ -128,6 +129,11 @@ BRANCH = re.compile(
     r"(?![-/.])(?!.*(?:\.\.|//|/\.|\.lock(?:/|\Z)|[/.]\Z))[A-Za-z0-9._/+-]{1,200}"
 )
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
+KIT_HOME = "~/.claude/"
+PATH_TOOLS = ("Read", "Edit", "Write")
+GLOB_CHAR = re.compile(r"[\\*?\[]")
+# Every character str.split() takes for a gap; shlex alone knows the ASCII ones.
+SPACES = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())
 
 
 def clean(text: object, limit: int = 300) -> str:
@@ -145,6 +151,71 @@ def clean(text: object, limit: int = 300) -> str:
         elif kind not in ("Mn", "Me"):
             out.append(ch)
     return " ".join("".join(out).split())[:limit]
+
+
+def hook_program(hook: dict) -> str:
+    """The program a settings.json hook entry starts, as written there.
+
+    With "args" Claude Code spawns the command itself, spaces and all (exec
+    form). Without, a shell reads it: the first word, its quotes undone.
+    """
+    cmd = hook.get("command")
+    if not isinstance(cmd, str):
+        return ""
+    if "args" in hook:
+        return cmd
+    lex = shlex.shlex(cmd, posix=True)
+    lex.whitespace, lex.whitespace_split = SPACES, True
+    lex.commenters = ""  # a shell reads "#" in /a#b/c.py as part of the word
+    try:
+        return lex.get_token() or ""
+    except ValueError:  # an unclosed quote: the first word as it stands
+        return (cmd.split() or [""])[0]
+
+
+def home_rule(rule: str, home: str) -> str:
+    """A kit permission rule with its ~/.claude/ turned into this CLAUDE_HOME.
+
+    A home below the user's home is named from ~/, any other from the
+    filesystem root, which a path rule writes as // (a single / does not
+    start there). A character a path rule reads as a glob is escaped. The
+    default home stays ~/.claude/.
+    """
+    tool, paren, rest = rule.partition("(")
+    if not paren or tool not in PATH_TOOLS or not rest.startswith(KIT_HOME):
+        return rule
+    home = os.path.abspath(os.path.expanduser(home))
+    user = os.path.abspath(os.path.expanduser("~"))
+    if user != "/" and os.path.commonpath([home, user]) == user:
+        rel = os.path.relpath(home, user)
+        at = "~" if rel == "." else "~/" + GLOB_CHAR.sub(r"\\\g<0>", rel)
+    else:
+        at = "/" + GLOB_CHAR.sub(r"\\\g<0>", home)
+    return f"{tool}({at}/{rest[len(KIT_HOME) :]}"
+
+
+def home_rules(rule: str, home: str) -> list[str]:
+    """home_rule for home and, when home is a link, for the folder it resolves to.
+
+    An edit can name either path, so a rule that names only one may not match.
+    """
+    rules = [home_rule(rule, home)]
+    real = home_rule(rule, os.path.realpath(os.path.expanduser(home)))
+    return rules if real in rules else rules + [real]
+
+
+def runnable(path: str) -> bool:
+    """True if path is a regular file with an executable bit set."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
+def executable(home: str, rels: list[str]) -> list[str]:
+    """The paths of rels, relative to home, that are runnable, in their order."""
+    return [rel for rel in rels if runnable(os.path.join(home, rel))]
 
 
 def plain(value: object, pattern: re.Pattern) -> str:
@@ -290,6 +361,8 @@ def manifest_problem(m: dict) -> str:
             return f"{key} is not text"
     if not texts(m.get("skills", [])):
         return "skills is not a list of names"
+    if not texts(m.get("executable", [])):
+        return "executable is not a list of names"
     files = m.get("files", {})
     if not isinstance(files, dict) or not texts(list(files.values())):
         return "files is not a table of names and hashes"
@@ -366,8 +439,7 @@ def kit_files(repo: str) -> list[str]:
     for skill in skill_dirs(repo):
         top = os.path.join(src, "skills", skill)
         for root, dirs, files in os.walk(top):
-            skip = {"tests"} if root == top and skill in NO_TESTS_SKILLS else set()
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS | skip)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
             for n in sorted(files):
                 if not n.endswith(".pyc"):
                     out.append(os.path.relpath(os.path.join(root, n), src))
@@ -393,7 +465,13 @@ def kit_settings(repo: str, home: str) -> dict:
         for h in g.get("hooks", [])
     ]
     perms = tmpl.get("permissions", {})
-    return {"hooks": hooks, "deny": perms.get("deny", []), "ask": perms.get("ask", [])}
+    return {
+        "hooks": hooks,
+        **{
+            k: [x for r in perms.get(k, []) for x in home_rules(r, home)]
+            for k in ("deny", "ask")
+        },
+    }
 
 
 def write_manifest(repo: str, home: str) -> str:
@@ -424,6 +502,8 @@ def write_manifest(repo: str, home: str) -> str:
         "serena": os.environ.get("CLAUDE_INSTALL_SKIP_SERENA") != "1",
         "skills": skill_dirs(repo),
         "files": files,
+        # The files installed executable; the check reports one that lost it.
+        "executable": executable(home, list(files)),
         "settings": kit_settings(repo, home),
     }
     target = os.path.join(home, "pipelinekit", "manifest.json")

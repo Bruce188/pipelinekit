@@ -80,6 +80,18 @@ def program(command: str) -> str:
     return split(command)[0]
 
 
+def entry(hook: object) -> tuple[str, list[str]]:
+    """split() for a settings.json hook entry.
+
+    With "args" Claude Code starts the command itself, spaces and all, without
+    a shell (exec form): the command is the file, whole.
+    """
+    command = hook.get("command") if isinstance(hook, dict) else None
+    if not isinstance(command, str):
+        return "", []
+    return (command, []) if "args" in hook else split(command)
+
+
 def expand(path: str) -> str:
     """The path with ~, $HOME and ${HOME} filled in."""
     home = os.path.expanduser("~")
@@ -122,10 +134,7 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
-                command = h.get("command") if isinstance(h, dict) else None
-                if not isinstance(command, str):
-                    continue
-                script, rest = split(command)
+                script, rest = entry(h)
                 script = os.path.normpath(expand(script)) if script else ""
                 name = os.path.basename(script)
                 if os.path.dirname(script) != where or name not in names:

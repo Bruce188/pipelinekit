@@ -5,7 +5,7 @@
 #
 # Env:
 #   CLAUDE_HOME     target dir (default: $HOME/.claude)
-#   USER_NAME       identity for CLAUDE.md (default: git config user.name)
+#   USER_NAME       identity for CLAUDE.md (default: git config user.name, else the login name)
 #   USER_EMAIL      identity for CLAUDE.md (default: git config user.email)
 #   SERENA_REF      serena commit to install (default: pinned SHA below)
 #   SERENA_ALLOW_ROLLING=1  allow SERENA_REF=main
@@ -19,13 +19,14 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 TS="$(date +%Y%m%d-%H%M%S)"
-# Keep in sync with .mcp.json / .mcp.json.template.
-SERENA_REF="${SERENA_REF:-9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0}"
+# serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
+SERENA_PIN=5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc
+SERENA_REF="${SERENA_REF:-$SERENA_PIN}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop garden)
 KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md kit-sweeper.md)
-# Skills whose tests/ stay in the repo; the same list as NO_TESTS_SKILLS in check_base.py.
-NO_TESTS_SKILLS=(judge-loop)
+# The skill files that run as programs; no other installed skill file is executable.
+KIT_SKILL_SCRIPTS=(kit/check.py kit/update.py ship/ship.py judge-loop/loop.py garden/garden.py)
 # Shipped by earlier versions. Removed on upgrade only if unmodified (see kit_file).
 RETIRED_SKILLS=(commit-conventions security-conventions expo ios)
 RETIRED_HOOKS=(block-dangerous-commands.sh block-push-main.sh block-stage-sensitive.sh env-scrub.py
@@ -43,7 +44,9 @@ pipelinekit v$VERSION
 Usage: bash scripts/install.sh [--no-serena] [--git-hooks|--no-git-hooks] [--help]
 
 Copies hooks, git hooks, skills, the agents kit-planner, kit-builder,
-kit-judge, kit-strong-judge and kit-sweeper, and config into \$CLAUDE_HOME (default ~/.claude),
+kit-judge, kit-strong-judge and kit-sweeper, and config into \$CLAUDE_HOME
+(default ~/.claude), keeps files of your own found in the kit's skill folders
+in a backup,
 removes unmodified files that older kit versions installed, renders CLAUDE.md,
 merges hook wiring, permissions (deny/ask) and attribution-off into
 settings.json (backing it up first), installs global git hooks (asks first),
@@ -68,8 +71,12 @@ case "$(uname -s)" in
     die "native Windows shells are not supported. Install inside WSL and run Claude Code there (Claude Code Desktop: pick the WSL environment). See docs-source/installation.md" ;;
 esac
 command -v python3 >/dev/null || die "python3 is required"
+# Another home is written into the judge-loop and ship skills in place of
+# ~/.claude/, so it must be a path their Bash command patterns can hold.
+if [[ "$CLAUDE_HOME" != "$HOME/.claude" && ! "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
+  die "CLAUDE_HOME $CLAUDE_HOME is not an absolute path of letters, digits and ._/@+- only, so the judge-loop and ship skills could not run from it; nothing was changed. Choose such a path, or leave CLAUDE_HOME unset to install into ~/.claude"
+fi
 log "pipelinekit v$VERSION -> $CLAUDE_HOME"
-mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
 
 # kit_file <installed file> <repo path>: true if the installed file is
 # byte-identical to a committed version of <repo path>, i.e. this kit put it
@@ -81,12 +88,25 @@ kit_file() {
   git -C "$REPO_ROOT" rev-list --all --objects -- "$2" 2>/dev/null | grep -qxF "$h $2"
 }
 
-# ---------- files ----------
-# Your own files of a kit name are moved aside before any kit file is
-# copied: an install that stops on one has copied nothing yet.
-# Where your own files of a kit name are kept: an absolute path without a
-# doubled slash, whether CLAUDE_HOME is relative or ends in a slash.
+# ---------- your own files in the kit's places ----------
+# Everything of yours that a kit file would replace goes to a backup first, and
+# only then is any kit file copied: an install that stops here has copied
+# nothing of the kit. A skills/frontend-design link it removed stays removed,
+# the backups it made stay in pipelinekit/backup/, and the backup folders it
+# made and left empty are removed.
+# Where they are kept: a path without a doubled slash, also when CLAUDE_HOME
+# ends in a slash.
+mkdir -p "$CLAUDE_HOME"
 BACKUPS="$(CDPATH='' cd -- "$CLAUDE_HOME" && pwd)/pipelinekit/backup"
+made_pk=0 made_bk=0
+[[ -e "$CLAUDE_HOME/pipelinekit" || -L "$CLAUDE_HOME/pipelinekit" ]] || made_pk=1
+[[ -e "$BACKUPS" || -L "$BACKUPS" ]] || made_bk=1
+undo_new_dirs() {
+  [[ "$made_bk" == 0 ]] || rmdir "$BACKUPS" 2>/dev/null || true
+  [[ "$made_pk" == 0 ]] || rmdir "$CLAUDE_HOME/pipelinekit" 2>/dev/null || true
+}
+stop() { undo_new_dirs; die "$1"; }
+
 # frontend-design is a public skill name, so a user may already have a folder of
 # that name; the kit owns it from now on. A link is removed (never followed); a
 # folder the kit did not install and that differs from the kit's is moved to a
@@ -103,16 +123,136 @@ if [[ -L "$FD" ]]; then
   log "removed the link skills/frontend-design -> $target"
 elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   ! diff -rq "$FD" "$REPO_ROOT/claude/skills/frontend-design" >/dev/null 2>&1; }; }; then
-  FD_BACKUP="$BACKUPS/skills-frontend-design-$(date -u +%Y%m%dT%H%M%SZ)"
+  FD_BACKUP="$BACKUPS/skills-frontend-design-$TS"
   # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
   { mkdir -p "$BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
-    die "could not move your own skills/frontend-design to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
+    stop "could not move your own skills/frontend-design to $BACKUPS. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again."
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
-# agents/ is the user's folder too: only the kit's five files are touched. A
-# link is removed (never followed). A file the last install did not list in its
-# manifest, that differs from the kit's and that is no committed version of it
-# (an install that stopped before its manifest leaves the kit's old text) is
+# Files of your own inside a kit skill folder: each folder is replaced as a
+# whole below, so every file the kit did not put there is copied to a backup
+# first, one folder per skill, and named, also one at a path the kit's skill
+# has. The kit's own files go without a backup: one the last install's manifest
+# lists (an edited copy too), one equal to the checkout's or to a version the
+# kit committed (an older install's tests/), caches. A link is kept as a link, and
+# a file in place of a skill folder is kept as it is. All skills are looked at
+# before any is replaced, so a copy that fails leaves every skill as it was.
+python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
+import filecmp, json, os, shutil, subprocess, sys
+
+src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+CACHES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
+try:
+    with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
+        listed = json.load(f).get("files")
+except (OSError, ValueError, AttributeError):
+    listed = None
+listed = set(listed) if isinstance(listed, dict) else set()
+
+
+def fail(skill):
+    sys.exit(
+        f"[install][error] could not copy your own files in skills/{skill} to {backups}. "
+        "They are untouched and nothing of the kit was copied. "
+        "Move them out of the folder yourself, then run the installer again."
+    )
+
+
+def raise_(err):
+    raise err
+
+
+def git(*args):
+    """The output of a git command in the checkout, "" when it fails."""
+    try:
+        return subprocess.run(["git", "-C", os.path.dirname(src), *args],
+                              capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+
+
+def own(skill):
+    """The user's files in the installed skill, relative to it ("" for the skill itself)."""
+    top = os.path.join(home, "skills", skill)
+    if os.path.islink(top) or not os.path.lexists(top):
+        return []  # a link goes without its target being touched
+    if not os.path.isdir(top):
+        return [""]
+    committed = None  # "<blob> claude/<rel>" of every version, read once when needed
+
+    def kit(p, rel):
+        nonlocal committed
+        if rel in listed:
+            return True
+        if os.path.isfile(os.path.join(src, rel)) and filecmp.cmp(p, os.path.join(src, rel), shallow=False):
+            return True
+        if committed is None:
+            committed = set(git("rev-list", "--all", "--objects", "--", f"claude/skills/{skill}").splitlines())
+        return f"{git('hash-object', p).strip()} claude/{rel}" in committed
+
+    found = []
+    for root, dirs, files in os.walk(top, onerror=raise_):
+        links = [d for d in dirs if os.path.islink(os.path.join(root, d))]
+        dirs[:] = sorted(d for d in dirs if d not in CACHES and d not in links)
+        for n in files + links:
+            p = os.path.join(root, n)
+            if n.endswith(".pyc"):
+                continue
+            if os.path.islink(p) or (os.path.isfile(p) and not kit(p, os.path.relpath(p, home))):
+                found.append(os.path.relpath(p, top))
+    return sorted(found)
+
+
+def shown(rel):
+    return "".join(c if c.isprintable() else "?" for c in rel)
+
+
+for skill in skills:
+    top = os.path.join(home, "skills", skill)
+    dst = None
+    try:
+        rels = own(skill)
+        if not rels:
+            continue
+        dst = base = os.path.join(backups, f"skills-{skill}-{ts}")
+        n = 1
+        while os.path.lexists(dst):
+            n += 1
+            dst = f"{base}-{n}"
+        os.makedirs(backups, exist_ok=True)
+        if rels == [""]:
+            shutil.copy2(top, dst)
+            print(f"[install] kept your own file skills/{skill} in {dst}")
+            continue
+        for rel in rels:
+            s, d = os.path.join(top, rel), os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            if os.path.islink(s):
+                os.symlink(os.readlink(s), d)
+            else:
+                shutil.copy2(s, d)
+    except OSError:
+        # A partial copy goes; the user's files are still in place.
+        if dst and os.path.isdir(dst) and not os.path.islink(dst):
+            shutil.rmtree(dst, ignore_errors=True)
+        elif dst and os.path.lexists(dst):
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+        fail(skill)
+    count = f"{len(rels)} file" + ("" if len(rels) == 1 else "s")
+    print(f"[install] kept {count} of your own from skills/{skill} in {dst}")
+    for rel in rels[:10]:
+        print(f"[install]   {shown(rel)}")
+    if len(rels) > 10:
+        print(f"[install]   and {len(rels) - 10} more")
+PY
+# agents/ is the user's folder too: only the kit's files are touched. A link is
+# removed when the kit's files are copied (never followed). A file the last
+# install did not list in its manifest, that differs from the kit's and that is
+# no committed version of it (an install that stopped before its manifest
+# leaves the kit's old text) is
 # moved to a backup once, and so is anything else of that name. A missing or
 # damaged manifest lists nothing.
 listed_files="$(python3 -I -c 'import json, sys
@@ -123,44 +263,48 @@ for k in f if isinstance(f, dict) else ():
         print(k)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null)" || listed_files=""
 for a in "${KIT_AGENTS[@]}"; do
   dst="$CLAUDE_HOME/agents/$a"
-  if [[ -L "$dst" ]]; then
-    rm -f "$dst"
-    log "removed the link agents/$a (its target is untouched)"
-  elif [[ -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
+  if [[ ! -L "$dst" && -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
     ! grep -qxF "agents/$a" <<<"$listed_files" && ! kit_file "$dst" "claude/agents/$a"; }; }; then
     backup="$BACKUPS/agents-$a-$TS"
     # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
     { mkdir -p "$BACKUPS" && mv "$dst" "$backup"; } 2>/dev/null ||
-      die "could not move your own agents/$a to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
+      stop "could not move your own agents/$a to $BACKUPS. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again."
     log "kept your own $a in $backup"
   fi
 done
+
+# ---------- files ----------
+mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
 # Hooks: copy runtime files only (tests stay in the repo).
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
   -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
 chmod +x "$CLAUDE_HOME"/hooks/*.sh "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*
+# Skill tests stay in the repo, as the hook tests do. A checkout on a Windows
+# drive (WSL) marks every file executable, so the modes are set here.
 for s in "${KIT_SKILLS[@]}"; do
+  if [[ -L "$CLAUDE_HOME/skills/$s" ]]; then
+    log "removed the link skills/$s -> $(readlink "$CLAUDE_HOME/skills/$s" || true) (its target is untouched)"
+  fi
   rm -rf "${CLAUDE_HOME:?}/skills/$s"
   cp -R "$REPO_ROOT/claude/skills/$s" "$CLAUDE_HOME/skills/$s"
-done
-for s in "${NO_TESTS_SKILLS[@]}"; do
-  rm -rf "${CLAUDE_HOME:?}/skills/$s/tests"
+  find "$CLAUDE_HOME/skills/$s" -name tests -type d -prune -exec rm -rf {} +
+  find "$CLAUDE_HOME/skills/$s" -type f -exec chmod a-x {} +
 done
 find "$CLAUDE_HOME/skills" -name __pycache__ -type d -prune -exec rm -rf {} +
-chmod +x "$CLAUDE_HOME/skills/kit/check.py" "$CLAUDE_HOME/skills/ship/ship.py" \
-  "$CLAUDE_HOME/skills/judge-loop/loop.py" "$CLAUDE_HOME/skills/garden/garden.py"
+for f in "${KIT_SKILL_SCRIPTS[@]}"; do
+  chmod +x "$CLAUDE_HOME/skills/$f"
+done
 # judge-loop in another home: the judge-loop and ship skills name its helper as
 # ~/.claude/...; from another home that path is wrong, so the installed copies
-# name this home
-# instead, right after the copy (an install that stops later still leaves a
-# skill that names its home) and before the manifest hashes it. Only an
-# absolute path that a permission pattern can hold is written in.
+# name this home instead (the check at the start holds it to a path their Bash
+# command patterns can hold), right after the copy (an install that stops
+# later still leaves a skill that names its home) and before the manifest
+# hashes it.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
-  if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-    python3 -I - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
-      "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
+  python3 -I - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
+    "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
 import sys
 home = sys.argv[1].rstrip("/")
 for path in sys.argv[2:]:
@@ -169,14 +313,14 @@ for path in sys.argv[2:]:
     with open(path, "w", encoding="utf-8") as f:
         f.write(s.replace("~/.claude/", home + "/"))
 PY
-  else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold; the judge-loop and ship skills still name ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
-  fi
 fi
-# The kit's agents, now that your own files of those names are moved aside.
 for a in "${KIT_AGENTS[@]}"; do
-  rm -f "$CLAUDE_HOME/agents/$a"
-  cp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
+  dst="$CLAUDE_HOME/agents/$a"
+  if [[ -L "$dst" ]]; then
+    log "removed the link agents/$a (its target is untouched)"
+  fi
+  rm -f "$dst"
+  cp "$REPO_ROOT/claude/agents/$a" "$dst"
 done
 cp -p "$REPO_ROOT/claude/config/never-stage.txt" "$CLAUDE_HOME/config/never-stage.txt"
 log "copied ${#KIT_SKILLS[@]} skills, ${#KIT_AGENTS[@]} agents, hooks, git hooks, config"
@@ -205,8 +349,14 @@ for a in "${RETIRED_AGENTS[@]}"; do
 done
 
 # ---------- CLAUDE.md ----------
-USER_NAME="${USER_NAME:-$(git config --global user.name 2>/dev/null || echo "$USER")}"
+# Containers and cron jobs often have no USER and no git identity: fall back
+# to the login name, and go on without one rather than stop half-way.
+USER_NAME="${USER_NAME:-$(git config --global user.name 2>/dev/null || echo "${USER:-$(id -un 2>/dev/null || true)}")}"
+[[ -n "$USER_NAME" ]] ||
+  warn "no name for CLAUDE.md: set USER_NAME or git config --global user.name, then run the installer again"
 USER_EMAIL="${USER_EMAIL:-$(git config --global user.email 2>/dev/null || echo "")}"
+[[ -n "$USER_EMAIL" ]] ||
+  warn "no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again"
 RENDERED="$(mktemp)"
 MOVED_FILE="$(mktemp)"
 # Compare with the template being replaced and the one being installed.
@@ -427,9 +577,10 @@ CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/se
   "$REPO_ROOT/claude/skills/kit" <<'PY'
 import json, os, re, shlex, sys
 
-sys.dont_write_bytecode = True  # leave no __pycache__ in the checkout
+sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
-from hook_command import program, split, words  # read as a shell reads a command
+from check import home_rules  # as the self-check reads rules
+from hook_command import entry, program, split, words  # read as a shell reads a command
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
@@ -444,7 +595,7 @@ else:
 if not isinstance(data, dict):
     sys.exit(f"[install][error] {path} is not a JSON object")
 
-# Hook commands use ${CLAUDE_HOME}; permission rules keep a literal ~/.claude/...
+# Hook commands use ${CLAUDE_HOME}; path rules name ~/.claude/..., turned into this home below.
 tmpl = json.loads(open(sys.argv[2], encoding="utf-8").read().replace("${CLAUDE_HOME}", home))
 KIT_SCRIPTS = {os.path.basename(h["command"]) for gs in tmpl["hooks"].values() for g in gs for h in g["hooks"]}
 # Hooks and helpers that earlier kit versions wired into settings.json.
@@ -454,15 +605,19 @@ REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sen
 
 prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
 
-def script(cmd):
-    # None unless the command surely runs a plain file under the hooks folder.
-    first = program(cmd if isinstance(cmd, str) else "")
+def script(h):
+    # None unless the entry surely runs a plain file under the hooks folder.
+    first = entry(h)[0]
     name = next((first[len(p):] for p in prefixes if first.startswith(p)), None)
     return name if name and re.fullmatch(r"[\w./-]+", name) else None
 
-def extended(cmd):
+def extended(h):
     # Words after the script, a second command after ; && | and the like, or
-    # a script inside a command string (bash -c "...").
+    # a script inside a command string (bash -c "..."). An entry with "args"
+    # runs its command whole, without a shell: nothing more.
+    if "args" in h:
+        return False
+    cmd = h["command"]
     lexer = shlex.shlex(" ".join(cmd.split()), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -477,12 +632,12 @@ for event in list(hooks):
     for g in hooks[event] if isinstance(hooks[event], list) else []:
         kept = []
         for h in g.get("hooks", []) if isinstance(g, dict) else []:
-            name = script(h.get("command"))
+            name = script(h)
             if name is None:
                 kept.append(h)
             elif name in KIT_SCRIPTS:
                 # Re-added from the template below; named when it did more.
-                if extended(h["command"]):
+                if extended(h):
                     removed.append(h["command"])
             elif name in REMOVED or not os.path.isfile(os.path.join(hooks_dir, name)):
                 removed.append(h.get("command"))
@@ -503,11 +658,28 @@ data["hooks"] = hooks
 
 # Permissions: keep the user's rules and append the kit's in template order
 # ("!" carve-outs must follow the rule they carve from). allow etc. untouched.
+# Path rules name this home, and the folder it resolves to when it is a link.
+# In another home, a ~/.claude/ rule that the last
+# install's manifest lists guards the wrong folder and is replaced; one it
+# does not list may be the user's own, guarding a real ~/.claude: kept, named.
+try:
+    with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
+        wrote = json.load(f).get("settings")
+except (OSError, ValueError, AttributeError):
+    wrote = None
+wrote = wrote if isinstance(wrote, dict) else {}
 perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+replaced, kept_old = [], []
 for kind in ("deny", "ask"):
-    mine = tmpl["permissions"][kind]
+    pairs = [(r, home_rules(r, home)) for r in tmpl["permissions"][kind]]
+    mine = [m for _, ms in pairs for m in ms]
+    stale = {r: ", ".join(ms) for r, ms in pairs if r not in ms}
+    listed = wrote.get(kind) if isinstance(wrote.get(kind), list) else []
     theirs = perms.get(kind) if isinstance(perms.get(kind), list) else []
-    perms[kind] = [r for r in theirs if r not in mine] + mine
+    gone = [r for r in theirs if isinstance(r, str) and r in stale and r in listed]
+    replaced += [(r, stale[r]) for r in gone]
+    kept_old += [r for r in theirs if isinstance(r, str) and r in stale and r not in listed]
+    perms[kind] = [r for r in theirs if r not in mine and r not in gone] + mine
 data["permissions"] = perms
 env = data.get("env") if isinstance(data.get("env"), dict) else {}
 env.update(tmpl.get("env", {}))
@@ -527,6 +699,11 @@ print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook e
       "attribution off")
 for c in removed:
     print(f"[install]   removed: {c}")
+for r, new in replaced:
+    print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
+for r in kept_old:
+    print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
+          "install here wrote it: remove it if it is not yours)")
 PY
 
 # ---------- serena MCP ----------
@@ -536,18 +713,71 @@ else
   if [[ "$SERENA_REF" == "main" && "${SERENA_ALLOW_ROLLING:-0}" != "1" ]]; then
     die "SERENA_REF=main is a rolling ref; pin a commit SHA or set SERENA_ALLOW_ROLLING=1"
   fi
+  SERENA_SRC="git+https://github.com/oraios/serena@${SERENA_REF}"
+  if [[ "$SERENA_REF" == "$SERENA_PIN" ]]; then target="serena 2.1.0 ($SERENA_REF)"; else target="serena @ $SERENA_REF"; fi
+  # serena_version: the version the serena on PATH names, empty if it names none.
+  serena_version() { serena --version 2>/dev/null | sed -n 's/^Serena \([0-9][0-9.]*[^ ]*\).*/\1/p' | head -n 1 || true; }
+  serena_2() { [[ "$1" =~ ^[0-9]+\. ]] && (( 10#${1%%.*} >= 2 )); }
+  # tools_form <serena>: true when it takes --agent-interface, as 2.1.0 does.
+  # serena 1.x has no such option. The program is asked, not its version number.
+  tools_form() { [[ "$("$1" start-mcp-server --help </dev/null 2>/dev/null)" == *--agent-interface* ]]; }
+  # old_why: what keeps the serena on PATH from the kit's registration.
+  old_why() {
+    local have
+    have="$(serena_version)"
+    if [[ -z "$have" ]]; then
+      echo "could not read the version of $(command -v serena), so it may be a serena 1.x"
+    else
+      echo "serena $have has no --agent-interface option"
+    fi
+  }
+  if command -v uv >/dev/null 2>&1; then
+    fix="Upgrade it (uv tool install --force $SERENA_SRC) and run the installer again"
+  else
+    fix="Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then upgrade serena (uv tool install --force $SERENA_SRC) and run the installer again"
+  fi
+  upgraded=0 uv_bin="" after=""
   if ! command -v serena >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
-      log "installing serena @ $SERENA_REF"
-      uv tool install --quiet "git+https://github.com/oraios/serena@${SERENA_REF}" || warn "serena install failed"
+      log "installing $target"
+      if ! uv tool install --quiet "$SERENA_SRC"; then
+        warn "serena install failed"
+      elif ! command -v serena >/dev/null 2>&1; then
+        # --quiet hides uv's own notice that its bin folder is not on PATH.
+        uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+        warn "serena: uv installed it in ${uv_bin:-the folder that uv tool dir --bin names}, which is not on PATH, so it is not registered; put that folder on PATH and run the installer again"
+      fi
     else
       warn "serena: uv not found (curl -LsSf https://astral.sh/uv/install.sh | sh); skipping"
     fi
+  elif ! tools_form serena && command -v uv >/dev/null 2>&1; then
+    uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+    if [[ -n "$uv_bin" && -x "$uv_bin/serena" ]] && tools_form "$uv_bin/serena"; then
+      upgraded=1 # uv's own serena is new already; another one comes first on PATH
+    else
+      log "$(old_why); upgrading to $target"
+      serena_2 "$(serena_version)" ||
+        log "serena 2 rewrites each registered project's .serena/project.yml on its first start; a serena before 1.7.0 cannot read them afterwards"
+      if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1 after=" after the upgrade"; else warn "serena upgrade failed"; fi
+    fi
   fi
   if command -v serena >/dev/null 2>&1; then
+    # The tools interface: one MCP tool per operation, as before serena 2. Its
+    # default for a new config, REPL, runs Python inside the server, out of
+    # reach of bash-guard.py and the sandbox; settings.json denies that tool.
+    SERENA_ARGS=(start-mcp-server --context claude-code --project-from-cwd)
+    if tools_form serena; then
+      SERENA_ARGS+=(--agent-interface tools)
+    elif [[ "$upgraded" == 1 ]]; then
+      # A serena that uv did not install (pip, pipx) in a folder before uv's.
+      have="$(serena_version)"
+      warn "serena ${have:+$have }is still first on PATH ($(command -v serena))$after: registering it without --agent-interface tools. uv put serena 2 in ${uv_bin:-the folder that uv tool dir --bin names}; put that folder first on PATH or remove the older serena, then run the installer again"
+    else
+      warn "$(old_why); registering it without --agent-interface tools. $fix"
+    fi
     CJ="$HOME/.claude.json"
     [[ -f "$CJ" ]] && cp -p "$CJ" "$CJ.bak-$TS"
-    python3 -I - "$CJ" <<'PY'
+    python3 -I - "$CJ" "${SERENA_ARGS[@]}" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 try:
@@ -559,7 +789,7 @@ if not isinstance(data, dict) or not isinstance(data.setdefault("mcpServers", {}
 data["mcpServers"]["serena"] = {
     "type": "stdio",
     "command": "serena",
-    "args": ["start-mcp-server", "--context", "claude-code", "--project-from-cwd"],
+    "args": sys.argv[2:],
 }
 tmp = p + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
@@ -573,11 +803,12 @@ fi
 
 # ---------- global git hooks ----------
 GH="$CLAUDE_HOME/git-hooks"
+GH_Q="$(printf %q "$GH")" # the path as a shell reads it, for a line to paste
 CUR="$(git config --global --get core.hooksPath || true)"
 if [[ "$CUR" == "$GH" ]]; then
   log "git: core.hooksPath already $GH"
 elif [[ -n "$CUR" ]]; then
-  warn "git: global core.hooksPath is $CUR; left alone. To use the kit hooks: git config --global core.hooksPath $GH"
+  warn "git: global core.hooksPath is $CUR; left alone. To use the kit hooks: git config --global core.hooksPath $GH_Q"
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
@@ -586,7 +817,7 @@ else
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
   else
-    log "git: global hooks not enabled (enable later: git config --global core.hooksPath $GH)"
+    log "git: global hooks not enabled (enable later: git config --global core.hooksPath $GH_Q)"
   fi
 fi
 # A repo with its own local core.hooksPath (husky, pre-commit, ...) overrides the global one.

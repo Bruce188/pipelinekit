@@ -997,7 +997,7 @@ def test_the_docs_name_the_fallback_agents(rel):
 )
 def test_another_home_is_absolute_and_stays_set(rel):
     text = plain(rel)
-    assert "as long as it is an absolute path" in text
+    assert "The folder must be an absolute path" in text
     assert (
         "Keep CLAUDE_HOME set in the environment the session runs in; the helper "
         "reads the user-level switch lines from $CLAUDE_HOME/CLAUDE.md, else from "

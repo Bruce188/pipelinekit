@@ -126,10 +126,8 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                if hook_command:
-                    first = hook_command.program(cmd or "")
-                else:
-                    first = ((cmd or "").split() or [""])[0]
+                # an entry with "args" runs its command whole, without a shell
+                first = hook_command.entry(h)[0] if hook_command else hook_program(h)
                 first = os.path.expanduser(first)
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
@@ -366,7 +364,8 @@ def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:
 
 def drift_files(c: Check, files: dict) -> None:
     missing: dict[str, list[str]] = {}
-    changed, same = [], 0
+    changed, lost, same = [], [], 0
+    exe = set(as_list(as_dict(c.manifest).get("executable")))
     gone = tuple(os.path.dirname(b) + "/" for b in c.broken if b.endswith("/SKILL.md"))
     odd = [rel for rel in files if not SAFE_REL.fullmatch(rel)]
     if odd:
@@ -384,7 +383,11 @@ def drift_files(c: Check, files: dict) -> None:
         if not os.path.isfile(c.path(rel)):
             if rel not in c.broken:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
-        elif not digest or sha256(c.path(rel)) != digest:
+            continue
+        # A hook that cannot start is already a failure of the install section.
+        if rel in exe and rel not in c.broken and not runnable(c.path(rel)):
+            lost.append(rel)
+        if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)
         else:
             same += 1
@@ -399,6 +402,16 @@ def drift_files(c: Check, files: dict) -> None:
             "warn",
             f"changed since install: {names(changed)} "
             "(fine if you edited them; the installer restores the kit's copy)",
+        )
+    if lost:
+        fix = "chmod +x " + " ".join(shlex.quote(c.path(rel)) for rel in lost)
+        c.add(
+            "drift",
+            "warn",
+            f"lost the executable bit since install: {names(lost)} "
+            "(still runs when started with python3)",
+            # a fix the report would shorten or change names the installer instead
+            fix=fix if clean(fix) == fix else repair_hint(c),
         )
     if same:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
@@ -495,6 +508,8 @@ SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
 
 
 SIZE_CHECK = "hooks/filesize.py"
+# The skills the installer writes another CLAUDE_HOME into.
+HOME_SKILLS = ("skills/judge-loop/SKILL.md", "skills/ship/SKILL.md")
 
 
 def sizes_not_checked(c: Check, what: str, e: BaseException) -> None:
@@ -536,6 +551,9 @@ def check_file_sizes(c: Check, files: dict) -> None:
     if fs is None:
         return
     vendored = f"skills/{DESIGN_SKILL}/"
+    # In another home the installer writes it into these skills in place of
+    # ~/.claude/; they are measured as the kit ships them.
+    other = None if same_path("~/.claude", c.home) else c.home.rstrip("/") + "/"
     try:
         patterns = fs.compile_patterns(fs.DEFAULT_EXEMPT)
         limit = f"{fs.MAX_LINES:,} lines and {fs.MAX_BYTES:,} bytes"
@@ -547,9 +565,12 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             try:
                 with open(c.path(rel), "rb") as f:
-                    size = fs.measure(f.read())
+                    blob = f.read()
             except OSError:
                 continue  # a missing file is reported as missing
+            if other and rel in HOME_SKILLS:
+                blob = blob.replace(os.fsencode(other), b"~/.claude/")
+            size = fs.measure(blob)
             counted += 1
             if fs.over(size):
                 big.append(f"{rel} ({size[0]:,} lines, {size[1]:,} bytes)")

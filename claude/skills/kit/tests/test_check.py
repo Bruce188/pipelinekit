@@ -4,6 +4,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -87,6 +88,55 @@ def test_hook_not_executable(kit):
     rc, out = check(kit)
     assert rc == 1
     assert "[fail] hook not executable: block-bare-repo-markers.py" in out
+    assert "lost the executable bit" not in out  # one line for one problem
+
+
+def test_skill_script_that_lost_its_executable_bit_is_a_warning(kit):
+    (kit["home"] / "skills" / "ship" / "ship.py").chmod(0o644)
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[warn] lost the executable bit since install: skills/ship/ship.py" in out, (
+        out
+    )
+    ship = shlex.quote(str(kit["home"] / "skills" / "ship" / "ship.py"))
+    assert f"fix: chmod +x {ship}" in out
+    assert "Result: working, 1 warning" in out
+
+
+def test_a_chmod_fix_too_long_to_show_names_the_installer(kit):
+    scripts = [
+        "kit/check.py",
+        "kit/update.py",
+        "ship/ship.py",
+        "judge-loop/loop.py",
+        "garden/garden.py",
+    ]
+    paths = [kit["home"] / "skills" / rel for rel in scripts]
+    for path in paths:
+        path.chmod(0o644)
+    chmod = "chmod +x " + " ".join(shlex.quote(str(p)) for p in paths)
+    assert len(chmod) > 300  # the report would cut it short
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "lost the executable bit since install" in out, out
+    script = shlex.quote(str(REPO / "scripts" / "install.sh"))
+    assert f"fix: bash {script} --git-hooks --no-serena" in out, out
+    assert "chmod +x" not in out
+
+
+def test_quick_check_leaves_the_skill_scripts_alone(kit):
+    (kit["home"] / "skills" / "kit" / "check.py").chmod(0o644)
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert "lost the executable bit" not in out
+
+
+def test_manifest_without_modes_compares_none(kit):
+    edit_json(kit, "pipelinekit/manifest.json", lambda m: m.pop("executable"))
+    (kit["home"] / "skills" / "ship" / "ship.py").chmod(0o644)
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "lost the executable bit" not in out
 
 
 @pytest.mark.parametrize("mode", [(), ("--quick",)])
@@ -165,6 +215,21 @@ def test_kit_file_over_the_size_limit_warns(kit):
     i = next(n for n, line in enumerate(lines) if f"over the {LIMIT}" in line)
     assert lines[i + 1] == "         fix: open an issue on the kit's repository"
     assert "Result: working, 2 warnings" in out
+
+
+def test_a_skill_that_names_another_home_is_measured_as_shipped(kit, tmp_path):
+    """The installer writes another home into the judge-loop skill in place of
+    ~/.claude/; only a file over the limit as the kit ships it warns."""
+    home = str(kit["home"])
+    line = "~/.claude/a ~/.claude/b ~/.claude/c\n"
+    skill = kit["home"] / "skills" / "judge-loop" / "SKILL.md"
+    skill.write_text((line * 1000).replace("~/.claude/", home + "/"))
+    oversize(kit["home"] / "skills" / "deploy" / "SKILL.md")
+    rc, out = check(kit, env={"HOME": str(tmp_path)})
+    assert (
+        f"[warn] 1 kit file over the {LIMIT}: "
+        "skills/deploy/SKILL.md (1,501 lines, 9,006 bytes)\n"
+    ) in out, out
 
 
 NOT_CHECKED = "[warn] kit file sizes not checked: hooks/filesize.py "
@@ -338,6 +403,67 @@ def test_the_probe_never_stages_in_the_calling_repository(kit, tmp_path):
     assert not index.exists(), out
     assert "[pass] pre-commit: 2 probes as expected" in out, out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out, out
+
+
+@pytest.mark.parametrize(
+    ("rule", "home", "want"),
+    [
+        (
+            "Edit(~/.claude/settings.json)",
+            "/u/.claude",
+            "Edit(~/.claude/settings.json)",
+        ),
+        (
+            "Edit(~/.claude/settings.json)",
+            "/u/.claude/",
+            "Edit(~/.claude/settings.json)",
+        ),
+        ("Edit(~/.claude/hooks/**)", "/u/kit home", "Edit(~/kit home/hooks/**)"),
+        ("Edit(~/.claude/settings.json)", "/u", "Edit(~/settings.json)"),
+        ("Edit(~/.claude/config/**)", "/opt/kit", "Edit(//opt/kit/config/**)"),
+        ("Edit(~/.claude/config/**)", "/ux/kit", "Edit(//ux/kit/config/**)"),
+        ("Edit(~/.claude/config/**)", "/u/../opt/kit", "Edit(//opt/kit/config/**)"),
+        ("Edit(~/.claude/a)", "/opt/k*t[1]?", "Edit(//opt/k\\*t\\[1]\\?/a)"),
+        ("Edit(~/.claude/a)", "/u/a\\b", "Edit(~/a\\\\b/a)"),
+        ("Edit(~/.gitconfig)", "/opt/kit", "Edit(~/.gitconfig)"),
+        ("Edit(~/.claudex/a)", "/opt/kit", "Edit(~/.claudex/a)"),
+        ("Bash(git push *--force*)", "/opt/kit", "Bash(git push *--force*)"),
+    ],
+)
+def test_a_path_rule_names_the_home(monkeypatch, rule, home, want):
+    monkeypatch.setenv("HOME", "/u")
+    assert check_py.home_rule(rule, home) == want
+
+
+def test_a_path_rule_outside_a_home_that_is_the_root(monkeypatch):
+    monkeypatch.setenv("HOME", "/")
+    rule = "Edit(~/.claude/config/**)"
+    assert check_py.home_rule(rule, "/opt/kit") == "Edit(//opt/kit/config/**)"
+
+
+def test_a_linked_home_has_its_rules_for_both_paths(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", "/u")
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    real = os.path.realpath(tmp_path / "real")
+    assert check_py.home_rules("Edit(~/.claude/a)", str(tmp_path / "link")) == [
+        f"Edit(/{tmp_path}/link/a)",
+        f"Edit(/{real}/a)",
+    ]
+    assert check_py.home_rules("Edit(~/.claude/a)", real) == [f"Edit(/{real}/a)"]
+
+
+def test_the_kit_rules_name_another_home(monkeypatch):
+    monkeypatch.setenv("HOME", "/u")
+    kit = check_py.kit_settings(str(REPO), "/opt/kit home")
+    rules = kit["deny"] + kit["ask"]
+    assert "Edit(//opt/kit home/settings.json)" in kit["ask"]
+    assert "Edit(//opt/kit home/hooks/**)" in kit["ask"]
+    assert not [r for r in rules if "~/.claude" in r]
+    default = check_py.kit_settings(str(REPO), "/u/.claude")
+    tmpl = json.loads((REPO / "claude/config/settings.template.json").read_text())
+    assert default["ask"] == tmpl["permissions"]["ask"]
+    assert default["deny"] == tmpl["permissions"]["deny"]
 
 
 def test_a_missing_module_stops_the_check_with_one_line(tmp_path):
@@ -545,6 +671,13 @@ def test_damaged_manifest_does_not_crash_the_checker(kit):
     assert "check failed" not in out
 
 
+def test_manifest_with_modes_that_are_not_names(kit):
+    edit_json(kit, "pipelinekit/manifest.json", lambda m: m.update(executable=5))
+    rc, out = check(kit)
+    assert rc == 1, out
+    assert "install manifest damaged (executable is not a list of names)" in out
+
+
 # ---------------------------------------------------------------- probes
 
 
@@ -623,8 +756,8 @@ def test_hook_entry_removed_from_settings(kit):
     assert f"{wired} Bash -> bash-guard.py fetch curl" in out
 
 
-def test_deny_rule_removed(kit):
-    rule = "Read(.env.*)"
+@pytest.mark.parametrize("rule", ["Read(.env.*)", "mcp__serena__serena_repl"])
+def test_deny_rule_removed(kit, rule):
     edit_json(kit, "settings.json", lambda d: d["permissions"]["deny"].remove(rule))
     rc, out = check(kit, "--quick")
     assert rc == 1
@@ -853,6 +986,18 @@ def test_manifest_describes_the_install(kit):
     ):
         assert rel in files
     assert all(files.values()), "a file was listed but not installed"
+    assert not any("/tests/" in rel for rel in files), "a test file is listed"
+    exe = m["executable"]
+    for rel in (
+        "hooks/bash-guard.py",
+        "git-hooks/pre-push",
+        "skills/kit/check.py",
+        "skills/ship/ship.py",
+        "skills/judge-loop/loop.py",
+    ):
+        assert rel in exe
+    assert set(exe) <= set(files)
+    assert not any(rel.endswith("/SKILL.md") for rel in exe)
     assert not any(
         "__pycache__" in rel or "/tests/" in rel
         for rel in files
@@ -915,20 +1060,12 @@ def test_the_tests_of_a_listed_skill_are_no_kit_files(tmp_path, monkeypatch):
         (src / "skills" / rel).write_text("")
     repo = str(tmp_path / "repo")
     skills = [f for f in check_py.kit_files(repo) if f.startswith("skills/")]
+    # No tests/ folder is installed, at any depth, as the installer drops them.
     assert skills == [
         "skills/docs-writer/SKILL.md",
-        "skills/docs-writer/tests/test_render.sh",
         "skills/judge-loop/SKILL.md",
         "skills/judge-loop/loop.py",
-        "skills/judge-loop/lib/tests/kept.py",
     ]
-
-
-def test_skills_without_tests_match_the_installer():
-    text = (REPO / "scripts" / "install.sh").read_text()
-    listed = re.search(r"^NO_TESTS_SKILLS=\(([^)]*)\)", text, re.M).group(1).split()
-    assert listed == list(check_py.NO_TESTS_SKILLS)
-    assert set(listed) <= set(check_py.KIT_SKILLS)
 
 
 def test_agent_list_matches_the_repo_and_the_installer():

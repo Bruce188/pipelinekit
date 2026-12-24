@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Upgrading from 0.0.1</title>
-<meta name="description" content="How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude."><style>
+<meta name="description" content="How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude. The serena 2 section covers the move from serena 1.x."><style>
 /* === Reset + variables === */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
@@ -619,6 +619,7 @@ footer {
     <ul>
       <li class="lvl-2"><a href="#what-was-removed">What was removed</a></li>
       <li class="lvl-2"><a href="#upgrade-steps">Upgrade steps</a></li>
+      <li class="lvl-2"><a href="#serena-2">serena 2</a></li>
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
       <li class="lvl-2"><a href="#rolling-back">Rolling back</a></li>
@@ -629,7 +630,7 @@ footer {
     <header class="page-header">
       <span class="diataxis-chip diataxis-how-to">how-to</span>
       <h1>Upgrading from 0.0.1</h1>
-      <p class="description">How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude.</p>
+      <p class="description">How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude. The serena 2 section covers the move from serena 1.x.</p>
       <div class="page-meta"></div>
     </header>
 
@@ -775,6 +776,56 @@ are left.</p>
 </code></pre></div>
 
 <p>In a Claude Code session, <code>/kit</code> gives the same report.</p>
+<h2 id="serena-2">serena 2</h2>
+<p>The installer pins serena 2.1.0. It keeps the serena on your <code>PATH</code> when
+<code>serena start-mcp-server --help</code> names <code>--agent-interface</code>, the option the kit
+registers it with. Any other serena (a 1.x, or a 2.0 without that option) it
+reinstalls over the old one with
+<code>uv tool install</code> and says so. Without <code>uv</code> it warns once: install <code>uv</code>, then
+run the upgrade command it prints, and run the installer again. A serena it
+could not upgrade stays registered without <code>--agent-interface tools</code>. So does
+a serena 1.x that <code>uv</code> did not install (with pip or pipx, say) in a folder that
+comes before <code>uv</code>'s on your <code>PATH</code>: the installer names it and the folder where
+<code>uv</code> put serena 2. Put that folder first on <code>PATH</code>, or remove the older serena,
+and run the installer again.</p>
+<p><code>uv tool install</code> pins serena's commit, not the packages serena needs: it
+resolves them afresh on every install and does not read serena's <code>uv.lock</code>.</p>
+<p>serena 2 writes <code>language_servers:</code> in a project's <code>.serena/project.yml</code>, where
+older 1.x releases expect <code>languages:</code>. On its first start it rewrites the file
+of every project it knows, not only the one it opens. serena 1.7.0 reads such
+a file; one before it, such as the 1.5.4.dev0 at the commit below, stops on it
+with <code>KeyError: 'languages'</code> (Claude Code shows <code>Connection closed</code>). The
+change goes one way. To use such a file with an older 1.x again, add a
+<code>languages:</code> list to it:</p>
+<div class="codehilite"><pre><span></span><code><span class="nt">languages</span><span class="p">:</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python</span>
+</code></pre></div>
+
+<p>To stay on serena 1.x, run the installer with <code>--no-serena</code>: it leaves your
+serena and its registration as they are. To go back after the upgrade, run
+<code>uv tool uninstall serena-agent</code>, then
+<code>uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0</code>,
+remove <code>"--agent-interface"</code> and <code>"tools"</code> from <code>mcpServers.serena.args</code> in
+<code>~/.claude.json</code>, and add the <code>languages:</code> list above to each project's file.
+Install with <code>--no-serena</code> from then on, or the next install upgrades serena
+again. The <code>~/.claude.json.bak-&lt;stamp&gt;</code> the installer made is a last resort
+only: it is the whole file as it was at install time, so restoring it drops
+every change Claude Code made to it since, such as project settings, MCP
+servers you added and the folders you trusted.</p>
+<p>A project <code>.mcp.json</code> that runs serena without a pinned commit
+(<code>uvx --from git+https://github.com/oraios/serena ...</code>) fetches the newest
+serena and starts that migration. Pin it as <code>.mcp.json.template</code> does.</p>
+<p>The kit registers serena with <code>--agent-interface tools</code>: one MCP tool per
+operation, as in 1.x. A new serena 2 config defaults to the <code>REPL</code> interface,
+whose <code>serena_repl</code> tool runs Python inside the MCP server, where neither
+<code>bash-guard.py</code> nor the sandbox sees it. The flag overrides serena's global
+setting while that server runs and stores nothing: the
+<code>~/.serena/serena_config.yml</code> that serena writes keeps
+<code>agent_interface: REPL</code>. An <code>agent_interface:</code> line in a project's <code>.serena/project.yml</code>
+comes first, so a repository you clone with <code>agent_interface: REPL</code> in that
+file would get <code>serena_repl</code>. The kit's <code>settings.json</code> denies that tool
+(<code>mcp__serena__serena_repl</code> in <code>permissions.deny</code>), and a deny rule holds in
+bypass mode too.</p>
 <h2 id="file-size-limit">File size limit</h2>
 <p>The global <code>pre-commit</code> hook now refuses a commit that adds a hand-written
 file over 1,500 lines or 50,000 bytes, or that takes a file past that, in
