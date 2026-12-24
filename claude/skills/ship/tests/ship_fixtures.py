@@ -99,6 +99,9 @@ elif kind == ["pr", "merge"]:
     if state.get("on_merge"):
         import subprocess
         subprocess.run(state["on_merge"], check=True)
+elif kind == ["pr", "list"] and "--head" in args and "all" in args:
+    pr = state.get("pr")
+    print(json.dumps([pr] if pr and pr["headRefName"] in args else []))
 elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
@@ -128,12 +131,20 @@ elif kind == ["issue", "list"]:
     print(json.dumps(state.get("owner_issues", [])))
 elif kind == ["issue", "comment"]:
     print("https://github.com/o/r/issues/8#issuecomment-1")
-elif kind == ["issue", "create"]:
+elif kind == ["issue", "create"] and "--assignee" in args:  # the owner issue
     if state.get("create_error"):
         sys.exit(state["create_error"])
     print("https://github.com/o/r/issues/99")
 elif kind == ["pr", "list"] and "--label" in args and "needs-owner" in args:
     print(json.dumps(state.get("waiting", [])))
+elif kind == ["pr", "list"] and "--base" in args and "open" in args:
+    print(json.dumps(state.get("stacked", [])))
+elif kind == ["pr", "edit"] and "--base" in args:
+    if state.get("edit_error"):
+        sys.exit(state["edit_error"])
+elif kind == ["pr", "update-branch"]:
+    if state.get("update_error"):
+        sys.exit(state["update_error"])
 elif kind == ["pr", "edit"]:
     if state.get("edit_error"):
         sys.exit(state["edit_error"])
@@ -141,6 +152,39 @@ elif kind == ["pr", "edit"]:
         body = f.read()
     with open(os.path.join(d, "edits.jsonl"), "a") as f:
         f.write(json.dumps({"number": args[2], "body": body}) + "\n")
+elif kind == ["issue", "create"]:
+    issues = state.setdefault("issues", {})
+    n = max([100, *map(int, issues)]) + 1
+    issues[str(n)] = "OPEN"
+    with open(os.path.join(d, "state.json"), "w") as f:
+        json.dump(state, f)
+    print(f"https://github.com/o/r/issues/{n}")
+elif kind == ["issue", "view"] and args[-2:] == ["--json", "body"]:
+    if state.get("body_error"):
+        sys.exit(state["body_error"])
+    body = state.get("bodies", {}).get(args[2], "- [ ] it works")
+    print(json.dumps({"body": body}))
+elif kind == ["run", "list"]:
+    if state.get("run_error"):
+        sys.exit(state["run_error"])
+    branch = args[args.index("--branch") + 1]
+    runs = state.get("runs", {})
+    if branch in runs:
+        print(json.dumps(runs[branch]))
+        sys.exit()
+    import subprocess
+    def git(*more):
+        done = subprocess.run(["git", *more], capture_output=True, text=True)
+        return done.stdout.strip()
+    here = git("branch", "--show-current")
+    tip = "HEAD" if branch == here else "refs/remotes/origin/" + branch
+    sha = git("rev-parse", tip)
+    print(json.dumps([{"databaseId": 99, "headSha": sha, "status": "completed",
+                       "conclusion": "success", "url": "https://example.test/run/99"}]))
+elif kind == ["workflow", "run"]:
+    pass
+elif kind == ["pr", "list"] and "open" in args:
+    print(json.dumps(state.get("open_prs", [])))
 elif kind == ["issue", "view"]:
     if state.get("issue_error"):
         sys.exit(state["issue_error"])
@@ -155,7 +199,11 @@ elif kind == ["issue", "view"]:
         with open(counter, "w") as f:
             f.write(str(k + 1))
         value = value[min(k, len(value) - 1)]
-    print(json.dumps({"state": value}))
+    # Like gh: only the fields asked for; every issue carries a label, as the
+    # parent of a judge loop's follow-ups must.
+    issue = {"state": value, "labels": [{"name": "enhancement"}]}
+    fields = args[args.index("--json") + 1].split(",")
+    print(json.dumps({k: issue[k] for k in fields if k in issue}))
 elif kind == ["pr", "list"]:
     if state.get("list_error"):
         sys.exit(state["list_error"])
@@ -391,6 +439,20 @@ class Sandbox:
             self.git("add", "--", path)
             self.git("commit", "-q", "-m", "chore: edit")
             self.git("push", "-q", "origin", branch)
+        self.state()
+
+    def on_main(self, rel, text):
+        """Commit a file on main, push it and bring the branch up to date."""
+        self.git("checkout", "-q", "main")
+        path = self.work / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "--", rel)
+        self.git("commit", "-q", "-m", "docs: project rules")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", BRANCH)
+        self.git("merge", "-q", "--no-edit", "main")
+        self.git("push", "-q", "origin", BRANCH)
         self.state()
 
     def advance_base(self):

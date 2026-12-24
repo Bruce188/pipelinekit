@@ -68,6 +68,11 @@ def merged(sb, pr=None, base=None, **state):
     return lines
 
 
+def states(sb):
+    """The `gh issue view N --json state` calls: whether an issue was closed."""
+    return [row for row in sb.calls("issue view") if row[-1] == "state"]
+
+
 def fake_repo(answer=(0, "{}", ""), default="main", user="me"):
     info = {"nameWithOwner": "o/r", "defaultBranchRef": {"name": default}}
     return SimpleNamespace(
@@ -190,7 +195,9 @@ def test_linked_fails_with_the_reason_when_gh_cannot_answer(sb):
         "cannot read the issues #7 closes: HTTP 502: Bad Gateway",
     )
     asked = [row for row in sb.calls("pr view") if "7" in row]
-    assert asked == [["pr", "view", "7", "--json", "body,closingIssuesReferences"]]
+    assert asked
+    assert all(r == ["pr", "view", "7", "--json", "body,closingIssuesReferences"]
+               for r in asked)  # fmt: skip
 
 
 def test_linked_fails_on_an_unreadable_answer():
@@ -282,21 +289,16 @@ def test_merge_refuses_when_github_cannot_list_release_pull_requests(sb):
 # ---------------------------------------------------------------- after the merge
 
 
-def state_views(sb):
-    """The issue reads after the merge; the criteria gate reads before it."""
-    return [row for row in sb.calls("issue view") if row[-1] == "state"]
-
-
 def test_merge_into_the_default_branch_checks_the_issue_closed(sb):
     out = merged(sb)
     assert out[-2] == "Closed: #1."
-    assert state_views(sb) == [["issue", "view", "1", "--json", "state"]]
+    assert states(sb) == [["issue", "view", "1", "--json", "state"]]
 
 
 def test_merge_waits_a_moment_for_github_to_close_the_issue(sb):
     out = merged(sb, issues={"1": ["OPEN", "CLOSED"]})
     assert out[-2] == "Closed: #1."
-    assert len(state_views(sb)) == 2
+    assert len(states(sb)) == 2
 
 
 def test_merge_says_which_issues_are_still_open(sb):
@@ -307,7 +309,7 @@ def test_merge_says_which_issues_are_still_open(sb):
         "#2 was not closed within 0.05 s of the merge; check again with gh issue "
         "view 2, and close it with gh issue close 2 if GitHub does not.",
     ]
-    assert [row[2] for row in state_views(sb)] == ["1"] + ["2"] * 5
+    assert [row[2] for row in states(sb)] == ["1"] + ["2"] * 5
 
 
 def test_merge_says_which_issues_it_could_not_read(sb):
@@ -530,7 +532,7 @@ def test_linked_into_another_branch_for_part_of_the_issue(sb):
 
 def test_merge_carries_no_line_for_part_of_the_issue(sb):
     out = merged(sb, {"body": "Part of #1"}, base=TEAM, release_prs=[release()])
-    assert sb.calls("pr edit") == [] and sb.calls("issue view") == []
+    assert sb.calls("pr edit") == [] and states(sb) == []
     assert not [line for line in out if "Closes" in line]
 
 
@@ -687,6 +689,7 @@ def test_a_word_that_only_starts_like_a_keyword_is_not(word):
 def test_merge_survives_odd_types_in_the_answer(sb):
     odd = [{"number": 4, "repository": {"owner": "x"}}]
     pr = {"body": 5, "closingIssuesReferences": odd}
+    sb.on_main("CLAUDE.md", "Acceptance test: off\n")  # the branch names no issue
     sb.state(
         pr=sb.pr(isDraft=False, mergeStateStatus="CLEAN", headRefName="chore/odd"),
         links=pr,

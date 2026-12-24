@@ -18,6 +18,11 @@ def criteria(sb, body, comments=(), **over):
     sb.state(criteria={"1": {"body": body, "comments": list(comments)}}, **over)
 
 
+def criteria_reads(sb):
+    """The issues the criteria gate read; the tested gate reads their bodies too."""
+    return [row[2] for row in sb.calls("issue view") if "author,body,comments" in row]
+
+
 def comment(login, body):
     return {"author": {"login": login}, "body": body}
 
@@ -130,7 +135,7 @@ def test_part_of_an_issue_leaves_its_criteria_open(sb):
     )
     found = gate(sb, "criteria")
     assert found["state"] == "pass" and "#2" in found["detail"]
-    assert [row[2] for row in sb.calls("issue view")] == ["2"]
+    assert criteria_reads(sb) == ["2"]
 
 
 @pytest.mark.parametrize(
@@ -164,7 +169,7 @@ def test_into_another_branch_the_branch_and_body_issues_count(sb, body, state, r
     )
     found = gate(sb, "criteria")
     assert found["state"] == state, found
-    assert [row[2] for row in sb.calls("issue view")] == read
+    assert criteria_reads(sb) == read
     if not read:
         assert found["detail"].startswith("part of #1")
 
@@ -216,6 +221,43 @@ def test_an_issue_for_another_item_does_not_count(sb):
     found = gate(sb, "judged")
     assert found["state"] == "fail"
     assert "[general G2])" in found["detail"]
+
+
+def test_an_issue_the_loop_recorded_counts(sb):
+    """`leftovers --file` and `settle --issue N` keep the number in the record."""
+    sb.judged(items={"general:G2": {**item(), "issue": 31}})
+    assert gate(sb, "judged")["state"] == "pass"
+
+
+def test_an_owner_row_settled_done_needs_no_issue(sb):
+    closed = {"open": False, "kind": "should", "settled": {"raised_again": 0}}
+    row = "- r1 [security S1] owner: the user picks the cipher\n"
+    sb.judged(items={"security:S1": closed})
+    notes(sb, "changes.md", row)
+    assert gate(sb, "judged")["state"] == "fail"
+    done = {**closed, "settled": {"raised_again": 0, "done": True}}
+    sb.judged(items={"security:S1": done})
+    assert gate(sb, "judged")["state"] == "pass"
+
+
+def test_a_later_item_needs_an_issue_until_done(sb):
+    later = {"role": "general", "id": "L1", "done": False, "decided": False}
+    sb.judged(later=[later])
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[general L1]" in found["detail"]
+    sb.judged(later=[{**later, "issue": 32}])
+    assert gate(sb, "judged")["state"] == "pass"
+    sb.judged(later=[{**later, "done": True}])
+    assert gate(sb, "judged")["state"] == "pass"
+
+
+def test_a_followup_row_needs_its_issue(sb):
+    sb.judged()
+    notes(sb, "changes.md", "- followup: retry the upload\n")
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "followup row: " in found["detail"]
+    notes(sb, "changes.md", "- followup: retry the upload (#41)\n")
+    assert gate(sb, "judged")["state"] == "pass"
 
 
 # ---------------------------------------------------------------- parked findings
@@ -325,7 +367,7 @@ def test_a_finding_not_fixed_stays_parked(sb):
 # ---------------------------------------------------------------- owner stops
 
 
-@pytest.mark.parametrize("outcome", ["blocked", "ask"])
+@pytest.mark.parametrize("outcome", ["blocked", "ask", "spent"])
 def test_a_judge_stop_leaves_the_findings_for_the_owner(sb, outcome):
     sb.passed()
     sb.judged(

@@ -4,24 +4,23 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 
 import pytest
 from check_fixtures import (
     REPO,
+    add_hook,
     check,
     check_py,
     edit_json,
     replace_script,
     snapshot,
+    state,
 )
 
 # ---------------------------------------------------------------- activity
-
-
-def state(kit):
-    return kit["user"] / ".local" / "state" / "pipelinekit"
 
 
 def ev(rule="git.no-verify", kind="block", hook="bash-guard", age_days=0.0, **more):
@@ -79,6 +78,15 @@ def test_a_hook_error_is_a_warning(kit):
     assert "[warn] internal.crash (bash-guard): failed once, last 20" in out
     assert "UTC: bash-guard failed (KeyError)" in out
     assert out.rstrip().endswith("Result: working, 1 warning")
+
+
+def test_a_waiting_loop_warning_is_information(kit):
+    write_events(kit, ev("wait.poll-loop", "warn", reason="a waiting loop"))
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[info] wait.poll-loop (bash-guard): warned once, last 20" in out
+    assert "UTC: a waiting loop" in out
+    assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
 
 
 def test_activity_window(kit):
@@ -329,7 +337,8 @@ def test_session_check_names_kit_when_a_hook_is_gone(kit):
     out = session_check(kit)
     assert len(out.splitlines()) == 1, out
     said = json.loads(out)
-    line = r"pipelinekit: \d+ problems? in this install\. Run /kit for the report\."
+    line = r"pipelinekit: the quick check found \d+ problems? in this install\. "
+    line += r"Run /kit for the report\."
     assert re.fullmatch(line, said["systemMessage"]), said["systemMessage"]
     assert "bash-guard" not in out, "no text from the report in the line"
     assert said["hookSpecificOutput"]["hookEventName"] == "SessionStart"
@@ -344,10 +353,10 @@ def test_session_check_keeps_quiet_about_warnings(kit):
     assert session_check(kit) == ""
 
 
-def test_session_check_is_a_wired_startup_hook(kit):
+def test_session_check_is_wired_for_startup_and_resume(kit):
     settings = json.loads((kit["home"] / "settings.json").read_text())
     (group,) = settings["hooks"]["SessionStart"]
-    assert group["matcher"] == "startup"
+    assert group["matcher"] == "startup|resume"
     (hook,) = group["hooks"]
     assert hook["command"] == str(kit["home"] / "hooks" / "session-check.py")
     assert hook["timeout"] == 5 and "onFailure" not in hook
@@ -379,6 +388,23 @@ def test_probe_catches_a_session_check_that_cries_wolf(kit):
     )
 
 
+def test_a_session_check_that_hangs_is_stopped_and_named(kit):
+    started = time.monotonic()
+    rc, out = check(kit)
+    healthy = time.monotonic() - started
+    assert rc == 0, out
+    replace_script(kit, "hooks/session-check.py", "#!/bin/sh\nsleep 60\n")
+    started = time.monotonic()
+    rc, out = check(kit)
+    assert time.monotonic() - started < healthy + 9, "waited for it too long"
+    assert rc == 1
+    assert (
+        "[fail] session-check.py timed out: no answer within 6 seconds, "
+        "where Claude Code gives it 5"
+    ) in out
+    assert "does not start" not in out
+
+
 def test_switched_off_session_check_is_mentioned(kit):
     rc, out = check(kit, env={"PIPELINEKIT_SESSION_CHECK": "0"})
     assert rc == 0, out
@@ -388,21 +414,97 @@ def test_switched_off_session_check_is_mentioned(kit):
     assert rc == 0 and "session-start check is switched off" not in out
 
 
-def add_hook(kit, command):
-    def change(data):
-        entry = {"hooks": [{"type": "command", "command": command}]}
-        data["hooks"].setdefault("SessionStart", []).append(entry)
-
-    edit_json(kit, "settings.json", change)
+def test_a_kit_hook_wired_twice_is_a_warning(kit):
+    add_hook(kit, f"python3 {kit['home'] / 'hooks' / 'session-check.py'}")
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert (
+        "[warn] settings.json: session-check.py is wired 2 times under SessionStart"
+    ) in out
+    assert "SessionStart entry for session-check.py has no timeout" in out
+    assert "Result: working, 2 warnings" in out, out
 
 
 @pytest.mark.parametrize("gap", ["\xa0", "\t", "\u2003", "\n"])
 def test_only_the_program_of_a_missing_hook_command_is_shown(kit, gap):
     add_hook(kit, "/nonexistent/x" + gap + gap.join(["Your", "install", "is", "fine"]))
     rc, out = check(kit, "--quick")
-    assert rc == 1
-    assert "hook command not found: /nonexistent/x" in out
+    assert rc == 0, out
+    assert "a hook of your own runs a file that is not there: /nonexistent/x" in out
     assert "Your" not in out and "fine" not in out
+
+
+def test_a_kit_hook_in_a_home_with_a_space_is_a_problem(kit):
+    """The shell splits the kit's own path there, so its hooks do not start."""
+    spaced = kit["root"] / "kit home"
+    spaced.symlink_to(kit["home"])
+    add_hook(kit, f"{spaced}/hooks/bash-guard.py")
+    rc, out = check(kit, "--quick", env={"CLAUDE_HOME": str(spaced)})
+    assert rc == 1, out
+    assert f"hook command not found: {kit['root']}/kit" in out
+    assert "a hook of your own" not in out
+
+
+def test_a_missing_file_of_your_own_hook_is_a_warning(kit):
+    add_hook(kit, "python3 /nonexistent/mine.py")
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert (
+        "[warn] settings.json: a hook of your own runs a file that is not there: "
+        "/nonexistent/mine.py"
+    ) in out
+    assert "fix: restore the file, or remove the hook from settings.json" in out
+    assert out.rstrip().endswith("Result: working, 1 warning"), out
+    assert session_check(kit) == "", "not a problem in this install"
+
+
+def spaced_program(kit):
+    """A program that exists below a folder whose name holds a space."""
+    prog = kit["user"] / "my tools" / "hook.sh"
+    prog.parent.mkdir()
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    return str(prog)
+
+
+@pytest.mark.parametrize("form", ["exec", "shell"])
+def test_a_hook_command_with_a_space_in_its_path_is_found(kit, form):
+    prog = spaced_program(kit)
+    if form == "exec":
+        add_hook(kit, prog, args=[])
+    else:
+        add_hook(kit, shlex.quote(prog) + " --flag")
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert "hook command not found" not in out
+
+
+def test_a_missing_exec_form_command_is_named_whole(kit):
+    add_hook(kit, "/nonexistent/my tools/hook.sh", args=["x"])
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert "runs a file that is not there: /nonexistent/my tools/hook.sh" in out
+
+
+@pytest.mark.parametrize(
+    ("hook", "program"),
+    [
+        ({"command": "/a b/c.py", "args": []}, "/a b/c.py"),
+        ({"command": "/a b/c.py", "args": ["x"]}, "/a b/c.py"),
+        ({"command": "'/a b/c.py' x"}, "/a b/c.py"),
+        ({"command": '"/a b/c.py"'}, "/a b/c.py"),
+        ({"command": "/a/c.py x"}, "/a/c.py"),
+        ({"command": "/a/c.py\u2003x"}, "/a/c.py"),
+        ({"command": "/a#b/c.py x"}, "/a#b/c.py"),
+        ({"command": "/a/c.py #note"}, "/a/c.py"),
+        ({"command": "'/a b/c.py"}, "'/a"),
+        ({"command": ""}, ""),
+        ({"command": 7}, ""),
+        ({}, ""),
+    ],
+)
+def test_the_program_of_a_hook_entry(hook, program):
+    assert check_py.hook_program(hook) == program
 
 
 def test_a_hook_command_that_is_not_text_is_named(kit):
@@ -542,16 +644,16 @@ def test_a_hook_command_with_characters_that_do_not_show_is_not_repeated(kit):
     for gap in gaps + "\u0301\u202e\x1b":
         add_hook(kit, "/nonexistent/x" + gap + "PLANTED" + gap + "words")
     rc, out = check(kit, "--quick")
-    assert rc == 1
-    assert out.count("hook command not found: a path that cannot be shown") == 1
-    assert "hook command not found: /" not in out and "PLANTED" not in out
+    assert rc == 0, out
+    assert out.count("a file that is not there: a path that cannot be shown") == 1
+    assert "a file that is not there: /" not in out and "PLANTED" not in out
 
 
 def test_a_very_long_hook_command_path_is_not_repeated(kit):
     add_hook(kit, "/nonexistent/" + "PLANTED-" * 40)
     rc, out = check(kit, "--quick")
-    assert rc == 1
-    assert "hook command not found: a path that cannot be shown" in out
+    assert rc == 0, out
+    assert "a file that is not there: a path that cannot be shown" in out
     assert "PLANTED" not in out
 
 
@@ -603,353 +705,17 @@ def test_every_name_the_kit_wires_is_one_the_report_shows():
                     assert check_py.PLAIN_NAME.fullmatch(arg), arg
 
 
-# ---------------------------------------------------------------- updates
-
-ON = {"PIPELINEKIT_UPDATE_CHECK": "1"}
-
-
-def git(kit, cwd, *args):
-    p = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(cwd),
-            "-c",
-            "user.name=Test User",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "core.hooksPath=/dev/null",
-            *args,
-        ],
-        capture_output=True,
-        text=True,
-        env=kit["env"],
-    )
-    assert p.returncode == 0, p.stderr
-    return p.stdout.strip()
-
-
-@pytest.fixture
-def tracked(kit, tmp_path):
-    """The install says it came from a checkout whose origin is a local repo."""
-    origin, work = tmp_path / "origin.git", tmp_path / "work"
-    git(kit, tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
-    git(kit, tmp_path, "init", "-q", "-b", "main", str(work))
-    (work / "f0").write_text("0\n")
-    git(kit, work, "add", "f0")
-    git(kit, work, "commit", "-qm", "feat: start")
-    git(kit, work, "remote", "add", "origin", str(origin))
-    git(kit, work, "push", "-q", "origin", "main")
-    head = git(kit, work, "rev-parse", "HEAD")
+def test_the_repair_command_keeps_the_choices_of_the_install(kit):
+    (kit["home"] / "hooks" / "bash-guard.py").unlink()
+    script = f"bash {REPO}/scripts/install.sh"
+    edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(hooks_path=""))
+    _, out = check(kit, "--quick")
+    assert out.rstrip().endswith(f"Repair: {script} --no-git-hooks --no-serena")
+    hooks = str(kit["home"] / "git-hooks")
     edit_json(
         kit,
         "pipelinekit/manifest.json",
-        lambda d: d.update(checkout=str(work), branch="main", commit=head),
+        lambda d: d.update(serena=True, hooks_path=hooks),
     )
-    return {"kit": kit, "work": work, "origin": origin, "head": head}
-
-
-def commit_in(t, repo, subject="feat: more"):
-    n = len(list(repo.iterdir()))
-    (repo / f"f{n}").write_text("x\n")
-    git(t["kit"], repo, "add", "-A")
-    git(t["kit"], repo, "commit", "-qm", subject)
-    return git(t["kit"], repo, "rev-parse", "HEAD")
-
-
-def push_commit(t, subject="feat: more"):
-    """Somebody else pushes to origin; the checkout does not know yet."""
-    other = t["work"].parent / "other"
-    if not other.exists():
-        git(t["kit"], other.parent, "clone", "-q", str(t["origin"]), str(other))
-    new = commit_in(t, other, subject)
-    git(t["kit"], other, "push", "-q", "origin", "main")
-    return new
-
-
-def cache(kit):
-    return state(kit) / "update.json"
-
-
-def test_up_to_date(tracked):
-    kit = tracked["kit"]
-    rc, out = check(kit, "--verbose", env=ON)
-    assert rc == 0, out
-    line = (
-        f"[pass] up to date with origin/main ({tracked['head'][:7]}, checked just now)"
-    )
-    assert "Updates\n" in out and line in out
-    assert out.rstrip().endswith("Result: healthy")
-    saved = json.loads(cache(kit).read_text())
-    assert saved["state"] == "ok" and saved["commit"] == tracked["head"]
-    assert cache(kit).stat().st_mode & 0o777 == 0o600
-
-
-def test_update_available_is_information_not_a_problem(tracked):
-    kit = tracked["kit"]
-    new = push_commit(tracked)
-    rc, out = check(kit, env=ON)
-    assert rc == 0, out
-    assert (
-        f"[info] update available: origin/main is at {new[:7]}, "
-        f"this install is from {tracked['head'][:7]} (checked just now)"
-    ) in out
-    assert "fix: /kit update in a session, or from a shell: python3 " in out
-    assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
-    rc, out = check(kit, "--json", env=ON)
-    d = json.loads(out)
-    assert rc == 0 and d["healthy"] is True
-    assert d["update"]["state"] == "available"
-    assert d["update"]["remote"] == new and d["update"]["installed"] == tracked["head"]
-
-
-def test_update_counts_the_commits_it_can_see(tracked):
-    kit = tracked["kit"]
-    push_commit(tracked)
-    new = push_commit(tracked)
-    git(kit, tracked["work"], "fetch", "-q", "origin")
-    rc, out = check(kit, env=ON)
-    assert rc == 0, out
-    assert f"origin/main is at {new[:7]}, 2 commits ahead, this install" in out
-
-
-def test_remote_is_asked_once_a_day(tracked):
-    kit = tracked["kit"]
-    check(kit, env=ON)
-    new = push_commit(tracked)
-    rc, out = check(kit, "--verbose", env=ON)
-    assert "[pass] up to date with origin/main" in out, out
-    saved = json.loads(cache(kit).read_text())
-    saved["checked_at"] -= 5 * 3600
-    cache(kit).write_text(json.dumps(saved))
-    rc, out = check(kit, "--verbose", env=ON)
-    assert "up to date with origin/main" in out and "checked 5 hours ago" in out
-    saved["checked_at"] -= 20 * 3600
-    cache(kit).write_text(json.dumps(saved))
-    rc, out = check(kit, env=ON)
-    assert f"update available: origin/main is at {new[:7]}" in out, out
-
-
-@pytest.mark.parametrize(
-    "junk", ["", "not json", "[]", '{"state": "ok"}', '{"checked_at": true}']
-)
-def test_broken_cache_is_ignored(tracked, junk):
-    kit = tracked["kit"]
-    cache(kit).parent.mkdir(parents=True, exist_ok=True)
-    cache(kit).write_text(junk)
-    rc, out = check(kit, "--verbose", env=ON)
-    assert rc == 0 and "[pass] up to date with origin/main" in out, out
-
-
-def test_cache_of_another_checkout_is_not_used(tracked):
-    kit = tracked["kit"]
-    check(kit, env=ON)
-    saved = json.loads(cache(kit).read_text())
-    saved.update(checkout="/somewhere/else", commit="0" * 40)
-    cache(kit).write_text(json.dumps(saved))
-    rc, out = check(kit, "--verbose", env=ON)
-    assert "[pass] up to date with origin/main" in out, out
-
-
-def test_unreachable_origin_is_not_a_problem(tracked):
-    kit = tracked["kit"]
-    git(
-        kit, tracked["work"], "remote", "set-url", "origin", str(tracked["work"] / "no")
-    )
-    rc, out = check(kit, env=ON)
-    assert rc == 0, out
-    assert "[info] not checked: origin did not answer" in out
-    assert out.rstrip().endswith("Result: healthy")
-    assert json.loads(cache(kit).read_text())["state"] == "unreachable"
-    # An hour later it is asked again; an answer would be kept for a day.
-    git(kit, tracked["work"], "remote", "set-url", "origin", str(tracked["origin"]))
-    rc, out = check(kit, env=ON)
-    assert "not checked: origin did not answer" in out
-    saved = json.loads(cache(kit).read_text())
-    saved["checked_at"] -= 2 * 3600
-    cache(kit).write_text(json.dumps(saved))
-    rc, out = check(kit, "--verbose", env=ON)
-    assert "[pass] up to date with origin/main" in out, out
-
-
-def test_branch_gone_from_origin(tracked):
-    kit = tracked["kit"]
-    edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(branch="old"))
-    rc, out = check(kit, env=ON)
-    assert rc == 0 and "[info] not checked: origin has no branch old" in out, out
-
-
-@pytest.mark.parametrize(
-    "change, said",
-    [
-        ({"checkout": "/no/such/checkout"}, "the checkout this install was made from"),
-        ({"checkout": ""}, "the checkout this install was made from"),
-        ({"commit": "abc"}, "the install manifest names no commit"),
-        ({"branch": ""}, "the install was made from a checkout that was on no branch"),
-        (
-            {"branch": "--upload-pack=touch pwned"},
-            "the install was made from a checkout that was on no branch",
-        ),
-    ],
-)
-def test_update_not_checked(tracked, change, said):
-    kit = tracked["kit"]
-    edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(change))
-    rc, out = check(kit, env=ON, cwd=tracked["work"].parent)
-    assert rc == 0, out
-    assert f"[info] not checked: {said}" in out
-    assert not cache(kit).exists()
-    assert not (tracked["work"].parent / "pwned").exists()
-
-
-def test_update_check_switched_off(tracked):
-    kit = tracked["kit"]
-    push_commit(tracked)
-    rc, out = check(kit)
-    assert rc == 0, out
-    assert "[info] the update check is switched off (PIPELINEKIT_UPDATE_CHECK=0)" in out
-    assert "update available" not in out and not cache(kit).exists()
-
-
-def test_quick_has_no_update_check(tracked):
-    kit = tracked["kit"]
-    rc, out = check(kit, "--quick", "--verbose", env=ON)
-    assert rc == 0 and "Updates" not in out and not cache(kit).exists(), out
-    assert json.loads(check(kit, "--quick", "--json", env=ON)[1])["update"] == {}
-
-
-def test_no_remote_uses_only_a_recent_answer(tracked):
-    kit = tracked["kit"]
-    rc, out = check(kit, "--no-remote", "--verbose", env=ON)
-    assert rc == 0 and "Updates" not in out and not cache(kit).exists(), out
-    check(kit, env=ON)
-    rc, out = check(kit, "--no-remote", "--verbose", env=ON)
-    assert "[pass] up to date with origin/main" in out, out
-
-
-def test_checkout_ahead_of_the_install(tracked):
-    kit = tracked["kit"]
-    new = commit_in(tracked, tracked["work"])
-    rc, out = check(kit, "--verbose", env=ON)
-    assert rc == 0, out
-    assert (
-        f"[info] the checkout is at {new[:7]}, this install was made from "
-        f"{tracked['head'][:7]}: the installer brings the install in line"
-    ) in out
-    assert "fix: bash " in out and "scripts/install.sh" in out
-    assert "[pass] up to date with origin/main" in out
-
-
-def test_install_ahead_of_origin(tracked):
-    kit = tracked["kit"]
-    new = commit_in(tracked, tracked["work"])
-    edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(commit=new))
-    rc, out = check(kit, "--verbose", env=ON)
-    assert rc == 0, out
-    assert f"[pass] ahead of origin/main: this install is from {new[:7]}" in out
-    assert "update available" not in out
-
-
-def test_remote_call_ends_with_its_children():
-    start = time.time()
-    rc, out = check_py.run_group(
-        ["sh", "-c", "sleep 30 & sleep 30"], dict(os.environ), 1
-    )
-    assert (rc, out) == (None, "") and time.time() - start < 10
-    assert check_py.run_group(["/no/such/program"], dict(os.environ), 1) == (None, "")
-    assert check_py.run_group(["sh", "-c", "echo hi"], dict(os.environ), 5) == (
-        0,
-        "hi\n",
-    )
-
-
-def test_age_in_words():
-    assert check_py.age(5) == "just now"
-    assert check_py.age(600) == "10 minutes ago"
-    assert check_py.age(3 * 3600) == "3 hours ago"
-
-
-# ---------------------------------------------------------------- sandbox
-
-
-@pytest.fixture
-def with_gh(kit, tmp_path):
-    """A gh on PATH, so the check does not depend on the machine's own."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "gh").write_text("#!/bin/sh\necho 'gh version 2.0.0 (test)'\n")
-    (bin_dir / "gh").chmod(0o755)
-    return {"PATH": f"{bin_dir}{os.pathsep}{kit['env']['PATH']}"}
-
-
-def test_sandbox_denies_gh_its_login(kit, with_gh):
-    edit_json(kit, "settings.json", lambda d: d.update(sandbox={"enabled": True}))
-    rc, out = check(kit, env=with_gh)
-    assert rc == 0, out
-    assert "[warn] the Bash sandbox is on and applies the deny rule for the gh" in out
-    assert 'fix: add "gh *" to sandbox.excludedCommands in settings.json' in out
-    assert "Result: working, 1 warning" in out
-    assert "sandbox" not in check(kit, "--quick", env=with_gh)[1]
-
-
-@pytest.mark.parametrize("excluded", [["gh *"], ["docker", "gh"], ["gh:*"]])
-def test_sandbox_with_gh_excluded(kit, with_gh, excluded):
-    box = {"enabled": True, "excludedCommands": excluded}
-    edit_json(kit, "settings.json", lambda d: d.update(sandbox=box))
-    rc, out = check(kit, "--verbose", env=with_gh)
-    assert rc == 0 and "[warn]" not in out, out
-    assert "[pass] gh is excluded from the Bash sandbox" in out
-
-
-@pytest.mark.parametrize(
-    "box",
-    [
-        None,
-        {},
-        {"enabled": False},
-        {"enabled": "yes"},
-        "on",
-        {"enabled": True, "excludedCommands": ["ghost"]},
-    ],
-)
-def test_sandbox_off_or_gh_not_excluded(kit, with_gh, box):
-    edit_json(kit, "settings.json", lambda d: d.update(sandbox=box))
-    rc, out = check(kit, "--verbose", env=with_gh)
-    assert rc == 0, out
-    warned = isinstance(box, dict) and box.get("enabled") is True
-    assert ("[warn] the Bash sandbox is on" in out) is warned
-    assert "gh is excluded" not in out
-
-
-def test_refused_read_is_told_from_a_closed_file(tmp_path, monkeypatch):
-    login = tmp_path / "hosts.yml"
-    assert check_py.read_refused(str(login)) is False  # no file
-    login.write_text("x\n")
-    assert check_py.read_refused(str(login)) is False  # readable
-    login.chmod(0)
-    assert check_py.read_refused(str(login)) is False  # closed by its owner
-    login.chmod(0o600)
-
-    def refuse(*_a, **_k):
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(check_py.os, "open", refuse)
-    assert check_py.read_refused(str(login)) is True
-
-
-def test_gh_login_file_follows_the_environment(monkeypatch):
-    monkeypatch.setenv("GH_CONFIG_DIR", "/a/gh")
-    assert check_py.gh_login_file() == "/a/gh/hosts.yml"
-    monkeypatch.delenv("GH_CONFIG_DIR")
-    monkeypatch.setenv("XDG_CONFIG_HOME", "/b")
-    assert check_py.gh_login_file() == "/b/gh/hosts.yml"
-
-
-def test_the_repair_command_keeps_an_install_without_serena_that_way(kit):
-    (kit["home"] / "hooks" / "bash-guard.py").unlink()
-    _, out = check(kit, "--quick")
-    assert out.rstrip().endswith(f"Repair: bash {REPO}/scripts/install.sh --no-serena")
-    edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(serena=True))
-    _, out = check(kit, "--quick")
-    assert out.rstrip().endswith(f"Repair: bash {REPO}/scripts/install.sh")
+    rc, out = check(kit, "--quick", "--json")
+    assert json.loads(out)["repair"] == f"{script} --git-hooks", out

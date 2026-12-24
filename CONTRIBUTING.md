@@ -4,7 +4,9 @@ Thanks for your interest in pipelinekit.
 
 ## Workflow
 
-Branch from `main`, keep changes small, open a PR. Run `bash tests/test_install.sh`, the hook tests in `claude/hooks/tests/` and, for docs-writer changes, `claude/skills/docs-writer/tests/` before pushing.
+Branch from `main`, keep changes small, open a PR. CI runs on every pull request, whatever branch it goes into, so a pull request stacked on another one gets its checks too. Before pushing, run the commands of the `lint` job in `.github/workflows/ci.yml` as it runs them (shellcheck and ruff). Run `bash tests/test_install.sh`, `bash tests/test_install_serena.sh`, `bash tests/test_install_edges.sh`, the hook tests in `claude/hooks/tests/` and, for docs-writer changes, `claude/skills/docs-writer/tests/` before pushing.
+
+CI lints every Python file with ruff 0.17.7. Run the same version, so a newer ruff does not reformat code CI accepts: `uvx ruff@0.17.7 check . && uvx ruff@0.17.7 format --check .` (or `pip install ruff==0.17.7`).
 
 ## Commit messages
 

@@ -48,3 +48,21 @@ def snapshot(root):
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
+
+
+def state(kit):
+    return kit["user"] / ".local" / "state" / "pipelinekit"
+
+
+def git_config(kit, *args, cwd=None):
+    subprocess.run(
+        ["git", "config", *args], check=True, env=kit["env"], cwd=cwd or kit["root"]
+    )
+
+
+def add_hook(kit, command, **fields):
+    def change(data):
+        entry = {"hooks": [{"type": "command", "command": command, **fields}]}
+        data["hooks"].setdefault("SessionStart", []).append(entry)
+
+    edit_json(kit, "settings.json", change)

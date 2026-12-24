@@ -355,7 +355,8 @@ def test_merge_refuses_a_change_of_the_version(sb, path, before, after, words):
     sb.passed()
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        f"STOP: release: {words}: a new version is a release. Ask the user."
+        f"STOP: release: {words}: a new version is a release. "
+        "Also not holding: combined. Ask the user."
     )
 
 
@@ -796,7 +797,7 @@ def test_merge_refuses_a_branch_that_pull_requests_were_merged_into(sb):
     done = refused(sb, "release", 3)
     assert last_line(done) == (
         "STOP: release: pull requests were merged into team-blue: merging it on "
-        "is a promotion. Ask the user."
+        "is a promotion. Also not holding: combined. Ask the user."
     )
     asked = sb.calls("pr list")[0]
     assert asked[asked.index("--base") + 1] == "team-blue"
@@ -825,7 +826,8 @@ def test_merge_refuses_what_the_record_calls_a_release(sb):
     sb.passed("yes")
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        "STOP: release: the test record says this is a release. Ask the user."
+        "STOP: release: the test record says this is a release. "
+        "Also not holding: combined. Ask the user."
     )
 
 
@@ -906,6 +908,12 @@ def test_release_file_values_read_like_gitignore(pattern, path, hit):
     assert ship.file_listed([pattern], path) is hit
 
 
+@pytest.mark.parametrize("pattern, path, hit", FILE_VALUES)
+def test_the_judge_loop_reads_release_files_as_ship_does(pattern, path, hit):
+    """loop_tiers.py asks `listed(files, path, names=True)` for its T3 check."""
+    assert ship.listed([pattern], path, names=True) is hit
+
+
 def test_status_names_a_release_file_value_that_matches_nothing(sb):
     sb.change("deploy/app.yml", "a: 1\n", "a: 2\n")
     sb.change(
@@ -923,7 +931,7 @@ def test_merge_refuses_a_change_to_a_release_file_of_the_project(sb):
     done = refused(sb, "release", 3)
     assert last_line(done) == (
         "STOP: release: the diff changes app/build.txt, a release file of this "
-        "project. Ask the user."
+        "project. Also not holding: combined. Ask the user."
     )
 
 
@@ -937,7 +945,8 @@ def test_merge_refuses_a_release_branch_of_the_project(sb):
     sb.passed()
     done = refused(sb, "release", 3)
     assert last_line(done) == (
-        "STOP: release: feat/1-thing is a release branch of this project. Ask the user."
+        "STOP: release: feat/1-thing is a release branch of this project. "
+        "Also not holding: combined. Ask the user."
     )
 
 

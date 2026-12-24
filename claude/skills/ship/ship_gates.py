@@ -17,9 +17,18 @@ try:
 except ImportError:  # before Python 3.11
     tomllib = None
 
+import ship_stack
 from ship_base import *
-from ship_behind import base_gate
+from ship_behind import base_gate, pick_base
+from ship_checks import (
+    current_criteria,
+    green_gate,
+    missing_criteria,
+    off_checks,
+    show_criteria,
+)
 from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
+from ship_combined import combined_gate
 from ship_judged import READ_FIX, cannot_read, judged_gate, read_policy, user_file
 from ship_links import linked_gate
 from ship_open_work import criteria_gate
@@ -632,12 +641,15 @@ def sets(name, old, new):
 GLOB_CHARS = re.compile(r"[*?[]")
 
 
-def listed(patterns, value):
+def listed(patterns, value, names=False):
     """True when the branch `value` matches one of the patterns of a project line.
 
     `dir/` is every branch that starts with it, anything else a glob on the
-    whole name.
+    whole name. With `names`, `value` is a file path, read as `file_listed`
+    reads it: the judge loop's T3 check (loop_tiers.py) calls it so.
     """
+    if names:
+        return file_listed(patterns, value)
     low = value.lower()
     for pattern in patterns:
         if pattern.endswith("/"):
@@ -904,35 +916,78 @@ def current_gate(repo, pr):
     return gate("current", "pass", f"head {short(head)}, tracked files clean")
 
 
-def tested_gate(repo, head):
-    try:
-        rounds = load_record(repo.record_file)["rounds"]
-    except RecordError as exc:
-        return gate("tested", "fail", str(exc))
-    where = repo.record_file.relative_to(repo.root).as_posix()
-    if not rounds:
+def tested_gate(repo, head, pr=None, base=""):
+    """The last round passed on the head, tested by a fresh agent against every
+    acceptance criterion the issue has now."""
+    where = off_checks(repo, base).get("acceptance test")
+    failed, last, n = record_problem(repo, head)
+    if failed and where:
+        return failed
+    if where:  # off: no checklist and no tester rule, the record still counts
+        return gate(
+            "tested", "pass", f"round {n} passed on {short(head)}; off: {where}"
+        )
+    if failed:
+        criteria, error = current_criteria(repo, pr)
+        if criteria:
+            failed["detail"] += f"; not yet accepted: {show_criteria(criteria)}"
+        elif error:
+            failed["detail"] += f"; {error}"
+        return failed
+    if (last.get("tester") or "agent") == "session":
         return gate(
             "tested",
             "fail",
-            f"no test record ({where}): run the acceptance test, then ship.py record",
+            f"round {n} was a session test; an acceptance result comes from a "
+            "fresh tester agent",
+        )
+    criteria, error = current_criteria(repo, pr)
+    if error:
+        return gate("tested", "fail", error)
+    missing = missing_criteria(last.get("criteria"), criteria)
+    if missing:
+        detail = f"no passing acceptance result for: {show_criteria(missing)}"
+        return gate("tested", "fail", detail)
+    word = "criterion" if len(criteria) == 1 else "criteria"
+    return gate(
+        "tested", "pass", f"round {n} passed on {short(head)} ({len(criteria)} {word})"
+    )
+
+
+def record_problem(repo, head):
+    """(the tested gate when the record has no pass on the head, else None;
+    the last round; its number)."""
+    try:
+        rounds = load_record(repo.record_file)["rounds"]
+    except RecordError as exc:
+        return gate("tested", "fail", str(exc)), {}, 0
+    where = repo.record_file.relative_to(repo.root).as_posix()
+    if not rounds:
+        return (
+            gate(
+                "tested",
+                "fail",
+                f"no test record ({where}): "
+                "run the acceptance test, then ship.py record",
+            ),
+            {},
+            0,
         )
     last, n = rounds[-1], len(rounds)
     if last.get("result") != "pass":
         stuck = stop_reason(rounds)
         if stuck:
             why = f"round {n} failed, {stuck}: tell the user what is stuck"
-            return gate("tested", "fail", why, stop=True)
+            return gate("tested", "fail", why, stop=True), last, n
         left = ", ".join(open_ids(last).values()) or "not named"
-        return gate("tested", "fail", f"round {n} failed, still open: {left}")
+        return gate("tested", "fail", f"round {n} failed, still open: {left}"), last, n
     if last.get("commit") != head:
-        return gate(
-            "tested",
-            "fail",
+        why = (
             f"round {n} passed on {short(last.get('commit'))}, the head is now "
-            f"{short(head)}: test again",
+            f"{short(head)}: test again"
         )
-    tester = last.get("tester") or "agent"
-    return gate("tested", "pass", f"round {n} passed on {short(head)} ({tester})")
+        return gate("tested", "fail", why), last, n
+    return None, last, n
 
 
 def skip_asked(repo, sha):
@@ -1001,40 +1056,54 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     """Every gate for the current branch's pull request; CI as it stands now.
 
     `base`: the base to compare with while there is no pull request (--base).
+    The standard checks come in their order: green base, acceptance, review.
     """
     first = pr_gate(repo, pr)
     if first["state"] != "pass":
-        return [
+        gates = [
             first,
             skipped("own"),
             policy_gate(repo),
             skipped("release"),
+            skipped("combined"),
             skipped("linked"),
             skipped("criteria"),
             skipped("review"),
             skipped("current"),
             base_gate(repo, pr, base),
+        ]
+        target = pick_base(repo, pr, base)[0]
+        return [
+            *gates,
+            green_gate(repo, target),
+            tested_gate(repo, repo.head, pr, target),
             judged_gate(repo, repo.head, ""),
-            tested_gate(repo, repo.head),
+            skipped("stack"),
             skipped("ci"),
         ]
     # First, because it fetches the base branch, which the policy gate reads.
     up_to_date = base_gate(repo, pr, base)
-    head = pr.get("headRefOid") or ""
     into = pr.get("baseRefName")
+    target = into or ""
+    head = pr.get("headRefOid") or ""
     expected = repo.expects_checks(into) and not no_checks_ok
+    release = release_gate(repo, pr)
+    judged = judged_gate(repo, head, target)
     return [
         first,
         own_gate(repo, pr),
         policy_gate(repo, pr),
-        release_gate(repo, pr),
-        linked_gate(repo, pr),
+        release,
+        combined_gate(repo, pr, release, target),
+        linked_gate(repo, pr, judged.get("followups", ())),
         criteria_gate(repo, pr),
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        judged_gate(repo, head, into or ""),
-        tested_gate(repo, head),
+        green_gate(repo, target),
+        tested_gate(repo, head, pr, target),
+        judged,
+        ship_stack.stack_gate(repo, pr, gate),
         ci_gate(
             pr,
             expected,

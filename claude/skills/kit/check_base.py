@@ -7,10 +7,17 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
+import stat
 import subprocess
 import time
 import unicodedata
+
+try:  # plain paths, the program of a hook command, the SessionStart entry
+    import check_wiring
+except ImportError:
+    check_wiring = None
 
 SCHEMA = 1
 HOOKS = (
@@ -21,9 +28,13 @@ HOOKS = (
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py")
+HELPERS = ("kitlog.py", "filesize.py", "openwork.py")
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
+    "openwork.py": (
+        "a new session is not told about judge loops, owner questions or "
+        "failed ship rounds that wait"
+    ),
     "filesize.py": (
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
@@ -37,28 +48,39 @@ KIT_SKILLS = (
     "dotnet-conventions",
     "exchange-api-keys",
     "frontend-design",
+    "garden",
     "judge-loop",
     "kit",
     "mobile",
     "ship",
 )
 # A test keeps it equal to claude/agents/ and to the installer's list.
-KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md")
-# Skill helpers the installer marks executable; the skills run them through
-# python3, so a lost bit is a warning, not a failure.
-SKILL_SCRIPTS = ("kit/check.py", "ship/ship.py", "judge-loop/loop.py")
-# The judge reads and never writes or runs anything.
+KIT_AGENTS = (
+    "kit-planner.md",
+    "kit-builder.md",
+    "kit-judge.md",
+    "kit-strong-judge.md",
+    "kit-sweeper.md",
+)
+# The judges read and never write or run anything.
 JUDGE_TOOLS = ("Read", "Grep", "Glob")
+# The keys kit-judge.md may have; any other (hooks, mcpServers,
+# permissionMode, ...) can give the judge more than its tools line says.
+JUDGE_KEYS = ("name", "description", "model", "tools")
+# The agents that may only read: JUDGE_KEYS, and the tools line JUDGE_TOOLS.
+READ_ONLY_AGENTS = ("kit-judge.md", "kit-strong-judge.md", "kit-sweeper.md")
 PLACEHOLDERS = ("${USER_NAME}", "${USER_EMAIL}", "${CLAUDE_HOME}")
 SECTIONS = (
     ("install", "Install"),
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("project", "Standard checks of this repository"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )
-SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache"}
+# Left out of an installed skill: caches, and the tests (they stay in the repo).
+SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", "tests"}
 # Letters and symbols that draw as nothing: the fillers and the braille blank.
 BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 # What the report repeats from settings.json or the manifest has to read as a
@@ -71,7 +93,8 @@ PLAIN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
 PLAIN_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+@-]{0,79}")
 PLAIN_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 PLAIN_TIME = re.compile(r"[0-9TZ:.+-]{1,32}")
-MAX_PATH_SHOWN = 120
+# The fix of a line that the installer repairs: the command is shown once.
+REPAIR_FIX = "run the repair command at the end of the report"
 SAFE_REL = re.compile(r"[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*")
 WSL_NOTE = (
     "WSL: in Claude Code Desktop pick the WSL environment; "
@@ -93,6 +116,7 @@ EVENT_KINDS = {
     "ask": "asked",
     "override": "override used",
     "error": "failed",
+    "warn": "warned",
 }
 EVENT_HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
@@ -102,8 +126,18 @@ ACTIVITY_LINES = 20
 # The update check: how long an answer of the remote is reused, in seconds.
 UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
-BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/+-]{1,200}")
+SESSION_WAIT = 6  # seconds the probe gives session-check.py; Claude Code gives 5
+# A branch name the kit takes: these characters, as git allows them (no "..",
+# "//", part that starts with "." or ends with ".lock", "/" or "." at an end).
+BRANCH = re.compile(
+    r"(?![-/.])(?!.*(?:\.\.|//|/\.|\.lock(?:/|\Z)|[/.]\Z))[A-Za-z0-9._/+-]{1,200}"
+)
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
+KIT_HOME = "~/.claude/"
+PATH_TOOLS = ("Read", "Edit", "Write")
+GLOB_CHAR = re.compile(r"[\\*?\[]")
+# Every character str.split() takes for a gap; shlex alone knows the ASCII ones.
+SPACES = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())
 
 
 def clean(text: object, limit: int = 300) -> str:
@@ -121,6 +155,71 @@ def clean(text: object, limit: int = 300) -> str:
         elif kind not in ("Mn", "Me"):
             out.append(ch)
     return " ".join("".join(out).split())[:limit]
+
+
+def hook_program(hook: dict) -> str:
+    """The program a settings.json hook entry starts, as written there.
+
+    With "args" Claude Code spawns the command itself, spaces and all (exec
+    form). Without, a shell reads it: the first word, its quotes undone.
+    """
+    cmd = hook.get("command")
+    if not isinstance(cmd, str):
+        return ""
+    if "args" in hook:
+        return cmd
+    lex = shlex.shlex(cmd, posix=True)
+    lex.whitespace, lex.whitespace_split = SPACES, True
+    lex.commenters = ""  # a shell reads "#" in /a#b/c.py as part of the word
+    try:
+        return lex.get_token() or ""
+    except ValueError:  # an unclosed quote: the first word as it stands
+        return (cmd.split() or [""])[0]
+
+
+def home_rule(rule: str, home: str) -> str:
+    """A kit permission rule with its ~/.claude/ turned into this CLAUDE_HOME.
+
+    A home below the user's home is named from ~/, any other from the
+    filesystem root, which a path rule writes as // (a single / does not
+    start there). A character a path rule reads as a glob is escaped. The
+    default home stays ~/.claude/.
+    """
+    tool, paren, rest = rule.partition("(")
+    if not paren or tool not in PATH_TOOLS or not rest.startswith(KIT_HOME):
+        return rule
+    home = os.path.abspath(os.path.expanduser(home))
+    user = os.path.abspath(os.path.expanduser("~"))
+    if user != "/" and os.path.commonpath([home, user]) == user:
+        rel = os.path.relpath(home, user)
+        at = "~" if rel == "." else "~/" + GLOB_CHAR.sub(r"\\\g<0>", rel)
+    else:
+        at = "/" + GLOB_CHAR.sub(r"\\\g<0>", home)
+    return f"{tool}({at}/{rest[len(KIT_HOME) :]}"
+
+
+def home_rules(rule: str, home: str) -> list[str]:
+    """home_rule for home and, when home is a link, for the folder it resolves to.
+
+    An edit can name either path, so a rule that names only one may not match.
+    """
+    rules = [home_rule(rule, home)]
+    real = home_rule(rule, os.path.realpath(os.path.expanduser(home)))
+    return rules if real in rules else rules + [real]
+
+
+def runnable(path: str) -> bool:
+    """True if path is a regular file with an executable bit set."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
+def executable(home: str, rels: list[str]) -> list[str]:
+    """The paths of rels, relative to home, that are runnable, in their order."""
+    return [rel for rel in rels if runnable(os.path.join(home, rel))]
 
 
 def plain(value: object, pattern: re.Pattern) -> str:
@@ -193,6 +292,38 @@ def run_group(argv: list[str], env: dict, timeout: int) -> tuple[int | None, str
     return p.returncode, out
 
 
+def run_hook(
+    argv: list[str], stdin: str, env: dict, cwd: str, timeout: float
+) -> tuple[int | None, str, bool]:
+    """(exit code, stdout, timed out) of a hook; a timeout ends what it started too.
+
+    Exit code None: it did not start or did not finish in time.
+    """
+    try:
+        p = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            env=env,
+            cwd=cwd,
+            start_new_session=True,
+        )
+    except OSError:
+        return None, "", False
+    try:
+        out, _ = p.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.communicate(timeout=1)
+        return None, "", True
+    return p.returncode, out, False
+
+
 def git_value(*args: str) -> str:
     rc, out, _ = run(["git", *args], timeout=5)
     return out.strip() if rc == 0 else ""
@@ -234,6 +365,8 @@ def manifest_problem(m: dict) -> str:
             return f"{key} is not text"
     if not texts(m.get("skills", [])):
         return "skills is not a list of names"
+    if not texts(m.get("executable", [])):
+        return "executable is not a list of names"
     files = m.get("files", {})
     if not isinstance(files, dict) or not texts(list(files.values())):
         return "files is not a table of names and hashes"
@@ -275,6 +408,11 @@ def without_credentials(url: str) -> str:
     return re.sub(r"://[^/@]*@", "://", url)
 
 
+def shown_path(value: object) -> str:
+    """The value when it reads as a plain path, else "" (also without the module)."""
+    return check_wiring.shown_path(value) if check_wiring else ""
+
+
 def same_path(a: str, b: str) -> bool:
     return bool(a) and os.path.expanduser(a).rstrip("/") == b.rstrip("/")
 
@@ -303,7 +441,8 @@ def kit_files(repo: str) -> list[str]:
         f"git-hooks/{n}" for n in sorted(os.listdir(os.path.join(src, "git-hooks")))
     ]
     for skill in skill_dirs(repo):
-        for root, dirs, files in os.walk(os.path.join(src, "skills", skill)):
+        top = os.path.join(src, "skills", skill)
+        for root, dirs, files in os.walk(top):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
             for n in sorted(files):
                 if not n.endswith(".pyc"):
@@ -330,7 +469,13 @@ def kit_settings(repo: str, home: str) -> dict:
         for h in g.get("hooks", [])
     ]
     perms = tmpl.get("permissions", {})
-    return {"hooks": hooks, "deny": perms.get("deny", []), "ask": perms.get("ask", [])}
+    return {
+        "hooks": hooks,
+        **{
+            k: [x for r in perms.get(k, []) for x in home_rules(r, home)]
+            for k in ("deny", "ask")
+        },
+    }
 
 
 def write_manifest(repo: str, home: str) -> str:
@@ -361,6 +506,8 @@ def write_manifest(repo: str, home: str) -> str:
         "serena": os.environ.get("CLAUDE_INSTALL_SKIP_SERENA") != "1",
         "skills": skill_dirs(repo),
         "files": files,
+        # The files installed executable; the check reports one that lost it.
+        "executable": executable(home, list(files)),
         "settings": kit_settings(repo, home),
     }
     target = os.path.join(home, "pipelinekit", "manifest.json")

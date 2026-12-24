@@ -4,7 +4,7 @@ It reads the judge loop's record, docs/loops/<slug of the branch>/build/state.js
 and never imports or runs loop.py. The switch-line rule and the cleaning rule
 below are copies of the judge loop's (loop_start.py and loop_text.py); a test runs
 the loop's switch_cases.json against this copy. The switch parser is kept whole,
-all three keys, although the gate reads only `Judge loop`: a trimmed copy would
+every key, although the gate reads only `Judge loop`: a trimmed copy would
 no longer read a file the way the loop does, and the parity test could not hold it.
 """
 
@@ -31,10 +31,21 @@ ROLES = (
     "user-experience",
     "scope",
 )
-UNFINISHED = ("open", "stalled", "ask", "blocked")
+# The judges the judge loop adds to a panel; its EXTRA_ROLES.
+EXTRA_ROLES = ("codex", "strongest")
+UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 MAX_SWITCH_ROUNDS = 20
+STOP_RULES = (
+    "all-nits",
+    "two-dry",
+    "docs-only",
+    "growth",
+    "round-cap",
+    "combined-final",
+)
+MAX_GROWTH = 100_000
 MAX_STATE = 5 * 1024 * 1024
 MAX_TEXT_FILE = 1024 * 1024
 LIMIT = 300
@@ -79,8 +90,33 @@ def show_branch(name):
 
 # ---------------------------------------------------------------- switch lines
 
-SWITCH = re.compile(r"(judge loop|judge rounds|judges):[ \t]*(.*?)[ \t]*", re.I | re.A)
-KEYS = {"judge loop": "Judge loop", "judge rounds": "Judge rounds", "judges": "Judges"}
+SWITCH = re.compile(
+    r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
+    r"|high risk|second family|stacks|owner decides|final round):[ \t]*(.*?)[ \t]*",
+    re.I | re.A,
+)
+KEYS = {
+    "judge loop": "Judge loop",
+    "judge rounds": "Judge rounds",
+    "judge budget": "Judge budget",
+    "judge rules off": "Judge rules off",
+    "judge growth": "Judge growth",
+    "judges": "Judges",
+    "high risk": "High risk",
+    "second family": "Second family",
+    "stacks": "Stacks",
+    "owner decides": "Owner decides",
+    "final round": "Final round",
+}
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
+# A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
+# 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
+BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
+BUDGET_UNITS = {"": 1, "k": 1000, "m": 1000 * 1000}
+MIN_BUDGET_TOKENS = 10_000
+MAX_BUDGET_TOKENS = 1_000_000_000
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -96,18 +132,53 @@ BLOCK_NAMES = (
 BLOCK_TAGS = frozenset(BLOCK_NAMES.split())
 
 
+def budget_tokens(text):
+    """An amount of weighted tokens, as 2.5M, 800k or 3000000; None: not one."""
+    m = BUDGET_TOKENS.fullmatch(text or "")
+    if not m:
+        return None
+    whole, part, unit = m.groups()
+    if part and not unit:
+        return None
+    scale = BUDGET_UNITS[unit.lower()]
+    value = int(whole) * scale
+    if part:
+        value += int(part.ljust(3, "0")) * scale // 1000
+    return value if MIN_BUDGET_TOKENS <= value <= MAX_BUDGET_TOKENS else None
+
+
 def switch_value(key, value):
     """The value of a switch line and the names it dropped; None: not valid."""
-    if key == "Judge loop":
+    if key in ("Judge loop", "Stacks"):
         return ("off" if value.lower() == "off" else None), []
+    if key == "Judge budget":
+        return budget_tokens(value), []
     if key == "Judge rounds":
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "Judge growth":
+        if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
+            return int(value), []
+        return None, []
+    if key == "High risk":
+        # ship's `listed` reading: lowercased, no backticks, commas or spaces
+        paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
+        return ([p for p in paths if p] or None), []
+    if key == "Second family":
+        return ("codex" if value.lower() == "codex" else None), []
+    if key == "Final round":
+        value = value.lower()
+        return (value if value in ("full", "combined") else None), []
+    names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in ROLES:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -298,15 +369,12 @@ def base_blob(repo, spec):
     return done.stdout if done.returncode == 0 else None
 
 
-def off_line(repo, base):
-    """(where `Judge loop: off` stands, why the user-level file cannot be read).
+def switch_sources(repo, base):
+    """(sources, why): the texts switch lines count in, as (file, text, where),
+    and why the user-level file cannot be read ('' when it can, or is not there).
 
-    Each is '' when there is nothing to say.
-
-    The project's files count on the base branch as the remote has it, never in
-    the checkout, so a branch cannot switch the judge off for its own pull
-    request; without a base only the user-level file is read.
-    """
+    The project's files count on the base branch as the remote has it, then the
+    user-level file, read as the policy gate reads it (read_policy)."""
     sources = []
     if base:
         ref = f"refs/remotes/{repo.remote}/{base}"
@@ -319,11 +387,24 @@ def off_line(repo, base):
     text, why = read_policy(path)
     if text:
         sources.append((shown, text, ""))
+    return sources, cannot_read(shown, why) if why else ""
+
+
+def off_line(repo, base):
+    """(where `Judge loop: off` stands, why the user-level file cannot be read).
+
+    Each is '' when there is nothing to say.
+
+    The project's files count on the base branch as the remote has it, never in
+    the checkout, so a branch cannot switch the judge off for its own pull
+    request; without a base only the user-level file is read.
+    """
+    sources, unread = switch_sources(repo, base)
     for rel, text, on in sources:
         for key, value, number, _ in parse_switches(text):
             if key == "Judge loop" and value == "off":
                 return f"{rel}:{number}{on}", ""
-    return "", cannot_read(shown, why) if why else ""
+    return "", unread
 
 
 # ---------------------------------------------------------------- the record
@@ -345,6 +426,8 @@ def items_ok(items):
         ):
             return False
         if settled and not is_int(settled.get("raised_again")):
+            return False
+        if not isinstance(item.get("owner_kind", ""), str):
             return False
     return True
 
@@ -387,18 +470,82 @@ def load_state(data):
     return st
 
 
+def effective_open(item):
+    return item["open"] and (
+        not item["settled"] or bool(item["settled"]["raised_again"])
+    )
+
+
 def open_items(st):
     """Items still open, including settled ones only when raised again."""
-    return {
-        key: it
-        for key, it in st["items"].items()
-        if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
-    }
+    return {key: it for key, it in st["items"].items() if effective_open(it)}
 
 
 def open_counts(st):
     items = open_items(st).values()
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
+
+
+def loop_owner_kinds(st):
+    """The kinds of the loop's Owner decides: line; None when the entry is not
+    a list of text."""
+    for entry in st["switches"]:
+        if entry.get("key") == "Owner decides":
+            value = entry.get("value")
+            ok = isinstance(value, list) and all(isinstance(k, str) for k in value)
+            return value if ok else None
+    return []
+
+
+def base_owner_kinds(repo, base):
+    """The kinds of the Owner decides: line where the switch lines count; the
+    first valid line wins, as it does when a loop starts."""
+    for _, text, _ in switch_sources(repo, base)[0]:
+        for key, value, _, _ in parse_switches(text):
+            if key == "Owner decides" and value is not None:
+                return list(value)
+    return []
+
+
+def open_follow_ups(st):
+    """Open items and later items the owner has not settled."""
+    for key, it in sorted(st["items"].items()):
+        if effective_open(it):
+            role, _, item_id = key.partition(":")
+            yield role, item_id, it
+    for entry in st.get("later") or []:
+        # Older settle --done records predate the decided flag.
+        if not isinstance(entry, dict) or entry.get("done") is True:
+            continue
+        if not entry.get("decided"):
+            yield entry.get("role"), entry.get("id"), entry
+
+
+def owner_waits(st, kinds, every=False):
+    """With every, hold even untagged items for a loop started before the line."""
+    out = []
+    for role, item_id, it in open_follow_ups(st):
+        if every or it.get("owner_kind") in kinds:
+            kind = clean(it.get("owner_kind") or "untagged")
+            out.append(f"[{clean(role)} {clean(item_id)}] ({kind})")
+    return out
+
+
+def follow_up_issues(st):
+    """Issues the pull request must list, or None until finish lists each one.
+    One issue may hold several items (a checklist from leftovers --file --one)."""
+    issues = [it.get("issue") for _, _, it in open_follow_ups(st)]
+    if not issues:
+        return []
+    finished = st.get("finished")
+    reported = finished.get("issues") if isinstance(finished, dict) else None
+    if not isinstance(reported, list):
+        return None
+    if not all(is_int(n) and n > 0 for n in issues + reported):
+        return None
+    if not set(issues).issubset(reported):
+        return None
+    return list(dict.fromkeys(issues))
 
 
 def settled_counts(st):
@@ -457,6 +604,31 @@ def size_since(repo, span):
     return f"{count(len(files), 'file')}, {count(lines, 'line')} since", ""
 
 
+def judged_by(st):
+    """Who gave the last 10: the combined judges and the extras of a combined
+    last round, else the loop's panel. The record is untrusted: any other shape
+    gives the panel count."""
+    last = st["rounds"][-1] if st["rounds"] else None
+    if not (
+        isinstance(last, dict)
+        and last.get("panel") == "combined"
+        and isinstance(last.get("scores"), dict)
+    ):
+        return count(len(st["panel"]), "judge")
+    scores = last["scores"]
+    rest = [name for name in scores if name not in EXTRA_ROLES]
+    # only the known names of the panel; it may hold anything
+    extra = [
+        name
+        for name in st["panel"]
+        if isinstance(name, str) and name in EXTRA_ROLES and name in scores
+    ]
+    names = [count(len(rest), "combined judge"), *dict.fromkeys(extra)]
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def pass_reason(st, sha, before):
     outcome = st["outcome"]
     at = (
@@ -465,13 +637,20 @@ def pass_reason(st, sha, before):
         else short(sha)
     )
     if outcome == "done":
-        judges, rounds = len(st["panel"]), len(st["rounds"])
-        return (
-            f"done, 10 from {count(judges, 'judge')} in {count(rounds, 'round')} "
-            f"on {at}"
-        )
+        rounds = count(len(st["rounds"]), "round")
+        return f"done, 10 from {judged_by(st)} in {rounds} on {at}"
     if outcome == "budget":
         left, _ = open_counts(st)
+        stop = st.get("stop")
+        if (
+            isinstance(stop, dict)
+            and stop.get("rule") in STOP_RULES
+            and stop.get("round") == len(st["rounds"])
+        ):
+            return (
+                f"stopped early by {stop['rule']} after round {stop['round']}, "
+                f"{count(left, 'item')} left, on {at}"
+            )
         return f"budget used, {count(left, 'item')} left, on {at}"
     if outcome == "accepted":
         left, blocking = open_counts(st)
@@ -530,53 +709,87 @@ ROW = re.compile(
 )
 ISSUE_NUMBER = re.compile(r"(?<![\w&])#\d{1,9}\b")
 NOTES = ("changes.md", "leftovers/all.md")
+# A builder's followup: row of changes.md and the (#N) that files it; copies of
+# the judge loop's FOLLOWUP_ROW and FILED (loop_issues.py).
+LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
+FOLLOWUP_ROW = re.compile(
+    rf"\s*(?:{LIST_MARK})?"
+    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    re.I,
+)
+FILED = re.compile(r"\(#([1-9][0-9]*)\)")
+
+
+def is_issue(value):
+    return is_int(value) and value > 0
 
 
 def unfiled(root, folder, st):
-    """([(role, id)], problem): the leftovers and owner rows of a finished loop
-    that have no issue number.
+    """([names], problem): what a finished loop leaves open without an issue.
 
-    A leftover is an item still open when the loop ended; an owner row is the
-    last row of an item in changes.md, and leaves the item to the user. Either
-    one is filed when a line of changes.md or leftovers/all.md names it
-    (`[role id]` or `role id`) next to an issue number.
+    These are the follow-ups the judge loop's `leftovers` lists, as far as ship
+    reads them: an item still open when the loop ended, an owner row (the last
+    row of an item in changes.md is `owner:`), a later item (followups.md), and
+    a builder's `followup:` row. An item or later item is filed when the record
+    holds its issue number (`leftovers --file`, `settle --issue N`) or a line of
+    changes.md or leftovers/all.md names it (`[role id]` or `role id`) next to
+    an issue number; an owner row settled with `--done`, and a later item done,
+    need none; a followup: row carries its `(#N)`.
     """
-    lines = []
+    texts = {}
     for name in NOTES:
         data = read_plain(root / folder / name, MAX_TEXT_FILE)
         if data is False:
             return [], f"{folder}/{name} is not a readable file: {READ_FIX}"
         text = (data or b"").decode("utf-8", errors="replace")
-        lines += text.replace("\r\n", "\n").split("\n") if data else []
+        texts[name] = text.replace("\r\n", "\n").split("\n") if data else []
+    lines = texts["changes.md"] + texts["leftovers/all.md"]
     last = {}
     for line in lines:
         m = ROW.fullmatch(line.rstrip())
         if m:
-            last[(m.group(2), m.group(3))] = m.group(4)
-    keys = []
-    for key in open_items(st):
+            key, rnd = (m.group(2), m.group(3)), int(m.group(1))
+            if rnd >= last.get(key, (0, ""))[0]:
+                last[key] = (rnd, m.group(4))
+    wanted = {}  # (role, id): the issue number the record holds, or 0
+    for key, it in open_items(st).items():
         role, _, item_id = key.rpartition(":")
-        keys.append((role, item_id))
-    keys += [k for k, kind in last.items() if kind == "owner" and k not in keys]
+        wanted[(role, item_id)] = it.get("issue", 0)
+    for (role, item_id), (_, kind) in last.items():
+        it = st["items"].get(f"{role}:{item_id}")
+        if kind != "owner" or (role, item_id) in wanted:
+            continue
+        settled = it.get("settled") if it else None
+        if it and not effective_open(it) and settled and settled.get("done") is True:
+            continue
+        wanted[(role, item_id)] = it.get("issue", 0) if it else 0
+    for entry in st.get("later") or []:
+        if not isinstance(entry, dict) or entry.get("done") is True:
+            continue
+        role, item_id = entry.get("role"), entry.get("id")
+        if isinstance(role, str) and isinstance(item_id, str):
+            wanted.setdefault((role, item_id), entry.get("issue", 0))
     numbered = [line for line in lines if ISSUE_NUMBER.search(line)]
     left = []
-    for role, item_id in sorted(keys):
+    for (role, item_id), issue in sorted(wanted.items()):
+        if is_issue(issue):
+            continue
         said = f"{role} {item_id}" if role else item_id
         name = re.compile(rf"(?<![\w-]){re.escape(said)}(?![\w-])")
         if not any(name.search(line) for line in numbered):
-            left.append((role, item_id))
+            left.append(clean(f"[{said}]", 60))
+    for line in texts["changes.md"]:
+        if FOLLOWUP_ROW.fullmatch(line.rstrip()) and not FILED.search(line):
+            left.append(f"followup row: {clean(line.strip(), 60)}")
     return left, ""
 
 
 def unfiled_detail(folder, left):
-    names = ", ".join(
-        f"[{role} {item_id}]".replace("[ ", "[") for role, item_id in left
-    )
     return (
         f"the judge loop {folder} ended with {count(len(left), 'item')} that "
-        f"{'has' if len(left) == 1 else 'have'} no issue ({names}): file each one, "
-        f"then write its number (#N) next to it in {folder}/changes.md or "
-        "leftovers/all.md"
+        f"{'has' if len(left) == 1 else 'have'} no issue ({', '.join(left)}): "
+        "file them with /judge-loop (loop.py leftovers --file), or write each "
+        f"number (#N) next to it in {folder}/changes.md or leftovers/all.md"
     )
 
 
@@ -679,7 +892,8 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             f"judge loop {folder} not finished (round {n} of {st['budget']}): "
             "loop.py status",
         )
-    if outcome in ("ask", "blocked"):
+    if outcome in ("ask", "blocked", "spent"):
+        # spent: stopped at its token budget, for the user to resume or accept
         result = judged(
             "fail",
             f"the judge loop {folder} is waiting for the user: loop.py status",
@@ -695,6 +909,23 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
+    kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
+    if kinds is None:
+        return judged("fail", unreadable)
+    stale = outcome in ("done", "budget") and any(
+        k not in kinds for k in base_owner_kinds(repo, base)
+    )
+    waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
+    if waits:
+        why = " and this loop started before it" if stale else ""
+        return judged(
+            "fail",
+            f"waits for the owner, as the project's Owner decides: line asks{why}: "
+            f"{', '.join(waits)}. Ask the owner, then record the answer with "
+            "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or "
+            "--done)",
+            stop=True,
+        )
     sha = st["commit"]
     if outcome == "skip":
         if sha != head:
@@ -752,4 +983,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
         before = int(out)
         extra.append(size)
     reason = "; ".join([pass_reason(st, sha, before), *extra])
-    return judged("pass", reason)
+    result = judged("pass", reason)
+    if outcome == "budget" and kinds:
+        result["followups"] = follow_up_issues(st)
+    return result

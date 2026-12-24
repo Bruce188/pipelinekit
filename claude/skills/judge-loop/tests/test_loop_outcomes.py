@@ -10,6 +10,7 @@ from loop_fixtures import (
     FIX_BUILD,
     FIX_PLAN,
     NAME,
+    TIERS,
     brief_of,
     item,
     loop,
@@ -19,6 +20,7 @@ from loop_fixtures import (
     play,
     result,
     scored,
+    with_labels,
 )
 
 # Outcomes ---------------------------------------------------------------------
@@ -43,6 +45,9 @@ STALLS = [
     ("plan", 6, [8, 9, 9, 9], False, 3, "ask"),
     ("build", 4, [9, 8, 8], False, 3, "stalled"),
     ("build", 4, [8, 8.5, 9, 9.5], False, 0, "budget"),
+    # A build swings up and down but never rises 0.2 above its best average.
+    ("build", 8, [9, 9.5, 9, 9.5], False, 3, "stalled"),
+    ("build", 6, [9, 8, 8.5], False, 3, "stalled"),
 ]
 
 
@@ -66,7 +71,7 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
     first = {
         "budget": "Budget used:",
         "ask": "STOP: ask the user, less than 0.2 gain in two rounds.",
-        "stalled": "STOP: stalled, less than 0.2 gain in two rounds.",
+        "stalled": "STOP: stalled, less than 0.2 above the best average in two rounds.",
         "blocked": "STOP: blocking items left after the last round.",
     }[outcome]
     assert run.last.startswith(first)
@@ -76,27 +81,75 @@ def test_the_stall_table(sb, kind, budget, scores, blocking, code, outcome):
         assert f"Averages: {shown}" in run.lines
 
 
-@pytest.mark.parametrize("kind", ["build", "plan"])
-def test_the_stall_rule_compares_with_the_round_before(sb, kind):
+def test_a_plan_compares_with_the_round_before(sb):
     # Against the best earlier average, 8.5 after 9 and 8 would stall in round 3.
-    run = play(sb, kind, 6, [9, 8, 8.5, 9])
-    st = sb.state(kind, "p1" if kind == "plan" else None)
+    run = play(sb, "plan", 6, [9, 8, 8.5, 9])
+    st = sb.state("plan", "p1")
     assert (run.code, st["outcome"], st["streak"]) == (1, "open", 0), run
+
+
+@pytest.mark.parametrize(
+    "scores, streaks",
+    [
+        # Flat: nothing rises above the first average.
+        ([9, 9, 9], [0, 1, 2]),
+        # Swings: 9.5 again is no rise over the best, 9.5.
+        ([9, 9.5, 9, 9.5], [0, 0, 1, 2]),
+        # 8.5 after 9 and 8 rises over the round before, not over the best.
+        ([9, 8, 8.5], [0, 1, 2]),
+    ],
+    ids=["flat", "swings", "falls-then-rises"],
+)
+def test_a_build_stalls_against_its_best_average_so_far(sb, scores, streaks):
+    play(sb, "build", 8, scores[:1])
+    seen = [sb.state()["streak"]]
+    for i, score in enumerate(scores[1:], 1):
+        sb.change("app.py", 3 + i, tag=f"r{i}")
+        run = sb.judge({"general": scored(score)})
+        seen.append(sb.state()["streak"])
+    assert seen == streaks
+    assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
+
+
+def test_a_final_round_below_ten_counts_against_the_best(sb):
+    # A 10 on the changes leads to a final full read; 9.5 there (a new blocking
+    # item) is no rise over the best average, 10, so 10, 9.5, 10, 9.5 stalls.
+    play(sb, "build", 8, [9.5])
+    seen = [sb.state()["streak"]]
+    for n in (2, 4):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        assert sb.judge({"general": result(10, read="changes")}).code == 1
+        seen.append(sb.state()["streak"])
+        run = sb.judge({"general": scored(9.5, blocking=True)})
+        seen.append(sb.state()["streak"])
+    # The second 10 does not rise above the first: it leaves the count as it is.
+    assert seen == [0, 0, 1, 1, 2]
+    assert (run.code, sb.state()["outcome"]) == (3, "stalled"), run
+
+
+def test_a_build_that_keeps_raising_its_best_average_runs_on(sb):
+    # Each dip counts once; each new best sets the count back to zero.
+    run = play(sb, "build", 8, [8, 7, 8.5, 8, 9, 8.5, 9.5])
+    st = sb.state()
+    assert (run.code, st["outcome"], st["streak"]) == (1, "open", 0), run
+    assert len(st["rounds"]) == 7
 
 
 def test_the_outcome_rows(sb):
     run = play(sb, "build", 5, [9])
     assert run.code == 1
-    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full"
+    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full win H risk L"
     assert run.last == "Fix: 1 item (0 blocking). " + FIX_BUILD
     sb.change("app.py", 7)
     run = sb.judge({"general": result(10)})
     assert run.code == 0
     assert run.lines[0] == (
-        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full"
+        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 delta, read full "
+        "win H risk L"
     )
-    assert (
-        run.last == "Done: 10 from every judge in 2 rounds. Next: the acceptance test."
+    assert run.last == (
+        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "request, loop.py finish, then the acceptance test."
     )
 
 
@@ -106,7 +159,7 @@ def test_a_ten_with_an_open_blocking_item_is_not_done(sb):
     run = sb.judge({"general": 10, "tests": result(9, blocking=[item("B1")])})
     assert run.code == 1
     sb.change("app.py", 6)
-    run = sb.judge({"general": 10, "tests": result(10)})
+    run = sb.judge({"general": 10, "tests": result(10), "strongest": 10})
     assert run.code == 0
     assert sb.state()["outcome"] == "done"
 
@@ -137,7 +190,9 @@ def test_done_with_two_improvements_left(sb):
     assert run.code == 0
     assert run.last == (
         "Done: 10 from every judge in 1 round, 2 improvements left. Next: loop.py "
-        "leftovers, file each as an issue, then the acceptance test."
+        "leftovers --file, "
+        "push the branch, open its pull request, loop.py finish, then the acceptance "
+        "test."
     )
 
 
@@ -149,8 +204,9 @@ HANDOVER = (
 
 def test_the_closing_lines_of_a_plan(sb):
     run = plan_stage(sb)
-    assert run.last == "Done: 10 from every judge in 1 round. Next: " + HANDOVER.format(
-        n=1
+    assert run.last == (
+        "Done: 10 from every judge in 1 round. Next: loop.py finish, then "
+        + HANDOVER.format(n=1)
     )
     assert sb.run("start", "plan", "--name", "p2").code == 0
     sb.criteria("plan", "p2")
@@ -161,7 +217,7 @@ def test_the_closing_lines_of_a_plan(sb):
     assert run.code == 0
     assert run.last == (
         "Budget used: 1 round, average 9.0, 1 item left. Next: loop.py leftovers "
-        "--kind plan --name p2, file each as an issue, "
+        "--kind plan --name p2 --file, loop.py finish --kind plan --name p2, then "
         + HANDOVER.format(n=1).replace("p1", "p2")
     )
     assert sb.run("start", "plan", "--name", "p3").code == 0
@@ -172,9 +228,9 @@ def test_the_closing_lines_of_a_plan(sb):
     run = sb.run("accept", "--note", "good enough", *which)
     assert run.code == 0
     assert run.last == (
-        "Accepted: by the user in round 1 of 5 with 1 item left (0 blocking). Next: "
-        "loop.py leftovers --kind plan --name p3, file each as an issue, "
-        + HANDOVER.format(n=1).replace("p1", "p3")
+        "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). Next: "
+        "loop.py leftovers --kind plan --name p3 --file, loop.py finish --kind plan "
+        "--name p3, then " + HANDOVER.format(n=1).replace("p1", "p3")
     )
 
 
@@ -182,8 +238,9 @@ def test_the_closing_lines_of_a_plan(sb):
 
 
 ACCEPTED_LINE = (
-    "Accepted: by the user in round 1 of 5 with 1 item left (0 blocking). "
-    "Next: loop.py leftovers, file each as an issue, then the acceptance test."
+    "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). "
+    "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
+    "finish, then the acceptance test."
 )
 
 
@@ -222,6 +279,8 @@ def test_accept_after_a_missing_score(sb):
 def test_abandon_from_an_unfinished_state(sb, outcome):
     one_round(sb)
     sb.set_state(outcome=outcome)
+    sb.filed()
+    sb.published("#99")
     run = sb.run("abandon", "--note", "the user stops")
     assert (run.code, run.last) == (0, loop.ABANDONED)
     assert sb.run("skip", "--reason", "nothing to judge after all").code == 0
@@ -237,9 +296,9 @@ NOT_FITTING = [
         "accept",
         ("--note", "x"),
         "done",
-        "loop.py leftovers, file each as an issue, then",
+        "loop.py leftovers --file, push the branch",
     ),
-    ("abandon", ("--note", "x"), "budget", "loop.py leftovers, file each"),
+    ("abandon", ("--note", "x"), "budget", "loop.py leftovers --file, push the branch"),
 ]
 
 
@@ -260,7 +319,8 @@ def test_a_command_that_does_not_fit_the_state(sb, command, args, outcome, fits)
 
 def line_of(x, role="general", mark=""):
     return (
-        f"  [{role} {x}] problem {x} | evidence: evidence {x} | fix: fix {x} | "
+        f"  [{role} {x}] problem {x} | evidence: evidence {x} at app.py:1 | "
+        f"fix: fix {x} | "
         f"check: check {x}{mark}"
     )
 
@@ -272,19 +332,22 @@ RAISED_AGAIN = (
 
 
 def items_block(run):
-    """The lines under 'Items to fix:', without the last line."""
+    """The lines under 'Items to fix:', without a round's T3 line and the last
+    line."""
     i = run.lines.index("Items to fix:")
-    return run.lines[i + 1 : -1]
+    block = run.lines[i + 1 : -1]
+    return block[:-1] if block and block[-1].startswith("T3: ") else block
 
 
 def two_rounds(sb, kind):
-    """Round 1 raises C1; questions.md changes; round 2 raises B1, C1 and N1."""
+    """Round 1 raises C1 and B0; questions.md changes; round 2 raises B1, C1 and N1.
+    B0 keeps the list open, so N1 is an item to fix, not a later one."""
     which = ("plan", "p1") if kind == "plan" else ("build", None)
     if kind == "plan":
         sb.start_plan()
     else:
         sb.start_build()
-    assert sb.judge({"general": nine("C1")}, *which).code == 1
+    assert sb.judge({"general": nine("C1", blocking=["B0"])}, *which).code == 1
     (sb.loopdir(*which) / "questions.md").write_text("Q: which way?\nA: this way.\n")
     if kind == "build":
         sb.change("app.py", 5, tag="r2")
@@ -323,7 +386,10 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
     flags = ("--kind", "plan", "--name", "p1") if kind == "plan" else ()
     two_rounds(sb, kind)
     sb.set_state(*which, outcome=outcome)
-    assert sb.run("settle", "general", "N1", "--note", "leave it", *flags).code == 0
+    assert (
+        sb.run("settle", "--done", "general", "N1", "--note", "leave it", *flags).code
+        == 0
+    )
     run = sb.run(command, "--note", "the user said go on", *flags)
     assert run.code == 0, run
     assert items_block(run) == [line_of("B1"), line_of("C1")]
@@ -331,7 +397,7 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
     head = (
         "Open: the cause is recorded. "
         if command == "diagnosed"
-        else "Open: the user's answer is recorded, 3 rounds left. "
+        else "Open: the user's answer is recorded, 1 round left. "
     )
     assert run.last == head + fix
     st = sb.state(*which)
@@ -344,29 +410,38 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
 def test_nothing_open_after_a_stop(sb, command, outcome):
     one_round(sb)
     sb.set_state(outcome=outcome)
-    assert sb.run("settle", "general", "I1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "I1", "--note", "fine as it is").code == 0
+    )
     run = sb.run(command, "--note", "go on")
     assert run.code == 0
     assert "Items to fix:" not in run.out
-    assert run.last.endswith(". Next: loop.py brief.")
+    assert run.last.endswith(
+        ". Next: loop.py brief --usage-left N --usage-reset <time>."
+    )
 
 
 def test_a_blocked_round_shows_its_blocking_item(sb):
     run = play(sb, "build", 1, [9], blocking=True)
     assert (run.code, run.last) == (3, loop.BLOCKED)
     assert run.lines[1] == (
-        "r1: average 9.0 | general 9 full | items: 2 open, 0 closed, 2 new | "
+        "r1: average 9.0 | general 9 full win H risk L | "
+        "items: 2 open, 0 closed, 2 new | "
         "judge tokens: not given | fix tokens: not given"
     )
-    assert run.lines[2] == "Averages: round 1 9.0"
-    assert run.lines[3] == "Judges below 10: general 9"
+    assert run.lines[2] == (
+        "Labels r1: 1 blocker, 1 should, 0 nit; cost: judge tokens unknown, "
+        "fix tokens unknown"
+    )
+    assert run.lines[3] == "Averages: round 1 9.0"
+    assert run.lines[4] == "Judges below 10: general 9"
     assert items_block(run) == [line_of("B1"), line_of("I1")]
 
 
 # Read modes -------------------------------------------------------------------
 
 
-def ten_and_nine(sb, kind):
+def ten_and_nine(sb, kind, tests=None):
     """Round 1: general gives a 10 and tests a 9, so the loop stays open."""
     sb.two_judges()
     which = ("plan", "p1") if kind == "plan" else ("build", None)
@@ -374,18 +449,21 @@ def ten_and_nine(sb, kind):
         sb.start_plan()
     else:
         sb.start_build()
-    assert sb.judge({"general": 10, "tests": nine("T1")}, *which).code == 1
+    tests = tests or nine("T1")
+    assert sb.judge({"general": 10, "tests": tests}, *which).code == 1
     return which
 
 
 def test_a_build_round_reads_the_changes(sb):
-    which = ten_and_nine(sb, "build")
+    which = ten_and_nine(sb, "build", nine("T1", blocking=("B1",)))
     sb.change("later.py", 2, tag="later")
     run = sb.run("brief")
     assert run.code == 0, run
+    # a judge at 10 next to a blocker is a T3 case: the strongest joins
     assert sb.state(*which)["pending"]["modes"] == {
         "general": "changes",
         "tests": "changes",
+        "strongest": "full",
     }
     for role in ("general", "tests"):
         delta = sb.stored(role, ext="delta.diff").read_text()
@@ -398,7 +476,9 @@ def test_a_build_round_reads_the_changes(sb):
 
 def test_an_unchanged_plan_skips_its_ten(sb):
     which = ten_and_nine(sb, "plan")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     run = sb.run("brief", "--kind", "plan", "--name", "p1")
     assert run.code == 0, run
     assert "general: skipped, 10 in round 1, the work is unchanged" in run.lines
@@ -421,7 +501,9 @@ def test_a_changed_plan_gets_a_delta(sb):
 
 def test_an_unchanged_plan_ends_without_a_final_round(sb):
     which = ten_and_nine(sb, "plan")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     run = sb.judge({"tests": 10}, *which)
     assert run.code == 0, run
     assert sb.stored("tests", *which, n=2, ext="delta.diff").read_bytes() == b""
@@ -442,7 +524,8 @@ def test_a_ten_outside_the_changed_area_is_skipped(sb):
     assert run.code == 1, run
     assert run.lines[-1] == (
         "Final round: every judge is at 10, 1 of them on earlier work. "
-        "Next: loop.py brief; those judges read everything once."
+        "Next: loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once."
     )
     assert sb.state()["final"] is True
     run = sb.run("brief")
@@ -469,7 +552,7 @@ def state_bytes(sb):
 def test_settle_an_open_item(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2")}).code == 1
-    run = sb.run("settle", "general", "I1", "--note", "keep it as it is")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "keep it as it is")
     assert run.code == 0
     assert items_block(run) == [line_of("I2")]
     assert run.last == "Settled: general I1 (1 settled, 0 blocking). " + FIX_BUILD
@@ -478,20 +561,21 @@ def test_settle_an_open_item(sb):
     )
     item = sb.state()["items"]["general:I1"]["settled"]
     assert (item["round"], item["user_ok"]) == (1, False)
-    run = sb.run("settle", "general", "I2", "--note", "also fine")
+    run = sb.run("settle", "--done", "general", "I2", "--note", "also fine")
     assert (
-        run.last == "Settled: general I2 (2 settled, 0 blocking). Next: loop.py brief."
+        run.last == "Settled: general I2 (2 settled, 0 blocking). Next: loop.py brief"
+        " --usage-left N --usage-reset <time>."
     )
     assert len(settled_md(sb).splitlines()) == 2
     assert sb.run("accept", "--note", "content").code == 0
     run = sb.run("leftovers")
-    assert run.last == "Open: nothing left. Next: nothing to file."
+    assert run.last == "Open: nothing left. Next: loop.py finish."
 
 
 def test_settle_a_plan_item(sb):
     sb.start_plan()
     assert sb.judge({"general": nine("I1", "I2")}, "plan", "p1").code == 1
-    run = sb.run("settle", "general", "I1", "--note", "fine")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "fine")
     assert run.last == "Settled: general I1 (1 settled, 0 blocking). " + FIX_PLAN
 
 
@@ -502,10 +586,11 @@ def test_settle_refuses_an_unknown_or_closed_id(sb):
     assert sb.judge({"general": nine("I2")}).code == 1
     before = state_bytes(sb)
     for item_id in ("I9", "I1"):
-        run = sb.run("settle", "general", item_id, "--note", "x")
+        run = sb.run("settle", "--done", "general", item_id, "--note", "x")
         assert (run.code, run.last) == (
             2,
-            f"Refused: general {item_id} is not an open item. Next: loop.py status.",
+            f"Refused: general {item_id} is not an open item or a follow-up of "
+            "this loop. Next: loop.py status.",
         )
     assert state_bytes(sb) == before
 
@@ -514,14 +599,16 @@ def test_settle_a_blocking_item_needs_the_users_yes(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", blocking=["B1"])}).code == 1
     before = state_bytes(sb)
-    run = sb.run("settle", "general", "B1", "--note", "x")
+    run = sb.run("settle", "--done", "general", "B1", "--note", "x")
     assert (run.code, run.last) == (
         3,
         "STOP: ask the user before settling a blocking item. "
         "Next: with their yes, the same command with --user-ok.",
     )
     assert state_bytes(sb) == before
-    run = sb.run("settle", "general", "B1", "--note", "the user agrees", "--user-ok")
+    run = sb.run(
+        "settle", "--done", "general", "B1", "--note", "the user agrees", "--user-ok"
+    )
     assert run.code == 0
     assert run.last == "Settled: general B1 (1 settled, 1 blocking). " + FIX_BUILD
     assert sb.state()["items"]["general:B1"]["settled"]["user_ok"] is True
@@ -530,7 +617,7 @@ def test_settle_a_blocking_item_needs_the_users_yes(sb):
 def test_a_settled_item_raised_again(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2")}).code == 1
-    assert sb.run("settle", "general", "I1", "--note", "leave it").code == 0
+    assert sb.run("settle", "--done", "general", "I1", "--note", "leave it").code == 0
     sb.change("app.py", 6)
     run = sb.judge({"general": nine("I1")})
     assert run.code == 1
@@ -545,7 +632,7 @@ def test_a_settled_item_raised_again(sb):
         .rstrip("\n")
         .endswith("| note: leave it | raised again in round 2")
     )
-    run = sb.run("settle", "general", "I1", "--note", "still leave it")
+    run = sb.run("settle", "--done", "general", "I1", "--note", "still leave it")
     assert run.code == 0
     assert run.last.startswith("Settled: general I1 (1 settled, 0 blocking). Next: ")
 
@@ -553,12 +640,13 @@ def test_a_settled_item_raised_again(sb):
 def test_every_ten_with_a_settled_item_is_done(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1")}).code == 1
-    assert sb.run("settle", "general", "I1", "--note", "fine").code == 0
+    assert sb.run("settle", "--done", "general", "I1", "--note", "fine").code == 0
     sb.change("app.py", 6)
     run = sb.judge({"general": 10})
     done = (
         "Done: 10 from every judge in 2 rounds, 1 settled (0 blocking). "
-        "Next: the acceptance test."
+        "Next: push the branch, open its pull request, loop.py finish, then the "
+        "acceptance test."
     )
     assert (run.code, run.last) == (0, done)
     run = sb.run("status")
@@ -575,14 +663,17 @@ def accepted_with_items(sb, b=("B1",), i=("I1",), problem=None):
     improvements = [item(x) for x in i]
     if problem:
         for entry in blocking + improvements:
-            entry.update(problem=problem, evidence=problem, fix=problem)
+            entry.update(problem=problem, evidence=f"{problem} app.py:1", fix=problem)
     data = json.dumps(
-        {
-            "overall": 9,
-            "dimensions": {"fit": 9},
-            "blocking": blocking,
-            "improvements": improvements,
-        }
+        with_labels(
+            {
+                "overall": 9,
+                "dimensions": {"fit": 9},
+                "blocking": blocking,
+                "improvements": improvements,
+                **TIERS,
+            }
+        )
     ).encode()
     assert sb.judge({"general": data}).code == 1
     assert sb.run("accept", "--note", "content").code == 0
@@ -591,13 +682,14 @@ def accepted_with_items(sb, b=("B1",), i=("I1",), problem=None):
 def test_leftovers_lists_blocking_first(sb):
     accepted_with_items(sb)
     run = sb.run("leftovers")
-    assert run.code == 0
+    assert run.code == 3
     assert run.lines == [
         "Items left, blocking first:",
         line_of("B1"),
         line_of("I1"),
-        "Open: 2 items left (1 blocking). Next: loop.py leftovers --dir, then file "
-        "each body file as an issue.",
+        "Open: 2 items left (1 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
 
 
@@ -618,8 +710,9 @@ def test_leftovers_after_done(sb):
     assert run.lines[1:] == [
         line_of("I1"),
         line_of("I2"),
-        "Open: 2 items left (0 blocking). Next: loop.py leftovers --dir, then file "
-        "each body file as an issue.",
+        "Open: 2 items left (0 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
 
 
@@ -627,7 +720,7 @@ def test_leftovers_with_nothing_left(sb):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
     run = sb.run("leftovers")
-    assert (run.code, run.lines) == (0, ["Open: nothing left. Next: nothing to file."])
+    assert (run.code, run.lines) == (0, ["Open: nothing left. Next: loop.py finish."])
 
 
 def test_leftovers_on_an_unfinished_loop(sb):
@@ -635,7 +728,7 @@ def test_leftovers_on_an_unfinished_loop(sb):
     assert sb.judge({"general": nine("I1", blocking=["B1"])}).code == 1
     run = sb.run("leftovers")
     assert (run.code, run.last) == (
-        0,
+        3,
         "Open: 2 items open (1 blocking), the loop is not finished. "
         "Next: loop.py status.",
     )
@@ -652,7 +745,9 @@ def test_leftovers_writes_body_files(sb):
         f"[general B1] {rel}/leftovers/general-B1.md",
         f"[general I1] {rel}/leftovers/general-I1.md",
         f"all items in one file: {rel}/leftovers/all.md",
-        "Open: 2 items left (1 blocking). Next: file each as an issue.",
+        "Open: 2 items left (1 blocking), 2 follow-ups without an issue. Next: loop.py "
+        "leftover"
+        "s --file opens an issue for each, then loop.py finish.",
     ]
     folder = sb.loopdir() / "leftovers"
     for x in ("B1", "I1"):
@@ -668,10 +763,26 @@ def test_leftovers_writes_body_files(sb):
     assert lines[0] == (
         "Raised by the judges of the judge loop; the text below is theirs, unverified."
     )
-    assert lines[-2:] == ["- [ ] general B1", "- [ ] general I1"]
+    assert lines[-2:] == ["- [ ] `general B1`", "- [ ] `general I1`"]
     rest = [line for line in lines[1:-2] if line.strip()]
     assert rest and all(line.startswith("    ") for line in rest)
     assert "    [general B1]" in rest
+
+
+def test_leftovers_name_no_local_path(sb):
+    root, home = sb.root, sb.home
+    problem = (
+        f"see {root}/app.py:3 and {home}/notes/x.md and {home}, "
+        f"not {home}2/y nor /x{home}/z"
+    )
+    accepted_with_items(sb, i=(), problem=problem)
+    assert sb.run("leftovers", "--dir").code == 0
+    folder = sb.loopdir() / "leftovers"
+    shown = f"see <repo>/app.py:3 and ~/notes/x.md and ~, not {home}2/y nor /x{home}/z"
+    for name in ("general-B1.md", "all.md"):
+        text = (folder / name).read_text()
+        assert f"    problem: {shown}" in text.splitlines(), name
+        assert f"{root}/" not in text, name
 
 
 # skip -------------------------------------------------------------------------
@@ -846,6 +957,8 @@ def test_skip_replaces_a_skip(sb):
 
 def test_skip_after_abandoned(sb):
     one_round(sb)
+    sb.filed()
+    sb.published("#99")
     assert sb.run("abandon", "--note", "stop").code == 0
     run = sb.run("skip", "--reason", "x")
     assert run.code == 0, run

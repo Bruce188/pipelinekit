@@ -34,6 +34,13 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 - File size: a hand-written file (code, tests, markdown) has at most 1,500 lines and 50,000 bytes, so one read returns it whole. New code that would take a file past that goes in a new file; do not split an existing longer file unless asked. Generated, vendored, lock and data files are exempt. The global `pre-commit` hook refuses a commit that adds a file over the limit or takes one past it.
 - A kit hook (`bash-guard.py`, `block-bare-repo-markers.py`, `commit-msg`, `pre-commit`, `pre-merge-commit`, `pre-push`) that blocks something unexpectedly or fails to start: run `/kit` to see what is broken before working around it. The same when a session starts with a `pipelinekit:` line about problems in the install.
 
+## Spending tokens
+
+- A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file for that job, `docs/loops/handoff-<name>.md` in the checkout the work ran in (`<name>`: the loop's name, or the stack's top branch with `/` turned into `-`; `docs/loops/` is never staged): the state, the open pull requests, the run ids and the next step. Start the next job in a new session in the same checkout; its first message gives the handoff file's full path, and it reads only that file.
+- Within a stack, the next piece after a merge goes on in the same session; once the whole loop, stack or phase has ended and nothing is running, the next job starts from the handoff.
+- Do not start a new job in a session that has already compacted: write the handoff file and start a new session.
+- A session that hands work to other sessions acts only on each one's final report, not on the note that session sends every time it ends a turn while still waiting on its own agents.
+
 ## Design
 
 - Before building or reshaping anything a person looks at, load the `frontend-design` skill: app or site UI, an HTML page or Artifact, a new `docs-writer` snippet or a change to its template, a chart or dashboard.
@@ -44,15 +51,16 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 
 ## Plan, build, judge
 
-- A change that is more than a small fix: plan it on Opus (`kit-planner`), build it on Opus (`kit-builder`), and have each judged by a fresh Fable agent that did not write it (`kit-judge`); only the judges run on Fable. Follow the `judge-loop` skill; its helper keeps the state and says what comes next.
-- The target is 10 out of 10 with nothing blocking, in at most five judge rounds for a plan and five for a build. What is left after the last round becomes follow-up issues; with a blocking item left, stop and ask.
+- A change that is more than a small fix: plan it on Opus (`kit-planner`), build it on Opus (`kit-builder`), and have each judged by fresh Opus agents that did not write it (`kit-judge`); the strongest model, Fable (`kit-strong-judge`), judges only on disagreement, medium or high risk, a high-risk path or a release PR. Follow the `judge-loop` skill; its helper keeps the state and says what comes next.
+- The target is 10 out of 10 with nothing blocking, in at most three judge rounds for a plan and three for a build, five each for a change that touches security, auth, permissions, data loss or concurrency; a loop stops earlier once its judges raise nothing but nits. What is left after the last round becomes follow-up issues; with a blocking item left, stop and ask.
 - Before the first round, ask the user every open question in one batch, and say in one line what the loop is expected to cost.
 - No score back from a judge: stop. Never fix without a score.
 - A plan whose score stops rising: explain to the user what holds it back and ask how to go on. Do not move it to build on your own. The user may end a loop early at any time.
-- Small fixes are exempt: one file with at most ten changed lines, documentation-only changes, and questions; never a change to a sensitive path or to a file that steers an agent (`CLAUDE.md`, a skill, an agent). Anything else skips the judge only when the user says so. Record them with `loop.py skip --reason`.
+- Small fixes are exempt: one file with at most ten changed lines, documentation-only changes, and questions; never a change to a sensitive path or to a file that steers an agent (`CLAUDE.md`, a skill, an agent). The helper's `skip` records an exempt change that is to be shipped; a question changes nothing and needs no record, on the base branch too. Anything else skips the judge only when the user says so. Record them with `loop.py skip --reason`.
 - Every agent you start, in the loop or not: a file it will change or judge: read it whole, once; a file it needs one fact from: search first, then read only those lines. Read nothing twice. Fewer, fuller tool calls, short tool output, and a stop after about 10 calls on the same error.
 - An agent given a JSON form returns only the form; one without a form returns at most 15 lines and puts the details in a file.
-- A project sets its own terms with one of these on a line of its own in its CLAUDE.md: `Judge loop: off` (no loop), `Judge rounds: N` (the budget), `Judges: correctness, tests` (the panel). A line counts once it is on the branch pull requests go to.
+- Work of several issues is built as stacks of pull requests: issues that touch the same files go into one stack, each on the branch of the one below, at most five pull requests and about 2,500 changed lines a stack. Plan them with the helper's `stacks` command, build bottom-up with a self-review of each pull request as it is built, judge each stack in one loop once all its pull requests are built and self-reviewed, and merge it bottom-up with the `ship` skill. A fix pass starts one fixer per pull request, bottom-up and one after another: each fixes only its pull request's items on its branch, which is merged into the next one up, never rebased, before the next fixer starts. A fix that changes more than 200 lines of one file gets its own fresh fixer. A red lower branch (one whose CI fails) is fixed on its own branch first and merged up once, never merged red into the pull requests above it. When the judges cannot run, mark the loop as waiting and build other stacks meanwhile.
+- A project sets its own terms with one of these on a line of its own in its CLAUDE.md: `Judge loop: off` (no loop), `Judge rounds: N` (the budget), `Judge budget: 2.5M` (the weighted tokens of a loop), `Judges: correctness, tests` (the panel), `Stacks: off` (one loop per pull request), `Judge rules off: all-nits, two-dry` (stop rules to skip, or `all`), `Judge growth: N` (the most lines the fixes after a round may add). A line counts once it is on the branch pull requests go to.
 
 ## GitHub (when the repo has a GitHub remote)
 
@@ -60,13 +68,26 @@ Use `gh` and keep work traceable on GitHub:
 - Non-trivial task: find a matching issue (`gh issue list --search`) or create one with labels before starting. Split multi-part work into sub-issues (`gh api repos/{owner}/{repo}/issues/{n}/sub_issues -F sub_issue_id=<id>`, where `<id>` is the child's database id from `gh api repos/{owner}/{repo}/issues/<num> -q .id`, not its number). Give the issue acceptance criteria as a checklist: things a user can observe.
 - Branch `<type>/<issue#>-<slug>`. PR via `gh pr create` with one `Closes #N` line per issue (`Closes #1, #2` closes only #1), matching labels and milestone; open it as a draft. A PR into a branch other than the default one does not close its issue: the release pull request into the default branch carries the `Closes` lines. A PR that does only part of its issue says `Part of #N` instead.
 - Before a PR is written up or updated: fetch, then bring the branch up to date with the base branch the PR targets (`origin/<base>`, not always `main`). Rebase onto it while the branch is not shared; once it is shared, merge it in. A branch is shared once it is on the remote, has an open pull request, or has a judge result on one of its commits; an upstream on the base does not count. Never force push. Then run the tests again.
-- A PR you opened is yours to finish. The build is judged before the acceptance test. Use the `ship` skill: acceptance-test the change against the issue's criteria (a fresh agent that sees only the criteria and the running build; Playwright for web pages), fix what it finds, repeat until it passes, then merge once CI is green and go on with the next piece. Do not ask the user to merge it.
-- These stay with the user: release PRs, tags, publishing and production deploys; PRs someone else opened; anything behind a required review or branch protection (never `gh pr merge --admin`). A project turns self-merging off with the line `Merges: ask first` in its CLAUDE.md, and names what else counts as a release there with a `Release files:` or `Release branches:` line.
+- A PR you opened is yours to finish. Its checks run in this order: green base, then acceptance, then review (the judge loop). Use the `ship` skill: acceptance-test the change against the issue's criteria (a fresh agent that sees only the criteria and the running build; Playwright for web pages), fix what it finds, repeat until it passes, then merge once CI is green and go on with the next piece. Do not ask the user to merge it.
+- These stay with the user: release PRs, tags, publishing and production deploys; PRs someone else opened; anything behind a required review or branch protection (never `gh pr merge --admin`). A project turns self-merging off with the line `Merges: ask first` in its CLAUDE.md, and names what else counts as a release there with a `Release files:` or `Release branches:` line. An `Owner decides: <kinds>` line there (for example `Owner decides: money`) names the judge loop items that wait for the user; a loop that ends with items left, none of them of such a kind, merges and files them as issues.
 - CI failure: read it with `gh run view <id> --log-failed` before guessing.
 - Bugs or follow-ups found outside the task's scope: open an issue instead of fixing silently or dropping them.
 - Workflows and parallel agents: one issue or sub-issue per stream; post one short progress comment per milestone and link each PR to its issue.
 - Releases, when the user asks for one: tag, then `gh release create` with notes from the merged PRs.
 - Ask first before closing, transferring or deleting issues, changing repo settings, or commenting on other people's issues/PRs.
+
+## Side sessions
+
+- Archive a side session you started (one nested under this session in the Desktop sidebar) once its work is finished. That means its pull request merged or closed, or it reported done and you checked the result (its branch, pull request or files). Do it in the same turn you learn of it, without asking the user.
+- Never archive one that is still working, one the user drove themself, a pinned one, one with an open pull request of its own, or one waiting on the user.
+- When this session is opened again, `session-check.py` reminds you to list the side sessions it started. Archive the finished ones still in the sidebar by these rules and name them in one line. With none to archive, say nothing.
+- This needs the tools that list and archive sessions (Claude Code Desktop). Without them, as in the CLI, skip it and say nothing about it.
+
+## Gardening
+
+- Friction met during a task (a slow or flaky test, a missing check, a confusing name, a stale doc): a small pull request or an issue for it, not a workaround.
+- A pattern an agent introduced (the same mistake in more than one place) is fixed at its cause: the rule, hook, check or test that would have stopped it, not only the instances.
+- `/garden` audits a project: it reports first and changes only the findings the user picks.
 
 ## Deploy platforms
 

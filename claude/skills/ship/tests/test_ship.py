@@ -37,12 +37,13 @@ def test_status_lists_every_gate_with_its_reason(sb):
         "up-to-date",
         "judged",
         "tested",
+        "stack",
         "ci",
     ):
         assert f" {name} " in done.stdout
     assert "no test record" in done.stdout
     assert "  ok    linked      closes #1 on the merge into main\n" in done.stdout
-    assert "Result: not ready (judged, tested)" in done.stdout
+    assert "Result: not ready (tested, judged)" in done.stdout
 
 
 def test_status_json_and_exit_zero(sb):
@@ -60,7 +61,7 @@ def test_status_without_a_pull_request(sb):
     assert done.returncode == 1
     assert gates(done)["pr"]["state"] == "fail"
     assert gates(done)["own"]["state"] == "skip"
-    assert "Result: not ready (pr, judged, tested)" in sb.ship("status").stdout
+    assert "Result: not ready (pr, tested, judged)" in sb.ship("status").stdout
 
 
 def test_status_outside_a_repository_is_a_tool_error(sb, tmp_path):
@@ -1034,4 +1035,4 @@ def test_status_names_a_pull_request_that_is_not_open(sb):
     done = sb.ship("status")
     first = done.stdout.splitlines()[0]
     assert first.endswith("(merged)") and "draft" not in first
-    assert "Result: not ready (pr, judged, tested)" in done.stdout
+    assert "Result: not ready (pr, tested, judged)" in done.stdout
