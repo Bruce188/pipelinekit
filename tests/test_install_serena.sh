@@ -26,17 +26,21 @@ if grep -rhoE 'oraios/serena @ ?[0-9a-f]{40}|serena@[0-9a-f]{40}|\([0-9a-f]{40}\
   echo "test_install_serena: a .mcp.json comment names another serena commit" >&2; exit 1
 fi
 
-# fake_serena <bin> <version> [tools]: a serena that answers --version as the
-# real ones do, and start-mcp-server --help, naming --agent-interface with
-# "tools". Installed with uv in a throwaway home, serena 1.x at 9b292a6 prints
-# "Serena 1.5.4.dev0" and serena 2.1.0 at 5e4f5cd prints "Serena 2.1.0".
+# fake_serena <bin> <version> [tools]: a serena that answers --version and
+# start-mcp-server --help as the real ones do. Installed with uv in a throwaway
+# home, serena 1.x at 9b292a6 prints "Serena 1.5.4.dev0" and serena 2.1.0 at
+# 5e4f5cd prints "Serena 2.1.0". The help of 2.1.0 names the option on the line
+#   "  --agent-interface [tools|repl]  Override the configured agent interface:"
+# and the help of 9b292a6 ("Usage: serena start-mcp-server [OPTIONS]" ...) has
+# no line naming --agent-interface.
 fake_serena() {
   local opt=""
-  [ "${3:-}" != tools ] || opt="  --agent-interface [tools|REPL]"
+  [ "${3:-}" != tools ] || opt="  --agent-interface [tools|repl]  Override the configured agent interface:"
   printf '#!/bin/sh\n[ "$1" = --version ] && echo "Serena %s" && exit 0\n[ "$1 $2" = "start-mcp-server --help" ] && echo "Usage: serena start-mcp-server [OPTIONS]" && echo "%s" && exit 0\nexit 3\n' "$2" "$opt" >"$1/serena"
   chmod +x "$1/serena"
 }
-# home <case> [serena version] [uv: ok|fail|none]: a fresh home in $H with its bin.
+# home <case> [serena version] [uv: ok|fail|nodir|none]: a fresh home in $H with
+# its bin; with nodir, uv installs but cannot name its bin folder.
 home() {
   H="$T/$1"
   mkdir -p "$H/bin"
@@ -46,7 +50,7 @@ home() {
     *)
       cat >"$H/bin/uv" <<SH
 #!/bin/sh
-[ "\$1 \$2 \$3" = "tool dir --bin" ] && echo "$H/bin" && exit 0
+[ "\$1 \$2 \$3" = "tool dir --bin" ] && { [ "${3:-ok}" = nodir ] && exit 1; echo "$H/bin"; exit 0; }
 echo "\$*" >>"$H/uv.log"
 [ "${3:-ok}" = fail ] && exit 1
 cp "$H/new/serena" "$H/bin/serena"
@@ -190,11 +194,13 @@ expect "registration (g)" "$NEW" "$(registered)"
 # (h) The same serena 1.x in a folder before uv's: still first on PATH after
 # the upgrade. A warning names it and the folder uv put serena 2 in, and the
 # 1.x form is registered. Run again, uv is not asked a second time: its own
-# serena is serena 2 already.
+# serena is serena 2 already, and the warning names no upgrade.
 home h "" ok
 mkdir "$H/old" && fake_serena "$H/old" "1.5.4"
-shadowed="[install][warn] serena 1.5.4 is still first on PATH ($H/old/serena) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in $H/bin; put that folder first on PATH or remove the older serena, then run the installer again"
 for run in 1 2; do
+  after=" after the upgrade"
+  [ "$run" = 1 ] || after=""
+  shadowed="[install][warn] serena 1.5.4 is still first on PATH ($H/old/serena)$after: registering it without --agent-interface tools. uv put serena 2 in $H/bin; put that folder first on PATH or remove the older serena, then run the installer again"
   DIRS="$H/old:$H/bin" run_install
   grep -qxF "$shadowed" "$H/err" ||
     { echo "test_install_serena: no warning naming the serena still first on PATH (run $run)" >&2; cat "$H/out" >&2; exit 1; }
@@ -204,5 +210,15 @@ for run in 1 2; do
   expect "uv calls (h, run $run)" 1 "$(grep -c 'tool install' "$H/uv.log")"
   expect "registration (h)" "$OLD" "$(registered)"
 done
+
+# (n) The same serena 1.x before uv's, and uv cannot name its bin folder: the
+# upgrade runs once, and the warning names the folder by the uv command.
+home n "" nodir
+mkdir "$H/old" && fake_serena "$H/old" "1.5.4"
+DIRS="$H/old:$H/bin" run_install
+expect "uv calls (n)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
+grep -qxF "[install][warn] serena 1.5.4 is still first on PATH ($H/old/serena) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in the folder that uv tool dir --bin names; put that folder first on PATH or remove the older serena, then run the installer again" "$H/err" ||
+  { echo "test_install_serena: no warning naming uv's folder by its command" >&2; cat "$H/out" >&2; exit 1; }
+expect "registration (n)" "$OLD" "$(registered)"
 
 echo "test_install_serena: PASS"

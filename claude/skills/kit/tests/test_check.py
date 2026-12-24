@@ -162,25 +162,6 @@ def test_removed_skill_is_one_line(kit):
     assert out.count("mobile") == 1, out
 
 
-@pytest.mark.parametrize("module", ["kit_rules.py", "kit_modes.py"])
-def test_a_check_without_its_rules_module_still_reports(kit, tmp_path, module):
-    # Only the module under test is left out, so its fallback runs on its own.
-    other = ({"kit_rules.py", "kit_modes.py"} - {module}).pop()
-    for src in [*CHECK.parent.glob("check*.py"), CHECK.parent / other]:
-        (tmp_path / src.name).write_bytes(src.read_bytes())
-    (kit["home"] / "skills" / "kit" / module).unlink()
-    p = subprocess.run(
-        [sys.executable, str(tmp_path / "check.py"), "--no-remote"],
-        capture_output=True,
-        text=True,
-        env=kit["env"],
-        cwd=kit["root"],
-    )
-    assert p.returncode == 1, p.stdout + p.stderr
-    assert "Traceback" not in p.stdout + p.stderr
-    assert f"[fail] missing: skills/kit/{module}" in p.stdout
-
-
 def test_removed_skill_file(kit):
     (kit["home"] / "skills" / "kit" / "check.py").unlink()
     rc, out = check(kit)
@@ -442,6 +423,18 @@ def test_a_path_rule_outside_a_home_that_is_the_root(monkeypatch):
     monkeypatch.setenv("HOME", "/")
     rule = "Edit(~/.claude/config/**)"
     assert check_py.home_rule(rule, "/opt/kit") == "Edit(//opt/kit/config/**)"
+
+
+def test_a_linked_home_has_its_rules_for_both_paths(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", "/u")
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    real = os.path.realpath(tmp_path / "real")
+    assert check_py.home_rules("Edit(~/.claude/a)", str(tmp_path / "link")) == [
+        f"Edit(/{tmp_path}/link/a)",
+        f"Edit(/{real}/a)",
+    ]
+    assert check_py.home_rules("Edit(~/.claude/a)", real) == [f"Edit(/{real}/a)"]
 
 
 def test_the_kit_rules_name_another_home(monkeypatch):
@@ -972,8 +965,6 @@ def test_manifest_describes_the_install(kit):
         "git-hooks/pre-push",
         "git-hooks/pre-merge-commit",
         "skills/kit/check.py",
-        "skills/kit/kit_rules.py",
-        "skills/kit/kit_modes.py",
         "skills/kit/SKILL.md",
         "config/never-stage.txt",
         "CLAUDE.md",

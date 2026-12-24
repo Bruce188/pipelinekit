@@ -152,8 +152,13 @@ To stay on serena 1.x, run the installer with `--no-serena`: it leaves your
 serena and its registration as they are. To go back after the upgrade, run
 `uv tool uninstall serena-agent`, then
 `uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0`,
-restore `~/.claude.json` from the `~/.claude.json.bak-<stamp>` the installer
-made, and add the `languages:` list above to each project's file.
+remove `"--agent-interface"` and `"tools"` from `mcpServers.serena.args` in
+`~/.claude.json`, and add the `languages:` list above to each project's file.
+Install with `--no-serena` from then on, or the next install upgrades serena
+again. The `~/.claude.json.bak-<stamp>` the installer made is a last resort
+only: it is the whole file as it was at install time, so restoring it drops
+every change Claude Code made to it since, such as project settings, MCP
+servers you added and the folders you trusted.
 
 A project `.mcp.json` that runs serena without a pinned commit
 (`uvx --from git+https://github.com/oraios/serena ...`) fetches the newest
@@ -162,8 +167,10 @@ serena and starts that migration. Pin it as `.mcp.json.template` does.
 The kit registers serena with `--agent-interface tools`: one MCP tool per
 operation, as in 1.x. A new serena 2 config defaults to the `REPL` interface,
 whose `serena_repl` tool runs Python inside the MCP server, where neither
-`bash-guard.py` nor the sandbox sees it. The flag sets serena's global
-setting only. An `agent_interface:` line in a project's `.serena/project.yml`
+`bash-guard.py` nor the sandbox sees it. The flag overrides serena's global
+setting while that server runs and stores nothing: the
+`~/.serena/serena_config.yml` that serena writes keeps
+`agent_interface: REPL`. An `agent_interface:` line in a project's `.serena/project.yml`
 comes first, so a repository you clone with `agent_interface: REPL` in that
 file would get `serena_repl`. The kit's `settings.json` denies that tool
 (`mcp__serena__serena_repl` in `permissions.deny`), and a deny rule holds in

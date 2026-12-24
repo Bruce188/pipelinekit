@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Installer cases test_install.sh has no room for, each in a throwaway HOME:
 # a planted module in the folder the installer starts from, a kit skill that
-# is a link, an own file that cannot be backed up, and a ~/.claude rule of the
-# user's own in another CLAUDE_HOME.
+# is a link, an own file that cannot be backed up, a ~/.claude rule of the
+# user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
+# skill, a CLAUDE_HOME that is a link, and one with a space in its path.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -69,6 +70,7 @@ if [ "$(id -u)" -ne 0 ]; then
   for p in hooks git-hooks config skills/kit agents/kit-planner.md pipelinekit/manifest.json; do
     [ ! -e "$H/.claude/$p" ] || fail "a stopped install left $p"
   done
+  [ ! -e "$H/.claude/pipelinekit" ] || fail "a stopped install left an empty pipelinekit folder"
 fi
 
 # Another CLAUDE_HOME with no earlier install: a ~/.claude rule of the user's
@@ -84,5 +86,56 @@ assert ask[0] == "Edit(~/.claude/settings.json)", ask
 PY
 grep -qxF "[install]   kept: Edit(~/.claude/settings.json) (it names ~/.claude, not this CLAUDE_HOME, and no earlier install here wrote it: remove it if it is not yours)" "$H/out" ||
   fail "no line naming the kept rule" "$H/out"
+
+# A first install over a skill of the user's own named like a kit skill: its
+# SKILL.md, a path the kit's skill has too, is kept in a backup and named. A
+# file equal to the kit's, and an older version the kit committed, go without.
+seed ownskill
+own="$T/ownskill/.claude/skills"
+cp -R "$REPO_ROOT/claude/skills/deploy" "$own/deploy"
+echo "my own deploy" >"$own/deploy/SKILL.md"
+old="$(git -C "$REPO_ROOT" log --format=%H -n 2 -- claude/skills/kit/SKILL.md | sed -n 2p)"
+if [ -n "$old" ]; then
+  mkdir -p "$own/kit" && git -C "$REPO_ROOT" show "$old:claude/skills/kit/SKILL.md" >"$own/kit/SKILL.md"
+fi
+install ownskill
+[ "$RC" -eq 0 ] || fail "the install failed over a skill of the user's own" "$H/err"
+B=("$H"/.claude/pipelinekit/backup/skills-deploy-*)
+[ "$(cd "${B[0]}" && find . -type f)" = "./SKILL.md" ] && [ "$(cat "${B[0]}/SKILL.md")" = "my own deploy" ] ||
+  fail "the own SKILL.md alone is not in the backup"
+grep -qxF "[install] kept 1 file of your own from skills/deploy in ${B[0]}" "$H/out" &&
+  grep -qxF "[install]   SKILL.md" "$H/out" || fail "no lines naming the kept SKILL.md" "$H/out"
+cmp -s "$REPO_ROOT/claude/skills/deploy/SKILL.md" "$H/.claude/skills/deploy/SKILL.md" ||
+  fail "the kit's deploy is not installed"
+! compgen -G "$H/.claude/pipelinekit/backup/skills-kit-*" >/dev/null || fail "an older kit SKILL.md was backed up"
+
+# CLAUDE_HOME a link to a folder: the kit's path rules name both the link and
+# the folder it resolves to, and the self-check misses no kit rule.
+mkdir -p "$T/lh/real"
+ln -s "$T/lh/real" "$T/lh/link"
+install lh "$T/lh/link"
+[ "$RC" -eq 0 ] || fail "the install into a linked home failed" "$H/err"
+python3 -I - "$T/lh" <<'PY' || fail "the rules do not name both paths"
+import json, os, sys
+t = sys.argv[1]
+ask = json.load(open(f"{t}/real/settings.json", encoding="utf-8"))["permissions"]["ask"]
+real = os.path.realpath(f"{t}/real")  # below HOME unless the temp folder is itself a link
+at = "~/real" if real == f"{t}/real" else "/" + real
+for rule in ("Edit(~/link/settings.json)", f"Edit({at}/settings.json)"):
+    assert rule in ask, (rule, ask)
+PY
+HOME="$H" CLAUDE_HOME="$T/lh/link" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" python3 "$T/lh/link/skills/kit/check.py" --no-remote >"$H/check" 2>&1 || true
+! grep -qE 'kit (ask|deny) rules? missing' "$H/check" || fail "the self-check misses a kit rule" "$H/check"
+
+# A CLAUDE_HOME with a space: the line that says how to enable the git hooks
+# later can be pasted as it is printed.
+install space "$T/space home"
+[ "$RC" -eq 0 ] || fail "the install into a home with a space failed" "$H/err"
+cmd="$(sed -n 's/^\[install\] git: global hooks not enabled (enable later: \(.*\))$/\1/p' "$H/out")"
+[ -n "$cmd" ] || fail "no line saying how to enable the git hooks" "$H/out"
+GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
+[ "$(git config --file "$H/.gitconfig" core.hooksPath)" = "$T/space home/git-hooks" ] ||
+  fail "the pasted line set another hooksPath: $cmd"
 
 echo "test_install_edges: PASS"

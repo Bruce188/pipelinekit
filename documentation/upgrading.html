@@ -796,16 +796,23 @@ to it:</p>
 serena and its registration as they are. To go back after the upgrade, run
 <code>uv tool uninstall serena-agent</code>, then
 <code>uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0</code>,
-restore <code>~/.claude.json</code> from the <code>~/.claude.json.bak-&lt;stamp&gt;</code> the installer
-made, and add the <code>languages:</code> list above to each project's file.</p>
+remove <code>"--agent-interface"</code> and <code>"tools"</code> from <code>mcpServers.serena.args</code> in
+<code>~/.claude.json</code>, and add the <code>languages:</code> list above to each project's file.
+Install with <code>--no-serena</code> from then on, or the next install upgrades serena
+again. The <code>~/.claude.json.bak-&lt;stamp&gt;</code> the installer made is a last resort
+only: it is the whole file as it was at install time, so restoring it drops
+every change Claude Code made to it since, such as project settings, MCP
+servers you added and the folders you trusted.</p>
 <p>A project <code>.mcp.json</code> that runs serena without a pinned commit
 (<code>uvx --from git+https://github.com/oraios/serena ...</code>) fetches the newest
 serena and starts that migration. Pin it as <code>.mcp.json.template</code> does.</p>
 <p>The kit registers serena with <code>--agent-interface tools</code>: one MCP tool per
 operation, as in 1.x. A new serena 2 config defaults to the <code>REPL</code> interface,
 whose <code>serena_repl</code> tool runs Python inside the MCP server, where neither
-<code>bash-guard.py</code> nor the sandbox sees it. The flag sets serena's global
-setting only. An <code>agent_interface:</code> line in a project's <code>.serena/project.yml</code>
+<code>bash-guard.py</code> nor the sandbox sees it. The flag overrides serena's global
+setting while that server runs and stores nothing: the
+<code>~/.serena/serena_config.yml</code> that serena writes keeps
+<code>agent_interface: REPL</code>. An <code>agent_interface:</code> line in a project's <code>.serena/project.yml</code>
 comes first, so a repository you clone with <code>agent_interface: REPL</code> in that
 file would get <code>serena_repl</code>. The kit's <code>settings.json</code> denies that tool
 (<code>mcp__serena__serena_repl</code> in <code>permissions.deny</code>), and a deny rule holds in

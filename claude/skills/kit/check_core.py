@@ -342,12 +342,7 @@ def drift_files(c: Check, files: dict) -> None:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
             continue
         # A hook that cannot start is already a failure of the install section.
-        if (
-            runnable
-            and rel in exe
-            and rel not in c.broken
-            and not runnable(c.path(rel))
-        ):
+        if rel in exe and rel not in c.broken and not runnable(c.path(rel)):
             lost.append(rel)
         if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)

@@ -74,7 +74,9 @@
   outside `bash-guard.py` and the sandbox.
 - `install.sh` keeps the files you added inside a kit skill folder: before it
   replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
-  names them. A `tests/` folder left by an older install goes without a backup.
+  names them, also a file of your own at a path the kit's skill has, such as
+  a `SKILL.md`. A file the last install listed, or one equal to a version the
+  kit shipped (a `tests/` folder left by an older install), goes without one.
   All backups of one install share the local timestamp of
   `CLAUDE.md.bak-<stamp>`, the `frontend-design` folder's too.
 - `install.sh` makes those backups, and moves an own `frontend-design` folder
@@ -95,7 +97,8 @@
   and config in `settings.json` now name that home (`~/...` below your home,
   `//...` elsewhere) instead of `~/.claude`. A reinstall replaces the
   `~/.claude` rules its manifest says an earlier install wrote there, and
-  keeps and names any other, which may be your own.
+  keeps and names any other, which may be your own. A home that is a link
+  gets the same rules for the folder it resolves to.
 
 ## 0.1.0 — 2026-11-03
 

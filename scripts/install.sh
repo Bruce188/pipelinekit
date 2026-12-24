@@ -125,14 +125,15 @@ elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
 # Files of your own inside a kit skill folder: each folder is replaced as a
-# whole below, so every file the kit did not put there (not in the checkout's
-# skill, not listed by the last install's manifest) is copied to a backup first,
-# one folder per skill, and named. The kit's own files go without a backup: an
-# edited copy, an older install's tests/, caches. A link is kept as a link, and
+# whole below, so every file the kit did not put there is copied to a backup
+# first, one folder per skill, and named, also one at a path the kit's skill
+# has. The kit's own files go without a backup: one the last install's manifest
+# lists (an edited copy too), one equal to the checkout's or to a version the
+# kit committed (an older install's tests/), caches. A link is kept as a link, and
 # a file in place of a skill folder is kept as it is. All skills are looked at
 # before any is replaced, so a copy that fails leaves every skill as it was.
 python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
-import json, os, shutil, sys
+import filecmp, json, os, shutil, subprocess, sys
 
 src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 CACHES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
@@ -156,6 +157,15 @@ def raise_(err):
     raise err
 
 
+def git(*args):
+    """The output of a git command in the checkout, "" when it fails."""
+    try:
+        return subprocess.run(["git", "-C", os.path.dirname(src), *args],
+                              capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+
+
 def own(skill):
     """The user's files in the installed skill, relative to it ("" for the skill itself)."""
     top = os.path.join(home, "skills", skill)
@@ -163,18 +173,29 @@ def own(skill):
         return []  # a link goes without its target being touched
     if not os.path.isdir(top):
         return [""]
-    kit = set(listed)
-    for root, _, files in os.walk(os.path.join(src, "skills", skill)):
-        kit.update(os.path.relpath(os.path.join(root, n), src) for n in files)
+    committed = None  # "<blob> claude/<rel>" of every version, read once when needed
+
+    def kit(p, rel):
+        nonlocal committed
+        if rel in listed:
+            return True
+        if not os.path.isfile(os.path.join(src, rel)):
+            return False
+        if filecmp.cmp(p, os.path.join(src, rel), shallow=False):
+            return True
+        if committed is None:
+            committed = set(git("rev-list", "--all", "--objects", "--", f"claude/skills/{skill}").splitlines())
+        return f"{git('hash-object', p).strip()} claude/{rel}" in committed
+
     found = []
     for root, dirs, files in os.walk(top, onerror=raise_):
         links = [d for d in dirs if os.path.islink(os.path.join(root, d))]
         dirs[:] = sorted(d for d in dirs if d not in CACHES and d not in links)
         for n in files + links:
             p = os.path.join(root, n)
-            if n.endswith(".pyc") or os.path.relpath(p, home) in kit:
+            if n.endswith(".pyc"):
                 continue
-            if os.path.islink(p) or os.path.isfile(p):
+            if os.path.islink(p) or (os.path.isfile(p) and not kit(p, os.path.relpath(p, home))):
                 found.append(os.path.relpath(p, top))
     return sorted(found)
 
@@ -381,7 +402,7 @@ import json, os, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
-from check import hook_program, home_rule  # as the self-check reads hooks and rules
+from check import hook_program, home_rules  # as the self-check reads hooks and rules
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
@@ -441,7 +462,8 @@ data["hooks"] = hooks
 
 # Permissions: keep the user's rules and append the kit's in template order
 # ("!" carve-outs must follow the rule they carve from). allow etc. untouched.
-# Path rules name this home. In another home, a ~/.claude/ rule that the last
+# Path rules name this home, and the folder it resolves to when it is a link.
+# In another home, a ~/.claude/ rule that the last
 # install's manifest lists guards the wrong folder and is replaced; one it
 # does not list may be the user's own, guarding a real ~/.claude: kept, named.
 try:
@@ -453,8 +475,9 @@ wrote = wrote if isinstance(wrote, dict) else {}
 perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
 replaced, kept_old = [], []
 for kind in ("deny", "ask"):
-    mine = [home_rule(r, home) for r in tmpl["permissions"][kind]]
-    stale = {r: m for r, m in zip(tmpl["permissions"][kind], mine) if r != m}
+    pairs = [(r, home_rules(r, home)) for r in tmpl["permissions"][kind]]
+    mine = [m for _, ms in pairs for m in ms]
+    stale = {r: ", ".join(ms) for r, ms in pairs if r not in ms}
     listed = wrote.get(kind) if isinstance(wrote.get(kind), list) else []
     theirs = perms.get(kind) if isinstance(perms.get(kind), list) else []
     gone = [r for r in theirs if isinstance(r, str) and r in stale and r in listed]
@@ -520,7 +543,7 @@ else
   else
     fix="Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then upgrade serena (uv tool install --force $SERENA_SRC) and run the installer again"
   fi
-  upgraded=0 uv_bin=""
+  upgraded=0 uv_bin="" after=""
   if ! command -v serena >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
       log "installing $target"
@@ -536,7 +559,7 @@ else
       log "$(old_why); upgrading to $target"
       serena_2 "$(serena_version)" ||
         log "serena 2 rewrites each registered project's .serena/project.yml on its first start; serena 1.x cannot read them afterwards"
-      if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1; else warn "serena upgrade failed"; fi
+      if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1 after=" after the upgrade"; else warn "serena upgrade failed"; fi
     fi
   fi
   if command -v serena >/dev/null 2>&1; then
@@ -549,7 +572,7 @@ else
     elif [[ "$upgraded" == 1 ]]; then
       # A serena that uv did not install (pip, pipx) in a folder before uv's.
       have="$(serena_version)"
-      warn "serena ${have:+$have }is still first on PATH ($(command -v serena)) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in ${uv_bin:-the folder that uv tool dir --bin names}; put that folder first on PATH or remove the older serena, then run the installer again"
+      warn "serena ${have:+$have }is still first on PATH ($(command -v serena))$after: registering it without --agent-interface tools. uv put serena 2 in ${uv_bin:-the folder that uv tool dir --bin names}; put that folder first on PATH or remove the older serena, then run the installer again"
     else
       warn "$(old_why); registering it without --agent-interface tools. $fix"
     fi
@@ -581,11 +604,12 @@ fi
 
 # ---------- global git hooks ----------
 GH="$CLAUDE_HOME/git-hooks"
+GH_Q="$(printf %q "$GH")" # the path as a shell reads it, for a line to paste
 CUR="$(git config --global --get core.hooksPath || true)"
 if [[ "$CUR" == "$GH" ]]; then
   log "git: core.hooksPath already $GH"
 elif [[ -n "$CUR" ]]; then
-  warn "git: global core.hooksPath is $CUR; left alone. To use the kit hooks: git config --global core.hooksPath $GH"
+  warn "git: global core.hooksPath is $CUR; left alone. To use the kit hooks: git config --global core.hooksPath $GH_Q"
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
@@ -594,7 +618,7 @@ else
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
   else
-    log "git: global hooks not enabled (enable later: git config --global core.hooksPath $GH)"
+    log "git: global hooks not enabled (enable later: git config --global core.hooksPath $GH_Q)"
   fi
 fi
 # A repo with its own local core.hooksPath (husky, pre-commit, ...) overrides the global one.

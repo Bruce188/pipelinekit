@@ -9,22 +9,10 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import time
 import unicodedata
-
-try:
-    from kit_rules import home_rule
-except ImportError:  # reported as a missing file; the rules read as written
-
-    def home_rule(rule: str, home: str) -> str:
-        return rule
-
-
-try:
-    from kit_modes import executable, runnable
-except ImportError:  # reported as a missing file; no file mode is compared
-    executable = runnable = None
 
 SCHEMA = 1
 HOOKS = (
@@ -130,6 +118,9 @@ UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
 BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/+-]{1,200}")
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
+KIT_HOME = "~/.claude/"
+PATH_TOOLS = ("Read", "Edit", "Write")
+GLOB_CHAR = re.compile(r"[\\*?\[]")
 # Every character str.split() takes for a gap; shlex alone knows the ASCII ones.
 SPACES = "".join(ch for ch in map(chr, range(0x3001)) if ch.isspace())
 
@@ -169,6 +160,51 @@ def hook_program(hook: dict) -> str:
         return lex.get_token() or ""
     except ValueError:  # an unclosed quote: the first word as it stands
         return (cmd.split() or [""])[0]
+
+
+def home_rule(rule: str, home: str) -> str:
+    """A kit permission rule with its ~/.claude/ turned into this CLAUDE_HOME.
+
+    A home below the user's home is named from ~/, any other from the
+    filesystem root, which a path rule writes as // (a single / does not
+    start there). A character a path rule reads as a glob is escaped. The
+    default home stays ~/.claude/.
+    """
+    tool, paren, rest = rule.partition("(")
+    if not paren or tool not in PATH_TOOLS or not rest.startswith(KIT_HOME):
+        return rule
+    home = os.path.abspath(os.path.expanduser(home))
+    user = os.path.abspath(os.path.expanduser("~"))
+    if user != "/" and os.path.commonpath([home, user]) == user:
+        rel = os.path.relpath(home, user)
+        at = "~" if rel == "." else "~/" + GLOB_CHAR.sub(r"\\\g<0>", rel)
+    else:
+        at = "/" + GLOB_CHAR.sub(r"\\\g<0>", home)
+    return f"{tool}({at}/{rest[len(KIT_HOME) :]}"
+
+
+def home_rules(rule: str, home: str) -> list[str]:
+    """home_rule for home and, when home is a link, for the folder it resolves to.
+
+    An edit can name either path, so a rule that names only one may not match.
+    """
+    rules = [home_rule(rule, home)]
+    real = home_rule(rule, os.path.realpath(os.path.expanduser(home)))
+    return rules if real in rules else rules + [real]
+
+
+def runnable(path: str) -> bool:
+    """True if path is a regular file with an executable bit set."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
+def executable(home: str, rels: list[str]) -> list[str]:
+    """The paths of rels, relative to home, that are runnable, in their order."""
+    return [rel for rel in rels if runnable(os.path.join(home, rel))]
 
 
 def plain(value: object, pattern: re.Pattern) -> str:
@@ -383,7 +419,10 @@ def kit_settings(repo: str, home: str) -> dict:
     perms = tmpl.get("permissions", {})
     return {
         "hooks": hooks,
-        **{k: [home_rule(r, home) for r in perms.get(k, [])] for k in ("deny", "ask")},
+        **{
+            k: [x for r in perms.get(k, []) for x in home_rules(r, home)]
+            for k in ("deny", "ask")
+        },
     }
 
 
@@ -416,7 +455,7 @@ def write_manifest(repo: str, home: str) -> str:
         "skills": skill_dirs(repo),
         "files": files,
         # The files installed executable; the check reports one that lost it.
-        "executable": executable(home, list(files)) if executable else [],
+        "executable": executable(home, list(files)),
         "settings": kit_settings(repo, home),
     }
     target = os.path.join(home, "pipelinekit", "manifest.json")
