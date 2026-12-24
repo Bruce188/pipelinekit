@@ -383,6 +383,9 @@ def checkout_problem(checkout: str, installer: bool = False) -> str:
     return ""
 
 
+HAND_FIX = "git pull --ff-only in the checkout, then the installer"
+
+
 def branch_problem(branch: str) -> str:
     """Why the branch in the install manifest cannot be used, or ''."""
     if not branch:
@@ -457,7 +460,9 @@ def check_update(c: Check) -> None:
         return
     checkout, branch, installed = update_source(c)
     if checkout_problem(checkout, installer=True):
-        return skip("no-checkout", checkout_problem(checkout, installer=True))
+        # A checkout without its installer gets it back from origin.
+        fix = "" if checkout_problem(checkout) else HAND_FIX
+        return skip("no-checkout", checkout_problem(checkout, installer=True), fix)
     if not COMMIT.fullmatch(installed):
         return skip("no-commit", "the install manifest names no commit")
     head = git_value("-C", checkout, "rev-parse", "HEAD")

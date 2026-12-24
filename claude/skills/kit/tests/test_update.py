@@ -435,6 +435,16 @@ def test_refuses_an_install_from_elsewhere(kit):
         ({"commit": ""}, "the install manifest names no commit"),
         ({"branch": ""}, "a checkout that was on no branch"),
         ({"branch": "-x"}, "the branch in the install manifest is not a name the"),
+        # Names git does not allow are not sent to origin either.
+        ({"branch": "feat..x"}, "the branch in the install manifest is not a name"),
+        ({"branch": "a//b"}, "the branch in the install manifest is not a name"),
+        ({"branch": ".x"}, "the branch in the install manifest is not a name"),
+        ({"branch": "a/.x"}, "the branch in the install manifest is not a name"),
+        ({"branch": "x.lock"}, "the branch in the install manifest is not a name"),
+        ({"branch": "a.lock/b"}, "the branch in the install manifest is not a name"),
+        ({"branch": "/x"}, "the branch in the install manifest is not a name"),
+        ({"branch": "x/"}, "the branch in the install manifest is not a name"),
+        ({"branch": "x."}, "the branch in the install manifest is not a name"),
     ],
 )
 def test_refuses_a_manifest_it_cannot_use(kit, change, reason):
@@ -457,8 +467,68 @@ def test_refuses_a_checkout_it_cannot_install_from(kit, tmp_path):
     assert rc == 1, out
     assert last == (
         "Cannot update: the checkout this install was made from has no "
-        "scripts/install.sh."
+        "scripts/install.sh; run the By hand line: git pull --ff-only in the "
+        "checkout, then the installer."
     )
+    assert f"By hand: git -C {plain} pull --ff-only origin main && " in out, out
+
+
+@pytest.mark.parametrize("name", ["main", "feat/399-a.b", "v1.2+x", "_x", "a.locks"])
+def test_branch_names_git_allows_are_taken(name):
+    assert not update_py.check.branch_problem(name)
+
+
+def test_an_update_that_deleted_the_installer_says_how_to_recover(kit):
+    def drop_installer(clone):
+        (clone / "scripts" / "install.sh").unlink()
+
+    def restore_installer(clone):
+        shutil.copy2(kit.live / "keep.sh", clone / "scripts" / "install.sh")
+
+    shutil.copy2(kit.work / "scripts" / "install.sh", kit.live / "keep.sh")
+    old = kit.head()
+    dropped = kit.push("chore: drop the installer", drop_installer)
+    rc, out, last = kit.update("apply", "--to", dropped)
+    assert rc == 1 and last.startswith(f"Partly updated {old[:7]} -> "), out
+    restored = kit.push("fix: bring the installer back", restore_installer)
+    by_hand = (
+        f"By hand: git -C {kit.work} pull --ff-only origin main && "
+        f"bash {kit.work}/scripts/install.sh --git-hooks --no-serena"
+    )
+    for args, word in (
+        (("plan",), "Cannot update"),
+        (("apply", "--to", restored), "Not updated"),
+    ):
+        rc, out, last = kit.update(*args)
+        assert rc == 1, out
+        assert last == (
+            f"{word}: the checkout this install was made from has no "
+            "scripts/install.sh; run the By hand line: git pull --ff-only in the "
+            "checkout, then the installer."
+        ), last
+        assert by_hand in out.splitlines(), out
+        assert kit.head() == dropped
+    # The line does what it says.
+    p = subprocess.run(
+        ["bash", "-c", by_hand.removeprefix("By hand: ")],
+        capture_output=True,
+        text=True,
+        env=kit.env,
+        stdin=subprocess.DEVNULL,
+    )
+    assert p.returncode == 0, p.stdout + p.stderr
+    rc, out, last = kit.update("plan")
+    assert rc == 0 and last.startswith("Up to date: "), out
+
+
+def test_a_signal_is_named_not_shown_as_a_negative_exit(monkeypatch, tmp_path):
+    killed = "killed by signal 9 (SIGKILL)"
+    assert update_py.installer_trouble(-signal.SIGKILL, str(tmp_path), "") == killed
+    assert update_py.installer_trouble(3, str(tmp_path), "") == "failed (exit 3)"
+    monkeypatch.setattr(update_py.check, "run", lambda *a, **k: (-9, "", ""))
+    assert update_py.self_check(str(tmp_path)) == (f"did not run, {killed}", None)
+    monkeypatch.setattr(update_py.check, "run", lambda *a, **k: (3, "", ""))
+    assert update_py.self_check(str(tmp_path)) == ("did not run (exit 3)", None)
 
 
 def test_refuses_without_a_manifest(kit):

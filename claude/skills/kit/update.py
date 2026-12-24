@@ -19,8 +19,9 @@ on since. Its last line is one of
   Not updated: <reason>.
 When the installer printed warnings, the Updated and Partly updated lines end
 with `Installer warning: ...` (or `Installer warnings (N): ...; ...`).
-After a partial update, and when the kit's own check.py cannot be loaded, a
-line `By hand: <command>` above the last line holds what to run instead.
+After a partial update, when the kit's own check.py cannot be loaded, and
+when the checkout has no scripts/install.sh, a line `By hand: <command>` above
+the last line holds what to run instead.
 
 Exit 0 = up to date, or updated and no check failed; 1 = cannot update, the
 install did not finish or a check failed; 2 = usage or tool error. Stdlib only.
@@ -75,7 +76,12 @@ UNKNOWN_OPTIONS = (
 
 
 class Stop(Exception):
-    """The update cannot go ahead; the message says why."""
+    """The update cannot go ahead; the message says why. `hand` is the By hand
+    line and the way on for the last line, when there is one."""
+
+    def __init__(self, why: str, hand: tuple[str, str] | None = None) -> None:
+        super().__init__(why)
+        self.hand = hand
 
 
 class Usage(Exception):
@@ -109,7 +115,10 @@ def installed_kit(home: str) -> dict:
     kit["hooks_path"] = manifest.get("hooks_path")
     problem = check.checkout_problem(kit["checkout"], installer=True)
     if problem:
-        raise Stop(problem)
+        # A checkout that lost its installer gets it back with a pull.
+        broken = check.checkout_problem(kit["checkout"])
+        broken = broken or check.branch_problem(kit["branch"])
+        raise Stop(problem, None if broken else by_hand(manifest, home))
     if not check.COMMIT.fullmatch(kit["commit"]):
         raise Stop("the install manifest names no commit")
     if check.branch_problem(kit["branch"]):
@@ -253,6 +262,16 @@ def installed_commit(home: str) -> str:
     return str(check.as_dict(manifest).get("commit") or "")
 
 
+def killed(rc: int | None) -> str:
+    """The signal that ended a program, from its negative exit code; or ''."""
+    if rc is None or rc >= 0:
+        return ""
+    try:
+        return f"killed by signal {-rc} ({signal.Signals(-rc).name})"
+    except ValueError:
+        return f"killed by signal {-rc}"
+
+
 def self_check(home: str) -> tuple[str, bool | None]:
     """What the self-check says about the install, and whether no check
     failed; None when it did not run."""
@@ -269,7 +288,8 @@ def self_check(home: str) -> tuple[str, bool | None]:
         counts = json.loads(out)["counts"]
         fails, warns = int(counts["fail"]), int(counts["warn"])
     except (ValueError, KeyError, TypeError):
-        return f"did not run (exit {rc})", None
+        why = killed(rc)
+        return (f"did not run, {why}" if why else f"did not run (exit {rc})"), None
     if fails:
         return f"{check.plural(fails, 'problem')}, run /kit", False
     if warns:
@@ -282,7 +302,7 @@ def installer_trouble(rc: int | None, home: str, remote: str) -> str:
     if rc is None:
         return "did not finish"
     if rc != 0:
-        return f"failed (exit {rc})"
+        return killed(rc) or f"failed (exit {rc})"
     if installed_commit(home) != remote:
         return f"exit 0, but the install manifest is not at {remote[:7]}"
     return ""
@@ -457,17 +477,12 @@ def branch_now(checkout: str) -> str | None:
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def unloaded(home: str, word: str) -> int:
-    """This install's own code does not load: say so and how to update by hand.
+def by_hand(manifest: dict, home: str) -> tuple[str, str] | None:
+    """The By hand line that pulls the checkout and runs its installer, and
+    the way on for the last line; None without a checkout and branch to name.
 
     Needs neither check.py nor anything it imports: either may be what broke.
     """
-    try:
-        with open(os.path.join(home, "pipelinekit", "manifest.json")) as f:
-            manifest = json.load(f)
-    except (OSError, ValueError):
-        manifest = None
-    manifest = manifest if isinstance(manifest, dict) else {}
     checkout, branch = manifest.get("checkout"), manifest.get("branch")
     if not (
         isinstance(checkout, str)
@@ -477,12 +492,7 @@ def unloaded(home: str, word: str) -> int:
         and isinstance(branch, str)
         and BRANCH.fullmatch(branch)
     ):
-        print(
-            f"{word}: this install's {plain(UNLOADED)}; run git pull --ff-only "
-            "in the checkout this install was made from, then its "
-            "scripts/install.sh."
-        )
-        return 1
+        return None
     options = (
         installer_options.options(manifest, home, hooks_path_now)
         if installer_options
@@ -506,11 +516,29 @@ def unloaded(home: str, word: str) -> int:
         where = f"the checkout is on {named}, not {branch}; "
         how = f"git switch {branch}, {how}"
     unknown = "" if installer_options else UNKNOWN_OPTIONS
-    print("By hand: " + " && ".join(shlex.join(step) for step in steps))
-    print(
-        f"{word}: this install's {plain(UNLOADED)}; {where}run the By hand "
-        f"line: {how}{unknown}."
+    return (
+        "By hand: " + " && ".join(shlex.join(step) for step in steps),
+        f"{where}run the By hand line: {how}{unknown}",
     )
+
+
+def unloaded(home: str, word: str) -> int:
+    """This install's own code does not load: say so and how to update by hand."""
+    try:
+        with open(os.path.join(home, "pipelinekit", "manifest.json")) as f:
+            manifest = json.load(f)
+    except (OSError, ValueError):
+        manifest = None
+    hand = by_hand(manifest if isinstance(manifest, dict) else {}, home)
+    if hand is None:
+        print(
+            f"{word}: this install's {plain(UNLOADED)}; run git pull --ff-only "
+            "in the checkout this install was made from, then its "
+            "scripts/install.sh."
+        )
+        return 1
+    print(hand[0])
+    print(f"{word}: this install's {plain(UNLOADED)}; {hand[1]}.")
     return 1
 
 
@@ -536,7 +564,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{word}: {usage}.")
         return 2
     except Stop as stop:
-        print(f"{word}: {check.clean(stop)}.")
+        if stop.hand:
+            print(stop.hand[0])
+            print(f"{word}: {check.clean(stop)}; {stop.hand[1]}.")
+        else:
+            print(f"{word}: {check.clean(stop)}.")
         return 1
 
 

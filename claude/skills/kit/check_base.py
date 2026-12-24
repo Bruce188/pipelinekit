@@ -122,7 +122,11 @@ ACTIVITY_LINES = 20
 UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
 SESSION_WAIT = 6  # seconds the probe gives session-check.py; Claude Code gives 5
-BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/+-]{1,200}")
+# A branch name the kit takes: these characters, as git allows them (no "..",
+# "//", part that starts with "." or ends with ".lock", "/" or "." at an end).
+BRANCH = re.compile(
+    r"(?![-/.])(?!.*(?:\.\.|//|/\.|\.lock(?:/|\Z)|[/.]\Z))[A-Za-z0-9._/+-]{1,200}"
+)
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
 
 

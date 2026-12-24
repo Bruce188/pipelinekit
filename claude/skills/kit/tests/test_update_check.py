@@ -389,6 +389,7 @@ def test_a_checkout_without_the_installer_is_named_so(tracked):
         "scripts/install.sh"
     )
     assert said in out and "no recent answer" not in out, out
+    assert "fix: git pull --ff-only in the checkout, then the installer" in out, out
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):
