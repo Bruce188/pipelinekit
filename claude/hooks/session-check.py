@@ -264,11 +264,17 @@ def could_not_run(out, reason, advice, data):
 
 
 def project_root(start):
-    """The top of the git checkout holding `start`, else `start` itself."""
-    sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
-    import openwork
+    """The top of the git checkout holding `start`, else `start` itself.
 
-    return openwork.checkout_root(start) or os.path.abspath(start)
+    Without a working openwork.py, `start` itself, so the reminder still runs.
+    """
+    try:
+        sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+        import openwork
+
+        return openwork.checkout_root(start) or os.path.abspath(start)
+    except Exception:
+        return os.path.abspath(start)
 
 
 def small_text(path):

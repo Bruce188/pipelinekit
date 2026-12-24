@@ -131,6 +131,12 @@ def test_at_most_once_in_seven_days_per_project(sb, tmp_path):
     assert said(run(sb))
 
 
+def test_a_broken_openwork_helper_leaves_the_reminder(sb):
+    (sb["home"] / "hooks" / "openwork.py").write_text("raise ImportError\n")
+    last_run(sb, days=31)
+    assert "31 days" in said(run(sb))[0]
+
+
 def test_found_from_a_folder_inside_the_checkout(sb):
     last_run(sb, days=31)
     assert "31 days" in said(run(sb, cwd=sb["project"] / "src"))[0]
