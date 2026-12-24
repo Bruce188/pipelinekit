@@ -1507,6 +1507,10 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <td>GitHub closes the issues this pull request resolves, or another branch is the base. When <code>Owner decides:</code> applies and the loop stops below 10, the pull request must also list the follow-up issues for open items. See <a href="installation.html#issue-links">Issue links</a></td>
 </tr>
 <tr>
+<td><code>criteria</code></td>
+<td>Every checklist item of the issues this pull request closes, in the issue or in a comment by its author, is ticked or names its follow-up issue (<code>#M</code>). Into the default branch, GitHub must list at least one issue the pull request closes; into another branch, <code>Part of #N</code> alone passes</td>
+</tr>
+<tr>
 <td><code>review</code></td>
 <td>No review is required, requested or asking for changes</td>
 </tr>
@@ -1528,7 +1532,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </tr>
 <tr>
 <td><code>judged</code></td>
-<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks, as does a loop stopped at its token budget (<code>spent</code>) and an open item of a kind the <code>Owner decides:</code> line names; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason; the user-level file is read as the <code>policy</code> gate reads it, through a link, and one it cannot read stops the merge. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
+<td>The branch's build loop ended in 10, a used budget or your accept on this commit or an earlier one, or <code>loop.py skip</code> recorded this commit; a loop waiting for you stops and asks, as does a loop stopped at its token budget (<code>spent</code>) and an open item of a kind the <code>Owner decides:</code> line names; <code>Judge loop: off</code> on the base branch or in your user-level <code>CLAUDE.md</code> passes and is named in the reason; the user-level file is read as the <code>policy</code> gate reads it, through a link, and one it cannot read stops the merge. A finished loop fails while an item it left open, an item waiting for you or a follow-up has no issue number. Limits: <a href="installation.html#the-judge-loop">The judge loop</a></td>
 </tr>
 <tr>
 <td><code>stack</code></td>
@@ -1631,6 +1635,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 <p>Test reports and screenshots go to the project's <code>docs/uat/</code>, which stays local: <code>ship.py prepare</code> adds it to <code>.git/info/exclude</code> before the test starts, so <code>git status</code> does not list the reports (<code>ship.py record</code> adds it too), and it is on the never-stage list. <code>ship.py status</code> and <code>ship.py merge --dry-run</code> change nothing in the repository. <code>/kit</code> reports whether <code>gh</code> and Playwright (not installed by the kit) are available.</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>status<span class="w">           </span><span class="c1"># every gate, with the reason</span>
 python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>prepare<span class="w">          </span><span class="c1"># keep docs/uat/ out of git, print the report paths</span>
+python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>park<span class="w"> </span>--reason<span class="w"> </span><span class="s2">&quot;...&quot;</span><span class="w"> </span>--open<span class="w"> </span>F2<span class="w">   </span><span class="c1"># stop for you: label needs-owner, open an issue</span>
 python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>merge<span class="w"> </span>--dry-run<span class="w">  </span><span class="c1"># what would be merged, and how</span>
 </code></pre></div>
 

@@ -107,6 +107,10 @@
   the way `.gitignore` reads them, and `status` names one that matches no
   file; the release gate reads more version forms (a tuple, plugin and
   userscript headers, Sphinx, Ant, `debian/changelog`, `.nix`, Vite).
+- ship: open work holds a merge: the new `criteria` gate wants every checklist
+  item ticked or named in a follow-up issue, and what a finished judge loop
+  left open, or a tester noted, needs an issue too. A stop for you (also the
+  new `ship.py park`) labels the pull request `needs-owner` and opens an issue.
 - kit, ship: the skills pre-approve their installed helper only
   (`"${CLAUDE_SKILL_DIR}/check.py"`, `update.py plan`, `ship.py`, in quotes so
   that a home with a space works), no longer any script whose path ends the

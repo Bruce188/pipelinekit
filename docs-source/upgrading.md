@@ -207,16 +207,21 @@ and how the patterns match.
 
 ## New merge gates
 
-`ship.py merge` checks three more gates. A pull request that was open before
+`ship.py merge` checks four more gates. A pull request that was open before
 the update can fail them once:
 
 - **`judged`**: the branch needs a judge loop record. Judge the build with
   `/judge-loop`, or, for work built before the update and after asking the
   user, record a skip:
   `loop.py skip --reason "built before the judge loop" --user-ok`.
+  A finished loop also fails while an item it left open has no issue number:
+  file the issue and write its number on the item's line in
+  `leftovers/all.md` or `changes.md`.
 - **`linked`**: GitHub must close every issue the pull request names. Add one
   line per issue, such as `Closes #12`, to the body of the open pull request
   (`gh pr edit <number> --body-file <file>`).
+- **`criteria`**: every checklist item of the issues the pull request closes
+  must be ticked, or name the issue that took it over (`- [ ] ... #14`).
 - **`up-to-date`**: the branch must hold the tip of its base. Bring it up to
   date as the line says: `git rebase origin/<base>` while the branch is not
   shared, `git merge origin/<base>` once it is; never a force push.

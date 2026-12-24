@@ -843,16 +843,21 @@ one pattern per line. Only the staged list counts.</p>
 <p><a href="file-size.html">File size limit</a> lists the default exemptions
 and how the patterns match.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
-<p><code>ship.py merge</code> checks three more gates. A pull request that was open before
+<p><code>ship.py merge</code> checks four more gates. A pull request that was open before
 the update can fail them once:</p>
 <ul>
 <li><strong><code>judged</code></strong>: the branch needs a judge loop record. Judge the build with
   <code>/judge-loop</code>, or, for work built before the update and after asking the
   user, record a skip:
-  <code>loop.py skip --reason "built before the judge loop" --user-ok</code>.</li>
+  <code>loop.py skip --reason "built before the judge loop" --user-ok</code>.
+  A finished loop also fails while an item it left open has no issue number:
+  file the issue and write its number on the item's line in
+  <code>leftovers/all.md</code> or <code>changes.md</code>.</li>
 <li><strong><code>linked</code></strong>: GitHub must close every issue the pull request names. Add one
   line per issue, such as <code>Closes #12</code>, to the body of the open pull request
   (<code>gh pr edit &lt;number&gt; --body-file &lt;file&gt;</code>).</li>
+<li><strong><code>criteria</code></strong>: every checklist item of the issues the pull request closes
+  must be ticked, or name the issue that took it over (<code>- [ ] ... #14</code>).</li>
 <li><strong><code>up-to-date</code></strong>: the branch must hold the tip of its base. Bring it up to
   date as the line says: <code>git rebase origin/&lt;base&gt;</code> while the branch is not
   shared, <code>git merge origin/&lt;base&gt;</code> once it is; never a force push.
