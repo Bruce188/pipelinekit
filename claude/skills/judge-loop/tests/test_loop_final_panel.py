@@ -135,7 +135,8 @@ def test_a_combined_judge_at_ten_on_a_full_read_of_this_work_is_skipped(sb):
 
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
-    to_final(sb, "--high-risk")
+    sb.on_base("CLAUDE.md", "Judge rounds: 5\n")
+    to_final(sb)
     assert sb.run("brief").code == 0
     for judge, data in combined(9, x="I2", blocking=True).items():
         assert sb.save(judge, data).code == 0
@@ -198,7 +199,7 @@ def test_a_final_round_full_line_brings_back_the_six_roles(sb):
     assert sb.state()["full_final"] is True
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
-        "round between; at most 3 rounds and one final round after them, one fix "
+        "round between; at most 4 rounds and one final round after them, one fix "
         "pass between rounds" in run.lines
     ), run
     assert (
@@ -266,7 +267,7 @@ def test_the_start_names_the_panel_of_each_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        f"3 rounds, one fix pass between rounds{COST_TAIL}3 more judge runs, not in "
+        f"4 rounds, one fix pass between rounds{COST_TAIL}3 more judge runs, not in "
         "this estimate" in run.lines
     ), run
     assert (
@@ -282,7 +283,7 @@ def test_the_start_names_codex_in_each_panel(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1, 4 in each round after it; at most "
-        f"3 rounds, one fix pass between rounds{COST_TAIL}4 more judge runs, not in "
+        f"4 rounds, one fix pass between rounds{COST_TAIL}4 more judge runs, not in "
         "this estimate" in run.lines
     ), run
     assert (
@@ -297,7 +298,7 @@ def test_the_start_names_codex_in_each_panel_of_a_full_final_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1 and in the final round, 4 in each "
-        "round between; at most 3 rounds and one final round after them, one fix "
+        "round between; at most 4 rounds and one final round after them, one fix "
         "pass between rounds" in run.lines
     ), run
     assert (

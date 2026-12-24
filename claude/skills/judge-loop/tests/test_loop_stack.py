@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from loop_fixtures import brief_of, ends, item, loop, result
 
 # planning ---------------------------------------------------------------------
@@ -151,11 +152,13 @@ def start_stack(sb):
     return run
 
 
-def test_a_high_risk_stack_gets_five_rounds(sb):
-    sb.on_base("CLAUDE.md", "Judge rounds: 8\n")
-    run = sb.run("start", "build", "--stack", build_stack(sb), "--high-risk")
+@pytest.mark.parametrize("flags", ((), ("--high-risk",)))
+def test_a_stack_says_round_one_of_four(sb, flags):
+    run = sb.run("start", "build", "--stack", build_stack(sb), *flags)
     assert run.code == 0, run
-    assert sb.state()["budget"] == loop.STACK_BUDGET == 5
+    sb.criteria(text=CRITERIA)
+    assert sb.state()["budget"] == 4
+    assert sb.run("brief").last.startswith("Open: round 1 of 4 briefed"), run
 
 
 def tens(**others):
@@ -173,7 +176,7 @@ def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb):
     run = start_stack(sb)
     st = sb.state()
     assert st["panel"] == list(loop.FULL_PANEL)
-    assert st["budget"] == 5
+    assert st["budget"] == loop.STACK_BUDGET == 5
     assert [e["pr"] for e in st["stack"]["prs"]] == [21, 22]
     assert "Stack: #21 feat/11-a, #22 feat/12-b, bottom first, on main" in run.lines
     assert run.last.endswith(

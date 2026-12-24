@@ -36,6 +36,11 @@
 
 ### Changed
 
+- The round budget of a judge loop is four by default for a plan, a build or
+  a stack, on a high-risk path too (it was three, or five with
+  `start --high-risk`). `start` still takes `--high-risk` but says that it no
+  longer changes the number of rounds; `Judge rounds: N` still does. A loop
+  that is already open keeps the number it started with.
 - A `Final round: full` line in a project's CLAUDE.md gives a full-panel judge
   loop a final round of the six roles, as `start --full-final` does;
   `Final round: combined` keeps the combined judges, even with

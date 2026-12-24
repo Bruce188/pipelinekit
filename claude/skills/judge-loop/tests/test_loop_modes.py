@@ -324,7 +324,7 @@ def test_a_second_brief_keeps_the_modes(sb):
     assert modes(sb) == {"general": "changes", "tests": "changes"}
     assert "----- brief general r2 -----" not in run.lines
     assert run.last.startswith(
-        "Open: round 2 of 3 is briefed already, 1 of 2 results kept (missing: tests)."
+        "Open: round 2 of 4 is briefed already, 1 of 2 results kept (missing: tests)."
     )
     assert sb.save("tests", 10).code == 0
     assert sb.run("round").code == 0

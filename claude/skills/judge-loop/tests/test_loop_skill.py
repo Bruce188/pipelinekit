@@ -763,8 +763,7 @@ CRITERION_3 = (
     "the strongest model, Fable (`kit-strong-judge`), judges only on disagreement, "
     "medium or high risk, a high-risk path or a release PR",
     "10 out of 10 with nothing blocking",
-    "at most three judge rounds for a plan and three for a build, five each for a "
-    "change that touches security, auth, permissions, data loss or concurrency",
+    "at most four judge rounds for a plan and four for a build",
     "ask the user every open question in one batch",
     "say in one line what the loop is expected to cost",
     "Small fixes are exempt",

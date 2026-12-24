@@ -1014,7 +1014,7 @@ def cmd_start(args):
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
     check_codex(switches, base, "the same command.")
-    budget = start_budget(switches, args.high_risk)
+    budget = start_budget(switches)
     # a Final round: line says it outright; else Judge rules off: combined-final
     line = switches.get("Final round")
     off = "combined-final" in rules_off(switches)
@@ -1092,10 +1092,10 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
-    if size and size.sensitive and not args.high_risk and budget < HIGH_RISK_BUDGET:
+    if args.high_risk:
         say(
-            f"Round cap: {budget}; {show_path(size.sensitive)} looks high-risk: "
-            f"start --high-risk for {HIGH_RISK_BUDGET}"
+            "--high-risk no longer changes the number of rounds; use `Judge rounds: "
+            "N` for more"
         )
     for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
         say(line)
@@ -1226,9 +1226,8 @@ def configure_start(sub):
         "--high-risk",
         dest="high_risk",
         action="store_true",
-        help="the change touches security, auth, permissions, data loss or "
-        "concurrency: 5 rounds, or more by a Judge rounds: line (a Judge budget: "
-        "line can cut them)",
+        help="recorded only: it no longer changes the number of rounds; use a "
+        "Judge rounds: line for more",
     )
     sub.add_argument(
         "--full-final",

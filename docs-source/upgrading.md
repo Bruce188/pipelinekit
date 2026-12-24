@@ -223,6 +223,13 @@ the update can fail them once:
   `ship.py record --result pass` refuses a pass while the branch is behind;
   without a pull request it compares with `--base BRANCH`, like `status`.
 
+## Judge rounds
+
+A new judge loop has a budget of four rounds, on a high-risk path too. A loop
+that is open during the update keeps the number it started with.
+`loop.py start --high-risk` still works but adds no rounds; for another
+number, put `Judge rounds: N` in the project's `CLAUDE.md`.
+
 ## Rolling back
 
 Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:

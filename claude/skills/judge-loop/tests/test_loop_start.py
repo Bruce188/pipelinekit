@@ -487,11 +487,11 @@ def test_the_start_output_of_a_build(sb):
 def test_the_start_output_of_a_plan(sb):
     run = sb.run("start", "plan", "--name", "p1", "--agents", "fallback")
     assert run.code == 0
-    assert "Budget: 3 rounds" in run.lines
+    assert "Budget: 4 rounds" in run.lines
     assert "Agents: fallback" in run.lines
     assert loop.FALLBACK_SENTENCE in run.lines
     assert run.last == (
-        "Started: plan loop p1, 1 judge, at most 3 rounds. Next: write criteria.md, "
+        "Started: plan loop p1, 1 judge, at most 4 rounds. Next: write criteria.md, "
         "have a general-purpose agent write plan.md, then loop.py brief."
     )
 
@@ -507,7 +507,7 @@ def test_the_start_output_with_a_plan_loop(sb):
         "before the first brief if needed"
     )
     assert run.last == (
-        "Started: build loop feat-1-x, 1 judge, at most 3 rounds. "
+        "Started: build loop feat-1-x, 1 judge, at most 4 rounds. "
         "Next: loop.py brief --kind build --name feat-1-x."
     )
     plan = sb.loopdir("plan", "p1")
@@ -1013,7 +1013,7 @@ def test_where_a_switch_line_counts(sb, key, where):
         assert (
             value
             == {
-                "Judge rounds": 3,
+                "Judge rounds": 4,
                 "Judges": panel,
                 "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
             }[key]

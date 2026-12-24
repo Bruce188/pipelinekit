@@ -427,7 +427,7 @@ def test_the_token_numbers(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: 1000000000 | fix tokens: 0"
     )
-    first = "Round 1 of 3: average 9.0; general 9 full win H risk L"
+    first = "Round 1 of 4: average 9.0; general 9 full win H risk L"
     assert run.lines[:2] == [first, line]
     assert (sb.loopdir() / "scorecard.md").read_text() == line + "\n"
 

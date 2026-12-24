@@ -60,10 +60,9 @@ CODEX_SENTENCE = (
 )
 AGENTS_HELP = "kit: the kit's agents; fallback: general-purpose agents"
 
-# The round cap: 3, or 5 for a change that touches security, auth,
-# permissions, data loss or concurrency (start --high-risk).
-DEFAULT_BUDGET = 3
-HIGH_RISK_BUDGET = 5
+# The round cap, and the one of a project that turned the round-cap rule off.
+DEFAULT_BUDGET = 4
+UNCAPPED_BUDGET = 5
 # The labels of a judge's items: a blocker and a should are real catches.
 LABELS = ("blocker", "should", "nit")
 REAL_LABELS = ("blocker", "should")

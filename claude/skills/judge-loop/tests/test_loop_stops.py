@@ -6,7 +6,7 @@ import json
 import re
 
 import pytest
-from loop_fixtures import AGENTS, HERE, ROLES_DIR, item, loop, result
+from loop_fixtures import AGENTS, HERE, ROLES_DIR, item, loop, play, result
 
 SKILL = HERE.parent
 REPO = HERE.parents[3]
@@ -283,7 +283,7 @@ def test_a_code_fix_goes_on(sb):
     first_round(sb)
     sb.change("app.py", 4, tag="fixed")
     run = sb.run("brief")
-    assert run.code == 0 and run.last.startswith("Open: round 2 of 3"), run
+    assert run.code == 0 and run.last.startswith("Open: round 2 of 4"), run
 
 
 @pytest.mark.parametrize(
@@ -575,12 +575,13 @@ def test_the_state_check_refuses_bad_stop_fields(sb):
 @pytest.mark.parametrize(
     ("lines", "flags", "budget"),
     (
-        ("", (), 3),
-        ("", ("--high-risk",), 5),
-        ("Judge rounds: 4\n", (), 4),
-        ("Judge rounds: 4\n", ("--high-risk",), 5),
+        ("", (), 4),
+        ("", ("--high-risk",), 4),
+        ("Judge rounds: 2\n", (), 2),
+        ("Judge rounds: 2\n", ("--high-risk",), 2),
         ("Judge rounds: 8\n", ("--high-risk",), 8),
         ("Judge rules off: round-cap\n", (), 5),
+        ("Judge rules off: round-cap\nJudge rounds: 6\n", (), 6),
     ),
 )
 def test_the_round_cap(sb, lines, flags, budget):
@@ -593,11 +594,32 @@ def test_the_round_cap(sb, lines, flags, budget):
 
 
 @pytest.mark.parametrize("flags", ((), ("--high-risk",)))
-def test_start_points_to_high_risk(sb, flags):
+def test_a_high_risk_path_gets_the_same_rounds(sb, flags):
     run = sb.start_build(*flags, rel="auth.py")
-    note = "Round cap: 3; auth.py looks high-risk: start --high-risk for 5"
-    assert (note in run.lines) is not bool(flags), run
+    note = (
+        "--high-risk no longer changes the number of rounds; use `Judge rounds: N` "
+        "for more"
+    )
+    assert (note in run.lines) is bool(flags), run
+    assert "looks high-risk" not in run.out
+    assert "Budget: 4 rounds" in run.lines
     assert sb.state()["high_risk"] is bool(flags)
+
+
+@pytest.mark.parametrize("kind", ("plan", "build"))
+def test_a_new_loop_says_round_one_of_four(sb, kind):
+    which = ("plan", "p1") if kind == "plan" else ("build", None)
+    sb.start_plan() if kind == "plan" else sb.start_build()
+    run = sb.judge({"general": 9}, *which)
+    assert run.lines[0].startswith("Round 1 of 4: average 9.0"), run
+
+
+@pytest.mark.parametrize("budget", (3, 5))
+def test_an_open_loop_keeps_its_number_of_rounds(sb, budget):
+    scores = [6 + i / 2 for i in range(budget)]
+    run = play(sb, "build", budget, scores)
+    assert run.lines[0].startswith(f"Round {budget} of {budget}: "), run
+    assert (sb.state()["budget"], sb.state()["outcome"]) == (budget, "budget"), run
 
 
 # The final round --------------------------------------------------------------

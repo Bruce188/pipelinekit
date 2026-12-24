@@ -622,6 +622,7 @@ footer {
       <li class="lvl-2"><a href="#serena-2">serena 2</a></li>
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
+      <li class="lvl-2"><a href="#judge-rounds">Judge rounds</a></li>
       <li class="lvl-2"><a href="#rolling-back">Rolling back</a></li>
     </ul>
   </aside>
@@ -858,6 +859,11 @@ the update can fail them once:</p>
   <code>ship.py record --result pass</code> refuses a pass while the branch is behind;
   without a pull request it compares with <code>--base BRANCH</code>, like <code>status</code>.</li>
 </ul>
+<h2 id="judge-rounds">Judge rounds</h2>
+<p>A new judge loop has a budget of four rounds, on a high-risk path too. A loop
+that is open during the update keeps the number it started with.
+<code>loop.py start --high-risk</code> still works but adds no rounds; for another
+number, put <code>Judge rounds: N</code> in the project's <code>CLAUDE.md</code>.</p>
 <h2 id="rolling-back">Rolling back</h2>
 <p>Your 0.0.1 setup is still in the backups from step 1. To go back, move the current directory aside rather than deleting it, so sessions and memory created since the upgrade are not lost:</p>
 <div class="codehilite"><pre><span></span><code>mv<span class="w"> </span>~/.claude<span class="w"> </span>~/.claude.0.1.0
