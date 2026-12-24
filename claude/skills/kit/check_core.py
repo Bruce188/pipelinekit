@@ -16,6 +16,19 @@ import time
 
 from check_base import *
 
+try:  # which file a hook command runs; the installer reads commands with it too
+    import hook_command
+except ImportError:
+    hook_command = None
+try:  # the installer options of the repair command; update.py runs them too
+    import installer_options
+except ImportError:
+    installer_options = None
+UNKNOWN_OPTIONS = (
+    ", with --git-hooks or --no-git-hooks and, if serena was left out,"
+    " --no-serena, as at install time"
+)
+
 # ---------------------------------------------------------------- checks
 
 
@@ -33,6 +46,8 @@ class Check:
             f", session {session}" if session else ""
         )
         self.remote = True  # False: use a cached answer, do not ask the remote
+        self.refresh = False  # True: ask the remote, also with an answer stored
+        self.asking: tuple | None = None  # (thread, answer) of start_update
         self.update: dict = {}
         self.items: list[dict] = []
         self.activity: list[dict] = []  # one entry per rule that fired
@@ -87,6 +102,7 @@ def check_settings(c: Check) -> None:
         return
     user_home = os.path.expanduser("~")
     bad = []
+    theirs = []  # hooks of the user's own whose file is gone: theirs to fix
     if not c.hooks_block:
         bad.append("hooks is not an object")
     for event, groups in as_dict(c.settings.get("hooks")).items():
@@ -110,12 +126,38 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                first = os.path.expanduser(hook_program(h))
+                # an entry with "args" runs its command whole, without a shell
+                first = hook_command.entry(h)[0] if hook_command else hook_program(h)
+                first = os.path.expanduser(first)
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
-                    ok = clean(first) == first and len(first) <= MAX_PATH_SHOWN
-                    shown = first if ok else "a path that cannot be shown"
-                    bad.append(f"hook command not found: {shown}")
+                    shown = shown_path(first) or "a path that cannot be shown"
+                    hooks_dir = os.path.normpath(c.path("hooks"))
+                    in_kit = os.path.dirname(os.path.normpath(first)) == hooks_dir
+                    # A kit home with a space: the shell splits the kit's own path.
+                    whole = os.path.expanduser((cmd or "").strip())
+                    whole = whole.replace("${HOME}", user_home).replace(
+                        "$HOME", user_home
+                    )
+                    cut = any(whole.startswith(f"{hooks_dir}/{n}") for n in HOOKS)
+                    if cut or (in_kit and os.path.basename(first) in HOOKS):
+                        bad.append(f"hook command not found: {shown}")
+                    else:
+                        theirs.append(
+                            f"a hook of your own runs a file that is not there: {shown}"
+                        )
+    if hook_command:
+        hooks = c.settings.get("hooks")
+        for event, name, n in hook_command.wired_twice(hooks, c.path("hooks"), HOOKS):
+            c.add(
+                "install",
+                "warn",
+                f"settings.json: {name} is wired {n} times under "
+                f"{plain(event, PLAIN_EVENT) or 'one event'}, so it runs {n} times",
+                fix=REPAIR_FIX,
+            )
+    if check_wiring:
+        check_wiring.check(c, REPAIR_FIX)
     a = c.settings.get("attribution")
     off = a is False or (as_dict(a).get("commit") == "" and as_dict(a).get("pr") == "")
     if not off:
@@ -124,12 +166,24 @@ def check_settings(c: Check) -> None:
         bad.append("secret deny rules missing")
     for why in dict.fromkeys(bad):
         c.add("install", "fail", f"settings.json: {why}")
+    for why in dict.fromkeys(theirs):
+        fix = "restore the file, or remove the hook from settings.json"
+        c.add("install", "warn", f"settings.json: {why}", fix=fix)
     if not bad:
+        kit = "kit " if theirs else ""
         c.add(
             "install",
             "pass",
-            "settings.json: hook commands resolve, attribution off, deny rules present",
+            f"settings.json: {kit}hook commands resolve, attribution off, "
+            "deny rules present",
         )
+
+
+def hooks_path_shown(value: str) -> str:
+    """A core.hooksPath value as the report names it: once, as a plain path."""
+    if not value:
+        return "unset"
+    return shown_path(value) or "set to a path that cannot be shown"
 
 
 def check_hooks_path(c: Check) -> None:
@@ -142,15 +196,16 @@ def check_hooks_path(c: Check) -> None:
         c.add(
             "install",
             "fail",
-            f"git: global core.hooksPath pointed at the kit when it was installed, "
-            f"now '{cur or 'unset'}': the kit's git hooks do not run",
+            "git: the global git hooks folder was the kit's when it was installed "
+            f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
             fix=f"git config --global core.hooksPath {want}",
         )
     else:
         c.add(
             "install",
             "info",
-            f"global core.hooksPath is '{cur or 'unset'}' (kit git hooks inactive)",
+            f"global core.hooksPath is {hooks_path_shown(cur)} "
+            "(kit git hooks inactive)",
         )
 
 
@@ -305,18 +360,6 @@ def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:
         else:
             odd_keys, above = True, ""
     return tools, odd_tools, odd_keys
-
-
-def repair_hint(c: Check) -> str:
-    """The installer, with what the install was made without."""
-    m = as_dict(c.manifest)
-    checkout = str(m.get("checkout") or "")
-    script = os.path.join(checkout, "scripts", "install.sh")
-    keep = " --no-serena" if m.get("serena") is False else ""
-    shown = clean(checkout) == checkout
-    if shown and os.path.isabs(script) and os.path.isfile(script):
-        return f"bash {shlex.quote(script)}{keep}"
-    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
 
 
 def drift_files(c: Check, files: dict) -> None:
@@ -752,13 +795,21 @@ def probe(c: Check) -> None:
 
             def session(home: str) -> str:
                 at = dict(env, CLAUDE_HOME=home)
-                rc, out, _ = run([script], stdin=start, env=at, cwd=plain)
-                return session_decision(rc, out)
+                rc, out, late = run_hook([script], start, at, plain, SESSION_WAIT)
+                return "timed out" if late else session_decision(rc, out)
 
             results = [("an install with nothing in it", "report", session(bare))]
-            if not c.count("fail"):
+            if results[0][2] != "timed out" and not c.count("fail"):
                 results.append(("this install", "silent", session(c.home)))
-            probe_results(c, "session-check.py", results)
+            if any(got == "timed out" for _, _, got in results):
+                c.add(
+                    "probe",
+                    "fail",
+                    f"session-check.py timed out: no answer within {SESSION_WAIT} "
+                    "seconds, where Claude Code gives it 5",
+                )
+            else:
+                probe_results(c, "session-check.py", results)
 
         rc, _, _ = run(["git", "init", "-q", "--template=", repo], env=env)
         if rc != 0:
@@ -909,3 +960,22 @@ def read_events(directory: str) -> list[dict]:
                 e["when"] = when
                 events.append(e)
     return events
+
+
+def repair_hint(c: Check) -> str:
+    """The installer, with the choices the install was made with."""
+    m = as_dict(c.manifest)
+    checkout = str(m.get("checkout") or "")
+    script = os.path.join(checkout, "scripts", "install.sh")
+    keep = unknown = ""
+    if installer_options:
+
+        def hooks_now() -> str:
+            return git_value("config", "--global", "--get", "core.hooksPath")
+
+        keep = "".join(f" {o}" for o in installer_options.options(m, c.home, hooks_now))
+    else:  # without installer_options.py the choices cannot be read: name them
+        unknown = UNKNOWN_OPTIONS
+    if shown_path(script) and os.path.isabs(script) and os.path.isfile(script):
+        return f"bash {shlex.quote(script)}{keep}{unknown}"
+    return f"bash scripts/install.sh{keep} in your pipelinekit checkout{unknown}"

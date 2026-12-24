@@ -154,7 +154,7 @@ Explain first, then ask one question. Each option carries its command, its upsid
 
 The user may end a loop early at any time, not only when asked: the same `accept` and `abandon`.
 
-A model alias the account does not have makes the agent call fail. Then stop with one sentence: "`<agent>` could not start because this account has no `<alias>` model; the judge loop needs both Fable and Opus. `Judge loop: off` in the project's CLAUDE.md on its base branch turns the rule off; the same line in the user-level CLAUDE.md does too, until the next install replaces that file." Never put in a model of your own: start each judge on the agent and model its `Start:` line names.
+A model alias the account does not have makes the agent call fail. Then stop with one sentence: "`<agent>` could not start because this account has no `<alias>` model; the judge loop needs both Fable and Opus. `Judge loop: off` in the project's CLAUDE.md on its base branch turns the rule off; the same line in the user-level CLAUDE.md does too, for every project." Never put in a model of your own: start each judge on the agent and model its `Start:` line names.
 
 ## Closing report
 

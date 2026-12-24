@@ -742,10 +742,18 @@ you just deleted, removes the old guard hooks and skills it replaced (only
 unmodified copies), and asks whether to enable the global git hooks.</p>
 <p>It installs the judge loop's five agents, <code>kit-planner</code>, <code>kit-builder</code>,
 <code>kit-judge</code>, <code>kit-strong-judge</code> and <code>kit-sweeper</code>, into <code>~/.claude/agents/</code>; other files in that folder are left
-alone. It replaces <code>~/.claude/CLAUDE.md</code> with the kit's own, so a
-<code>Judge loop:</code>, <code>Judge rounds:</code>, <code>Judges:</code>, <code>Second family:</code>, <code>High risk:</code>, <code>Stacks:</code> or <code>Final round:</code> line you kept there is dropped:
-the installer warns and names the backup that holds it. Keep such a line in
-the project's <code>CLAUDE.md</code> instead.</p>
+alone. It renders <code>~/.claude/CLAUDE.md</code> from the kit's template again. A
+<code>Judge loop:</code>, <code>Judge rounds:</code>, <code>Judges:</code>, <code>Second family:</code>, <code>High risk:</code>, <code>Stacks:</code> or <code>Final round:</code> line you kept there, like any
+other line of yours, moves under <code>## Local</code> at the end of the file, unless
+it is there already: the installer warns, names the line and names the backup
+(of more than five lines it names five and counts the rest). A kit line you
+edited counts as yours: the kit's wording is back in its section and yours is
+under <code>## Local</code>, so delete the one you do not want. A line meant for one
+project belongs in the project's <code>CLAUDE.md</code>.</p>
+<p>The first <code>/kit update</code> into this version still runs the updater you had, so
+its last line does not name that warning. Look for the
+<code>[install][warn] CLAUDE.md: kept</code> line above it, or for a <code>## Local</code> section at
+the end of <code>~/.claude/CLAUDE.md</code>; the old file is in <code>CLAUDE.md.bak-&lt;timestamp&gt;</code>.</p>
 <div class="codehilite"><pre><span></span><code><span class="nb">cd</span><span class="w"> </span>pipelinekit<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>git<span class="w"> </span>pull<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>bash<span class="w"> </span>scripts/install.sh
 </code></pre></div>
 

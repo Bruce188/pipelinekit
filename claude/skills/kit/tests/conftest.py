@@ -38,6 +38,12 @@ def installed(tmp_path_factory):
         "PIPELINEKIT_LOG",
         "PIPELINEKIT_SESSION_CHECK",
         "XDG_STATE_HOME",
+        "GH_CONFIG_DIR",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "GH_HOST",
     ):
         env.pop(k, None)
     p = subprocess.run(

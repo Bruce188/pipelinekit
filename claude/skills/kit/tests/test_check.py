@@ -17,6 +17,7 @@ from check_fixtures import (
     check,
     check_py,
     edit_json,
+    git_config,
     replace_script,
     snapshot,
 )
@@ -119,7 +120,7 @@ def test_a_chmod_fix_too_long_to_show_names_the_installer(kit):
     assert rc == 0, out
     assert "lost the executable bit since install" in out, out
     script = shlex.quote(str(REPO / "scripts" / "install.sh"))
-    assert f"fix: bash {script} --no-serena" in out, out
+    assert f"fix: bash {script} --git-hooks --no-serena" in out, out
     assert "chmod +x" not in out
 
 
@@ -794,17 +795,11 @@ def test_missing_settings_json(kit):
 # ---------------------------------------------------------------- git
 
 
-def git_config(kit, *args, cwd=None):
-    subprocess.run(
-        ["git", "config", *args], check=True, env=kit["env"], cwd=cwd or kit["root"]
-    )
-
-
 def test_hooks_path_changed_since_install(kit):
     git_config(kit, "--global", "core.hooksPath", "/elsewhere")
     rc, out = check(kit, "--quick")
     assert rc == 1
-    assert "pointed at the kit when it was installed, now '/elsewhere'" in out
+    assert "was the kit's when it was installed and is now /elsewhere" in out
     assert f"fix: git config --global core.hooksPath {kit['home']}/git-hooks" in out
 
 
@@ -813,7 +808,7 @@ def test_hooks_path_never_enabled_is_not_a_problem(kit):
     edit_json(kit, "pipelinekit/manifest.json", lambda d: d.update(hooks_path=""))
     rc, out = check(kit, "--quick")
     assert rc == 0, out
-    assert "[info] global core.hooksPath is 'unset' (kit git hooks inactive)" in out
+    assert "[info] global core.hooksPath is unset (kit git hooks inactive)" in out
 
 
 def test_repository_with_its_own_hooks_path(kit, tmp_path):
@@ -918,10 +913,10 @@ def test_json_report(kit):
         "update",
         "activity",
     }
-    assert d["update"] == {"state": "off"}
+    assert d["update"] == {"state": "off", "reason": "switched-off"}
     assert d["healthy"] is True and d["mode"] == "full"
     assert d["counts"]["fail"] == 0 and d["counts"]["pass"] > 20
-    assert d["kit"]["checkout"] == str(REPO)
+    assert "checkout" not in d["kit"], "the repair command names it"
     assert re.fullmatch(r"[0-9a-f]{40}", d["kit"]["commit"])
     assert all({"section", "level", "msg"} <= set(r) for r in d["results"])
     assert {r["section"] for r in d["results"]} == {
@@ -1097,9 +1092,17 @@ def test_environment_covers_what_the_ship_skill_needs(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     assert re.search(r"\[pass\] gh: \S|\[info\] gh not installed", out)
-    assert re.search(r"\[pass\] playwright: \S|\[info\] playwright not installed", out)
+    if "[info] gh not installed" not in out:
+        assert re.search(
+            r"\[pass\] gh: logged in|\[info\] gh (is not logged in|auth status)", out
+        )
+    assert re.search(
+        r"\[pass\] playwright: \S|\[info\] playwright (not installed|\S+ is installed)",
+        out,
+    )
     rc, out = check(kit, "--verbose", "--quick")
-    assert rc == 0 and "playwright" not in out
+    # Only the report lines count: the header names the branch of the install.
+    assert rc == 0 and not re.search(r"(?im)^ +\[\w+\] .*playwright", out)
 
 
 PLUGIN_LINE = "frontend-design is also enabled"

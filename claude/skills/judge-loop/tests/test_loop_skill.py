@@ -446,8 +446,7 @@ def test_the_missing_model_sentence():
         "`<agent>` could not start because this account has no `<alias>` model; "
         "the judge loop needs both Fable and Opus. `Judge loop: off` in the "
         "project's CLAUDE.md on its base branch turns the rule off; the same line "
-        "in the user-level CLAUDE.md does too, until the next install replaces "
-        "that file."
+        "in the user-level CLAUDE.md does too, for every project."
     ) in flat(skill())
 
 
@@ -927,8 +926,8 @@ def plain(rel):
     "rel",
     ("README.md", "docs-source/installation.md", "documentation/installation.html"),
 )
-def test_the_switch_line_goes_into_the_projects_claude_md(rel):
-    assert "add it again, or put it in the project's CLAUDE.md" in plain(rel)
+def test_a_reinstall_keeps_the_switch_line_under_local(rel):
+    assert "are kept under a ## Local heading at the end of the new file" in plain(rel)
 
 
 def test_the_readme_exempt_size_names_sensitive_paths():
@@ -1057,8 +1056,8 @@ UPGRADE = (
     "Judge loop:",
     "Judge rounds:",
     "Judges:",
-    "names the backup",
-    "Keep such a line in the project's CLAUDE.md",
+    "names the line and names the backup",
+    "A line meant for one project belongs in the project's CLAUDE.md",
 )
 
 

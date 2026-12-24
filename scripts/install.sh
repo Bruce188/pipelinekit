@@ -358,38 +358,214 @@ USER_EMAIL="${USER_EMAIL:-$(git config --global user.email 2>/dev/null || echo "
 [[ -n "$USER_EMAIL" ]] ||
   warn "no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again"
 RENDERED="$(mktemp)"
-CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 -I - \
-  "$REPO_ROOT/claude/CLAUDE.md.template" "$RENDERED" <<'PY'
-import os, sys
-s = open(sys.argv[1], encoding="utf-8").read()
-for k in ("CLAUDE_HOME", "USER_NAME", "USER_EMAIL"):
-    s = s.replace("${%s}" % k, os.environ[k])
-open(sys.argv[2], "w", encoding="utf-8").write(s)
+MOVED_FILE="$(mktemp)"
+# Compare with the template being replaced and the one being installed.
+# Other lines move under "## Local"; what is there already stays as it is.
+CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
+# No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
+if ! CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
+  python3 -I - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$MOVED_FILE" <<'PY'
+import json, os, re, subprocess, sys
+
+# A moved line the locale cannot encode must not stop the install.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+old_path, new_path, repo, bak = sys.argv[1:]
+LOCAL = "## Local"
+TEMPLATE = "claude/CLAUDE.md.template"
+
+def render(text, home):
+    text = text.replace("${CLAUDE_HOME}", home)
+    for key in ("USER_NAME", "USER_EMAIL"):
+        # A Git identity occupies one line, even with a multiline override.
+        text = text.replace("${%s}" % key, " ".join(os.environ[key].splitlines()))
+    return text
+
+template = open(os.path.join(repo, TEMPLATE), encoding="utf-8").read()
+home = os.environ["CLAUDE_HOME"]
+rendered = render(template, home)
+with open(new_path, "w", encoding="utf-8") as f:
+    f.write(rendered)
+if not os.path.isfile(old_path):
+    sys.exit(0)
+try:
+    # Bytes that are not UTF-8 go back out as they came in.
+    text = open(old_path, encoding="utf-8-sig", errors="surrogateescape").read()
+except OSError as exc:
+    sys.exit(f"[install][error] cannot read {old_path} ({exc.strerror}); it is untouched")
+# Only a newline ends a line: a form feed or U+2028 in a rule stays in it.
+old = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
+if old[-1] == "":
+    old.pop()
+
+local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
+kept = old[local_at + 1:]
+while kept and not kept[0].strip():
+    kept.pop(0)
+while kept and not kept[-1].strip():
+    kept.pop()
+
+def git(*args, data=None):
+    return subprocess.run(["git", "-C", repo, *args], input=data, capture_output=True,
+                          check=True, timeout=10).stdout
+
+guessed = False  # no older template to compare with: kept lines may be the kit's
+
+def previous_template():
+    global guessed
+    # Compare unchanged instructions, ignoring the identity and ## Local.
+    # Count both missing and extra lines. With fewer matches than missing
+    # lines, a file of the user's own (the empty template) fits better.
+    def fixed(lines):
+        return {s.rstrip() for s in lines if s.strip() and "${" not in s}
+
+    content = fixed(old[:local_at])
+    if "# User-Level Instructions" not in content:
+        return template
+
+    def differences(text):
+        lines = text.replace("${CLAUDE_HOME}", installed_home(text)).splitlines()
+        return len(fixed(lines) ^ content)
+
+    # A line the user added today might also occur in some unrelated release.
+    # The manifest still points at the installed revision during an update.
+    try:
+        with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        commit = manifest.get("commit") if isinstance(manifest, dict) else None
+        if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(commit)):
+            installed = git("cat-file", "blob", f"{commit}:{TEMPLATE}").decode()
+            if differences(installed) < len(content):
+                return installed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+    # No usable manifest (an early install or a restored file). Look for
+    # one matching version, never the union of every historical rule.
+    try:
+        objs = git("rev-list", "--all", "--objects", "--", TEMPLATE).splitlines()
+        blobs = [o.split()[0] for o in objs if o.endswith(b" " + TEMPLATE.encode())]
+        data = git("cat-file", "--batch", data=b"\n".join(blobs) + b"\n")
+    except (OSError, subprocess.SubprocessError):
+        guessed = True
+        return template
+    candidates = ["", template]
+    at = 0
+    while at < len(data):
+        nl = data.find(b"\n", at)
+        head = data[at:nl].split() if nl >= 0 else []
+        if len(head) != 3 or head[1] != b"blob":
+            break
+        size = int(head[2])
+        candidates.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
+        at = nl + 1 + size + 1
+    guessed = all(c == template for c in candidates[2:])
+    return min(candidates, key=differences)
+
+def installed_home(text):
+    # A moved install can still name its original directory. Recover it
+    # only from a field in place between the same two template lines, not
+    # from a standalone import with a familiar suffix.
+    lines = text.splitlines()
+    token = "${CLAUDE_HOME}"
+    for i in range(1, len(lines) - 1):
+        if lines[i].count(token) != 1:
+            continue
+        prefix, suffix = lines[i].split(token)
+        for j in range(1, local_at - 1):
+            line = old[j]
+            if line.startswith(prefix) and line.endswith(suffix):
+                path = line[len(prefix):len(line) - len(suffix)]
+                if path and old[j-1:j+2] == [s.replace(token, path) for s in lines[i-1:i+2]]:
+                    return path
+    return home
+
+previous = previous_template()
+fields = set()
+# Recognize fields only in the sections that generated them. A rule above
+# the title may shift the header, and the identity may have changed. Only
+# the first such header is the kit's; a later copy is the user's own.
+identity = pair = False
+for i in range(local_at):
+    if (not identity and old[i:i+2] == ["# User-Level Instructions", ""]
+            and old[i+3:i+5] == ["", "## Git"]
+            and re.fullmatch(r"Identity: [^<>]* <[^<>\s]*>\.", old[i+2])):
+        fields.add(i + 2)
+        identity = True
+    if not pair and old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:
+        if ("- Name: ${USER_NAME}\n- Email: ${USER_EMAIL}" in previous
+                and re.fullmatch(r"- Name: .+", old[i+2])
+                and re.fullmatch(r"- Email: \S+@\S+", old[i+3])):
+            fields.update((i + 2, i + 3))
+            pair = True
+
+# Include literal placeholders for a raw template copy. Render one line at
+# a time so a replacement can never contribute extra matches. Today's
+# identity line is the kit's wherever it is; the old name and email fields
+# are handled as a pair above, never as standalone rules.
+exact = set()
+for text, base in ((template, home), (previous, installed_home(previous))):
+    for line in text.splitlines():
+        exact.add(line.rstrip())
+        if text is template or ("${USER_NAME}" not in line and "${USER_EMAIL}" not in line):
+            exact.add(render(line, base).rstrip())
+
+# Above "## Local", units: a fenced code block is one (the user's when any
+# line of it is; a fence that is never closed is a line of its own), every
+# other line is one. Moved units that were apart get a blank line between.
+# In a file that is no kit file (no kit header) every line is the user's.
+# A fence closes only on a run of its mark at least as long as the opener.
+# The warning names what is inside a block, not its fence lines.
+have = {l.rstrip() for l in old[:local_at]}
+kit = "# User-Level Instructions" in have
+moved, named, at, last = [], [], 0, None
+while at < local_at:
+    line, end = old[at], at + 1
+    if line.lstrip().startswith(("```", "~~~")):
+        mark = line.lstrip()[0]
+        size = len(line.lstrip()) - len(line.lstrip().lstrip(mark))
+        while end < local_at and not (len(old[end].strip()) >= size and set(old[end].strip()) == {mark}):
+            end += 1
+        end = end + 1 if end < local_at else at + 1
+    lines = old[at:end]
+    if line.strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines)):
+        if moved and last != at:
+            moved.append("")
+        moved.extend(l.rstrip() for l in lines)
+        named.extend([l for l in lines[1:-1] if l.strip()] or lines[:1])
+        last = end
+    at = end
+local = kept + ([""] if kept and moved else []) + moved
+if local:
+    with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
+# Kit lines of the replaced template that the old file lacks: edited or deleted.
+edited = kit and any(
+    l.strip() and "${" not in l and l.rstrip() not in have for l in previous.splitlines())
+if named:
+    def shown(line):
+        line = "".join(ch if ch.isprintable() else "?" for ch in line.strip())
+        return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
+    names = ", ".join(shown(line) for line in named[:5])
+    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    many = len(named) != 1
+    back = (" The kit lines your file lacked are back in their sections; where a kept line "
+            "is your edit of one, delete the version you do not want.") if edited else ""
+    older = (" Some may be rules of an older kit release: this checkout has no history "
+             "to tell them apart.") if guessed else ""
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} of yours that the kit's template "
+          f"does not have; {'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
+          f"the file (the old file is in {bak}): {names}{more}.{back}{older}")
 PY
-if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"; then
-  cp -p "$CLAUDE_HOME/CLAUDE.md" "$CLAUDE_HOME/CLAUDE.md.bak-$TS"
+then
+  rm -f "$RENDERED" "$MOVED_FILE"
+  die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
+fi
+MOVED="$(cat "$MOVED_FILE")"
+rm -f "$MOVED_FILE"
+if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
+  cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-$TS"
   log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
-  # A judge-loop switch line in the replaced file is lost: name it and the backup.
-  python3 -I - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
-import re, sys
-keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judge budget": "Judge budget:",
-        "judge rules off": "Judge rules off:", "judge growth": "Judge growth:", "judges": "Judges:",
-        "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:",
-        "owner decides": "Owner decides:", "merges": "Merges:",
-        "final round": "Final round:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges|second family|high risk|stacks|owner decides|merges|final round)\s*:",
-                 re.I)
-seen = []
-for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
-    m = pat.match(line)
-    if m and keys[m.group(1).lower()] not in seen:
-        seen.append(keys[m.group(1).lower()])
-print("\n".join(seen))
-PY
-  while IFS= read -r key; do
-    [[ -n "$key" ]] || continue
-    warn "your CLAUDE.md had the line '$key'; it is in $CLAUDE_HOME/CLAUDE.md.bak-$TS: add it again, or put it in the project's CLAUDE.md"
-  done
+  [[ -z "$MOVED" ]] || warn "$MOVED"
 fi
 mv "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"
 chmod 644 "$CLAUDE_HOME/CLAUDE.md"
@@ -399,11 +575,12 @@ SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
-import json, os, sys
+import json, os, re, shlex, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
-from check import hook_program, home_rules  # as the self-check reads hooks and rules
+from check import home_rules  # as the self-check reads rules
+from hook_command import entry, program, split, words  # read as a shell reads a command
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
@@ -429,8 +606,24 @@ REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sen
 prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
 
 def script(h):
-    first = hook_program(h)
-    return next((first[len(p):] for p in prefixes if first.startswith(p)), None)
+    # None unless the entry surely runs a plain file under the hooks folder.
+    first = entry(h)[0]
+    name = next((first[len(p):] for p in prefixes if first.startswith(p)), None)
+    return name if name and re.fullmatch(r"[\w./-]+", name) else None
+
+def extended(h):
+    # Words after the script, a second command after ; && | and the like, or
+    # a script inside a command string (bash -c "..."). An entry with "args"
+    # runs its command whole, without a shell: nothing more.
+    if "args" in h:
+        return False
+    cmd = h["command"]
+    lexer = shlex.shlex(" ".join(cmd.split()), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return bool(split(cmd)[1]) or len(list(lexer)) != len(words(cmd)) or program(cmd) not in words(cmd)
+    except ValueError:
+        return True
 
 hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
 removed = []
@@ -443,7 +636,9 @@ for event in list(hooks):
             if name is None:
                 kept.append(h)
             elif name in KIT_SCRIPTS:
-                pass  # re-added from the template below
+                # Re-added from the template below; named when it did more.
+                if extended(h):
+                    removed.append(h["command"])
             elif name in REMOVED or not os.path.isfile(os.path.join(hooks_dir, name)):
                 removed.append(h.get("command"))
             else:

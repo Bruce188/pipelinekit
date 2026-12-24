@@ -14,6 +14,11 @@ import subprocess
 import time
 import unicodedata
 
+try:  # plain paths, the program of a hook command, the SessionStart entry
+    import check_wiring
+except ImportError:
+    check_wiring = None
+
 SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
@@ -84,7 +89,8 @@ PLAIN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
 PLAIN_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+@-]{0,79}")
 PLAIN_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 PLAIN_TIME = re.compile(r"[0-9TZ:.+-]{1,32}")
-MAX_PATH_SHOWN = 120
+# The fix of a line that the installer repairs: the command is shown once.
+REPAIR_FIX = "run the repair command at the end of the report"
 SAFE_REL = re.compile(r"[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*")
 WSL_NOTE = (
     "WSL: in Claude Code Desktop pick the WSL environment; "
@@ -116,7 +122,12 @@ ACTIVITY_LINES = 20
 # The update check: how long an answer of the remote is reused, in seconds.
 UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
-BRANCH = re.compile(r"(?!-)[A-Za-z0-9._/+-]{1,200}")
+SESSION_WAIT = 6  # seconds the probe gives session-check.py; Claude Code gives 5
+# A branch name the kit takes: these characters, as git allows them (no "..",
+# "//", part that starts with "." or ends with ".lock", "/" or "." at an end).
+BRANCH = re.compile(
+    r"(?![-/.])(?!.*(?:\.\.|//|/\.|\.lock(?:/|\Z)|[/.]\Z))[A-Za-z0-9._/+-]{1,200}"
+)
 COMMIT = re.compile(r"[0-9a-f]{40,64}")
 KIT_HOME = "~/.claude/"
 PATH_TOOLS = ("Read", "Edit", "Write")
@@ -277,6 +288,38 @@ def run_group(argv: list[str], env: dict, timeout: int) -> tuple[int | None, str
     return p.returncode, out
 
 
+def run_hook(
+    argv: list[str], stdin: str, env: dict, cwd: str, timeout: float
+) -> tuple[int | None, str, bool]:
+    """(exit code, stdout, timed out) of a hook; a timeout ends what it started too.
+
+    Exit code None: it did not start or did not finish in time.
+    """
+    try:
+        p = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            env=env,
+            cwd=cwd,
+            start_new_session=True,
+        )
+    except OSError:
+        return None, "", False
+    try:
+        out, _ = p.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.communicate(timeout=1)
+        return None, "", True
+    return p.returncode, out, False
+
+
 def git_value(*args: str) -> str:
     rc, out, _ = run(["git", *args], timeout=5)
     return out.strip() if rc == 0 else ""
@@ -359,6 +402,11 @@ def as_list(value: object) -> list:
 def without_credentials(url: str) -> str:
     """A remote URL can carry a token; keep scheme, host and path."""
     return re.sub(r"://[^/@]*@", "://", url)
+
+
+def shown_path(value: object) -> str:
+    """The value when it reads as a plain path, else "" (also without the module)."""
+    return check_wiring.shown_path(value) if check_wiring else ""
 
 
 def same_path(a: str, b: str) -> bool:

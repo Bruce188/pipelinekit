@@ -508,7 +508,7 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     rules.update(re.findall(r'rule = "([a-z.-]+)"', writes))
     session = (HOOKS / "session-check.py").read_text()
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
-    assert len(found) == 2, found
+    assert len(found) == 3, found
     rules |= found
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))

@@ -47,7 +47,8 @@
   the panel of each round on a `Panel by round:` line and the most judge runs
   a combined final round may add on its `Expected cost:` line, `brief` and
   `scorecard.md` mark the final round, `ship.py` names the combined judges that
-  gave the last 10, and the installer names a `Final round:` line it replaces.
+  gave the last 10, and a reinstall keeps a `Final round:` line of the
+  user-level `CLAUDE.md` under `## Local`.
 - The judge loop's strongest judge raises only correctness, security,
   data-loss and money items; a round that only re-checks fixes runs it on Opus
   when no round since its last read shows a T3 case. `brief` prints each
@@ -167,6 +168,28 @@ kit used to ship, so those parts are gone.
   moved in the meantime.
 - The Environment section says when the Bash sandbox keeps `gh` from reading
   its own login file, and which setting fixes that.
+- The Environment section says whether `gh` is logged in (from the exit code
+  of `gh auth status`; its output is never shown), whether Playwright for
+  python3 can start chromium or has no browser downloaded, and in a Node
+  project the Playwright its `node_modules` hold, read from the package's
+  own files (nothing of the project runs). These lines are `[pass]` or
+  `[info]`.
+- A kit hook entry edited to start through an interpreter
+  (`python3 ~/.claude/hooks/session-check.py`) is replaced by the installer
+  instead of getting a second entry next to it, and `/kit` warns about a kit
+  hook wired twice on one event when both entries match the same call. One
+  with a second command after it (`...bash-guard.py; my-audit`) is replaced
+  too, and named among the removed entries.
+- A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
+  as yours, so the session-start check no longer counts it as a problem.
+- `/kit` gives `session-check.py` 6 seconds and says that it timed out, instead
+  of waiting about 23 seconds and saying that it does not start.
+- `session-check.py` reads at most 1 MB of the check's report and waits at
+  most a second for its input to end.
+- A session-start check dropped at its time limit also ends a process that
+  left its process group with `setsid` (Linux). The hook records
+  `session-check.stopped` when it is ended from outside, and does nothing
+  on a resume, `/clear` or a compaction, also when wired without a matcher.
 
 ### Shipping
 
@@ -324,8 +347,8 @@ kit used to ship, so those parts are gone.
   nothing twice, keep output short, return a JSON form or at most 15 lines.
   The agent files and the ship skill's tester brief carry the same rules.
 - A project sets its own terms in its `CLAUDE.md`: `Judge loop: off`,
-  `Judge rounds: N`, `Judges: correctness, tests`. The installer warns when
-  the user-level `CLAUDE.md` it replaces held one of these lines.
+  `Judge rounds: N`, `Judges: correctness, tests`. In the user-level
+  `CLAUDE.md` such a line stays across a reinstall, under `## Local`.
 - Work of several issues is built and judged as stacks of pull requests:
   `loop.py stacks` groups issues that touch the same files into ordered
   chains of at most five pull requests and about 2,500 changed lines, and
@@ -610,6 +633,61 @@ kit used to ship, so those parts are gone.
   lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
   whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
   runs), and docs-writer passes both.
+- The kit test for a warning after an update counted on gh being on PATH, so
+  it failed in sessions without it (a sandboxed one, say). It now puts a gh
+  stub on PATH itself.
+- `/kit` Updates: the line shows without `--verbose`; `--no-remote` without a
+  recent answer says `not checked`; a remote that did not answer is named
+  with how long ago it was asked and `--refresh`, which asks again now. The
+  remote is asked while the other checks run, so a silent one adds at most
+  what is left of its 5 seconds once they are done.
+  A missing checkout, a folder that is no git checkout and a branch name the
+  kit does not take each get their own reason, in `/kit update` too, which
+  also names a checkout without `scripts/install.sh`.
+- `/kit` Bash sandbox warning: it sees broader `Read` deny rules such as
+  `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, stays on
+  when only some `gh` commands are excluded, and is an `[info]` when
+  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token (`GH_ENTERPRISE_TOKEN` or
+  `GITHUB_ENTERPRISE_TOKEN` when `GH_HOST` names a GitHub Enterprise Server
+  host).
+- `/kit --json`: `update` carries a `reason` when the check did not run
+  (`no-checkout`, `no-commit`, `no-branch`, `no-remote`, `unreachable`,
+  `branch-gone`, `quick`, `switched-off`); under `--quick` it was empty.
+- `/kit` repair command: it repeats the git-hooks choice the install manifest
+  records (`--git-hooks` or `--no-git-hooks`), and a manifest without a
+  `serena` field goes by whether serena is installed. `/kit update` runs the
+  installer with the same options, so its `By hand:` line matches. An
+  install that lost `installer_options.py` gets the command with the options
+  named, to give as at install time.
+- `/kit --quick` shows the Bash sandbox line too.
+- `/kit` names `core.hooksPath` and the checkout once, as plain paths:
+  lines the installer repairs point at the `Repair:` line, which is shown
+  for them too, and `--json` no longer has `kit.checkout`. A hook command's
+  file is read as a shell reads it and shown without quotes; the installer
+  and the check for a kit hook wired twice read it the same way, so
+  `bash-guard.py;echo x` is the kit hook to all three.
+- The session-start line says its count comes from the quick check.
+- `/kit` warns when the SessionStart entry of `session-check.py` has
+  another type or timeout than the installer wrote, or when
+  `disableAllHooks` is set.
+- `/kit update`: whenever the checkout moved but the install did not
+  finish, `apply` ends with a `Partly updated` line that names how the
+  installer ended and what the self-check said, always below a `By hand:`
+  line; when only the self-check did not run, the line says the installer
+  finished and to run /kit. A `check.py` that does not load no longer leaves `plan` and `apply`
+  silent: they name the error and give a `By hand:` line that pulls the
+  branch and runs the installer, after switching a checkout that is on
+  another branch back to it. Without `installer_options.py` the last line
+  names the installer options to give. A `--to` value the kit cannot use is
+  refused in one line that names the format, and `plan` gives up on a
+  remote that does not answer within 15 seconds and says so.
+- A reinstall keeps the lines of the user-level `CLAUDE.md` that neither
+  the new template nor the one it replaces has (`Merges: ask first`, say)
+  under a `## Local` heading at the end of the new file and names up to five
+  of the lines it moved there, counting the rest; what is
+  under `## Local` stays as it is. A kit line the user edited is kept the
+  same way, next to the kit's wording back in its section. `/kit update` ends with a line that names
+  every warning the installer printed.
 
 ### Removed
 
