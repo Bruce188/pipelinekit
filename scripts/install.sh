@@ -356,6 +356,8 @@ USER_NAME="${USER_NAME:-$(git config --global user.name 2>/dev/null || echo "${U
 [[ -n "$USER_NAME" ]] ||
   warn "no name for CLAUDE.md: set USER_NAME or git config --global user.name, then run the installer again"
 USER_EMAIL="${USER_EMAIL:-$(git config --global user.email 2>/dev/null || echo "")}"
+[[ -n "$USER_EMAIL" ]] ||
+  warn "no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again"
 RENDERED="$(mktemp)"
 CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 -I - \
   "$REPO_ROOT/claude/CLAUDE.md.template" "$RENDERED" <<'PY'

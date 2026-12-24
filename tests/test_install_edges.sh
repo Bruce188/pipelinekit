@@ -3,7 +3,8 @@
 # a planted module in the folder the installer starts from, a kit skill that
 # is a link, an own file that cannot be backed up, a ~/.claude rule of the
 # user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
-# skill, a CLAUDE_HOME that is a link, and one with a space in its path.
+# skill, a CLAUDE_HOME that is a link, and one with a space in its path and
+# no email.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -13,13 +14,14 @@ unset PIPELINEKIT_LOG
 
 fail() { echo "test_install_edges: $1" >&2; [ -z "${2:-}" ] || cat "$2" >&2; exit 1; }
 # install <case> [CLAUDE_HOME]: install into $T/<case> with --no-serena; the
-# exit status in RC, the output in $H/out and $H/err.
+# exit status in RC, the output in $H/out and $H/err. EMAIL='' before it installs
+# with no email.
 install() {
   H="$T/$1" RC=0
   local ch="${2:-$H/.claude}"
   mkdir -p "$H" "$ch"
   HOME="$H" CLAUDE_HOME="$ch" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
-    PIPELINEKIT_STATE_DIR="$H/state" PIPELINEKIT_GIT_HOOKS=0 USER_NAME="Test User" USER_EMAIL="t@example.com" \
+    PIPELINEKIT_STATE_DIR="$H/state" PIPELINEKIT_GIT_HOOKS=0 USER_NAME="Test User" USER_EMAIL="${EMAIL-t@example.com}" \
     bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$H/out" 2>"$H/err" || RC=$?
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
@@ -127,11 +129,21 @@ PY
 HOME="$H" CLAUDE_HOME="$T/lh/link" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
   PIPELINEKIT_STATE_DIR="$H/state" python3 "$T/lh/link/skills/kit/check.py" --no-remote >"$H/check" 2>&1 || true
 ! grep -qE 'kit (ask|deny) rules? missing' "$H/check" || fail "the self-check misses a kit rule" "$H/check"
+! grep -qF "cannot run from this CLAUDE_HOME" "$H/check" || fail "the self-check warns about skills that name this home" "$H/check"
 
-# A CLAUDE_HOME with a space: the line that says how to enable the git hooks
-# later can be pasted as it is printed.
-install space "$T/space home"
+# A CLAUDE_HOME with a space and no email: the line that says how to enable
+# the git hooks later can be pasted as it is printed, the missing email is
+# named, and the self-check warns that the judge-loop and ship skills cannot
+# run from this home.
+EMAIL='' install space "$T/space home"
 [ "$RC" -eq 0 ] || fail "the install into a home with a space failed" "$H/err"
+grep -qxF "[install][warn] no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again" "$H/err" ||
+  fail "no warning about the missing email" "$H/err"
+HOME="$H" CLAUDE_HOME="$T/space home" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" python3 "$T/space home/skills/kit/check.py" --quick --no-remote >"$H/check" 2>&1 || true
+grep -qF "[warn] skills judge-loop, ship name ~/.claude/ and cannot run from this CLAUDE_HOME" "$H/check" &&
+  grep -qF "fix: install into a path without spaces or other special characters" "$H/check" ||
+  fail "the self-check does not warn about skills that name ~/.claude" "$H/check"
 cmd="$(sed -n 's/^\[install\] git: global hooks not enabled (enable later: \(.*\))$/\1/p' "$H/out")"
 [ -n "$cmd" ] || fail "no line saying how to enable the git hooks" "$H/out"
 GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
