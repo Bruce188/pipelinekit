@@ -39,21 +39,24 @@ fake_serena() {
   printf '#!/bin/sh\n[ "$1" = --version ] && echo "Serena %s" && exit 0\n[ "$1 $2" = "start-mcp-server --help" ] && echo "Usage: serena start-mcp-server [OPTIONS]" && echo "%s" && exit 0\nexit 3\n' "$2" "$opt" >"$1/serena"
   chmod +x "$1/serena"
 }
-# home <case> [serena version] [uv: ok|fail|nodir|none]: a fresh home in $H with
-# its bin; with nodir, uv installs but cannot name its bin folder.
+# home <case> [serena version] [uv: ok|fail|nodir|away|awaynodir|none]: a fresh
+# home in $H with its bin; with nodir, uv installs but cannot name its bin
+# folder; with away, uv's bin folder is $H/uvbin, which is not on PATH.
 home() {
   H="$T/$1"
   mkdir -p "$H/bin"
   [ -z "${2:-}" ] || fake_serena "$H/bin" "$2"
+  local uvbin="$H/bin"
+  case "${3:-ok}" in away*) uvbin="$H/uvbin" && mkdir "$uvbin" ;; esac
   case "${3:-ok}" in
     none) ;;
     *)
       cat >"$H/bin/uv" <<SH
 #!/bin/sh
-[ "\$1 \$2 \$3" = "tool dir --bin" ] && { [ "${3:-ok}" = nodir ] && exit 1; echo "$H/bin"; exit 0; }
+[ "\$1 \$2 \$3" = "tool dir --bin" ] && { case "${3:-ok}" in *nodir) exit 1 ;; esac; echo "$uvbin"; exit 0; }
 echo "\$*" >>"$H/uv.log"
 [ "${3:-ok}" = fail ] && exit 1
-cp "$H/new/serena" "$H/bin/serena"
+cp "$H/new/serena" "$uvbin/serena"
 SH
       # What uv installs: the pinned serena 2.1.0.
       mkdir "$H/new" && fake_serena "$H/new" 2.1.0 tools
@@ -91,6 +94,22 @@ run_install
 grep -qxF '[install][warn] serena install failed' "$H/err" ||
   { echo "test_install_serena: no warning for the failed install" >&2; cat "$H/out" >&2; exit 1; }
 test ! -e "$H/.claude.json" || { echo "test_install_serena: a serena was registered without one" >&2; exit 1; }
+[ "$(grep -c '^\[install\]\[warn\] serena' "$H/err")" -eq 1 ] ||
+  { echo "test_install_serena: more than the one warning for the failed install" >&2; cat "$H/err" >&2; exit 1; }
+
+# (o) No serena, and uv installs it in a folder that is not on PATH: one
+# warning naming the folder, and nothing registered. (p) The same when uv
+# cannot name the folder: the warning names it by the uv command.
+for c in o:"$T/o/uvbin":away p:"the folder that uv tool dir --bin names":awaynodir; do
+  home "${c%%:*}" "" "${c##*:}"
+  run_install
+  dir="${c#*:}" && dir="${dir%:*}"
+  grep -qxF "[install][warn] serena: uv installed it in $dir, which is not on PATH, so it is not registered; put that folder on PATH and run the installer again" "$H/err" ||
+    { echo "test_install_serena: no warning for a serena off PATH (${c%%:*})" >&2; cat "$H/out" >&2; exit 1; }
+  [ "$(grep -c '^\[install\]\[warn\] serena' "$H/err")" -eq 1 ] ||
+    { echo "test_install_serena: more than one warning for a serena off PATH (${c%%:*})" >&2; cat "$H/err" >&2; exit 1; }
+  test ! -e "$H/.claude.json" || { echo "test_install_serena: a serena off PATH was registered (${c%%:*})" >&2; exit 1; }
+done
 
 # (b) A serena 1.x on PATH: upgraded to the pin, with a note that the project
 # files move one way, and registered with the tools interface.

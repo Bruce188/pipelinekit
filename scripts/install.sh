@@ -547,7 +547,13 @@ else
   if ! command -v serena >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
       log "installing $target"
-      uv tool install --quiet "$SERENA_SRC" || warn "serena install failed"
+      if ! uv tool install --quiet "$SERENA_SRC"; then
+        warn "serena install failed"
+      elif ! command -v serena >/dev/null 2>&1; then
+        # --quiet hides uv's own notice that its bin folder is not on PATH.
+        uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+        warn "serena: uv installed it in ${uv_bin:-the folder that uv tool dir --bin names}, which is not on PATH, so it is not registered; put that folder on PATH and run the installer again"
+      fi
     else
       warn "serena: uv not found (curl -LsSf https://astral.sh/uv/install.sh | sh); skipping"
     fi

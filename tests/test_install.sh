@@ -74,9 +74,10 @@ grep -qF "[install] copied $n_skills skills, $n_agents agents, " "$T/install2.ou
 [ "$(tail -n 1 "$T/install2.out")" = \
   "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ]
 
-python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
+PYTHONPATH="$REPO_ROOT/tests" python3 - "$CLAUDE_HOME" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))
+from kit_rules import named
+d = json.load(open(sys.argv[1] + "/settings.json"))
 t = json.load(open(sys.argv[2]))
 assert d["model"] == "x", "unrelated key lost"
 assert d["attribution"] == {"commit": "", "pr": "", "sessionUrl": False}
@@ -84,10 +85,11 @@ assert "includeCoAuthoredBy" not in d
 assert d["env"] == {"FOO": "1"}
 p = d["permissions"]
 assert p["allow"] == ["Bash(ls *)"], "user allow rules changed"
-assert p["deny"] == ["Read(secret.txt)"] + t["permissions"]["deny"], "deny merge wrong"
+assert p["deny"] == ["Read(secret.txt)"] + named(t["permissions"]["deny"], sys.argv[1]), "deny merge wrong"
 assert "mcp__serena__serena_repl" in p["deny"], "serena_repl not denied"
-# The default home: the path rules are the template's own, ~/.claude/... as written.
-assert p["ask"] == t["permissions"]["ask"]
+# The default home: the path rules are the template's own, ~/.claude/... as
+# written (and named() adds the rule for the folder a linked home resolves to).
+assert p["ask"] == named(t["permissions"]["ask"], sys.argv[1]), p["ask"]
 assert "Stop" not in d["hooks"], "stale hook not pruned"
 hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
@@ -291,20 +293,7 @@ echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the re
 # rules in that home's settings.json name the home, none names ~/.claude/, and
 # the self-check finds every kit rule in place.
 rules_name() {
-  python3 - "$1/settings.json" "$REPO_ROOT/claude/config/settings.template.json" "$2" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-t = json.load(open(sys.argv[2], encoding="utf-8"))
-moved = 0
-for kind in ("deny", "ask"):
-    want = [r.replace("~/.claude/", sys.argv[3] + "/") for r in t["permissions"][kind]]
-    moved += sum(r != w for r, w in zip(t["permissions"][kind], want))
-    have = d["permissions"][kind]
-    assert have[len(have) - len(want):] == want, (kind, have, want)
-    assert not [r for r in have if "~/.claude/" in r], (kind, have)
-assert moved >= 5, f"only {moved} rules name the home"
-assert "mcp__serena__serena_repl" in d["permissions"]["deny"]
-PY
+  python3 "$REPO_ROOT/tests/kit_rules.py" "$1" "$REPO_ROOT/claude/config/settings.template.json" "$2"
   local report
   report="$(HOME="${3:-$HOME}" CLAUDE_HOME="$1" python3 "$1/skills/kit/check.py" --no-remote --verbose || true)"
   if grep -qE 'kit (deny|ask) rules? missing' <<<"$report"; then
@@ -417,7 +406,10 @@ import json, sys
 ask = json.load(open(sys.argv[1], encoding="utf-8"))["permissions"]["ask"]
 assert ask[0] == "Bash(mine *)", ask
 PY
-grep -qxF "[install]   replaced: Edit(~/.claude/settings.json) -> Edit(/$OH/settings.json) (the kit's rules name this CLAUDE_HOME)" "$T/outside.out" ||
+# Below a linked TMPDIR (macOS /var), the rule for the resolved folder follows.
+new="Edit(/$OH/settings.json)" RO="$(cd "$OH" && pwd -P)"
+[ "$RO" = "$OH" ] || new="$new, Edit(/$RO/settings.json)"
+grep -qxF "[install]   replaced: Edit(~/.claude/settings.json) -> $new (the kit's rules name this CLAUDE_HOME)" "$T/outside.out" ||
   { echo "test_install: the replaced ~/.claude rule is not named" >&2; exit 1; }
 
 # No USER and no global git identity, as in containers and cron jobs: the
