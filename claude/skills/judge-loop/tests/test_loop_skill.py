@@ -561,7 +561,7 @@ def test_what_a_judge_reads():
         "its last counted result and `criteria.md`",
         "only for a fact the hunks do not show",
         'stops at about 30 tool calls and answers `"read": "part"`',
-        "In the final full round the brief asks for that read up front",
+        "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
         "removed in one hunk and added unchanged in another",
     ):
@@ -577,7 +577,7 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "reads the change from hunks.patch",
         "without the lines that only moved",
         "stops at about 30 tool calls",
-        "in the final full round the brief asks for that read up front",
+        "in the final round the brief asks for it up front",
         "the whole read before a 10 is not capped",
         "it then gets a full brief, not a delta, in the next round",
         "rendered pages and files the judged base's .gitattributes marks "
@@ -828,7 +828,28 @@ NAMES = (
     "Judge loop: off",
     "Judge rounds:",
     "Judges:",
+    "Final round: full",
 )
+
+
+def test_the_skill_and_the_install_page_name_the_final_round_switch():
+    for rel in (
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/skills/judge-loop/references/stopping.md",
+        "docs-source/installation.md",
+    ):
+        assert "Final round: full" in repo_text(rel), rel
+    assert "a final round included" in repo_text("claude/skills/judge-loop/SKILL.md")
+
+
+def test_a_running_loop_is_told_how_to_keep_the_six_role_final_round():
+    keep = (
+        "to keep the six-role final round for a loop already running, abandon it "
+        "and start it again with the `Final round: full` line on its base branch"
+    )
+    assert keep in repo_text("claude/skills/judge-loop/references/stopping.md")
+    log = repo_text("CHANGELOG.md").split("## Unreleased", 1)[1].split("\n## ", 1)[0]
+    assert keep in " ".join(line.strip() for line in log.splitlines())
 
 
 @pytest.mark.parametrize(

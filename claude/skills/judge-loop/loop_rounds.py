@@ -498,7 +498,8 @@ def cmd_brief(args):
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
     if combines(st):
-        say(f"Panel of round {n}: {kind} ({', '.join(judges)})")
+        marker = ", final round" if st.get("final") else ""
+        say(f"Panel of round {n}: {kind}{marker} ({', '.join(judges)})")
     if usage:
         say(usage)
     for role in briefed:
@@ -947,6 +948,8 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if st.get("final"):
+        rnd["final"] = True
     if "fix_tokens" in pending:
         rnd["fix_tokens"] = pending["fix_tokens"]
     if given:

@@ -104,13 +104,14 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 |------|--------|
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan and of a build (3 by default; at least 5 when `start` gets `--high-risk`) |
-| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round |
+| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round (a `Final round:` line wins) |
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
+| `Final round: full` | A full-panel loop ends with a final round of the six roles, as with `start --full-final`; `combined` keeps the combined judges |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
 | `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
@@ -197,8 +198,9 @@ You can safely run the installer again to update. It:
    edited ones are kept with a warning;
 3. renders `~/.claude/CLAUDE.md` from the template, first backing up an existing
    one to `CLAUDE.md.bak-<timestamp>`. When that file held a `Judge loop:`,
-   `Judge rounds:`, `Judges:`, `Second family:`, `High risk:` or `Stacks:` line, it
-   names the line: add it again, or put it in the project's `CLAUDE.md`;
+   `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or
+   `Final round:` line, it names the line: add it again, or put it in the
+   project's `CLAUDE.md`;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the

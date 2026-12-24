@@ -1,5 +1,6 @@
-"""Tests of the panels per round: the full panel in round 1 and in the final
-round, three combined judges in the rounds between, one judge for a small change."""
+"""Tests of the panels per round: the full panel in round 1, three combined
+judges in every round after it (the six roles in a final round with
+--full-final), one judge for a small change."""
 
 from __future__ import annotations
 
@@ -156,6 +157,9 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     pending = sb.state()["pending"]
     assert pending["panel"] == "full"
     assert pending["modes"] == {role: "full" for role in loop.FULL_PANEL}
+    assert f"Panel of round 3: full, final round ({', '.join(loop.FULL_PANEL)})" in (
+        run.lines
+    )
     _, prompt = brief_of(run, "tests", 3)
     rel = "docs/loops/feat-1-x/build/judge"
     assert (
@@ -339,7 +343,9 @@ def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "3 rounds, one fix pass between rounds" in run.lines
+        "3 rounds, one fix pass between rounds; a combined final round may follow "
+        "when a 10 rests on earlier work: at most 3 more judge runs, not in this "
+        "estimate" in run.lines
     ), run
 
 

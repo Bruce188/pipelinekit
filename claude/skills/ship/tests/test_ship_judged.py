@@ -201,6 +201,13 @@ def test_the_stop_rules_are_the_judge_loops():
     assert ship_judged.STOP_RULES == loop_start().STOP_RULES
 
 
+def test_the_extra_roles_and_switch_lines_are_the_judge_loops():
+    loop = loop_start()
+    assert loop.EXTRA_ROLES == ship_judged.EXTRA_ROLES
+    assert ship_judged.SWITCH.pattern == loop.SWITCH.pattern
+    assert ship_judged.SWITCH.flags == loop.SWITCH.flags
+
+
 # ---------------------------------------------------------------- the record's path
 
 
@@ -679,6 +686,56 @@ def test_the_pass_reason(sb, fields, reason):
     gate = judged(sb)
     assert gate["state"] == "pass"
     assert gate["detail"] == reason.format(sha=short(sb))
+
+
+SIX = ["correctness", "security", "tests", "operations", "user-experience", "scope"]
+THREE = ["correctness+tests", "security+operations", "user-experience+scope"]
+COMBINED_PASSES = {
+    "three": ([], [], "3 combined judges"),
+    "codex": (["codex"], ["codex"], "3 combined judges and codex"),
+    "codex and strongest": (
+        ["codex", "strongest"],
+        ["codex", "strongest"],
+        "3 combined judges, codex and strongest",
+    ),
+    "panel order, not scores order": (
+        ["strongest", "codex"],
+        ["codex", "strongest"],
+        "3 combined judges, strongest and codex",
+    ),
+    "a panel holding a non-string": ([{"x": 1}, 7, "codex"], ["codex"], None),
+}
+
+
+@pytest.mark.parametrize(
+    ("extra", "scored", "who"), COMBINED_PASSES.values(), ids=COMBINED_PASSES.keys()
+)
+def test_the_pass_reason_of_a_combined_last_round(sb, extra, scored, who):
+    commit = sb.head()
+    rounds = [
+        {"n": n, "commit": commit, "panel": "full", "scores": dict.fromkeys(SIX, 9)}
+        for n in (1, 2)
+    ]
+    scores = dict.fromkeys(THREE + scored, 10)
+    rounds.append({"n": 3, "commit": commit, "panel": "combined", "scores": scores})
+    sb.judged(panel=SIX + extra, rounds=rounds)
+    gate = judged(sb)
+    assert gate["state"] == "pass"
+    who = who or "3 combined judges and codex"
+    assert gate["detail"] == f"done, 10 from {who} in 3 rounds on {short(sb)}"
+
+
+@pytest.mark.parametrize(
+    ("rounds", "n"),
+    [([], 0), (["x"], 1), ([{"panel": "combined", "scores": []}], 1)],
+    ids=["no rounds", "a round that is a string", "scores that are a list"],
+)
+def test_a_pass_reason_from_a_bad_last_round_counts_the_panel(sb, rounds, n):
+    sb.judged(panel=SIX, rounds=rounds)
+    gate = judged(sb)
+    assert gate["state"] == "pass"
+    reason = f"done, 10 from 6 judges in {n} round{'s' * (n != 1)} on {short(sb)}"
+    assert gate["detail"] == reason
 
 
 OPEN_BLOCKING = {

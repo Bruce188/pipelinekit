@@ -20,7 +20,7 @@ from loop_state import *
 
 SWITCH = re.compile(
     r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
-    r"|high risk|second family|stacks|owner decides):[ \t]*(.*?)[ \t]*",
+    r"|high risk|second family|stacks|owner decides|final round):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
@@ -34,6 +34,7 @@ KEYS = {
     "second family": "Second family",
     "stacks": "Stacks",
     "owner decides": "Owner decides",
+    "final round": "Final round",
 }
 # A kind of item an "Owner decides:" line names: one word, as money or
 # public-text; "none" is what a judge tags any other item with.
@@ -76,6 +77,9 @@ def switch_value(key, value):
         return ([p for p in paths if p] or None), []
     if key == "Second family":
         return ("codex" if value.lower() == "codex" else None), []
+    if key == "Final round":
+        value = value.lower()
+        return (value if value in ("full", "combined") else None), []
     names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
@@ -242,7 +246,10 @@ def read_switches(ctx, base):
                     f"{where}: {show_name(name, 'a name')} is not {what}: dropped"
                 )
             if value is None:
-                said.append(f"switch line {where} ({key}) is not valid: not used")
+                valid = " (full or combined)" if key == "Final round" else ""
+                said.append(
+                    f"switch line {where} ({key}) is not valid{valid}: not used"
+                )
             elif key in used:
                 said.append(
                     f"switch line {where} ({key}): an earlier line wins, not used"
@@ -1008,7 +1015,10 @@ def cmd_start(args):
     check_roles(panel)
     check_codex(switches, base, "the same command.")
     budget = start_budget(switches, args.high_risk)
-    full_final = args.full_final or "combined-final" in rules_off(switches)
+    # a Final round: line says it outright; else Judge rules off: combined-final
+    line = switches.get("Final round")
+    off = "combined-final" in rules_off(switches)
+    full_final = args.full_final or (line["value"] == "full" if line else off)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
@@ -1094,7 +1104,12 @@ def cmd_start(args):
         say(f"Stack: {loop_stack.stack_list(stack)}")
     say(loop_sweep.start_line(loop.st))
     for entry in switches.values():
-        say(f"switch used: {clean(switch_text(entry))} ({entry['where']})")
+        line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
+        if entry["key"] == "Final round" and not combines(loop.st):
+            line += ": no effect, this loop keeps its judges every round"
+        elif entry["key"] == "Final round" and args.full_final:
+            line += ": --full-final wins" if entry["value"] != "full" else ""
+        say(line)
     for line in said:
         say(clean(line))
     say(f"Agents: {args.agents}")
@@ -1103,18 +1118,38 @@ def cmd_start(args):
     if "codex" in panel:
         say(CODEX_SENTENCE)
     j = len(panel)
+    later = list(COMBINED) + extras(loop.st)
     if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
-        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round between; "
+        runs += f"{len(later)} in each round between; "
         runs += f"at most {count(budget, 'round')} and one final round after them"
+        by_round = (
+            f"round 1 and the final round full ({', '.join(panel)}); "
+            f"the rounds between combined ({', '.join(later)})"
+        )
     elif combines(loop.st):
         runs = f"{j} judge runs in round 1, "
-        runs += f"{len(COMBINED) + len(extras(loop.st))} in each round after it; "
+        runs += f"{len(later)} in each round after it; "
         runs += f"at most {count(budget, 'round')}"
+        by_round = (
+            f"round 1 full ({', '.join(panel)}); every round after it combined "
+            f"({', '.join(later)}), a final round included"
+        )
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
-    say(f"Expected cost: {runs}, one fix pass between rounds")
+        same = "the same judge" if j == 1 else "the same judges"
+        by_round = f"{same} every round ({', '.join(panel)})"
+    tail = ""
+    if combines(loop.st) and not full_final:
+        # ponytail: it runs only when a 10 rests on earlier work, so it is bounded,
+        # not estimated
+        tail = (
+            "; a combined final round may follow when a 10 rests on earlier work: "
+            f"at most {count(len(later), 'more judge run')}, not in this estimate"
+        )
+    say(f"Expected cost: {runs}, one fix pass between rounds{tail}")
+    say(f"Panel by round: {by_round}")
     head = (
         f"Started: {kind} loop {name}, {count(j, 'judge')}, at most "
         f"{count(budget, 'round')}."

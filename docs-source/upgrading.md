@@ -85,7 +85,7 @@ unmodified copies), and asks whether to enable the global git hooks.
 It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
 `kit-judge`, `kit-strong-judge` and `kit-sweeper`, into `~/.claude/agents/`; other files in that folder are left
 alone. It replaces `~/.claude/CLAUDE.md` with the kit's own, so a
-`Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:` or `Stacks:` line you kept there is dropped:
+`Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there is dropped:
 the installer warns and names the backup that holds it. Keep such a line in
 the project's `CLAUDE.md` instead.
 

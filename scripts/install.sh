@@ -349,8 +349,9 @@ import re, sys
 keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judge budget": "Judge budget:",
         "judge rules off": "Judge rules off:", "judge growth": "Judge growth:", "judges": "Judges:",
         "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:",
-        "owner decides": "Owner decides:", "merges": "Merges:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges|second family|high risk|stacks|owner decides|merges)\s*:",
+        "owner decides": "Owner decides:", "merges": "Merges:",
+        "final round": "Final round:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges|second family|high risk|stacks|owner decides|merges|final round)\s*:",
                  re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):
