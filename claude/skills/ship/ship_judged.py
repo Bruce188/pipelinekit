@@ -4,7 +4,7 @@ It reads the judge loop's record, docs/loops/<slug of the branch>/build/state.js
 and never imports or runs loop.py. The switch-line rule and the cleaning rule
 below are copies of the judge loop's (loop_start.py and loop_text.py); a test runs
 the loop's switch_cases.json against this copy. The switch parser is kept whole,
-all three keys, although the gate reads only `Judge loop`: a trimmed copy would
+every key, although the gate reads only `Judge loop`: a trimmed copy would
 no longer read a file the way the loop does, and the parity test could not hold it.
 """
 
@@ -35,6 +35,15 @@ UNFINISHED = ("open", "stalled", "ask", "blocked")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 MAX_SWITCH_ROUNDS = 20
+STOP_RULES = (
+    "all-nits",
+    "two-dry",
+    "docs-only",
+    "growth",
+    "round-cap",
+    "combined-final",
+)
+MAX_GROWTH = 100_000
 MAX_STATE = 5 * 1024 * 1024
 MAX_TEXT_FILE = 1024 * 1024
 LIMIT = 300
@@ -80,19 +89,25 @@ def show_branch(name):
 # ---------------------------------------------------------------- switch lines
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks)"
-    r":[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
+    r"|high risk|second family|stacks|owner decides):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
+    "judge rules off": "Judge rules off",
+    "judge growth": "Judge growth",
     "judges": "Judges",
     "high risk": "High risk",
     "second family": "Second family",
     "stacks": "Stacks",
+    "owner decides": "Owner decides",
 }
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
 # 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
 BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
@@ -139,16 +154,25 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "Judge growth":
+        if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
+            return int(value), []
+        return None, []
     if key == "High risk":
         # ship's `listed` reading: lowercased, no backticks, commas or spaces
         paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
         return ([p for p in paths if p] or None), []
     if key == "Second family":
         return ("codex" if value.lower() == "codex" else None), []
+    names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in ROLES:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -290,13 +314,9 @@ def base_blob(repo, spec):
     return done.stdout if done.returncode == 0 else None
 
 
-def off_line(repo, base):
-    """Where `Judge loop: off` stands, or ''.
-
-    The project's files count on the base branch as the remote has it, never in
-    the checkout, so a branch cannot switch the judge off for its own pull
-    request; without a base only the user-level file is read.
-    """
+def switch_sources(repo, base):
+    """The texts switch lines count in, as (file, text, where): the project's
+    files on the base branch as the remote has it, then the user-level file."""
     sources = []
     if base:
         ref = f"refs/remotes/{repo.remote}/{base}"
@@ -309,7 +329,17 @@ def off_line(repo, base):
     data = read_plain(path, MAX_TEXT_FILE)
     if data:
         sources.append((shown, data.decode("utf-8", "replace"), ""))
-    for rel, text, on in sources:
+    return sources
+
+
+def off_line(repo, base):
+    """Where `Judge loop: off` stands, or ''.
+
+    The project's files count on the base branch as the remote has it, never in
+    the checkout, so a branch cannot switch the judge off for its own pull
+    request; without a base only the user-level file is read.
+    """
+    for rel, text, on in switch_sources(repo, base):
         for key, value, number, _ in parse_switches(text):
             if key == "Judge loop" and value == "off":
                 return f"{rel}:{number}{on}"
@@ -335,6 +365,8 @@ def items_ok(items):
         ):
             return False
         if settled and not is_int(settled.get("raised_again")):
+            return False
+        if not isinstance(item.get("owner_kind", ""), str):
             return False
     return True
 
@@ -377,13 +409,77 @@ def load_state(data):
     return st
 
 
+def effective_open(item):
+    return item["open"] and (
+        not item["settled"] or bool(item["settled"]["raised_again"])
+    )
+
+
 def open_counts(st):
-    items = [
-        it
-        for it in st["items"].values()
-        if it["open"] and (not it["settled"] or it["settled"]["raised_again"])
-    ]
+    items = [it for it in st["items"].values() if effective_open(it)]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
+
+
+def loop_owner_kinds(st):
+    """The kinds of the loop's Owner decides: line; None when the entry is not
+    a list of text."""
+    for entry in st["switches"]:
+        if entry.get("key") == "Owner decides":
+            value = entry.get("value")
+            ok = isinstance(value, list) and all(isinstance(k, str) for k in value)
+            return value if ok else None
+    return []
+
+
+def base_owner_kinds(repo, base):
+    """The kinds of the Owner decides: line where the switch lines count; the
+    first valid line wins, as it does when a loop starts."""
+    for _, text, _ in switch_sources(repo, base):
+        for key, value, _, _ in parse_switches(text):
+            if key == "Owner decides" and value is not None:
+                return list(value)
+    return []
+
+
+def open_follow_ups(st):
+    """Open items and later items the owner has not settled."""
+    for key, it in sorted(st["items"].items()):
+        if effective_open(it):
+            role, _, item_id = key.partition(":")
+            yield role, item_id, it
+    for entry in st.get("later") or []:
+        # Older settle --done records predate the decided flag.
+        if not isinstance(entry, dict) or entry.get("done") is True:
+            continue
+        if not entry.get("decided"):
+            yield entry.get("role"), entry.get("id"), entry
+
+
+def owner_waits(st, kinds, every=False):
+    """With every, hold even untagged items for a loop started before the line."""
+    out = []
+    for role, item_id, it in open_follow_ups(st):
+        if every or it.get("owner_kind") in kinds:
+            kind = clean(it.get("owner_kind") or "untagged")
+            out.append(f"[{clean(role)} {clean(item_id)}] ({kind})")
+    return out
+
+
+def follow_up_issues(st):
+    """Issues the pull request must list, or None until finish lists each one.
+    One issue may hold several items (a checklist from leftovers --file --one)."""
+    issues = [it.get("issue") for _, _, it in open_follow_ups(st)]
+    if not issues:
+        return []
+    finished = st.get("finished")
+    reported = finished.get("issues") if isinstance(finished, dict) else None
+    if not isinstance(reported, list):
+        return None
+    if not all(is_int(n) and n > 0 for n in issues + reported):
+        return None
+    if not set(issues).issubset(reported):
+        return None
+    return list(dict.fromkeys(issues))
 
 
 def settled_counts(st):
@@ -457,6 +553,16 @@ def pass_reason(st, sha, before):
         )
     if outcome == "budget":
         left, _ = open_counts(st)
+        stop = st.get("stop")
+        if (
+            isinstance(stop, dict)
+            and stop.get("rule") in STOP_RULES
+            and stop.get("round") == len(st["rounds"])
+        ):
+            return (
+                f"stopped early by {stop['rule']} after round {stop['round']}, "
+                f"{count(left, 'item')} left, on {at}"
+            )
         return f"budget used, {count(left, 'item')} left, on {at}"
     if outcome == "accepted":
         left, blocking = open_counts(st)
@@ -613,6 +719,23 @@ def outcome_gate(repo, st, head, base, unreadable):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
+    kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
+    if kinds is None:
+        return judged("fail", unreadable)
+    stale = outcome in ("done", "budget") and any(
+        k not in kinds for k in base_owner_kinds(repo, base)
+    )
+    waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
+    if waits:
+        why = " and this loop started before it" if stale else ""
+        return judged(
+            "fail",
+            f"waits for the owner, as the project's Owner decides: line asks{why}: "
+            f"{', '.join(waits)}. Ask the owner, then record the answer with "
+            "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or "
+            "--done)",
+            stop=True,
+        )
     sha = st["commit"]
     if outcome == "skip":
         if sha != head:
@@ -667,4 +790,7 @@ def outcome_gate(repo, st, head, base, unreadable):
         before = int(out)
         extra.append(size)
     reason = "; ".join([pass_reason(st, sha, before), *extra])
-    return judged("pass", reason)
+    result = judged("pass", reason)
+    if outcome == "budget" and kinds:
+        result["followups"] = follow_up_issues(st)
+    return result

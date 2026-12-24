@@ -122,7 +122,7 @@ def test_the_diff_is_read_through_the_limit(sb, monkeypatch):
 def moved_base(sb, how):
     """Two judges; general 10 twice, tests rising; the base moves; round 3 is
     briefed."""
-    sb.two_judges()
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rounds: 5\n")
     sb.start_build()
     assert sb.judge({"general": 10, "tests": result(8, improvements=["T1"])}).code == 1
     sb.change("app.py", 4, tag="fix")
@@ -487,11 +487,11 @@ def test_the_start_output_of_a_build(sb):
 def test_the_start_output_of_a_plan(sb):
     run = sb.run("start", "plan", "--name", "p1", "--agents", "fallback")
     assert run.code == 0
-    assert "Budget: 5 rounds" in run.lines
+    assert "Budget: 3 rounds" in run.lines
     assert "Agents: fallback" in run.lines
     assert loop.FALLBACK_SENTENCE in run.lines
     assert run.last == (
-        "Started: plan loop p1, 1 judge, at most 5 rounds. Next: write criteria.md, "
+        "Started: plan loop p1, 1 judge, at most 3 rounds. Next: write criteria.md, "
         "have a general-purpose agent write plan.md, then loop.py brief."
     )
 
@@ -507,7 +507,7 @@ def test_the_start_output_with_a_plan_loop(sb):
         "before the first brief if needed"
     )
     assert run.last == (
-        "Started: build loop feat-1-x, 1 judge, at most 5 rounds. "
+        "Started: build loop feat-1-x, 1 judge, at most 3 rounds. "
         "Next: loop.py brief --kind build --name feat-1-x."
     )
     plan = sb.loopdir("plan", "p1")
@@ -1013,7 +1013,7 @@ def test_where_a_switch_line_counts(sb, key, where):
         assert (
             value
             == {
-                "Judge rounds": 5,
+                "Judge rounds": 3,
                 "Judges": panel,
                 "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
             }[key]

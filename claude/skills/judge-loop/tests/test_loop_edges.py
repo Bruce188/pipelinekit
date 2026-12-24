@@ -161,8 +161,8 @@ def test_an_answer_that_failed_save_is_not_counted_as_saved(sb):
     assert sb.save("tests", b"not json").code == 3
     run = sb.run("status")
     assert run.last.startswith(
-        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: loop.py "
-        "brief prints the briefs of the missing judges again; "
+        "Open: round 1 of 3, 1 of 2 results saved (missing: tests). Next: write the "
+        "answer of each missing judge to its answer file, loop.py save <role>; "
     ), run
     data = json.loads(sb.run("status", "--json").out)
     assert (data["saved"], data["missing"]) == (["general"], ["tests"])
@@ -316,6 +316,8 @@ def test_every_option_has_help():
 
 def test_a_blank_reason_moves_no_folder(sb):
     one_round(sb)
+    sb.filed()
+    sb.published("#99")
     assert sb.run("abandon", "--note", "again").code == 0
     run = sb.run("skip", "--reason", " ", "--user-ok")
     assert run.code == 2, run
@@ -347,7 +349,12 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
     sb.start_plan()
     assert sb.judge({"general": 10, "tests": nine("T1")}, "plan", "p1").code == 1
     flags = ("--kind", "plan", "--name", "p1")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is", *flags).code == 0
+    assert (
+        sb.run(
+            "settle", "--done", "tests", "T1", "--note", "fine as it is", *flags
+        ).code
+        == 0
+    )
     assert sb.run("brief").code == 0
     run = sb.save("general", 10, "plan", "p1")
     which = "--kind plan --name p1"
@@ -361,7 +368,8 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
 # Fallback agents -------------------------------------------------------------------
 
 FALLBACK_FIX = (
-    "Next: have a general-purpose agent fix these items and commit, then loop.py brief."
+    "Next: have a general-purpose agent fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
 )
 
 
@@ -472,6 +480,7 @@ def test_the_exclude_line_is_added_when_another_rule_ignores_the_folder(sb):
     if not path.is_absolute():
         path = Path(os.getcwd()) / path
     assert path.read_text().splitlines().count("docs/loops/") == 1
+    sb.published()
     assert sb.run("abandon", "--note", "again").code == 0
     sb.change("app.py", 5)
     assert sb.run("start", "build").code == 0
@@ -504,6 +513,7 @@ def test_skip_sees_the_open_build_of_a_plan_loop(sb):
 
 def test_a_loop_started_again_with_the_plan_loop_stays_with_its_branch(sb):
     sb.start_build()
+    sb.published()
     assert sb.run("abandon", "--note", "forgot the plan loop").code == 0
     plan_stage(sb)
     sb.change("app.py", 5)

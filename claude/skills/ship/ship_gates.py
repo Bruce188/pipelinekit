@@ -949,19 +949,20 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     target = pr.get("baseRefName") or ""
     head = pr.get("headRefOid") or ""
     release = release_gate(repo, pr)
+    judged = judged_gate(repo, head, target)
     return [
         first,
         own_gate(repo, pr),
         policy_gate(repo, pr),
         release,
         combined_gate(repo, pr, release, target),
-        linked_gate(repo, pr),
+        linked_gate(repo, pr, judged.get("followups", ())),
         review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
         green_gate(repo, target),
         tested_gate(repo, head, pr, target),
-        judged_gate(repo, head, target),
+        judged,
         ship_stack.stack_gate(repo, pr, gate),
         ci_gate(pr, repo.expects_checks() and not no_checks_ok),
     ]

@@ -4,6 +4,12 @@
 
 ### Added
 
+- The Write and Edit hook refuses a judge loop's `stop-report.md` written
+  before the loop passed `loop.py finish`, or one missing a follow-up issue
+  number: rule `loop.report`. Work a plan leaves out (`## Left out`) and a
+  builder's `- followup:` rows need an issue number before a loop ends done;
+  `loop.py leftovers` only lists, and `--file` (with `--one`, one checklist
+  issue) files.
 - `bash-guard.py` warns, without blocking, on waiting loops (sleep and
   polling loops) and names the foreground alternative: rule
   `wait.poll-loop`, four new `if` entries (`sleep`, `while`, `until`, `for`)
@@ -319,9 +325,9 @@ kit used to ship, so those parts are gone.
   and `~`, and its checklist names each item in code. A refused role or id of
   `settle` and `save` is shown cut, odd characters as `?`. Size limits are
   decimal, as their messages say (200 kB is 200,000 bytes).
-- A full-panel loop runs the six roles in round 1 and in the final round, and
-  three combined judges at high effort in the rounds between
-  (`correctness+tests`, `security+operations`, `user-experience+scope`). The
+- A full-panel loop runs the six roles in round 1 and three combined judges
+  at high effort in the rounds after it (a full final round only with
+  `start --full-final`, see below) (`correctness+tests`, `security+operations`, `user-experience+scope`). The
   state, `status` and `scorecard.md` name the panel of each round. Six roles a
   `Judges:` line chose keep their judges every round. A judge after a combined
   round starts from the results of the judges who judged its roles in that
@@ -355,6 +361,42 @@ kit used to ship, so those parts are gone.
   is briefed. A second sweep runs before the final round when the fixes
   since round 1 changed over 30% of the change. `start --no-sweep` skips
   it, `loop.py sweep save` and `sweep skip` drive it, and `status` shows it.
+
+- Judges label every item `blocker`, `should` or `nit` and end with a
+  verdict, `APPROVE` or `CHANGES`; a test request is a nit unless it names a
+  realistic regression. A loop stops early after a round that leaves only
+  nits, after two rounds in a row without a blocker or a should, when the
+  fixes after a round changed only docs, comments or formatting, or when they
+  added more than 400 lines (`Judge growth: N`). The round budget is 3, or 5
+  with `start --high-risk`; rounds after round 1 run three combined judges
+  (`start --full-final` brings back the full final round). `round` and
+  `status` show the open items per label with each round's cost, also kept in
+  `rounds.jsonl`. A `Judge rules off:` line turns rules off. The reviewer
+  brief follows the `sol-loop` rules of t3dotgg/tstack (MIT).
+- What a loop leaves open needs an issue number before it ends. `brief`
+  exits 3 while an `owner:` row or a question in `questions.md` has neither a
+  decision nor an issue; `settle` takes `--done` or `--issue N` and also
+  records an owner row, a settled item or a later item; `leftovers --file`
+  opens an issue with gh for each follow-up without one (labelled like the
+  loop's issue, a question assigned to the owner) and records its number;
+  `abandon` exits 3 while a follow-up has no issue; and the new `finish` ends a
+  finished loop only once every follow-up has an issue and every branch of the
+  loop is pushed with a pull request, then lists the issues for the closing
+  report and the pull request. `finish` also checks each recorded issue number
+  with gh. `start build --plan-loop` needs a plan loop `finish` has passed, and
+  copies its `questions.md` and `settled.md`.
+- An `Owner decides: <kinds>` line in a project's `CLAUDE.md` names the kinds
+  of judge loop item that wait for the owner, such as `money`. The judges tag
+  each item with one of them or `none`. A loop that ends with an open item of a
+  named kind keeps its pull request open: the stop report and
+  `finish` name the item and its kind, and the ship `judged` gate asks the
+  user. Without such an item the open items become issues and it merges.
+- Left-out work needs an issue too. A plan loop does not end done while an
+  entry of the plan's `## Left out` section has no `(#N)`, nor a build loop
+  while a `- followup:` row of its `changes.md` has none; `round` names each.
+  The planner and builder prompts name both places, the scope judge scores
+  `follow_ups` on filed work, and `status` lists a plan loop that was judged
+  but has no build loop as `plan <name>: judged, not built`.
 
 ### File size limit
 

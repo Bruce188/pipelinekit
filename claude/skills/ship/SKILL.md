@@ -120,11 +120,13 @@ Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the help
 | `up-to-date` | the branch contains its base branch, fetched from the remote, and does not conflict with it; the reason names the base, the commits missing and the next command (see "Up to date with the base") |
 | `green` | the latest CI run on the base tip and on the head passed (see "Standard checks") |
 | `tested` | the last record is a pass for this commit by a fresh tester, it covers every checklist item of the issue (the reason names those it does not), and the loop is not stuck |
-| `judged` | the branch's judge loop ended in 10, a used budget or the user's accept on this commit or an earlier one of the branch, or a skip was recorded for this commit; `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes and names where it stands; a loop waiting for the user exits 3 |
+| `judged` | the branch's judge loop ended in 10, a used budget or the user's accept on this commit or an earlier one of the branch, or a skip was recorded for this commit; `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes and names where it stands; a loop waiting for the user exits 3, and so does an open item of a kind the project's `Owner decides:` line names |
 | `stack` | outside a judged stack: always, as long as every judge loop record can be read. In one: its last round is counted, no item is open on it or on a pull request below it (once the loop ended done, at its budget or accepted, the items left are follow-up issues and do not hold it), no commit came on its branch since that round other than merges and the base's own, and the pull request below it, in its own stack or in the stack it is based on, merged first |
 | `ci` | every check passed; no check at all counts only where no workflow runs on pull requests |
 
 ## Issue links
+
+When `Owner decides:` applies and a build stops below 10, settle any items that need the owner first. For the remaining open items, run `loop.py leftovers --file` and `loop.py finish` through `/judge-loop`. The `linked` gate requires an issue for each open item in the closing report (one checklist issue from `leftovers --file --one` may hold several) and each issue number in the pull request body. List them as `Follow-ups: #101, #102` so they stay open after the merge; the gate refuses a follow-up after a closing keyword such as `Closes`.
 
 The issues of a pull request are the number in its branch name (`<type>/<issue#>-<slug>`) and every issue its body names after a closing keyword (`Closes`, `Fixes`, `Resolves` and their other forms) or after a word that looks like a misspelt one (`Closing #4`). A keyword in an HTML comment or in code, inline or fenced, does not count. The rules:
 

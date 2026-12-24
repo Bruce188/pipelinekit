@@ -99,6 +99,9 @@ elif kind == ["pr", "merge"]:
     if state.get("on_merge"):
         import subprocess
         subprocess.run(state["on_merge"], check=True)
+elif kind == ["pr", "list"] and "--head" in args and "all" in args:
+    pr = state.get("pr")
+    print(json.dumps([pr] if pr and pr["headRefName"] in args else []))
 elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
@@ -118,6 +121,13 @@ elif kind == ["pr", "edit"]:
         body = f.read()
     with open(os.path.join(d, "edits.jsonl"), "a") as f:
         f.write(json.dumps({"number": args[2], "body": body}) + "\n")
+elif kind == ["issue", "create"]:
+    issues = state.setdefault("issues", {})
+    n = max([100, *map(int, issues)]) + 1
+    issues[str(n)] = "OPEN"
+    with open(os.path.join(d, "state.json"), "w") as f:
+        json.dump(state, f)
+    print(f"https://github.com/o/r/issues/{n}")
 elif kind == ["issue", "view"] and args[-2:] == ["--json", "body"]:
     if state.get("body_error"):
         sys.exit(state["body_error"])
@@ -158,7 +168,11 @@ elif kind == ["issue", "view"]:
         with open(counter, "w") as f:
             f.write(str(k + 1))
         value = value[min(k, len(value) - 1)]
-    print(json.dumps({"state": value}))
+    # Like gh: only the fields asked for; every issue carries a label, as the
+    # parent of a judge loop's follow-ups must.
+    issue = {"state": value, "labels": [{"name": "enhancement"}]}
+    fields = args[args.index("--json") + 1].split(",")
+    print(json.dumps({k: issue[k] for k in fields if k in issue}))
 elif kind == ["pr", "list"]:
     if state.get("list_error"):
         sys.exit(state["list_error"])

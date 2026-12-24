@@ -79,12 +79,14 @@ off. Every rule id is in
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 95 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 102 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
-detection, serena vs Grep, the file size limit, a design rule (load `frontend-design` before visual
-work; a project's own design system and the host's rules for the output come
-first; skip it for small fixes inside an existing design), the plan, build,
+detection, serena vs Grep, the file size limit, a new session from a handoff
+file per job (`docs/loops/handoff-<name>.md`) after each loop, stack or phase,
+a design rule (load `frontend-design` before visual work; a project's own
+design system and the host's rules for the output come first; skip it for
+small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
 stay yours), archiving finished side sessions, gardening (friction gets a fix,
@@ -101,7 +103,9 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop for this project |
-| `Judge rounds: N` | The round budget of a plan and of a build (5 by default) |
+| `Judge rounds: N` | The round budget of a plan and of a build (3 by default; at least 5 when `start` gets `--high-risk`) |
+| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round |
+| `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
@@ -109,13 +113,24 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
+| `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
+| `Merges: ask first` | Ask before merging any pull request. This setting also counts in the checkout |
 
-A line counts once it is on the branch pull requests go to. The same lines in
-`~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
+Judge and stack settings count on the branch pull requests go to. The same
+lines in `~/.claude/CLAUDE.md` count too, but the installer replaces that file (after a
 backup), so put them in the project; the installer warns when the file it
 replaces held one. The loop needs both an Opus and a Fable model; an account
 without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
+
+Judges label each item `blocker`, `should` or `nit` and end with a verdict,
+`APPROVE` or `CHANGES`. A loop stops early once a round leaves only nits, after
+two rounds in a row without a blocker or a should, when the fixes after a round
+changed only docs, comments or formatting, or when they added more than 400
+lines; what is open becomes follow-up issues. The rules, and how to turn each
+off, are in `claude/skills/judge-loop/references/stopping.md`. The reviewer
+brief follows the `sol-loop` reviewer rules of
+[t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT).
 
 `ship.py` merges a pull request only once its `judged` gate holds: the
 branch's build loop ended in 10, a used budget or your accept, or

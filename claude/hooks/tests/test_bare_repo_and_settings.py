@@ -54,6 +54,22 @@ def test_bare_repo_relative_path(tmp_path):
     assert bare(tmp_path, "config") == "block"
 
 
+def test_loop_report_requires_a_readable_state_and_logs_only_the_rule(
+    tmp_path, monkeypatch
+):
+    log = tmp_path / "log"
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(log))
+    folder = tmp_path / "docs" / "loops" / "395-demo" / "plan"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text("{")
+    assert bare(tmp_path, folder / "questions.md") == "allow"
+    assert bare(tmp_path, "docs/loops/395-demo/plan/stop-report.md") == "block"
+    [line] = (log / "events.jsonl").read_text().splitlines()
+    assert json.loads(line)["rule"] == "loop.report"
+    assert "395-demo" not in json.loads(line)["reason"]
+    assert "cannot check the loop report (" in json.loads(line)["reason"]
+
+
 def test_template_shape():
     d = json.loads(TEMPLATE.read_text())
     # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces the default permission mode.

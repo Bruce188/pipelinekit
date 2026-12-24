@@ -92,7 +92,9 @@ def test_save_of_a_skipped_role(sb):
     sb.two_judges()
     sb.start_plan()
     assert sb.judge({"general": 10, "tests": nine("T1")}, "plan", "p1").code == 1
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
+    )
     assert sb.run("brief").code == 0
     run = sb.save("general", 10, "plan", "p1")
     assert (run.code, run.last) == (
@@ -106,7 +108,7 @@ def test_save_of_a_skipped_role(sb):
 
 
 def test_a_final_round_with_a_judge_below_ten(sb):
-    sb.two_judges(FIVE)
+    sb.on_base("CLAUDE.md", f"Judges: {FIVE}\nJudge rounds: 5\n")
     sb.start_build()
     tens = {"correctness": 10, "security": 10, "operations": 10, "scope": 10}
     assert sb.judge({**tens, "tests": half("T1")}).code == 1
@@ -117,7 +119,8 @@ def test_a_final_round_with_a_judge_below_ten(sb):
     assert (run.code, run.last) == (
         1,
         "Final round: every judge is at 10, 4 of them on earlier work. "
-        "Next: loop.py brief; those judges read everything once.",
+        "Next: loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once.",
     )
     assert sb.state()["final"] is True
     # The list closed in round 1: only a blocking item keeps a judge below 10.
@@ -145,12 +148,15 @@ def test_status_of_a_final_round_names_the_brief(sb):
     # a judge at 10 next to a blocker is a T3 case: the strongest joins
     run = sb.judge({"tests": optional, "strongest": 10})
     assert run.code == 1 and run.last.startswith("Final round:"), run
-    want = "loop.py brief; those judges read everything once."
+    want = (
+        "loop.py brief"
+        " --usage-left N --usage-reset <time>; those judges read everything once."
+    )
     run = sb.run("status")
     assert run.last.endswith(f"Next: {want}"), run
     assert "Items left:" in run.lines, run
     assert json.loads(sb.run("status", "--json").out)["next"] == want
-    run = sb.run("settle", "tests", "T2", "--note", "not needed", "--user-ok")
+    run = sb.run("settle", "--done", "tests", "T2", "--note", "not needed", "--user-ok")
     assert run.last.endswith(f"Next: {want}"), run
     run = sb.run("brief")
     assert run.code == 0, run
@@ -301,8 +307,8 @@ def test_scorecard_lines_alone():
         "open, 0 closed, 3 new | judge tokens: 123 | fix tokens: not given"
     )
     assert loop.scorecard_line(st, both) == (
-        "r2: average 9.8 (gain +0.33) | general 10 skipped, tests 9.5 changes, "
-        "scope 10 changes, read full | items: 1 open, 2 closed, 0 new | judge "
+        "r2: average 9.8 (gain +0.33) | general 10 skipped, tests 9.5 delta, "
+        "scope 10 delta, read full | items: 1 open, 2 closed, 0 new | judge "
         "tokens: 11 | "
         "fix tokens: 900"
     )
@@ -382,7 +388,9 @@ def test_a_round_with_a_bad_model_record_is_refused(field):
 def test_the_item_counts_of_a_round(sb):
     sb.start_build()
     assert sb.judge({"general": nine("I1", "I2", blocking=("B1",))}).code == 1
-    assert sb.run("settle", "general", "I2", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "I2", "--note", "fine as it is").code == 0
+    )
     sb.change("app.py", 5, tag="r2")
     run = sb.judge({"general": nine("I3")})
     assert run.code == 1, run
@@ -419,7 +427,7 @@ def test_the_token_numbers(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: 1000000000 | fix tokens: 0"
     )
-    first = "Round 1 of 5: average 9.0; general 9 full win H risk L"
+    first = "Round 1 of 3: average 9.0; general 9 full win H risk L"
     assert run.lines[:2] == [first, line]
     assert (sb.loopdir() / "scorecard.md").read_text() == line + "\n"
 
@@ -459,7 +467,7 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: not given | fix tokens: not given"
     ) in run.lines
-    assert "Pending round 2: general changes on opus" in run.lines
+    assert "Pending round 2: general delta on opus" in run.lines
 
 
 NOTHING_NEW = (
@@ -535,6 +543,9 @@ def test_a_round_after_the_base_moved_needs_no_new_commit(sb):
 def test_a_build_round_on_answered_items_needs_no_new_commit(sb, word):
     one_round(sb)
     row(sb, f"- r1 [general I1] {word}: the evidence\n")
+    if word == "owner":
+        assert sb.run("brief").code == 3
+        sb.filed()
     run = sb.run("brief")
     assert run.code == 0, run
     assert sb.state()["pending"]["round"] == 2
@@ -649,7 +660,9 @@ def test_an_item_a_ten_does_not_need_does_not_hold_the_round(sb):
     sb.start_build()
     optional = result(10, improvements=[item("T2", needed_for_10=False)])
     assert sb.judge({"general": nine("G1"), "tests": optional}).code == 1
-    assert sb.run("settle", "general", "G1", "--note", "fine as it is").code == 0
+    assert (
+        sb.run("settle", "--done", "general", "G1", "--note", "fine as it is").code == 0
+    )
     run = sb.run("brief")
     assert run.code == 0, run
 

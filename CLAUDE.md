@@ -44,4 +44,4 @@ High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, 
 
 Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`, `garden`), the installer's other steps, docs, README, CHANGELOG and tests.
 
-Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (5 by default), and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.
+Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (3 rounds, or 5 for security, auth, permissions, data loss or concurrency) or earlier by the rules in `claude/skills/judge-loop/references/stopping.md`, and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.

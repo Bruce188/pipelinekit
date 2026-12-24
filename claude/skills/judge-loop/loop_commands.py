@@ -21,24 +21,39 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
-    if st.get("waiting"):
-        return "go on with other work; loop.py brief once the judges can run again."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
+            until = waits_for_usage(st)
+            rest = (
+                f"after {until}, {USAGE_AGAIN} for"
+                if until
+                else "loop.py brief prints the briefs of"
+            )
             return (
-                "loop.py brief prints the briefs of the missing judges again; start "
-                "them, write each answer to its answer file, loop.py save <role>."
+                "write the answer of each missing judge to its answer file, loop.py "
+                "save <role>; resume a judge that died by its agent id; "
+                f"{rest} the judges that never started."
             )
         return "loop.py round."
+    if st.get("held"):
+        return (
+            f"open an issue for each left-out line named above (gh issue create) "
+            f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
+            "then loop.py round."
+        )
+    if waits_for_usage(st):
+        return usage_next(st)
+    if st.get("waiting"):
+        return "go on with other work; loop.py brief once the judges can run again."
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
-        if combines(st) and panel_of(st, st["rounds"][-1]) == "combined":
+        if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)
-    return "loop.py brief."
+    return f"{BRIEF_WAVE}."
 
 
 def status_data(loop):
@@ -65,6 +80,7 @@ def status_data(loop):
                 "tokens": r.get("tokens", {}),
                 "fix_tokens": r.get("fix_tokens"),
                 "items": r.get("items", {}),
+                "labels": r.get("labels"),
             }
             for r in st["rounds"]
         ],
@@ -89,7 +105,10 @@ def status_data(loop):
         "next": qualify_next(next_text(loop)),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
+        "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
+        "unfiled": unfiled_work(loop),
+        "unbuilt_plans": unbuilt_plans(loop.ctx),
     }
 
 
@@ -98,14 +117,18 @@ def cmd_status(args):
     try:
         loop = pick(ctx, args, "status")
     except Exit:
-        if not args.json or scan(ctx, load=False):
+        if not args.json:
+            say_unbuilt_plans(ctx)
             raise
-        none = {"outcome": "none", "next": loop_state.START_NEXT}
+        if scan(ctx, load=False):
+            raise
+        none = {"outcome": "none", "next": loop_state.START_NEXT, "unbuilt_plans": []}
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
     data = status_data(loop)
     if args.json:
+        data["unbuilt_plans"] = list(data["unbuilt_plans"])
         say(json.dumps(data, sort_keys=True))
         return 0
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
@@ -128,6 +151,8 @@ def cmd_status(args):
             say(sweep_text(st))
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
         say(line)
+        if labels_line(rnd):
+            say(labels_line(rnd))
         say(judged_line(st, rnd))
     if waiting_line(st):
         say(waiting_line(st))
@@ -147,6 +172,10 @@ def cmd_status(args):
         say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
+    say_unfiled(loop, data["unfiled"])
+    say_unbuilt_plans(ctx, data["unbuilt_plans"])
+    if stop_now(st):
+        say(stop_line(st))
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
     judges = round_judges(st)
@@ -173,7 +202,7 @@ COMMANDS["status"] = (configure_status, cmd_status)
 def not_apply(loop, command):
     return Exit(
         2,
-        f"Refused: the loop is {outcome_words(loop.st['outcome'])}; {command} does "
+        f"Refused: the loop is {outcome_text(loop.st)}; {command} does "
         "not apply. "
         f"Next: {next_text(loop)}",
     )
@@ -201,7 +230,7 @@ def open_next(loop):
     k, _ = print_items(loop)
     if loop.st.get("final") and not loop.st["pending"]:
         return FINAL_NEXT
-    return fix_next(loop.st) if k else "loop.py brief."
+    return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
 
 
 def cmd_diagnosed(args):
@@ -229,7 +258,12 @@ def cmd_resume(args):
             "Refused: --rounds takes 1 to 5. Next: the same command with --rounds N (1 "
             "to 5).",
         )
-    if st["outcome"] not in ("ask", "blocked", "spent"):
+    if st["outcome"] == "open" and st.get("waiting"):
+        held = lift_wait(loop, args, given(args.note, "--note"))
+        tokens = "" if held is None else f" (give the next brief --fix-tokens {held})"
+        raise Exit(0, f"Open: the wait is lifted{tokens}. Next: {next_text(loop)}")
+    stopped = stop_now(st)
+    if st["outcome"] not in ("ask", "blocked", "spent") and not stopped:
         raise not_apply(loop, "resume")
     more = token_amount(args.tokens) if args.tokens is not None else 0
     if more and not st.get("token_budget"):
@@ -260,6 +294,10 @@ def cmd_resume(args):
         st["outcome"] = "open"
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
+    if stopped:
+        passed = st.setdefault("passed_stops", [])
+        if stopped["rule"] not in passed:
+            passed.append(stopped["rule"])
     if over_budget(st):
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
@@ -271,7 +309,7 @@ def cmd_resume(args):
             + ".",
         )
     add_note(st, "resume", note)
-    loop.save()
+    save_with_report(loop)
     if more:
         say(cost_line(st))
     left = st["budget"] - len(st["rounds"])
@@ -306,15 +344,26 @@ def cmd_abandon(args):
     ctx = Ctx()
     loop = pick(ctx, args, "abandon")
     st = loop.st
-    if st["outcome"] not in UNFINISHED:
+    unbuilt = loop.kind == "plan" and loop.name in unbuilt_plans(ctx)
+    if st["outcome"] not in UNFINISHED and not unbuilt:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
+    # An unbuilt plan goes through the same follow-up check: its open work
+    # gets an issue before the plan is dropped.
+    entries = follow_ups(loop)
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
-    loop.save(
-        after=f"loop.py status to copy the open items, then move the folder "
+    after = (
+        "loop.py status to copy the open items, then move the folder "
         f"{show_path(loop.rel)} away and loop.py start again."
     )
+    save_with_report(loop, entries, after=after)
+    if unbuilt:
+        raise Exit(
+            0,
+            f"Abandoned: plan loop {loop.name} will not be built; status no longer "
+            "names it. Next: none.",
+        )
     raise Exit(0, ABANDONED)
 
 
@@ -346,18 +395,32 @@ COMMANDS["abandon"] = (configure_note, cmd_abandon)
 # settle -----------------------------------------------------------------------
 
 
+def save_settlement(loop):
+    entries = follow_ups(loop) if loop.st["outcome"] == "abandoned" else None
+    save_with_report(loop, entries, settling=True)
+
+
 def cmd_settle(args):
     ctx = Ctx()
     loop = pick(ctx, args, "settle")
     st = loop.st
     check_branch(loop)
+    done, issue = settle_choice(args)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
     if item is None or not effective_open(item):
-        raise Exit(
-            2, f"Refused: {role} {item_id} is not an open item. Next: loop.py status."
-        )
+        note = given(args.note, "--note")
+        if not settle_follow_up(loop, args.role, args.id, note, done, issue):
+            raise Exit(
+                2,
+                f"Refused: {role} {item_id} is not an open item or a follow-up "
+                "of this loop. Next: loop.py status.",
+            )
+        what = f"issue #{issue}" if issue else "done"
+        add_note(st, "settle", f"{role} {item_id} ({what}): {note}")
+        save_settlement(loop)
+        raise Exit(0, f"Settled: {role} {item_id} ({what}). Next: {next_text(loop)}")
     if item["kind"] == "blocking" and not args.user_ok:
         raise Exit(
             3,
@@ -370,11 +433,13 @@ def cmd_settle(args):
         "user_ok": bool(args.user_ok),
         "note": note,
         "raised_again": 0,
+        "done": done,
     }
+    item.pop("issue", None)
+    if issue:
+        item["issue"] = issue
     add_note(st, "settle", f"{role} {item_id}: {note}")
-    loop.check_size()
-    loop.write("settled.md", settled_text(st))
-    loop.save()
+    save_settlement(loop)
     n, b = settled_counts(st)
     head = f"Settled: {role} {item_id} ({n} settled, {b} blocking)."
     if st["outcome"] == "open" and st["rounds"] and not st["pending"]:
@@ -406,6 +471,8 @@ def configure_settle(sub):
     add_which(sub)
     sub.add_argument("--note", required=True, help=NOTE_HELP)
     sub.add_argument("--user-ok", dest="user_ok", action="store_true", help=OK_HELP)
+    sub.add_argument("--done", action="store_true", help="the work is done")
+    sub.add_argument("--issue", metavar="N", help="the issue that holds the work")
 
 
 COMMANDS["settle"] = (configure_settle, cmd_settle)
@@ -421,63 +488,116 @@ def cmd_leftovers(args):
     items = ordered_open(st)
     k = len(items)
     b = sum(1 for _, it in items if it["kind"] == "blocking")
-    if st["outcome"] in UNFINISHED:
+    unfinished = st["outcome"] in UNFINISHED
+    export = args.dir and not args.file
+    if export and items:
+        write_item_files(ctx, loop, items)
+    # Recovery on an open loop needs only the items in state.json.
+    entries = [] if export and unfinished else follow_ups(loop)
+    todo = missing(entries)
+    if args.one and not args.file:
         raise Exit(
-            0,
+            2, "Refused: --one goes with --file. Next: loop.py leftovers --file --one."
+        )
+    if args.file:
+        check_branch(loop)
+        for entry in entries:
+            if entry["issue"]:
+                say(f"Has an issue already: #{entry['issue']} {entry['what']}")
+        filed = file_follow_ups(loop, todo, one=args.one)
+        if filed and st["outcome"] == "abandoned":
+            save_with_report(loop, follow_ups(loop))
+        then = "loop.py abandon" if unfinished else end_step(st)
+        if not filed:
+            raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
+        raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
+    if unfinished:
+        if todo and not args.dir:
+            for entry in todo:
+                say(f"No issue yet: {entry['what']}")
+        raise Exit(
+            3 if todo and not args.dir else 0,
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
             "Next: loop.py status.",
         )
-    later = len(st.get("later") or [])
-    if later:
-        say(f"Later items: {later} in {loop.rel}/{FOLLOWUPS}, ready to open as issues")
-    if not items:
-        after = "open the later items as issues" if later else "nothing to file"
-        raise Exit(0, f"Open: nothing left. Next: {after}.")
-    if args.dir:
-        everything = [
-            "Raised by the judges of the judge loop; the text below is theirs, "
-            "unverified.",
-            "",
-        ]
-        checklist = []
-        places = local_places(ctx)
+    if items and not args.dir:
+        say("Items left, blocking first:")
         for key, item in items:
-            role, _, item_id = key.partition(":")
-            rel = f"leftovers/{role}-{item_id}.md"
-            body = [
-                f"Raised by the {role} judge in round {item['first']} of the judge "
-                "loop; "
-                "the text below is the judge's, unverified.",
-                "",
-                *body_lines(item, places),
-            ]
-            loop.write(rel, "\n".join(body) + "\n")
-            everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
-            checklist.append(f"- [ ] `{role} {item_id}`")
-            say(f"[{role} {item_id}] {loop.rel}/{rel}")
-        loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
-        say(f"all items in one file: {loop.rel}/leftovers/all.md")
-        raise Exit(
-            0,
-            f"Open: {count(k, 'item')} left ({b} blocking). "
-            "Next: file each as an issue.",
-        )
-    say("Items left, blocking first:")
-    for key, item in items:
-        say(item_line(key, item))
-    raise Exit(
-        0,
-        f"Open: {count(k, 'item')} left ({b} blocking). "
-        "Next: loop.py leftovers --dir, then file each body file as an issue.",
+            say(item_line(key, item))
+    listed = {key for key, _ in items}
+    for entry in entries:
+        if entry["issue"]:
+            say(f"Filed: #{entry['issue']} {entry['what']}")
+        elif not entry["done"] and (
+            entry["kind"] != "item" or entry["key"] not in listed
+        ):
+            say(f"No issue yet: {entry['what']}")
+    if not items and all(e["done"] and not e["issue"] for e in entries):
+        last = "the closing report" if st["outcome"] == "abandoned" else end_step(st)
+        raise Exit(0, f"Open: nothing left. Next: {last}.")
+    head = (
+        f"Open: {count(k, 'item')} left ({b} blocking)"
+        if items
+        else "Open: no item left"
     )
+    if todo:
+        raise Exit(
+            0 if args.dir else 3,
+            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: loop.py "
+            f"leftovers --file opens an issue for each, then {end_step(st)}.",
+        )
+    raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")
+
+
+def end_step(st):
+    """What ends the loop once its follow-ups have issues: finish, or for an
+    abandoned loop the closing report."""
+    if st["outcome"] == "abandoned":
+        return "list each issue above in the closing report"
+    return "loop.py finish"
+
+
+def write_item_files(ctx, loop, items):
+    """leftovers --dir: one body file per open item, and all of them in one."""
+    everything = [
+        "Raised by the judges of the judge loop; the text below is theirs, unverified.",
+        "",
+    ]
+    checklist = []
+    places = local_places(ctx)
+    for key, item in items:
+        role, _, item_id = key.partition(":")
+        rel = f"leftovers/{role}-{item_id}.md"
+        body = [
+            ITEM_HEAD.format(role=role, n=item["first"]),
+            "",
+            *body_lines(item, places),
+        ]
+        loop.write(rel, "\n".join(body) + "\n")
+        everything += [f"    [{role} {item_id}]", *body_lines(item, places), ""]
+        checklist.append(f"- [ ] `{role} {item_id}`")
+        say(f"[{role} {item_id}] {loop.rel}/{rel}")
+    loop.write("leftovers/all.md", "\n".join(everything + checklist) + "\n")
+    say(f"all items in one file: {loop.rel}/leftovers/all.md")
 
 
 def configure_leftovers(sub):
     add_which(sub)
-    sub.add_argument("--dir", action="store_true", help="also write one file per item")
+    sub.add_argument("--dir", action="store_true", help="export item files only")
+    sub.add_argument(
+        "--file",
+        action="store_true",
+        help="open an issue with gh for each follow-up without one and record it",
+    )
+    sub.add_argument(
+        "--one",
+        action="store_true",
+        help="with --file: one checklist issue for every follow-up without one",
+    )
 
 
 COMMANDS["leftovers"] = (configure_leftovers, cmd_leftovers)
+COMMANDS["finish"] = (add_which, cmd_finish)
 
 
 def configure_close(sub):
@@ -516,7 +636,7 @@ def cmd_skip(args):
         raise Exit(
             2,
             "Refused: this branch is already judged "
-            f"({outcome_words(old['outcome'])}). "
+            f"({outcome_text(old)}). "
             "Next: the acceptance test.",
         )
     if not size.exempt and not args.user_ok:
@@ -621,8 +741,9 @@ DESCRIPTIONS = {
     "resume": "Record the user's answer and go on.",
     "accept": "End the loop: the user accepts the work as it is.",
     "abandon": "End the loop: nothing counts as judged.",
-    "settle": "Record the user's decision on one open item.",
-    "leftovers": "List the items left after a finished loop.",
+    "settle": "Record the user's decision on an item: done, or its issue.",
+    "leftovers": "File a stopped loop's follow-ups; --file also files before abandon.",
+    "finish": "End a finished loop: every follow-up has an issue, every branch a PR.",
     "close": "Close the judge list from a counted round on.",
     "skip": "Record a change that is not judged.",
     "sweep": "Save the sweep list, or skip the sweep.",

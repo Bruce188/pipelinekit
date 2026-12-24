@@ -708,7 +708,7 @@ footer {
 <ul>
 <li><code>loop.py brief</code> prints a <code>Model:</code> line under each judge's <code>Start:</code> line, for example <code>Model: opus (re-checks the fixes of round 2; no T3 case in it)</code>. Start each judge on the agent and model its <code>Start:</code> line names; the strongest judge on Opus starts as <code>kit-judge</code>.</li>
 <li><code>loop.py status</code> prints a <code>judged by</code> line under each round's scorecard line, the judges grouped by model and why: <code>r3 judged by: general, tests on opus (T2 judge); strongest on opus (re-checks the fixes of round 2; no T3 case in it)</code>. A round counted before the loop recorded its models reads <code>judged by: not recorded</code>.</li>
-<li>The pending round's line names the model of each judge briefed: <code>Pending round 3: general changes on opus, strongest changes on opus</code>.</li>
+<li>The pending round's line names the model of each judge briefed: <code>Pending round 3: general delta on opus, strongest delta on opus</code> (<code>delta</code> is a brief of what changed since the judge last read).</li>
 </ul>
     </div>
 

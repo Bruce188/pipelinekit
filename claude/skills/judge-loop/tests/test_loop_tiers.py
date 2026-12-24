@@ -93,6 +93,7 @@ def test_codex_is_added_to_a_forced_or_listed_panel(sb):
     codex_on(sb, "Judges: tests\n")
     run = sb.start_build()
     assert "Panel: tests, codex (Judges line)" in run.lines
+    sb.published()
     sb.run("abandon", "--note", "again")
     run = sb.run("start", "build", "--panel", "single")
     assert run.code == 0, run
@@ -779,8 +780,9 @@ def test_status_names_the_model_of_each_round(sb):
     run = brief3(sb)
     assert "tests: skipped, 10 in round 2, nothing in its area changed" in run.lines
     status = sb.run("status")
-    want = "Pending round 3: general changes on opus, tests skipped, strongest "
-    assert want + "changes on opus" in status.lines
+    want = "Pending round 3: general delta on opus, tests skipped, strongest "
+    assert want + "delta on opus" in status.lines
+    assert not any("changes on" in line for line in status.lines)
     data = json.loads(sb.run("status", "--json").out)
     assert data["pending_models"]["strongest"]["model"] == "opus"
     assert sb.save("general", 10).code == 0
