@@ -20,7 +20,8 @@ VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 TS="$(date +%Y%m%d-%H%M%S)"
 # serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
-SERENA_REF="${SERENA_REF:-5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc}"
+SERENA_PIN=5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc
+SERENA_REF="${SERENA_REF:-$SERENA_PIN}"
 
 KIT_SKILLS=(dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship judge-loop garden)
 KIT_AGENTS=(kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md kit-sweeper.md)
@@ -108,7 +109,7 @@ stop() { undo_new_dirs; die "$1"; }
 # A missing or damaged manifest counts as "not installed by the kit".
 FD="$CLAUDE_HOME/skills/frontend-design"
 listed=0
-if python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); s=m.get("skills"); sys.exit(0 if isinstance(s,list) and "frontend-design" in s else 1)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null; then
+if python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); s=m.get("skills"); sys.exit(0 if isinstance(s,list) and "frontend-design" in s else 1)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null; then
   listed=1
 fi
 if [[ -L "$FD" ]]; then
@@ -130,7 +131,7 @@ fi
 # edited copy, an older install's tests/, caches. A link is kept as a link, and
 # a file in place of a skill folder is kept as it is. All skills are looked at
 # before any is replaced, so a copy that fails leaves every skill as it was.
-python3 - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
+python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
 import json, os, shutil, sys
 
 src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
@@ -230,7 +231,7 @@ PY
 # leaves the kit's old text) is
 # moved to a backup once, and so is anything else of that name. A missing or
 # damaged manifest lists nothing.
-listed_files="$(python3 -c 'import json, sys
+listed_files="$(python3 -I -c 'import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 f = m.get("files") if isinstance(m, dict) else None
 for k in f if isinstance(f, dict) else ():
@@ -259,6 +260,9 @@ chmod +x "$CLAUDE_HOME"/git-hooks/*
 # Skill tests stay in the repo, as the hook tests do. A checkout on a Windows
 # drive (WSL) marks every file executable, so the modes are set here.
 for s in "${KIT_SKILLS[@]}"; do
+  if [[ -L "$CLAUDE_HOME/skills/$s" ]]; then
+    log "removed the link skills/$s -> $(readlink "$CLAUDE_HOME/skills/$s" || true) (its target is untouched)"
+  fi
   rm -rf "${CLAUDE_HOME:?}/skills/$s"
   cp -R "$REPO_ROOT/claude/skills/$s" "$CLAUDE_HOME/skills/$s"
   find "$CLAUDE_HOME/skills/$s" -name tests -type d -prune -exec rm -rf {} +
@@ -276,7 +280,7 @@ done
 # absolute path that the skills' Bash command patterns can hold is written in.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
   if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-    python3 - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
+    python3 -I - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
       "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
 import sys
 home = sys.argv[1].rstrip("/")
@@ -332,7 +336,7 @@ USER_NAME="${USER_NAME:-$(git config --global user.name 2>/dev/null || echo "${U
   warn "no name for CLAUDE.md: set USER_NAME or git config --global user.name, then run the installer again"
 USER_EMAIL="${USER_EMAIL:-$(git config --global user.email 2>/dev/null || echo "")}"
 RENDERED="$(mktemp)"
-CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 - \
+CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" python3 -I - \
   "$REPO_ROOT/claude/CLAUDE.md.template" "$RENDERED" <<'PY'
 import os, sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -344,7 +348,7 @@ if [[ -f "$CLAUDE_HOME/CLAUDE.md" ]] && ! cmp -s "$RENDERED" "$CLAUDE_HOME/CLAUD
   cp -p "$CLAUDE_HOME/CLAUDE.md" "$CLAUDE_HOME/CLAUDE.md.bak-$TS"
   log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
   # A judge-loop switch line in the replaced file is lost: name it and the backup.
-  python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
+  python3 -I - "$CLAUDE_HOME/CLAUDE.md" <<'PY' |
 import re, sys
 keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judge budget": "Judge budget:",
         "judge rules off": "Judge rules off:", "judge growth": "Judge growth:", "judges": "Judges:",
@@ -371,7 +375,7 @@ chmod 644 "$CLAUDE_HOME/CLAUDE.md"
 # ---------- settings.json ----------
 SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
-CLAUDE_HOME="$CLAUDE_HOME" python3 - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
+CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
 import json, os, sys
 
@@ -437,16 +441,26 @@ data["hooks"] = hooks
 
 # Permissions: keep the user's rules and append the kit's in template order
 # ("!" carve-outs must follow the rule they carve from). allow etc. untouched.
-# Path rules name this home; in another home, the rules an earlier install
-# wrote for ~/.claude/ guard the wrong folder and are replaced.
+# Path rules name this home. In another home, a ~/.claude/ rule that the last
+# install's manifest lists guards the wrong folder and is replaced; one it
+# does not list may be the user's own, guarding a real ~/.claude: kept, named.
+try:
+    with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
+        wrote = json.load(f).get("settings")
+except (OSError, ValueError, AttributeError):
+    wrote = None
+wrote = wrote if isinstance(wrote, dict) else {}
 perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
-replaced = []
+replaced, kept_old = [], []
 for kind in ("deny", "ask"):
     mine = [home_rule(r, home) for r in tmpl["permissions"][kind]]
-    stale = set(tmpl["permissions"][kind]) - set(mine)
+    stale = {r: m for r, m in zip(tmpl["permissions"][kind], mine) if r != m}
+    listed = wrote.get(kind) if isinstance(wrote.get(kind), list) else []
     theirs = perms.get(kind) if isinstance(perms.get(kind), list) else []
-    replaced += [r for r in theirs if r in stale]
-    perms[kind] = [r for r in theirs if r not in mine and r not in stale] + mine
+    gone = [r for r in theirs if isinstance(r, str) and r in stale and r in listed]
+    replaced += [(r, stale[r]) for r in gone]
+    kept_old += [r for r in theirs if isinstance(r, str) and r in stale and r not in listed]
+    perms[kind] = [r for r in theirs if r not in mine and r not in gone] + mine
 data["permissions"] = perms
 env = data.get("env") if isinstance(data.get("env"), dict) else {}
 env.update(tmpl.get("env", {}))
@@ -466,8 +480,11 @@ print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook e
       "attribution off")
 for c in removed:
     print(f"[install]   removed: {c}")
-for r in replaced:
-    print(f"[install]   replaced: {r}")
+for r, new in replaced:
+    print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
+for r in kept_old:
+    print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
+          "install here wrote it: remove it if it is not yours)")
 PY
 
 # ---------- serena MCP ----------
@@ -478,57 +495,67 @@ else
     die "SERENA_REF=main is a rolling ref; pin a commit SHA or set SERENA_ALLOW_ROLLING=1"
   fi
   SERENA_SRC="git+https://github.com/oraios/serena@${SERENA_REF}"
+  if [[ "$SERENA_REF" == "$SERENA_PIN" ]]; then target="serena 2.1.0 ($SERENA_REF)"; else target="serena @ $SERENA_REF"; fi
   # serena_version: the version the serena on PATH names, empty if it names none.
   serena_version() { serena --version 2>/dev/null | sed -n 's/^Serena \([0-9][0-9.]*[^ ]*\).*/\1/p' | head -n 1 || true; }
-  # serena 1.x stops on a .serena/project.yml that serena 2 wrote, and has no
-  # --agent-interface; the kit's registration needs serena 2.
   serena_2() { [[ "$1" =~ ^[0-9]+\. ]] && (( 10#${1%%.*} >= 2 )); }
-  upgraded=0
+  # tools_form <serena>: true when it takes --agent-interface, as 2.1.0 does.
+  # serena 1.x has no such option and stops on a .serena/project.yml that
+  # serena 2 wrote. The program is asked, not its version number.
+  tools_form() { [[ "$("$1" start-mcp-server --help </dev/null 2>/dev/null)" == *--agent-interface* ]]; }
+  # old_why: what keeps the serena on PATH from the kit's registration.
+  old_why() {
+    local have
+    have="$(serena_version)"
+    if [[ -z "$have" ]]; then
+      echo "could not read the version of $(command -v serena), so it may be a serena 1.x"
+    elif serena_2 "$have"; then
+      echo "serena $have has no --agent-interface option"
+    else
+      echo "serena $have cannot read the .serena/project.yml files that serena 2 writes"
+    fi
+  }
+  if command -v uv >/dev/null 2>&1; then
+    fix="Upgrade it (uv tool install --force $SERENA_SRC) and run the installer again"
+  else
+    fix="Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then upgrade serena (uv tool install --force $SERENA_SRC) and run the installer again"
+  fi
+  upgraded=0 uv_bin=""
   if ! command -v serena >/dev/null 2>&1; then
     if command -v uv >/dev/null 2>&1; then
-      log "installing serena @ $SERENA_REF"
+      log "installing $target"
       uv tool install --quiet "$SERENA_SRC" || warn "serena install failed"
     else
       warn "serena: uv not found (curl -LsSf https://astral.sh/uv/install.sh | sh); skipping"
     fi
-  else
-    have="$(serena_version)"
-    if [[ -z "$have" ]] || ! serena_2 "$have"; then
-      if [[ -n "$have" ]]; then
-        why="serena $have cannot read the .serena/project.yml files that serena 2 writes"
-      else
-        why="$(command -v serena) names no version, so it may be a serena 1.x"
-      fi
-      if command -v uv >/dev/null 2>&1; then
-        log "$why; upgrading to $SERENA_REF"
+  elif ! tools_form serena && command -v uv >/dev/null 2>&1; then
+    uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+    if [[ -n "$uv_bin" && -x "$uv_bin/serena" ]] && tools_form "$uv_bin/serena"; then
+      upgraded=1 # uv's own serena is new already; another one comes first on PATH
+    else
+      log "$(old_why); upgrading to $target"
+      serena_2 "$(serena_version)" ||
         log "serena 2 rewrites each registered project's .serena/project.yml on its first start; serena 1.x cannot read them afterwards"
-        if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1; else warn "serena upgrade failed"; fi
-      elif [[ -n "$have" ]]; then
-        # Without a version the registration below warns with the same command.
-        warn "$why; upgrade it: uv tool install --force $SERENA_SRC"
-      fi
+      if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1; else warn "serena upgrade failed"; fi
     fi
   fi
   if command -v serena >/dev/null 2>&1; then
-    have="$(serena_version)"
     # The tools interface: one MCP tool per operation, as before serena 2. Its
     # default for a new config, REPL, runs Python inside the server, out of
-    # reach of bash-guard.py and the sandbox.
+    # reach of bash-guard.py and the sandbox; settings.json denies that tool.
     SERENA_ARGS=(start-mcp-server --context claude-code --project-from-cwd)
-    if [[ -n "$have" ]] && serena_2 "$have"; then
+    if tools_form serena; then
       SERENA_ARGS+=(--agent-interface tools)
     elif [[ "$upgraded" == 1 ]]; then
       # A serena that uv did not install (pip, pipx) in a folder before uv's.
-      uv_bin="$(uv tool dir --bin 2>/dev/null)" || uv_bin=""
+      have="$(serena_version)"
       warn "serena ${have:+$have }is still first on PATH ($(command -v serena)) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in ${uv_bin:-the folder that uv tool dir --bin names}; put that folder first on PATH or remove the older serena, then run the installer again"
-    elif [[ -z "$have" ]]; then
-      warn "could not read the version of $(command -v serena); registering it without --agent-interface tools. Upgrade it (uv tool install --force $SERENA_SRC) and run the installer again"
     else
-      warn "serena $have is older than 2: registering it without --agent-interface tools. Upgrade it (uv tool install --force $SERENA_SRC) and run the installer again"
+      warn "$(old_why); registering it without --agent-interface tools. $fix"
     fi
     CJ="$HOME/.claude.json"
     [[ -f "$CJ" ]] && cp -p "$CJ" "$CJ.bak-$TS"
-    python3 - "$CJ" "${SERENA_ARGS[@]}" <<'PY'
+    python3 -I - "$CJ" "${SERENA_ARGS[@]}" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 try:

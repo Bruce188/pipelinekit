@@ -102,6 +102,27 @@ def test_skill_script_that_lost_its_executable_bit_is_a_warning(kit):
     assert "Result: working, 1 warning" in out
 
 
+def test_a_chmod_fix_too_long_to_show_names_the_installer(kit):
+    scripts = [
+        "kit/check.py",
+        "kit/update.py",
+        "ship/ship.py",
+        "judge-loop/loop.py",
+        "garden/garden.py",
+    ]
+    paths = [kit["home"] / "skills" / rel for rel in scripts]
+    for path in paths:
+        path.chmod(0o644)
+    chmod = "chmod +x " + " ".join(shlex.quote(str(p)) for p in paths)
+    assert len(chmod) > 300  # the report would cut it short
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "lost the executable bit since install" in out, out
+    script = shlex.quote(str(REPO / "scripts" / "install.sh"))
+    assert f"fix: bash {script} --no-serena" in out, out
+    assert "chmod +x" not in out
+
+
 def test_quick_check_leaves_the_skill_scripts_alone(kit):
     (kit["home"] / "skills" / "kit" / "check.py").chmod(0o644)
     rc, out = check(kit, "--quick")
@@ -417,6 +438,12 @@ def test_a_path_rule_names_the_home(monkeypatch, rule, home, want):
     assert check_py.home_rule(rule, home) == want
 
 
+def test_a_path_rule_outside_a_home_that_is_the_root(monkeypatch):
+    monkeypatch.setenv("HOME", "/")
+    rule = "Edit(~/.claude/config/**)"
+    assert check_py.home_rule(rule, "/opt/kit") == "Edit(//opt/kit/config/**)"
+
+
 def test_the_kit_rules_name_another_home(monkeypatch):
     monkeypatch.setenv("HOME", "/u")
     kit = check_py.kit_settings(str(REPO), "/opt/kit home")
@@ -720,8 +747,8 @@ def test_hook_entry_removed_from_settings(kit):
     assert f"{wired} Bash -> bash-guard.py fetch curl" in out
 
 
-def test_deny_rule_removed(kit):
-    rule = "Read(.env.*)"
+@pytest.mark.parametrize("rule", ["Read(.env.*)", "mcp__serena__serena_repl"])
+def test_deny_rule_removed(kit, rule):
     edit_json(kit, "settings.json", lambda d: d["permissions"]["deny"].remove(rule))
     rc, out = check(kit, "--quick")
     assert rc == 1

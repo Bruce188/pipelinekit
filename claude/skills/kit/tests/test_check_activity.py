@@ -452,6 +452,8 @@ def test_a_missing_exec_form_command_is_named_whole(kit):
         ({"command": '"/a b/c.py"'}, "/a b/c.py"),
         ({"command": "/a/c.py x"}, "/a/c.py"),
         ({"command": "/a/c.py\u2003x"}, "/a/c.py"),
+        ({"command": "/a#b/c.py x"}, "/a#b/c.py"),
+        ({"command": "/a/c.py #note"}, "/a/c.py"),
         ({"command": "'/a b/c.py"}, "'/a"),
         ({"command": ""}, ""),
         ({"command": 7}, ""),

@@ -164,6 +164,7 @@ def hook_program(hook: dict) -> str:
         return cmd
     lex = shlex.shlex(cmd, posix=True)
     lex.whitespace, lex.whitespace_split = SPACES, True
+    lex.commenters = ""  # a shell reads "#" in /a#b/c.py as part of the word
     try:
         return lex.get_token() or ""
     except ValueError:  # an unclosed quote: the first word as it stands

@@ -67,12 +67,16 @@
   refused while CI on the base or the head is not green.
 - serena is pinned at 2.1.0, also in `.mcp.json` and `.mcp.json.template`,
   and registered with `--agent-interface tools`. The installer upgrades a
-  serena 1.x it finds on `PATH`, which stopped on a `.serena/project.yml`
-  written by serena 2, and one that names no version. serena 2 rewrites those files for good; see
-  `docs-source/upgrading.md`.
+  serena on `PATH` whose `start-mcp-server --help` does not name that option
+  (serena 1.x stops on a `.serena/project.yml` that serena 2 wrote). serena 2
+  rewrites those files for good; see `docs-source/upgrading.md`. The kit's
+  `settings.json` denies serena 2's `serena_repl` tool, which runs Python
+  outside `bash-guard.py` and the sandbox.
 - `install.sh` keeps the files you added inside a kit skill folder: before it
   replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
   names them. A `tests/` folder left by an older install goes without a backup.
+  All backups of one install share the local timestamp of
+  `CLAUDE.md.bak-<stamp>`, the `frontend-design` folder's too.
 - `install.sh` makes those backups, and moves an own `frontend-design` folder
   or agent with a kit name, before it copies any kit file: an install that
   stops because it cannot move one has copied nothing of the kit.
@@ -89,8 +93,9 @@
   passes verify and a second install no longer wires every hook twice.
 - Another `CLAUDE_HOME`: the `ask` rules that guard the kit's settings, hooks
   and config in `settings.json` now name that home (`~/...` below your home,
-  `//...` elsewhere) instead of `~/.claude`, and a reinstall replaces the
-  `~/.claude` rules an earlier install wrote there.
+  `//...` elsewhere) instead of `~/.claude`. A reinstall replaces the
+  `~/.claude` rules its manifest says an earlier install wrote there, and
+  keeps and names any other, which may be your own.
 
 ## 0.1.0 — 2026-11-03
 

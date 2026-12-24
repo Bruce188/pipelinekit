@@ -85,6 +85,7 @@ assert d["env"] == {"FOO": "1"}
 p = d["permissions"]
 assert p["allow"] == ["Bash(ls *)"], "user allow rules changed"
 assert p["deny"] == ["Read(secret.txt)"] + t["permissions"]["deny"], "deny merge wrong"
+assert "mcp__serena__serena_repl" in p["deny"], "serena_repl not denied"
 # The default home: the path rules are the template's own, ~/.claude/... as written.
 assert p["ask"] == t["permissions"]["ask"]
 assert "Stop" not in d["hooks"], "stale hook not pruned"
@@ -302,6 +303,7 @@ for kind in ("deny", "ask"):
     assert have[len(have) - len(want):] == want, (kind, have, want)
     assert not [r for r in have if "~/.claude/" in r], (kind, have)
 assert moved >= 5, f"only {moved} rules name the home"
+assert "mcp__serena__serena_repl" in d["permissions"]["deny"]
 PY
   local report
   report="$(HOME="${3:-$HOME}" CLAUDE_HOME="$1" python3 "$1/skills/kit/check.py" --no-remote --verbose || true)"
@@ -399,9 +401,11 @@ grep -qxF "Verification FAILED" "$T/relative.out" ||
   { echo "test_install: no closing line after a failed verification in the relative home" >&2; exit 1; }
 
 # A home outside HOME, with a space: its path rules name it from the root (//).
-# Rules an earlier install wrote for ~/.claude/ go; the user's own stay.
+# Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
+# the user's own stay.
 OU="$T/oh-user" OH="$T/oh home"
-mkdir -p "$OU" "$OH"
+mkdir -p "$OU" "$OH/pipelinekit"
+printf '{"settings": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)"]}}\n' >"$OH/pipelinekit/manifest.json"
 printf '{"permissions": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)", "Bash(mine *)"]}}\n' >"$OH/settings.json"
 HOME="$OU" CLAUDE_HOME="$OH" GIT_CONFIG_GLOBAL="$OU/.gitconfig" XDG_CONFIG_HOME="$OU/.config" \
   PIPELINEKIT_STATE_DIR="$OU/state" PIPELINEKIT_GIT_HOOKS=0 \
@@ -413,7 +417,7 @@ import json, sys
 ask = json.load(open(sys.argv[1], encoding="utf-8"))["permissions"]["ask"]
 assert ask[0] == "Bash(mine *)", ask
 PY
-grep -qF '[install]   replaced: Edit(~/.claude/settings.json)' "$T/outside.out" ||
+grep -qxF "[install]   replaced: Edit(~/.claude/settings.json) -> Edit(/$OH/settings.json) (the kit's rules name this CLAUDE_HOME)" "$T/outside.out" ||
   { echo "test_install: the replaced ~/.claude rule is not named" >&2; exit 1; }
 
 # No USER and no global git identity, as in containers and cron jobs: the

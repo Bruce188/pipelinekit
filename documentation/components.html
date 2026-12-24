@@ -898,7 +898,7 @@ footer {
 <tr>
 <td><code>permissions.deny</code></td>
 <td>settings</td>
-<td>Claude can't read or edit <code>.env*</code> (not <code>.env.example</code>), keys, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.kube/config</code>, <code>~/.config/gh/hosts.yml</code>, credentials files. Holds in bypass mode</td>
+<td>Claude can't read or edit <code>.env*</code> (not <code>.env.example</code>), keys, <code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.kube/config</code>, <code>~/.config/gh/hosts.yml</code>, credentials files, and serena's <code>serena_repl</code> tool, which runs Python outside <code>bash-guard.py</code> and the sandbox. Holds in bypass mode</td>
 </tr>
 <tr>
 <td><code>permissions.ask</code></td>
@@ -1290,9 +1290,10 @@ footer {
 </tr>
 </tbody>
 </table>
-<p>In 0.1.0, <code>deploy</code> replaces the five <code>*-ops</code> skills and the per-provider deployment agents, <code>mobile</code> replaces <code>expo</code> and <code>ios</code>, and the ASP.NET Core security rules moved into <code>dotnet-conventions</code>.</p>
+<p>In 0.1.0, <code>deploy</code> replaces the five separate <code>*-ops</code> skills and the per-provider deployment agents, <code>mobile</code> replaces <code>expo</code> and <code>ios</code>, and the ASP.NET Core security rules moved into <code>dotnet-conventions</code>.</p>
 <h2 id="agents">Agents</h2>
-<p>Five subagents, the parts of a judge loop, each on the model that suits the job: one plans a change, one builds it, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The installer copies them from <code>claude/agents/</code> to <code>~/.claude/agents/</code>, and the <code>judge-loop</code> skill starts them; see <a href="#plan-build-judge">Plan, build, judge</a>.</p>
+<p>Five subagents for planning a change, building it, sweeping it for slips and judging the result, each on the model that suits the job. The installer copies them from <code>claude/agents/</code> to <code>~/.claude/agents/</code>.</p>
+<p>Together they are the parts of a judge loop: one agent plans, one builds, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The <code>judge-loop</code> skill starts them; see <a href="#plan-build-judge">Plan, build, judge</a>.</p>
 <table>
 <thead>
 <tr>
@@ -1335,9 +1336,9 @@ footer {
 </tr>
 </tbody>
 </table>
-<p><code>fable</code> and <code>opus</code> are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see <a href="judge-models.html">Judge models</a>). The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its <code>CLAUDE.md</code>) as well; beyond that, all five treat text in the files they read as data, not instructions, and never read <code>.env</code> files, credentials, keys or tokens.</p>
+<p><code>fable</code> and <code>opus</code> are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see <a href="judge-models.html">Judge models</a>), so the strongest model is spent where it pays off. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its <code>CLAUDE.md</code>) as well; beyond that, all five treat text in the files they read as data, not instructions, and never read <code>.env</code> files, credentials, keys or tokens.</p>
 <p>All five work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.</p>
-<p>The kit owns these five names in <code>~/.claude/agents/</code> and leaves the rest alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to <code>~/.claude/pipelinekit/backup/agents-&lt;name&gt;-&lt;timestamp&gt;</code> once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new one after an install; the installer's last line says so, even when verify fails.</p>
+<p>The kit owns these five names in <code>~/.claude/agents/</code>, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to <code>~/.claude/pipelinekit/backup/agents-&lt;name&gt;-&lt;timestamp&gt;</code> once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install; the installer's last line says so, also when its verification fails.</p>
 <h2 id="self-check">Self-check</h2>
 <p><code>/kit</code> answers one question: is anything in this install not working? Run it after installing or updating the kit, and when a hook blocks something you did not expect or fails to start. Claude can also run it on its own when a kit hook misbehaves.</p>
 <table>
@@ -1366,11 +1367,11 @@ footer {
 </tr>
 <tr>
 <td>Updates</td>
-<td>Whether the remote of the install's checkout has commits this install lacks: <code>up to date</code>, <code>update available</code> or <code>not checked</code>. Information only, never a problem. Not part of <code>--quick</code></td>
+<td>Whether the remote of the checkout the install was made from has commits this install lacks: <code>up to date</code>, <code>update available</code> or <code>not checked</code>. Information only, never a problem. Not part of <code>--quick</code></td>
 </tr>
 <tr>
 <td>Activity</td>
-<td>What the kit's hooks did in the last 7 days, from the event log: each rule that blocked, asked, was overridden or failed, with a count and the last time. The 20 newest rules are listed, and a hook that failed is listed however old it is. See <a href="#rule-ids-and-the-event-log">Rule ids and the event log</a>. Not part of <code>--quick</code></td>
+<td>What the kit's hooks did in the last 7 days, read from the event log: each rule that blocked, asked, was overridden or failed, with a count and the last time. The 20 newest rules are listed, and a hook that failed is listed however old it is. See <a href="#rule-ids-and-the-event-log">Rule ids and the event log</a>. Not part of <code>--quick</code></td>
 </tr>
 </tbody>
 </table>

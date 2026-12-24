@@ -54,7 +54,8 @@
       "Edit(~/.aws/**)",
       "Edit(~/.config/gh/hosts.yml)",
       "Edit(~/.kube/config)",
-      "Edit(~/.git-credentials)"
+      "Edit(~/.git-credentials)",
+      "mcp__serena__serena_repl"
     ],
     "ask": [
       "Edit(~/.claude/settings.json)",
