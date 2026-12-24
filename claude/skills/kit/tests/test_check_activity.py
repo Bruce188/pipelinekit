@@ -89,6 +89,20 @@ def test_a_waiting_loop_warning_is_information(kit):
     assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
 
 
+def test_an_open_work_count_cut_short_is_information(kit):
+    late = ev(
+        "session-check.late",
+        "warn",
+        hook="session-check",
+        reason="open work: cut short, more may wait",
+    )
+    write_events(kit, late)
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[info] session-check.late (session-check): warned once" in out
+    assert "[warn]" not in out
+
+
 def test_activity_window(kit):
     write_events(kit, ev(age_days=10))
     rc, out = check(kit)
