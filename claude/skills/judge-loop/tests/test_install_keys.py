@@ -37,9 +37,14 @@ def install_lists():
     return ast.literal_eval(keys.group(1)), pat.group(1).split("|")
 
 
+# Switch lines other skills read: "Merges:" holds the ship skill's merge.
+OTHER_KEYS = {"merges": "Merges"}
+
+
 def test_install_names_every_switch_key_the_skill_reads():
     keys, words = install_lists()
-    want = skill_keys()
+    want = {**skill_keys(), **OTHER_KEYS}
+    assert "Merges:" in (SKILL.parent / "ship" / "ship_gates.py").read_text()
     assert sorted(keys) == sorted(want)
     assert sorted(words) == sorted(want)
     assert all(keys[k] == want[k] + ":" for k in want)

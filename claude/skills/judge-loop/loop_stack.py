@@ -52,7 +52,8 @@ STACK_READ = (
     "the files its first lines name."
 )
 STACK_ITEMS = (
-    'Every item names the pull request it belongs to: "pr", one of {prs}. '
+    'Every item names the pull request it belongs to: "pr", its number as a '
+    "JSON integer (not a string), one of {prs}. "
     "Its fix goes on that pull request's branch."
 )
 FIX_RULE = (
@@ -460,7 +461,7 @@ def write_stack(loop, n, work):
     judged = last.get("heads", {}) if last else {}
     full = f"{loop.rel}/judge/r{n}.diff"
     below_sha, below_name = work["base_sha"], stack["base"]
-    rows, before = [], []
+    rows, before, apart = [], [], False
     for k, entry in enumerate(stack["prs"], 1):
         key = str(entry["pr"])
         head, old = heads[key], judged.get(key, "")
@@ -474,10 +475,10 @@ def write_stack(loop, n, work):
         else:
             since = f"rewritten since round {last['n']}" if old else "new"
             start = ctx.git.out("merge-base", below_sha, head, ok=(0, 1))
-            hunks = Hunks(ctx, start or below_sha, head, full)
+            hunks = Hunks(ctx, start or below_sha, head, full, work["base_sha"])
             data = None
         if data is None:
-            write_hunks(loop, rel, hunks, bool(st.get("final")))
+            apart = write_hunks(loop, rel, hunks, bool(st.get("final"))) or apart
         else:
             write_kinds(loop, rel, {"code": data})
         rows.append(
@@ -487,7 +488,7 @@ def write_stack(loop, n, work):
         if old:
             before.append((entry["pr"], since))
         below_sha, below_name = head, entry["branch"]
-    prs = ", ".join(f"#{e['pr']}" for e in stack["prs"])
+    prs = ", ".join(str(e["pr"]) for e in stack["prs"])
     lines = [
         f"# A stack of {count(len(stack['prs']), 'pull request')} on "
         f"{show_branch(stack['base'])}",
@@ -506,6 +507,13 @@ def write_stack(loop, n, work):
         f"Items: {STACK_ITEMS.format(prs=prs)}",
         f"Fixes: {FIX_RULE}",
     ]
+    if apart:
+        lines.append(
+            f"Tests: past {size_text(HUNKS_CAP)} a pull request's test hunks stand "
+            f"apart: the judge of the tests reads {loop.rel}/stack/pr<N>-tests.patch, "
+            "the other judges whose role covers tests "
+            f"{loop.rel}/stack/pr<N>-with-tests.patch."
+        )
     if before:
         lines += ["", "## Judged before", ""]
         for pr, since in before:
@@ -525,7 +533,7 @@ def write_stack(loop, n, work):
 
 def stack_prompt(loop):
     """The lines a judge of a stack loop reads before the usual ones."""
-    prs = ", ".join(f"#{pr}" for pr in stack_prs(loop.st))
+    prs = ", ".join(str(pr) for pr in stack_prs(loop.st))
     return [STACK_READ.format(rel=loop.rel), STACK_ITEMS.format(prs=prs)]
 
 

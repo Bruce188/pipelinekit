@@ -443,7 +443,7 @@ def pending_line(st):
     models = pending.get("models", {})
     judges = round_judges(st)
     roles = ", ".join(
-        f"{judge} {modes.get(judge, 'full')}"
+        f"{judge} {brief_name(modes.get(judge, 'full'))}"
         + (f" on {models[judge]['model']}" if judge in models else "")
         for judge in judges
     )

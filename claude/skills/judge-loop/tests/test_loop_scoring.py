@@ -307,8 +307,8 @@ def test_scorecard_lines_alone():
         "open, 0 closed, 3 new | judge tokens: 123 | fix tokens: not given"
     )
     assert loop.scorecard_line(st, both) == (
-        "r2: average 9.8 (gain +0.33) | general 10 skipped, tests 9.5 changes, "
-        "scope 10 changes, read full | items: 1 open, 2 closed, 0 new | judge "
+        "r2: average 9.8 (gain +0.33) | general 10 skipped, tests 9.5 delta, "
+        "scope 10 delta, read full | items: 1 open, 2 closed, 0 new | judge "
         "tokens: 11 | "
         "fix tokens: 900"
     )
@@ -467,7 +467,7 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
         "items: 1 open, 0 closed, 1 new | "
         "judge tokens: not given | fix tokens: not given"
     ) in run.lines
-    assert "Pending round 2: general changes on opus" in run.lines
+    assert "Pending round 2: general delta on opus" in run.lines
 
 
 NOTHING_NEW = (

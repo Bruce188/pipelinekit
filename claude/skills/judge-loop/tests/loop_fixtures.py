@@ -385,6 +385,23 @@ class Sandbox:
             owner = {"login": "owner"}
             self.fake_gh(json.dumps({**owner, "number": number, "assignees": [owner]}))
 
+    def published(self, body="", branch=None):
+        """Push the branch and list an open pull request for it, as abandon and
+        finish of a build need; the fake gh of test_loop_issues reads gh.prs."""
+        self.git("push", "-q", "-u", "origin", branch or self.branch())
+        prs = json.dumps([{"number": 7, "state": "OPEN", "body": body}])
+        if self.gh and "gh.prs" in Path(self.gh).read_text():
+            (self.bin / "gh.prs").write_text(prs)
+            return
+        # only `gh pr list` answers; every other call fails as with no gh set up
+        path = self.bin / "gh"
+        path.write_text(
+            f"#!/bin/sh\nif [ \"$1 $2\" = 'pr list' ]; then printf '%s' '{prs}'; "
+            "exit 0; fi\necho 'no pull requests found' >&2\nexit 1\n"
+        )
+        path.chmod(0o755)
+        self.gh = str(path)
+
     def rounds(self, kind="build", name=None):
         return len(self.state(kind, name)["rounds"])
 

@@ -580,8 +580,12 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "in the final full round the brief asks for that read up front",
         "the whole read before a 10 is not capped",
         "it then gets a full brief, not a delta, in the next round",
-        "and rendered pages; past 240 kB test hunks go to hunks-tests.patch for the "
-        "judges of tests",
+        "rendered pages and files the judged base's .gitattributes marks "
+        "linguist-generated (never a sensitive path or a lockfile)",
+        "past 240 kB the test hunks go only to the judges of tests: "
+        "hunks-tests.patch (tests first) for tests, hunks-with-tests.patch (code "
+        "first) for general and a combined judge of tests; the other judges read "
+        "hunks.patch without them",
     ):
         assert words in text, words
 
@@ -870,7 +874,8 @@ def test_the_leftovers_row_names_the_flag():
         for line in skill().splitlines()
         if line.startswith(f"| `{LOOP} leftovers`")
     )
-    assert "`--file` opens the issues with gh" in row
+    assert "lists the follow-ups; `--file` opens an issue for each with gh" in row
+    assert "`--one`" in row
     assert "`--dir`" in row
     assert "the follow-ups and their issues" in row
 
@@ -1171,3 +1176,14 @@ def test_the_skill_names_the_model_of_each_judge():
     log = repo_text("CHANGELOG.md")
     unreleased = log.split("## Unreleased", 1)[1].split("\n## ", 1)[0]
     assert "judged by" in unreleased
+
+
+def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
+    template = (Path(__file__).resolve().parents[3] / "CLAUDE.md.template").read_text()
+    tokens = template.split("## Spending tokens", 1)[1].split("\n## ", 1)[0]
+    assert "`docs/loops/handoff-<name>.md`" in tokens
+    for part in ("the state", "the open pull requests", "the run ids", "the next step"):
+        assert part in tokens
+    assert "Do not start a new job in a session that has already compacted" in tokens
+    last = [line for line in skill().splitlines() if line.startswith("13. ")][0]
+    assert "`docs/loops/handoff-<name>.md`" in last

@@ -35,6 +35,12 @@ def next_text(loop):
                 f"{rest} the judges that never started."
             )
         return "loop.py round."
+    if st.get("held"):
+        return (
+            f"open an issue for each left-out line named above (gh issue create) "
+            f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
+            "then loop.py round."
+        )
     if waits_for_usage(st):
         return usage_next(st)
     if st.get("waiting"):
@@ -101,6 +107,8 @@ def status_data(loop):
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
+        "unfiled": unfiled_work(loop),
+        "unbuilt_plans": unbuilt_plans(loop.ctx),
     }
 
 
@@ -114,12 +122,13 @@ def cmd_status(args):
             raise
         if scan(ctx, load=False):
             raise
-        none = {"outcome": "none", "next": loop_state.START_NEXT}
+        none = {"outcome": "none", "next": loop_state.START_NEXT, "unbuilt_plans": []}
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
     data = status_data(loop)
     if args.json:
+        data["unbuilt_plans"] = list(data["unbuilt_plans"])
         say(json.dumps(data, sort_keys=True))
         return 0
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
@@ -163,7 +172,8 @@ def cmd_status(args):
         say(scope_line(st["scope"]))
     for note in data["warnings"]:
         say(note)
-    say_unbuilt_plans(ctx)
+    say_unfiled(loop, data["unfiled"])
+    say_unbuilt_plans(ctx, data["unbuilt_plans"])
     if stop_now(st):
         say(stop_line(st))
     if st["outcome"] != "open":
@@ -334,9 +344,12 @@ def cmd_abandon(args):
     ctx = Ctx()
     loop = pick(ctx, args, "abandon")
     st = loop.st
-    if st["outcome"] not in UNFINISHED:
+    unbuilt = loop.kind == "plan" and loop.name in unbuilt_plans(ctx)
+    if st["outcome"] not in UNFINISHED and not unbuilt:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
+    # An unbuilt plan goes through the same follow-up check: its open work
+    # gets an issue before the plan is dropped.
     entries = follow_ups(loop)
     st["outcome"], st["pending"] = "abandoned", {}
     add_note(st, "abandon", note)
@@ -345,6 +358,12 @@ def cmd_abandon(args):
         f"{show_path(loop.rel)} away and loop.py start again."
     )
     save_with_report(loop, entries, after=after)
+    if unbuilt:
+        raise Exit(
+            0,
+            f"Abandoned: plan loop {loop.name} will not be built; status no longer "
+            "names it. Next: none.",
+        )
     raise Exit(0, ABANDONED)
 
 
@@ -476,15 +495,16 @@ def cmd_leftovers(args):
     # Recovery on an open loop needs only the items in state.json.
     entries = [] if export and unfinished else follow_ups(loop)
     todo = missing(entries)
-    here = loop.kind != "build" or ctx.branch == st["branch"]
-    if args.file or (
-        here and not unfinished and not export and todo and shutil.which("gh")
-    ):
+    if args.one and not args.file:
+        raise Exit(
+            2, "Refused: --one goes with --file. Next: loop.py leftovers --file --one."
+        )
+    if args.file:
         check_branch(loop)
         for entry in entries:
             if entry["issue"]:
-                say(f"Filed: #{entry['issue']} {entry['what']}")
-        filed = file_follow_ups(loop, todo)
+                say(f"Has an issue already: #{entry['issue']} {entry['what']}")
+        filed = file_follow_ups(loop, todo, one=args.one)
         if filed and st["outcome"] == "abandoned":
             save_with_report(loop, follow_ups(loop))
         then = "loop.py abandon" if unfinished else end_step(st)
@@ -568,6 +588,11 @@ def configure_leftovers(sub):
         "--file",
         action="store_true",
         help="open an issue with gh for each follow-up without one and record it",
+    )
+    sub.add_argument(
+        "--one",
+        action="store_true",
+        help="with --file: one checklist issue for every follow-up without one",
     )
 
 

@@ -1090,6 +1090,8 @@ def lenient(loop):
         "branch": branch,
         "plan_loop": plan_loop,
         "finished": finished,
+        "rounds": len(st["rounds"]) if isinstance(st.get("rounds"), list) else 0,
+        "agents": st["agents"] if is_type(st.get("agents"), str) else "kit",
     }
 
 

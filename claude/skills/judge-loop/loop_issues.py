@@ -5,8 +5,8 @@ item, a settled item, a later item, or an entry of questions.md. It is resolved
 by an issue number, or, where the work is done, by settle --done (an answered
 question counts as done). brief stops while an owner row or a question waits
 for the user; abandon and finish stop while any follow-up has neither, and
-finish also stops while a branch of the loop is not pushed or has no pull
-request. See references/follow-ups.md.
+both stop while a branch of a build loop is not pushed or has no pull request.
+See references/follow-ups.md.
 """
 
 # ruff: noqa: F403, F405
@@ -48,6 +48,10 @@ LOOP_ISSUE = re.compile(r"[A-Za-z]+[/-]([0-9]{1,9})-")
 PLAN_ISSUE = re.compile(r"(?![0-9]{4}-[0-9]{1,2}-)([0-9]{1,9})-.+")
 # The host of a remote URL (scheme://[user@]host or user@host:path).
 REMOTE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|[^@/:]+@)([^/:]+)")
+REMOTE_REPO = re.compile(
+    r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?[^/]+/|[^@/:]+@[^/:]+:)"
+    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
+)
 GH_CREATE_TIMEOUT = 60
 GH_CANNOT = "gh cannot check it"
 LABEL = re.compile(r"[^\x00-\x1f,]{1,50}")
@@ -147,39 +151,60 @@ def write_settled(loop):
 
 LEFT_OUT = re.compile(r"left out\b.*", re.I)
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
-FILED = re.compile(r"\(#[1-9][0-9]*\)")
-NOTHING = re.compile(r"(?:[-*]\s+)?(?:none|nothing(?: is left out)?)\.?", re.I)
+FILED = re.compile(r"\(#([1-9][0-9]*)\)")
+# "None.", "Nothing is left out.", "None for this change.": an empty section,
+# when it is the section's only entry.
+NOTHING = re.compile(
+    r"(?:[-*+]\s+)?(?:none|nothing)"
+    r"(?:\s+(?:is\s+)?left\s+out|\s+yet|\s+for\s+this\s+change)?\.?",
+    re.I,
+)
 LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
 FOLLOWUP_ROW = re.compile(
     rf"\s*(?:{LIST_MARK})?"
-    r"(?:r[0-9]{1,4}\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?up\**:\**\s*\S.*",
     re.I,
 )
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
 LEFT_OUT_HOLD = (
-    "Not done: {n} of the plan's left-out work has no issue ({rel}/plan.md, "
-    "## Left out). Next: open an issue for each (gh issue create), add (#N) to "
-    "the line, then loop.py brief."
+    "Not done: {n} of the plan's left-out work {verb} no issue ({rel}/plan.md, "
+    "## Left out). Next: open an issue for each (gh issue create) and add (#N) "
+    "to its line in {rel}/plan.md, changing nothing else; then loop.py round."
 )
 FOLLOWUP_HOLD = (
-    "Refused: {n} of {rel}/changes.md has no issue, so the loop cannot end "
+    "Refused: {n} in {rel}/changes.md {verb} no issue, so the loop cannot end "
     "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
     "then loop.py round."
 )
-NOT_BUILT = "plan {name}: judged, not built. Next: loop.py {step}"
 UNFILED_FINISH = (
-    "Refused: {n} left out without an issue. Next: open an issue for each (gh "
-    "issue create), add (#N) to the line, then loop.py finish."
+    "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
+    "each and adds (#N) to its line; or open each by hand (gh issue create) and "
+    "add (#N) to its line in {rel}/{file}{rest}; then loop.py finish."
 )
+NOT_BUILT = (
+    "plan {name}: judged, not built. Next: {step} Or, when it will not be built: "
+    "loop.py abandon --kind plan --name {name} --note <why>."
+)
+WORK_KINDS = ("left-out", "followup")
 
 
-def left_out_lines(text):
-    """The entries under the plan's `## Left out` heading without an issue
-    number, by their first line. Indented list items start new entries."""
-    entries, inside, level = [], False, 0
-    for raw in text.split("\n"):
+def verb(n):
+    return "has" if n == 1 else "have"
+
+
+def left_out_entries(text):
+    """The entries under the plan's `## Left out` heading that are not an empty
+    section's "None.": each (index of its first line, first line, whole entry).
+    Indented list items start new entries; fenced code blocks are skipped."""
+    entries, inside, level, fence = [], False, 0, False
+    for i, raw in enumerate(text.split("\n")):
         line = raw.rstrip("\r")
+        if line.strip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence:
+            continue
         head = HEADING.fullmatch(line)
         if head and not (inside and len(head[1]) > level):
             inside = bool(LEFT_OUT.fullmatch(head[2].strip()))
@@ -189,32 +214,89 @@ def left_out_lines(text):
         if not inside or not entry or head:
             continue
         if entries and line[0] in " \t" and not re.match(LIST_MARK, entry):
-            entries[-1][1] += " " + entry
+            entries[-1][2] += " " + entry
         else:
-            entries.append([entry, entry])
-    return [
-        first
-        for first, whole in entries
-        if not FILED.search(whole) and not NOTHING.fullmatch(whole)
-    ]
+            entries.append([i, entry, entry])
+    if len(entries) == 1 and NOTHING.fullmatch(entries[0][2]):
+        return []
+    return [tuple(e) for e in entries]
+
+
+def left_out_lines(text):
+    """The left-out entries without an issue number, by their first line."""
+    entries = left_out_entries(text)
+    return [first for _, first, whole in entries if not FILED.search(whole)]
+
+
+def followup_rows(text):
+    """The followup: rows of changes.md: each (index of its line, the row)."""
+    rows = (line.rstrip("\r") for line in text.split("\n"))
+    return [(i, r.strip()) for i, r in enumerate(rows) if FOLLOWUP_ROW.fullmatch(r)]
 
 
 def followup_lines(text):
     """The followup: rows of changes.md without an issue number."""
-    rows = (line.rstrip("\r") for line in text.split("\n"))
-    return [
-        r.strip() for r in rows if FOLLOWUP_ROW.fullmatch(r) and not FILED.search(r)
-    ]
+    return [r for _, r in followup_rows(text) if not FILED.search(r)]
+
+
+def marks_only(judged, live):
+    """True when live differs from judged at most by (#N) marks."""
+
+    def bare(text):
+        return [" ".join(FILED.sub(" ", line).split()) for line in text.split("\n")]
+
+    return bare(judged) == bare(live)
+
+
+def plan_source(loop):
+    """(file, text) a plan loop's left-out work is read from: the judged copy
+    plan.r<N>.md, or plan.md once it differs from that copy only by the (#N)
+    marks added to it, so a number can be added without a new judge wave."""
+    rounds = loop.st.get("rounds") or []
+    live = loop.text("plan.md")
+    if not rounds:
+        return "plan.md", live
+    name = f"plan.r{rounds[-1]['n']}.md"
+    judged = loop.text(name)
+    if not judged or marks_only(judged, live):
+        return "plan.md", live
+    return name, judged
 
 
 def unfiled_work(loop):
     """What the loop leaves out without an issue: the plan's left-out lines of
     a plan loop, the followup: rows of a build loop."""
     if loop.kind == "plan":
-        rounds = loop.st.get("rounds") or []
-        judged = loop.text(f"plan.r{rounds[-1]['n']}.md") if rounds else ""
-        return left_out_lines(judged or loop.text("plan.md"))
+        return left_out_lines(plan_source(loop)[1])
     return followup_lines(loop.text("changes.md"))
+
+
+def work_follow_ups(loop):
+    """One follow-up per issue number on the plan's left-out entries (a plan
+    loop) or on the followup: rows of changes.md (a build loop), and one with
+    no issue for each entry or row without a number."""
+    if loop.kind == "plan":
+        source, text = plan_source(loop)
+        rows, kind, label = left_out_entries(text), "left-out", "left-out work"
+    else:
+        source, kind, label = "changes.md", "followup", "followup row"
+        rows = [(i, r, r) for i, r in followup_rows(loop.text(source))]
+    out, places = [], local_places(loop.ctx)
+    for i, first, whole in rows:
+        first = hide_places(first, places)
+        for number in [int(n) for n in FILED.findall(whole)] or [0]:
+            out.append(
+                {
+                    "what": f"{label} ({source} line {i + 1}): {clean(first, 80)}",
+                    "kind": kind,
+                    "file": source,
+                    "line": i,
+                    "text": whole,
+                    "issue": number,
+                    "done": False,
+                }
+            )
+    return out
 
 
 def say_unfiled(loop, lines):
@@ -229,27 +311,89 @@ def hold_unfiled(loop, lines):
     if loop.kind == "build":
         say_unfiled(loop, lines)
         rows = count(len(lines), "followup: row")
-        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel))
+        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))
 
 
-def say_unbuilt_plans(ctx):
-    """List plan loops that ended done, at their budget or accepted, that no
-    build loop names as its plan loop."""
+def left_out_hold(loop, lines):
+    """The Exit of a plan round held for left-out work without an issue."""
+    say_unfiled(loop, lines)
+    n = count(len(lines), "line")
+    return Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel, verb=verb(len(lines))))
+
+
+def hold_plan(loop, rnd):
+    """Keep a plan that every judge passed open while its left-out work has no
+    issue; `round` ends it done once the numbers are added (held_check)."""
+    st = loop.st
+    st["held"] = {"round": rnd["n"], "budget": st["budget"]}
+    st["outcome"], st["final"] = "open", False
+    st["budget"] = max(st["budget"], rnd["n"] + 1)
+
+
+def held_check(loop, briefing):
+    """A held plan whose plan.md differs from the judged copy only by (#N)
+    marks needs no new wave. brief refuses; round ends it done once every
+    line has its number. A plan changed beyond the marks is judged again."""
+    st = loop.st
+    hold = st["held"]
+    if plan_source(loop)[0] != "plan.md":
+        if briefing:
+            del st["held"]
+            return
+        raise Exit(
+            2,
+            f"Refused: {loop.rel}/plan.md changed beyond issue numbers since round "
+            f"{hold['round']}, so it is judged again. Next: loop.py brief.",
+        )
+    lines = unfiled_work(loop)
+    if lines and briefing:
+        say_unfiled(loop, lines)
+        raise Exit(
+            2,
+            f"Refused: the plan passed round {hold['round']} and waits only for "
+            f"issue numbers ({count(len(lines), 'line')} without one). Next: open "
+            f"an issue for each (gh issue create) and add (#N) to its line in "
+            f"{loop.rel}/plan.md, changing nothing else; then loop.py round.",
+        )
+    if briefing:
+        raise Exit(
+            2,
+            f"Refused: only issue numbers changed since round {hold['round']}, so "
+            "no new wave is needed. Next: loop.py round.",
+        )
+    if lines:
+        raise left_out_hold(loop, lines)
+    st["outcome"], st["budget"] = "done", hold["budget"]
+    del st["held"]
+    loop.save()
+
+
+def unbuilt_plans(ctx):
+    """{name: state} of the plan loops that ended done, at their budget or
+    accepted, that no build loop (other than an abandoned one) names as its
+    plan loop."""
     plans, built = {}, set()
     for lp in scan(ctx, load=False):
         st = loop_state.lenient(lp)
         if st is None:
             continue
         if lp.kind == "plan" and st["outcome"] in ("done", "budget", "accepted"):
-            plans[lp.name] = st["finished"]
+            plans[lp.name] = st
         elif lp.kind == "build" and st["outcome"] != "abandoned":
             built.add(st["plan_loop"])
-    for name, finished in plans.items():
-        if name not in built:
-            step = f"finish --kind plan --name {name}"
-            if finished:
-                step = f"start build --plan-loop {name}"
-            say(NOT_BUILT.format(name=name, step=step))
+    return {name: st for name, st in plans.items() if name not in built}
+
+
+def say_unbuilt_plans(ctx, plans=None):
+    """Name each unbuilt plan (unbuilt_plans, read again when not given) and
+    its way on; the names, for status --json."""
+    plans = unbuilt_plans(ctx) if plans is None else plans
+    for name, st in plans.items():
+        step = plan_handover({**st, "name": name, "rounds": [None] * st["rounds"]})
+        if not st.get("finished"):
+            step = f"loop.py finish --kind plan --name {name}, then {step}"
+        say(NOT_BUILT.format(name=name, step=step))
+    return list(plans)
 
 
 # Follow-ups ---------------------------------------------------------------------
@@ -308,6 +452,7 @@ def follow_ups(loop):
         )
     for entry in question_entries(loop.text(QUESTIONS)):
         out.extend(question_follow_ups(entry))
+    out.extend(work_follow_ups(loop))
     # The build copies questions.md, but plan items stay in the plan folder.
     plan = st["plan_loop"]
     present = {e["issue"] for e in out}
@@ -455,11 +600,30 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
 # gh -----------------------------------------------------------------------------
 
 
+def repo_of(url):
+    """OWNER/REPO of a remote URL; "" for a local path, which gh resolves
+    from the checkout; None for a URL it cannot be read from."""
+    if not REMOTE_HOST.match(url):
+        return ""
+    hit = REMOTE_REPO.fullmatch(url)
+    return hit[1] if hit else None
+
+
 def run_gh(ctx, args, timeout=GH_TIMEOUT):
-    """(stdout, '') of a gh command, or (None, why it failed)."""
+    """(stdout, '') of a gh command, or (None, why it failed). Issue and pull
+    request commands name the remote's repository, so a gh default set to
+    another repository cannot receive them."""
     gh = shutil.which("gh")
     if not gh:
         return None, "gh is not installed"
+    if args[0] in ("issue", "pr"):
+        proc = ctx.git.run("remote", "get-url", ctx.remote, ok=None)
+        url = os.fsdecode(proc.stdout).strip() if proc.returncode == 0 else ""
+        repo = repo_of(url)
+        if repo is None:
+            return None, "cannot read OWNER/REPO from the remote URL"
+        if repo:
+            args = [*args, "--repo", repo]
     try:
         proc = subprocess.run(
             [gh, *args],
@@ -680,10 +844,15 @@ def issue_problems(loop, entries):
 
 
 def check_owners(loop, entries):
-    unknown, unassigned = issue_problems(loop, [e for e in entries if needs_owner(e)])
+    owners = [e for e in entries if needs_owner(e)]
+    unknown, unassigned = issue_problems(loop, owners)
     if unknown or unassigned:
+        whats = {}
+        for entry in owners:
+            whats.setdefault(entry["issue"], entry["what"])
         for line in unknown + unassigned:
-            say(line)
+            number = int(ISSUE_REF.search(line)[1])
+            say(f"{whats[number]}: {line}" if number in whats else line)
         raise Exit(
             3,
             "STOP: an owner question has no verified assignment. Next: ask with "
@@ -716,6 +885,10 @@ def issue_body(loop, entry, parent, places):
         later = st["later"][entry["index"]]
         lines += [ITEM_HEAD.format(role=later["role"], n=later["round"]), ""]
         lines += body_lines(later, places)
+    elif entry["kind"] in WORK_KINDS:
+        where = "the plan leaves out" if entry["kind"] == "left-out" else "was found"
+        lines += [f"Work {where}, as written in the loop:", ""]
+        lines += [f"    {hide_places(clean(entry['text'], MAX_FIELD), places)}"]
     else:
         text = loop.text(QUESTIONS).split("\n")
         part = text[entry["entry"]["line"] - 1 : entry["entry"]["end"]]
@@ -729,6 +902,8 @@ def body_name(entry):
         return entry["key"].replace(":", "-")
     if entry["kind"] == "later":
         return "later-" + entry["what"].split("[", 1)[1].rstrip("]").replace(" ", "-")
+    if entry["kind"] in WORK_KINDS:
+        return f"{entry['kind']}-{entry['line'] + 1}"
     slot = f"-{entry['slot'] + 1}" if entry["slot"] else ""
     return f"question-{entry['entry']['n']}{slot}"
 
@@ -739,17 +914,37 @@ def record_issue(loop, entry, number):
         st["items"][entry["key"]]["issue"] = number
     elif entry["kind"] == "later":
         st["later"][entry["index"]]["issue"] = number
+    elif entry["kind"] in WORK_KINDS:
+        add_work_mark(loop, entry, number)
     else:
         add_issue_line(loop, entry["entry"]["n"], number)
 
 
-def file_follow_ups(loop, todo):
+def add_work_mark(loop, entry, number):
+    """Append (#N) to the left-out line of plan.md or the followup: row of
+    changes.md the entry was read from."""
+    lines = loop.text(entry["file"]).split("\n")
+    lines[entry["line"]] = f"{lines[entry['line']].rstrip()} (#{number})"
+    loop.write(entry["file"], "\n".join(lines))
+
+
+def file_follow_ups(loop, todo, one=False):
     """Open an issue for every follow-up without one and record its number;
     stop with the list of those left when gh fails. The number of issues
     opened."""
     ctx, st = loop.ctx, loop.st
     if not todo:
         return 0
+    # Before any issue is opened: its number could not be recorded.
+    judged = {e["file"] for e in todo if e["kind"] == "left-out"} - {"plan.md"}
+    if judged:
+        name = judged.pop()
+        raise Exit(
+            3,
+            f"STOP: {loop.rel}/plan.md changed since the judged copy {name}, so no "
+            f"issue is opened. Next: put plan.md back to {name} (only (#N) marks "
+            "may differ), then the same command.",
+        )
     if report_key(st) in st:
         save_with_report(loop)
     parent = loop_issue(st)
@@ -769,35 +964,56 @@ def file_follow_ups(loop, todo):
     if not names:
         raise filing_failed(todo, f"parent issue #{parent} has no usable labels")
     places = local_places(ctx)
+    if one:
+        lines = [f"Follow-ups of #{parent}, one box each:", ""]
+        for e in todo:
+            lines.append(f"- [ ] {hide_places(clean(e['what'], MAX_FIELD), places)}")
+        rel = "leftovers/checklist.md"
+        loop.write(rel, "\n".join(lines) + "\n")
+        assign = any(e["kind"] == "question" or e.get("owner") for e in todo)
+        title = f"Follow-ups of #{parent}: {count(len(todo), 'item')}"
+        number = create_issue(loop, todo, title, rel, names, assign)
+        for entry in todo:
+            if entry["kind"] == "question":
+                entry = fresh_question(loop, entry)
+            record_issue(loop, entry, number)
+            say(f"Filed: #{number} {entry['what']}")
+        loop.save()
+        return 1
     filed = 0
     for i, entry in enumerate(todo):
         if entry["kind"] == "question":
             entry = todo[i] = fresh_question(loop, entry)
         rel = f"leftovers/{body_name(entry)}.md"
         loop.write(rel, issue_body(loop, entry, parent, places))
-        args = [
-            "issue",
-            "create",
-            "--title",
-            f"Follow-up of #{parent}: {entry['what']}",
-            "--body-file",
-            str(loop.path(rel)),
-            *(f"--label={name}" for name in dict.fromkeys(names)),
-        ]
-        if entry["kind"] == "question" or entry.get("owner"):
-            args.append("--assignee=@me")
-        out, why = run_gh(ctx, args, timeout=GH_CREATE_TIMEOUT)
-        hit = ISSUE_URL.search(out.strip()) if out else None
-        if not hit or not int(hit.group(1)):
-            raise filing_failed(
-                todo[i:], why or "gh gave no issue number", created=True
-            )
-        number = int(hit.group(1))
+        title = f"Follow-up of #{parent}: {hide_places(entry['what'], places)}"
+        assign = entry["kind"] == "question" or entry.get("owner")
+        number = create_issue(loop, todo[i:], title, rel, names, assign)
         record_issue(loop, entry, number)
         loop.save()
         filed += 1
         say(f"Filed: #{number} {entry['what']}")
     return filed
+
+
+def create_issue(loop, todo, title, rel, names, assign):
+    """gh issue create; the new number, or Exit with the list of todo."""
+    args = [
+        "issue",
+        "create",
+        "--title",
+        title,
+        "--body-file",
+        str(loop.path(rel)),
+        *(f"--label={name}" for name in dict.fromkeys(names)),
+    ]
+    if assign:
+        args.append("--assignee=@me")
+    out, why = run_gh(loop.ctx, args, timeout=GH_CREATE_TIMEOUT)
+    hit = ISSUE_URL.search(out.strip()) if out else None
+    if not hit or not int(hit.group(1)):
+        raise filing_failed(todo, why or "gh gave no issue number", created=True)
+    return int(hit.group(1))
 
 
 def fresh_question(loop, entry):
@@ -940,13 +1156,35 @@ def check_abandon(loop, entries):
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
+    branches = branch_problems(loop, issue_numbers(entries))
+    for line in branches:
+        say(line)
+    if branches:
+        fix_gh = any("cannot check its pull request" in line for line in branches)
+        raise Exit(
+            3,
+            f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
+            "Next: push each branch, open its pull request and list the missing "
+            f"issue numbers in its body{'; fix gh (gh auth status)' if fix_gh else ''}"
+            "; then the same command.",
+        )
 
 
 def check_finish(loop, entries):
     unfiled = unfiled_work(loop)
     if unfiled:
         say_unfiled(loop, unfiled)
-        raise Exit(3, UNFILED_FINISH.format(n=count(len(unfiled), "line")))
+        k, plan = len(unfiled), loop.kind == "plan"
+        raise Exit(
+            3,
+            UNFILED_FINISH.format(
+                n=count(k, "left-out line" if plan else "followup: row"),
+                verb=verb(k),
+                rel=loop.rel,
+                file="plan.md" if plan else "changes.md",
+                rest=", changing nothing else" if plan else "",
+            ),
+        )
     gaps = missing(entries)
     issues = issue_numbers(entries)
     branches = branch_problems(loop, issues)

@@ -365,6 +365,70 @@ def test_a_lockfile_does_not_count_as_growth(sb):
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
 
 
+def test_a_lockfile_is_never_cosmetic(sb):
+    first_round(sb, nits=True)
+    sb.write("package-lock.json", '{"version": "2.0.0"}\n')
+    sb.write("README.md", "more\n")
+    sb.commit()
+    run = sb.run("brief")
+    assert run.code == 0 and run.last.startswith("Open: round 2"), run
+    assert sb.state()["outcome"] == "open"
+
+
+def test_a_lockfile_the_base_marks_generated_is_never_cosmetic(sb):
+    sb.on_base(".gitattributes", "package-lock.json linguist-generated\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    test_a_lockfile_is_never_cosmetic(sb)
+    assert "stop" not in sb.state() or not sb.state()["stop"]
+
+
+def test_a_delta_shows_the_lines_of_files_the_work_marks_generated(sb):
+    sb.write(".gitattributes", "src/** linguist-generated\n")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    sb.start_build()
+    run = sb.judge({"general": result(9, improvements=["I1"])})
+    assert run.code == 1, run
+    sb.write("src/x.py", "x = 2\n")
+    sb.commit()
+    assert sb.run("brief").code == 0
+    assert "+x = 2" in sb.stored("general", ext="delta.diff").read_text()
+
+
+def test_a_delta_reads_the_marks_of_the_round_base(sb):
+    sb.on_base(".gitattributes", "src/** linguist-generated\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    sb.start_build()
+    run = sb.judge({"general": result(9, improvements=["I1"])})
+    assert run.code == 1, run
+    # the round the base moves in is read whole; the next one reads a delta
+    sb.on_base(".gitattributes", "")
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    sb.write("src/x.py", "x = 2\n")
+    sb.commit()
+    run = sb.judge({"general": result(9, improvements=["I1"], still_open=["I1"])})
+    assert run.code == 1, run
+    sb.write("src/x.py", "x = 3\n")
+    sb.commit()
+    assert sb.run("brief").code == 0
+    assert "+x = 3" in sb.stored("general", ext="delta.diff").read_text()
+
+
+def test_files_the_work_marks_generated_still_count_as_code(sb):
+    sb.write(".gitattributes", "src/** linguist-generated\n")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    first_round(sb, nits=True)
+    sb.write("src/x.py", "x = 2\n")
+    sb.write("README.md", "more\n")
+    sb.commit()
+    run = sb.run("brief")
+    assert run.code == 0 and run.last.startswith("Open: round 2"), run
+    assert "stop" not in sb.state() or not sb.state()["stop"]
+
+
 def test_a_moved_base_is_exempt_from_docs_only(sb):
     first_round(sb, nits=True)
     sb.on_base("OTHER.md", "from main\n")
@@ -452,6 +516,16 @@ def test_a_judge_to_10_loop_never_stops_early(sb):
     sb.change("NOTES.md", 2, tag="note")
     run = sb.run("brief")
     assert run.code == 0 and run.last.startswith("Open: round 2"), run
+
+
+def test_a_build_that_comes_to_touch_a_judge_to_10_path_never_stops_early(sb):
+    sb.on_base("CLAUDE.md", "Judge to 10: `secret.py`\n")
+    sb.start_build()
+    assert sb.state()["scope"]["to"] == "cap"
+    sb.change("secret.py", 2, tag="late")
+    run = sb.judge({"general": result(9, improvements=[nit("I1")])})
+    assert run.code == 1 and run.last.startswith("Fix: 1 item"), run
+    assert sb.state()["scope"]["to"] == "ten"
 
 
 def test_a_project_turns_every_rule_off(sb):

@@ -4,6 +4,12 @@
 
 ### Added
 
+- The Write and Edit hook refuses a judge loop's `stop-report.md` written
+  before the loop passed `loop.py finish`, or one missing a follow-up issue
+  number: rule `loop.report`. Work a plan leaves out (`## Left out`) and a
+  builder's `- followup:` rows need an issue number before a loop ends done;
+  `loop.py leftovers` only lists, and `--file` (with `--one`, one checklist
+  issue) files.
 - `bash-guard.py` warns, without blocking, on waiting loops (sleep and
   polling loops) and names the foreground alternative: rule
   `wait.poll-loop`, four new `if` entries (`sleep`, `while`, `until`, `for`)

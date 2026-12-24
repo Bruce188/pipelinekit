@@ -225,7 +225,7 @@ def test_a_small_change_keeps_one_judge_every_round(sb):
     assert [r["panel"] for r in rounds] == ["single", "single"]
     assert [list(r["scores"]) for r in rounds] == [["general"], ["general"]]
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
-    assert card[1].startswith("r2: average 9.0 (gain +0.00) | general 9 changes")
+    assert card[1].startswith("r2: average 9.0 (gain +0.00) | general 9 delta")
 
 
 def test_six_roles_a_judges_line_chose_keep_their_judges_every_round(sb):
@@ -250,7 +250,7 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
     assert card[0].startswith("r1 (full panel): average 9.0 | correctness 9 full")
     assert card[1].startswith(
-        "r2 (combined panel): average 9.0 | correctness+tests 9 changes"
+        "r2 (combined panel): average 9.0 | correctness+tests 9 delta"
     )
     data = json.loads(sb.run("status", "--json").out)
     assert [r["panel"] for r in data["scores"]] == ["full", "combined"]
@@ -263,8 +263,8 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     assert sb.run("brief").code == 0
     shown = [line for line in sb.run("status").lines if line.startswith("Pending")]
     assert shown == [
-        "Pending round 3 (combined panel): correctness+tests changes on opus, "
-        "security+operations changes on opus, user-experience+scope changes on opus"
+        "Pending round 3 (combined panel): correctness+tests delta on opus, "
+        "security+operations delta on opus, user-experience+scope delta on opus"
     ]
 
 

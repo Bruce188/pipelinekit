@@ -16,8 +16,8 @@ from loop_modes import *
 # not the pages. Left out only in a repository that has docs-source/.
 DOCS_SOURCE = "docs-source"
 RENDERED = ("documentation/**/*.html", "documentation/search.json")
-# Written by a package manager, not by hand: left out like the files that
-# .gitattributes marks linguist-generated or -diff.
+# Written by a package manager, not by hand: kept in the hunks (a dependency
+# change is the security judge's to read), but not counted as growth.
 LOCKFILES = frozenset(
     (
         "Cargo.lock",
@@ -71,7 +71,7 @@ HUNKS_HEAD = (
     "The full diff: {full}"
 )
 GENERATED_LINE = "# Generated files left out (rendered from {source}/): {names}"
-MARKED_LINE = "# Lockfiles and files marked generated left out: {names}"
+MARKED_LINE = "# Files marked generated left out: {names}"
 TESTS_APART = "# Test files left out: the hunks are over {cap}; {where}"
 TESTS_WHERE = (
     "the judge of the tests reads them in {tests}, the other judges whose role "
@@ -130,15 +130,15 @@ def rendered(ctx, head):
     return ctx.git.code("cat-file", "-e", f"{head}:{DOCS_SOURCE}") == 0
 
 
-def marked_generated(ctx, head, names):
+def marked_generated(ctx, base, names):
     """The names .gitattributes marks linguist-generated or -diff, read from the
-    judged commit (from the checkout with a git older than 2.40)."""
+    judged base, so the work cannot hide its own lines; none with a git older
+    than 2.40. A sensitive path is never hidden."""
     out = set()
+    names = [n for n in names if not is_sensitive(n)]
     for i in range(0, len(names), ATTR_BATCH):
         args = ("-z", "linguist-generated", "diff", "--", *names[i : i + ATTR_BATCH])
-        proc = ctx.git.run("check-attr", "--source", head, *args, ok=None)
-        if proc.returncode:
-            proc = ctx.git.run("check-attr", *args, ok=None)
+        proc = ctx.git.run("check-attr", "--source", base, *args, ok=None)
         if proc.returncode:
             return out
         fields = os.fsdecode(proc.stdout).split("\0")
@@ -149,17 +149,22 @@ def marked_generated(ctx, head, names):
     return out
 
 
-def generated_names(ctx, base, head):
-    """(the rendered pages, the lockfiles and marked files) of base..head."""
+def generated_names(ctx, base, head, attrs=None):
+    """(the rendered pages, the marked files) of base..head; the marks are read
+    from attrs, the judged base, when given, else from base. A lockfile is never
+    one of the marked files."""
     pages = []
     if rendered(ctx, head):
         globs = [f":(glob){glob}" for glob in RENDERED]
         pages = diff_names(ctx, base, head, globs)
     shown = set(pages)
     rest = [n for n in diff_names(ctx, base, head, (".",)) if n not in shown]
-    marked = marked_generated(ctx, head, rest)
-    others = [n for n in rest if n.rsplit("/", 1)[-1] in LOCKFILES or n in marked]
-    return pages, others
+    marked = marked_generated(ctx, attrs or base, rest)
+    return pages, [n for n in rest if n in marked and not is_lockfile(n)]
+
+
+def is_lockfile(name):
+    return name.rsplit("/", 1)[-1] in LOCKFILES
 
 
 def kept_specs(ctx, base, head, left=None):
@@ -170,11 +175,12 @@ def kept_specs(ctx, base, head, left=None):
 
 class Hunks:
     """The diff of base..head with five lines of context, without generated
-    files and the lines that only moved, as one block per file."""
+    files and the lines that only moved, as one block per file. attrs is the
+    judged base the generated-file marks are read from (generated_names)."""
 
-    def __init__(self, ctx, base, head, full):
+    def __init__(self, ctx, base, head, full, attrs=None):
         self.full = full
-        self.pages, self.marked = generated_names(ctx, base, head)
+        self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
         body = ctx.git.capped(
             "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
@@ -203,22 +209,28 @@ class Hunks:
         out = self.head() + b"".join(data for _, data in self.blocks)
         return out + DIFF_CUT if self.over else out
 
-    def capped(self, blocks, *notes):
+    def capped(self, blocks, *notes, then=()):
         """The head and the blocks that fit under the cap, in their order: a block
         that does not fit is passed over for the ones after it, and the first one
-        passed over fills the room left, cut at a line. The cut line names every
-        file passed over."""
+        passed over fills the room left, cut at a line. The blocks of then come
+        after: only when every block of blocks fits, laid out the same way. The cut
+        line names every file passed over."""
         out, left = bytearray(self.head(*notes)), []
         room = HUNKS_CAP - CUT_ROOM
-        for path, data in blocks:
-            if len(out) + len(data) <= room:
-                out += data
-            else:
-                left.append((path, data))
+        for group in (blocks, then):
+            if left:
+                left += group
+                continue
+            for path, data in group:
+                if len(out) + len(data) <= room:
+                    out += data
+                else:
+                    left.append((path, data))
+            if left:
+                part = left[0][1][: max(room - len(out), 0)]
+                out += part[: part.rfind(b"\n") + 1]
         if not left:
             return bytes(out)
-        part = left[0][1][: max(room - len(out), 0)]
-        out += part[: part.rfind(b"\n") + 1]
         names = names_text([path for path, _ in left])
         cut = HUNKS_CUT.format(cap=size_text(HUNKS_CAP), names=names, full=self.full)
         return bytes(out + cut.encode())
@@ -238,8 +250,8 @@ def cut_kinds(hunks, final, where):
     apart = TESTS_APART.format(cap=size_text(HUNKS_CAP), where=where)
     return {
         "code": hunks.capped(code, apart),
-        "tests": hunks.capped(tests + code, TESTS_FIRST),
-        "mixed": hunks.capped(code + tests, CODE_FIRST),
+        "tests": hunks.capped(tests, TESTS_FIRST, then=code),
+        "mixed": hunks.capped(code, CODE_FIRST, then=tests),
     }
 
 
@@ -293,14 +305,16 @@ def hunks_line(st, rel, judge):
     return f"The changed hunks, moved lines left out: {rel}/{name}{note}"
 
 
-def write_delta(loop, role, n):
+def write_delta(loop, role, n, base=None):
     """The delta of a changes judge: since the last round that read its roles;
-    for a build, its hunks, cut and split as the round's are."""
+    for a build, its hunks, cut and split as the round's are, with the marks of
+    base, the round's merge base."""
     st = loop.st
     m = last_seen(st, role)
     if loop.kind == "build":
         full = f"{loop.rel}/judge/r{n}.diff"
-        hunks = Hunks(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD", full)
+        since = st["rounds"][m - 1]["commit"]
+        hunks = Hunks(loop.ctx, since, "HEAD", full, base)
         kinds = cut_kinds(hunks, bool(st.get("final")), DELTA_WHERE)
         data = kinds.get(hunks_kind(role), kinds["code"])
     else:

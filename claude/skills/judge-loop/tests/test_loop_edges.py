@@ -317,6 +317,7 @@ def test_every_option_has_help():
 def test_a_blank_reason_moves_no_folder(sb):
     one_round(sb)
     sb.filed()
+    sb.published("#99")
     assert sb.run("abandon", "--note", "again").code == 0
     run = sb.run("skip", "--reason", " ", "--user-ok")
     assert run.code == 2, run
@@ -479,6 +480,7 @@ def test_the_exclude_line_is_added_when_another_rule_ignores_the_folder(sb):
     if not path.is_absolute():
         path = Path(os.getcwd()) / path
     assert path.read_text().splitlines().count("docs/loops/") == 1
+    sb.published()
     assert sb.run("abandon", "--note", "again").code == 0
     sb.change("app.py", 5)
     assert sb.run("start", "build").code == 0
@@ -511,6 +513,7 @@ def test_skip_sees_the_open_build_of_a_plan_loop(sb):
 
 def test_a_loop_started_again_with_the_plan_loop_stays_with_its_branch(sb):
     sb.start_build()
+    sb.published()
     assert sb.run("abandon", "--note", "forgot the plan loop").code == 0
     plan_stage(sb)
     sb.change("app.py", 5)

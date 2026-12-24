@@ -80,7 +80,7 @@ def test_messages_walk_a_build_loop(sb):
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (
-        "Round 2 of 3: average 10.0 (round before: 9.0); general 10 changes, read full "
+        "Round 2 of 3: average 10.0 (round before: 9.0); general 10 delta, read full "
         "win H risk L"
     )
     assert run.code == 0
@@ -140,6 +140,7 @@ def test_the_five_outcome_lines_in_full(sb):
     )
     sb.git("checkout", "-q", "-b", "feat/4-w", "main")
     sb.start_build(rel="d.py")
+    sb.published()
     run = sb.run(
         "abandon", "--note", "dropped", "--kind", "build", "--name", "feat-4-w"
     )

@@ -64,8 +64,12 @@ def check_report(path: str, cwd: str, tool_input: dict) -> str | None:
 
         if report_allowed(target, tool_input):
             return None
-    except Exception:
-        return "cannot check the loop report, run loop.py finish"
+    except Exception as exc:
+        name = type(exc).__name__  # logged by main() with the refusal
+        return (
+            f"cannot check the loop report ({name}); run loop.py finish, or /kit "
+            "if the helper is missing"
+        )
     return "run loop.py finish and keep every follow-up issue number in the report"
 
 

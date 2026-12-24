@@ -887,6 +887,7 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     sb.git("commit", "-q", "-am", "feat: more")
     done = loop(sb, "start", "build")
     assert done.returncode == 0, done.stdout + done.stderr
+    sb.git("push", "-q")
     done = loop(sb, "abandon", "--note", "not needed")
     assert done.returncode == 0, done.stdout + done.stderr
     assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
@@ -1072,6 +1073,15 @@ def test_follow_ups_can_link_to_issues_in_this_repository(sb, host):
     sb.state(pr=sb.pr(body=body.replace(host, host.replace(".", "-"))))
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
     sb.state(pr=sb.pr(body=body))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_one_checklist_issue_for_every_follow_up_links_the_loop(stopped):
+    sb = stopped
+    listed(sb, 101)
+    ok(loop(sb, "leftovers", "--file", "--one"))
+    ok(loop(sb, "finish"))
+    assert record(sb)["finished"]["issues"] == [101]
     assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
 
 

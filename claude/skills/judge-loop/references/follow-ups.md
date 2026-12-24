@@ -34,13 +34,12 @@ answer.
   For unanswered questions and owner rows, `brief`, `abandon` and `finish` check
   that the signed-in GitHub user (`@me`) is an assignee of the issue. If gh
   cannot verify the assignment, the command exits 3.
-- `abandon` exits 3 while any follow-up has no issue.
-- `finish` exits 3 while any follow-up has no issue, and, for a build, while a
-  branch of the loop (its own and the other branches of its stack) is not
-  pushed, has commits not pushed, or has no open or merged pull request (a
-  branch with a merged pull request passes, also when its remote branch is
-  deleted), and while gh cannot find a recorded issue number. A gh that cannot
-  answer counts as no pull request. Without a remote no branch is checked; with
+- `abandon` and `finish` exit 3 while any follow-up has no issue, and, for a
+  build, while a branch of the loop (its own and the other branches of its
+  stack) is not pushed, has commits not pushed, or has no open or merged pull
+  request (a branch with a merged pull request passes, also when its remote
+  branch is deleted). `finish` also exits 3 while gh cannot find a recorded
+  issue number. A gh that cannot answer counts as no pull request. Without a remote no branch is checked; with
   a remote off GitHub only the push is.
 - `start build --plan-loop` checks the current follow-ups against the plan's
   last successful `finish`. A failed recheck revokes that result.
@@ -60,9 +59,9 @@ the kinds and every judge tags each item `"owner_kind"`: one of them, or
 `"none"`; `save` refuses an item without the tag. When the loop ends below 10
 (its budget or an early stop), or at 10 with improvements left:
 
-- No open item of a named kind: the stop report says `No open item waits for
-  the owner`, each open item becomes an issue as above, and the pull request
-  merges like any other.
+- No open item of a named kind: the closing line of `round` says `No open
+  item waits for the owner`, each open item becomes an issue as above, and
+  the pull request merges like any other.
 - An open item of a named kind, or a later item of one not settled yet: the
   stop report and `finish` name the item and its kind, `finish` records it
   (`finished.waits` in the state), and the ship `judged` gate fails and asks
@@ -92,9 +91,12 @@ number on their own line:
 - In a plan's `## Left out` section, give each entry its own line and add
   `(#N)` once its issue is open. Each bullet or numbered item starts a new
   entry even when indented. Other indented lines continue the entry above.
-  `None.` passes. If all judges give 10 while an entry has no number, the
-  plan stays open. `round` names each such entry and exits 1. Add the numbers,
-  then run `brief` to have the changed plan judged again.
+  `None.` (or `Nothing is left out.`) passes; fenced code blocks are skipped.
+  If all judges give 10 while an entry has no number, the plan stays open:
+  `round` names each such entry and exits 1. Open the issues, add `(#N)` to
+  each line of `plan.md` and change nothing else, then run `round` again: it
+  ends the plan done without a new wave (`brief` refuses, as nothing needs
+  judging). A plan changed beyond the numbers is judged again with `brief`.
 - A builder's side finding (a check it could not run, an unrelated failing
   test, a bug next to the change): a row `- followup: <what> (#N)` in the build
   loop's `changes.md`. A round that would end the loop done while a row has no
@@ -104,9 +106,15 @@ number on their own line:
 The first builder works before `start build` makes the loop folder, so it
 lists its rows in its answer; add them to `changes.md` after `start build`.
 
-A loop that ends at its budget names such lines; `finish` exits 3 on a loop that ended at its budget or was accepted while a
-line or row has no number; for a plan it reads the plan that was judged
-(`plan.r<N>.md`), so an unfiled plan cannot be built. The heading may be at
+A loop that ends at its budget names such lines, and so does `status`
+(`unfiled` in `--json`). `finish` exits 3 on a loop that ended at its budget or
+was accepted while a line or row has no number; `leftovers --file` then opens
+the issues and adds `(#N)` to each line. For a plan, `finish` reads `plan.md`
+while it differs from the judged copy only by `(#N)` marks, and the judged
+copy (`plan.r<N>.md`) otherwise, so an unfiled plan cannot be built. Each
+number on a line is a follow-up like the others: `finish` lists it in the
+report, checks it with gh, and a build after the plan lists it in its pull
+request. The heading may be at
 any level and carry more words (`### Left out (later)`). A row can start
 directly with `followup:` or use a bullet or number. It can also be indented,
 use bold or spell it `follow-up`. A plan held at its last round gets one more
@@ -115,12 +123,18 @@ round, as only the numbers are missing.
 On any branch, `status` prints `plan <name>: judged, not built` for each plan
 that ended done, at its budget or accepted and has no build. The reminder
 also appears when several loops are open and `status` asks which one to show.
-`start build --plan-loop <name>` removes the line.
+`start build --plan-loop <name>` removes the line (`unbuilt_plans` in
+`status --json`); a plan that will not be built is dropped with `loop.py
+abandon --kind plan --name <name> --note <why>`.
 
 ## Filing
 
-After the loop ends, `loop.py leftovers` opens one issue per follow-up with
-`gh issue create`. Use `--dir` to export files only. The title and body start
+`loop.py leftovers` lists the follow-ups; `leftovers --file` opens one issue
+per follow-up with `gh issue create`, in the repository of the remote
+(`--repo`). Use `--dir` to export files only. With more than ten follow-ups,
+ask the user once whether to file them as one checklist issue
+(`leftovers --file --one`). After filing, give each issue a title in your own
+words with `gh issue edit N --title`. The title and body start
 with `Follow-up of #N`, where N comes from the plan name (`395-demo`) or
 branch (`feat/395-demo`). The helper copies the parent issue's labels and
 assigns questions and owner rows to `@me`. It stops with the list if it
@@ -143,6 +157,6 @@ issues from the plan the build follows. `loop.py finish` names any missing
 numbers and exits 3 so you can update the body and retry. A plan needs no PR.
 
 On success, `finish` records the numbers in the state and writes the closing
-report to `stop-report.md` in the loop folder. `abandon` writes the report
-without requiring a PR. The Write and Edit hook checks the current loop
+report to `stop-report.md` in the loop folder. `abandon` writes it after the
+same checks; a plan needs no PR there either. The Write and Edit hook checks the current loop
 and blocks changes that leave out a follow-up number.

@@ -854,6 +854,7 @@ def exclude_count(sb):
 def test_the_exclude_line_is_added_once(sb):
     sb.start_build()
     assert exclude_count(sb) == 1
+    sb.published()
     assert sb.run("abandon", "--note", "again").code == 0
     sb.change("app.py", 5)
     assert sb.run("start", "build").code == 0
