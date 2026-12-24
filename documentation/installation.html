@@ -707,7 +707,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <tr>
 <td><code>CLAUDE_HOME</code></td>
 <td><code>~/.claude</code></td>
-<td>Install target. <code>~/.claude</code> is taken as it is, also when your home folder's path holds a space. Another target must be an absolute path of letters, digits and <code>. _ / @ + -</code> only; the installer refuses any other before it changes anything. Another target is written into the <code>ask</code> rules in its <code>settings.json</code> that guard the kit's files (<code>~/...</code> for a folder below your home, <code>//...</code> for one elsewhere) and into the <code>judge-loop</code> and <code>ship</code> skills; see <a href="#the-judge-loop">The judge loop</a></td>
+<td>Install target. <code>~/.claude</code> is taken as it is, also when your home folder's path holds a space. Another target must be an absolute path of letters, digits and <code>. _ / @ + -</code> only; the installer refuses any other before it changes anything. Another target is written into the <code>ask</code> rules in its <code>settings.json</code> that guard the kit's files (<code>~/...</code> for a folder below your home, <code>//...</code> for one elsewhere) and into the <code>judge-loop</code> and <code>ship</code> skills; see <a href="#the-judge-loop">The judge loop</a>. In another target, a <code>~/.claude</code> rule an earlier install wrote is replaced by the rule for this home; any other <code>~/.claude</code> rule is kept, and the installer names each. A target that is a link, the default <code>~/.claude</code> too, also gets the <code>ask</code> rules for the folder it resolves to</td>
 </tr>
 <tr>
 <td><code>USER_NAME</code>, <code>USER_EMAIL</code></td>
@@ -717,7 +717,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <tr>
 <td><code>SERENA_REF</code></td>
 <td>pinned SHA</td>
-<td>serena commit to install</td>
+<td>serena commit the installer installs when it installs or upgrades serena. It keeps a serena on <code>PATH</code> that takes <code>--agent-interface</code>; move that one to another commit with <code>uv tool install --force git+https://github.com/oraios/serena@&lt;sha&gt;</code></td>
 </tr>
 <tr>
 <td><code>SERENA_ALLOW_ROLLING=1</code></td>

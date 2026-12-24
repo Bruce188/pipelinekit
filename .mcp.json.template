@@ -1,6 +1,6 @@
 {
   "_comment": "Copy to <your-project>/.mcp.json. The serena ref is pinned to a commit SHA; keep it pinned, never @main (see _serena_pin_note).",
-  "_security_note": "git+https without a pinned ref allows upstream takeover to execute arbitrary code via uvx. Replace 'main' with a known-good commit hash.",
+  "_security_note": "git+https without a pinned ref allows upstream takeover to execute arbitrary code via uvx. Keep the ref pinned to a commit SHA, never main.",
   "mcpServers": {
     "context7": {
       "type": "stdio",
@@ -10,7 +10,7 @@
         "@upstash/context7-mcp"
       ]
     },
-    "_serena_pin_note": "Pinned to oraios/serena @ 5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc. Refresh the pin (and re-run install.sh with SERENA_REF=<new sha>) when upgrading. This project-scope entry takes precedence over the user-scope registration written by scripts/install.sh.",
+    "_serena_pin_note": "Pinned to oraios/serena @ 5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc. When upgrading, refresh the pin and run uv tool install --force git+https://github.com/oraios/serena@<new sha>: SERENA_REF applies only when install.sh installs or upgrades serena, and it keeps a serena on PATH that takes --agent-interface. This project-scope entry takes precedence over the user-scope registration written by scripts/install.sh.",
     "serena": {
       "type": "stdio",
       "command": "uvx",

@@ -35,7 +35,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 | Piece | Where | What it does |
 |------|-------|--------------|
-| `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. Holds in bypass mode |
+| `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. serena's `serena_repl` tool (`mcp__serena__serena_repl`), which runs arbitrary Python, is denied too. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
@@ -227,7 +227,7 @@ has no `win`, `risk` or `answers` and is no score.
 |----------|---------|---------|
 | `CLAUDE_HOME` | `~/.claude` | Install target. Another target is written into the `judge-loop` and `ship` skills so that they find `loop.py`; use an absolute path of letters, digits and `._/@+-` |
 | `USER_NAME` / `USER_EMAIL` | git config | Identity written into `CLAUDE.md` |
-| `SERENA_REF` | pinned SHA | serena commit to install |
+| `SERENA_REF` | pinned SHA | serena commit the installer installs when it installs or upgrades serena. It keeps a serena on `PATH` that takes `--agent-interface`; move that one to another commit with `uv tool install --force git+https://github.com/oraios/serena@<sha>` |
 | `CLAUDE_INSTALL_SKIP_SERENA=1` | unset | Same as `--no-serena` |
 | `PIPELINEKIT_GIT_HOOKS=1` / `0` | ask (no if not a terminal) | Same as `--git-hooks` / `--no-git-hooks` |
 
@@ -351,6 +351,8 @@ for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks
 python3 -m pytest claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests \
   claude/skills/judge-loop/tests claude/skills/garden/tests
 bash tests/test_install.sh
+bash tests/test_install_serena.sh
+bash tests/test_install_edges.sh
 bash claude/skills/docs-writer/tests/test_render.sh
 bash claude/skills/docs-writer/tests/test_richness_threshold.sh
 ```

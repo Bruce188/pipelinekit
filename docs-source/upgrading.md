@@ -123,8 +123,8 @@ In a Claude Code session, `/kit` gives the same report.
 
 The installer pins serena 2.1.0. It keeps the serena on your `PATH` when
 `serena start-mcp-server --help` names `--agent-interface`, the option the kit
-registers it with. Any other serena (a 1.x, a 2.0 without that option, or one
-whose `serena --version` names no version) it reinstalls over the old one with
+registers it with. Any other serena (a 1.x, or a 2.0 without that option) it
+reinstalls over the old one with
 `uv tool install` and says so. Without `uv` it warns once: install `uv`, then
 run the upgrade command it prints, and run the installer again. A serena it
 could not upgrade stays registered without `--agent-interface tools`. So does

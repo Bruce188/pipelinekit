@@ -63,9 +63,9 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 |-----------------|---------|---------|
 | `--no-serena` / `CLAUDE_INSTALL_SKIP_SERENA=1` | off | Skip installing and registering serena |
 | `--git-hooks` / `--no-git-hooks` / `PIPELINEKIT_GIT_HOOKS=1\|0` | ask | Set, or skip setting, the global `core.hooksPath` without a prompt |
-| `CLAUDE_HOME` | `~/.claude` | Install target. `~/.claude` is taken as it is, also when your home folder's path holds a space. Another target must be an absolute path of letters, digits and `. _ / @ + -` only; the installer refuses any other before it changes anything. Another target is written into the `ask` rules in its `settings.json` that guard the kit's files (`~/...` for a folder below your home, `//...` for one elsewhere) and into the `judge-loop` and `ship` skills; see [The judge loop](#the-judge-loop) |
+| `CLAUDE_HOME` | `~/.claude` | Install target. `~/.claude` is taken as it is, also when your home folder's path holds a space. Another target must be an absolute path of letters, digits and `. _ / @ + -` only; the installer refuses any other before it changes anything. Another target is written into the `ask` rules in its `settings.json` that guard the kit's files (`~/...` for a folder below your home, `//...` for one elsewhere) and into the `judge-loop` and `ship` skills; see [The judge loop](#the-judge-loop). In another target, a `~/.claude` rule an earlier install wrote is replaced by the rule for this home; any other `~/.claude` rule is kept, and the installer names each. A target that is a link, the default `~/.claude` too, also gets the `ask` rules for the folder it resolves to |
 | `USER_NAME`, `USER_EMAIL` | your global git identity; without one, your login name and no email | Identity written into `CLAUDE.md` |
-| `SERENA_REF` | pinned SHA | serena commit to install |
+| `SERENA_REF` | pinned SHA | serena commit the installer installs when it installs or upgrades serena. It keeps a serena on `PATH` that takes `--agent-interface`; move that one to another commit with `uv tool install --force git+https://github.com/oraios/serena@<sha>` |
 | `SERENA_ALLOW_ROLLING=1` | off | Allow `SERENA_REF=main` (not recommended) |
 
 ## The judge loop

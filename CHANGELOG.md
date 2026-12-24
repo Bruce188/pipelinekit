@@ -83,6 +83,11 @@
 - `install.sh` makes those backups, and moves an own `frontend-design` folder
   or agent with a kit name, before it copies any kit file: an install that
   stops because it cannot move one has copied nothing of the kit.
+- `install.sh` refuses, at the start and before it changes anything, another
+  `CLAUDE_HOME` that is not an absolute path of letters, digits and `._/@+-`
+  (a relative one, or one with a space); it used to warn and leave the
+  `judge-loop` skill as it was. `/kit` measures the size of the `judge-loop`
+  and `ship` skills as the kit ships them.
 
 ### Fixed
 
@@ -98,8 +103,9 @@
   and config in `settings.json` now name that home (`~/...` below your home,
   `//...` elsewhere) instead of `~/.claude`. A reinstall replaces the
   `~/.claude` rules its manifest says an earlier install wrote there, and
-  keeps and names any other, which may be your own. A home that is a link
-  gets the same rules for the folder it resolves to.
+  keeps and names any other, which may be your own. A home that is a link,
+  the default `~/.claude` too, also gets those rules for the folder it
+  resolves to.
 
 ## 0.1.0 — 2026-11-03
 
@@ -331,8 +337,7 @@ kit used to ship, so those parts are gone.
   work creates or makes longer as an item.
 - Installed into another `CLAUDE_HOME` that is an absolute path of letters,
   digits and `._/@+-`, the skill names `loop.py` by that path, right after the
-  copy; the installer refuses any other home before it changes anything, and
-  `/kit` measures the skill's size as the kit ships it.
+  copy; for any other home the installer warns and leaves the skill as it is.
 - `round` heads the fix list `Items to fix:`; the order to fix in (blocking
   items first, then the printed order) is in the fix prompts and the agent
   files.
