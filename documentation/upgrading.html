@@ -769,8 +769,8 @@ are left.</p>
 
 <p>In a Claude Code session, <code>/kit</code> gives the same report.</p>
 <h2 id="serena-2">serena 2</h2>
-<p>The installer pins serena 2.1.0. When it finds a serena 1.x on your <code>PATH</code>, it
-reinstalls it over the old one with <code>uv tool install</code> and says so; without <code>uv</code>
+<p>The installer pins serena 2.1.0. When it finds a serena 1.x on your <code>PATH</code>, or
+one whose <code>serena --version</code> names no version, it reinstalls it over the old one with <code>uv tool install</code> and says so; without <code>uv</code>
 it warns and prints the command to run. A serena it could not upgrade stays registered in the
 1.x form. So does a serena 1.x that <code>uv</code> did not install (with pip or pipx, say)
 in a folder that comes before <code>uv</code>'s on your <code>PATH</code>: the installer names it and
@@ -792,8 +792,12 @@ serena and starts that migration. Pin it as <code>.mcp.json.template</code> does
 <p>The kit registers serena with <code>--agent-interface tools</code>: one MCP tool per
 operation, as in 1.x. A new serena 2 config defaults to the <code>REPL</code> interface,
 whose <code>serena_repl</code> tool runs Python inside the MCP server, where neither
-<code>bash-guard.py</code> nor the sandbox sees it. An <code>agent_interface:</code> line in a
-project's <code>.serena/project.yml</code> still overrides the flag for that project.</p>
+<code>bash-guard.py</code> nor the sandbox sees it. The flag sets serena's global
+setting only. An <code>agent_interface:</code> line in a project's <code>.serena/project.yml</code>
+comes first, so a repository you clone with <code>agent_interface: REPL</code> in that
+file gets <code>serena_repl</code> when Claude Code starts in it, even before serena knows
+the project. The kit does not check that file: look at it before you start
+Claude Code in a repository you did not write.</p>
 <h2 id="file-size-limit">File size limit</h2>
 <p>The global <code>pre-commit</code> hook now refuses a commit that adds a hand-written
 file over 1,500 lines or 50,000 bytes, or that takes a file past that, in

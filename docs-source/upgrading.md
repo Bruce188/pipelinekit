@@ -121,8 +121,8 @@ In a Claude Code session, `/kit` gives the same report.
 
 ## serena 2
 
-The installer pins serena 2.1.0. When it finds a serena 1.x on your `PATH`, it
-reinstalls it over the old one with `uv tool install` and says so; without `uv`
+The installer pins serena 2.1.0. When it finds a serena 1.x on your `PATH`, or
+one whose `serena --version` names no version, it reinstalls it over the old one with `uv tool install` and says so; without `uv`
 it warns and prints the command to run. A serena it could not upgrade stays registered in the
 1.x form. So does a serena 1.x that `uv` did not install (with pip or pipx, say)
 in a folder that comes before `uv`'s on your `PATH`: the installer names it and
@@ -148,8 +148,12 @@ serena and starts that migration. Pin it as `.mcp.json.template` does.
 The kit registers serena with `--agent-interface tools`: one MCP tool per
 operation, as in 1.x. A new serena 2 config defaults to the `REPL` interface,
 whose `serena_repl` tool runs Python inside the MCP server, where neither
-`bash-guard.py` nor the sandbox sees it. An `agent_interface:` line in a
-project's `.serena/project.yml` still overrides the flag for that project.
+`bash-guard.py` nor the sandbox sees it. The flag sets serena's global
+setting only. An `agent_interface:` line in a project's `.serena/project.yml`
+comes first, so a repository you clone with `agent_interface: REPL` in that
+file gets `serena_repl` when Claude Code starts in it, even before serena knows
+the project. The kit does not check that file: look at it before you start
+Claude Code in a repository you did not write.
 
 ## File size limit
 

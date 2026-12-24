@@ -105,6 +105,8 @@ home e "1.5.4.dev0" fail
 run_install
 grep -qF '[install][warn] serena upgrade failed' "$H/err" ||
   { echo "test_install_serena: no warning for the failed upgrade" >&2; cat "$H/out" >&2; exit 1; }
+grep -qxF "[install][warn] serena 1.5.4.dev0 is older than 2: registering it without --agent-interface tools. Upgrade it (uv tool install --force git+https://github.com/oraios/serena@$REF) and run the installer again" "$H/err" ||
+  { echo "test_install_serena: no upgrade command after the failed upgrade" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (e)" "$OLD" "$(registered)"
 
 # (f) A serena that names no version: registered in the 1.x form, with a warning.
@@ -115,6 +117,26 @@ run_install
 grep -qF '[install][warn] could not read the version of' "$H/err" ||
   { echo "test_install_serena: no warning for an unknown version" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (f)" "$OLD" "$(registered)"
+
+# (i) A serena that names no version, with uv: upgraded to the pin, as it may
+# be a serena 1.x, and registered with the tools interface.
+home i "" ok
+printf '#!/bin/sh\nexit 2\n' >"$H/bin/serena"
+chmod +x "$H/bin/serena"
+run_install
+expect "uv call (i)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
+grep -qxF "[install] $H/bin/serena names no version, so it may be a serena 1.x; upgrading to $REF" "$H/out" ||
+  { echo "test_install_serena: no line about upgrading a serena without a version" >&2; cat "$H/out" >&2; exit 1; }
+expect "registration (i)" "$NEW" "$(registered)"
+
+# (j) The same serena in a folder before uv's: still first on PATH after the
+# upgrade, named in a warning, and registered in the 1.x form.
+home j "" ok
+mkdir "$H/old" && printf '#!/bin/sh\nexit 2\n' >"$H/old/serena" && chmod +x "$H/old/serena"
+DIRS="$H/old:$H/bin" run_install
+grep -qxF "[install][warn] serena is still first on PATH ($H/old/serena) after the upgrade: registering it without --agent-interface tools. uv put serena 2 in $H/bin; put that folder first on PATH or remove the older serena, then run the installer again" "$H/err" ||
+  { echo "test_install_serena: no warning naming the unversioned serena still first on PATH" >&2; cat "$H/out" >&2; exit 1; }
+expect "registration (j)" "$OLD" "$(registered)"
 
 # (g) A serena 1.x that uv did not install (pip, pipx) in a folder after uv's
 # on PATH: after the upgrade, the serena 2 that uv put first is registered.
