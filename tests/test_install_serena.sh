@@ -117,9 +117,9 @@ home b "1.5.4.dev0" ok
 echo '{"keep": 1}' >"$H/.claude.json"
 run_install
 expect "uv call (b)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
-grep -qxF "[install] serena 1.5.4.dev0 cannot read the .serena/project.yml files that serena 2 writes; upgrading to serena 2.1.0 ($REF)" "$H/out" ||
+grep -qxF "[install] serena 1.5.4.dev0 has no --agent-interface option; upgrading to serena 2.1.0 ($REF)" "$H/out" ||
   { echo "test_install_serena: no line about the upgrade" >&2; cat "$H/out" >&2; exit 1; }
-grep -qF 'serena 1.x cannot read them afterwards' "$H/out" ||
+grep -qF 'a serena before 1.7.0 cannot read them afterwards' "$H/out" ||
   { echo "test_install_serena: no note that the project files move one way" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (b)" "$NEW" "$(registered)"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["keep"] == 1' "$H/.claude.json"
@@ -141,7 +141,7 @@ run_install
 expect "uv call (l)" "tool install --force --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
 grep -qxF "[install] serena 2.0.0 has no --agent-interface option; upgrading to serena 2.1.0 ($REF)" "$H/out" ||
   { echo "test_install_serena: no line about upgrading a serena 2 without the option" >&2; cat "$H/out" >&2; exit 1; }
-if grep -qF 'serena 1.x cannot read them afterwards' "$H/out"; then
+if grep -qF 'a serena before 1.7.0 cannot read them afterwards' "$H/out"; then
   echo "test_install_serena: the note on project files for a serena 2" >&2; exit 1
 fi
 expect "registration (l)" "$NEW" "$(registered)"
@@ -157,7 +157,7 @@ expect "registration (m)" "$OLD" "$(registered)"
 # the upgrade command, and the 1.x form, which that serena can start.
 home d "1.5.4.dev0" none
 run_install
-grep -qxF "[install][warn] serena 1.5.4.dev0 cannot read the .serena/project.yml files that serena 2 writes; registering it without --agent-interface tools. Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then upgrade serena (uv tool install --force git+https://github.com/oraios/serena@$REF) and run the installer again" "$H/err" ||
+grep -qxF "[install][warn] serena 1.5.4.dev0 has no --agent-interface option; registering it without --agent-interface tools. Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then upgrade serena (uv tool install --force git+https://github.com/oraios/serena@$REF) and run the installer again" "$H/err" ||
   { echo "test_install_serena: no warning naming uv and the upgrade command" >&2; cat "$H/out" >&2; exit 1; }
 [ "$(grep -c '^\[install\]\[warn\] serena' "$H/err")" -eq 1 ] ||
   { echo "test_install_serena: more than one warning for one serena 1.x" >&2; cat "$H/err" >&2; exit 1; }
@@ -168,7 +168,7 @@ home e "1.5.4.dev0" fail
 run_install
 grep -qF '[install][warn] serena upgrade failed' "$H/err" ||
   { echo "test_install_serena: no warning for the failed upgrade" >&2; cat "$H/out" >&2; exit 1; }
-grep -qxF "[install][warn] serena 1.5.4.dev0 cannot read the .serena/project.yml files that serena 2 writes; registering it without --agent-interface tools. Upgrade it (uv tool install --force git+https://github.com/oraios/serena@$REF) and run the installer again" "$H/err" ||
+grep -qxF "[install][warn] serena 1.5.4.dev0 has no --agent-interface option; registering it without --agent-interface tools. Upgrade it (uv tool install --force git+https://github.com/oraios/serena@$REF) and run the installer again" "$H/err" ||
   { echo "test_install_serena: no upgrade command after the failed upgrade" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (e)" "$OLD" "$(registered)"
 

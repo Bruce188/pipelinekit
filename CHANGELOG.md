@@ -68,7 +68,8 @@
 - serena is pinned at 2.1.0, also in `.mcp.json` and `.mcp.json.template`,
   and registered with `--agent-interface tools`. The installer upgrades a
   serena on `PATH` whose `start-mcp-server --help` does not name that option
-  (serena 1.x stops on a `.serena/project.yml` that serena 2 wrote). serena 2
+  (serena 1.x lacks it; one before 1.7.0 also stops on a
+  `.serena/project.yml` that serena 2 wrote). serena 2
   rewrites those files for good; see `docs-source/upgrading.md`. The kit's
   `settings.json` denies serena 2's `serena_repl` tool, which runs Python
   outside `bash-guard.py` and the sandbox.
@@ -90,7 +91,7 @@
 - `install.sh` leaves the skills' `tests/` folders in the checkout and installs
   only the skills' scripts executable, so no `SKILL.md` is, also from a
   checkout on a Windows drive.
-- A `CLAUDE_HOME` with a space in its path: the installer and `/kit` read
+- A home folder with a space in its path: the installer and `/kit` read
   the hook commands whole instead of stopping at the space, so the install
   passes verify and a second install no longer wires every hook twice.
 - Another `CLAUDE_HOME`: the `ask` rules that guard the kit's settings, hooks
@@ -330,7 +331,8 @@ kit used to ship, so those parts are gone.
   work creates or makes longer as an item.
 - Installed into another `CLAUDE_HOME` that is an absolute path of letters,
   digits and `._/@+-`, the skill names `loop.py` by that path, right after the
-  copy; for any other home the installer warns and leaves the skill as it is.
+  copy; the installer refuses any other home before it changes anything, and
+  `/kit` measures the skill's size as the kit ships it.
 - `round` heads the fix list `Items to fix:`; the order to fix in (blocking
   items first, then the printed order) is in the fix prompts and the agent
   files.

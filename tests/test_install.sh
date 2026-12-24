@@ -328,71 +328,19 @@ fi
 # Its path rules name it by its place below HOME.
 rules_name "$KH" \~/kit-home
 
-# A home the skills' Bash command patterns cannot hold (a space), or a relative one: a
-# warning, and the installed skill is the kit's own, naming ~/.claude.
-# The relative home does not pass verify (no hook starts from a relative
-# path), so the install is checked to run to its end; its exit code is in
-# ODD_RC.
-odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
-  ODD_RC=0
-  (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || ODD_RC=$?
-  grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
-    { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
-  grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skills can hold' "$T/$3.out" ||
-    { echo "test_install: no warning for the $3 home" >&2; exit 1; }
-  cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
-    { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
-  cmp -s "$REPO_ROOT/claude/skills/ship/SKILL.md" "$2/skills/ship/SKILL.md" ||
-    { echo "test_install: the ship skill was rewritten for the $3 home" >&2; exit 1; }
-}
-SH="$HOME/kit home"
-odd_home "$SH" "$SH" space
-# The home with a space installs (its last step is verify), installs again
-# without doubling a hook, and every hook it wires starts from its path.
-[ "$ODD_RC" -eq 0 ] || { echo "test_install: the install into a home with a space exited $ODD_RC" >&2; cat "$T/space.out" >&2; exit 1; }
-CLAUDE_HOME="$SH" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/space2.out" 2>&1 ||
-  { echo "test_install: a second install into a home with a space failed" >&2; cat "$T/space2.out" >&2; exit 1; }
-CLAUDE_HOME="$SH" bash "$REPO_ROOT/scripts/verify.sh" >"$T/space-verify.out" 2>&1 ||
-  { echo "test_install: verify failed for a home with a space" >&2; cat "$T/space-verify.out" >&2; exit 1; }
-# The self-check the installed kit runs, as /kit does, finds every hook: it
-# reads a command whole rather than up to the space.
-CLAUDE_HOME="$SH" python3 "$SH/skills/kit/check.py" --no-remote >"$T/space-check.out" 2>&1 &&
-  ! grep -qF 'hook command not found' "$T/space-check.out" ||
-  { echo "test_install: the installed self-check fails for a home with a space" >&2; cat "$T/space-check.out" >&2; exit 1; }
-python3 - "$SH" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
-import json, os, subprocess, sys
-home, tmpl = sys.argv[1:]
-d = json.load(open(f"{home}/settings.json"))
-t = json.load(open(tmpl))
-hs = [h for gs in d["hooks"].values() for g in gs for h in g["hooks"]]
-want = sum(len(g["hooks"]) for gs in t["hooks"].values() for g in gs)
-assert len(hs) == want, f"{len(hs)} hook entries, the template has {want}"
-for h in hs:
-    # "args" makes Claude Code spawn the command itself, without a shell.
-    assert "args" in h and h["command"].startswith(f"{home}/hooks/"), h["command"]
-    assert os.access(h["command"], os.X_OK), h["command"]
-(start,) = [h for g in d["hooks"]["SessionStart"] for h in g["hooks"]]
-# Run as Claude Code would for this home: no problem to report.
-env = dict(os.environ, CLAUDE_HOME=home)
-p = subprocess.run([start["command"], *start["args"]], input="{}", capture_output=True, text=True, env=env)
-assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
-PY
-# Its path rules name it, space and all.
-rules_name "$SH" \~/kit\ home
-odd_home rel-home "$T/rel-home" relative
-# A failed verification (the relative home) fails the install; the agents
-# were copied all the same, and the closing line still says how to load them.
-grep -qxF "Verification FAILED" "$T/relative.out" ||
-  { echo "test_install: the relative home passed verify" >&2; exit 1; }
-[ "$ODD_RC" -ne 0 ] || { echo "test_install: a failed verification exited 0 in the relative home" >&2; exit 1; }
-[ "$(tail -n 1 "$T/relative.out")" = \
-  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
-  { echo "test_install: no closing line after a failed verification in the relative home" >&2; exit 1; }
+# A home the skills' Bash command patterns cannot hold (a space), or a
+# relative one: refused with one line before anything is created.
+for h in "$HOME/kit home" rel-home; do
+  if (cd "$T" && CLAUDE_HOME="$h" bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/odd.out" 2>&1 ||
+    [ "$(grep -c 'nothing was changed' "$T/odd.out")" -ne 1 ] || [ -e "$h" ] || [ -e "$T/$h" ]; then
+    echo "test_install: the home '$h' was not refused" >&2; cat "$T/odd.out" >&2; exit 1
+  fi
+done
 
-# A home outside HOME, with a space: its path rules name it from the root (//).
+# A home outside HOME: its path rules name it from the root (//).
 # Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
 # the user's own stay.
-OU="$T/oh-user" OH="$T/oh home"
+OU="$T/oh-user" OH="$T/oh-home"
 mkdir -p "$OU" "$OH/pipelinekit"
 printf '{"settings": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)"]}}\n' >"$OH/pipelinekit/manifest.json"
 printf '{"permissions": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)", "Bash(mine *)"]}}\n' >"$OH/settings.json"
@@ -414,7 +362,7 @@ grep -qxF "[install]   replaced: Edit(~/.claude/settings.json) -> $new (the kit'
 
 # No USER and no global git identity, as in containers and cron jobs: the
 # install runs to its end, CLAUDE.md names the login name, and the self-check
-# is healthy. Without a login name either (a uid with no passwd entry), it
+# is healthy (no [warn] or [fail] line). Without a login name either (a uid with no passwd entry), it
 # still finishes and says the name is missing.
 no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or identity
   NU="$T/$1"
@@ -424,7 +372,8 @@ no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or iden
     PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/$1.out" 2>&1 ||
     { echo "test_install: the install without USER ($1) failed" >&2; cat "$T/$1.out" >&2; exit 1; }
   env -u USER -u LOGNAME HOME="$NU" CLAUDE_HOME="$NU/.claude" \
-    python3 "$NU/.claude/skills/kit/check.py" --no-remote >"$T/$1-check.out" 2>&1 ||
+    python3 "$NU/.claude/skills/kit/check.py" --no-remote >"$T/$1-check.out" 2>&1 &&
+    ! grep -qE '\[(warn|fail)\]' "$T/$1-check.out" ||
     { echo "test_install: the self-check after the install without USER ($1) failed" >&2; cat "$T/$1-check.out" >&2; exit 1; }
 }
 no_user no-user
@@ -457,9 +406,19 @@ if [ "$(exec_files "$AX/home/.claude")" != "$(kit_scripts)" ]; then
   echo "test_install: an all-executable checkout installed other executables" >&2
   diff <(exec_files "$AX/home/.claude") <(kit_scripts) >&2; exit 1
 fi
+# A failed verification fails the install; the agents were copied all the
+# same, and the closing line still says how to load them.
+printf 'echo "Verification FAILED"; exit 1\n' >"$AX/kit/scripts/verify.sh"
+rc=0
+HOME="$AX/home" CLAUDE_HOME="$AX/home/.claude" GIT_CONFIG_GLOBAL="$AX/home/.gitconfig" \
+  XDG_CONFIG_HOME="$AX/home/.config" PIPELINEKIT_STATE_DIR="$AX/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$AX/kit/scripts/install.sh" --no-serena >"$T/allx-fail.out" 2>&1 || rc=$?
+[ "$rc" -ne 0 ] && grep -qxF "Verification FAILED" "$T/allx-fail.out" && [ "$(tail -n 1 "$T/allx-fail.out")" = \
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
+  { echo "test_install: a failed verification exited $rc or left no closing line" >&2; cat "$T/allx-fail.out" >&2; exit 1; }
 
-# Your own agent file in a home given with a trailing slash, or as a relative
-# path: it is kept under an absolute backup path with no doubled slash.
+# Your own agent file in a home given with a trailing slash: it is kept under
+# a backup path with no doubled slash.
 own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
   mkdir -p "$2/agents"
   echo "my own judge" >"$2/agents/kit-judge.md"
@@ -471,7 +430,6 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
-own_agent rel-own "$T/rel-own" "relative own"
 
 # The rewrite follows the copy at once: an install that stops later (here on a
 # settings.json that is not JSON) leaves a skill that already names its home.

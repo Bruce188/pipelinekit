@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to <your-project>/.mcp.json. PIN serena ref (replace @main with a commit SHA) before sandbox use.",
+  "_comment": "Copy to <your-project>/.mcp.json. The serena ref is pinned to a commit SHA; keep it pinned, never @main (see _serena_pin_note).",
   "_security_note": "git+https without a pinned ref allows upstream takeover to execute arbitrary code via uvx. Replace 'main' with a known-good commit hash.",
   "mcpServers": {
     "context7": {

@@ -783,11 +783,12 @@ and run the installer again.</p>
 <p><code>uv tool install</code> pins serena's commit, not the packages serena needs: it
 resolves them afresh on every install and does not read serena's <code>uv.lock</code>.</p>
 <p>serena 2 writes <code>language_servers:</code> in a project's <code>.serena/project.yml</code>, where
-1.x expects <code>languages:</code>. On its first start it rewrites the file of every
-project it knows, not only the one it opens, and serena 1.x then stops on them
+older 1.x releases expect <code>languages:</code>. On its first start it rewrites the file
+of every project it knows, not only the one it opens. serena 1.7.0 reads such
+a file; one before it, such as the 1.5.4.dev0 at the commit below, stops on it
 with <code>KeyError: 'languages'</code> (Claude Code shows <code>Connection closed</code>). The
-change goes one way. To use such a file with 1.x again, add a <code>languages:</code> list
-to it:</p>
+change goes one way. To use such a file with an older 1.x again, add a
+<code>languages:</code> list to it:</p>
 <div class="codehilite"><pre><span></span><code><span class="nt">languages</span><span class="p">:</span>
 <span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python</span>
 </code></pre></div>

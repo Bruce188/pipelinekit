@@ -137,11 +137,12 @@ and run the installer again.
 resolves them afresh on every install and does not read serena's `uv.lock`.
 
 serena 2 writes `language_servers:` in a project's `.serena/project.yml`, where
-1.x expects `languages:`. On its first start it rewrites the file of every
-project it knows, not only the one it opens, and serena 1.x then stops on them
+older 1.x releases expect `languages:`. On its first start it rewrites the file
+of every project it knows, not only the one it opens. serena 1.7.0 reads such
+a file; one before it, such as the 1.5.4.dev0 at the commit below, stops on it
 with `KeyError: 'languages'` (Claude Code shows `Connection closed`). The
-change goes one way. To use such a file with 1.x again, add a `languages:` list
-to it:
+change goes one way. To use such a file with an older 1.x again, add a
+`languages:` list to it:
 
 ```yaml
 languages:

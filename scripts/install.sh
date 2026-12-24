@@ -71,6 +71,11 @@ case "$(uname -s)" in
     die "native Windows shells are not supported. Install inside WSL and run Claude Code there (Claude Code Desktop: pick the WSL environment). See docs-source/installation.md" ;;
 esac
 command -v python3 >/dev/null || die "python3 is required"
+# Another home is written into the judge-loop and ship skills in place of
+# ~/.claude/, so it must be a path their Bash command patterns can hold.
+if [[ "$CLAUDE_HOME" != "$HOME/.claude" && ! "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
+  die "CLAUDE_HOME $CLAUDE_HOME is not an absolute path of letters, digits and ._/@+- only, so the judge-loop and ship skills could not run from it; nothing was changed. Choose such a path, or leave CLAUDE_HOME unset to install into ~/.claude"
+fi
 log "pipelinekit v$VERSION -> $CLAUDE_HOME"
 
 # kit_file <installed file> <repo path>: true if the installed file is
@@ -89,8 +94,8 @@ kit_file() {
 # nothing of the kit. A skills/frontend-design link it removed stays removed,
 # the backups it made stay in pipelinekit/backup/, and the backup folders it
 # made and left empty are removed.
-# Where they are kept: an absolute path without a doubled slash, whether
-# CLAUDE_HOME is relative or ends in a slash.
+# Where they are kept: a path without a doubled slash, also when CLAUDE_HOME
+# ends in a slash.
 mkdir -p "$CLAUDE_HOME"
 BACKUPS="$(CDPATH='' cd -- "$CLAUDE_HOME" && pwd)/pipelinekit/backup"
 made_pk=0 made_bk=0
@@ -295,14 +300,13 @@ for f in "${KIT_SKILL_SCRIPTS[@]}"; do
 done
 # judge-loop in another home: the judge-loop and ship skills name its helper as
 # ~/.claude/...; from another home that path is wrong, so the installed copies
-# name this home
-# instead, right after the copy (an install that stops later still leaves a
-# skill that names its home) and before the manifest hashes it. Only an
-# absolute path that the skills' Bash command patterns can hold is written in.
+# name this home instead (the check at the start holds it to a path their Bash
+# command patterns can hold), right after the copy (an install that stops
+# later still leaves a skill that names its home) and before the manifest
+# hashes it.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" ]]; then
-  if [[ "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-    python3 -I - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
-      "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
+  python3 -I - "$CLAUDE_HOME" "$CLAUDE_HOME/skills/judge-loop/SKILL.md" \
+    "$CLAUDE_HOME/skills/ship/SKILL.md" <<'PY'
 import sys
 home = sys.argv[1].rstrip("/")
 for path in sys.argv[2:]:
@@ -311,9 +315,6 @@ for path in sys.argv[2:]:
     with open(path, "w", encoding="utf-8") as f:
         f.write(s.replace("~/.claude/", home + "/"))
 PY
-  else
-    warn "judge-loop: CLAUDE_HOME is not an absolute path that a Bash command pattern in the skills can hold; the judge-loop and ship skills still name ~/.claude and will not find loop.py from this home: install into an absolute path of letters, digits and ._/@+-"
-  fi
 fi
 for a in "${KIT_AGENTS[@]}"; do
   dst="$CLAUDE_HOME/agents/$a"
@@ -525,8 +526,7 @@ else
   serena_version() { serena --version 2>/dev/null | sed -n 's/^Serena \([0-9][0-9.]*[^ ]*\).*/\1/p' | head -n 1 || true; }
   serena_2() { [[ "$1" =~ ^[0-9]+\. ]] && (( 10#${1%%.*} >= 2 )); }
   # tools_form <serena>: true when it takes --agent-interface, as 2.1.0 does.
-  # serena 1.x has no such option and stops on a .serena/project.yml that
-  # serena 2 wrote. The program is asked, not its version number.
+  # serena 1.x has no such option. The program is asked, not its version number.
   tools_form() { [[ "$("$1" start-mcp-server --help </dev/null 2>/dev/null)" == *--agent-interface* ]]; }
   # old_why: what keeps the serena on PATH from the kit's registration.
   old_why() {
@@ -534,10 +534,8 @@ else
     have="$(serena_version)"
     if [[ -z "$have" ]]; then
       echo "could not read the version of $(command -v serena), so it may be a serena 1.x"
-    elif serena_2 "$have"; then
-      echo "serena $have has no --agent-interface option"
     else
-      echo "serena $have cannot read the .serena/project.yml files that serena 2 writes"
+      echo "serena $have has no --agent-interface option"
     fi
   }
   if command -v uv >/dev/null 2>&1; then
@@ -566,7 +564,7 @@ else
     else
       log "$(old_why); upgrading to $target"
       serena_2 "$(serena_version)" ||
-        log "serena 2 rewrites each registered project's .serena/project.yml on its first start; serena 1.x cannot read them afterwards"
+        log "serena 2 rewrites each registered project's .serena/project.yml on its first start; a serena before 1.7.0 cannot read them afterwards"
       if uv tool install --force --quiet "$SERENA_SRC"; then upgraded=1 after=" after the upgrade"; else warn "serena upgrade failed"; fi
     fi
   fi

@@ -216,6 +216,21 @@ def test_kit_file_over_the_size_limit_warns(kit):
     assert "Result: working, 2 warnings" in out
 
 
+def test_a_skill_that_names_another_home_is_measured_as_shipped(kit, tmp_path):
+    """The installer writes another home into the judge-loop skill in place of
+    ~/.claude/; only a file over the limit as the kit ships it warns."""
+    home = str(kit["home"])
+    line = "~/.claude/a ~/.claude/b ~/.claude/c\n"
+    skill = kit["home"] / "skills" / "judge-loop" / "SKILL.md"
+    skill.write_text((line * 1000).replace("~/.claude/", home + "/"))
+    oversize(kit["home"] / "skills" / "deploy" / "SKILL.md")
+    rc, out = check(kit, env={"HOME": str(tmp_path)})
+    assert (
+        f"[warn] 1 kit file over the {LIMIT}: "
+        "skills/deploy/SKILL.md (1,501 lines, 9,006 bytes)\n"
+    ) in out, out
+
+
 NOT_CHECKED = "[warn] kit file sizes not checked: hooks/filesize.py "
 
 

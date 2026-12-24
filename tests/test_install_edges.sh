@@ -3,8 +3,8 @@
 # a planted module in the folder the installer starts from, a kit skill that
 # is a link, an own file that cannot be backed up, a ~/.claude rule of the
 # user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
-# skill, a CLAUDE_HOME that is a link, and one with a space in its path and
-# no email.
+# skill, a CLAUDE_HOME that is a link, one with a space in its path (refused),
+# and a HOME with a space in its path and no email.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -129,25 +129,58 @@ PY
 HOME="$H" CLAUDE_HOME="$T/lh/link" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
   PIPELINEKIT_STATE_DIR="$H/state" python3 "$T/lh/link/skills/kit/check.py" --no-remote >"$H/check" 2>&1 || true
 ! grep -qE 'kit (ask|deny) rules? missing' "$H/check" || fail "the self-check misses a kit rule" "$H/check"
-! grep -qF "cannot run from this CLAUDE_HOME" "$H/check" || fail "the self-check warns about skills that name this home" "$H/check"
 
-# A CLAUDE_HOME with a space and no email: the line that says how to enable
-# the git hooks later can be pasted as it is printed, the missing email is
-# named, and the self-check warns that the judge-loop and ship skills cannot
-# run from this home.
-EMAIL='' install space "$T/space home"
-[ "$RC" -eq 0 ] || fail "the install into a home with a space failed" "$H/err"
+# A CLAUDE_HOME with a space: refused with one line before anything is
+# created, and no git setting is changed.
+H="$T/refused" RC=0
+mkdir -p "$H"
+HOME="$H" CLAUDE_HOME="$T/space home" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" PIPELINEKIT_GIT_HOOKS=1 bash "$REPO_ROOT/scripts/install.sh" --no-serena \
+  >"$T/refused.out" 2>"$T/refused.err" || RC=$?
+[ "$RC" -ne 0 ] || fail "the install into a home with a space went on" "$T/refused.out"
+[ "$(cat "$T/refused.err")" = "[install][error] CLAUDE_HOME $T/space home is not an absolute path of letters, digits and ._/@+- only, so the judge-loop and ship skills could not run from it; nothing was changed. Choose such a path, or leave CLAUDE_HOME unset to install into ~/.claude" ] ||
+  fail "stderr is not the one line refusing the home" "$T/refused.err"
+[ ! -e "$T/space home" ] && [ -z "$(ls -A "$H")" ] || fail "the refused install created files"
+
+# The default home in a HOME with a space, first with no email: the missing
+# email is named, and the line that says how to enable the git hooks later can
+# be pasted as it is printed. A second install with an email doubles no hook,
+# every hook starts from its path, and verify and the self-check are healthy.
+EMAIL='' install "space user"
+[ "$RC" -eq 0 ] || fail "the install into a HOME with a space failed" "$H/err"
 grep -qxF "[install][warn] no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again" "$H/err" ||
   fail "no warning about the missing email" "$H/err"
-HOME="$H" CLAUDE_HOME="$T/space home" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
-  PIPELINEKIT_STATE_DIR="$H/state" python3 "$T/space home/skills/kit/check.py" --quick --no-remote >"$H/check" 2>&1 || true
-grep -qF "[warn] skills judge-loop, ship name ~/.claude/ and cannot run from this CLAUDE_HOME" "$H/check" &&
-  grep -qF "fix: install into a path without spaces or other special characters" "$H/check" ||
-  fail "the self-check does not warn about skills that name ~/.claude" "$H/check"
 cmd="$(sed -n 's/^\[install\] git: global hooks not enabled (enable later: \(.*\))$/\1/p' "$H/out")"
 [ -n "$cmd" ] || fail "no line saying how to enable the git hooks" "$H/out"
 GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
-[ "$(git config --file "$H/.gitconfig" core.hooksPath)" = "$T/space home/git-hooks" ] ||
+[ "$(git config --file "$H/.gitconfig" core.hooksPath)" = "$H/.claude/git-hooks" ] ||
   fail "the pasted line set another hooksPath: $cmd"
+install "space user"
+[ "$RC" -eq 0 ] || fail "a second install into a HOME with a space failed" "$H/err"
+HOME="$H" CLAUDE_HOME="$H/.claude" bash "$REPO_ROOT/scripts/verify.sh" >"$H/verify" 2>&1 ||
+  fail "verify failed in a HOME with a space" "$H/verify"
+HOME="$H" CLAUDE_HOME="$H/.claude" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" python3 "$H/.claude/skills/kit/check.py" --no-remote >"$H/check" 2>&1 &&
+  ! grep -qE '\[(warn|fail)\]' "$H/check" && grep -qxF "Result: healthy" "$H/check" ||
+  fail "the self-check is not healthy in a HOME with a space" "$H/check"
+HOME="$H" python3 -I - "$H/.claude" "$REPO_ROOT/claude/config/settings.template.json" <<'PY' ||
+import json, os, subprocess, sys
+home, tmpl = sys.argv[1:]
+d = json.load(open(f"{home}/settings.json"))
+t = json.load(open(tmpl))
+hs = [h for gs in d["hooks"].values() for g in gs for h in g["hooks"]]
+want = sum(len(g["hooks"]) for gs in t["hooks"].values() for g in gs)
+assert len(hs) == want, f"{len(hs)} hook entries, the template has {want}"
+for h in hs:
+    # "args" makes Claude Code spawn the command itself, without a shell.
+    assert "args" in h and h["command"].startswith(f"{home}/hooks/"), h["command"]
+    assert os.access(h["command"], os.X_OK), h["command"]
+(start,) = [h for g in d["hooks"]["SessionStart"] for h in g["hooks"]]
+# Run as Claude Code would for this home: no problem to report.
+env = dict(os.environ, CLAUDE_HOME=home)
+p = subprocess.run([start["command"], *start["args"]], input="{}", capture_output=True, text=True, env=env)
+assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
+PY
+  fail "the hooks in a HOME with a space are wired wrong"
 
 echo "test_install_edges: PASS"

@@ -217,33 +217,8 @@ def check_install(c: Check) -> None:
         else:
             c.broken.add(rel)
             c.add("install", "fail", f"agent missing: {a}: run the installer")
-    check_skill_home(c)
     check_judge_tools(c)
     check_settings(c)
-
-
-def check_skill_home(c: Check) -> None:
-    """In another home the installer writes that home into the judge-loop and
-    ship skills in place of ~/.claude/, but only when its rules can name it;
-    a skill that still names ~/.claude/ there cannot find its helper."""
-    if same_path("~/.claude", c.home):
-        return
-    stale = []
-    for s in ("judge-loop", "ship"):
-        try:
-            with open(c.path(f"skills/{s}/SKILL.md"), encoding="utf-8") as f:
-                if "~/.claude/" in f.read():
-                    stale.append(s)
-        except OSError:  # a missing skill is reported on its own
-            pass
-    if stale:
-        c.add(
-            "install",
-            "warn",
-            f"skills {', '.join(stale)} name ~/.claude/ and cannot run from "
-            "this CLAUDE_HOME",
-            fix="install into a path without spaces or other special characters",
-        )
 
 
 def frontmatter(text: str) -> list[str] | None:
@@ -490,6 +465,8 @@ SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
 
 
 SIZE_CHECK = "hooks/filesize.py"
+# The skills the installer writes another CLAUDE_HOME into.
+HOME_SKILLS = ("skills/judge-loop/SKILL.md", "skills/ship/SKILL.md")
 
 
 def sizes_not_checked(c: Check, what: str, e: BaseException) -> None:
@@ -531,6 +508,9 @@ def check_file_sizes(c: Check, files: dict) -> None:
     if fs is None:
         return
     vendored = f"skills/{DESIGN_SKILL}/"
+    # In another home the installer writes it into these skills in place of
+    # ~/.claude/; they are measured as the kit ships them.
+    other = None if same_path("~/.claude", c.home) else c.home.rstrip("/") + "/"
     try:
         patterns = fs.compile_patterns(fs.DEFAULT_EXEMPT)
         limit = f"{fs.MAX_LINES:,} lines and {fs.MAX_BYTES:,} bytes"
@@ -542,9 +522,12 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             try:
                 with open(c.path(rel), "rb") as f:
-                    size = fs.measure(f.read())
+                    blob = f.read()
             except OSError:
                 continue  # a missing file is reported as missing
+            if other and rel in HOME_SKILLS:
+                blob = blob.replace(os.fsencode(other), b"~/.claude/")
+            size = fs.measure(blob)
             counted += 1
             if fs.over(size):
                 big.append(f"{rel} ({size[0]:,} lines, {size[1]:,} bytes)")
