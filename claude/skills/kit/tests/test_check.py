@@ -143,7 +143,9 @@ def test_removed_skill_is_one_line(kit):
 
 @pytest.mark.parametrize("module", ["kit_rules.py", "kit_modes.py"])
 def test_a_check_without_its_rules_module_still_reports(kit, tmp_path, module):
-    for src in CHECK.parent.glob("check*.py"):
+    # Only the module under test is left out, so its fallback runs on its own.
+    other = ({"kit_rules.py", "kit_modes.py"} - {module}).pop()
+    for src in [*CHECK.parent.glob("check*.py"), CHECK.parent / other]:
         (tmp_path / src.name).write_bytes(src.read_bytes())
     (kit["home"] / "skills" / "kit" / module).unlink()
     p = subprocess.run(
