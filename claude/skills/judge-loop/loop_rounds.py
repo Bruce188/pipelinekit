@@ -482,7 +482,7 @@ def cmd_brief(args):
             loop.write(f"plan.r{n}.md", plan)
         for role, mode in modes.items():
             if mode == "changes":
-                write_delta(loop, role, n)
+                write_delta(loop, role, n, work.get("base_sha"))
         if st["rounds"]:
             print_notes(st, rows)
     if loop.kind == "build":

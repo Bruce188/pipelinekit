@@ -395,6 +395,27 @@ def test_a_delta_shows_the_lines_of_files_the_work_marks_generated(sb):
     assert "+x = 2" in sb.stored("general", ext="delta.diff").read_text()
 
 
+def test_a_delta_reads_the_marks_of_the_round_base(sb):
+    sb.on_base(".gitattributes", "src/** linguist-generated\n")
+    sb.git("merge", "-q", "--no-edit", "main")
+    sb.write("src/x.py", "x = 1\n")
+    sb.commit()
+    sb.start_build()
+    run = sb.judge({"general": result(9, improvements=["I1"])})
+    assert run.code == 1, run
+    # the round the base moves in is read whole; the next one reads a delta
+    sb.on_base(".gitattributes", "")
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    sb.write("src/x.py", "x = 2\n")
+    sb.commit()
+    run = sb.judge({"general": result(9, improvements=["I1"], still_open=["I1"])})
+    assert run.code == 1, run
+    sb.write("src/x.py", "x = 3\n")
+    sb.commit()
+    assert sb.run("brief").code == 0
+    assert "+x = 3" in sb.stored("general", ext="delta.diff").read_text()
+
+
 def test_files_the_work_marks_generated_still_count_as_code(sb):
     sb.write(".gitattributes", "src/** linguist-generated\n")
     sb.write("src/x.py", "x = 1\n")

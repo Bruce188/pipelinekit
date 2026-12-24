@@ -305,15 +305,16 @@ def hunks_line(st, rel, judge):
     return f"The changed hunks, moved lines left out: {rel}/{name}{note}"
 
 
-def write_delta(loop, role, n):
+def write_delta(loop, role, n, base=None):
     """The delta of a changes judge: since the last round that read its roles;
-    for a build, its hunks, cut and split as the round's are."""
+    for a build, its hunks, cut and split as the round's are, with the marks of
+    base, the round's merge base."""
     st = loop.st
     m = last_seen(st, role)
     if loop.kind == "build":
         full = f"{loop.rel}/judge/r{n}.diff"
         since = st["rounds"][m - 1]["commit"]
-        hunks = Hunks(loop.ctx, since, "HEAD", full, st["base_sha"])
+        hunks = Hunks(loop.ctx, since, "HEAD", full, base)
         kinds = cut_kinds(hunks, bool(st.get("final")), DELTA_WHERE)
         data = kinds.get(hunks_kind(role), kinds["code"])
     else:
