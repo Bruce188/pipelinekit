@@ -79,6 +79,15 @@ def test_a_hook_error_is_a_warning(kit):
     assert out.rstrip().endswith("Result: working, 1 warning")
 
 
+def test_a_waiting_loop_warning_is_information(kit):
+    write_events(kit, ev("wait.poll-loop", "warn", reason="a waiting loop"))
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[info] wait.poll-loop (bash-guard): warned once, last 20" in out
+    assert "UTC: a waiting loop" in out
+    assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
+
+
 def test_activity_window(kit):
     write_events(kit, ev(age_days=10))
     rc, out = check(kit)
@@ -343,10 +352,10 @@ def test_session_check_keeps_quiet_about_warnings(kit):
     assert session_check(kit) == ""
 
 
-def test_session_check_is_a_wired_startup_hook(kit):
+def test_session_check_is_wired_for_startup_and_resume(kit):
     settings = json.loads((kit["home"] / "settings.json").read_text())
     (group,) = settings["hooks"]["SessionStart"]
-    assert group["matcher"] == "startup"
+    assert group["matcher"] == "startup|resume"
     (hook,) = group["hooks"]
     assert hook["command"] == str(kit["home"] / "hooks" / "session-check.py")
     assert hook["timeout"] == 5 and "onFailure" not in hook
@@ -422,6 +431,17 @@ def test_only_the_program_of_a_missing_hook_command_is_shown(kit, gap):
     assert rc == 0, out
     assert "a hook of your own runs a file that is not there: /nonexistent/x" in out
     assert "Your" not in out and "fine" not in out
+
+
+def test_a_kit_hook_in_a_home_with_a_space_is_a_problem(kit):
+    """The shell splits the kit's own path there, so its hooks do not start."""
+    spaced = kit["root"] / "kit home"
+    spaced.symlink_to(kit["home"])
+    add_hook(kit, f"{spaced}/hooks/bash-guard.py")
+    rc, out = check(kit, "--quick", env={"CLAUDE_HOME": str(spaced)})
+    assert rc == 1, out
+    assert f"hook command not found: {kit['root']}/kit" in out
+    assert "a hook of your own" not in out
 
 
 def test_a_missing_file_of_your_own_hook_is_a_warning(kit):

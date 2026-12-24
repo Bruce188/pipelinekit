@@ -5,6 +5,8 @@
   ship.py record --result pass|fail ...    store one round of the acceptance test
   ship.py wait [--timeout S] [--grace S]   return when CI on the head commit is done
   ship.py merge [--dry-run] [--stay]       check the gates, wait for CI, merge
+  ship.py green [--base B]                 did the latest CI run on base and head pass
+  ship.py combined [--release B]           merge the open stack locally and check it
 
 Exit codes: 0 ok; 1 a gate or a check failed; 2 usage or tool error; 3 stop and
 ask the user (a review, a release, someone else's pull request, a project that
@@ -30,6 +32,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import ship_stack
     from ship_behind import (
         base_gate,
         behind_refusal,
@@ -38,6 +41,8 @@ try:
         github_behind,
         open_pr,
     )
+    from ship_checks import ci_workflow, current_criteria
+    from ship_combined import cmd_combined
     from ship_gates import *
     from ship_links import after_merge
 except ImportError as e:  # a module missing or broken in the install
@@ -371,6 +376,14 @@ def refusal(gates):
     return f"STOP: {line} Ask the user." if first["stop"] else f"Not merged: {line}"
 
 
+def login(repo):
+    """The user's login, '' when gh cannot say."""
+    try:
+        return repo.user()
+    except ToolError:
+        return ""
+
+
 def finish(args, repo, pr):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line."""
     number, base = str(pr.get("number")), pr.get("baseRefName")
@@ -427,6 +440,10 @@ def finish(args, repo, pr):
     print(f"{done[:-1]}; checking its issues...", flush=True)
     for line in after_merge(repo, pr):
         print(line)
+    for line in ship_stack.retarget(
+        repo, pr.get("headRefName"), base, lambda: login(repo)
+    ):
+        print(line)
     print(done if args.stay else f"{done} {update_base(repo, base)}")
     return 0
 
@@ -440,9 +457,16 @@ def cmd_merge(args, repo):
         ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
         pr = seen or pr
         if ci["state"] == "pass":
-            # The base may have moved while the checks ran: check it again.
-            again = base_gate(repo, pr)
-            before_ci = [again if g["gate"] == again["gate"] else g for g in before_ci]
+            # The base may have moved while the checks ran: check it again, and
+            # CI on the head has to have passed as well as on the base.
+            base = pr.get("baseRefName") or ""
+            head = pr.get("headRefName") or ""
+            fresh = (
+                base_gate(repo, pr),
+                green_gate(repo, base, head, pr.get("headRefOid") or ""),
+            )
+            by_name = {g["gate"]: g for g in fresh}
+            before_ci = [by_name.get(g["gate"], g) for g in before_ci]
         gates = [*before_ci, ci]
     print(render(repo, pr, gates))
     code = verdict(gates)
@@ -500,7 +524,39 @@ def build_parser():
         help="with a pass: does this pull request raise the version, add the "
         "notes of one, publish, deploy or move a release branch on?",
     )
-    for cmd in (status, record):
+    green = sub.add_parser(
+        "green", help="is the latest CI run on the base and the head a success"
+    )
+    combined = sub.add_parser(
+        "combined",
+        help="merge the open stacked pull requests on a throwaway branch from "
+        "the release branch and run the project's checks; never leaves this "
+        "machine",
+    )
+    combined.add_argument(
+        "--release",
+        type=branch_name,
+        default=None,
+        metavar="BRANCH",
+        help="the branch the stack stands on (default: down from this branch "
+        "through the open pull requests it heads)",
+    )
+    combined.add_argument(
+        "--timeout",
+        type=seconds,
+        default=1800,
+        metavar="S",
+        help="time for each check, default 1800; after a failure every check "
+        "runs again on the release and after each pull request to find the one "
+        "that broke it, so a failed run can take (PRs + 2) times as long",
+    )
+    combined.add_argument(
+        "--include-others",
+        action="store_true",
+        help="also merge other people's pull requests (left out by "
+        "default: their code runs on this machine)",
+    )
+    for cmd in (status, record, green):
         cmd.add_argument(
             "--base",
             type=branch_name,
@@ -549,8 +605,70 @@ def build_parser():
 
 
 def cmd_record_current(args, repo):
-    """Record a round; a pass only while the branch contains its base."""
-    return cmd_record(args, repo, behind=lambda: behind_refusal(repo, args.base or ""))
+    """Record a round; a pass only while the branch contains its base, CI on
+    the base is green, and with the acceptance criteria it was tested against."""
+    asked = args.base or ""
+
+    def green():
+        pr = repo.pr()
+        base = pick_base(repo, pr, asked, "record")[0]
+        found = green_gate(repo, base)
+        return "" if found["state"] == "pass" else found["detail"]
+
+    def criteria():
+        pr = repo.pr()
+        base = pick_base(repo, pr, asked, "record")[0]
+        if off_checks(repo, base).get("acceptance test"):
+            return [], ""
+        return current_criteria(repo, pr)
+
+    return cmd_record(
+        args,
+        repo,
+        behind=lambda: behind_refusal(repo, asked),
+        green=green,
+        criteria=criteria,
+    )
+
+
+def fetch_base(repo, base):
+    ref = f"+refs/heads/{base}:refs/remotes/{repo.remote}/{base}"
+    return repo.try_git("fetch", "-q", repo.remote, ref)
+
+
+def cmd_green(args, repo):
+    """One line: is the latest CI run on the base, and on this branch, a success.
+
+    Without a remote, or without a CI workflow here and on the base, there is
+    no CI to ask: that passes before gh is called.
+    """
+    if repo.try_git("remote", "get-url", repo.remote)[0]:
+        print(f"green: ok: not checked: no remote {repo.remote}, so no CI to ask")
+        return 0
+    guess = args.base or repo.default_branch()
+    if guess:
+        fetch_base(repo, guess)  # a failure shows below, with the base in use
+    # ponytail: the default branch stands in for a pull request's other base
+    # here; `merge` still checks the real base through the green gate.
+    if not ci_workflow(repo, guess):
+        print("green: ok: no CI workflow")
+        return 0
+    pr = repo.pr()
+    base, _, error = pick_base(repo, pr, args.base or "", "green")
+    if error:
+        print(f"green: FAIL: {error}")
+        return EXIT_TOOL
+    rc, out, err = fetch_base(repo, base)
+    if rc:
+        print(f"green: FAIL: could not fetch {base}: {git_said(err or out, rc)}")
+        return EXIT_TOOL
+    found = green_gate(repo, base, repo.branch, repo.head)
+    print(f"green: {WORD[found['state']]}: {found['detail']}")
+    for hint in found["hints"]:
+        print(f"  {hint}")
+    if found["state"] == "pass":
+        return 0
+    return EXIT_TOOL if found.get("tool") else EXIT_FAIL
 
 
 COMMANDS = {
@@ -558,6 +676,8 @@ COMMANDS = {
     "record": cmd_record_current,
     "wait": cmd_wait,
     "merge": cmd_merge,
+    "green": cmd_green,
+    "combined": cmd_combined,
 }
 
 
@@ -578,8 +698,9 @@ def main(argv=None):
     try:
         return COMMANDS[args.cmd](args, Repo())
     except ToolError as exc:
-        if args.cmd == "merge":
-            print(f"Not merged: {str(exc).rstrip('.')}.")
+        if args.cmd in ("merge", "combined"):
+            word = "merged" if args.cmd == "merge" else "combined"
+            print(f"Not {word}: {str(exc).rstrip('.')}.")
             return EXIT_TOOL
         print(f"ship: {exc}", file=sys.stdout if quiet else sys.stderr)
         return 0 if quiet else EXIT_TOOL

@@ -70,18 +70,20 @@ test ! -e "$T/win"
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
-for a in kit-planner kit-builder kit-judge; do
+for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
   grep -qF "$a" <<<"$help"
 done
 
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install1.out" 2>&1
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install2.out" 2>&1
-grep -qF '[install] copied 9 skills' "$T/install2.out"
+grep -qF '[install] copied 10 skills' "$T/install2.out"
 n_skills="$(sed -n 's/^KIT_SKILLS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
-grep -qF "[install] copied $n_skills skills, 3 agents, " "$T/install2.out"
+n_agents="$(sed -n 's/^KIT_AGENTS=(\(.*\))$/\1/p' "$REPO_ROOT/scripts/install.sh" | wc -w | tr -d ' ')"
+[ "$n_agents" = 5 ]
+grep -qF "[install] copied $n_skills skills, $n_agents agents, " "$T/install2.out"
 # The closing line names the agents and says how to load them.
 [ "$(tail -n 1 "$T/install2.out")" = \
-  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge)" ]
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ]
 
 python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
@@ -100,13 +102,14 @@ hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
-assert sum(c.endswith("/bash-guard.py") for c in cmds) == 9
+assert sum(c.endswith("/bash-guard.py") for c in cmds) == 13
 assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert not any(";" in c for c in cmds), "kit hook with a second command kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
 (start,) = d["hooks"]["SessionStart"]
-assert start["matcher"] == "startup" and len(start["hooks"]) == 1, "session check wired twice"
+assert start["matcher"] == "startup|resume"
+assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
 # The kit hook before `;` is the kit's, so it is replaced, not reported as a stale entry.
@@ -118,11 +121,14 @@ grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
 ls "$CLAUDE_HOME"/settings.json.bak-* >/dev/null
 test -f "$CLAUDE_HOME/projects/keep/f"
 for s in dotnet-conventions deploy exchange-api-keys docs-writer frontend-design mobile kit ship \
-         judge-loop; do
+         judge-loop garden; do
   test -f "$CLAUDE_HOME/skills/$s/SKILL.md"
 done
 test -x "$CLAUDE_HOME/skills/ship/ship.py"
 test -x "$CLAUDE_HOME/skills/judge-loop/loop.py"
+test -x "$CLAUDE_HOME/skills/garden/garden.py"
+# The garden scan runs anywhere, a git repository or not, and changes nothing.
+(cd "$T" && python3 "$CLAUDE_HOME/skills/garden/garden.py" scan | grep -qx '## Pruning')
 # Outside a git repository the judge-loop helper refuses (exit 2).
 rc=0
 (cd "$T" && python3 "$CLAUDE_HOME/skills/judge-loop/loop.py" status) >/dev/null 2>&1 || rc=$?
@@ -133,11 +139,18 @@ done
 grep -q 'Merges: ask first' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Design' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Plan, build, judge' "$CLAUDE_HOME/CLAUDE.md"
+grep -qx '## Gardening' "$CLAUDE_HOME/CLAUDE.md"
 # The helper starts from its installed place and says why it cannot go on.
 (cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep -q 'not inside a git repository')
 # Its modules come along, and running it leaves no cache file in the install.
 for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
 test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
+# The standard checks come with the install, with no setting to turn them on.
+for f in ship/ship_checks.py ship/ship_combined.py judge-loop/loop_green.py kit/check_project.py; do
+  test -f "$CLAUDE_HOME/skills/$f" || { echo "test_install: $f not installed" >&2; exit 1; }
+done
+python3 "$CLAUDE_HOME/skills/ship/ship.py" green --help >/dev/null
+python3 "$CLAUDE_HOME/skills/ship/ship.py" combined --help >/dev/null
 test ! -e "$CLAUDE_HOME/skills/commit-conventions"
 test ! -e "$CLAUDE_HOME/skills/expo"
 test -f "$CLAUDE_HOME/skills/ios/SKILL.md"           # edited: kept
@@ -147,7 +160,7 @@ test -f "$CLAUDE_HOME/hooks/env-scrub.py"            # edited: kept
 test ! -e "$CLAUDE_HOME/agents/docs-writer.md"
 test -f "$CLAUDE_HOME/agents/other.md"
 [ "$(cat "$CLAUDE_HOME/agents/other.md")" = "mine" ]
-for a in kit-planner.md kit-builder.md kit-judge.md; do
+for a in kit-planner.md kit-builder.md kit-judge.md kit-strong-judge.md kit-sweeper.md; do
   test -f "$CLAUDE_HOME/agents/$a"
   test ! -L "$CLAUDE_HOME/agents/$a"
   cmp "$REPO_ROOT/claude/agents/$a" "$CLAUDE_HOME/agents/$a"
@@ -165,6 +178,8 @@ if grep -qF 'kept your own' "$T/install2.out"; then
   echo "test_install: a second install backed up the kit's own agent" >&2; exit 1
 fi
 test ! -e "$CLAUDE_HOME/hooks/tests"
+test ! -e "$CLAUDE_HOME/skills/judge-loop/tests"         # its tests stay in the repo
+test -f "$CLAUDE_HOME/skills/judge-loop/loop_start.py"
 for h in commit-msg pre-commit pre-merge-commit pre-push; do test -x "$CLAUDE_HOME/git-hooks/$h"; done
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
 python3 - "$CLAUDE_HOME" "$REPO_ROOT" <<'PY'
@@ -175,12 +190,19 @@ head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=T
 assert m["commit"] == head, "manifest commit is not the checkout's HEAD"
 assert m["hooks_path"] == f"{home}/git-hooks", "manifest missed the hooks path set by this install"
 assert "skills/kit/check.py" in m["files"] and all(m["files"].values()), "manifest file list incomplete"
+assert not [f for f in m["files"] if f.startswith("skills/judge-loop/tests/")], "manifest expects the judge-loop tests"
 assert "skills/ship/ship_gates.py" in m["files"], "manifest missed a module of ship.py"
 assert "skills/kit/check_core.py" in m["files"], "manifest missed a module of check.py"
 PY
 CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null
 # The session-start check has nothing to say about a fresh install.
 [ -z "$(echo '{}' | "$CLAUDE_HOME/hooks/session-check.py")" ]
+# On resume only Claude gets a reminder.
+echo '{"source":"resume"}' | "$CLAUDE_HOME/hooks/session-check.py" | python3 -c '
+import json, sys
+out = json.load(sys.stdin)
+assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in out
+'
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
@@ -438,6 +460,21 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
   { echo "test_install: the own file's lines were not kept under '## Local'" >&2; exit 1; }
 grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
+# Every switch key the judge loop reads (KEYS in loop_start.py), and the ship
+# skill's Merges:, survives a reinstall under "## Local".
+python3 - "$REPO_ROOT/claude/skills/judge-loop/loop_start.py" >"$CLAUDE_HOME/CLAUDE.md" <<'PY'
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+keys = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+            and any(getattr(t, "id", "") == "KEYS" for t in n.targets))
+assert keys, "KEYS is gone from loop_start.py"
+for key in [*keys.values(), "Merges"]:
+    print(f"{key}: x")
+PY
+cp "$CLAUDE_HOME/CLAUDE.md" "$T/keys.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7k.out" 2>&1
+[ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | tail -n +3)" = "$(cat "$T/keys.md")" ] ||
+  { echo "test_install: a switch line the judge loop or ship reads was not kept" >&2; exit 1; }
 # A line that is not UTF-8 keeps its bytes; the warning shows them as '?'.
 printf 'caf\xe9 rules\n' > "$CLAUDE_HOME/CLAUDE.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1
@@ -489,9 +526,18 @@ fi
 # Neither home passes verify (the hooks do not start from it), so the install
 # is checked to run to its end instead.
 odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
-  (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || true
+  local rc=0
+  (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || rc=$?
   grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
     { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
+  # The verification fails, so the install does; the agents were copied all
+  # the same, and the closing line still says how to load them.
+  grep -qxF "Verification FAILED" "$T/$3.out" ||
+    { echo "test_install: the $3 home passed verify" >&2; exit 1; }
+  [ "$rc" -ne 0 ] || { echo "test_install: a failed verification exited 0 in the $3 home" >&2; exit 1; }
+  [ "$(tail -n 1 "$T/$3.out")" = \
+    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
+    { echo "test_install: no closing line after a failed verification in the $3 home" >&2; exit 1; }
   grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
     { echo "test_install: no warning for the $3 home" >&2; exit 1; }
   cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
@@ -501,6 +547,21 @@ odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
 }
 odd_home "$HOME/kit home" "$HOME/kit home" space
 odd_home rel-home "$T/rel-home" relative
+
+# Your own agent file in a home given with a trailing slash, or as a relative
+# path: it is kept under an absolute backup path with no doubled slash.
+own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
+  mkdir -p "$2/agents"
+  echo "my own judge" >"$2/agents/kit-judge.md"
+  (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || true
+  local said="[install] kept your own kit-judge.md in " line kept
+  line="$(grep -F "$said" "$T/$3.out" || true)"
+  kept="${line#"$said"}"
+  [[ -n "$line" && "$kept" == "$2/pipelinekit/backup/agents-kit-judge.md-"* && "$kept" != *//* && -f "$kept" ]] ||
+    { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
+}
+own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
+own_agent rel-own "$T/rel-own" "relative own"
 
 # The rewrite follows the copy at once: an install that stops later (here on a
 # settings.json that is not JSON) leaves a skill that already names its home.
@@ -632,7 +693,7 @@ fd_cannot_move() { # fd_cannot_move <tool whose text must not show>
   if [ "$rc" -eq 0 ]; then
     echo "test_install: install went on with an own folder it could not move" >&2; exit 1
   fi
-  if ! grep -qxF "[install][error] could not move your own skills/frontend-design to $FH/.claude/pipelinekit/backup. It is untouched and the skills were not installed. Move or rename it yourself, then run the installer again." "$FH/err"; then
+  if ! grep -qxF "[install][error] could not move your own skills/frontend-design to $FH/.claude/pipelinekit/backup. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again." "$FH/err"; then
     echo "test_install: no line saying the own folder could not be moved" >&2; cat "$FH/err" >&2; exit 1
   fi
   if grep -qF "$1:" "$FH/err"; then
@@ -717,8 +778,13 @@ HOME="$FH" CLAUDE_HOME="$FH/.claude" GIT_CONFIG_GLOBAL="$FH/.gitconfig" \
 if [ "$rc" -eq 0 ]; then
   echo "test_install: install went on with an own agent it could not move" >&2; exit 1
 fi
-if [ "$(cat "$FH/err")" != "[install][error] could not move your own agents/kit-judge.md to $FH/.claude/pipelinekit/backup. It is untouched and the kit's kit-judge.md was not installed. Move or rename it yourself, then run the installer again." ]; then
+if [ "$(cat "$FH/err")" != "[install][error] could not move your own agents/kit-judge.md to $FH/.claude/pipelinekit/backup. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again." ]; then
   echo "test_install: stderr is not the one line about the own agent" >&2; cat "$FH/err" >&2; exit 1
+fi
+# The line is true: no hook, skill or other agent of the kit was copied.
+if [ -n "$(find "$FH/.claude/hooks" "$FH/.claude/git-hooks" "$FH/.claude/skills" "$FH/.claude/config" -mindepth 1 2>/dev/null)" ] ||
+  [ "$(ls -A "$FH/.claude/agents")" != "kit-judge.md" ]; then
+  echo "test_install: kit files were copied before the install stopped" >&2; exit 1
 fi
 if grep -qE '(mkdir|mv):' "$FH/err"; then
   echo "test_install: the raw mkdir or mv error was shown" >&2; cat "$FH/err" >&2; exit 1
@@ -755,4 +821,21 @@ B=("$FH"/.claude/pipelinekit/backup/agents-kit-planner.md-*)
 test -d "${B[0]}"
 [ "$(cat "${B[0]}/note.txt")" = "inside again" ]
 cmp "$REPO_ROOT/claude/agents/kit-planner.md" "$FH/.claude/agents/kit-planner.md"
+
+# (o) An earlier install stopped before its manifest was written, and the kit's
+# agent text changed since: the old copy is the kit's, so it is replaced
+# without a backup and without the "kept your own" line.
+fd_home o
+mkdir -p "$FH/.claude/agents"
+old_judge="$(git -C "$REPO_ROOT" log --format=%H -- claude/agents/kit-judge.md | tail -n 1)"
+git -C "$REPO_ROOT" show "$old_judge:claude/agents/kit-judge.md" >"$FH/.claude/agents/kit-judge.md"
+if cmp -s "$REPO_ROOT/claude/agents/kit-judge.md" "$FH/.claude/agents/kit-judge.md"; then
+  echo "test_install: no older kit-judge.md in the history to test with" >&2; exit 1
+fi
+fd_install || { echo "test_install: install failed over an old kit agent" >&2; cat "$FH/out" >&2; exit 1; }
+[ "$(fd_backups)" -eq 0 ]
+if grep -qF 'kept your own' "$FH/out"; then
+  echo "test_install: the kit's own old agent was backed up as yours" >&2; exit 1
+fi
+cmp "$REPO_ROOT/claude/agents/kit-judge.md" "$FH/.claude/agents/kit-judge.md"
 echo "test_install: PASS"

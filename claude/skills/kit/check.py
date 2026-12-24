@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from check_core import *
+    from check_project import check_project
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"check.py: cannot load its modules ({e}); install the kit again",
@@ -90,6 +91,41 @@ def check_design_plugin(c: Check) -> None:
     c.add("environment", "info", f"{DESIGN_PLUGIN_NOTE} {tail}")
 
 
+def check_project_lines(c: Check) -> None:
+    """The project's `High risk:` and `Second family:` lines, read by the judge
+    loop's own rule; information only."""
+    top = git_value("rev-parse", "--show-toplevel")
+    if not top:
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    loop_dir = os.path.join(here, "..", "judge-loop")
+    sys.path.insert(0, os.path.normpath(loop_dir))
+    try:
+        from loop_start import parse_switches
+    except Exception:  # noqa: BLE001 - no judge loop next to the kit: show nothing
+        return
+    finally:
+        sys.path.pop(0)
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        path = os.path.join(top, rel)
+        try:
+            if os.path.islink(path) or os.path.getsize(path) > 1_000_000:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for key, value, number, _ in parse_switches(text):
+            if key in ("High risk", "Second family") and value is not None:
+                shown = ", ".join(value) if isinstance(value, list) else value
+                c.add(
+                    "environment",
+                    "info",
+                    f"{key}: {clean(shown)} ({rel}:{number}; the judge loop reads it "
+                    "from the base branch)",
+                )
+
+
 def check_environment(c: Check) -> None:
     v = sys.version_info
     version = f"python3 {v.major}.{v.minor}.{v.micro}"
@@ -108,6 +144,7 @@ def check_environment(c: Check) -> None:
     check_design_plugin(c)
     if check_sandbox:  # reads settings and starts no program: --quick too
         check_sandbox.check(c)
+    check_project_lines(c)
     if c.quick:
         return
     for prog, args, missing in (
@@ -565,6 +602,7 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    check_project(c)
     if quick:
         c.update = {"state": "unknown", "reason": "quick"}
     else:

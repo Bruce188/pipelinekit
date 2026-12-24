@@ -42,21 +42,36 @@ KIT_SKILLS = (
     "dotnet-conventions",
     "exchange-api-keys",
     "frontend-design",
+    "garden",
     "judge-loop",
     "kit",
     "mobile",
     "ship",
 )
 # A test keeps it equal to claude/agents/ and to the installer's list.
-KIT_AGENTS = ("kit-planner.md", "kit-builder.md", "kit-judge.md")
-# The judge reads and never writes or runs anything.
+KIT_AGENTS = (
+    "kit-planner.md",
+    "kit-builder.md",
+    "kit-judge.md",
+    "kit-strong-judge.md",
+    "kit-sweeper.md",
+)
+# Their tests/ folder stays in the repo; a test keeps it equal to the installer's.
+NO_TESTS_SKILLS = ("judge-loop",)
+# The judges read and never write or run anything.
 JUDGE_TOOLS = ("Read", "Grep", "Glob")
+# The keys kit-judge.md may have; any other (hooks, mcpServers,
+# permissionMode, ...) can give the judge more than its tools line says.
+JUDGE_KEYS = ("name", "description", "model", "tools")
+# The agents that may only read: JUDGE_KEYS, and the tools line JUDGE_TOOLS.
+READ_ONLY_AGENTS = ("kit-judge.md", "kit-strong-judge.md", "kit-sweeper.md")
 PLACEHOLDERS = ("${USER_NAME}", "${USER_EMAIL}", "${CLAUDE_HOME}")
 SECTIONS = (
     ("install", "Install"),
     ("drift", "Changes since install"),
     ("probe", "Live probe"),
     ("environment", "Environment"),
+    ("project", "Standard checks of this repository"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )
@@ -96,6 +111,7 @@ EVENT_KINDS = {
     "ask": "asked",
     "override": "override used",
     "error": "failed",
+    "warn": "warned",
 }
 EVENT_HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
@@ -344,8 +360,10 @@ def kit_files(repo: str) -> list[str]:
         f"git-hooks/{n}" for n in sorted(os.listdir(os.path.join(src, "git-hooks")))
     ]
     for skill in skill_dirs(repo):
-        for root, dirs, files in os.walk(os.path.join(src, "skills", skill)):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        top = os.path.join(src, "skills", skill)
+        for root, dirs, files in os.walk(top):
+            skip = {"tests"} if root == top and skill in NO_TESTS_SKILLS else set()
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS | skip)
             for n in sorted(files):
                 if not n.endswith(".pyc"):
                     out.append(os.path.relpath(os.path.join(root, n), src))
