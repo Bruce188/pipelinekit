@@ -632,13 +632,13 @@ kit used to ship, so those parts are gone.
 - `/kit` warns when the SessionStart entry of `session-check.py` has another
   type or timeout than installed, or when `disableAllHooks` is set.
 - `/kit update`: when the checkout moved but the install did not finish, `apply`
-  ends with a `Partly updated` line that names how the installer ended and what
-  the self-check said, below a `By hand:` line, or, when only the self-check did
-  not run, says so and to run /kit. A `check.py` that does not load is named,
-  with a `By hand:` line to switch back to the branch and update, and without
-  `installer_options.py` the last line names the installer options. A `--to`
-  value the kit cannot use is refused in one line that names the format, and
-  `plan` gives up on a silent remote after 15 seconds.
+  prints a `By hand:` line and ends with a `Partly updated` line that names how
+  the installer ended and what the self-check said; when only the self-check did
+  not run, it says the installer finished and to run /kit. A `check.py`
+  that does not load is named, with a `By hand:` line to switch back to the
+  branch and update; without `installer_options.py` the last line names the
+  installer options. An unusable `--to` value is refused in one line that names
+  the format, and `plan` gives up on a silent remote after 15 seconds.
 - A reinstall keeps the lines of the user-level `CLAUDE.md` that neither the new
   template nor the one it replaces has. It moves them under a `## Local` heading
   at the end of the new file, names up to five and counts the rest, and leaves
