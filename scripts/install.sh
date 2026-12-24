@@ -377,9 +377,11 @@ if named:
         return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
     names = ", ".join(shown(line) for line in named[:5])
     more = f" and {len(named) - 5} more" if len(named) > 5 else ""
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * (len(named) != 1)} of yours that the kit's template "
-          f"does not have; they are now under '{LOCAL}' at the end of the file (the old file is in "
-          f"{bak}): {names}{more}")
+    many = len(named) != 1
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} of yours that the kit's template "
+          f"does not have; {'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
+          f"the file, and the kit's own wording of a kit line you edited is back in its section "
+          f"(the old file is in {bak}): {names}{more}")
 PY
 then
   rm -f "$RENDERED" "$RENDERED.moved"

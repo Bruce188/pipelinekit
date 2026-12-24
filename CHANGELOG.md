@@ -632,9 +632,10 @@ kit used to ship, so those parts are gone.
   names the installer options to give. A `--to` value the kit cannot use is
   refused in one line that names the format, and `plan` gives up on a
   remote that does not answer within 15 seconds and says so.
-- A reinstall keeps the lines of the user-level `CLAUDE.md` that no version
-  of the template has (`Merges: ask first`, say) under a `## Local` heading
-  at the end of the new file and names the ones it moved there; what is
+- A reinstall keeps the lines of the user-level `CLAUDE.md` that neither
+  the new template nor the one it replaces has (`Merges: ask first`, say)
+  under a `## Local` heading at the end of the new file and names up to five
+  of the lines it moved there, counting the rest; what is
   under `## Local` stays as it is. `/kit update` ends with a line that names
   every warning the installer printed.
 

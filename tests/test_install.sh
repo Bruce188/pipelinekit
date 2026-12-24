@@ -406,7 +406,7 @@ new = open(sys.argv[2], encoding="utf-8").read()
 want = rendered + "\n## Local\n\nJudge to 10: the guard hooks\n\nMerges: ask first\n\n## Mine\n\n```sh\nmake check\n```\n"
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file, and the kit's own wording of a kit line you edited is back in its section \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -450,7 +450,7 @@ import sys
 want = open(sys.argv[1], encoding="utf-8").read().rstrip("\n") + "\n\nNew rule\n"
 assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join the end of '## Local'"
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours .*\): 'New rule'$" "$T/install6b.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours that the kit's template does not have; it is now under '## Local' .*\): 'New rule'$" "$T/install6b.out" ||
   { echo "test_install: the new line above '## Local' was not named alone" >&2; exit 1; }
 # A file of the user's own: a byte order mark, switch lines (one numbered) and
 # no kit section. Every line is kept, without the mark, and named.
@@ -458,7 +458,7 @@ printf '\xef\xbb\xbfJudge loop: off\n\n1. Judges: tests\n' > "$CLAUDE_HOME/CLAUD
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\nJudge loop: off\n\n1. Judges: tests' ] ||
   { echo "test_install: the own file's lines were not kept under '## Local'" >&2; exit 1; }
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file, and the kit's own wording of a kit line you edited is back in its section \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
 # Every switch key the judge loop reads (KEYS in loop_start.py), and the ship
 # skill's Merges:, survives a reinstall under "## Local".

@@ -398,7 +398,7 @@ def start_update(c: Check) -> None:
     if (
         not c.remote
         or os.environ.get("PIPELINEKIT_UPDATE_CHECK") == "0"
-        or checkout_problem(checkout)
+        or checkout_problem(checkout, installer=True)
         or not COMMIT.fullmatch(installed)
         or branch_problem(branch)
         or (not c.refresh and cached_answer(checkout, branch, time.time()))
@@ -442,8 +442,8 @@ def check_update(c: Check) -> None:
         )
         return
     checkout, branch, installed = update_source(c)
-    if checkout_problem(checkout):
-        return skip("no-checkout", checkout_problem(checkout))
+    if checkout_problem(checkout, installer=True):
+        return skip("no-checkout", checkout_problem(checkout, installer=True))
     if not COMMIT.fullmatch(installed):
         return skip("no-commit", "the install manifest names no commit")
     head = git_value("-C", checkout, "rev-parse", "HEAD")
@@ -463,7 +463,7 @@ def check_update(c: Check) -> None:
         if not c.remote:
             return skip(
                 "no-remote",
-                "no recent answer of origin, and --no-remote does not ask it",
+                "no recent answer of origin, and this run does not ask it",
             )
         answer = answer_of_origin(c, checkout, branch, now)
         store_answer(checkout, branch, answer)

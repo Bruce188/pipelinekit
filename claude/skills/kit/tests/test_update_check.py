@@ -45,7 +45,9 @@ def tracked(kit, tmp_path):
     git(kit, tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(kit, tmp_path, "init", "-q", "-b", "main", str(work))
     (work / "f0").write_text("0\n")
-    git(kit, work, "add", "f0")
+    (work / "scripts").mkdir()
+    (work / "scripts" / "install.sh").write_text("exit 0\n")
+    git(kit, work, "add", "f0", "scripts")
     git(kit, work, "commit", "-qm", "feat: start")
     git(kit, work, "remote", "add", "origin", str(origin))
     git(kit, work, "push", "-q", "origin", "main")
@@ -245,7 +247,7 @@ def test_quick_has_no_update_check(tracked):
 
 
 NO_ANSWER = (
-    "[info] not checked: no recent answer of origin, and --no-remote does not ask it"
+    "[info] not checked: no recent answer of origin, and this run does not ask it"
 )
 
 
@@ -375,6 +377,18 @@ def test_a_folder_that_is_no_git_checkout_is_named_so(tracked):
         "[info] not checked: the folder this install was made from is not a git "
         "checkout"
     ) in out
+
+
+def test_a_checkout_without_the_installer_is_named_so(tracked):
+    kit = tracked["kit"]
+    (tracked["work"] / "scripts" / "install.sh").unlink()
+    rc, out = check(kit, "--no-remote", env=ON)
+    assert rc == 0, out
+    said = (
+        "[info] not checked: the checkout this install was made from has no "
+        "scripts/install.sh"
+    )
+    assert said in out and "no recent answer" not in out, out
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):

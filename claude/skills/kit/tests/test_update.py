@@ -253,7 +253,8 @@ def test_apply_names_the_installer_warning_on_its_last_line(kit):
         re.escape(
             f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy. Installer "
             "warning: CLAUDE.md: kept 1 line of yours that the kit's template does "
-            "not have; they are now under '## Local' at the end of the file (the "
+            "not have; it is now under '## Local' at the end of the file, and the "
+            "kit's own wording of a kit line you edited is back in its section (the "
             f"old file is in {kit.home}/CLAUDE.md.bak-"
         )
         + r"\d{8}-\d{6}\): 'Merges: ask first'\.",

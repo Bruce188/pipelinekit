@@ -87,8 +87,8 @@ It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
 alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
-it is there already: the installer warns, names the line and names the
-backup. A line meant for one
+it is there already: the installer warns, names up to five such lines,
+counts the rest and names the backup. A line meant for one
 project belongs in the project's `CLAUDE.md`.
 
 ```bash
