@@ -191,11 +191,12 @@ kit used to ship, so those parts are gone.
   `session-check.stopped` when it is ended from outside, and does nothing
   on a resume, `/clear` or a compaction, also when wired without a matcher.
 - A new session also hears what waits in its checkout, in one line: judge
-  loops that stopped to ask, are blocked, stalled or spent, or are kept
-  waiting, items waiting for the owner's answer (`owner:` rows, `Q:` lines in
-  `questions.md` with no reply) and branches whose last ship round failed
-  (`claude/hooks/openwork.py`). Counts only; nothing new is printed when
-  nothing waits.
+  loops that stopped to ask, are blocked, stalled or spent, loops on hold
+  (kept waiting for their judges or a usage reset), items waiting for the
+  owner's answer (`owner:` rows, `Q:` lines in `questions.md` with no reply)
+  and branches whose last ship round failed (`claude/hooks/openwork.py`).
+  Counts only; nothing new is printed when nothing waits, and a count that
+  runs out of time says what it found so far.
 
 ### Shipping
 

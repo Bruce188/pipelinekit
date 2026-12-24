@@ -14,10 +14,11 @@ is left alone, wherever the hook is wired; an input that names no source
 counts as a startup.
 
 On startup, after the install check, openwork.py counts what waits in the
-checkout the session starts in: judge loops that stopped for the owner, items
-that wait for the owner's answer and branches whose last ship round failed.
-Those counts add one more line, after any install problem. The count ends 4
-seconds after the hook started; a count that fails or runs out of time is
+checkout the session starts in: judge loops that stopped for the owner, loops
+on hold, items that wait for the owner's answer and branches whose last ship
+round failed. Those counts add one more line, after any install problem. The
+count ends 4 seconds after the hook started; a count that runs out of time
+gives what it counted so far and says more may wait, a count that fails is
 dropped, never the install check's line.
 
 It never holds up a session: every path exits 0, a check that takes too long
@@ -225,7 +226,8 @@ class Out:
 def open_work(out, data, deadline):
     """Add openwork.summary() for the folder the session starts in, by deadline.
 
-    A failure, too, adds nothing: the event log records it.
+    A failure adds nothing; it and a count that ran out of time go to the
+    event log.
     """
     try:
         sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
@@ -234,6 +236,8 @@ def open_work(out, data, deadline):
         cwd = data.get("cwd")
         start = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         work = openwork.summary(start, deadline)
+        if openwork.Budget.late:
+            record("session-check.failed", "open work: OutOfTime", data)
     except Stopped:
         raise
     except Exception as exc:

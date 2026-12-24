@@ -213,14 +213,32 @@ def test_owner_rows_count_from_the_roles_last_counted_round(home, repo):
     assert message.startswith("pipelinekit: 2 items wait for your answer")
 
 
-def test_spent_and_kept_waiting_loops_wait_for_you(home, repo):
+def test_a_kept_waiting_loop_is_on_hold_not_waiting_for_you(home, repo):
     loop(repo, "1-live", "build", "spent")
-    kept = loop(repo, "2-kept", "plan", "open")
-    state = json.loads((kept / "state.json").read_text())
-    state["waiting"] = {"since": "2026-12-24 10:00 UTC", "note": "the plan usage"}
-    (kept / "state.json").write_text(json.dumps(state))
+    for name in ("2-kept", "3-kept"):
+        kept = loop(repo, name, "plan", "open")
+        state = json.loads((kept / "state.json").read_text())
+        state["waiting"] = {"since": "2026-12-24 10:00 UTC", "note": "codex"}
+        (kept / "state.json").write_text(json.dumps(state))
+    message, context = said(run(home, repo))
+    assert message == (
+        "pipelinekit: 1 judge loop waits for you, 2 judge loops are on hold "
+        "(loop.py status)."
+    )
+    assert "not for the user" in context
+
+
+def test_an_answered_row_after_an_owner_row_ends_the_wait(home, repo):
+    items = {"judge:B1": item(), "judge:B2": item()}
+    rows = (
+        "- r1 [judge B1] owner: pick a port\n"
+        "- r1 [judge B1] answered: 8080, from the README\n"
+        "- r1 [judge B2] fixed: renamed\n"
+        "- r1 [judge B2] owner: which name?\n"
+    )
+    loop(repo, "1-live", "build", "open", items, rows)
     message, _ = said(run(home, repo))
-    assert message == "pipelinekit: 2 judge loops wait for you (loop.py status)."
+    assert message.startswith("pipelinekit: 1 item waits for your answer")
 
 
 def test_owner_rows_follow_the_rounds_that_read_for_the_role(home, repo):
@@ -301,12 +319,20 @@ def test_a_past_deadline_stops_the_count(repo):
         module.summary(str(repo), time.monotonic() - 1)
 
 
-def test_more_than_the_read_cap_stops_the_count(repo, monkeypatch):
+def test_a_count_cut_short_still_says_what_it_found(repo, monkeypatch):
     loop(repo, "1-live", "build", "blocked", {}, "x" * 5000)
+    ship(repo, "feat/1-live", "fail")
     module = openwork()
     monkeypatch.setattr(module, "MAX_TOTAL", 1000)
-    with pytest.raises(module.OutOfTime):
-        module.summary(str(repo))
+    found = module.summary(str(repo))
+    assert found[0] == (
+        "pipelinekit: 1 judge loop waits for you (loop.py status); "
+        "the count stopped early, so more may wait."
+    )
+    assert module.Budget.late
+    monkeypatch.undo()
+    module.summary(str(repo))
+    assert not module.Budget.late
 
 
 def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):

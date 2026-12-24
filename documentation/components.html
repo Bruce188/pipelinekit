@@ -923,7 +923,7 @@ footer {
 <tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code>, <code>resume</code></td>
-<td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="#gardening-a-project"><code>/garden</code> reminder</a>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the items waiting for your answer (open <code>owner:</code> items, unanswered <code>Q:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>). On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches both off</td>
+<td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="#gardening-a-project"><code>/garden</code> reminder</a>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, <code>loop.py wait</code>), the items waiting for your answer (open <code>owner:</code> items, unanswered <code>Q:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>); a count that runs out of time says what it found so far and that more may wait. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches both off</td>
 </tr>
 </tbody>
 </table>
@@ -1156,7 +1156,7 @@ footer {
 <td><code>session-check.failed</code></td>
 <td><code>session-check</code></td>
 <td>error</td>
-<td>The session-start check could not run: <code>check.py</code> is missing, gave no report or printed more than 1 MB; or the open-work count failed or ran out of time</td>
+<td>The session-start check could not run: <code>check.py</code> is missing, gave no report or printed more than 1 MB; or the open-work count failed or ran out of time (a count cut short still shows what it found)</td>
 </tr>
 <tr>
 <td><code>session-check.stopped</code></td>

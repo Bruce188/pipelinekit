@@ -5,10 +5,14 @@ checkout the session starts in for:
 
 - judge loops that stopped for the owner: a loop folder,
   docs/loops/<name>/<plan|build>, whose state.json says ask, blocked, stalled
-  or spent, or an open loop kept waiting (`loop.py wait` or the usage guard);
+  or spent;
+- judge loops on hold: an open loop kept waiting for its judges or a usage
+  reset (`loop.py wait` or the usage guard), counted apart, as they wait for
+  no one;
 - items that wait for the owner's answer, in loops not yet finished: an open
-  item with an `owner:` row in changes.md from the last round that read for its
-  role up to the last counted round (judge-loop's counting_rows), and a `Q:`
+  item whose latest row in changes.md, from the last round that read for its
+  role up to the last counted round (judge-loop's counting_rows), is an
+  `owner:` row (judge-loop's owner_keys), and a `Q:`
   entry in questions.md with no reply: no `A:` line that is a real answer, no
   `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
   repeated in both files counts once;
@@ -20,7 +24,9 @@ What it returns holds counts and fixed text only, never text from those files.
 It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
 a size limit and MAX_TOTAL bytes in all; links, junctions, anything that is not
 a plain file and a file it cannot read are left out. Past the deadline
-summary() is given, or past MAX_TOTAL, it raises OutOfTime. Stdlib only.
+summary() is given, or past MAX_TOTAL, it stops counting and reports what it
+counted so far, saying more may wait, and sets Budget.late; a deadline that
+has passed before it starts raises OutOfTime. Stdlib only.
 """
 
 from __future__ import annotations
@@ -80,6 +86,7 @@ class OutOfTime(Exception):
 class Budget:
     end = float("inf")
     left = MAX_TOTAL
+    late = False  # the last summary() stopped counting early
 
 
 def in_time():
@@ -212,22 +219,28 @@ def last_seen(st):
 
 
 def owner_items(folder, st):
-    """The latest qualifying owner: text for each open item, keyed by role and id."""
+    """The owner: text of each open item whose latest counted row is an owner:
+    row, keyed by role and id; a later round wins, then a later line."""
     items = st.get("items")
     if not isinstance(items, dict):
         return {}
-    (seen, top), waiting = last_seen(st), {}
+    (seen, top), latest = last_seen(st), {}
     lines = read_text(os.path.join(folder, "changes.md")).splitlines()
     for i, line in enumerate(lines):
         if i % CHECK_EVERY == 0:
             in_time()
         m = ROW.match(line)
-        if not m or m.group(4) != "owner":
+        if not m:
             continue
-        last, key = seen.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
-        if last and last <= int(m.group(1)) <= top and is_open(items.get(key)):
-            waiting[key] = m.group(5).rstrip()
-    return waiting
+        rnd, last = int(m.group(1)), seen.get(m.group(2), 0)
+        key = f"{m.group(2)}:{m.group(3)}"
+        if last and last <= rnd <= top and rnd >= latest.get(key, (0,))[0]:
+            latest[key] = (rnd, m.group(4), m.group(5).rstrip())
+    return {
+        key: text
+        for key, (_, kind, text) in latest.items()
+        if kind == "owner" and is_open(items.get(key))
+    }
 
 
 def waiting_items(folder, st):
@@ -264,18 +277,19 @@ def waiting_items(folder, st):
     return found
 
 
-def loops(root):
-    """(loops that wait for the owner, items that wait for an answer)."""
-    waiting = answers = 0
+def loops(root, tally):
+    """Add to tally the loops that wait for the owner (waiting), the loops on
+    hold (held) and the items that wait for an answer (answers)."""
     for folder in loop_folders(root):
         st = read_json(os.path.join(folder, "state.json"), MAX_STATE)
         outcome = st.get("outcome") if st else None
         if outcome not in UNFINISHED:
             continue
-        kept = outcome == "open" and isinstance(st.get("waiting"), dict)
-        waiting += outcome in WAITING or (kept and bool(st["waiting"]))
-        answers += waiting_items(folder, st)
-    return waiting, answers
+        if outcome in WAITING:
+            tally["waiting"] += 1
+        elif isinstance(st.get("waiting"), dict) and st["waiting"]:
+            tally["held"] += 1
+        tally["answers"] += waiting_items(folder, st)
 
 
 def git_program(root):
@@ -345,24 +359,39 @@ def count(n, word, plural=None):
     return f"{n} {word}" if n == 1 else f"{n} {plural or word + 's'}"
 
 
+def verb(n, one, more):
+    return one if n == 1 else more
+
+
 def summary(start, deadline=None):
     """(line for the user, note for Claude), or None when nothing is open."""
     Budget.end = float("inf") if deadline is None else deadline
     Budget.left = MAX_TOTAL
+    Budget.late = False
     in_time()
     root = checkout_root(start)
     if root is None:
         return None
-    waiting, answers = loops(root)
-    failed = failed_ships(root)
+    tally = Counter()
+    try:
+        loops(root, tally)
+        tally["failed"] = failed_ships(root)
+    except OutOfTime:
+        Budget.late = True  # report what was counted rather than nothing
+    waiting, held, answers, failed = (
+        tally[k] for k in ("waiting", "held", "answers", "failed")
+    )
     parts = []
     loop_parts = []
     if waiting:
-        verb = "waits" if waiting == 1 else "wait"
-        loop_parts.append(f"{count(waiting, 'judge loop')} {verb} for you")
+        word = verb(waiting, "waits", "wait")
+        loop_parts.append(f"{count(waiting, 'judge loop')} {word} for you")
+    if held:
+        word = verb(held, "is", "are")
+        loop_parts.append(f"{count(held, 'judge loop')} {word} on hold")
     if answers:
-        verb = "waits" if answers == 1 else "wait"
-        loop_parts.append(f"{count(answers, 'item')} {verb} for your answer")
+        word = verb(answers, "waits", "wait")
+        loop_parts.append(f"{count(answers, 'item')} {word} for your answer")
     if loop_parts:
         where = "loop.py status, questions.md" if answers else "loop.py status"
         parts.append(", ".join(loop_parts) + f" ({where})")
@@ -373,6 +402,8 @@ def summary(start, deadline=None):
         )
     if not parts:
         return None
+    if Budget.late:
+        parts.append("the count stopped early, so more may wait")
     found = "; ".join(parts)
     note = [
         f"The pipelinekit session-start hook found open work in this checkout: {found}."
@@ -382,6 +413,11 @@ def summary(start, deadline=None):
             "`python3 ~/.claude/skills/judge-loop/loop.py status` shows the loops "
             "and their open items; questions wait in each loop's questions.md, "
             "as a `Q:` line with no `A:` reply yet."
+        )
+    if held:
+        note.append(
+            "A loop on hold waits for its judges or a usage reset, not for the "
+            "user; work on something else until it can go on."
         )
     if failed:
         note.append(
