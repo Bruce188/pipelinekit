@@ -196,7 +196,8 @@ kit used to ship, so those parts are gone.
   owner's answer (`owner:` rows, `Q:` lines in `questions.md` with no reply)
   and branches whose last ship round failed (`claude/hooks/openwork.py`).
   Counts only; nothing new is printed when nothing waits, and a count that
-  runs out of time says what it found so far.
+  runs out of time says what it found so far. `PIPELINEKIT_OPEN_WORK=0` turns
+  the line off.
 
 ### Shipping
 

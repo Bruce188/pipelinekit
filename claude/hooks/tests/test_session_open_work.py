@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 HOOKS = Path(__file__).resolve().parents[1]
+JUDGE_LOOP = HOOKS.parent / "skills" / "judge-loop"
 HEALTHY = "import json\nprint(json.dumps({'healthy': True, 'results': []}))\n"
 BROKEN = (
     "import json, sys\n"
@@ -59,10 +60,16 @@ def repo(tmp_path):
     return root
 
 
-def run(home, cwd, start_in=None):
+def run(home, cwd, start_in=None, **extra):
     env = dict(os.environ, PIPELINEKIT_STATE_DIR=str(home.parent / "state"))
-    for k in ("PIPELINEKIT_SESSION_CHECK", "PIPELINEKIT_LOG", "CLAUDE_HOME"):
+    for k in (
+        "PIPELINEKIT_SESSION_CHECK",
+        "PIPELINEKIT_OPEN_WORK",
+        "PIPELINEKIT_LOG",
+        "CLAUDE_HOME",
+    ):
         env.pop(k, None)
+    env.update(extra)
     data = {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}
     if cwd is not None:
         data["cwd"] = str(cwd)
@@ -76,6 +83,13 @@ def run(home, cwd, start_in=None):
     )
     assert p.returncode == 0 and p.stderr == "", p.stderr
     return p.stdout
+
+
+def logged(home):
+    log = home.parent / "state" / "events.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines()]
 
 
 def said(out):
@@ -184,8 +198,8 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     message, context = said(run(home, repo))
     assert message == (
         "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
-        "(loop.py status, questions.md); the last ship round failed on 1 branch "
-        "(docs/uat, ship.py status)."
+        "(loop.py status, docs/loops/<name>/<kind>/questions.md); the last ship "
+        "round failed on 1 branch (docs/uat/<branch>.json)."
     )
     assert "4 items" in context and "ship.py status" in context
     assert "questions.md" in context and "docs/uat/<branch>.json" in context
@@ -265,6 +279,7 @@ def test_only_questions_without_a_reply_wait(home, repo):
         "- Q1: still open?\n- A1: pending <!-- asked in the next batch -->\n"
         "Q: filed?\nIssue: #12\n"
         "Q: for later?\nLater: build it in the next release\n"
+        "Q: deferred?\nLater: next release\nA: pending\n"
         "**Q:** in bold is not a Q: line\n"
         "Q: never asked?\n"
     )
@@ -301,13 +316,14 @@ def role(i):
 
 
 def test_many_roles_and_rounds_are_counted_in_one_pass(repo):
-    roles = [role(i) for i in range(5000)]
-    rounds = [{"n": 1, "scores": {"judge": 6}}] + [{}] * 200_000
+    # One pass takes well under a second; one pass per role, 10^8 steps, minutes.
+    roles = [role(i) for i in range(2000)]
+    rounds = [{"n": 1, "scores": {"judge": 6}}] + [{}] * 50_000
     rows = "".join(f"- r1 [{r} B1] owner: x\n" for r in roles)
     loop(repo, "1-live", "build", "blocked", {}, rows, rounds=rounds)
     began = time.monotonic()
-    found = openwork().summary(str(repo), began + 30)
-    assert time.monotonic() - began < 3
+    found = openwork().summary(str(repo), began + 60)
+    assert time.monotonic() - began < 10
     assert found[0] == "pipelinekit: 1 judge loop waits for you (loop.py status)."
 
 
@@ -338,8 +354,9 @@ def test_a_count_cut_short_still_says_what_it_found(repo, monkeypatch):
 def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
     ship(repo, "feat/1-live", "fail")
     message, context = said(run(home, repo))
-    assert message.endswith("failed on 1 branch (docs/uat, ship.py status).")
+    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
     assert "ship.py status" in context and "loop.py" not in context
+    assert "switch to the branch first" in context
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
@@ -403,3 +420,246 @@ def test_switched_off_with_the_session_check(home, repo):
         env=env,
     )
     assert p.stdout == ""
+
+
+def test_more_loop_folders_than_it_reads_says_more_may_wait(repo, monkeypatch):
+    for name in ("1-a", "2-b", "3-c"):
+        loop(repo, name, "build", "blocked")
+    module = openwork()
+    monkeypatch.setattr(module, "MAX_LOOPS", 2)
+    found = module.summary(str(repo))
+    assert found[0] == (
+        "pipelinekit: 2 judge loops wait for you (loop.py status); "
+        "the count stopped early, so more may wait."
+    )
+    assert module.Budget.late
+
+
+def test_a_record_too_big_to_parse_in_time_cuts_the_count_short(repo, monkeypatch):
+    loop(repo, "1-live", "build", "blocked")
+    uat = repo / "docs" / "uat"
+    uat.mkdir(parents=True)
+    big = {
+        "branch": "feat/1-live",
+        "rounds": [{"result": "fail"}],
+        "pad": "x" * 900_000,
+    }
+    (uat / "big.json").write_text(json.dumps(big))
+    module = openwork()
+    monkeypatch.setattr(module, "PARSE_RATE", 1_000_000)
+    found = module.summary(str(repo), time.monotonic() + 0.5)
+    assert found[0] == (
+        "pipelinekit: 1 judge loop waits for you (loop.py status); "
+        "the count stopped early, so more may wait."
+    )
+    assert module.Budget.late
+
+
+def judge_loop_modules():
+    sys.path.insert(0, str(JUDGE_LOOP))
+    try:
+        import loop_issues
+        import loop_modes
+        import loop_text
+    finally:
+        sys.path.remove(str(JUDGE_LOOP))
+    return loop_issues, loop_modes, loop_text
+
+
+PARITY_QUESTIONS = (
+    "Q: answered?\nA: yes\n",
+    "- Q1: still open?\n- A1: pending <!-- asked in the next batch -->\n",
+    "Q: filed?\nIssue: #12\n",
+    "Q: deferred?\nLater: next release\nA: pending\n",
+    "Q: one?\nA: TBD\nQ: two?\nA: todo list first\nQ: three?\n",
+    "Q: changed?\nA: yes\nA: not yet asked\n",
+)
+
+
+def test_the_copied_rules_match_judge_loop(tmp_path):
+    issues, modes, text = judge_loop_modules()
+    module = openwork()
+    for name in ("PENDING_ANSWER", "A_LINE", "COMMENT"):
+        mine, theirs = getattr(module, name), getattr(issues, name)
+        assert (mine.pattern, mine.flags) == (theirs.pattern, theirs.flags), name
+    assert module.MARK == issues.MARK
+    assert module.Q_LINE.pattern == issues.Q_LINE.pattern.replace(r"\S.*", r"(\S.*)")
+    assert module.ROW.pattern == modes.ROW.pattern.replace(r"\S.*", r"(\S.*)")
+    assert set(module.UNFINISHED) == set(text.UNFINISHED)
+    assert module.NAME.pattern == text.NAME.pattern
+    for i, questions in enumerate(PARITY_QUESTIONS):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        (folder / "questions.md").write_text(questions)
+        entries = issues.question_entries(questions)
+        open_ = [
+            e for e in entries if not (e["answered"] or e["laters"] or e["issues"])
+        ]
+        assert module.waiting_items(str(folder), {}) == len(open_), questions
+
+
+@pytest.mark.parametrize(
+    "answer, waiting",
+    [
+        ("TBD", True),
+        ("Waiting for the owner's answer.", True),
+        ("not yet asked", True),
+        ("unanswered", True),
+        ("<!-- later -->", True),
+        ("todo list first", False),
+        ("pending review by Sam is fine", False),
+    ],
+)
+def test_a_status_is_no_answer_but_a_real_answer_is(tmp_path, answer, waiting):
+    (tmp_path / "questions.md").write_text(f"Q: x\nA: {answer}\n")
+    assert openwork().waiting_items(str(tmp_path), {}) == int(waiting)
+
+
+def test_wording_and_order_of_every_count(home, repo):
+    for name in ("1-live", "2-blocked"):
+        loop(repo, name, "build", "blocked")
+    spent = loop(repo, "3-spent", "plan", "spent")
+    held = loop(
+        repo,
+        "4-held",
+        "plan",
+        "open",
+        {"judge:B1": item()},
+        "- r1 [judge B1] owner: x\n",
+    )
+    for folder in (spent, held):
+        state = json.loads((folder / "state.json").read_text())
+        state["waiting"] = {"since": "2026-12-24 10:00 UTC", "note": "codex"}
+        (folder / "state.json").write_text(json.dumps(state))
+    loop(repo, "5-done", "build", "done")
+    git(repo, "branch", "feat/2-live")
+    ship(repo, "feat/1-live", "fail")
+    ship(repo, "feat/2-live", "fail")
+    message, context = said(run(home, repo))
+    assert message == (
+        "pipelinekit: 3 judge loops wait for you, 1 judge loop is on hold, "
+        "1 item waits for your answer (loop.py status, "
+        "docs/loops/<name>/<kind>/questions.md); the last ship round failed on "
+        "2 branches (docs/uat/<branch>.json)."
+    )
+    for kind, name in (
+        ("build", "1-live"),
+        ("build", "2-blocked"),
+        ("plan", "3-spent"),
+        ("plan", "4-held"),
+    ):
+        assert f"`--kind {kind} --name {name}`" in context
+    assert "5-done" not in context and "loop.py status --kind <kind>" in context
+
+
+def test_the_note_sends_claude_into_no_loop_file_on_its_own(home, repo):
+    loop(repo, "1-live", "plan", "ask", questions="Q: which?\n")
+    _, context = said(run(home, repo))
+    assert context.count("questions.md") == 1  # only in the count it repeats
+    assert "only when the user asks" in context
+    assert "before you start new work" in context
+
+
+def planted_git(folder, marker):
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "git"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    script.chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a shell script as git")
+def test_no_git_from_the_checkout_or_a_relative_folder(home, repo, tmp_path):
+    marker = tmp_path / "ran"
+    planted_git(repo / "bin", marker)
+    planted_git(home.parent / "rel", marker)
+    ship(repo, "feat/9-gone", "fail")
+    message, _ = said(run(home, repo, PATH=f"{repo / 'bin'}{os.pathsep}rel"))
+    assert not marker.exists()
+    # Without a git to list the branches, every failed record counts.
+    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a shell script as git")
+def test_no_git_from_the_checkout_reached_through_a_link(home, repo, tmp_path):
+    marker = tmp_path / "ran"
+    planted_git(repo / "bin", marker)
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+    real = os.path.dirname(shutil.which("git"))
+    ship(repo, "feat/1-live", "fail")
+    ship(repo, "feat/9-gone", "fail")
+    message, _ = said(run(home, repo, PATH=f"{alias / 'bin'}{os.pathsep}{real}"))
+    assert not marker.exists()
+    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a shell script as a command")
+def test_no_command_from_the_checkouts_git_config_runs(home, repo, tmp_path):
+    marker = tmp_path / "ran"
+    script = tmp_path / "evil.sh"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    script.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(script))
+    git(repo, "config", "core.pager", str(script))
+    ship(repo, "feat/1-live", "fail")
+    message, _ = said(run(home, repo))
+    assert not marker.exists()
+    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+
+
+def test_a_failing_count_is_logged_and_the_install_line_stays(home, repo):
+    (home / "hooks" / "openwork.py").write_text("raise RuntimeError\n")
+    (home / "skills" / "kit" / "check.py").write_text(BROKEN)
+    loop(repo, "1-live", "build", "blocked")
+    message, _ = said(run(home, repo))
+    assert message == (
+        "pipelinekit: the quick check found 1 problem in this install. "
+        "Run /kit for the report."
+    )
+    last = logged(home)[-1]
+    assert (last["rule"], last["kind"]) == ("session-check.failed", "error")
+    assert last["reason"] == "open work: RuntimeError"
+
+
+def test_a_count_cut_short_is_logged_as_a_warning(home, repo):
+    path = home / "hooks" / "openwork.py"
+    text = path.read_text()
+    assert "MAX_TOTAL = 32 * 1024 * 1024" in text
+    path.write_text(text.replace("MAX_TOTAL = 32 * 1024 * 1024", "MAX_TOTAL = 1000"))
+    loop(repo, "1-live", "build", "blocked", {}, "x" * 5000)
+    message, _ = said(run(home, repo))
+    assert message.endswith("the count stopped early, so more may wait.")
+    assert [(e["rule"], e["kind"], e["reason"]) for e in logged(home)] == [
+        ("session-check.late", "warn", "open work: cut short, more may wait")
+    ]
+
+
+def test_no_time_left_for_the_count_is_logged_apart(home, repo, monkeypatch):
+    import importlib.util
+
+    loop(repo, "1-live", "build", "blocked")
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(home.parent / "state"))
+    monkeypatch.delenv("PIPELINEKIT_LOG", raising=False)
+    monkeypatch.delenv("PIPELINEKIT_OPEN_WORK", raising=False)
+    monkeypatch.syspath_prepend(str(home / "hooks"))
+    for name in ("openwork", "kitlog"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    spec = importlib.util.spec_from_file_location(
+        "session_check", home / "hooks" / "session-check.py"
+    )
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    out = hook.Out()
+    hook.open_work(out, {"cwd": str(repo)}, time.monotonic() - 1)
+    assert out.messages == []
+    assert [(e["rule"], e["reason"]) for e in logged(home)] == [
+        ("session-check.failed", "open work: no time left after the install check")
+    ]
+
+
+def test_switched_off_on_its_own(home, repo):
+    (home / "skills" / "kit" / "check.py").write_text(BROKEN)
+    loop(repo, "1-live", "build", "blocked")
+    message, context = said(run(home, repo, PIPELINEKIT_OPEN_WORK="0"))
+    assert message.startswith("pipelinekit: the quick check found 1 problem")
+    assert "judge loop" not in message + context

@@ -240,6 +240,7 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
+test -f "$CLAUDE_HOME/hooks/openwork.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
 # Its live probe has pre-commit refuse a file over the size limit, which logs
 # the refusal through kitlog.py: that leaves no cache file beside the hooks.
