@@ -210,8 +210,14 @@ def test_a_final_round_combined_line_wins_over_judge_rules_off(sb):
 
 def test_start_full_final_wins_over_a_final_round_combined_line(sb):
     sb.on_base("CLAUDE.md", "Final round: combined\n")
-    sb.start_build("--panel", "full", "--full-final")
+    run = sb.start_build("--panel", "full", "--full-final")
     assert sb.state()["full_final"] is True
+    line = f"switch used: Final round: combined {ON_MAIN}: --full-final wins"
+    assert line in run.lines, run
+    assert (
+        f"Panel by round: round 1 and the final round full ({FULL}); the rounds "
+        f"between combined ({PAIRS})" in run.lines
+    ), run
 
 
 def test_a_final_round_line_of_another_value_is_not_used(sb):
@@ -232,7 +238,8 @@ def test_the_start_names_the_panel_of_each_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "3 rounds, one fix pass between rounds" in run.lines
+        "3 rounds, one fix pass between rounds; a combined final round after them "
+        "is not counted" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}); every round after it combined "
@@ -247,7 +254,8 @@ def test_the_start_names_codex_in_each_panel(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1, 4 in each round after it; at most "
-        "3 rounds, one fix pass between rounds" in run.lines
+        "3 rounds, one fix pass between rounds; a combined final round after them "
+        "is not counted" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}, codex); every round after it "

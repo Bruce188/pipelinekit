@@ -1107,6 +1107,8 @@ def cmd_start(args):
         line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
         if entry["key"] == "Final round" and not combines(loop.st):
             line += ": no effect, this loop keeps its judges every round"
+        elif entry["key"] == "Final round" and args.full_final:
+            line += ": --full-final wins" if entry["value"] != "full" else ""
         say(line)
     for line in said:
         say(clean(line))
@@ -1137,7 +1139,12 @@ def cmd_start(args):
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
         by_round = "the same judges every round"
-    say(f"Expected cost: {runs}, one fix pass between rounds")
+    tail = ""
+    if combines(loop.st) and not full_final:
+        # ponytail: it runs only when a 10 rests on earlier work, so it is named,
+        # not estimated
+        tail = "; a combined final round after them is not counted"
+    say(f"Expected cost: {runs}, one fix pass between rounds{tail}")
     say(f"Panel by round: {by_round}")
     head = (
         f"Started: {kind} loop {name}, {count(j, 'judge')}, at most "

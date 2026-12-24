@@ -343,7 +343,8 @@ def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "3 rounds, one fix pass between rounds" in run.lines
+        "3 rounds, one fix pass between rounds; a combined final round after them "
+        "is not counted" in run.lines
     ), run
 
 
