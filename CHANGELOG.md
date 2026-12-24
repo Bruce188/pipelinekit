@@ -34,6 +34,18 @@
 
 ### Changed
 
+- A `Final round: full` line in a project's CLAUDE.md gives a full-panel judge
+  loop a final round of the six roles, as `start --full-final` does;
+  `Final round: combined` keeps the combined judges, even with
+  `Judge rules off: all`. Any other final round runs the three combined judges;
+  one whose 10 rests on less than a full read of this work reads every touched
+  file whole, the others are skipped. `start` reads the line once: to keep
+  the six-role final round for a loop already running, abandon it and start it
+  again with the `Final round: full` line on its base branch. `start` prints
+  the panel of each round on a `Panel by round:` line and the most judge runs
+  a combined final round may add on its `Expected cost:` line, `brief` and
+  `scorecard.md` mark the final round, `ship.py` names the combined judges that
+  gave the last 10, and the installer names a `Final round:` line it replaces.
 - The judge loop's strongest judge raises only correctness, security,
   data-loss and money items; a round that only re-checks fixes runs it on Opus
   when no round since its last read shows a T3 case. `brief` prints each

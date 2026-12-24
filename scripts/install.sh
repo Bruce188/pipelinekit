@@ -109,7 +109,7 @@ elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
     die "could not move your own skills/frontend-design to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
-# agents/ is the user's folder too: only the kit's four files are touched. A
+# agents/ is the user's folder too: only the kit's five files are touched. A
 # link is removed (never followed). A file the last install did not list in its
 # manifest, that differs from the kit's and that is no committed version of it
 # (an install that stopped before its manifest leaves the kit's old text) is
@@ -225,8 +225,9 @@ import re, sys
 keys = {"judge loop": "Judge loop:", "judge rounds": "Judge rounds:", "judge budget": "Judge budget:",
         "judge rules off": "Judge rules off:", "judge growth": "Judge growth:", "judges": "Judges:",
         "second family": "Second family:", "high risk": "High risk:", "stacks": "Stacks:",
-        "owner decides": "Owner decides:", "merges": "Merges:"}
-pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges|second family|high risk|stacks|owner decides|merges)\s*:",
+        "owner decides": "Owner decides:", "merges": "Merges:",
+        "final round": "Final round:"}
+pat = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges|second family|high risk|stacks|owner decides|merges|final round)\s*:",
                  re.I)
 seen = []
 for line in open(sys.argv[1], encoding="utf-8-sig", errors="replace"):

@@ -1,6 +1,6 @@
 """The judges of each round: the full panel in round 1, three combined judges
 in the rounds after round 1 (the full panel again in a final round only with
---full-final), one judge for a small change."""
+--full-final or a Final round: full line), one judge for a small change."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -69,17 +69,17 @@ def judges_of(st, kind):
 
 
 def wants_full_final(st):
-    """True when the full panel judges the final round: chosen by --full-final
-    or a "Judge rules off:" line; a loop started before the choice existed has no
-    such field and keeps its full final round."""
+    """True when the full panel judges the final round: chosen by --full-final,
+    a "Final round: full" line or a "Judge rules off:" line; a loop started
+    before the choice existed has no such field and keeps its full final round."""
     return st.get("full_final", True)
 
 
 def next_judges(st):
     """The judges of the next round: the loop's panel in round 1; the combined
     judges after it in a full-panel loop, and the full panel again in the final
-    round when the loop was started with --full-final. Codex and the T3 judge on
-    the loop's panel judge every round."""
+    round when the loop was started with --full-final or a Final round: full
+    line. Codex and the T3 judge on the loop's panel judge every round."""
     final = st.get("final") and wants_full_final(st)
     if combines(st) and st["rounds"] and not final:
         return list(COMBINED) + extras(st)

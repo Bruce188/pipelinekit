@@ -249,6 +249,14 @@ for key in 'Second family:' 'High risk:'; do
 done
 [ "$(grep -c 'had the line' "$T/install7.out")" -eq 2 ] ||
   { echo "test_install: a warning for a key the file did not hold" >&2; exit 1; }
+# The final-round panel key.
+printf 'Final round: full\n' > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1
+grep -E "had the line 'Final round:'; it is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}:" \
+  "$T/install8.out" >/dev/null ||
+  { echo "test_install: no warning for the line 'Final round:'" >&2; exit 1; }
+[ "$(grep -c 'had the line' "$T/install8.out")" -eq 1 ] ||
+  { echo "test_install: more than one warning for one switch line" >&2; exit 1; }
 
 # verify notices a hook that is present but cannot start (CRLF checkout).
 G="$CLAUDE_HOME/hooks/bash-guard.py"
