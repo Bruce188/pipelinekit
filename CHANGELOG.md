@@ -207,27 +207,36 @@ kit used to ship, so those parts are gone.
   and the gate names where the line stands. The ship skill and the `CLAUDE.md`
   template judge the build before the acceptance test; the docs state the limits
   of a local record.
-- A `linked` gate, after `release`: into the default branch, GitHub must list
-  every issue it names (the branch's issue number and each `Closes #N`) as one
-  it closes, and the gate gives the reason: a missing, misspelt or shared
-  keyword (`Closes #1, #2` closes only #1). Into another branch only a misspelt
-  keyword fails, and the gate names the release pull request that closes them.
-  Keywords in code and HTML comments do not count, and `Part of #N` marks a pull
-  request that does part of its branch's issue. `merge` prints `Merged ...;
-  checking its issues...`, then names the issues still open after 15 seconds or
-  carries the `Closes #N` lines to your own release pull request or the next one
-  up the stack, or prints them.
-- An `up-to-date` gate: before a pull request is written up or updated, the
-  branch takes in the base it targets, with a rebase while it is not shared and
-  a merge once it is (on the remote, with an open pull request or judged at one
-  of its commits; an upstream on the base does not count), never a force push,
-  and the tests run again. The gate names the base, the commits the branch
-  lacks, why a branch is shared (`pushed to origin`, `open pull request #N`,
-  `judged at <commit>`) and the next command, in `ship.py status` also before
-  there is a pull request (`--base BRANCH`, else `branch.<name>.gh-merge-base`,
-  else the default branch), and `ship.py record` refuses a pass while it fails.
-  The `CLAUDE.md` template, `ship`, `judge-loop` and the `kit-builder` agent
-  state the rule.
+- A `linked` gate, after `release`: a pull request into the default branch
+  passes when GitHub lists every issue it names (the branch's issue number
+  and each `Closes #N`) as one it closes, and fails with the reason
+  for a missing, misspelt or shared keyword (`Closes #1, #2` closes only #1).
+  Keywords in code and HTML comments do not count, and `Part of #N` marks a
+  pull request that does only part of its branch's issue. A pull request into
+  another branch fails on a misspelt keyword, and otherwise passes and names
+  the release pull request that closes its issues. After a merge into the
+  default branch `ship.py` names the issues still open after 15 seconds;
+  after a merge into another branch it adds one `Closes #N` line per issue to
+  the release pull request when the same account opened it, or else prints
+  the lines. In a stack the next pull request up carries the `Closes`
+  lines, one hop per merge, and `merge` prints `Merged ...; checking its
+  issues...` before the follow-up, with the outcome still on the last line.
+  The ship skill and the `CLAUDE.md` template state the rules.
+- Up to date with the base: before a pull request is written up or updated,
+  the branch takes in the base it targets (`origin/<base>`, not always
+  `main`): a rebase while it is not shared, a merge once it is shared, never a
+  force push, and then the tests run again. A branch is shared once it is on the
+  remote, has an open pull request, or has a judge result on one of its commits;
+  an upstream on the base does not count. The `up-to-date` gate names the
+  base, the commits the branch lacks and that next command, with the reason a
+  shared branch is shared (`pushed to origin`, `open pull request #N` or
+  `judged at <commit>`); `ship.py status`
+  shows it before there is a pull request too (`--base BRANCH`, else
+  `branch.<name>.gh-merge-base`, else the default branch), and
+  `ship.py record` refuses a pass while it fails (with no new test asked for
+  when the base could not be checked). The `CLAUDE.md` template,
+  the ship and judge-loop skills and the `kit-builder` agent state the rule
+  in the same words.
 - Upgrading: an open branch without a record fails `judged`; record work built
   before the update with
   `loop.py skip --reason "built before the judge loop" --user-ok`, after asking
@@ -286,12 +295,15 @@ kit used to ship, so those parts are gone.
   commits, `kit-judge` (`opus`, tools `Read, Grep, Glob`) scores a plan or a
   build with one JSON object, and `kit-strong-judge` (`fable`, the same tools
   and text) judges only when the judge loop calls T3.
-- The installer moves your own agent files with those names to
-  `~/.claude/pipelinekit/backup/` once, before it copies any kit file, and
-  prints where; when a backup fails it stops with nothing copied. It removes a
-  link of that name, not its target, replaces an old copy of the kit's own agent
-  without a backup, leaves other agents alone, and says to start a new session,
-  also when the verification fails.
+- The installer moves an agent file of your own with one of those names to
+  `~/.claude/pipelinekit/backup/` once and prints where; a link of that name is
+  removed without touching its target. Other agents are left alone. Its last
+  line says to start a new session to load the agents, also when the
+  verification fails. An old copy of the kit's own agent, left by an install
+  that stopped before its manifest, is replaced without a backup. Your own
+  files are moved before any kit file is copied: when one cannot be backed up,
+  the installer stops with one line, leaves the file as it was and has copied
+  nothing of the kit.
 - `/kit` fails when an agent file is missing, or when `kit-judge.md` or
   `kit-strong-judge.md` has a frontmatter key besides `name`, `description`,
   `model` and `tools` or other tools than `Read, Grep, Glob`. It lists an edited
@@ -367,8 +379,8 @@ kit used to ship, so those parts are gone.
   aside. The refusal says how many files were put back, or which could not be;
   once the cause is fixed, the same command runs again.
 - `start build` on the base branch also names the way to a plan loop
-  (`loop.py start plan --name <issue>-<slug>`); with `--stack` it names the
-  stack's top branch to switch to.
+  (`loop.py start plan --name <issue>-<slug>`), which still starts there; with
+  `--stack` it names the stack's top branch to switch to.
 - Without a remote, `start build` and `skip` on the base branch also say to move
   it back to the commit the work began on. `skip` above the exempt size has its
   own question for the user, a question needs no skip record, `leftovers --dir`
@@ -588,17 +600,18 @@ kit used to ship, so those parts are gone.
 - CI runs `ruff check` and `ruff format --check` on the whole repo with a
   pinned ruff (0.17.7) instead of on some folders, and docs-writer passes both.
 - The kit test for a warning after an update no longer needs gh on PATH.
-- `/kit` Updates: the line shows without `--verbose`, `--no-remote` without a
-  recent answer says `not checked`, and a remote that did not answer is named
+- `/kit` Updates: the line shows without `--verbose`; `--no-remote` without a
+  recent answer says `not checked`; a remote that did not answer is named
   with how long ago it was asked and `--refresh`, which asks again now. The
-  remote is asked while the other checks run and adds at most what is left of
-  its 5 seconds. A missing or unusable checkout, a branch name the kit does not
-  take and, in `/kit update`, a checkout without `scripts/install.sh` each get
-  their own reason.
+  remote is asked while the other checks run, so a silent one adds at most
+  what is left of its 5 seconds once they are done.
+  A missing checkout, a folder that is no git checkout and a branch name the
+  kit does not take each get their own reason, in `/kit update` too, which
+  also names a checkout without `scripts/install.sh`.
 - `/kit` Bash sandbox warning: it sees broader `Read` deny rules such as
-  `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, and stays on
-  when only some `gh` commands are excluded. It is an `[info]` when gh gets its
-  token from `GH_TOKEN` or `GITHUB_TOKEN` (`GH_ENTERPRISE_TOKEN` or
+  `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, stays on
+  when only some `gh` commands are excluded, and is an `[info]` when
+  `GH_TOKEN` or `GITHUB_TOKEN` gives gh its token (`GH_ENTERPRISE_TOKEN` or
   `GITHUB_ENTERPRISE_TOKEN` when `GH_HOST` names a GitHub Enterprise Server
   host).
 - `/kit --json`: `update` carries a `reason` when the check did not run
