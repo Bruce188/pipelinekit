@@ -184,9 +184,7 @@ def own(skill):
         nonlocal committed
         if rel in listed:
             return True
-        if not os.path.isfile(os.path.join(src, rel)):
-            return False
-        if filecmp.cmp(p, os.path.join(src, rel), shallow=False):
+        if os.path.isfile(os.path.join(src, rel)) and filecmp.cmp(p, os.path.join(src, rel), shallow=False):
             return True
         if committed is None:
             committed = set(git("rev-list", "--all", "--objects", "--", f"claude/skills/{skill}").splitlines())

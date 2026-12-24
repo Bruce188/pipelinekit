@@ -3,8 +3,9 @@
 # a planted module in the folder the installer starts from, a kit skill that
 # is a link, an own file that cannot be backed up, a ~/.claude rule of the
 # user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
-# skill, a CLAUDE_HOME that is a link, one with a space in its path (refused),
-# and a HOME with a space in its path and no email.
+# skill, files an older install left at paths the kit no longer has, a
+# CLAUDE_HOME that is a link, one with a space in its path (refused), and a
+# HOME with a space in its path and no email.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -110,6 +111,32 @@ grep -qxF "[install] kept 1 file of your own from skills/deploy in ${B[0]}" "$H/
 cmp -s "$REPO_ROOT/claude/skills/deploy/SKILL.md" "$H/.claude/skills/deploy/SKILL.md" ||
   fail "the kit's deploy is not installed"
 ! compgen -G "$H/.claude/pipelinekit/backup/skills-kit-*" >/dev/null || fail "an older kit SKILL.md was backed up"
+
+# Two files of an older install at paths the kit's docs-writer no longer has,
+# and no manifest: one equal to a version the kit committed goes without a
+# backup or a line, an edited one is kept and named.
+gone=()
+while read -r f; do
+  [ -e "$REPO_ROOT/$f" ] || [[ " ${gone[*]-} " == *" $f "* ]] || gone+=("$f")
+done < <(git -C "$REPO_ROOT" log --diff-filter=D --name-only --format= -- claude/skills/docs-writer/)
+if [ "${#gone[@]}" -ge 2 ]; then
+  seed gonefile
+  own="$T/gonefile/.claude/skills/docs-writer"
+  for i in 0 1; do
+    f="${gone[$i]}" c="$(git -C "$REPO_ROOT" log -n 1 --format=%H --diff-filter=D -- "${gone[$i]}")"
+    mkdir -p "$(dirname "$own/${f#claude/skills/docs-writer/}")"
+    git -C "$REPO_ROOT" show "$c^:$f" >"$own/${f#claude/skills/docs-writer/}"
+  done
+  edited="${gone[1]#claude/skills/docs-writer/}"
+  echo "my edit" >>"$own/$edited"
+  install gonefile
+  [ "$RC" -eq 0 ] || fail "the install failed over files of an older install" "$H/err"
+  B=("$H"/.claude/pipelinekit/backup/skills-docs-writer-*)
+  [ "$(cd "${B[0]}" && find . -type f)" = "./$edited" ] || fail "the backup does not hold the edited file alone"
+  grep -qxF "[install] kept 1 file of your own from skills/docs-writer in ${B[0]}" "$H/out" &&
+    grep -qxF "[install]   $edited" "$H/out" || fail "no lines naming the edited file" "$H/out"
+  ! grep -qF "${gone[0]#claude/skills/docs-writer/}" "$H/out" || fail "the committed version was named" "$H/out"
+fi
 
 # CLAUDE_HOME a link to a folder: the kit's path rules name both the link and
 # the folder it resolves to, and the self-check misses no kit rule.
