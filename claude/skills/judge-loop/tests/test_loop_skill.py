@@ -580,8 +580,12 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
         "in the final full round the brief asks for that read up front",
         "the whole read before a 10 is not capped",
         "it then gets a full brief, not a delta, in the next round",
-        "and rendered pages; past 240 kB test hunks go to hunks-tests.patch for the "
-        "judges of tests",
+        "rendered pages and files the judged base's .gitattributes marks "
+        "linguist-generated (never a sensitive path or a lockfile)",
+        "past 240 kB the test hunks go only to the judges of tests: "
+        "hunks-tests.patch (tests first) for tests, hunks-with-tests.patch (code "
+        "first) for general and a combined judge of tests; the other judges read "
+        "hunks.patch without them",
     ):
         assert words in text, words
 
