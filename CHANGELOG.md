@@ -213,7 +213,7 @@ kit used to ship, so those parts are gone.
   base, the commits the branch lacks, the next command and why a branch counts
   as shared, also before there is a pull request (`ship.py status --base
   BRANCH`), and `ship.py record` refuses a pass while it fails. The `CLAUDE.md`
-  template, both skills and the `kit-builder` agent state the rule.
+  template, `ship`, `judge-loop` and the `kit-builder` agent state the rule.
 - Upgrading: an open branch without a record fails `judged`; record work built
   before the update with `loop.py skip --reason "built before the judge loop"
   --user-ok`, after asking the user. A pull request that fails `linked` gets
@@ -238,9 +238,10 @@ kit used to ship, so those parts are gone.
 - A judged stack merges bottom-up: a `stack` gate holds a pull request until
   the stack's last round is counted, nothing is open on it or below it while
   the loop runs, no unjudged commit came on its branch, and the pull request
-  below it merged. After a merge, your own pull requests based on the merged
-  branch move to its base and get that base merged in; others are only named. A
-  loop record the gate cannot read holds the pull request.
+  below it, also the top of a stack it is based on, merged. After a merge, your
+  own pull requests based on the merged branch move to its base and get that
+  base merged in; others are only named. A loop record the gate cannot read
+  holds the pull request.
 - `gh pr merge --admin` is on the `permissions.ask` list, `docs/uat/` (local
   test reports) is on the never-stage list, and `/kit` reports whether `gh`
   and Playwright are available.
@@ -528,7 +529,7 @@ kit used to ship, so those parts are gone.
 - Merged `security-conventions` into
   `dotnet-conventions/references/security.md`, with corrected antiforgery
   guidance: a global `AutoValidateAntiforgeryTokenAttribute`;
-  token-authenticated APIs are exempt.
+  token-authenticated APIs are exempt. The `security-auditor` reference is gone.
 - `CLAUDE.md.template` rewritten: ~55 lines, English, no imported rule files.
   It gained the "no workflow jargon in commit or PR text" rule, an Azure (`az`)
   row in the deploy platforms table, a GitHub section and clearer serena vs
