@@ -170,13 +170,13 @@ kit used to ship, so those parts are gone.
   for python3 can start chromium or has no browser downloaded, and which
   Playwright a Node project's `node_modules` hold. These lines are `[pass]` or
   `[info]`, and nothing of the project runs.
-- The installer replaces a kit hook entry edited to start through an
-  interpreter (`python3 ~/.claude/hooks/session-check.py`) or with a second
-  command after it (`...bash-guard.py; my-audit`, named among the removed
-  entries) instead of adding a second one. `/kit` warns about a kit hook wired
-  twice on one event when both entries match the same call.
+- The installer replaces a kit hook entry edited to start through an interpreter
+  (`python3 .../session-check.py`) or with a second command after it
+  (`...bash-guard.py; my-audit`, named among the removed entries) instead of
+  adding a second one. `/kit` warns about a kit hook wired twice on one event
+  when both entries match the same call.
 - A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
-  as yours, so the session-start check no longer counts it as a problem.
+  as yours, and no longer a problem at session start.
 - `/kit` gives `session-check.py` 6 seconds instead of about 23, and says when
   it timed out.
 - `session-check.py` reads at most 1 MB of the check's report and waits at
@@ -188,47 +188,48 @@ kit used to ship, so those parts are gone.
 - A new session also hears in one line what waits in its checkout: judge loops
   that stopped to ask, are blocked, stalled, spent or on hold, items waiting for
   the owner's answer (`owner:` rows, `Q:` lines in `questions.md` with no reply)
-  and branches whose last ship round failed (`claude/hooks/openwork.py`). Counts
-  only, and one that runs out of time says what it found so far.
-  `PIPELINEKIT_OPEN_WORK=0` switches it off.
+  and branches whose last ship round failed (`openwork.py`). Counts only, and
+  one that runs out of time says what it found so far. `PIPELINEKIT_OPEN_WORK=0`
+  switches it off.
 
 ### Shipping
 
 - `ship` skill (`/ship`): Claude finishes the pull requests it opens. A fresh
   agent acceptance-tests the change against the issue's criteria, findings are
-  fixed and tested again, and `claude/skills/ship/ship.py` merges once every
-  gate holds: own pull request, not a release, no required review, branch up
-  to date, a passed test for exactly this commit, green CI.
+  fixed and tested again, and `ship.py` merges once every gate holds: own pull
+  request, not a release, no required review, branch up to date, a passed test
+  for exactly this commit, green CI.
 - A `judged` gate, before `tested`: the branch's build loop ended in 10, a used
   budget or the user's accept on the head or an earlier commit, or a skip is
   recorded for the head. A loop waiting for the user stops the merge (exit 3),
-  `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes,
-  and the docs state the limits of a local record.
+  `Judge loop: off` on the base branch or in the user-level `CLAUDE.md` passes.
+  The ship skill and the `CLAUDE.md` template judge the build before the
+  acceptance test; the docs state the limits of a local record.
 - A `linked` gate, after `release`: into the default branch, GitHub must list
   every issue the pull request names as one it closes (`Closes #1, #2` closes
   only #1); into another branch only a misspelt keyword fails, and the gate
-  names the release pull request that will close the issues. Keywords in code
-  and HTML comments do not count, and `Part of #N` marks partial work. After a
-  merge `ship.py` names the issues still open or carries the `Closes #N` lines
-  to your own release pull request or the next one up the stack, or prints them.
+  names the release pull request that closes them. Keywords in code and HTML
+  comments do not count, and `Part of #N` marks partial work. `merge` prints
+  `Merged ...; checking its issues...`, then names the issues still open or
+  carries the `Closes #N` lines to your own release pull request or the next one
+  up the stack, or prints them.
 - An `up-to-date` gate: before a pull request is written up or updated, the
   branch takes in the base it targets, with a rebase while it is not shared and
-  a merge once it is (on the remote, with an open pull request or with a judge
-  result), never a force push, and the tests run again. The gate names the
-  commits the branch lacks and the next command, also before there is a pull
-  request (`ship.py status --base BRANCH`), and `ship.py record` refuses a pass
-  while it fails. The `CLAUDE.md` template, `ship`, `judge-loop` and the
-  `kit-builder` agent state the rule.
+  a merge once it is (pushed, with an open pull request or judged), never a
+  force push, and the tests run again. The gate names the commits the branch
+  lacks and the next command, also before there is a pull request
+  (`ship.py status --base BRANCH`), and `ship.py record` refuses a pass while it
+  fails. The `CLAUDE.md` template, `ship`, `judge-loop` and the `kit-builder`
+  agent state the rule.
 - Upgrading: an open branch without a record fails `judged`; record work built
   before the update with
   `loop.py skip --reason "built before the judge loop" --user-ok`, after asking
   the user. A pull request that fails `linked` gets one `Closes #N` line per
   issue, and a branch that fails `up-to-date` is updated before `ship.py record`
-  (which takes `--base BRANCH`) accepts a pass: a rebase while it is not shared,
-  a merge once it is.
+  (which takes `--base BRANCH`) accepts a pass.
 - Release pull requests, tags, publishing, other people's pull requests and
-  anything behind branch protection stay with the user. A project opts out
-  with the line `Merges: ask first` in its `CLAUDE.md`.
+  anything behind branch protection stay with the user. `Merges: ask first` in a
+  project's `CLAUDE.md` opts out.
 - The release gate reads the branches, the title and the diff, and holds a
   version set anywhere but where other things keep theirs (lock files,
   dependency tables, tool pins, CI, tests, docs). `record --result pass` takes
@@ -265,23 +266,22 @@ kit used to ship, so those parts are gone.
   without remote assets.
 - `/kit` adds an `[info]` line when a `frontend-design` plugin is enabled in
   the user settings next to the kit's copy, and says how to keep one.
-- The installer moves a `frontend-design` skill of your own to
-  `~/.claude/pipelinekit/backup/` once and prints where; a link of that name
-  is removed without touching its target.
+- The installer moves your own `frontend-design` skill to
+  `~/.claude/pipelinekit/backup/` once and prints where; a link of that name is
+  removed, not its target.
 
 ### Agents
 
-- Four agents in `claude/agents/`, installed to `~/.claude/agents/`:
-  `kit-planner` (model `opus`) writes a plan, `kit-builder` (`opus`) builds it
-  failing test first and commits, `kit-judge` (`opus`, tools `Read, Grep, Glob`)
-  scores a plan or a build with one JSON object, and `kit-strong-judge`
-  (`fable`, the same tools and text) judges only when the judge loop calls T3.
+- Four agents, installed to `~/.claude/agents/`: `kit-planner` (model `opus`)
+  writes a plan, `kit-builder` (`opus`) builds it failing test first and
+  commits, `kit-judge` (`opus`, tools `Read, Grep, Glob`) scores a plan or a
+  build with one JSON object, and `kit-strong-judge` (`fable`, the same tools
+  and text) judges only when the judge loop calls T3.
 - The installer moves your own agent files with those names to
   `~/.claude/pipelinekit/backup/` once, before it copies any kit file, and
-  prints where; when one cannot be backed up it stops and has copied nothing.
-  It removes a link of that name without touching its target, replaces an old
-  copy of the kit's own agent without a backup, leaves other agents alone, and
-  ends by saying to start a new session.
+  prints where; when a backup fails it stops with nothing copied. It removes a
+  link of that name, not its target, replaces an old copy of the kit's own agent
+  without a backup, leaves other agents alone, and says to start a new session.
 - `/kit` fails when an agent file is missing, or when `kit-judge.md` or
   `kit-strong-judge.md` has an extra frontmatter key or other tools than
   `Read, Grep, Glob`. It lists an edited agent file under "Changes since
@@ -289,12 +289,11 @@ kit used to ship, so those parts are gone.
 
 ### Judge loop
 
-- `judge-loop` skill (`/judge-loop`): a change that is more than a small fix is
-  planned by `kit-planner`, built by `kit-builder` and scored from 0 to 10 by
-  fresh `kit-judge` agents, one `general` judge or, for a large or sensitive
-  change, six, until each gives 10 within a round budget.
-  `claude/skills/judge-loop/loop.py` keeps the state under `docs/loops/`, which
-  is on the never-stage list, and says what comes next.
+- `judge-loop` skill (`/judge-loop`): a change beyond a small fix is planned by
+  `kit-planner`, built by `kit-builder` and scored from 0 to 10 by fresh
+  `kit-judge` agents, one `general` judge or, for a large or sensitive change,
+  six, until each gives 10 within a round budget. `loop.py` keeps the state
+  under `docs/loops/` (never staged) and says what comes next.
 - A build judge reads `hunks.patch` first (the changed hunks without lines that
   only moved), then `map.md`, its last result and `criteria.md`, and opens a
   source file only for a fact the hunks do not show. It answers
@@ -305,15 +304,14 @@ kit used to ship, so those parts are gone.
   (`kit-strong-judge`, Fable) only on disagreement, medium or high risk, a path
   of the project's `High risk:` line (shown by `/kit`) or a release PR, and
   prints why. `Second family: codex` adds a Codex judge and stops the loop when
-  Codex is missing; a new docs page has the swarm rules. Upgrade: run the
-  installer again and start a new session; a loop left open across the upgrade
-  needs its judges asked again.
+  Codex is missing; a new docs page has the swarm rules. To upgrade, run the
+  installer again, start a new session and ask the judges of an open loop again.
 - The `CLAUDE.md` template gains a "Plan, build, judge" section with reading
   and output rules for every agent it starts. The agent files and the ship
   skill's tester brief carry the same rules.
 - A project sets its own terms in its `CLAUDE.md`: `Judge loop: off`,
-  `Judge rounds: N`, `Judges: correctness, tests`. In the user-level
-  `CLAUDE.md` such a line stays across a reinstall, under `## Local`.
+  `Judge rounds: N`, `Judges: correctness, tests`. In the user-level `CLAUDE.md`
+  they survive a reinstall, under `## Local`.
 - Work of several issues is built and judged as stacks of pull requests:
   `loop.py stacks` groups issues that touch the same files into chains of at
   most five pull requests and about 2,500 changed lines, and
@@ -356,12 +354,12 @@ kit used to ship, so those parts are gone.
 - `start build` on the base branch also names the way to a plan loop
   (`loop.py start plan --name <issue>-<slug>`); with `--stack` it names the
   stack's top branch to switch to.
-- Without a remote, `start build` and `skip` on the base branch also say to
-  move the base branch back to the commit the work began on. `skip` above the
-  exempt size has its own question for the user, a question needs no skip
-  record, `leftovers --dir` writes the repository and home folders as `<repo>`
-  and `~` and names items in code, `settle` and `save` show a refused role or
-  id cut, odd characters as `?`, and size limits are decimal.
+- Without a remote, `start build` and `skip` on the base branch also say to move
+  it back to the commit the work began on. `skip` above the exempt size has its
+  own question for the user, a question needs no skip record, `leftovers --dir`
+  writes the repository and home folders as `<repo>` and `~` and names items in
+  code, `settle` and `save` show a refused role or id cut, odd characters as
+  `?`, and size limits are decimal.
 - A full-panel loop runs the six roles in round 1 and three combined judges at
   high effort after it (`correctness+tests`, `security+operations`,
   `user-experience+scope`); `start --full-final` makes the final round a full
@@ -372,20 +370,20 @@ kit used to ship, so those parts are gone.
   `Judge loop: off`, `Judge rounds` and `Judges` lines count; a link to a named
   pipe, a folder or nothing is named in one line instead of hanging.
 - The judge list closes after a round with no blocking item open: judges then
-  say which of their listed items are still open and add only blocking ones,
-  and later items go to `followups.md` without lowering the score. A judge
-  whose list is empty keeps its 10, the loop ends `done` when every list is
-  empty, and `loop.py close --from <round>` closes the list of a loop already
-  running. `Judge to 10:` and `Judge to the cap:` lines in the project's
-  `CLAUDE.md` say which work runs past the round budget.
+  say which of their listed items are still open and add only blocking ones, and
+  later items go to `followups.md`, which the hand-over names, without lowering
+  the score. A judge whose list is empty keeps its 10, the loop ends `done` when
+  every list is empty, and `loop.py close --from <round>` closes the list of a
+  loop already running. `Judge to 10:` and `Judge to the cap:` lines in the
+  project's `CLAUDE.md` say which work runs past the round budget; `start`
+  prints the scope.
 
 - Every loop has a token budget in weighted tokens (5 x output + fresh input +
   0.1 x cache read), 2.5M or a `Judge budget: N` line: `start` prints the
   estimated cost and cuts the round budget to fit, `status` shows the cost so
   far, and a loop whose next round would pass it stops as `spent` and asks the
   user (`resume --tokens N` adds to it). `start` on work already judged asks
-  first, and goes on with `--rejudge` and the decision a new result would
-  change.
+  first (`--rejudge` with the decision a new result would change).
 
 - Before round 1 the new read-only `kit-sweeper` agent lists contradictions,
   stale pointers, words used two ways, gaps against the criteria and bugs in
@@ -397,7 +395,7 @@ kit used to ship, so those parts are gone.
 - Judges label every item `blocker`, `should` or `nit` and end with a verdict,
   `APPROVE` or `CHANGES`; a test request is a nit unless it names a realistic
   regression. A loop stops early after a round that leaves only nits, after two
-  rounds in a row without a blocker or a should, or when the fixes after a round
+  rounds in a row without a blocker or should, or when the fixes after a round
   changed only docs, comments or formatting or added more than 400 lines
   (`Judge growth: N`); a `Judge rules off:` line turns rules off. The round
   budget is 3, or 5 with `start --high-risk`, and rounds after round 1 run three
@@ -408,27 +406,29 @@ kit used to ship, so those parts are gone.
   while an `owner:` row or a question in `questions.md` has neither a decision
   nor an issue, and `abandon` while a follow-up has no issue. `settle` takes
   `--done` or `--issue N`, also for owner rows, settled and later items, and
-  `leftovers --file` opens an issue with gh for each follow-up without one. The
-  new `finish` ends a loop only once every follow-up has an issue, checked with
-  gh, and every branch is pushed with a pull request; `start build --plan-loop`
-  needs a plan loop that passed `finish`, and copies its `questions.md` and
-  `settled.md`.
+  `leftovers --file` opens the missing issues with gh, labelled like the loop's
+  issue, a question assigned to the owner. `finish` ends a loop only once every
+  follow-up has an issue, checked with gh, and every branch is pushed with a
+  pull request, then lists the issues for the closing report and the pull
+  request; `start build --plan-loop` needs a plan loop that passed `finish`, and
+  copies its `questions.md` and `settled.md`.
 - An `Owner decides: <kinds>` line in a project's `CLAUDE.md` names the kinds
   of judge loop item that wait for the owner, such as `money`; the judges tag
   each item with one of them or `none`. An open item of a named kind keeps the
   pull request open: the stop report and `finish` name it, and the ship
   `judged` gate asks the user.
-- Left-out work needs an issue too: a plan loop does not end done while an
-  entry of the plan's `## Left out` section has no `(#N)`, nor a build loop
-  while a `- followup:` row of its `changes.md` has none. The planner and
-  builder prompts name both places, the scope judge scores `follow_ups` on
-  filed work, and `status` lists a judged plan loop without a build loop.
+- Left-out work needs an issue too: a plan loop does not end done while an entry
+  of the plan's `## Left out` section has no `(#N)`, nor a build loop while a
+  `- followup:` row of its `changes.md` has none; `round` names each. The
+  planner and builder prompts name both places, the scope judge scores
+  `follow_ups` on filed work, and `status` lists a judged plan loop without a
+  build loop.
 
 ### File size limit
 
 - A hand-written file has at most 1,500 lines and 50,000 bytes, so one read
-  returns it whole. The `CLAUDE.md` template states the limit and says that
-  new code that would take a file past it goes in a new file.
+  returns it whole. The `CLAUDE.md` template states the limit: new code past it
+  goes in a new file.
 - The global `pre-commit` hook refuses a commit that adds a file over the
   limit or takes one past it (`[pre-commit.file-size]`, logged with the path
   and size, never the content). A file already over the limit only warns.
@@ -458,16 +458,16 @@ kit used to ship, so those parts are gone.
   scan runs nothing from the project; the skill asks before it changes anything
   and fixes each picked finding as its own issue and pull request through
   `ship`, and `/garden report` stops after the report. `garden.py record` keeps
-  the run in `docs/garden/`, which is never committed.
+  the run in `docs/garden/` (never committed).
 - `garden` reports a project folder that cannot be listed as "file list not
   available", and an unexpected error in `scan`, `record` or `time` as one
   line, `internal error (<class>, line <n>)` (`record` and `time` exit 70). The
   skill says what to do when one of them fails.
 - `ship` gains a root cause step: a finding that comes from a pattern gets the
   rule, hook, check or test that would have stopped it.
-- The session-start hook gives a one-line `/garden` reminder in a project whose
-  last run is more than 30 days old, at most once in 7 days; `Garden reminder:
-  off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off.
+- The session-start hook reminds of `/garden` in one line when a project's last
+  run is over 30 days old, at most once in 7 days; `Garden reminder: off` in the
+  project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off.
 - The `CLAUDE.md` template gains a "Gardening" section.
 
 ### Security
@@ -522,9 +522,8 @@ kit used to ship, so those parts are gone.
   removed: 250 ms to 5 s per edit).
 - New `deploy` skill replaces `vercel-ops`, `railway-ops`, `render-ops`,
   `digitalocean-ops`, `azure-ops` and the per-provider deployment-engineer
-  agents. It is a router plus one reference file per platform, with corrected
-  CLI commands, a way to set secrets that keeps them out of argv, and guidance
-  on trading-bot deploy overlap.
+  agents. A router plus one reference file per platform, with corrected CLI
+  commands, secrets kept out of argv and guidance on trading-bot deploy overlap.
 - Rewrote `dotnet-conventions`: path-scoped, EF Core migration workflow,
   FluentAssertions 7.x pin, SQLite in-memory for tests, BackgroundService
   rules, .NET support dates.
@@ -536,18 +535,19 @@ kit used to ship, so those parts are gone.
   It gained the "no workflow jargon in commit or PR text" rule, an Azure (`az`)
   row in the deploy platforms table, a GitHub section and clearer serena vs
   Grep guidance.
-- docs-writer scripts work from an installed skill dir, on the cwd or `--root`.
-  Batch mode (`render.py` with no arguments) renders `docs-source/*.md` and
-  inlines the search index, so search works from `file://`.
+- docs-writer scripts work from an installed skill dir, on the cwd or `--root`;
+  SKILL.md uses `${CLAUDE_SKILL_DIR}`. Batch mode (`render.py` with no
+  arguments) renders `docs-source/*.md` and inlines the search index, so search
+  works from `file://`.
 - docs-writer snippets are generic and take their content from a JSON child.
-- `install.sh` rewritten: it overlays files in place,
-  merges the settings template after a backup (the user's own hooks and rules
-  stay) and removes kit files from earlier builds only if they are unmodified.
-  It offers to set the global `core.hooksPath` (`--git-hooks`/`--no-git-hooks`,
-  `PIPELINEKIT_GIT_HOOKS`) and sets `attribution` to empty strings.
+- `install.sh` rewritten: it overlays files in place, merges the settings
+  template after a backup (the user's own hooks and rules stay) and removes only
+  unmodified kit files of earlier builds. It offers to set the global
+  `core.hooksPath` (`--git-hooks`/`--no-git-hooks`, `PIPELINEKIT_GIT_HOOKS`) and
+  sets `attribution` to empty strings.
 - `verify.sh` checks the kept hooks, git hooks and skills, that every
-  `settings.json` hook command resolves, that attribution is off, and that the
-  deny rules are present.
+  `settings.json` hook command resolves, that attribution is off and the deny
+  rules are present.
 - CI runs the git-hook, installer, pytest hook and docs-writer tests.
 
 ### Fixed
@@ -564,15 +564,15 @@ kit used to ship, so those parts are gone.
 - The kit test for a warning after an update no longer needs gh on PATH.
 - `/kit` Updates: the line shows without `--verbose`, `--no-remote` without a
   recent answer says `not checked`, and a remote that did not answer is named
-  with how long ago it was asked and `--refresh`, which asks again now. The
-  remote is asked while the other checks run, and a missing or unusable
-  checkout, a branch name the kit does not take and, in `/kit update`, a
-  checkout without `scripts/install.sh` each get their own reason.
+  with how long ago it was asked and `--refresh`. The remote is asked while the
+  other checks run, and a missing or unusable checkout, a branch name the kit
+  does not take and, in `/kit update`, a checkout without `scripts/install.sh`
+  each get their own reason.
 - `/kit` Bash sandbox warning: it sees broader `Read` deny rules such as
   `Read(~/.config/**)` and a login file moved by `GH_CONFIG_DIR`, and stays on
-  when only some `gh` commands are excluded. It is an `[info]` when a token
-  variable gives gh its token (`GH_TOKEN` or `GITHUB_TOKEN`, or the
-  `GH_ENTERPRISE_TOKEN` pair for a GitHub Enterprise Server host).
+  when only some `gh` commands are excluded. It is an `[info]` when gh gets its
+  token from `GH_TOKEN`, `GITHUB_TOKEN` or, for GitHub Enterprise Server, the
+  `GH_ENTERPRISE_TOKEN` pair.
 - `/kit --json`: `update` carries a `reason` when the check did not run, also
   under `--quick`.
 - `/kit` repair command: it repeats the git-hooks choice the install manifest
@@ -586,22 +586,21 @@ kit used to ship, so those parts are gone.
   `kit.checkout`. `/kit` and the installer read a hook command's file as a
   shell does, so `bash-guard.py;echo x` is the kit hook to both.
 - The session-start line says its count comes from the quick check.
-- `/kit` warns when the SessionStart entry of `session-check.py` has
-  another type or timeout than the installer wrote, or when
-  `disableAllHooks` is set.
+- `/kit` warns when the SessionStart entry of `session-check.py` has another
+  type or timeout than installed, or when `disableAllHooks` is set.
 - `/kit update`: when the checkout moved but the install did not finish, `apply`
   ends with a `Partly updated` line that names how the installer ended and what
-  the self-check said. A `check.py` that does not load is named, with the
-  commands to update by hand, and without `installer_options.py` the last line
-  names the installer options. A `--to` value the kit cannot use is refused in
-  one line, and `plan` gives up on a remote that does not answer within 15
-  seconds.
-- A reinstall keeps the lines of the user-level `CLAUDE.md` that neither the
-  new template nor the one it replaces has under a `## Local` heading at the
-  end of the new file, and names up to five of them; what is under `## Local`
-  stays as it is. A kit line the user edited is kept there too, with the kit's
-  wording back in its section. `/kit update` ends with a line that names every
-  warning the installer printed.
+  the self-check said, or, when only the self-check did not run, says so and to
+  run /kit. A `check.py` that does not load is named, with the commands to
+  switch back to the branch and update by hand, and without
+  `installer_options.py` the last line names the installer options. A `--to`
+  value the kit cannot use is refused in one line, and `plan` gives up on a
+  silent remote after 15 seconds.
+- A reinstall keeps the lines of the user-level `CLAUDE.md` that neither the new
+  template nor the one it replaces has under a `## Local` heading at the end of
+  the new file, names up to five, and leaves what is already there. A kit line
+  the user edited is kept there too, with the kit's wording back in its section.
+  `/kit update` ends by naming every installer warning.
 
 ### Removed
 
@@ -621,24 +620,27 @@ kit used to ship, so those parts are gone.
   `block-dangerous-commands.sh`, `block-stage-sensitive.sh`, and the per-repo
   git hook install.
 - `/pipeline` and its skills, agents, `lib/pipeline`, `lib/ingest`, TDD/UAT
-  gates and review panel. Superseded by built-in plan mode, subagents,
-  `/code-review`, `/security-review` and `/loop`.
+  gates and review panel. Now built-in plan mode, subagents, `/code-review`,
+  `/security-review` and `/loop`.
 - Persona agents and `persona`; `host-adapters`; `model-overlays`; `modes/`;
   `rules/`; `tresor-resources`; `snippets`; `commands`.
-- `caveman-mode`, `caveman-compress`, `claude-md-enhancer`, `write-a-skill`,
-  `secret-scanner`, `dependency-auditor`, `research`,
-  `build-hook`/`test-hooks`, `playwright`, `financial-data-analyst`, `synced`,
-  `zoom-out`, `ascii-diagram`, `code-health`, `context-dump`,
-  `document-release`, `incident`, `landing-report`, `learn`, `uat`,
-  `codegraph-init`, `graphify-init`.
+- `caveman-mode`, `caveman-compress`, `claude-md-enhancer` (now `/init`),
+  `write-a-skill` (now `skill-creator`), `secret-scanner` and
+  `dependency-auditor` (now `/security-review`), `research` (now `/loop`),
+  `build-hook`/`test-hooks` (now `update-config`), `playwright`,
+  `financial-data-analyst`, `synced`, `zoom-out`, `ascii-diagram`,
+  `code-health`, `context-dump`, `document-release`, `incident`,
+  `landing-report`, `learn`, `uat`, `codegraph-init`, `graphify-init`.
 - Hooks: `subagent-first-nudge`, `context-budget-advisor`, `context-warning`,
-  `post-compact-context`, `session-start-*`, `skill_budget`, `completion-gate`,
-  `stop-completion-gate`, `tdd-red-phase-gate`, `tdd-order-check`,
-  `test-logger`, `validate-task-spec`, `verify-worktree-commit`,
-  `memory-journal`, `strip-ai-attribution`, `claude-md-guard`, `notify-emit`,
-  `cost_log`, `kill-rogue-mcp-daemon`, `mcp-rss-cap`, `agent-caveman-gate`.
+  `post-compact-context`, `session-start-*` (now built in), `skill_budget`,
+  `completion-gate`, `stop-completion-gate`, `tdd-red-phase-gate`,
+  `tdd-order-check`, `test-logger`, `validate-task-spec`,
+  `verify-worktree-commit`, `memory-journal` (now auto-memory),
+  `strip-ai-attribution` (now the `attribution` setting), `claude-md-guard`,
+  `notify-emit`, `cost_log`, `kill-rogue-mcp-daemon`, `mcp-rss-cap`,
+  `agent-caveman-gate`.
 - MCP setup for agentmemory, codegraph, graphify, local-rag and
-  sequential-thinking.
+  sequential-thinking (agentmemory: now auto-memory).
 - `scripts/migrate_flatfile_memory_to_agentmemory.py`, sandbox and index
   scripts, `docs-source/`, the old kit's `documentation/` HTML, `examples/`.
 
