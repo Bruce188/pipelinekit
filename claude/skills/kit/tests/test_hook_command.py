@@ -22,6 +22,14 @@ KIT_HOOKS = ("bash-guard.py", "session-check.py")
         ("/usr/bin/python3.12 -u /h/hooks/x.py", "/h/hooks/x.py"),
         ("/usr/bin/env python3 /h/hooks/x.py", "/h/hooks/x.py"),
         ("env FOO=1 bash /h/hooks/x.sh arg", "/h/hooks/x.sh"),
+        # a command string of its own: bash -c, sh -lc, env -S
+        ("bash -c '/h/hooks/x.sh arg'", "/h/hooks/x.sh"),
+        ("sh -lc '/h/hooks/x.sh || true'", "/h/hooks/x.sh"),
+        ("env -S 'python3 -u /h/hooks/x.py'", "/h/hooks/x.py"),
+        # an option that takes the next word as its value
+        ("env -u FOO /h/hooks/x.py", "/h/hooks/x.py"),
+        ("python3 -W ignore /h/hooks/x.py", "/h/hooks/x.py"),
+        ("bash -o pipefail /h/hooks/x.sh", "/h/hooks/x.sh"),
         ("'/h/hooks/x.py'", "/h/hooks/x.py"),
         # read as a shell reads it: quotes, and the end of the first command
         ('"/a b/h.py" --x', "/a b/h.py"),

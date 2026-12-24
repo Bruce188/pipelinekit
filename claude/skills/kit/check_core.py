@@ -126,17 +126,21 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 # the program only: what follows it is not ours to repeat
-                if hook_command:
-                    first = hook_command.program(cmd or "")
-                else:
-                    first = ((cmd or "").split() or [""])[0]
+                # an entry with "args" runs its command whole, without a shell
+                first = hook_command.entry(h)[0] if hook_command else hook_program(h)
                 first = os.path.expanduser(first)
                 first = first.replace("${HOME}", user_home).replace("$HOME", user_home)
                 if first.startswith("/") and not os.path.exists(first):
                     shown = shown_path(first) or "a path that cannot be shown"
                     hooks_dir = os.path.normpath(c.path("hooks"))
                     in_kit = os.path.dirname(os.path.normpath(first)) == hooks_dir
-                    if in_kit and os.path.basename(first) in HOOKS:
+                    # A kit home with a space: the shell splits the kit's own path.
+                    whole = os.path.expanduser((cmd or "").strip())
+                    whole = whole.replace("${HOME}", user_home).replace(
+                        "$HOME", user_home
+                    )
+                    cut = any(whole.startswith(f"{hooks_dir}/{n}") for n in HOOKS)
+                    if cut or (in_kit and os.path.basename(first) in HOOKS):
                         bad.append(f"hook command not found: {shown}")
                     else:
                         theirs.append(
@@ -287,8 +291,14 @@ def frontmatter(text: str) -> list[str] | None:
 
 
 def check_judge_tools(c: Check) -> None:
-    """kit-judge.md must allow exactly the reading tools, through one tools line."""
-    path = c.path("agents/kit-judge.md")
+    """kit-judge.md, kit-strong-judge.md and kit-sweeper.md may only read."""
+    for name in READ_ONLY_AGENTS:
+        check_reads_only(c, name)
+
+
+def check_reads_only(c: Check, name: str) -> None:
+    """An agent that may only read: the kit's keys only, and one tools line."""
+    path = c.path(f"agents/{name}")
     if not os.path.isfile(path):
         return  # reported as missing
     try:
@@ -296,34 +306,66 @@ def check_judge_tools(c: Check) -> None:
             head = frontmatter(f.read(65536))
     except OSError:
         head = None
-    # Only a key at column 0 is the tools key. Any other line whose key reads
-    # tools (indented, inside a block scalar, or quoted) makes the file suspect,
-    # and so does any indented line: YAML joins it to the value above it.
-    tools, other = [], False
-    for line in head or []:
-        if re.match(r"tools\s*:", line):
-            tools.append(line.split(":", 1)[1])
-        elif line.startswith((" ", "\t")) or (
-            ":" in line and line.split(":", 1)[0].strip(" \t\"'") == "tools"
-        ):
-            other = True
-    if (
-        not other
-        and len(tools) == 1
-        and tuple(t.strip() for t in tools[0].split(",")) == JUDGE_TOOLS
-    ):
-        c.add("install", "pass", "kit-judge.md only reads")
-    else:
+    tools, odd_tools, odd_keys = judge_frontmatter(head or [])
+    if odd_keys:
         c.add(
             "install",
             "fail",
-            "kit-judge.md allows more than reading: run the installer",
+            f"{name} has frontmatter keys other than name, description, "
+            "model and tools: run the installer",
         )
+    if (
+        odd_tools
+        or len(tools) != 1
+        or tuple(t.strip() for t in tools[0].split(",")) != JUDGE_TOOLS
+    ):
+        c.add(
+            "install",
+            "fail",
+            f"{name} does not have the kit's tools line "
+            f"({', '.join(JUDGE_TOOLS)}): run the installer",
+        )
+    elif not odd_keys:
+        c.add("install", "pass", f"{name} only reads")
+
+
+def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:
+    """The values of the tools lines, whether a tools line is suspect, and
+    whether a key other than JUDGE_KEYS is there.
+
+    Only a key at column 0 written `tools:` (spaces or tabs before the colon)
+    is the tools key. An indented line belongs to the key above it: YAML joins
+    it to that value, so one under tools makes it suspect, and so does any
+    other line that reads as a tools key (indented, or quoted). A line at
+    column 0 that is no key of JUDGE_KEYS (a no-break space before the colon
+    makes another key) is another key.
+    """
+    tools, odd_tools, odd_keys = [], False, False
+    above = ""
+    for line in head:
+        if not line.strip(" \t") or line.startswith("#"):
+            continue  # an empty line or a comment keeps the key above
+        if line.startswith((" ", "\t")):
+            if above == "tools" or re.match(r"[ \t]*[\"']?tools[\"']?[ \t]*:", line):
+                odd_tools = True
+            continue
+        key = line.split(":", 1)[0] if ":" in line else line
+        if re.match(r"tools[ \t]*:", line):
+            tools.append(line.split(":", 1)[1])
+            above = "tools"
+        elif key.strip(" \t").strip("\"'") == "tools":
+            odd_tools, above = True, "tools"
+        elif ":" in line and key.rstrip(" \t") in JUDGE_KEYS:
+            above = key.rstrip(" \t")
+        else:
+            odd_keys, above = True, ""
+    return tools, odd_tools, odd_keys
 
 
 def drift_files(c: Check, files: dict) -> None:
     missing: dict[str, list[str]] = {}
-    changed, same = [], 0
+    changed, lost, same = [], [], 0
+    exe = set(as_list(as_dict(c.manifest).get("executable")))
     gone = tuple(os.path.dirname(b) + "/" for b in c.broken if b.endswith("/SKILL.md"))
     odd = [rel for rel in files if not SAFE_REL.fullmatch(rel)]
     if odd:
@@ -341,7 +383,11 @@ def drift_files(c: Check, files: dict) -> None:
         if not os.path.isfile(c.path(rel)):
             if rel not in c.broken:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
-        elif not digest or sha256(c.path(rel)) != digest:
+            continue
+        # A hook that cannot start is already a failure of the install section.
+        if rel in exe and rel not in c.broken and not runnable(c.path(rel)):
+            lost.append(rel)
+        if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)
         else:
             same += 1
@@ -356,6 +402,16 @@ def drift_files(c: Check, files: dict) -> None:
             "warn",
             f"changed since install: {names(changed)} "
             "(fine if you edited them; the installer restores the kit's copy)",
+        )
+    if lost:
+        fix = "chmod +x " + " ".join(shlex.quote(c.path(rel)) for rel in lost)
+        c.add(
+            "drift",
+            "warn",
+            f"lost the executable bit since install: {names(lost)} "
+            "(still runs when started with python3)",
+            # a fix the report would shorten or change names the installer instead
+            fix=fix if clean(fix) == fix else repair_hint(c),
         )
     if same:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
@@ -452,6 +508,8 @@ SIZE_PROBE_TIMEOUT = 10  # seconds the file size probe may take per hook
 
 
 SIZE_CHECK = "hooks/filesize.py"
+# The skills the installer writes another CLAUDE_HOME into.
+HOME_SKILLS = ("skills/judge-loop/SKILL.md", "skills/ship/SKILL.md")
 
 
 def sizes_not_checked(c: Check, what: str, e: BaseException) -> None:
@@ -493,6 +551,9 @@ def check_file_sizes(c: Check, files: dict) -> None:
     if fs is None:
         return
     vendored = f"skills/{DESIGN_SKILL}/"
+    # In another home the installer writes it into these skills in place of
+    # ~/.claude/; they are measured as the kit ships them.
+    other = None if same_path("~/.claude", c.home) else c.home.rstrip("/") + "/"
     try:
         patterns = fs.compile_patterns(fs.DEFAULT_EXEMPT)
         limit = f"{fs.MAX_LINES:,} lines and {fs.MAX_BYTES:,} bytes"
@@ -504,9 +565,12 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             try:
                 with open(c.path(rel), "rb") as f:
-                    size = fs.measure(f.read())
+                    blob = f.read()
             except OSError:
                 continue  # a missing file is reported as missing
+            if other and rel in HOME_SKILLS:
+                blob = blob.replace(os.fsencode(other), b"~/.claude/")
+            size = fs.measure(blob)
             counted += 1
             if fs.over(size):
                 big.append(f"{rel} ({size[0]:,} lines, {size[1]:,} bytes)")
@@ -546,6 +610,7 @@ GUARD_PROBES = (
         "curl into sh",
     ),
     ("sql", "psql", 'psql -c "DROP TABLE t"', "ask", "DROP TABLE through psql"),
+    ("wait", "while", "while true; do sleep 1; done", "warn", "a sleep loop"),
 )
 
 
@@ -560,7 +625,8 @@ def decision(rc: int | None, out: str) -> str:
         hook = as_dict(as_dict(json.loads(out)).get("hookSpecificOutput"))
     except ValueError:
         return "allow"
-    return hook.get("permissionDecision") or "allow"
+    warn = "warn" if "additionalContext" in hook else "allow"
+    return hook.get("permissionDecision") or warn
 
 
 def payload(tool: str, tool_input: dict, cwd: str) -> str:

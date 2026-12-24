@@ -29,6 +29,7 @@ import shutil
 import sys
 import threading
 import time
+import types
 
 # Run from the install: no cache file may appear next to it.
 sys.dont_write_bytecode = True
@@ -36,6 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     from check_core import *
+    from check_project import check_project
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"check.py: cannot load its modules ({e}); install the kit again",
@@ -90,6 +92,41 @@ def check_design_plugin(c: Check) -> None:
     c.add("environment", "info", f"{DESIGN_PLUGIN_NOTE} {tail}")
 
 
+def check_project_lines(c: Check) -> None:
+    """The project's `High risk:` and `Second family:` lines, read by the judge
+    loop's own rule; information only."""
+    top = git_value("rev-parse", "--show-toplevel")
+    if not top:
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    loop_dir = os.path.join(here, "..", "judge-loop")
+    sys.path.insert(0, os.path.normpath(loop_dir))
+    try:
+        from loop_start import parse_switches
+    except Exception:  # noqa: BLE001 - no judge loop next to the kit: show nothing
+        return
+    finally:
+        sys.path.pop(0)
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        path = os.path.join(top, rel)
+        try:
+            if os.path.islink(path) or os.path.getsize(path) > 1_000_000:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for key, value, number, _ in parse_switches(text):
+            if key in ("High risk", "Second family") and value is not None:
+                shown = ", ".join(value) if isinstance(value, list) else value
+                c.add(
+                    "environment",
+                    "info",
+                    f"{key}: {clean(shown)} ({rel}:{number}; the judge loop reads it "
+                    "from the base branch)",
+                )
+
+
 def check_environment(c: Check) -> None:
     v = sys.version_info
     version = f"python3 {v.major}.{v.minor}.{v.micro}"
@@ -108,8 +145,22 @@ def check_environment(c: Check) -> None:
     check_design_plugin(c)
     if check_sandbox:  # reads settings and starts no program: --quick too
         check_sandbox.check(c)
+    check_project_lines(c)
     if c.quick:
         return
+    # Chromium starts while the tools below answer; its lines keep their place.
+    browser: list[tuple] = []
+    probe = None
+    if check_tools:
+        probe = threading.Thread(
+            target=check_tools.check_playwright,
+            args=(
+                types.SimpleNamespace(add=lambda *line: browser.append(line)),
+                check_tools.python_playwright(),
+            ),
+            daemon=True,
+        )
+        probe.start()
     for prog, args, missing in (
         (
             "gitleaks",
@@ -136,14 +187,13 @@ def check_environment(c: Check) -> None:
         c.add("environment", "pass", f"{label}: {first.removeprefix('gh version ')}")
         if prog == "gh" and check_tools:
             check_tools.check_gh_login(c)
-    if check_tools:
-        check_tools.check_playwright(c, check_tools.python_playwright())
+    if probe:
+        probe.join()
+        for line in browser:
+            c.add(*line)
         with contextlib.suppress(OSError):  # the current folder may be gone
             check_tools.check_node_playwright(
-                c,
-                os.getcwd(),
-                git_value("rev-parse", "--show-toplevel"),
-                shutil.which("npx"),
+                c, os.getcwd(), git_value("rev-parse", "--show-toplevel")
             )
     local = git_value("config", "--local", "--get", "core.hooksPath")
     if local and not same_path(local, c.path("git-hooks")):
@@ -333,6 +383,9 @@ def checkout_problem(checkout: str, installer: bool = False) -> str:
     return ""
 
 
+HAND_FIX = "git pull --ff-only in the checkout, then the installer"
+
+
 def branch_problem(branch: str) -> str:
     """Why the branch in the install manifest cannot be used, or ''."""
     if not branch:
@@ -355,13 +408,14 @@ def start_update(c: Check) -> None:
     """Ask origin in the background when check_update will need its answer.
 
     The probes and the environment checks take their seconds meanwhile, so a
-    remote that does not answer adds no time of its own to a full report.
+    remote that does not answer adds at most what is left of its 5 seconds
+    once they are done.
     """
     checkout, branch, installed = update_source(c)
     if (
         not c.remote
         or os.environ.get("PIPELINEKIT_UPDATE_CHECK") == "0"
-        or checkout_problem(checkout)
+        or checkout_problem(checkout, installer=True)
         or not COMMIT.fullmatch(installed)
         or branch_problem(branch)
         or (not c.refresh and cached_answer(checkout, branch, time.time()))
@@ -405,8 +459,10 @@ def check_update(c: Check) -> None:
         )
         return
     checkout, branch, installed = update_source(c)
-    if checkout_problem(checkout):
-        return skip("no-checkout", checkout_problem(checkout))
+    if checkout_problem(checkout, installer=True):
+        # A checkout without its installer gets it back from origin.
+        fix = "" if checkout_problem(checkout) else HAND_FIX
+        return skip("no-checkout", checkout_problem(checkout, installer=True), fix)
     if not COMMIT.fullmatch(installed):
         return skip("no-commit", "the install manifest names no commit")
     head = git_value("-C", checkout, "rev-parse", "HEAD")
@@ -426,7 +482,7 @@ def check_update(c: Check) -> None:
         if not c.remote:
             return skip(
                 "no-remote",
-                "no recent answer of origin, and --no-remote does not ask it",
+                "no recent answer of origin, and this run does not ask it",
             )
         answer = answer_of_origin(c, checkout, branch, now)
         store_answer(checkout, branch, answer)
@@ -565,6 +621,7 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    check_project(c)
     if quick:
         c.update = {"state": "unknown", "reason": "quick"}
     else:
@@ -602,7 +659,8 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; an answer from today is still shown",
+        help="do not ask the remote for updates; a stored answer is still shown "
+        "while it is fresh (24 hours, 1 hour for one that did not answer)",
     )
     asking.add_argument(
         "--refresh",

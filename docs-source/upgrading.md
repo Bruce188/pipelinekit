@@ -4,7 +4,7 @@ diataxis: how-to
 
 # Upgrading from 0.0.1
 
-How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing `~/.claude`.
+How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing `~/.claude`. The [serena 2](#serena-2) section covers the move from serena 1.x.
 
 ## What was removed
 
@@ -25,7 +25,7 @@ Each of these was dropped because a built-in Claude Code feature covers it.
 | `vercel-ops`, `railway-ops`, `render-ops`, `digitalocean-ops`, `azure-ops` and the per-provider deployment agents | The `deploy` skill |
 | caveman, model overlays, `modes/`, `rules/`, host adapters | Dropped with no replacement |
 
-The judge loop is not the old pipeline back. It is one helper, three agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no judge on a second model that scores a plan or a build, within a round budget, until it reaches 10.
+The judge loop is not the old pipeline back. It is one helper, five agents, a rule and a merge gate, and the kit keeps it because Claude Code ships no fresh judge that scores a plan or a build, within a round budget, until it reaches 10.
 
 The [CHANGELOG](https://github.com/Bruce188/pipelinekit/blob/main/CHANGELOG.md) lists every removed file.
 
@@ -82,12 +82,21 @@ Old `skills/simplify` and `skills/review` folders can shadow the built-in
 you just deleted, removes the old guard hooks and skills it replaced (only
 unmodified copies), and asks whether to enable the global git hooks.
 
-It installs the judge loop's three agents, `kit-planner`, `kit-builder` and
-`kit-judge`, into `~/.claude/agents/`; other files in that folder are left
-alone. It replaces `~/.claude/CLAUDE.md` with the kit's own, so a
-`Judge loop:`, `Judge rounds:` or `Judges:` line you kept there is dropped:
-the installer warns and names the backup that holds it. Keep such a line in
-the project's `CLAUDE.md` instead.
+It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
+`kit-judge`, `kit-strong-judge` and `kit-sweeper`, into `~/.claude/agents/`; other files in that folder are left
+alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
+`Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
+other line of yours, moves under `## Local` at the end of the file, unless
+it is there already: the installer warns, names the line and names the backup
+(of more than five lines it names five and counts the rest). A kit line you
+edited counts as yours: the kit's wording is back in its section and yours is
+under `## Local`, so delete the one you do not want. A line meant for one
+project belongs in the project's `CLAUDE.md`.
+
+The first `/kit update` into this version still runs the updater you had, so
+its last line does not name that warning. Look for the
+`[install][warn] CLAUDE.md: kept` line above it, or for a `## Local` section at
+the end of `~/.claude/CLAUDE.md`; the old file is in `CLAUDE.md.bak-<timestamp>`.
 
 ```bash
 cd pipelinekit && git pull && bash scripts/install.sh
@@ -118,6 +127,64 @@ bash scripts/verify.sh
 ```
 
 In a Claude Code session, `/kit` gives the same report.
+
+## serena 2
+
+The installer pins serena 2.1.0. It keeps the serena on your `PATH` when
+`serena start-mcp-server --help` names `--agent-interface`, the option the kit
+registers it with. Any other serena (a 1.x, or a 2.0 without that option) it
+reinstalls over the old one with
+`uv tool install` and says so. Without `uv` it warns once: install `uv`, then
+run the upgrade command it prints, and run the installer again. A serena it
+could not upgrade stays registered without `--agent-interface tools`. So does
+a serena 1.x that `uv` did not install (with pip or pipx, say) in a folder that
+comes before `uv`'s on your `PATH`: the installer names it and the folder where
+`uv` put serena 2. Put that folder first on `PATH`, or remove the older serena,
+and run the installer again.
+
+`uv tool install` pins serena's commit, not the packages serena needs: it
+resolves them afresh on every install and does not read serena's `uv.lock`.
+
+serena 2 writes `language_servers:` in a project's `.serena/project.yml`, where
+older 1.x releases expect `languages:`. On its first start it rewrites the file
+of every project it knows, not only the one it opens. serena 1.7.0 reads such
+a file; one before it, such as the 1.5.4.dev0 at the commit below, stops on it
+with `KeyError: 'languages'` (Claude Code shows `Connection closed`). The
+change goes one way. To use such a file with an older 1.x again, add a
+`languages:` list to it:
+
+```yaml
+languages:
+- python
+```
+
+To stay on serena 1.x, run the installer with `--no-serena`: it leaves your
+serena and its registration as they are. To go back after the upgrade, run
+`uv tool uninstall serena-agent`, then
+`uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0`,
+remove `"--agent-interface"` and `"tools"` from `mcpServers.serena.args` in
+`~/.claude.json`, and add the `languages:` list above to each project's file.
+Install with `--no-serena` from then on, or the next install upgrades serena
+again. The `~/.claude.json.bak-<stamp>` the installer made is a last resort
+only: it is the whole file as it was at install time, so restoring it drops
+every change Claude Code made to it since, such as project settings, MCP
+servers you added and the folders you trusted.
+
+A project `.mcp.json` that runs serena without a pinned commit
+(`uvx --from git+https://github.com/oraios/serena ...`) fetches the newest
+serena and starts that migration. Pin it as `.mcp.json.template` does.
+
+The kit registers serena with `--agent-interface tools`: one MCP tool per
+operation, as in 1.x. A new serena 2 config defaults to the `REPL` interface,
+whose `serena_repl` tool runs Python inside the MCP server, where neither
+`bash-guard.py` nor the sandbox sees it. The flag overrides serena's global
+setting while that server runs and stores nothing: the
+`~/.serena/serena_config.yml` that serena writes keeps
+`agent_interface: REPL`. An `agent_interface:` line in a project's `.serena/project.yml`
+comes first, so a repository you clone with `agent_interface: REPL` in that
+file would get `serena_repl`. The kit's `settings.json` denies that tool
+(`mcp__serena__serena_repl` in `permissions.deny`), and a deny rule holds in
+bypass mode too.
 
 ## File size limit
 

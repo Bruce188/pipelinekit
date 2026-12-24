@@ -46,11 +46,8 @@ def session_entries(settings: dict, hooks_dir: str) -> list[dict]:
     for g in groups if isinstance(groups, list) else ():
         entries = g.get("hooks") if isinstance(g, dict) else None
         for h in entries if isinstance(entries, list) else ():
-            command = h.get("command") if isinstance(h, dict) else None
-            if not isinstance(command, str):
-                continue
             script = os.path.normpath(
-                hook_command.expand(hook_command.program(command) or ".")
+                hook_command.expand(hook_command.entry(h)[0] or ".")
             )
             if script == os.path.join(where, SESSION_HOOK):
                 found.append(h)

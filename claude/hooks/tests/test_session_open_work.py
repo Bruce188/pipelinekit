@@ -125,7 +125,7 @@ def test_nothing_open_prints_nothing(home, repo):
         "done",
         {"judge:B1": item()},
         "- r1 [judge B1] owner: decide\n",
-        "Q?\nAnswer:\n",
+        "Q: which?\n",
     )
     loop(
         repo,
@@ -134,8 +134,11 @@ def test_nothing_open_prints_nothing(home, repo):
         "open",
         {"judge:B1": item()},
         "- r1 [judge B1] owner: decide\n- r2 [judge B1] fixed: done\n",
-        "Q?\nAnswer: yes\n",
+        "Q: which?\nA: yes\n",
         [{"n": 1, "scores": {"judge": 6}}, {"n": 2, "scores": {"judge": 9}}],
+    )
+    loop(repo, "3-idle", "build", "open").joinpath("state.json").write_text(
+        json.dumps({"outcome": "open", "waiting": {}, "rounds": []})
     )
     ship(repo, "feat/1-live", "fail", "pass")
     assert run(home, repo) == ""
@@ -149,7 +152,7 @@ def test_unrelated_question_and_owner_row_in_one_loop_both_count(home, repo):
         "ask",
         {"judge:B1": item()},
         "- r1 [judge B1] owner: Pick a port\n",
-        "1. Which language should we use?\n   Answer:\n",
+        "Q: Which language should we use?\n",
     )
     message, context = said(run(home, repo))
     assert "2 items wait for your answer" in message
@@ -171,9 +174,9 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
         "- r1 [judge B3] owner: closed since\n"
         "- r1 [judge B4] owner: settled since\n"
     )
-    loop(repo, "1-live", "build", "open", items, rows, "1. pick a name\n   Answer:\n")
+    loop(repo, "1-live", "build", "open", items, rows, "- Q: pick a name\n")
     one = {"judge:B1": item()}
-    asked = "- Q?\n- **Answer:**\n- R?\nAnswer:\n"
+    asked = "- Q: Q?\n- Q: R?\n"
     loop(repo, "3-plan", "plan", "ask", one, "- r1 [judge B1] owner: Q?\n", asked)
     ship(repo, "feat/1-live", "pass", "fail")
     git(repo, "tag", "feat/1-live")  # the branch is listed by its full name
@@ -206,6 +209,48 @@ def test_owner_rows_count_from_the_roles_last_counted_round(home, repo):
         "- r1 [tests T1] owner: tests did not read in r2\n"
     )
     loop(repo, "1-live", "build", "open", items, rows, rounds=rounds)
+    message, _ = said(run(home, repo))
+    assert message.startswith("pipelinekit: 2 items wait for your answer")
+
+
+def test_spent_and_kept_waiting_loops_wait_for_you(home, repo):
+    loop(repo, "1-live", "build", "spent")
+    kept = loop(repo, "2-kept", "plan", "open")
+    state = json.loads((kept / "state.json").read_text())
+    state["waiting"] = {"since": "2026-12-24 10:00 UTC", "note": "the plan usage"}
+    (kept / "state.json").write_text(json.dumps(state))
+    message, _ = said(run(home, repo))
+    assert message == "pipelinekit: 2 judge loops wait for you (loop.py status)."
+
+
+def test_owner_rows_follow_the_rounds_that_read_for_the_role(home, repo):
+    rounds = [
+        {"n": 1, "scores": {"correctness": 6, "tests": 6}},
+        {"n": 2, "scores": {"correctness+tests": 8}},
+    ]
+    items = {"correctness:C1": item(), "tests:T1": item(), "tests:T2": item()}
+    rows = (
+        "- r2 [correctness C1] owner: read by the combined judge\n"
+        "- r1 [tests T1] owner: before the last round that read for tests\n"
+        "- r3 [tests T2] owner: a round not counted yet\n"
+    )
+    loop(repo, "1-live", "build", "open", items, rows, rounds=rounds)
+    message, _ = said(run(home, repo))
+    assert message.startswith("pipelinekit: 1 item waits for your answer")
+
+
+def test_only_questions_without_a_reply_wait(home, repo):
+    questions = (
+        "# Questions\n"
+        "Some words before the first question.\n"
+        "Q: answered?\nA: yes\n"
+        "- Q1: still open?\n- A1: pending <!-- asked in the next batch -->\n"
+        "Q: filed?\nIssue: #12\n"
+        "Q: for later?\nLater: build it in the next release\n"
+        "**Q:** in bold is not a Q: line\n"
+        "Q: never asked?\n"
+    )
+    loop(repo, "1-live", "plan", "open", questions=questions)
     message, _ = said(run(home, repo))
     assert message.startswith("pipelinekit: 2 items wait for your answer")
 

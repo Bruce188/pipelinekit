@@ -4,11 +4,14 @@ session-check.py calls summary() when a session starts. It looks in the
 checkout the session starts in for:
 
 - judge loops that stopped for the owner: a loop folder,
-  docs/loops/<name>/<plan|build>, whose state.json says ask, blocked or stalled;
+  docs/loops/<name>/<plan|build>, whose state.json says ask, blocked, stalled
+  or spent, or an open loop kept waiting (`loop.py wait` or the usage guard);
 - items that wait for the owner's answer, in loops not yet finished: an open
-  item with an `owner:` row in changes.md from its role's last counted round or
-  later (judge-loop's own rule), and an `Answer:` line in questions.md with
-  nothing after it. A question repeated in both files counts once;
+  item with an `owner:` row in changes.md from the last round that read for its
+  role up to the last counted round (judge-loop's counting_rows), and a `Q:`
+  entry in questions.md with no reply: no `A:` line that is a real answer, no
+  `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
+  repeated in both files counts once;
 - branches whose last ship round failed: a test record, docs/uat/<branch>.json,
   whose last round has result fail, for a branch that still exists here (every
   such record when git cannot list the branches).
@@ -32,15 +35,32 @@ import time
 from collections import Counter
 
 KINDS = ("plan", "build")
-WAITING = ("ask", "blocked", "stalled")  # the loop stopped for the owner
-UNFINISHED = ("open", *WAITING)
+WAITING = ("ask", "blocked", "stalled", "spent")  # the loop stopped for the owner
+UNFINISHED = ("open", *WAITING)  # judge-loop's UNFINISHED
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 ROW = re.compile(
     r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
     r"(fixed|answered|owner): (\S.*)"
 )
-LIST_MARKER = re.compile(r"^(?:[-*+]|[0-9]+[.)])\s+")
-EMPTY_ANSWER = re.compile(r"(\*\*|__)?Answer:\1?")
+# questions.md, as judge-loop's loop_issues.py reads it.
+MARK = r"(?:[-*]\s+)?"
+Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
+A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+SETTLED_LINE = re.compile(
+    MARK + r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]).*"
+)
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# A status left while waiting for the question tool is not the owner's reply.
+PENDING_ANSWER = re.compile(
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
+    r"(?: (?:answer|response|reply|decision|input))?"
+    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
+    r"|unanswered|tbd|todo|to be decided|to be determined"
+    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
+    r"|(?:still )?to (?:be )?ask(?:ed)?"
+    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
+    re.I,
+)
 MAX_LOOPS = 200
 MAX_RECORDS = 200
 MAX_STATE = 5 * 1024 * 1024  # as in judge-loop
@@ -166,24 +186,29 @@ def is_open(item):
     )
 
 
-def last_counted(st):
-    """judge-loop's last_counted for every role in one pass: the latest round
-    each role read in (not skipped), 0 when that round has no number."""
+def last_seen(st):
+    """judge-loop's last_seen for every role in one pass: the latest round in
+    which a judge that covers the role read (not skipped; a combined judge such
+    as correctness+tests covers both), 0 when that round has no number. Also
+    the number of the last counted round, the upper end of the rows."""
     rounds = st.get("rounds")
-    counted, steps = {}, 0
+    seen, steps, top = {}, 0, 0
     for rnd in rounds if isinstance(rounds, list) else []:
         steps += 1
         if not isinstance(rnd, dict) or not isinstance(rnd.get("scores"), dict):
             continue
         modes, n = rnd.get("modes"), rnd.get("n")
         modes = modes if isinstance(modes, dict) else {}
-        for role in rnd["scores"]:
+        n = n if isinstance(n, int) else 0
+        top = n
+        for judge in rnd["scores"]:
             steps += 1
             if steps % CHECK_EVERY == 0:
                 in_time()
-            if modes.get(role) != "skipped":
-                counted[role] = n if isinstance(n, int) else 0
-    return counted
+            if modes.get(judge) != "skipped" and isinstance(judge, str):
+                for role in judge.split("+"):
+                    seen[role] = n
+    return seen, top
 
 
 def owner_items(folder, st):
@@ -191,7 +216,7 @@ def owner_items(folder, st):
     items = st.get("items")
     if not isinstance(items, dict):
         return {}
-    counted, waiting = last_counted(st), {}
+    (seen, top), waiting = last_seen(st), {}
     lines = read_text(os.path.join(folder, "changes.md")).splitlines()
     for i, line in enumerate(lines):
         if i % CHECK_EVERY == 0:
@@ -199,8 +224,8 @@ def owner_items(folder, st):
         m = ROW.match(line)
         if not m or m.group(4) != "owner":
             continue
-        last, key = counted.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
-        if last and int(m.group(1)) >= last and is_open(items.get(key)):
+        last, key = seen.get(m.group(2), 0), f"{m.group(2)}:{m.group(3)}"
+        if last and last <= int(m.group(1)) <= top and is_open(items.get(key)):
             waiting[key] = m.group(5).rstrip()
     return waiting
 
@@ -209,22 +234,33 @@ def waiting_items(folder, st):
     """Count each owner item and any extra unanswered questions in this loop."""
     owners = owner_items(folder, st)
     unmatched = Counter(owners.values())
-    found = len(owners)
-    question = ""
-    lines = read_text(os.path.join(folder, "questions.md")).splitlines()
-    for i, line in enumerate(lines):
+    open_questions = []  # [question text, still waiting]
+    lines = read_text(os.path.join(folder, "questions.md")).split("\n")
+    for i, raw in enumerate(lines):
         if i % CHECK_EVERY == 0:
             in_time()
-        text = LIST_MARKER.sub("", line.strip())
-        if EMPTY_ANSWER.fullmatch(text):
-            # Only pair an empty answer with one owner row of the same wording.
-            if unmatched[question]:
-                unmatched[question] -= 1
-            else:
-                found += 1
-            question = ""
-        elif text:
-            question = text
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if q := Q_LINE.fullmatch(line):
+            open_questions.append([q[1].strip(), True])
+        elif not open_questions:
+            continue  # text before the first Q: is no question of its own here
+        elif SETTLED_LINE.fullmatch(line):
+            open_questions[-1][1] = False
+        elif a := A_LINE.fullmatch(line):
+            value = " ".join(COMMENT.sub("", a[1]).split())
+            replied = value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
+            open_questions[-1][1] = not replied
+    found = len(owners)
+    for question, waiting in open_questions:
+        if not waiting:
+            continue
+        # Only pair a question with one owner row of the same wording.
+        if unmatched[question]:
+            unmatched[question] -= 1
+        else:
+            found += 1
     return found
 
 
@@ -236,7 +272,8 @@ def loops(root):
         outcome = st.get("outcome") if st else None
         if outcome not in UNFINISHED:
             continue
-        waiting += outcome in WAITING
+        kept = outcome == "open" and isinstance(st.get("waiting"), dict)
+        waiting += outcome in WAITING or (kept and bool(st["waiting"]))
         answers += waiting_items(folder, st)
     return waiting, answers
 
@@ -344,7 +381,7 @@ def summary(start, deadline=None):
         note.append(
             "`python3 ~/.claude/skills/judge-loop/loop.py status` shows the loops "
             "and their open items; questions wait in each loop's questions.md, "
-            "under an empty `Answer:` line."
+            "as a `Q:` line with no `A:` reply yet."
         )
     if failed:
         note.append(

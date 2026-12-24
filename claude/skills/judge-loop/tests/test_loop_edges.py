@@ -125,7 +125,7 @@ def test_a_user_file_that_is_a_folder_is_a_notice(sb):
     run = sb.run("start", "build")
     assert run.code == 0, run
     assert (
-        "$CLAUDE_HOME/CLAUDE.md is a folder where a file was expected: not used"
+        "cannot read $CLAUDE_HOME/CLAUDE.md (a folder, not a file): not used"
         in run.lines
     ), run
     assert sb.state()["outcome"] == "open"
@@ -139,14 +139,15 @@ def test_status_lists_judges_in_panel_order(sb):
     run = sb.judge({role: scored(9) for role in loop.FULL_PANEL})
     assert run.code == 1, run
     sb.change("app.py", 5, tag="r2")
-    run = sb.judge({role: scored(9) for role in loop.FULL_PANEL})
+    run = sb.judge({j: nine(f"{loop.covers(j)[1]}:I1") for j in loop.COMBINED})
     assert run.code in (1, 3), run
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
-    shown = [line for line in sb.run("status").lines if line.startswith("r")]
+    lines = sb.run("status").lines
+    shown = [x for x in lines if x.startswith("r") and " judged by: " not in x]
     assert shown[:2] == card
-    for line in card:
+    for line, panel in zip(card, (loop.FULL_PANEL, loop.COMBINED), strict=True):
         judges = line.split(" | ")[1].split(", ")
-        assert [j.split()[0] for j in judges] == list(loop.FULL_PANEL), line
+        assert [j.split()[0] for j in judges] == list(panel), line
 
 
 # What status counts -------------------------------------------------------------
@@ -160,8 +161,8 @@ def test_an_answer_that_failed_save_is_not_counted_as_saved(sb):
     assert sb.save("tests", b"not json").code == 3
     run = sb.run("status")
     assert run.last.startswith(
-        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: loop.py "
-        "brief prints the briefs of the missing judges again; "
+        "Open: round 1 of 3, 1 of 2 results saved (missing: tests). Next: write the "
+        "answer of each missing judge to its answer file, loop.py save <role>; "
     ), run
     data = json.loads(sb.run("status", "--json").out)
     assert (data["saved"], data["missing"]) == (["general"], ["tests"])
@@ -271,6 +272,36 @@ def test_a_ten_with_an_unmarked_improvement_is_no_score(sb):
     )
 
 
+def test_a_ten_with_a_blocking_item_has_its_own_hint(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    run = sb.save("general", result(10, blocking=["B1"]))
+    assert (run.code, run.last) == (
+        3,
+        "STOP: not a score from general (overall: a 10 with a blocking item). Next: "
+        "have that judge score below 10, since a blocking item rules out a 10; write "
+        "it to docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save "
+        "general.",
+    ), run
+
+
+def test_evidence_without_a_place_says_the_form(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    vague = result(9, improvements=[item("I1", evidence="somewhere vague")])
+    run = sb.save("general", vague)
+    assert (run.code, run.last) == (
+        3,
+        "STOP: not a score from general (improvements[1].evidence: names no "
+        "file:line, plan section or criterion). Next: have that judge give each "
+        "item evidence "
+        "that names a place: a file:line such as app.py:42, a plan section such as "
+        "plan.md ## Steps, or a criterion such as criterion 2; write it to "
+        "docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save general.",
+    ), run
+    assert sb.save("general", result(9)).code == 0
+
+
 def test_every_option_has_help():
     top = loop.parser()
     subs = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction))
@@ -285,6 +316,8 @@ def test_every_option_has_help():
 
 def test_a_blank_reason_moves_no_folder(sb):
     one_round(sb)
+    sb.filed()
+    sb.published("#99")
     assert sb.run("abandon", "--note", "again").code == 0
     run = sb.run("skip", "--reason", " ", "--user-ok")
     assert run.code == 2, run
@@ -316,7 +349,12 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
     sb.start_plan()
     assert sb.judge({"general": 10, "tests": nine("T1")}, "plan", "p1").code == 1
     flags = ("--kind", "plan", "--name", "p1")
-    assert sb.run("settle", "tests", "T1", "--note", "fine as it is", *flags).code == 0
+    assert (
+        sb.run(
+            "settle", "--done", "tests", "T1", "--note", "fine as it is", *flags
+        ).code
+        == 0
+    )
     assert sb.run("brief").code == 0
     run = sb.save("general", 10, "plan", "p1")
     which = "--kind plan --name p1"
@@ -330,7 +368,8 @@ def test_save_of_a_skipped_role_with_two_loops_names_the_loop(sb):
 # Fallback agents -------------------------------------------------------------------
 
 FALLBACK_FIX = (
-    "Next: have a general-purpose agent fix these items and commit, then loop.py brief."
+    "Next: have a general-purpose agent fix these items and commit, then loop.py brief "
+    "--usage-left N --usage-reset <time>."
 )
 
 
@@ -441,6 +480,7 @@ def test_the_exclude_line_is_added_when_another_rule_ignores_the_folder(sb):
     if not path.is_absolute():
         path = Path(os.getcwd()) / path
     assert path.read_text().splitlines().count("docs/loops/") == 1
+    sb.published()
     assert sb.run("abandon", "--note", "again").code == 0
     sb.change("app.py", 5)
     assert sb.run("start", "build").code == 0
@@ -473,6 +513,7 @@ def test_skip_sees_the_open_build_of_a_plan_loop(sb):
 
 def test_a_loop_started_again_with_the_plan_loop_stays_with_its_branch(sb):
     sb.start_build()
+    sb.published()
     assert sb.run("abandon", "--note", "forgot the plan loop").code == 0
     plan_stage(sb)
     sb.change("app.py", 5)

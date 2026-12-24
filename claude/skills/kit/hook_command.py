@@ -6,7 +6,8 @@ need the script then: the installer to replace the kit's entries instead of
 adding a second one, check.py to find a file that is missing, the kit's
 SessionStart entry and a kit hook that is wired to run twice on one call. The
 command is read the way a shell reads it, so quotes and what follows a `;`,
-`&&` or `|` are not part of the script. Stdlib only.
+`&&` or `|` are not part of the script, and the command string of `bash -c`
+or `env -S` is read as a command of its own. Stdlib only.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ import shlex
 INTERPRETER = re.compile(r"python3?(\.\d+)?|bash|sh|env")
 # What comes between an interpreter and the script: options, env's NAME=value.
 BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
+# Options that take the next word as their value.
+VALUE = {"env": {"-u", "-C"}, "python": {"-W", "-X"}, "bash": {"-o", "-O"}}
+VALUE["sh"] = {"-o"}
+# Options whose next word is a command line of its own: bash -c, sh -lc, env -S.
+COMMAND = {"bash": re.compile(r"-[A-Za-z]*c[A-Za-z]*"), "env": re.compile(r"-S")}
+COMMAND["sh"] = COMMAND["bash"]
 # A group matcher that takes every call: every tool, or every SessionStart source.
 EVERY = ("", "*", ".*")
 # What a shell takes as the end of one command.
@@ -49,10 +56,21 @@ def split(command: str) -> tuple[str, list[str]]:
     found = words(command)
     if not found:
         return "", []
-    if INTERPRETER.fullmatch(os.path.basename(found[0])):
-        for i, w in enumerate(found[1:], 1):
-            if INTERPRETER.fullmatch(os.path.basename(w)) or BEFORE_SCRIPT.fullmatch(w):
-                continue
+    kind, value, inner = "", False, False
+    for i, w in enumerate(found):
+        name = os.path.basename(w)
+        if value:
+            value = False
+        elif INTERPRETER.fullmatch(name) and (i == 0 or kind):
+            kind = name.rstrip("0123456789.")
+        elif not kind:
+            break
+        elif BEFORE_SCRIPT.fullmatch(w):
+            value = w in VALUE.get(kind, ())
+            inner = inner or bool(kind in COMMAND and COMMAND[kind].fullmatch(w))
+        elif inner:
+            return split(w)
+        else:
             return w, found[i + 1 :]
     return found[0], found[1:]
 
@@ -60,6 +78,18 @@ def split(command: str) -> tuple[str, list[str]]:
 def program(command: str) -> str:
     """The file the command runs: its first word, or the script an interpreter gets."""
     return split(command)[0]
+
+
+def entry(hook: object) -> tuple[str, list[str]]:
+    """split() for a settings.json hook entry.
+
+    With "args" Claude Code starts the command itself, spaces and all, without
+    a shell (exec form): the command is the file, whole.
+    """
+    command = hook.get("command") if isinstance(hook, dict) else None
+    if not isinstance(command, str):
+        return "", []
+    return (command, []) if "args" in hook else split(command)
 
 
 def expand(path: str) -> str:
@@ -104,10 +134,7 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
-                command = h.get("command") if isinstance(h, dict) else None
-                if not isinstance(command, str):
-                    continue
-                script, rest = split(command)
+                script, rest = entry(h)
                 script = os.path.normpath(expand(script)) if script else ""
                 name = os.path.basename(script)
                 if os.path.dirname(script) != where or name not in names:

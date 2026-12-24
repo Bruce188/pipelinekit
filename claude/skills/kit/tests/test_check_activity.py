@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 
@@ -77,6 +78,15 @@ def test_a_hook_error_is_a_warning(kit):
     assert "[warn] internal.crash (bash-guard): failed once, last 20" in out
     assert "UTC: bash-guard failed (KeyError)" in out
     assert out.rstrip().endswith("Result: working, 1 warning")
+
+
+def test_a_waiting_loop_warning_is_information(kit):
+    write_events(kit, ev("wait.poll-loop", "warn", reason="a waiting loop"))
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[info] wait.poll-loop (bash-guard): warned once, last 20" in out
+    assert "UTC: a waiting loop" in out
+    assert "[warn]" not in out and out.rstrip().endswith("Result: healthy")
 
 
 def test_activity_window(kit):
@@ -343,10 +353,10 @@ def test_session_check_keeps_quiet_about_warnings(kit):
     assert session_check(kit) == ""
 
 
-def test_session_check_is_a_wired_startup_hook(kit):
+def test_session_check_is_wired_for_startup_and_resume(kit):
     settings = json.loads((kit["home"] / "settings.json").read_text())
     (group,) = settings["hooks"]["SessionStart"]
-    assert group["matcher"] == "startup"
+    assert group["matcher"] == "startup|resume"
     (hook,) = group["hooks"]
     assert hook["command"] == str(kit["home"] / "hooks" / "session-check.py")
     assert hook["timeout"] == 5 and "onFailure" not in hook
@@ -424,6 +434,17 @@ def test_only_the_program_of_a_missing_hook_command_is_shown(kit, gap):
     assert "Your" not in out and "fine" not in out
 
 
+def test_a_kit_hook_in_a_home_with_a_space_is_a_problem(kit):
+    """The shell splits the kit's own path there, so its hooks do not start."""
+    spaced = kit["root"] / "kit home"
+    spaced.symlink_to(kit["home"])
+    add_hook(kit, f"{spaced}/hooks/bash-guard.py")
+    rc, out = check(kit, "--quick", env={"CLAUDE_HOME": str(spaced)})
+    assert rc == 1, out
+    assert f"hook command not found: {kit['root']}/kit" in out
+    assert "a hook of your own" not in out
+
+
 def test_a_missing_file_of_your_own_hook_is_a_warning(kit):
     add_hook(kit, "python3 /nonexistent/mine.py")
     rc, out = check(kit, "--quick")
@@ -435,6 +456,55 @@ def test_a_missing_file_of_your_own_hook_is_a_warning(kit):
     assert "fix: restore the file, or remove the hook from settings.json" in out
     assert out.rstrip().endswith("Result: working, 1 warning"), out
     assert session_check(kit) == "", "not a problem in this install"
+
+
+def spaced_program(kit):
+    """A program that exists below a folder whose name holds a space."""
+    prog = kit["user"] / "my tools" / "hook.sh"
+    prog.parent.mkdir()
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    return str(prog)
+
+
+@pytest.mark.parametrize("form", ["exec", "shell"])
+def test_a_hook_command_with_a_space_in_its_path_is_found(kit, form):
+    prog = spaced_program(kit)
+    if form == "exec":
+        add_hook(kit, prog, args=[])
+    else:
+        add_hook(kit, shlex.quote(prog) + " --flag")
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert "hook command not found" not in out
+
+
+def test_a_missing_exec_form_command_is_named_whole(kit):
+    add_hook(kit, "/nonexistent/my tools/hook.sh", args=["x"])
+    rc, out = check(kit, "--quick")
+    assert rc == 0, out
+    assert "runs a file that is not there: /nonexistent/my tools/hook.sh" in out
+
+
+@pytest.mark.parametrize(
+    ("hook", "program"),
+    [
+        ({"command": "/a b/c.py", "args": []}, "/a b/c.py"),
+        ({"command": "/a b/c.py", "args": ["x"]}, "/a b/c.py"),
+        ({"command": "'/a b/c.py' x"}, "/a b/c.py"),
+        ({"command": '"/a b/c.py"'}, "/a b/c.py"),
+        ({"command": "/a/c.py x"}, "/a/c.py"),
+        ({"command": "/a/c.py\u2003x"}, "/a/c.py"),
+        ({"command": "/a#b/c.py x"}, "/a#b/c.py"),
+        ({"command": "/a/c.py #note"}, "/a/c.py"),
+        ({"command": "'/a b/c.py"}, "'/a"),
+        ({"command": ""}, ""),
+        ({"command": 7}, ""),
+        ({}, ""),
+    ],
+)
+def test_the_program_of_a_hook_entry(hook, program):
+    assert check_py.hook_program(hook) == program
 
 
 def test_a_hook_command_that_is_not_text_is_named(kit):
