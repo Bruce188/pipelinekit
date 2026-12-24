@@ -109,7 +109,7 @@ elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
     die "could not move your own skills/frontend-design to $BACKUPS. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again."
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
-# agents/ is the user's folder too: only the kit's four files are touched. A
+# agents/ is the user's folder too: only the kit's five files are touched. A
 # link is removed (never followed). A file the last install did not list in its
 # manifest, that differs from the kit's and that is no committed version of it
 # (an install that stopped before its manifest leaves the kit's old text) is
