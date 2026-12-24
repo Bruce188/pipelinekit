@@ -26,7 +26,7 @@ def sb(tmp_path):
     home = tmp_path / "claude"
     (home / "hooks").mkdir(parents=True)
     (home / "skills" / "kit").mkdir(parents=True)
-    for name in ("session-check.py", "kitlog.py"):
+    for name in ("session-check.py", "kitlog.py", "openwork.py"):
         shutil.copy(HOOKS / name, home / "hooks" / name)
     (home / "skills" / "kit" / "check.py").write_text(HEALTHY)
     project = tmp_path / "project"
@@ -129,6 +129,12 @@ def test_at_most_once_in_seven_days_per_project(sb, tmp_path):
     seen = {k: v - 8 * 86400 for k, v in seen.items()}
     state.write_text(json.dumps(seen))
     assert said(run(sb))
+
+
+def test_a_broken_openwork_helper_leaves_the_reminder(sb):
+    (sb["home"] / "hooks" / "openwork.py").write_text("raise ImportError\n")
+    last_run(sb, days=31)
+    assert "31 days" in said(run(sb))[0]
 
 
 def test_found_from_a_folder_inside_the_checkout(sb):

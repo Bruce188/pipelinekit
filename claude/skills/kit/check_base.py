@@ -28,9 +28,13 @@ HOOKS = (
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py")
+HELPERS = ("kitlog.py", "filesize.py", "openwork.py")
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
+    "openwork.py": (
+        "a new session is not told about judge loops, owner questions or "
+        "failed ship rounds that wait"
+    ),
     "filesize.py": (
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
