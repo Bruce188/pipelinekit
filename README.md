@@ -35,7 +35,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 | Piece | Where | What it does |
 |------|-------|--------------|
-| `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. Holds in bypass mode |
+| `permissions.deny` | settings | Claude can't read or edit `.env*` (not `.env.example`), keys, `~/.ssh`, `~/.aws`, `~/.kube/config`, `~/.config/gh/hosts.yml`, credentials files. serena's `serena_repl` tool (`mcp__serena__serena_repl`), which runs arbitrary Python, is denied too. Holds in bypass mode |
 | `permissions.ask` | settings | Prompts before editing Claude settings/hooks or `~/.gitconfig`, and before `reset --hard`, `clean -f`, force push, `branch -D`, `checkout/restore .`, `gh pr merge --admin`. Prompts in bypass mode too |
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
@@ -157,7 +157,10 @@ skill starts them:
 ### MCP servers
 
 - **serena** (symbol-level code navigation) is installed with `uv` at a pinned
-  commit and registered at user scope in `~/.claude.json`. Skip it with
+  serena 2 commit and registered at user scope in `~/.claude.json` with
+  `--agent-interface tools`. A serena 1.x on your `PATH` is upgraded; serena 2
+  rewrites the projects' `.serena/project.yml` so that 1.x cannot read them
+  (see [serena 2](documentation/upgrading.html#serena-2)). Skip it with
   `--no-serena`.
 - **context7** (library docs) is optional. Copy its entry from
   `.mcp.json.template` into a project's `.mcp.json` if you want it.
@@ -177,13 +180,16 @@ bash scripts/install.sh            # add --no-serena to skip serena, --git-hooks
 
 You can safely run the installer again to update. It:
 
-1. copies the hooks, git hooks, skills, the agents `kit-planner` (Opus),
-   `kit-builder` (Opus), `kit-judge` (Opus, read-only), `kit-strong-judge`
-   (Fable, read-only), `kit-sweeper` (Opus, read-only) and
-   `config/never-stage.txt` into `~/.claude`, overwriting them in place without
-   moving the directory. A copy of your own under
+1. copies the hooks, git hooks, skills (their tests stay in the checkout), the
+   agents `kit-planner` (Opus), `kit-builder` (Opus), `kit-judge` (Opus,
+   read-only), `kit-strong-judge` (Fable, read-only), `kit-sweeper` (Opus,
+   read-only) and `config/never-stage.txt` into `~/.claude`, overwriting them in
+   place without moving the directory. Each skill folder is replaced as a whole:
+   files of your own inside one are first copied to
+   `~/.claude/pipelinekit/backup/skills-<skill>-<timestamp>/`, and the installer
+   names them. A copy of your own under
    `~/.claude/skills/frontend-design`, or an agent file of your own with one of
-   the four names, that differs from the kit's is moved to
+   the five names, that differs from the kit's is moved to
    `~/.claude/pipelinekit/backup/` once; other files in `~/.claude/agents/` are
    left alone;
 2. removes skills, hooks and the agent that earlier 0.1.0 builds installed
@@ -202,8 +208,8 @@ You can safely run the installer again to update. It:
    commit/PR attribution is turned off. Other settings stay as they are;
 5. asks whether to set the global `core.hooksPath` to `~/.claude/git-hooks`
    (never changes an existing value);
-6. installs serena and registers it in `~/.claude.json`, backing that file up
-   first;
+6. installs serena 2 (or upgrades a serena 1.x) and registers it in
+   `~/.claude.json`, backing that file up first;
 7. records what it installed in `~/.claude/pipelinekit/manifest.json` and runs
    `scripts/verify.sh`. Later, `/kit` in a session repeats that check, and `/kit update`
    brings in a newer kit after asking.
@@ -221,7 +227,7 @@ has no `win`, `risk` or `answers` and is no score.
 |----------|---------|---------|
 | `CLAUDE_HOME` | `~/.claude` | Install target. Another target is written into the `judge-loop` and `ship` skills so that they find `loop.py`; use an absolute path of letters, digits and `._/@+-` |
 | `USER_NAME` / `USER_EMAIL` | git config | Identity written into `CLAUDE.md` |
-| `SERENA_REF` | pinned SHA | serena commit to install |
+| `SERENA_REF` | pinned SHA | serena commit the installer installs when it installs or upgrades serena. It keeps a serena on `PATH` that takes `--agent-interface`; move that one to another commit with `uv tool install --force git+https://github.com/oraios/serena@<sha>` |
 | `CLAUDE_INSTALL_SKIP_SERENA=1` | unset | Same as `--no-serena` |
 | `PIPELINEKIT_GIT_HOOKS=1` / `0` | ask (no if not a terminal) | Same as `--git-hooks` / `--no-git-hooks` |
 
@@ -345,6 +351,8 @@ for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks
 python3 -m pytest claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests \
   claude/skills/judge-loop/tests claude/skills/garden/tests
 bash tests/test_install.sh
+bash tests/test_install_serena.sh
+bash tests/test_install_edges.sh
 bash claude/skills/docs-writer/tests/test_render.sh
 bash claude/skills/docs-writer/tests/test_richness_threshold.sh
 ```

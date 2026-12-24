@@ -4,7 +4,7 @@ diataxis: how-to
 
 # Upgrading from 0.0.1
 
-How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing `~/.claude`.
+How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing `~/.claude`. The [serena 2](#serena-2) section covers the move from serena 1.x.
 
 ## What was removed
 
@@ -118,6 +118,64 @@ bash scripts/verify.sh
 ```
 
 In a Claude Code session, `/kit` gives the same report.
+
+## serena 2
+
+The installer pins serena 2.1.0. It keeps the serena on your `PATH` when
+`serena start-mcp-server --help` names `--agent-interface`, the option the kit
+registers it with. Any other serena (a 1.x, or a 2.0 without that option) it
+reinstalls over the old one with
+`uv tool install` and says so. Without `uv` it warns once: install `uv`, then
+run the upgrade command it prints, and run the installer again. A serena it
+could not upgrade stays registered without `--agent-interface tools`. So does
+a serena 1.x that `uv` did not install (with pip or pipx, say) in a folder that
+comes before `uv`'s on your `PATH`: the installer names it and the folder where
+`uv` put serena 2. Put that folder first on `PATH`, or remove the older serena,
+and run the installer again.
+
+`uv tool install` pins serena's commit, not the packages serena needs: it
+resolves them afresh on every install and does not read serena's `uv.lock`.
+
+serena 2 writes `language_servers:` in a project's `.serena/project.yml`, where
+older 1.x releases expect `languages:`. On its first start it rewrites the file
+of every project it knows, not only the one it opens. serena 1.7.0 reads such
+a file; one before it, such as the 1.5.4.dev0 at the commit below, stops on it
+with `KeyError: 'languages'` (Claude Code shows `Connection closed`). The
+change goes one way. To use such a file with an older 1.x again, add a
+`languages:` list to it:
+
+```yaml
+languages:
+- python
+```
+
+To stay on serena 1.x, run the installer with `--no-serena`: it leaves your
+serena and its registration as they are. To go back after the upgrade, run
+`uv tool uninstall serena-agent`, then
+`uv tool install git+https://github.com/oraios/serena@9b292a6c8b03c8306f117efeabb0ea7afdb0b3c0`,
+remove `"--agent-interface"` and `"tools"` from `mcpServers.serena.args` in
+`~/.claude.json`, and add the `languages:` list above to each project's file.
+Install with `--no-serena` from then on, or the next install upgrades serena
+again. The `~/.claude.json.bak-<stamp>` the installer made is a last resort
+only: it is the whole file as it was at install time, so restoring it drops
+every change Claude Code made to it since, such as project settings, MCP
+servers you added and the folders you trusted.
+
+A project `.mcp.json` that runs serena without a pinned commit
+(`uvx --from git+https://github.com/oraios/serena ...`) fetches the newest
+serena and starts that migration. Pin it as `.mcp.json.template` does.
+
+The kit registers serena with `--agent-interface tools`: one MCP tool per
+operation, as in 1.x. A new serena 2 config defaults to the `REPL` interface,
+whose `serena_repl` tool runs Python inside the MCP server, where neither
+`bash-guard.py` nor the sandbox sees it. The flag overrides serena's global
+setting while that server runs and stores nothing: the
+`~/.serena/serena_config.yml` that serena writes keeps
+`agent_interface: REPL`. An `agent_interface:` line in a project's `.serena/project.yml`
+comes first, so a repository you clone with `agent_interface: REPL` in that
+file would get `serena_repl`. The kit's `settings.json` denies that tool
+(`mcp__serena__serena_repl` in `permissions.deny`), and a deny rule holds in
+bypass mode too.
 
 ## File size limit
 

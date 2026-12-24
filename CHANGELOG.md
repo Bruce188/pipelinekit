@@ -31,6 +31,8 @@
   `combined` gate holds a release until it passed on the head. A project
   switches a check off with `Green base: off`, `Acceptance test: off` or
   `Combined test: off` on its base branch; `/kit` lists those lines.
+- `/kit` warns when an installed kit script has lost its executable bit; the
+  manifest records which files are executable.
 
 ### Changed
 
@@ -63,6 +65,47 @@
   - a release waits for a passed `ship.py combined` on its head.
 - The judge loop's last build round, ended by 10s or by the round budget, is
   refused while CI on the base or the head is not green.
+- serena is pinned at 2.1.0, also in `.mcp.json` and `.mcp.json.template`,
+  and registered with `--agent-interface tools`. The installer upgrades a
+  serena on `PATH` whose `start-mcp-server --help` does not name that option
+  (serena 1.x lacks it; one before 1.7.0 also stops on a
+  `.serena/project.yml` that serena 2 wrote). serena 2
+  rewrites those files for good; see `docs-source/upgrading.md`. The kit's
+  `settings.json` denies serena 2's `serena_repl` tool, which runs Python
+  outside `bash-guard.py` and the sandbox.
+- `install.sh` keeps the files you added inside a kit skill folder: before it
+  replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
+  names them, also a file of your own at a path the kit's skill has, such as
+  a `SKILL.md`. A file the last install listed, or one equal to a version the
+  kit shipped (a `tests/` folder left by an older install), goes without one.
+  All backups of one install share the local timestamp of
+  `CLAUDE.md.bak-<stamp>`, the `frontend-design` folder's too.
+- `install.sh` makes those backups, and moves an own `frontend-design` folder
+  or agent with a kit name, before it copies any kit file: an install that
+  stops because it cannot move one has copied nothing of the kit.
+- `install.sh` refuses, at the start and before it changes anything, another
+  `CLAUDE_HOME` that is not an absolute path of letters, digits and `._/@+-`
+  (a relative one, or one with a space); it used to warn and leave the
+  `judge-loop` skill as it was. `/kit` measures the size of the `judge-loop`
+  and `ship` skills as the kit ships them.
+
+### Fixed
+
+- `install.sh` runs to its end without a `USER` variable or a global git
+  identity, as in containers and cron jobs: `CLAUDE.md` names the login name.
+- `install.sh` leaves the skills' `tests/` folders in the checkout and installs
+  only the skills' scripts executable, so no `SKILL.md` is, also from a
+  checkout on a Windows drive.
+- A home folder with a space in its path: the installer and `/kit` read
+  the hook commands whole instead of stopping at the space, so the install
+  passes verify and a second install no longer wires every hook twice.
+- Another `CLAUDE_HOME`: the `ask` rules that guard the kit's settings, hooks
+  and config in `settings.json` now name that home (`~/...` below your home,
+  `//...` elsewhere) instead of `~/.claude`. A reinstall replaces the
+  `~/.claude` rules its manifest says an earlier install wrote there, and
+  keeps and names any other, which may be your own. A home that is a link,
+  the default `~/.claude` too, also gets those rules for the folder it
+  resolves to.
 
 ## 0.1.0 — 2026-11-03
 

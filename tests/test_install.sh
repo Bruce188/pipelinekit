@@ -74,9 +74,10 @@ grep -qF "[install] copied $n_skills skills, $n_agents agents, " "$T/install2.ou
 [ "$(tail -n 1 "$T/install2.out")" = \
   "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ]
 
-python3 - "$CLAUDE_HOME/settings.json" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
+PYTHONPATH="$REPO_ROOT/tests" python3 - "$CLAUDE_HOME" "$REPO_ROOT/claude/config/settings.template.json" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1]))
+from kit_rules import named
+d = json.load(open(sys.argv[1] + "/settings.json"))
 t = json.load(open(sys.argv[2]))
 assert d["model"] == "x", "unrelated key lost"
 assert d["attribution"] == {"commit": "", "pr": "", "sessionUrl": False}
@@ -84,8 +85,11 @@ assert "includeCoAuthoredBy" not in d
 assert d["env"] == {"FOO": "1"}
 p = d["permissions"]
 assert p["allow"] == ["Bash(ls *)"], "user allow rules changed"
-assert p["deny"] == ["Read(secret.txt)"] + t["permissions"]["deny"], "deny merge wrong"
-assert p["ask"] == t["permissions"]["ask"]
+assert p["deny"] == ["Read(secret.txt)"] + named(t["permissions"]["deny"], sys.argv[1]), "deny merge wrong"
+assert "mcp__serena__serena_repl" in p["deny"], "serena_repl not denied"
+# The default home: the path rules are the template's own, ~/.claude/... as
+# written (and named() adds the rule for the folder a linked home resolves to).
+assert p["ask"] == named(t["permissions"]["ask"], sys.argv[1]), p["ask"]
 assert "Stop" not in d["hooks"], "stale hook not pruned"
 hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
@@ -161,7 +165,25 @@ if grep -qF 'kept your own' "$T/install2.out"; then
   echo "test_install: a second install backed up the kit's own agent" >&2; exit 1
 fi
 test ! -e "$CLAUDE_HOME/hooks/tests"
-test ! -e "$CLAUDE_HOME/skills/judge-loop/tests"         # its tests stay in the repo
+# Skill tests stay in the repo as the hook tests do, no SKILL.md is executable,
+# and the executable files are the scripts the repo commits as executable.
+if [ -n "$(find "$CLAUDE_HOME/skills" -name tests)" ]; then
+  echo "test_install: a tests folder was installed below skills/" >&2; exit 1
+fi
+# Executable by anyone; -perm /111 says the same in GNU find only.
+EXECUTABLE=(\( -perm -100 -o -perm -010 -o -perm -001 \))
+if [ -n "$(find "$CLAUDE_HOME/skills" -name SKILL.md "${EXECUTABLE[@]}")" ]; then
+  echo "test_install: an installed SKILL.md is executable" >&2; exit 1
+fi
+kit_scripts() { # the files below claude/skills committed as executable, tests left out
+  git -C "$REPO_ROOT" ls-files -s -- claude/skills | awk '$1 == "100755" { print $4 }' |
+    grep -v '/tests/' | sed 's#^claude/##' | sort
+}
+exec_files() { (cd "$1" && find skills -type f "${EXECUTABLE[@]}" | sort); }
+if [ "$(exec_files "$CLAUDE_HOME")" != "$(kit_scripts)" ]; then
+  echo "test_install: the installed executables are not the kit's scripts" >&2
+  diff <(exec_files "$CLAUDE_HOME") <(kit_scripts) >&2; exit 1
+fi
 test -f "$CLAUDE_HOME/skills/judge-loop/loop_start.py"
 for h in commit-msg pre-commit pre-merge-commit pre-push; do test -x "$CLAUDE_HOME/git-hooks/$h"; done
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
@@ -267,6 +289,20 @@ fi
 # The session-start check names /kit once a hook is broken.
 echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the report'
 
+# rules_name <CLAUDE_HOME> <the home as a rule names it> [HOME]: the kit's path
+# rules in that home's settings.json name the home, none names ~/.claude/, and
+# the self-check finds every kit rule in place.
+rules_name() {
+  python3 "$REPO_ROOT/tests/kit_rules.py" "$1" "$REPO_ROOT/claude/config/settings.template.json" "$2"
+  local report
+  report="$(HOME="${3:-$HOME}" CLAUDE_HOME="$1" python3 "$1/skills/kit/check.py" --no-remote --verbose || true)"
+  if grep -qE 'kit (deny|ask) rules? missing' <<<"$report"; then
+    echo "test_install: the self-check misses kit rules in $1" >&2; grep -E 'rules? missing' <<<"$report" >&2; exit 1
+  fi
+  grep -qE 'settings.json: [0-9]+ kit ask rules$' <<<"$report" ||
+    { echo "test_install: no kit ask rules counted in $1" >&2; exit 1; }
+}
+
 # Another CLAUDE_HOME: the judge-loop and ship skills name the helper by that
 # home's path, and the self-check sees the rewritten files as the installed ones.
 KH="$HOME/kit-home"
@@ -289,36 +325,110 @@ if grep -qF 'changed since install:' <<<"$report"; then
   echo "test_install: the rewritten skill shows as changed since install" >&2; exit 1
 fi
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
+# Its path rules name it by its place below HOME.
+rules_name "$KH" \~/kit-home
 
-# A home a permission pattern cannot hold (a space), or a relative one: a
-# warning, and the installed skill is the kit's own, naming ~/.claude.
-# Neither home passes verify (the hooks do not start from it), so the install
-# is checked to run to its end instead.
-odd_home() { # odd_home <CLAUDE_HOME> <its absolute path> <case>
-  local rc=0
-  (cd "$T" && CLAUDE_HOME="$1" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/$3.out" 2>&1 || rc=$?
-  grep -qF "[install] manifest: $1/pipelinekit/manifest.json" "$T/$3.out" ||
-    { echo "test_install: the install into the $3 home stopped early" >&2; exit 1; }
-  # The verification fails, so the install does; the agents were copied all
-  # the same, and the closing line still says how to load them.
-  grep -qxF "Verification FAILED" "$T/$3.out" ||
-    { echo "test_install: the $3 home passed verify" >&2; exit 1; }
-  [ "$rc" -ne 0 ] || { echo "test_install: a failed verification exited 0 in the $3 home" >&2; exit 1; }
-  [ "$(tail -n 1 "$T/$3.out")" = \
-    "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
-    { echo "test_install: no closing line after a failed verification in the $3 home" >&2; exit 1; }
-  grep -qF '[install][warn] judge-loop: CLAUDE_HOME is not an absolute path a permission pattern can hold' "$T/$3.out" ||
-    { echo "test_install: no warning for the $3 home" >&2; exit 1; }
-  cmp -s "$REPO_ROOT/claude/skills/judge-loop/SKILL.md" "$2/skills/judge-loop/SKILL.md" ||
-    { echo "test_install: the skill was rewritten for the $3 home" >&2; exit 1; }
-  cmp -s "$REPO_ROOT/claude/skills/ship/SKILL.md" "$2/skills/ship/SKILL.md" ||
-    { echo "test_install: the ship skill was rewritten for the $3 home" >&2; exit 1; }
+# A home the skills' Bash command patterns cannot hold (a space), or a
+# relative one: refused with one line before anything is created.
+for h in "$HOME/kit home" rel-home; do
+  if (cd "$T" && CLAUDE_HOME="$h" bash "$REPO_ROOT/scripts/install.sh" --no-serena) >"$T/odd.out" 2>&1 ||
+    [ "$(grep -c 'nothing was changed' "$T/odd.out")" -ne 1 ] || [ -e "$h" ] || [ -e "$T/$h" ]; then
+    echo "test_install: the home '$h' was not refused" >&2; cat "$T/odd.out" >&2; exit 1
+  fi
+done
+
+# The default home in a HOME with a space: the install and verify pass. More on
+# such a home is in test_install_edges.sh.
+SU="$T/space user"
+mkdir -p "$SU"
+HOME="$SU" CLAUDE_HOME="$SU/.claude" GIT_CONFIG_GLOBAL="$SU/.gitconfig" XDG_CONFIG_HOME="$SU/.config" \
+  PIPELINEKIT_STATE_DIR="$SU/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/space.out" 2>&1 &&
+  HOME="$SU" CLAUDE_HOME="$SU/.claude" bash "$REPO_ROOT/scripts/verify.sh" >>"$T/space.out" 2>&1 ||
+  { echo "test_install: the install or verify failed in a HOME with a space" >&2; cat "$T/space.out" >&2; exit 1; }
+
+# A home outside HOME: its path rules name it from the root (//).
+# Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
+# the user's own stay.
+OU="$T/oh-user" OH="$T/oh-home"
+mkdir -p "$OU" "$OH/pipelinekit"
+printf '{"settings": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)"]}}\n' >"$OH/pipelinekit/manifest.json"
+printf '{"permissions": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claude/hooks/**)", "Bash(mine *)"]}}\n' >"$OH/settings.json"
+HOME="$OU" CLAUDE_HOME="$OH" GIT_CONFIG_GLOBAL="$OU/.gitconfig" XDG_CONFIG_HOME="$OU/.config" \
+  PIPELINEKIT_STATE_DIR="$OU/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/outside.out" 2>&1 ||
+  { echo "test_install: the install into a home outside HOME failed" >&2; cat "$T/outside.out" >&2; exit 1; }
+rules_name "$OH" "/$OH" "$OU"
+python3 - "$OH/settings.json" <<'PY'
+import json, sys
+ask = json.load(open(sys.argv[1], encoding="utf-8"))["permissions"]["ask"]
+assert ask[0] == "Bash(mine *)", ask
+PY
+# Below a linked TMPDIR (macOS /var), the rule for the resolved folder follows.
+new="Edit(/$OH/settings.json)" RO="$(cd "$OH" && pwd -P)"
+[ "$RO" = "$OH" ] || new="$new, Edit(/$RO/settings.json)"
+grep -qxF "[install]   replaced: Edit(~/.claude/settings.json) -> $new (the kit's rules name this CLAUDE_HOME)" "$T/outside.out" ||
+  { echo "test_install: the replaced ~/.claude rule is not named" >&2; exit 1; }
+
+# No USER and no global git identity, as in containers and cron jobs: the
+# install runs to its end, CLAUDE.md names the login name, and the self-check
+# is healthy (no [warn] or [fail] line). Without a login name either (a uid with no passwd entry), it
+# still finishes and says the name is missing.
+no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or identity
+  NU="$T/$1"
+  mkdir -p "$NU"
+  env -u USER -u LOGNAME -u USER_NAME -u USER_EMAIL PATH="${2:-$PATH}" HOME="$NU" CLAUDE_HOME="$NU/.claude" \
+    GIT_CONFIG_GLOBAL="$NU/.gitconfig" XDG_CONFIG_HOME="$NU/.config" PIPELINEKIT_STATE_DIR="$NU/state" \
+    PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/$1.out" 2>&1 ||
+    { echo "test_install: the install without USER ($1) failed" >&2; cat "$T/$1.out" >&2; exit 1; }
+  env -u USER -u LOGNAME HOME="$NU" CLAUDE_HOME="$NU/.claude" \
+    python3 "$NU/.claude/skills/kit/check.py" --no-remote >"$T/$1-check.out" 2>&1 &&
+    ! grep -qE '\[(warn|fail)\]' "$T/$1-check.out" ||
+    { echo "test_install: the self-check after the install without USER ($1) failed" >&2; cat "$T/$1-check.out" >&2; exit 1; }
 }
-odd_home "$HOME/kit home" "$HOME/kit home" space
-odd_home rel-home "$T/rel-home" relative
+no_user no-user
+grep -qxF "Identity: $(id -un) <>." "$T/no-user/.claude/CLAUDE.md" ||
+  { echo "test_install: CLAUDE.md does not name the login name" >&2; grep Identity "$T/no-user/.claude/CLAUDE.md" >&2; exit 1; }
+if grep -qF 'no name for CLAUDE.md' "$T/no-user.out"; then
+  echo "test_install: a missing-name warning with a login name" >&2; exit 1
+fi
+mkdir "$T/noid"
+printf '#!/bin/sh\necho "id: cannot find name for user ID 4242" >&2\nexit 1\n' >"$T/noid/id"
+chmod +x "$T/noid/id"
+no_user no-login "$T/noid:$PATH"
+grep -qF '[install][warn] no name for CLAUDE.md' "$T/no-login.out" ||
+  { echo "test_install: no warning for a missing name" >&2; cat "$T/no-login.out" >&2; exit 1; }
+if grep -qF 'cannot find name' "$T/no-login.out"; then
+  echo "test_install: the raw id error was shown" >&2; exit 1
+fi
 
-# Your own agent file in a home given with a trailing slash, or as a relative
-# path: it is kept under an absolute backup path with no doubled slash.
+# A checkout where every file is executable, as on a Windows drive under WSL:
+# the installed skills still carry the bit only on the kit's scripts.
+AX="$T/allx"
+mkdir -p "$AX/kit" "$AX/home"
+cp -R "$REPO_ROOT/claude" "$REPO_ROOT/scripts" "$REPO_ROOT/VERSION" "$AX/kit/"
+chmod -R a+x "$AX/kit/claude/skills"
+HOME="$AX/home" CLAUDE_HOME="$AX/home/.claude" GIT_CONFIG_GLOBAL="$AX/home/.gitconfig" \
+  XDG_CONFIG_HOME="$AX/home/.config" PIPELINEKIT_STATE_DIR="$AX/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$AX/kit/scripts/install.sh" --no-serena >"$T/allx.out" 2>&1 ||
+  { echo "test_install: the install from an all-executable checkout failed" >&2; cat "$T/allx.out" >&2; exit 1; }
+if [ "$(exec_files "$AX/home/.claude")" != "$(kit_scripts)" ]; then
+  echo "test_install: an all-executable checkout installed other executables" >&2
+  diff <(exec_files "$AX/home/.claude") <(kit_scripts) >&2; exit 1
+fi
+# A failed verification fails the install; the agents were copied all the
+# same, and the closing line still says how to load them.
+printf 'echo "Verification FAILED"; exit 1\n' >"$AX/kit/scripts/verify.sh"
+rc=0
+HOME="$AX/home" CLAUDE_HOME="$AX/home/.claude" GIT_CONFIG_GLOBAL="$AX/home/.gitconfig" \
+  XDG_CONFIG_HOME="$AX/home/.config" PIPELINEKIT_STATE_DIR="$AX/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$AX/kit/scripts/install.sh" --no-serena >"$T/allx-fail.out" 2>&1 || rc=$?
+[ "$rc" -ne 0 ] && grep -qxF "Verification FAILED" "$T/allx-fail.out" && [ "$(tail -n 1 "$T/allx-fail.out")" = \
+  "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
+  { echo "test_install: a failed verification exited $rc or left no closing line" >&2; cat "$T/allx-fail.out" >&2; exit 1; }
+
+# Your own agent file in a home given with a trailing slash: it is kept under
+# a backup path with no doubled slash.
 own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
   mkdir -p "$2/agents"
   echo "my own judge" >"$2/agents/kit-judge.md"
@@ -330,7 +440,6 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
-own_agent rel-own "$T/rel-own" "relative own"
 
 # The rewrite follows the copy at once: an install that stops later (here on a
 # settings.json that is not JSON) leaves a skill that already names its home.
@@ -370,7 +479,8 @@ fd_install
 fd_is_kit
 [ "$(fd_backups)" -eq 1 ]
 B=("$FH"/.claude/pipelinekit/backup/*)
-[[ "${B[0]##*/}" =~ ^skills-frontend-design-[0-9]{8}T[0-9]{6}Z$ ]] ||
+# The stamp of every backup of one install: local time, as in CLAUDE.md.bak-<stamp>.
+[[ "${B[0]##*/}" =~ ^skills-frontend-design-[0-9]{8}-[0-9]{6}$ ]] ||
   { echo "test_install: unexpected backup name ${B[0]##*/}" >&2; exit 1; }
 grep -qx "my own design notes" "${B[0]}/SKILL.md"
 grep -qxF "[install] kept your own frontend-design skill in ${B[0]}" "$FH/out"
@@ -452,6 +562,19 @@ fd_install
 B=("$FH"/.claude/pipelinekit/backup/*)
 grep -qx "a second file" "${B[0]}"
 fd_is_kit
+# nothing_copied: a stopped install copied no kit file and created no folder of
+# the kit's, and left no empty backup folder behind.
+nothing_copied() {
+  local p
+  for p in hooks git-hooks config skills/kit agents/kit-planner.md pipelinekit/manifest.json; do
+    if [ -e "$FH/.claude/$p" ]; then
+      echo "test_install: a stopped install left $p" >&2; exit 1
+    fi
+  done
+  if [ -d "$FH/.claude/pipelinekit/backup" ] && [ -z "$(ls -A "$FH/.claude/pipelinekit/backup")" ]; then
+    echo "test_install: a stopped install left an empty backup folder" >&2; exit 1
+  fi
+}
 # (h), (i): the own folder cannot be moved. The installer stops with one line of
 # its own, without mkdir's or mv's text, and leaves the folder as it was.
 fd_cannot_move() { # fd_cannot_move <tool whose text must not show>
@@ -462,7 +585,7 @@ fd_cannot_move() { # fd_cannot_move <tool whose text must not show>
   if [ "$rc" -eq 0 ]; then
     echo "test_install: install went on with an own folder it could not move" >&2; exit 1
   fi
-  if ! grep -qxF "[install][error] could not move your own skills/frontend-design to $FH/.claude/pipelinekit/backup. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again." "$FH/err"; then
+  if ! grep -qxF "[install][error] could not move your own skills/frontend-design to $FH/.claude/pipelinekit/backup. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again." "$FH/err"; then
     echo "test_install: no line saying the own folder could not be moved" >&2; cat "$FH/err" >&2; exit 1
   fi
   if grep -qF "$1:" "$FH/err"; then
@@ -471,6 +594,7 @@ fd_cannot_move() { # fd_cannot_move <tool whose text must not show>
   if [ "$(ls -A "$own")" != "SKILL.md" ] || [ "$(cat "$own/SKILL.md")" != "my own, kept" ]; then
     echo "test_install: the own folder changed" >&2; exit 1
   fi
+  nothing_copied
 }
 
 # (h) The own folder and skills/ are read-only. Root is not stopped by the mode.
@@ -547,7 +671,7 @@ HOME="$FH" CLAUDE_HOME="$FH/.claude" GIT_CONFIG_GLOBAL="$FH/.gitconfig" \
 if [ "$rc" -eq 0 ]; then
   echo "test_install: install went on with an own agent it could not move" >&2; exit 1
 fi
-if [ "$(cat "$FH/err")" != "[install][error] could not move your own agents/kit-judge.md to $FH/.claude/pipelinekit/backup. It is untouched, and the install stopped before copying any kit file. Move or rename it yourself, then run the installer again." ]; then
+if [ "$(cat "$FH/err")" != "[install][error] could not move your own agents/kit-judge.md to $FH/.claude/pipelinekit/backup. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again." ]; then
   echo "test_install: stderr is not the one line about the own agent" >&2; cat "$FH/err" >&2; exit 1
 fi
 # The line is true: no hook, skill or other agent of the kit was copied.
@@ -560,6 +684,7 @@ if grep -qE '(mkdir|mv):' "$FH/err"; then
 fi
 [ "$(cat "$FH/.claude/agents/kit-judge.md")" = "my own judge, kept" ]
 test -f "$FH/.claude/pipelinekit/backup"
+nothing_copied
 
 # (n) A folder named kit-planner.md holding one file: moved to a backup with its
 # file, and the kit's file is installed.
@@ -591,10 +716,134 @@ test -d "${B[0]}"
 [ "$(cat "${B[0]}/note.txt")" = "inside again" ]
 cmp "$REPO_ROOT/claude/agents/kit-planner.md" "$FH/.claude/agents/kit-planner.md"
 
-# (o) An earlier install stopped before its manifest was written, and the kit's
+# (o) Files of the user's own inside kit skill folders: copied to a backup, one
+# folder per skill, before the skill is replaced, and named. The kit's own files
+# go without a backup: an edited copy, a file the last install listed, an older
+# install's tests/ folder, caches.
+fd_home o
+fd_install
+S="$FH/.claude/skills"
+echo "my notes" >"$S/docs-writer/my-notes.md"
+echo "my edit" >>"$S/docs-writer/SKILL.md"
+mkdir -p "$S/docs-writer/__pycache__" "$S/frontend-design/examples"
+echo cache >"$S/docs-writer/__pycache__/render.cpython-312.pyc"
+echo "<p>mine</p>" >"$S/frontend-design/examples/a.html"
+ln -s ../SKILL.md "$S/frontend-design/examples/link.md"
+cp -R "$REPO_ROOT/claude/skills/kit/tests" "$S/kit/tests"
+echo "my own case" >"$S/kit/tests/my_case.md"
+echo "old helper" >"$S/ship/old_helper.py"
+python3 - "$FH/.claude/pipelinekit/manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"]["skills/ship/old_helper.py"] = ""  # as if the last install put it there
+json.dump(m, open(sys.argv[1], "w"))
+PY
+fd_install || { echo "test_install: install failed with own files in kit skills" >&2; cat "$FH/out" >&2; exit 1; }
+[ "$(fd_backups)" -eq 3 ] ||
+  { echo "test_install: expected 3 backups of own skill files" >&2; ls "$FH/.claude/pipelinekit/backup" >&2; exit 1; }
+own_files() { (cd "$1" && find . \( -type f -o -type l \) | sort | tr '\n' ' '); }
+for want in "docs-writer|./my-notes.md |1 file|my-notes.md" \
+            "frontend-design|./examples/a.html ./examples/link.md |2 files|examples/a.html" \
+            "kit|./tests/my_case.md |1 file|tests/my_case.md"; do
+  IFS='|' read -r s files count first <<<"$want"
+  B=("$FH"/.claude/pipelinekit/backup/skills-"$s"-*)
+  [[ "${B[0]##*/}" =~ ^skills-$s-[0-9]{8}-[0-9]{6}$ ]] ||
+    { echo "test_install: unexpected backup name ${B[0]##*/}" >&2; exit 1; }
+  [ "$(own_files "${B[0]}")" = "$files" ] ||
+    { echo "test_install: backup of skills/$s holds $(own_files "${B[0]}")" >&2; exit 1; }
+  grep -qxF "[install] kept $count of your own from skills/$s in ${B[0]}" "$FH/out" ||
+    { echo "test_install: no line naming the backup of skills/$s" >&2; cat "$FH/out" >&2; exit 1; }
+  grep -qxF "[install]   $first" "$FH/out"
+done
+[ "$(cat "$FH"/.claude/pipelinekit/backup/skills-docs-writer-*/my-notes.md)" = "my notes" ]
+test -L "$(echo "$FH"/.claude/pipelinekit/backup/skills-frontend-design-*/examples/link.md)"
+test ! -e "$S/docs-writer/my-notes.md"
+test ! -e "$S/ship/old_helper.py"
+test ! -e "$S/kit/tests"
+cmp "$REPO_ROOT/claude/skills/docs-writer/SKILL.md" "$S/docs-writer/SKILL.md"
+fd_is_kit
+fd_install
+[ "$(fd_backups)" -eq 3 ]
+if grep -qF 'of your own from' "$FH/out"; then
+  echo "test_install: a second install backed up kit skill files" >&2; exit 1
+fi
+
+# (p) A file in place of a kit skill folder, without a manifest: kept in a
+# backup, and the skill is installed.
+fd_home p
+echo "not a skill" >"$FH/.claude/skills/mobile"
+fd_install || { echo "test_install: install failed with a file in place of a skill" >&2; cat "$FH/out" >&2; exit 1; }
+B=("$FH"/.claude/pipelinekit/backup/skills-mobile-*)
+[ "$(cat "${B[0]}")" = "not a skill" ]
+grep -qxF "[install] kept your own file skills/mobile in ${B[0]}" "$FH/out"
+cmp "$REPO_ROOT/claude/skills/mobile/SKILL.md" "$FH/.claude/skills/mobile/SKILL.md"
+
+# (q) An own file in a kit skill folder and a file where the backup folder goes:
+# the installer stops with one line of its own and leaves the folder as it was.
+fd_home q
+mkdir -p "$FH/.claude/skills/docs-writer" "$FH/.claude/pipelinekit"
+echo "my notes, kept" >"$FH/.claude/skills/docs-writer/my-notes.md"
+echo "not a folder" >"$FH/.claude/pipelinekit/backup"
+rc=0
+HOME="$FH" CLAUDE_HOME="$FH/.claude" GIT_CONFIG_GLOBAL="$FH/.gitconfig" \
+  XDG_CONFIG_HOME="$FH/.config" PIPELINEKIT_STATE_DIR="$FH/state" PIPELINEKIT_GIT_HOOKS=0 \
+  bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$FH/out" 2>"$FH/err" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "test_install: install went on with own skill files it could not keep" >&2; exit 1
+fi
+if [ "$(cat "$FH/err")" != "[install][error] could not copy your own files in skills/docs-writer to $FH/.claude/pipelinekit/backup. They are untouched and nothing of the kit was copied. Move them out of the folder yourself, then run the installer again." ]; then
+  echo "test_install: stderr is not the one line about the own skill files" >&2; cat "$FH/err" >&2; exit 1
+fi
+[ "$(ls -A "$FH/.claude/skills/docs-writer")" = "my-notes.md" ]
+[ "$(cat "$FH/.claude/skills/docs-writer/my-notes.md")" = "my notes, kept" ]
+test -f "$FH/.claude/pipelinekit/backup"
+nothing_copied
+# (r) An own frontend-design folder put back after the first install, which
+# listed the skill: replaced like the kit's copy. A file the kit ships is
+# replaced without a backup; a file of the user's own is kept in one.
+fd_home r
+fd_install
+rm -rf "$FH/.claude/skills/frontend-design"
+mkdir "$FH/.claude/skills/frontend-design"
+echo "my own, put back" >"$FH/.claude/skills/frontend-design/SKILL.md"
+echo "my extra" >"$FH/.claude/skills/frontend-design/extra.md"
+fd_install || { echo "test_install: install failed with an own folder put back" >&2; cat "$FH/out" >&2; exit 1; }
+fd_is_kit
+[ "$(fd_backups)" -eq 1 ]
+B=("$FH"/.claude/pipelinekit/backup/skills-frontend-design-*)
+[ "$(ls -A "${B[0]}")" = "extra.md" ]
+grep -qxF "[install] kept 1 file of your own from skills/frontend-design in ${B[0]}" "$FH/out"
+
+# (s) A stop after an earlier step moved an own folder: the agent cannot be
+# moved because agents/ is read-only. The own frontend-design folder
+# is in the backup by then; no kit file is copied. Root is not stopped by the mode.
+if [ "$(id -u)" -ne 0 ]; then
+  fd_home s
+  mkdir -p "$FH/.claude/skills/frontend-design" "$FH/.claude/agents" "$FH/.claude/pipelinekit/backup"
+  echo "my own design" >"$FH/.claude/skills/frontend-design/SKILL.md"
+  echo "my own judge, kept" >"$FH/.claude/agents/kit-judge.md"
+  chmod 555 "$FH/.claude/agents"
+  rc=0
+  HOME="$FH" CLAUDE_HOME="$FH/.claude" GIT_CONFIG_GLOBAL="$FH/.gitconfig" \
+    XDG_CONFIG_HOME="$FH/.config" PIPELINEKIT_STATE_DIR="$FH/state" PIPELINEKIT_GIT_HOOKS=0 \
+    bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$FH/out" 2>"$FH/err" || rc=$?
+  chmod 755 "$FH/.claude/agents"
+  if [ "$rc" -eq 0 ]; then
+    echo "test_install: install went on with an own agent it could not move" >&2; exit 1
+  fi
+  grep -qxF "[install][error] could not move your own agents/kit-judge.md to $FH/.claude/pipelinekit/backup. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again." "$FH/err" ||
+    { echo "test_install: no line about the own agent" >&2; cat "$FH/err" >&2; exit 1; }
+  [ "$(cat "$FH/.claude/agents/kit-judge.md")" = "my own judge, kept" ]
+  B=("$FH"/.claude/pipelinekit/backup/skills-frontend-design-*)
+  [ "$(cat "${B[0]}/SKILL.md")" = "my own design" ]
+  test ! -e "$FH/.claude/skills/frontend-design"
+  nothing_copied
+fi
+
+# (t) An earlier install stopped before its manifest was written, and the kit's
 # agent text changed since: the old copy is the kit's, so it is replaced
 # without a backup and without the "kept your own" line.
-fd_home o
+fd_home t
 mkdir -p "$FH/.claude/agents"
 old_judge="$(git -C "$REPO_ROOT" log --format=%H -- claude/agents/kit-judge.md | tail -n 1)"
 git -C "$REPO_ROOT" show "$old_judge:claude/agents/kit-judge.md" >"$FH/.claude/agents/kit-judge.md"

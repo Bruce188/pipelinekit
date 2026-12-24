@@ -26,7 +26,6 @@ import importlib.metadata
 import json
 import os
 import re
-import shlex
 import shutil
 import sys
 import time
@@ -500,18 +499,6 @@ def check_update(c: Check) -> None:
         f"python3 {c.path('skills/kit/update.py')} plan",
     )
     return None
-
-
-def repair_hint(c: Check) -> str:
-    """The installer, with what the install was made without."""
-    m = as_dict(c.manifest)
-    checkout = str(m.get("checkout") or "")
-    script = os.path.join(checkout, "scripts", "install.sh")
-    keep = " --no-serena" if m.get("serena") is False else ""
-    shown = clean(checkout) == checkout
-    if shown and os.path.isabs(script) and os.path.isfile(script):
-        return f"bash {shlex.quote(script)}{keep}"
-    return f"bash scripts/install.sh{keep} in your pipelinekit checkout"
 
 
 def kit_info(c: Check) -> dict:
