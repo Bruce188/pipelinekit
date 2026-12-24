@@ -43,7 +43,8 @@ ln -s "$T/outside-agent.md" "$CLAUDE_HOME/agents/kit-builder.md"
 
 # Pre-existing settings: stale and old-kit hooks, a user hook, user rules, an unrelated key,
 # and a kit hook edited by hand to start through python3 (replaced, not doubled), and one
-# with a second command after `;` (read as a shell reads it: the kit hook, replaced).
+# with a second command after `;` (read as a shell reads it: the kit hook, replaced and
+# named, since the second command goes with it).
 H="$CLAUDE_HOME/hooks"
 cat > "$CLAUDE_HOME/settings.json" <<JSON
 {"model": "x", "includeCoAuthoredBy": false,
@@ -112,10 +113,12 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
-# The kit hook before `;` is the kit's, so it is replaced, not reported as a stale entry.
+# The kit hook before `;` is the kit's: replaced, and named for the command it loses.
 grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-if grep -qF "removed: $H/bash-guard.py" "$T/install1.out"; then
-  echo "test_install: the kit hook before ';' was read as a stale entry" >&2; exit 1
+grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+  { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
+if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+  echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
 ls "$CLAUDE_HOME"/settings.json.bak-* >/dev/null
@@ -325,6 +328,11 @@ EOF
   unset USER_NAME
   rm -f "$CLAUDE_HOME/pipelinekit/manifest.json"
   for rev in '76e4278^' 76dc8d6 76e4278; do
+    if ! git -C "$REPO_ROOT" cat-file -e "$rev:claude/CLAUDE.md.template" 2>/dev/null; then
+      [ -z "${CI:-}" ] || { echo "test_install: commit $rev is missing in CI" >&2; exit 1; }
+      echo "test_install: skipped the template of $rev: not in this clone's history (a shallow clone?)"
+      continue
+    fi
     git -C "$REPO_ROOT" show "$rev:claude/CLAUDE.md.template" |
       sed 's|${USER_NAME}|developer|g; s|${USER_EMAIL}|you@example.com|g; s|${CLAUDE_HOME}|/old/home|g' >"$md"
     reinstall
@@ -348,6 +356,13 @@ Identity: Team <support@example.test>.
 
 ## Git
 ~~~
+
+````markdown
+```sh
+x
+```
+## Git
+````
 EOF
   cp "$T/example" "$md"
   reinstall
@@ -368,6 +383,11 @@ EOF
   if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept as a user line" >&2; exit 1
   fi
+  USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  grep -qxF 'Identity: Ann <a@x.test>.' "$md"
+  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+    echo "test_install: an empty kit identity was kept once a name was set" >&2; exit 1
+  fi
 
   # A second header the user appended is theirs: its identity is kept.
   rm "$md"
@@ -376,6 +396,38 @@ EOF
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
   [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nIdentity: Release Team <release@example.test>.' ]
   grep -qF "): 'Identity: Release Team <release@example.test>.'" "$T/merge.out"
+
+  # A CLAUDE.md the installer cannot read is left as it is, with no backup.
+  if [ "$(id -u)" = 0 ]; then
+    echo "test_install: skipped the unreadable CLAUDE.md case: root reads any file"
+  else
+    cp "$md" "$T/unreadable"
+    n_bak="$(find "$CLAUDE_HOME" -maxdepth 1 -name 'CLAUDE.md.bak-*' | wc -l)"
+    chmod 000 "$md"
+    if bash "$REPO_ROOT/scripts/install.sh" --no-serena --git-hooks >"$T/merge.out" 2>&1; then
+      echo "test_install: the install went on past a CLAUDE.md it cannot read" >&2; exit 1
+    fi
+    chmod 600 "$md"
+    grep -qxF "[install][error] cannot read $md (Permission denied); it is untouched" "$T/merge.out"
+    grep -qF "[install][error] the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched." "$T/merge.out"
+    cmp "$md" "$T/unreadable"
+    [ "$(find "$CLAUDE_HOME" -maxdepth 1 -name 'CLAUDE.md.bak-*' | wc -l)" -eq "$n_bak" ]
+  fi
+)
+
+# An install from a copy without git history cannot tell an older kit rule
+# from a line of the user's: it keeps the line and says so.
+(
+  export HOME="$T/nogit" CLAUDE_HOME="$T/nogit/.claude" GIT_CONFIG_GLOBAL="$T/nogit/.gitconfig"
+  mkdir -p "$T/nogit/kit" "$CLAUDE_HOME"
+  cp -R "$REPO_ROOT"/{VERSION,claude,scripts} "$T/nogit/kit/"
+  sed 's|${USER_NAME}|Test User|; s|${USER_EMAIL}|test@example.com|; s|${CLAUDE_HOME}|'"$CLAUDE_HOME"'|g' \
+    "$REPO_ROOT/claude/CLAUDE.md.template" >"$CLAUDE_HOME/CLAUDE.md"
+  printf -- '- A rule of an older kit release.\n' >>"$CLAUDE_HOME/CLAUDE.md"
+  bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit.out" 2>&1 ||
+    { cat "$T/nogit.out" >&2; exit 1; }
+  grep -qE "\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
+    { echo "test_install: no word that the kept lines may be the kit's" >&2; grep -F CLAUDE.md "$T/nogit.out" >&2; exit 1; }
 )
 
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two
@@ -395,7 +447,9 @@ for line in open(src, encoding="utf-8").read().splitlines():
         out += ["", "Merges: ask first", ""]
     if line == "## Plan, build, judge":
         out += ["", "Judge to 10: the guard hooks"]
-out += ["", "## Mine", "", "```sh", "make check", "```"]
+    if line == "- Verify before claiming done: run the build/tests after each change.":
+        out[-1] = line[:-1] + ", and the lint commands the project's CI runs, exactly as it runs them."
+out += ["", "## Mine", "", "```sh", "make check", "make lint", "```"]
 open(dst, "w", encoding="utf-8").write("\n".join(out) + "\n")
 PY
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install4.out" 2>&1
@@ -403,10 +457,12 @@ python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 rendered = open(sys.argv[1], encoding="utf-8").read()
 new = open(sys.argv[2], encoding="utf-8").read()
-want = rendered + "\n## Local\n\nJudge to 10: the guard hooks\n\nMerges: ask first\n\n## Mine\n\n```sh\nmake check\n```\n"
+edit = "- Verify before claiming done: run the build/tests after each change, and the lint commands the project's CI runs, exactly as it runs them."
+want = rendered + f"\n## Local\n\n{edit}\n\nJudge to 10: the guard hooks\n\nMerges: ask first\n\n## Mine\n\n```sh\nmake check\nmake lint\n```\n"
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file, and the kit's own wording of a kit line you edited is back in its section \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', '\`\`\`sh', 'make check' and 1 more$" \
+# Named: five lines, the long one cut at 80 characters, not the fence lines.
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): '- Verify before claiming done: run the build/tests after each change, and the\.\.\.', 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', 'make check' and 1 more\. The kit lines your file lacked are back in their sections; where a kept line is your edit of one, delete the version you do not want\.$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -415,13 +471,22 @@ if grep -qF 'CLAUDE.md: kept' "$T/install2.out"; then
   echo "test_install: a moved-lines warning for a CLAUDE.md the kit wrote" >&2; exit 1
 fi
 # Again: the lines stay where they are, nothing is named, no new backup.
+# Run from a folder whose json.py, re.py and subprocess.py must not stand in
+# for python's own modules.
 cp "$CLAUDE_HOME/CLAUDE.md" "$T/merged.md"
-n_bak="$(find "$CLAUDE_HOME" -maxdepth 1 -name 'CLAUDE.md.bak-*' | wc -l)"
-sleep 1  # a new backup would get a new name
-bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install5.out" 2>&1
+mkdir "$T/bak4" "$T/planted"
+mv "$CLAUDE_HOME"/CLAUDE.md.bak-* "$T/bak4/"
+for m in json re subprocess; do
+  echo 'open(__file__ + ".ran", "w").close()' >"$T/planted/$m.py"
+done
+(cd "$T/planted" && bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install5.out" 2>&1)
+if ls "$T"/planted/*.ran >/dev/null 2>&1; then
+  echo "test_install: the installer ran a module of the folder it was started from" >&2; exit 1
+fi
 cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
-[ "$(find "$CLAUDE_HOME" -maxdepth 1 -name 'CLAUDE.md.bak-*' | wc -l)" -eq "$n_bak" ] ||
-  { echo "test_install: a second install backed up an unchanged CLAUDE.md" >&2; exit 1; }
+if ls "$CLAUDE_HOME"/CLAUDE.md.bak-* >/dev/null 2>&1; then
+  echo "test_install: a second install backed up an unchanged CLAUDE.md" >&2; exit 1
+fi
 if grep -qE 'backed up CLAUDE.md|CLAUDE.md: kept' "$T/install5.out"; then
   echo "test_install: a second install spoke about an unchanged CLAUDE.md" >&2; exit 1
 fi
@@ -450,7 +515,7 @@ import sys
 want = open(sys.argv[1], encoding="utf-8").read().rstrip("\n") + "\n\nNew rule\n"
 assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join the end of '## Local'"
 PY
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours that the kit's template does not have; it is now under '## Local' .*\): 'New rule'$" "$T/install6b.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours that the kit's template does not have; it is now under '## Local' .*\): 'New rule'\.$" "$T/install6b.out" ||
   { echo "test_install: the new line above '## Local' was not named alone" >&2; exit 1; }
 # A file of the user's own: a byte order mark, switch lines (one numbered) and
 # no kit section. Every line is kept, without the mark, and named.
@@ -458,7 +523,7 @@ printf '\xef\xbb\xbfJudge loop: off\n\n1. Judges: tests\n' > "$CLAUDE_HOME/CLAUD
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md")" = $'## Local\n\nJudge loop: off\n\n1. Judges: tests' ] ||
   { echo "test_install: the own file's lines were not kept under '## Local'" >&2; exit 1; }
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file, and the kit's own wording of a kit line you edited is back in its section \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'$" "$T/install7.out" ||
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in [^)]*\): 'Judge loop: off', '1. Judges: tests'\.$" "$T/install7.out" ||
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
 # Every switch key the judge loop reads (KEYS in loop_start.py), and the ship
 # skill's Merges:, survives a reinstall under "## Local".
@@ -475,13 +540,20 @@ cp "$CLAUDE_HOME/CLAUDE.md" "$T/keys.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7k.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | tail -n +3)" = "$(cat "$T/keys.md")" ] ||
   { echo "test_install: a switch line the judge loop or ship reads was not kept" >&2; exit 1; }
-# A line that is not UTF-8 keeps its bytes; the warning shows them as '?'.
-printf 'caf\xe9 rules\n' > "$CLAUDE_HOME/CLAUDE.md"
-bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1
-LC_ALL=C grep -qxF "$(printf 'caf\xe9 rules')" "$CLAUDE_HOME/CLAUDE.md" ||
-  { echo "test_install: a line that is not UTF-8 lost its bytes" >&2; exit 1; }
-grep -qF "): 'caf? rules'" "$T/install8.out" ||
-  { echo "test_install: the line that is not UTF-8 was not named" >&2; exit 1; }
+# A line that is not UTF-8, or that holds a form feed or U+2028, keeps its
+# bytes; the warning shows them as '?'. A locale that cannot write an em dash
+# does not stop the install.
+printf 'caf\xe9 rules\na\fb rule\nx\xe2\x80\xa8y\nUse \xe2\x80\x94 dashes\n' > "$CLAUDE_HOME/CLAUDE.md"
+latin1="$(locale -a 2>/dev/null | grep -iEm1 '\.(iso88591|iso-8859-1)$' || true)"
+[ -n "$latin1" ] || echo "test_install: no ISO-8859-1 locale here; the moved lines are written in the current one"
+env ${latin1:+"LC_ALL=$latin1"} bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1 ||
+  { cat "$T/install8.out" >&2; exit 1; }
+for line in 'caf\xe9 rules' 'a\fb rule' 'x\xe2\x80\xa8y'; do
+  LC_ALL=C grep -qxF "$(printf "$line")" "$CLAUDE_HOME/CLAUDE.md" ||
+    { echo "test_install: a line lost its bytes: $line" >&2; exit 1; }
+done
+grep -qF "): 'caf? rules', 'a?b rule', 'x?y', 'Use — dashes'." "$T/install8.out" ||
+  { echo "test_install: the moved lines were not named" >&2; grep -F CLAUDE.md "$T/install8.out" >&2; exit 1; }
 # A fence that is never closed holds only its own line: the kit's lines after
 # it are not moved.
 { printf '~~~\n'; cat "$T/rendered.md"; } > "$CLAUDE_HOME/CLAUDE.md"

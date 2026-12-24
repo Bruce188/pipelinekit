@@ -88,8 +88,15 @@ alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
 it is there already: the installer warns, names the line and names the backup
-(of more than five lines it names five and counts the rest). A line meant for one
+(of more than five lines it names five and counts the rest). A kit line you
+edited counts as yours: the kit's wording is back in its section and yours is
+under `## Local`, so delete the one you do not want. A line meant for one
 project belongs in the project's `CLAUDE.md`.
+
+The first `/kit update` into this version still runs the updater you had, so
+its last line does not name that warning. Look for the
+`[install][warn] CLAUDE.md: kept` line above it, or for a `## Local` section at
+the end of `~/.claude/CLAUDE.md`; the old file is in `CLAUDE.md.bak-<timestamp>`.
 
 ```bash
 cd pipelinekit && git pull && bash scripts/install.sh

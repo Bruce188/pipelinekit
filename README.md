@@ -194,7 +194,9 @@ You can safely run the installer again to update. It:
    template nor the one it replaces has (`Merges: ask first`, say) are kept
    under a `## Local` heading at the end of the new file, and the installer
    names up to five of the lines it moved there and counts the rest; what you
-   write under `## Local` stays as it is;
+   write under `## Local` stays as it is. A kit line you edited counts as
+   yours: the kit's wording is back in its section and yours is under
+   `## Local`, so delete the one you do not want;
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the
