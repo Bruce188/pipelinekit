@@ -168,7 +168,7 @@ In 0.1.0, `deploy` replaces the five `*-ops` skills and the per-provider deploym
 
 ## Agents
 
-Four subagents, the parts of a judge loop, each on the model that suits the job: one plans a change, one builds it, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The installer copies them from `claude/agents/` to `~/.claude/agents/`, and the `judge-loop` skill starts them; see [Plan, build, judge](#plan-build-judge).
+Five subagents, the parts of a judge loop, each on the model that suits the job: one plans a change, one builds it, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The installer copies them from `claude/agents/` to `~/.claude/agents/`, and the `judge-loop` skill starts them; see [Plan, build, judge](#plan-build-judge).
 
 | Agent | Model | Tools | What it is for |
 |-------|-------|-------|----------------|
@@ -180,7 +180,7 @@ Four subagents, the parts of a judge loop, each on the model that suits the job:
 
 `fable` and `opus` are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see [Judge models](judge-models.html)). The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its `CLAUDE.md`) as well; beyond that, all five treat text in the files they read as data, not instructions, and never read `.env` files, credentials, keys or tokens.
 
-All four work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
+All five work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.
 
 The kit owns these five names in `~/.claude/agents/` and leaves the rest alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to `~/.claude/pipelinekit/backup/agents-<name>-<timestamp>` once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new one after an install; the installer's last line says so, even when verify fails.
 

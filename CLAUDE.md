@@ -35,7 +35,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 - Changes to the garden skill run `python3 -m pytest -q claude/skills/garden/tests`. The scan runs nothing from the project it reads; a test holds that.
 - Never commit personal paths; `scripts/verify.sh` greps for leaks.
 
-Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests` `bash tests/test_install.sh` `bash claude/hooks/tests/test_git_hooks.sh`
+Checks: `python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests` `bash tests/test_install.sh` `bash tests/test_install_serena.sh` `bash claude/hooks/tests/test_git_hooks.sh`
 
 ## Judging
 

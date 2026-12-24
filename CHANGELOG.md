@@ -31,6 +31,8 @@
   `combined` gate holds a release until it passed on the head. A project
   switches a check off with `Green base: off`, `Acceptance test: off` or
   `Combined test: off` on its base branch; `/kit` lists those lines.
+- `/kit` warns when an installed kit script has lost its executable bit; the
+  manifest records which files are executable.
 
 ### Changed
 
@@ -51,6 +53,32 @@
   - a release waits for a passed `ship.py combined` on its head.
 - The judge loop's last build round, ended by 10s or by the round budget, is
   refused while CI on the base or the head is not green.
+- serena is pinned at 2.1.0, also in `.mcp.json` and `.mcp.json.template`,
+  and registered with `--agent-interface tools`. The installer upgrades a
+  serena 1.x it finds on `PATH`, which stopped on a `.serena/project.yml`
+  written by serena 2, and one that names no version. serena 2 rewrites those files for good; see
+  `docs-source/upgrading.md`.
+- `install.sh` keeps the files you added inside a kit skill folder: before it
+  replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
+  names them. A `tests/` folder left by an older install goes without a backup.
+- `install.sh` makes those backups, and moves an own `frontend-design` folder
+  or agent with a kit name, before it copies any kit file: an install that
+  stops because it cannot move one has copied nothing of the kit.
+
+### Fixed
+
+- `install.sh` runs to its end without a `USER` variable or a global git
+  identity, as in containers and cron jobs: `CLAUDE.md` names the login name.
+- `install.sh` leaves the skills' `tests/` folders in the checkout and installs
+  only the skills' scripts executable, so no `SKILL.md` is, also from a
+  checkout on a Windows drive.
+- A `CLAUDE_HOME` with a space in its path: the installer and `/kit` read
+  the hook commands whole instead of stopping at the space, so the install
+  passes verify and a second install no longer wires every hook twice.
+- Another `CLAUDE_HOME`: the `ask` rules that guard the kit's settings, hooks
+  and config in `settings.json` now name that home (`~/...` below your home,
+  `//...` elsewhere) instead of `~/.claude`, and a reinstall replaces the
+  `~/.claude` rules an earlier install wrote there.
 
 ## 0.1.0 — 2026-11-03
 
@@ -75,17 +103,6 @@ kit used to ship, so those parts are gone.
 - `.gitattributes` forces LF, so a checkout made with Git for Windows no
   longer breaks the hook shebangs.
 - `verify.sh` runs each hook once instead of only checking that it exists.
-- `install.sh` runs to its end without a `USER` variable or a global git
-  identity, as in containers and cron jobs: `CLAUDE.md` names the login name.
-- `install.sh` leaves the skills' `tests/` folders in the checkout and installs
-  only the skills' scripts executable, so no `SKILL.md` is, also from a
-  checkout on a Windows drive.
-- `install.sh` keeps the files you added inside a kit skill folder: before it
-  replaces the folder it copies them to `~/.claude/pipelinekit/backup/` and
-  names them. A `tests/` folder left by an older install goes without a backup.
-- `install.sh` makes those backups, and moves an own `frontend-design` folder
-  or agent with a kit name, before it copies any kit file: an install that
-  stops because it cannot move one has copied nothing of the kit.
 
 ### Self-check
 
@@ -95,8 +112,6 @@ kit used to ship, so those parts are gone.
   checks are in `claude/skills/kit/check.py` (`--quick`, `--verbose`, `--json`).
 - The installer writes `~/.claude/pipelinekit/manifest.json` (version, commit,
   file hashes, the kit's settings entries); the check compares against it.
-- `/kit` warns when an installed kit script has lost its executable bit; the
-  manifest records which files are executable.
 - `verify.sh` runs the same checker, so the installer, CI and `/kit` agree.
 - Every refusal names its rule id in square brackets (`[git.no-verify]`), and
   the hooks record each block, ask, override and error in
@@ -553,11 +568,6 @@ kit used to ship, so those parts are gone.
   `settings.json` hook command resolves, that attribution is off, and that the
   deny rules are present.
 - CI runs the git-hook, installer, pytest hook and docs-writer tests.
-- serena is pinned at 2.1.0, also in `.mcp.json` and `.mcp.json.template`,
-  and registered with `--agent-interface tools`. The installer upgrades a
-  serena 1.x it finds on `PATH`, which stopped on a `.serena/project.yml`
-  written by serena 2. serena 2 rewrites those files for good; see
-  `docs-source/upgrading.md`.
 
 ### Fixed
 
@@ -569,13 +579,6 @@ kit used to ship, so those parts are gone.
 - docs-writer: widgets and template features (search from `file://`, the
   mobile ToC button, comparison tabs, terminal simulator) now work.
 - `mobile` skill: an example path contained a personal home directory.
-- A `CLAUDE_HOME` with a space in its path: the installer and `/kit` read
-  the hook commands whole instead of stopping at the space, so the install
-  passes verify and a second install no longer wires every hook twice.
-- Another `CLAUDE_HOME`: the `ask` rules that guard the kit's settings, hooks
-  and config in `settings.json` now name that home (`~/...` below your home,
-  `//...` elsewhere) instead of `~/.claude`, and a reinstall replaces the
-  `~/.claude` rules an earlier install wrote there.
 - CI's ruff step checked only some folders, so docs-writer's scripts failed
   lint unnoticed. It now runs `ruff check` and `ruff format --check` on the
   whole repo with a pinned ruff (0.17.7, as `CONTRIBUTING.md` says for local
