@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -286,9 +288,15 @@ def installer_trouble(rc: int | None, home: str, remote: str) -> str:
     return ""
 
 
-def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
+def run_installer(
+    command: list[str], home: str, cwd: str | None = None
+) -> tuple[int | None, str]:
     """The installer's exit code (None: it did not finish) and its output,
-    which is shown line by line as it comes."""
+    which is shown line by line as it comes.
+
+    It runs in `cwd` (the checkout), not in the user's project, and in a
+    process group of its own, so a timeout or Ctrl-C ends all it started.
+    """
     sys.stdout.flush()
     try:
         proc = subprocess.Popen(
@@ -297,35 +305,52 @@ def run_installer(command: list[str], home: str) -> tuple[int | None, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=dict(os.environ, CLAUDE_HOME=home),
+            cwd=cwd,
+            start_new_session=True,
         )
     except OSError:
         return None, ""
     said: list[str] = []
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    done = threading.Event()  # set: nothing more is shown, the result follows
 
     def show() -> None:
         # Pieces, not lines: a line without its newline is shown too.
         while piece := os.read(proc.stdout.fileno(), 65536):
             said.append(decoder.decode(piece))
+            if done.is_set():
+                continue
             try:
                 sys.stdout.write(said[-1])
                 sys.stdout.flush()
             except (OSError, ValueError):
                 pass  # Keep reading: the warnings still count, the pipe drains.
 
+    def end_group() -> None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            with contextlib.suppress(OSError):
+                proc.kill()
+
     reader = threading.Thread(target=show, daemon=True)
     reader.start()
     try:
         rc: int | None = proc.wait(timeout=INSTALL_TIMEOUT)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        end_group()
         proc.wait()
         rc = None
     except BaseException:
-        proc.kill()  # Ctrl-C ends the installer too, as it did before.
+        end_group()  # Ctrl-C ends the installer and what it started.
         raise
-    # A child the installer left running can hold the pipe open.
+    # A child the installer left running can hold the pipe open: it is ended,
+    # so nothing it says comes after the result line.
     reader.join(timeout=5)
+    if reader.is_alive():
+        end_group()
+        reader.join(timeout=5)
+    done.set()
     if not reader.is_alive():
         proc.stdout.close()
         said.append(decoder.decode(b"", final=True))
@@ -375,7 +400,7 @@ def apply(home: str, target: str) -> int:
             raise Stop("the checkout could not be fast-forwarded")
     script = os.path.join(checkout, "scripts", "install.sh")
     command = ["bash", script, *installer_args(kit, home)]
-    rc, said = run_installer(command, home)
+    rc, said = run_installer(command, home, checkout)
     warned = installer_warnings(said)
     trouble = installer_trouble(rc, home, remote)
     result, ok = self_check(home)
@@ -385,11 +410,18 @@ def apply(home: str, target: str) -> int:
         # installer got, the way on is to run it again.
         # On a line of its own and without a full stop: it is there to be pasted.
         print("By hand: " + shlex.join(command))
-        print(
-            f"Partly updated {span}: the checkout is at {remote[:7]} but the "
-            "install did not finish; run the command on the By hand line. "
-            f"Installer: {trouble or 'finished'}. Self-check: {result}.{warned}"
-        )
+        if trouble:
+            print(
+                f"Partly updated {span}: the checkout is at {remote[:7]} but the "
+                "install did not finish; run the command on the By hand line. "
+                f"Installer: {trouble}. Self-check: {result}.{warned}"
+            )
+        else:
+            print(
+                f"Partly updated {span}: the installer finished but the "
+                f"self-check {result}; run /kit, or the command on the By hand "
+                f"line if /kit cannot start.{warned}"
+            )
         return 1
     print(f"Updated {span}. Self-check: {result}.{warned}")
     return 0 if ok else 1

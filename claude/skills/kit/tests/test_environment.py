@@ -1,7 +1,8 @@
 """The Environment lines for gh's login and Playwright (check_tools.py).
 
-The tools are stubs: a gh and an npx on PATH, and a fake playwright package
-on PYTHONPATH, so the machine's own tools, logins and network play no part.
+The tools are stubs: a gh on PATH, a node_modules in a temporary project and
+a fake playwright package on PYTHONPATH, so the machine's own tools, logins
+and network play no part.
 """
 
 import importlib.util
@@ -196,6 +197,16 @@ def test_playwright_whose_browser_cannot_start(playwright, monkeypatch):
     assert item["fix"] == "python3 -m playwright install --with-deps chromium"
 
 
+def test_playwright_whose_browser_does_not_answer(playwright, monkeypatch):
+    monkeypatch.setattr(tools, "BROWSER_PROBE", "import time; time.sleep(30)")
+    monkeypatch.setattr(tools, "BROWSER_TIMEOUT", 1)
+    r = Report()
+    tools.check_playwright(r, "9.9.9")
+    [item] = r.items
+    assert item["level"] == "info"
+    assert item["msg"].endswith("but chromium did not start within 1 seconds")
+
+
 def test_playwright_probe_ignores_the_current_folder(playwright, monkeypatch, tmp_path):
     # A playwright.py in the folder /kit runs from must not stand in for it.
     work = tmp_path / "work"
@@ -207,23 +218,6 @@ def test_playwright_probe_ignores_the_current_folder(playwright, monkeypatch, tm
     assert r.lines() == ["[pass] playwright: 9.9.9 (python3), chromium starts"]
 
 
-@pytest.fixture
-def npx(tmp_path):
-    """An npx that finds playwright 1.2.3 and records how it was called."""
-    return stub(
-        tmp_path / "bin",
-        "npx",
-        f'echo "$PWD $*" >> "{tmp_path}/npx.log"\n'
-        'if [ "$*" = "--no-install playwright --version" ] '
-        '&& [ "${FAKE_NPX:-ok}" = ok ]; then\n'
-        "  echo 'Version 1.2.3'\n"
-        "  exit 0\n"
-        "fi\n"
-        "echo 'npm ERR! could not determine executable to run' >&2\n"
-        "exit 1\n",
-    )
-
-
 def project(tmp_path):
     root = tmp_path / "app"
     (root / "src" / "deep").mkdir(parents=True)
@@ -231,45 +225,51 @@ def project(tmp_path):
     return root
 
 
-def test_node_project_reports_the_playwright_npx_finds(tmp_path, npx):
-    root = project(tmp_path)
-    r = Report()
-    tools.check_node_playwright(r, str(root / "src" / "deep"), str(root), npx)
-    assert r.lines() == ["[pass] playwright: 1.2.3 (npx, this Node project)"]
-    calls = (tmp_path / "npx.log").read_text().splitlines()
-    assert calls == [f"{root} --no-install playwright --version"]
+def node_modules(folder, tmp_path, version="1.2.3"):
+    """A node_modules with @playwright/test; its command leaves a mark if run."""
+    pkg = folder / "node_modules" / "@playwright" / "test"
+    pkg.mkdir(parents=True)
+    (pkg / "package.json").write_text(json.dumps({"version": version}))
+    stub(folder / "node_modules" / ".bin", "playwright", f'touch "{tmp_path}/ran"\n')
 
 
-def test_node_project_without_playwright(tmp_path, npx, monkeypatch):
-    monkeypatch.setenv("FAKE_NPX", "missing")
+def test_node_project_reports_its_playwright_without_running_it(tmp_path):
+    root = project(tmp_path)
+    node_modules(root, tmp_path)
+    r = Report()
+    tools.check_node_playwright(r, str(root / "src" / "deep"), str(root))
+    assert r.lines() == ["[pass] playwright: 1.2.3 (this Node project)"]
+    assert not (tmp_path / "ran").exists()
+
+
+def test_node_project_without_playwright(tmp_path):
     root = project(tmp_path)
     r = Report()
-    tools.check_node_playwright(r, str(root), str(root), npx)
+    tools.check_node_playwright(r, str(root), str(root))
     [item] = r.items
     assert item["level"] == "info"
-    assert "npx finds no Playwright" in item["msg"]
-    assert "npm ERR" not in item["msg"]
+    assert item["msg"].endswith("its node_modules hold no Playwright")
 
 
-def test_node_project_without_npx(tmp_path):
+@pytest.mark.parametrize("version", ["", "1.2.3\x1b[2J", "x" * 50, None])
+def test_a_version_that_is_not_one_is_not_shown(tmp_path, version):
     root = project(tmp_path)
+    node_modules(root, tmp_path, version)
     r = Report()
-    tools.check_node_playwright(r, str(root), str(root), None)
-    assert r.lines() == [
-        "[info] this is a Node project and npx is not on PATH: "
-        "Playwright for Node not checked"
-    ]
+    tools.check_node_playwright(r, str(root), str(root))
+    [item] = r.items
+    assert item["level"] == "info"
 
 
-def test_no_node_project_no_npx_call(tmp_path, npx):
+def test_no_node_project_no_line(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     r = Report()
-    tools.check_node_playwright(r, str(work), "", npx)
-    assert r.items == [] and not (tmp_path / "npx.log").exists()
+    tools.check_node_playwright(r, str(work), "")
+    assert r.items == []
 
 
-def test_package_json_above_the_repository_does_not_count(tmp_path, npx):
+def test_package_json_above_the_repository_does_not_count(tmp_path):
     (tmp_path / "package.json").write_text("{}\n")
     repo = tmp_path / "repo" / "sub"
     repo.mkdir(parents=True)
@@ -278,17 +278,36 @@ def test_package_json_above_the_repository_does_not_count(tmp_path, npx):
     assert tools.node_project(str(repo), str(tmp_path)) == str(tmp_path)
 
 
-def test_check_py_reports_the_new_lines(tmp_path, gh, playwright, npx):
+def isolated(tmp_path, **extra):
+    """The environment of a checker run that sees nothing of this machine's."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("GH_", "GITHUB_", "XDG_", "PIPELINEKIT_"))
+    }
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env.update(
+        HOME=str(home),
+        CLAUDE_HOME=str(tmp_path / "nohome"),
+        XDG_CONFIG_HOME=str(home / ".config"),
+        XDG_STATE_HOME=str(home / ".state"),
+        GIT_CONFIG_GLOBAL=str(home / "gitconfig"),
+        PIPELINEKIT_STATE_DIR=str(home / "kitstate"),
+        **extra,
+    )
+    return env
+
+
+def test_check_py_reports_the_new_lines(tmp_path, gh, playwright):
     # The whole checker, run in a Node project, has all three lines; none of
     # them is a [fail] or [warn] even when every tool is missing a piece.
     root = project(tmp_path)
-    env = dict(
-        os.environ,
-        CLAUDE_HOME=str(tmp_path / "nohome"),
+    env = isolated(
+        tmp_path,
         PIPELINEKIT_UPDATE_CHECK="0",
         FAKE_GH_AUTH="1",
         FAKE_PLAYWRIGHT="nobrowser",
-        FAKE_NPX="missing",
     )
     p = subprocess.run(
         [sys.executable, str(KIT / "check.py"), "--verbose", "--exit-zero", "--json"],
@@ -306,7 +325,7 @@ def test_check_py_reports_the_new_lines(tmp_path, gh, playwright, npx):
     for start in (
         "gh is not logged in",
         "playwright 9.9.9 is installed for python3, but no browser",
-        "this is a Node project and npx finds no Playwright",
+        "this is a Node project and its node_modules hold no Playwright",
     ):
         [level] = [lvl for msg, lvl in text.items() if msg.startswith(start)]
         assert level == "info"
@@ -319,7 +338,7 @@ def test_check_py_runs_without_check_tools(tmp_path):
     alone.mkdir()
     for name in ("check.py", "check_base.py", "check_core.py", "check_project.py"):
         (alone / name).write_text((KIT / name).read_text())
-    env = dict(os.environ, CLAUDE_HOME=str(tmp_path / "nohome"))
+    env = isolated(tmp_path)
     p = subprocess.run(
         [sys.executable, str(alone / "check.py"), "--quick", "--json", "--exit-zero"],
         capture_output=True,

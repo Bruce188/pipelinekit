@@ -272,7 +272,8 @@ def test_a_timeout_ends_a_daemon_whose_parent_is_gone(home):
     assert gone(int(note.read_text())), "a double-forked daemon outlived it"
 
 
-def test_stopped_from_outside_is_logged_and_ends_the_check(home):
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
     note = home / "checker.pid"
     slow = (
         "import os, time\n"
@@ -294,18 +295,18 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home):
         if note.exists() and note.read_text():
             break
         time.sleep(0.1)
-    p.send_signal(signal.SIGTERM)
+    p.send_signal(sig)
     try:
         p.wait(timeout=3)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
-        pytest.fail("the hook kept running after SIGTERM")
+        pytest.fail(f"the hook kept running after {sig.name}")
     with p.stdout, p.stderr:
         assert (p.returncode, p.stdout.read(), p.stderr.read()) == (0, "", "")
     (event,) = logged(home)
     assert (event["kind"], event["rule"]) == ("error", "session-check.stopped")
-    assert "SIGTERM" in event["reason"] and event["session"] == "s1"
+    assert sig.name in event["reason"] and event["session"] == "s1"
     assert gone(int(note.read_text())), "the check outlived the hook"
 
 

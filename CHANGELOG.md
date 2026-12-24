@@ -128,11 +128,15 @@ kit used to ship, so those parts are gone.
 - The Environment section says whether `gh` is logged in (from the exit code
   of `gh auth status`; its output is never shown), whether Playwright for
   python3 can start chromium or has no browser downloaded, and in a Node
-  project which Playwright `npx` finds. These lines are `[pass]` or `[info]`.
+  project the Playwright its `node_modules` hold, read from the package's
+  own files (nothing of the project runs). These lines are `[pass]` or
+  `[info]`.
 - A kit hook entry edited to start through an interpreter
   (`python3 ~/.claude/hooks/session-check.py`) is replaced by the installer
   instead of getting a second entry next to it, and `/kit` warns about a kit
-  hook wired twice on one event when both entries match the same call.
+  hook wired twice on one event when both entries match the same call. One
+  with a second command after it (`...bash-guard.py; my-audit`) is replaced
+  too, and named among the removed entries.
 - A hook of your own in `settings.json` whose file is gone is a `[warn]` worded
   as yours, so the session-start check no longer counts it as a problem.
 - `/kit` gives `session-check.py` 6 seconds and says that it timed out, instead
@@ -592,7 +596,8 @@ kit used to ship, so those parts are gone.
 - `/kit` Updates: the line shows without `--verbose`; `--no-remote` without a
   recent answer says `not checked`; a remote that did not answer is named
   with how long ago it was asked and `--refresh`, which asks again now. The
-  remote is asked while the other checks run, so a silent one adds no time.
+  remote is asked while the other checks run, so a silent one adds at most
+  what is left of its 5 seconds once they are done.
   A missing checkout, a folder that is no git checkout and a branch name the
   kit does not take each get their own reason, in `/kit update` too, which
   also names a checkout without `scripts/install.sh`.
@@ -636,7 +641,8 @@ kit used to ship, so those parts are gone.
   the new template nor the one it replaces has (`Merges: ask first`, say)
   under a `## Local` heading at the end of the new file and names up to five
   of the lines it moved there, counting the rest; what is
-  under `## Local` stays as it is. `/kit update` ends with a line that names
+  under `## Local` stays as it is. A kit line the user edited is kept the
+  same way, next to the kit's wording back in its section. `/kit update` ends with a line that names
   every warning the installer printed.
 
 ### Removed

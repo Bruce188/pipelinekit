@@ -253,8 +253,7 @@ def test_apply_names_the_installer_warning_on_its_last_line(kit):
         re.escape(
             f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy. Installer "
             "warning: CLAUDE.md: kept 1 line of yours that the kit's template does "
-            "not have; it is now under '## Local' at the end of the file, and the "
-            "kit's own wording of a kit line you edited is back in its section (the "
+            "not have; it is now under '## Local' at the end of the file (the "
             f"old file is in {kit.home}/CLAUDE.md.bak-"
         )
         + r"\d{8}-\d{6}\): 'Merges: ask first'\.",
@@ -310,6 +309,44 @@ def test_an_interrupted_update_ends_the_installer(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         update_py.run_installer(["sleep", "30"], "/nonexistent-home")
     assert started[0].wait(timeout=5) == -signal.SIGKILL
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_a_timeout_ends_all_the_installer_started(monkeypatch, tmp_path):
+    note = tmp_path / "child.pid"
+    monkeypatch.setattr(update_py, "INSTALL_TIMEOUT", 1)
+    rc, _ = update_py.run_installer(
+        ["sh", "-c", f"sleep 60 & echo $! > {note}; sleep 60"], "/nonexistent-home"
+    )
+    assert rc is None
+    pid = int(note.read_text())
+    for _ in range(50):
+        if gone(pid):
+            break
+        time.sleep(0.1)
+    assert gone(pid), "a child of the installer outlived the timeout"
+
+
+def test_nothing_a_left_child_says_comes_after_the_result(monkeypatch, capsys):
+    started = time.monotonic()
+    rc, said = update_py.run_installer(
+        ["sh", "-c", "echo done; (sleep 8; echo late) &"], "/nonexistent-home"
+    )
+    assert rc == 0 and said == "done\n"
+    time.sleep(max(0.0, 9 - (time.monotonic() - started)))
+    assert capsys.readouterr().out == "done\n"
+
+
+def test_the_installer_runs_in_the_checkout(tmp_path, capsys):
+    rc, said = update_py.run_installer(["pwd"], "/nonexistent-home", str(tmp_path))
+    assert (rc, said) == (0, f"{tmp_path}\n")
 
 
 def test_installer_warnings_are_named_on_one_line():
@@ -594,8 +631,10 @@ def test_a_self_check_that_does_not_run_is_not_called_an_update(kit):
     rc, out, last = kit.update("apply", "--to", new)
     assert rc == 1, out
     assert kit.manifest()["commit"] == new
-    assert re.fullmatch(
-        partly(old, new, "finished", re.escape("did not run (exit 3)")), last
+    assert last == (
+        f"Partly updated {old[:7]} -> {new[:7]}: the installer finished but the "
+        "self-check did not run (exit 3); run /kit, or the command on the By hand "
+        "line if /kit cannot start."
     ), last
     assert BY_HAND.format(work=kit.work) in out.splitlines()
 
@@ -767,6 +806,36 @@ def test_plan_gives_up_on_a_remote_that_does_not_answer(kit, monkeypatch, capsys
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert last == (
         "Cannot update: origin did not answer within 1 second; try again later."
+    )
+
+
+def test_plan_gives_up_on_a_fetch_that_does_not_finish(
+    kit, monkeypatch, capsys, tmp_path
+):
+    # origin answers ls-remote at once; only the fetch hangs.
+    real = shutil.which("git")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do [ "$a" = fetch ] && exec sleep 30; done\n'
+        f'exec {real} "$@"\n'
+    )
+    (bin_dir / "git").chmod(0o755)
+    for key in set(os.environ) - set(kit.env):
+        monkeypatch.delenv(key)
+    for key, value in kit.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{kit.env['PATH']}")
+    monkeypatch.setattr(update_py, "FETCH_TIMEOUT", 1)
+    kit.push()
+    started = time.monotonic()
+    assert update_py.main(["plan"]) == 1
+    assert time.monotonic() - started < 10
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert last == (
+        "Cannot update: the fetch from origin did not finish within 1 second; "
+        "try again later."
     )
 
 

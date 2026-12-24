@@ -29,6 +29,7 @@ import shutil
 import sys
 import threading
 import time
+import types
 
 # Run from the install: no cache file may appear next to it.
 sys.dont_write_bytecode = True
@@ -147,6 +148,19 @@ def check_environment(c: Check) -> None:
     check_project_lines(c)
     if c.quick:
         return
+    # Chromium starts while the tools below answer; its lines keep their place.
+    browser: list[tuple] = []
+    probe = None
+    if check_tools:
+        probe = threading.Thread(
+            target=check_tools.check_playwright,
+            args=(
+                types.SimpleNamespace(add=lambda *line: browser.append(line)),
+                check_tools.python_playwright(),
+            ),
+            daemon=True,
+        )
+        probe.start()
     for prog, args, missing in (
         (
             "gitleaks",
@@ -173,14 +187,13 @@ def check_environment(c: Check) -> None:
         c.add("environment", "pass", f"{label}: {first.removeprefix('gh version ')}")
         if prog == "gh" and check_tools:
             check_tools.check_gh_login(c)
-    if check_tools:
-        check_tools.check_playwright(c, check_tools.python_playwright())
+    if probe:
+        probe.join()
+        for line in browser:
+            c.add(*line)
         with contextlib.suppress(OSError):  # the current folder may be gone
             check_tools.check_node_playwright(
-                c,
-                os.getcwd(),
-                git_value("rev-parse", "--show-toplevel"),
-                shutil.which("npx"),
+                c, os.getcwd(), git_value("rev-parse", "--show-toplevel")
             )
     local = git_value("config", "--local", "--get", "core.hooksPath")
     if local and not same_path(local, c.path("git-hooks")):
@@ -392,7 +405,8 @@ def start_update(c: Check) -> None:
     """Ask origin in the background when check_update will need its answer.
 
     The probes and the environment checks take their seconds meanwhile, so a
-    remote that does not answer adds no time of its own to a full report.
+    remote that does not answer adds at most what is left of its 5 seconds
+    once they are done.
     """
     checkout, branch, installed = update_source(c)
     if (
@@ -640,7 +654,8 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument(
         "--no-remote",
         action="store_true",
-        help="do not ask the remote for updates; an answer from today is still shown",
+        help="do not ask the remote for updates; a stored answer is still shown "
+        "while it is fresh (24 hours, 1 hour for one that did not answer)",
     )
     asking.add_argument(
         "--refresh",
