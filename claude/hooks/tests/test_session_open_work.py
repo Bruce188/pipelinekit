@@ -199,10 +199,10 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     assert message == (
         "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
         "(loop.py status, docs/loops/<name>/<kind>/questions.md); the last ship "
-        "round failed on 1 branch (docs/uat/<branch>.json)."
+        "round failed on 1 branch (docs/uat/<branch-slug>.json)."
     )
     assert "4 items" in context and "ship.py status" in context
-    assert "questions.md" in context and "docs/uat/<branch>.json" in context
+    assert "questions.md" in context and "docs/uat/<branch-slug>.json" in context
     assert "pick a name" not in message + context
 
 
@@ -354,7 +354,7 @@ def test_a_count_cut_short_still_says_what_it_found(repo, monkeypatch):
 def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
     ship(repo, "feat/1-live", "fail")
     message, context = said(run(home, repo))
-    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+    assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
     assert "ship.py status" in context and "loop.py" not in context
     assert "switch to the branch first" in context
 
@@ -540,7 +540,7 @@ def test_wording_and_order_of_every_count(home, repo):
         "pipelinekit: 3 judge loops wait for you, 1 judge loop is on hold, "
         "1 item waits for your answer (loop.py status, "
         "docs/loops/<name>/<kind>/questions.md); the last ship round failed on "
-        "2 branches (docs/uat/<branch>.json)."
+        "2 branches (docs/uat/<branch-slug>.json)."
     )
     for kind, name in (
         ("build", "1-live"),
@@ -576,7 +576,7 @@ def test_no_git_from_the_checkout_or_a_relative_folder(home, repo, tmp_path):
     message, _ = said(run(home, repo, PATH=f"{repo / 'bin'}{os.pathsep}rel"))
     assert not marker.exists()
     # Without a git to list the branches, every failed record counts.
-    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+    assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs a shell script as git")
@@ -590,7 +590,7 @@ def test_no_git_from_the_checkout_reached_through_a_link(home, repo, tmp_path):
     ship(repo, "feat/9-gone", "fail")
     message, _ = said(run(home, repo, PATH=f"{alias / 'bin'}{os.pathsep}{real}"))
     assert not marker.exists()
-    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+    assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs a shell script as a command")
@@ -604,7 +604,7 @@ def test_no_command_from_the_checkouts_git_config_runs(home, repo, tmp_path):
     ship(repo, "feat/1-live", "fail")
     message, _ = said(run(home, repo))
     assert not marker.exists()
-    assert message.endswith("failed on 1 branch (docs/uat/<branch>.json).")
+    assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
 
 
 def test_a_failing_count_is_logged_and_the_install_line_stays(home, repo):

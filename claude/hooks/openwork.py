@@ -16,9 +16,10 @@ checkout the session starts in for:
   entry in questions.md with no reply: no `A:` line that is a real answer, no
   `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
   repeated in both files counts once;
-- branches whose last ship round failed: a test record, docs/uat/<branch>.json,
-  whose last round has result fail, for a branch that still exists here (every
-  such record when git cannot list the branches).
+- branches whose last ship round failed: a test record,
+  docs/uat/<branch-slug>.json (the branch name with / as -), whose last round
+  has result fail, for a branch that still exists here (every such record when
+  git cannot list the branches).
 
 What it returns holds counts and fixed text only, never text from those files.
 It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
@@ -50,7 +51,8 @@ ROW = re.compile(
     r"(fixed|answered|owner): (\S.*)"
 )
 # questions.md, as judge-loop's loop_issues.py reads it; a test holds the copies
-# of NAME, ROW, UNFINISHED, MARK, A_LINE, COMMENT and PENDING_ANSWER equal.
+# of NAME, ROW, UNFINISHED, MARK, Q_LINE, A_LINE, COMMENT and PENDING_ANSWER
+# equal; SETTLED_LINE is checked by behaviour only (PARITY_QUESTIONS).
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
@@ -426,7 +428,9 @@ def summary(start, deadline=None):
         parts.append(", ".join(loop_parts) + f" ({where})")
     if failed:
         branch = count(failed, "branch", "branches")
-        parts.append(f"the last ship round failed on {branch} (docs/uat/<branch>.json)")
+        parts.append(
+            f"the last ship round failed on {branch} (docs/uat/<branch-slug>.json)"
+        )
     if not parts:
         return None
     if Budget.late:
@@ -452,7 +456,8 @@ def summary(start, deadline=None):
         )
     if failed:
         note.append(
-            "docs/uat/<branch>.json holds each branch's ship record; "
+            "docs/uat/<branch-slug>.json holds each branch's ship record, named "
+            "after the branch with / and other unsafe characters as -; "
             "`python3 ~/.claude/skills/ship/ship.py status` shows only the "
             "checked-out branch, so switch to the branch first."
         )
