@@ -3,12 +3,11 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import re
+from fractions import Fraction
 
-from loop_hunks import unmoved
 from loop_results import *
 
 ROW = re.compile(
@@ -35,10 +34,6 @@ NAME_NOTE = (
     "write areas/<new name>.md"
 )
 AREA_NAME = re.compile(r"[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*")
-WAIT_NOTE = (
-    "note: {items} {verb} for the user. Ask in one batch and record the answers "
-    "(questions.md, loop.py settle) before the judges run."
-)
 
 
 def work_id(pending):
@@ -314,9 +309,7 @@ def counting_rows(st, rows, role):
 
 
 def print_notes(st, rows):
-    """The notes before the first brief of a round: missing rows, waiting items.
-    True when items wait for the user."""
-    waiting = set()
+    """The notes before the first brief of a round: the missing rows."""
     form = ROW_FORM
     for key, item in st["items"].items():
         if not effective_open(item):
@@ -328,14 +321,6 @@ def print_notes(st, rows):
             row = form.format(n=len(st["rounds"]), key=key_text)
             say(f"note: no changes.md row for [{key_text}]{row}")
             form = ""
-        if any(r[3] == "owner" for r in mine):
-            waiting.add(key)
-    if waiting:
-        k = len(waiting)
-        say(
-            WAIT_NOTE.format(items=count(k, "item"), verb="waits" if k == 1 else "wait")
-        )
-    return bool(waiting)
 
 
 # Diffs ------------------------------------------------------------------------
@@ -364,41 +349,6 @@ def diff_text(ctx, base, head):
     return "\n".join(out).encode() + b"\n" + cut_diff(body)
 
 
-HUNKS_HEAD = (
-    "# Moved lines are left out: {kept} of {total} changed lines kept. "
-    "The full diff: {full}"
-)
-
-
-def hunks_text(ctx, base, head, full):
-    """hunks.patch: the diff of base..head with five lines of context, without
-    the lines that only moved; its first line names the full diff."""
-    body = ctx.git.capped("diff", *DIFF_FLAGS, "-U5", base, head, limit=MAX_DIFF)
-    patch, kept, total = unmoved(body[:MAX_DIFF])
-    first = HUNKS_HEAD.format(kept=kept, total=total, full=full)
-    out = first.encode() + b"\n" + patch
-    if len(body) > MAX_DIFF:
-        out += DIFF_CUT
-    return out
-
-
-def write_delta(loop, role, n):
-    """The delta of a changes judge: since the last round that read its roles."""
-    st = loop.st
-    m = last_seen(st, role)
-    if loop.kind == "build":
-        data = diff_text(loop.ctx, st["rounds"][m - 1]["commit"], "HEAD")
-    else:
-        old = loop.text(f"plan.r{m}.md").splitlines(keepends=True)
-        new = loop.text("plan.md").splitlines(keepends=True)
-        data = cut_diff(
-            "".join(difflib.unified_diff(old, new, f"plan.r{m}.md", "plan.md")).encode(
-                "utf-8"
-            )
-        )
-    loop.write(f"judge/r{n}_{role}.delta.diff", data)
-
-
 # Tokens and the scorecard -----------------------------------------------------
 
 
@@ -420,9 +370,27 @@ def doubled(rnd):
     return round(sum(rnd["scores"].values()) * 2)
 
 
+def doubled_mean(rnd):
+    """A round's average times 2, exact: rounds of different panel sizes (six
+    roles, three combined judges, a T3 judge added) compare by their means."""
+    return Fraction(doubled(rnd), len(rnd["scores"]))
+
+
 def low_gain(now, before, panel_size):
     """True when the average rose by less than 0.2 (a fall counts)."""
     return (now - before) * 5 < 2 * panel_size
+
+
+def stall_base(st, kind, build):
+    """The doubled mean a new round of this panel is held against for the stall
+    count (low_gain with a panel size of 1), or None: in a build loop the best
+    earlier round of the same panel, so scores that swing up and down still
+    stall; in a plan loop the round before when it had the same panel."""
+    if not build:
+        last = st["rounds"][-1] if st["rounds"] else None
+        return doubled_mean(last) if last and panel_of(st, last) == kind else None
+    mine = (doubled_mean(r) for r in st["rounds"] if panel_of(st, r) == kind)
+    return max(mine, default=None)
 
 
 def gain_text(now, before, panel_size):
@@ -453,7 +421,7 @@ def scorecard_line(st, rnd):
     head = f"{name}: average {average_text(rnd['average'])}"
     before = st["rounds"][rnd["n"] - 2] if rnd["n"] > 1 else None
     if before is not None and panel_of(st, before) == kind:
-        gain = gain_text(doubled(rnd), doubled(before), len(rnd["scores"]))
+        gain = gain_text(doubled_mean(rnd), doubled_mean(before), 1)
         head += f" (gain {gain})"
     scores = rnd["scores"]
     judges = ", ".join(
@@ -480,7 +448,7 @@ def pending_line(st):
     models = pending.get("models", {})
     judges = round_judges(st)
     roles = ", ".join(
-        f"{judge} {modes.get(judge, 'full')}"
+        f"{judge} {brief_name(modes.get(judge, 'full'))}"
         + (f" on {models[judge]['model']}" if judge in models else "")
         for judge in judges
     )

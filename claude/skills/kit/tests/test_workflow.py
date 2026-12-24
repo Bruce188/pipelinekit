@@ -28,6 +28,60 @@ def test_a_comment_does_not_count_as_a_run():
     ]
 
 
+def triggers(text=None):
+    """The `on:` block of the workflow: each event with its inline value and
+    its indented lines."""
+    if text is None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+    block = re.search(r"^on:\n((?:[ #].*\n|\n)*)", text, re.M)
+    assert block, "ci.yml has no on: block"
+    events, name = {}, None
+    for line in block.group(1).splitlines():
+        line = re.sub(r"(^|\s)#.*", "", line).rstrip()
+        if re.match(r"  \w", line):
+            name, _, inline = line.strip().partition(":")
+            events[name] = [inline.strip()] if inline.strip() else []
+        elif line.strip() and name:
+            events[name].append(line.strip())
+    return events
+
+
+def test_ci_runs_on_every_pull_request_whatever_its_base():
+    events = triggers()
+    assert "pull_request" in events, "ci.yml does not run on pull requests"
+    pr = " ".join(events["pull_request"])
+    for word in ("branches", "branches-ignore", "paths", "paths-ignore"):
+        assert word not in pr, f"pull_request is filtered by {word}: {pr}"
+
+
+def test_ci_keeps_push_to_main_the_schedule_and_the_manual_run():
+    events = triggers()
+    assert events.get("push") == ["branches:", "- main"]
+    assert any(line.startswith("- cron:") for line in events.get("schedule", []))
+    assert "workflow_dispatch" in events
+
+
+def test_a_filtered_pull_request_trigger_is_found():
+    text = (
+        "on:\n  push:\n    branches:\n      - main\n"
+        "  pull_request:\n    branches:\n      - main  # only main\n"
+        "  workflow_dispatch:\n\njobs:\n  lint:\n"
+    )
+    events = triggers(text)
+    assert events["pull_request"] == ["branches:", "- main"]
+    assert events["workflow_dispatch"] == []
+    assert "lint" not in events
+    # A filter written on the event's own line counts too.
+    inline = triggers("on:\n  pull_request: {branches: [main]}  # main\n  push:\n")
+    assert inline["pull_request"] == ["{branches: [main]}"]
+    assert inline["push"] == []
+
+
+def test_the_lint_job_the_agents_point_at_exists():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert re.search(r"^  lint:\n(    .*\n)*?    name: lint$", text, re.M)
+
+
 def test_every_skill_tests_folder_runs_in_ci():
     folders = sorted((REPO / "claude" / "skills").glob("*/tests"))
     assert folders, "no claude/skills/*/tests folder found"

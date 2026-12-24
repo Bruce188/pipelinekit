@@ -1,17 +1,19 @@
 """Tests of the panels per round: the full panel in round 1, three combined
-judges in every round after it (the six roles in the final round with a
-Final round: full line), one judge for a small change."""
+judges in every round after it (the six roles in a final round with
+--full-final), one judge for a small change."""
 
 from __future__ import annotations
 
 import json
 
+import pytest
 from loop_fixtures import brief_of, item, loop, result, scored
 
 COMBINED = list(loop.COMBINED)
 FINAL_LINE = (
-    "Final round: every combined judge is at 10. Next: loop.py brief; the full "
-    "panel reads everything once."
+    "Final round: every combined judge is at 10. Next: loop.py brief"
+    " --usage-left N --usage-reset <time>; "
+    "the full panel reads everything once."
 )
 
 
@@ -30,8 +32,9 @@ def combined(score=9, x="I1"):
 
 
 def two_rounds(sb, second=9):
-    """Round 1 by the full panel at 9, round 2 by the combined judges."""
-    sb.start_build("--panel", "full")
+    """Round 1 by the full panel at 9, round 2 by the combined judges; five
+    rounds and a final round of the full panel."""
+    sb.start_build("--panel", "full", "--full-final", "--high-risk")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
     return sb.judge(combined(second))
@@ -63,7 +66,7 @@ def test_the_rounds_between_run_three_combined_judges_at_high_effort(sb):
     assert sorted(pending["modes"]) == sorted(COMBINED)
     assert starts(run) == ["Start: kit-judge, effort high"] * 3
     assert f"Panel of round 2: combined ({', '.join(COMBINED)})" in run.lines
-    assert run.last.startswith("Open: round 2 of 5 briefed for 3 judges."), run
+    assert run.last.startswith("Open: round 2 of 3 briefed for 3 judges."), run
     _, prompt = brief_of(run, "correctness+tests", 2)
     text = "\n".join(prompt)
     assert (
@@ -141,13 +144,13 @@ def test_combined_items_keep_the_one_role_keys(sb):
 
 
 def test_all_combined_tens_lead_to_a_full_final_round(sb):
-    sb.on_base("CLAUDE.md", "Final round: full\n")
     run = two_rounds(sb, second=10)
     assert (run.code, run.last) == (1, FINAL_LINE), run
     st = sb.state()
     assert st["final"] and st["outcome"] == "open"
     assert json.loads(sb.run("status", "--json").out)["next"] == (
-        "loop.py brief; the full panel reads everything once."
+        "loop.py brief"
+        " --usage-left N --usage-reset <time>; the full panel reads everything once."
     )
     run = sb.run("brief")
     assert run.code == 0, run
@@ -175,7 +178,6 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
 
 
 def test_a_final_round_below_ten_starts_another_combined_round(sb):
-    sb.on_base("CLAUDE.md", "Final round: full\n")
     two_rounds(sb, second=10)
     scores = {role: 10 for role in loop.FULL_PANEL}
     scores["tests"] = scored(9, blocking=True)
@@ -196,8 +198,7 @@ def test_a_final_round_below_ten_starts_another_combined_round(sb):
 
 
 def test_an_item_kept_open_by_a_combined_ten_is_answered_by_its_own_judge(sb):
-    sb.on_base("CLAUDE.md", "Final round: full\n")
-    sb.start_build("--panel", "full")
+    sb.start_build("--panel", "full", "--full-final")
     first = full()
     first["tests"] = scored(9, blocking=True)
     assert sb.judge(first).code == 1
@@ -228,7 +229,7 @@ def test_a_small_change_keeps_one_judge_every_round(sb):
     assert [r["panel"] for r in rounds] == ["single", "single"]
     assert [list(r["scores"]) for r in rounds] == [["general"], ["general"]]
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
-    assert card[1].startswith("r2: average 9.0 (gain +0.00) | general 9 changes")
+    assert card[1].startswith("r2: average 9.0 (gain +0.00) | general 9 delta")
 
 
 def test_six_roles_a_judges_line_chose_keep_their_judges_every_round(sb):
@@ -253,7 +254,7 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
     assert card[0].startswith("r1 (full panel): average 9.0 | correctness 9 full")
     assert card[1].startswith(
-        "r2 (combined panel): average 9.0 | correctness+tests 9 changes"
+        "r2 (combined panel): average 9.0 | correctness+tests 9 delta"
     )
     data = json.loads(sb.run("status", "--json").out)
     assert [r["panel"] for r in data["scores"]] == ["full", "combined"]
@@ -266,8 +267,8 @@ def test_the_scorecard_and_status_name_the_panel_of_each_round(sb):
     assert sb.run("brief").code == 0
     shown = [line for line in sb.run("status").lines if line.startswith("Pending")]
     assert shown == [
-        "Pending round 3 (combined panel): correctness+tests changes on opus, "
-        "security+operations changes on opus, user-experience+scope changes on opus"
+        "Pending round 3 (combined panel): correctness+tests delta on opus, "
+        "security+operations delta on opus, user-experience+scope delta on opus"
     ]
 
 
@@ -283,12 +284,75 @@ def test_the_stall_count_compares_rounds_of_one_panel(sb):
     assert card[2].startswith("r3 (combined panel): average 9.0 (gain +0.00)")
 
 
+@pytest.mark.parametrize(
+    "scores, code, outcome, streak",
+    [
+        # Round 3 rose over the combined best (8), so only round 4 is flat.
+        ((8, 9, 9), 1, "open", 1),
+        # 8 and 8.5 stay below the combined best (9): a stall in round 4.
+        ((9, 8, 8.5), 3, "stalled", 2),
+    ],
+    ids=["rises-then-flat", "falls-then-rises"],
+)
+def test_the_best_average_of_another_panel_is_left_out(
+    sb, scores, code, outcome, streak
+):
+    # Counted with the combined rounds, the full round's 9.5 would make round 2
+    # flat already.
+    sb.start_build("--panel", "full", "--high-risk")
+    first = {role: result(9.5, improvements=["I1"]) for role in loop.FULL_PANEL}
+    assert sb.judge(first).code == 1
+    for n, score in enumerate(scores, 2):
+        assert sb.state()["outcome"] == "open"
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        answers = {
+            judge: result(score, improvements=[f"{judge.split('+')[1]}:I1"])
+            for judge in COMBINED
+        }
+        run = sb.judge(answers)
+    st = sb.state()
+    assert [r["panel"] for r in st["rounds"]] == ["full"] + ["combined"] * 3
+    assert (run.code, st["outcome"], st["streak"]) == (code, outcome, streak), run
+
+
+def test_a_loop_that_swings_between_a_combined_ten_and_a_full_round_stalls(sb):
+    # A round of the other panel neither counts in nor resets the stall count.
+    sb.start_build("--panel", "full", "--full-final")
+    sb.set_state(budget=8)
+    final = full(10)
+    final["tests"] = scored(9.5, blocking=True)
+    assert sb.judge(final).code == 1
+    # a blocker beside a 10 calls T3: its judge is on every later round, and a
+    # full round of seven judges is held against the six of round 1 by the mean
+    assert sb.state()["panel"][-1] == "strongest"
+    final["strongest"] = result(10)
+    seen = [sb.state()["streak"]]
+    for n in (2, 4):
+        sb.change("app.py", 3 + n, tag=f"r{n}")
+        assert sb.judge({**combined(10), "strongest": result(10)}).last == FINAL_LINE
+        seen.append(sb.state()["streak"])
+        run = sb.judge(final)
+        seen.append(sb.state()["streak"])
+    st = sb.state()
+    assert [r["panel"] for r in st["rounds"]] == ["full", "combined"] * 2 + ["full"]
+    assert seen == [0, 0, 1, 1, 2]
+    assert (run.code, st["outcome"]) == (3, "stalled"), run
+
+
 def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
-        "Expected cost: 6 judge runs in round 1, 3 in each round after it, the "
-        "final round included; at most 5 rounds and one final round after them, "
-        "one fix pass between rounds" in run.lines
+        "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
+        "3 rounds, one fix pass between rounds" in run.lines
+    ), run
+
+
+def test_the_start_names_the_cost_of_a_full_final_round(sb):
+    run = sb.start_build("--panel", "full", "--full-final")
+    assert (
+        "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
+        "round between; at most 3 rounds and one final round after them, one fix "
+        "pass between rounds" in run.lines
     ), run
 
 

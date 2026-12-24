@@ -36,7 +36,7 @@ def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     for line in (
-        "[pass] bash-guard.py: 5 probes as expected",
+        "[pass] bash-guard.py: 6 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.sh: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
@@ -49,7 +49,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: filesize.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 12 kit hook entries wired",
+        "[pass] settings.json: 16 kit hook entries wired",
     ):
         assert line in out, out
 
@@ -553,6 +553,7 @@ def test_guard_that_allows_everything(kit):
     assert rc == 1
     assert "bash-guard.py: commit --no-verify gave 'allow', expected 'block'" in out
     assert "DROP TABLE through psql gave 'allow', expected 'ask'" in out
+    assert "a sleep loop gave 'allow', expected 'warn'" in out
     assert "[warn] changed since install: hooks/bash-guard.py" in out
     # Without the probes the same install only shows a changed file.
     rc, out = check(kit, "--quick")
@@ -862,7 +863,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 12
+    assert len(m["settings"]["hooks"]) == 16
     assert "Read(.env)" in m["settings"]["deny"]
 
 

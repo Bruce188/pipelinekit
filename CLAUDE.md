@@ -17,6 +17,7 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 | `scripts/install.sh` | In-place overlay into `~/.claude`, settings merge, global git hooks, serena registration |
 | `scripts/verify.sh` | Post-install checks: runs `claude/skills/kit/check.py`, then greps for personal paths |
 | `scripts/ci-report.sh` | Opens or updates the issue for a failed scheduled CI run (the `report` job in `.github/workflows/ci.yml`); test in `tests/test_ci_report.sh` |
+| `conftest.py` | The lock that keeps a second full test run waiting for the first (`PIPELINEKIT_TEST_LOCK` names another lock file, `PIPELINEKIT_TEST_LOCK_WAIT` the wait limit); test in `claude/skills/kit/tests/test_suite_lock.py` |
 | `tests/test_install.sh` | Installer test in a throwaway HOME |
 | `docs-source/` | Markdown sources for the docs site |
 | `documentation/` | Rendered HTML docs; regenerate with `python3 claude/skills/docs-writer/render.py` |
@@ -43,4 +44,4 @@ High risk: claude/hooks/bash-guard.py, claude/hooks/block-bare-repo-markers.py, 
 
 Judge to the cap: skills and their helpers (`judge-loop`, `ship`, `docs-writer`, `kit`, `garden`), the installer's other steps, docs, README, CHANGELOG and tests.
 
-Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (5 by default), and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.
+Work under "to 10" runs until every judge gives 10. Everything else stops at the round budget (3 rounds, or 5 for security, auth, permissions, data loss or concurrency) or earlier by the rules in `claude/skills/judge-loop/references/stopping.md`, and what is still open becomes follow-up issues. Work that matches neither line stops at the budget; ask the user before going past it.

@@ -36,4 +36,4 @@ A round counted before the loop recorded T3 cases keeps the strongest judge on F
 
 - `loop.py brief` prints a `Model:` line under each judge's `Start:` line, for example `Model: opus (re-checks the fixes of round 2; no T3 case in it)`. Start each judge on the agent and model its `Start:` line names; the strongest judge on Opus starts as `kit-judge`.
 - `loop.py status` prints a `judged by` line under each round's scorecard line, the judges grouped by model and why: `r3 judged by: general, tests on opus (T2 judge); strongest on opus (re-checks the fixes of round 2; no T3 case in it)`. A round counted before the loop recorded its models reads `judged by: not recorded`.
-- The pending round's line names the model of each judge briefed: `Pending round 3: general changes on opus, strongest changes on opus`.
+- The pending round's line names the model of each judge briefed: `Pending round 3: general delta on opus, strongest delta on opus` (`delta` is a brief of what changed since the judge last read).

@@ -13,6 +13,7 @@ import re
 
 import loop_state
 from loop_closed import *
+from loop_usage import *
 
 # The strongest judge's model (kit-strong-judge); the sweep never runs on it.
 JUDGE_MODEL = "fable"
@@ -123,18 +124,19 @@ def sweep_fix_next(loop):
     st = loop.st
     plan = loop.kind == "plan"
     who = agent_word(st["agents"], "kit-planner" if plan else "kit-builder")
-    where = ""
     if st.get("stack"):
-        where = (
-            " on its pull request's branch, merge that branch up through the "
-            "branches above it (never rebase)"
+        return stack_fix_next(
+            who,
+            f"fix only its items of {loop.rel}/sweep.md (pr N), commit and "
+            "record each under ## Fixed in that file (N. Fixed: <commit> <what>, "
+            "or N. Not changed: <why>)",
         )
     commit = "" if plan else " and commit"
     form = "N. Fixed: <what>" if plan else "N. Fixed: <commit> <what>"
     return (
-        f"have {who} fix the items of {loop.rel}/sweep.md{where}{commit}, and "
+        f"have {who} fix the items of {loop.rel}/sweep.md{commit}, and "
         "record each under ## Fixed in that file: the commit, or why it was not "
-        f"changed ({form}, or N. Not changed: <why>), then loop.py brief."
+        f"changed ({form}, or N. Not changed: <why>), then {BRIEF_WAVE}."
     )
 
 
@@ -383,10 +385,11 @@ def brief_sweep(loop, work, step, agents):
     )
 
 
-def sweep_gate(loop, work, agents):
+def sweep_gate(loop, work, agents, args):
     """Before the judge briefs of a round: the sweep brief while a sweep waits,
     the check of the fixes of a saved list, and the choice of a sweep before the
-    final round. Returns when the judges may be briefed."""
+    final round, the sweep checked against the plan usage first. Returns when
+    the judges may be briefed."""
     st = loop.st
     sweep = st.get("sweep")
     if not sweep:
@@ -396,6 +399,10 @@ def sweep_gate(loop, work, agents):
         decide_final(loop, work)
     step = sweep["steps"][-1]
     if step["state"] == "waiting":
+        usage = usage_gate(loop, "sweep", ["sweep"], args)
+        st.pop("waiting", None)
+        if usage:
+            say(usage)
         brief_sweep(loop, work, step, agents)
     if step["state"] == "saved":
         check_fixed(loop, work, step)
@@ -422,7 +429,7 @@ def cmd_sweep(args):
         step.update(state="skipped", note=note)
         loop.save()
         when = STEP_WORDS[step["step"]]
-        raise Exit(0, f"Skipped: the sweep {when} ({note}). Next: loop.py brief.")
+        raise Exit(0, f"Skipped: the sweep {when} ({note}). Next: {BRIEF_WAVE}.")
     if not step:
         raise Exit(
             2, "Refused: no sweep is waiting for its list. Next: loop.py status."
@@ -435,7 +442,7 @@ def cmd_sweep(args):
         step["state"] = "fixed"
     loop.save()
     if not items:
-        raise Exit(0, f"Swept: no items in {loop.rel}/sweep.md. Next: loop.py brief.")
+        raise Exit(0, f"Swept: no items in {loop.rel}/sweep.md. Next: {BRIEF_WAVE}.")
     for k, text in sorted(items.items()):
         say(f"  {k}. {clean(text)}")
     raise Exit(

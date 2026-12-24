@@ -206,7 +206,71 @@ def test_the_fixer_rules(name):
         assert words in text, words
 
 
-SHELL_RULES = ("shell commands", "run the whole suite", "run only the tests")
+LINT_RULE = (
+    "run the lint commands the project's CI runs (in pipelinekit: the `lint` "
+    "job of `.github/workflows/ci.yml`) locally, exactly as CI runs them"
+)
+
+
+def test_the_builder_lints_as_ci_does_before_its_commits_are_pushed():
+    text = flat(parts("kit-builder.md")[1])
+    assert "Before every commit, " + LINT_RULE in text
+    assert "a push must never carry a lint error a local run would catch" in text
+    # Only this branch's own lines: a lint error from a branch below is fixed
+    # there, and in a fix pass this is the one fix no item has to name.
+    assert (
+        "A lint error in lines this branch changed is fixed here, in a fix pass "
+        "too, where it is the one fix no item has to name; one that comes from "
+        "a branch below is reported, not fixed here."
+    ) in text
+
+
+def test_the_builder_hands_on_what_is_left_to_a_fresh_fixer():
+    text = flat(parts("kit-builder.md")[1])
+    for words in (
+        "At about 150 tool calls, finish the current item, write its rows (in "
+        "`changes.md`, or its `## Fixed` line in `sweep.md`) and return what is "
+        "left, so a fresh fixer takes the rest.",
+        "A fix that changes more than 200 lines of one file gets its own fresh "
+        "fixer: when one comes up beside other items, fix those, then return it "
+        "with what is left; handed it alone, fix it.",
+        "In a stack your brief holds the items of one pull request, on its "
+        "checked-out branch: fix only those; the session merges the branch up.",
+        "Those two stops are the one exception to fixing the whole list: an "
+        "item you return keeps its place in the order for the fresh fixer.",
+    ):
+        assert words in text, words
+
+
+FOREGROUND_RULE = (
+    "in the foreground with a timeout of at most 10 minutes; never sleep, "
+    "poll or end the turn to wait for your own background job."
+)
+
+
+def test_the_builder_runs_long_commands_in_the_foreground():
+    text = flat(parts("kit-builder.md")[1])
+    assert (
+        "Run long commands (the test suite, a build, watching CI) " + FOREGROUND_RULE
+    ) in text
+    # In a judge loop one runner runs the full suite for the wave.
+    assert (
+        "run the whole suite once at the end, unless your brief says a runner "
+        "runs it for the wave."
+    ) in text
+
+
+def test_the_planner_gets_no_lint_rule():
+    # The planner has no shell and never pushes; only the plan is its work.
+    assert "lint" not in flat(parts("kit-planner.md")[1])
+
+
+SHELL_RULES = (
+    "shell commands",
+    "run the whole suite",
+    "run only the tests",
+    "in the foreground",
+)
 
 
 def test_an_agent_without_bash_gets_no_shell_rules():
@@ -272,7 +336,10 @@ def test_the_judge_reads_what_its_brief_names():
         "by its heading, number or quoted name (`plan.md ## Steps`, `criterion 2`). "
         "An answer with an item that names none of these is refused.",
         'Before you give a 10, read the whole work again and answer "read": "full".',
-        "Your score is 10 minus named items",
+        "Label every item. `blocker`: an acceptance criterion is not met",
+        "A request for a test is a nit. It is a should only when you name a "
+        "realistic regression",
+        'End with `"verdict"`: `APPROVE` when you raise no blocker and no should',
         "List every gap you can find in this round, not the top few.",
         "Score in steps of 0.5.",
         "When your brief names the last counted results for your roles, they are "
@@ -363,13 +430,15 @@ def test_the_judge_answer():
         "improvements",
         "still_open",
         "read",
+        "verdict",
         "win",
         "risk",
         "answers",
     }
+    assert answer["verdict"] in ("APPROVE", "CHANGES")
     assert answer["win"] in ("H", "M", "L") and answer["risk"] in ("L", "M", "H")
     assert set(answer["answers"]) == {"win", "risk", "complexity"}
     assert 0 <= answer["overall"] < 10
     assert answer["overall"] * 2 == int(answer["overall"] * 2)
     for item in answer["blocking"] + answer["improvements"]:
-        assert {"id", "problem", "evidence", "fix", "check"} <= set(item)
+        assert {"id", "label", "problem", "evidence", "fix", "check"} <= set(item)

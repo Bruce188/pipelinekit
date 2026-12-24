@@ -91,7 +91,7 @@ hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
-assert sum(c.endswith("/bash-guard.py") for c in cmds) == 9
+assert sum(c.endswith("/bash-guard.py") for c in cmds) == 13
 assert "echo my-hook" in cmds, "user hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
 assert "${CLAUDE_HOME}" not in json.dumps(d)
@@ -220,6 +220,10 @@ if grep -qF 'had the line' "$T/install2.out"; then
 fi
 [ "$(grep -c 'had the line' "$T/install4.out")" -eq 1 ] ||
   { echo "test_install: more than one warning for one switch line" >&2; exit 1; }
+printf '# mine\n\nMerges: ask first\n' > "$CLAUDE_HOME/CLAUDE.md"
+bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install4m.out" 2>&1
+grep -qF "had the line 'Merges:'" "$T/install4m.out" ||
+  { echo "test_install: no warning for a replaced Merges: line" >&2; exit 1; }
 # A replaced CLAUDE.md with "judges:" in the middle of a sentence: no warning.
 printf '# mine\n\nAsk the judges: see below.\n' > "$CLAUDE_HOME/CLAUDE.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install5.out" 2>&1

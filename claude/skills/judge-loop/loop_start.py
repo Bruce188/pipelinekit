@@ -19,21 +19,26 @@ from loop_state import *
 # Switch lines -----------------------------------------------------------------
 
 SWITCH = re.compile(
-    r"(judge loop|judge rounds|judge budget|judges|high risk|second family|stacks"
-    r"|final round)"
-    r":[ \t]*(.*?)[ \t]*",
+    r"(judge loop|judge rounds|judge budget|judge rules off|judge growth|judges"
+    r"|high risk|second family|stacks|owner decides|final round):[ \t]*(.*?)[ \t]*",
     re.I | re.A,
 )
 KEYS = {
     "judge loop": "Judge loop",
     "judge rounds": "Judge rounds",
     "judge budget": "Judge budget",
+    "judge rules off": "Judge rules off",
+    "judge growth": "Judge growth",
     "judges": "Judges",
     "high risk": "High risk",
     "second family": "Second family",
     "stacks": "Stacks",
+    "owner decides": "Owner decides",
     "final round": "Final round",
 }
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -62,6 +67,10 @@ def switch_value(key, value):
         if re.fullmatch(r"\d{1,2}", value) and 1 <= int(value) <= MAX_SWITCH_ROUNDS:
             return int(value), []
         return None, []
+    if key == "Judge growth":
+        if re.fullmatch(r"\d{1,6}", value) and 1 <= int(value) <= MAX_GROWTH:
+            return int(value), []
+        return None, []
     if key == "High risk":
         # ship's `listed` reading: lowercased, no backticks, commas or spaces
         paths = re.split(r"[,\s]+", value.lower().replace("`", ""))
@@ -71,10 +80,15 @@ def switch_value(key, value):
     if key == "Final round":
         value = value.lower()
         return (value if value in ("full", "combined") else None), []
+    names = (*STOP_RULES, "all") if key == "Judge rules off" else ROLES
     kept, dropped = [], []
     for name in value.split(","):
         name = name.strip().lower()
-        if name not in ROLES:
+        if key == "Owner decides":
+            known = bool(OWNER_KIND.fullmatch(name)) and name != "none"
+        else:
+            known = name in names
+        if not known:
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
@@ -224,9 +238,12 @@ def read_switches(ctx, base):
     for rel, text, on in sources:
         for key, value, number, dropped in parse_switches(text):
             where = f"{rel}:{number}{on}"
+            what = {"Judge rules off": "a rule", "Owner decides": "a kind"}.get(
+                key, "a role"
+            )
             for name in dropped:
                 said.append(
-                    f"{where}: {show_name(name, 'a name')} is not a role: dropped"
+                    f"{where}: {show_name(name, 'a name')} is not {what}: dropped"
                 )
             if value is None:
                 valid = " (full or combined)" if key == "Final round" else ""
@@ -413,14 +430,14 @@ class Size:
         self.lines = sum((a or 0) + (d or 0) for _, a, d in rows)
         self.cause = ""
         self.full = True
+        self.sensitive = next((p for p, _, _ in rows if is_sensitive(p)), "")
         if subs:
             self.cause = f"{show_path(subs[0])} is a submodule pointer"
         elif any(a is None for _, a, _ in rows):
             path = next(p for p, a, _ in rows if a is None)
             self.cause = f"{show_path(path)} has no line count"
-        elif any(is_sensitive(p) for p, _, _ in rows):
-            path = next(p for p, _, _ in rows if is_sensitive(p))
-            self.cause = f"sensitive path {show_path(path)}"
+        elif self.sensitive:
+            self.cause = f"sensitive path {show_path(self.sensitive)}"
         if self.cause:
             self.reason = f"auto: {self.cause}"
             self.exempt = False
@@ -848,7 +865,9 @@ def existing(loop):
 
 
 def judged_plan(ctx, name):
-    """The judged plan of a plan loop: (bytes, criteria bytes, sha256)."""
+    """The judged plan, criteria, hash, question and settlement files and issues."""
+    from loop_issues import finish_current, follow_ups, issue_snapshot
+
     plan = Loop(ctx, "plan", name)
     if not os.path.lexists(plan.path("state.json")):
         raise Exit(
@@ -863,19 +882,37 @@ def judged_plan(ctx, name):
     why = ""
     data = None
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
-        why = f"that loop is {outcome_words(st['outcome'])}"
+        why = f"that loop is {outcome_text(st)}"
+    elif not finish_current(plan, entries := follow_ups(plan)):
+        why = "loop.py finish has not run on it"
     else:
         n = st["rounds"][-1]["n"]
         data = plan.read(f"plan.r{n}.md")
         if not data or sha256(data) != st["rounds"][-1]["plan_sha256"]:
             why = f"plan.r{n}.md is not the plan that was judged"
+    if why == "loop.py finish has not run on it":
+        raise Exit(
+            2,
+            f"Refused: plan loop {name} is not finished ({why}). Next: loop.py "
+            f"finish --kind plan --name {name}, then the same command.",
+        )
     if why:
         raise Exit(
             2,
             f"Refused: plan loop {name} has no judged plan ({why}). "
             "Next: finish that loop, or start without --plan-loop.",
         )
-    return data, plan.read("criteria.md") or b"", sha256(data)
+    # Questions travel in questions.md. Only the issues of items left behind
+    # in the plan need a separate record in the build.
+    inherited = issue_snapshot([e for e in entries if e["kind"] != "question"])
+    return (
+        data,
+        plan.read("criteria.md") or b"",
+        sha256(data),
+        plan.read("questions.md"),
+        plan.read("settled.md"),
+        inherited,
+    )
 
 
 def new_state(**fields):
@@ -913,8 +950,9 @@ def input_size(ctx, kind, base_sha, plan):
     follows; the plan of a plan loop is not written when the loop starts."""
     if kind == "plan":
         return PLAN_BYTES, True
-    diff = ctx.git.capped("diff", *DIFF_FLAGS, base_sha, "HEAD", limit=MAX_DIFF)
-    size = min(len(diff), MAX_DIFF)
+    from loop_inputs import hunks_size
+
+    size = hunks_size(ctx, base_sha, "HEAD")
     if plan:
         size += len(plan[0]) + len(plan[1])
     return size, False
@@ -956,7 +994,7 @@ def cmd_start(args):
     if old and old["outcome"] in UNFINISHED:
         raise Exit(
             2,
-            f"Refused: this loop is not finished ({outcome_words(old['outcome'])}, "
+            f"Refused: this loop is not finished ({outcome_text(old)}, "
             f"round {current_round(old)} of {old['budget']}). "
             "Next: loop.py status; loop.py accept or abandon ends it.",
         )
@@ -976,15 +1014,15 @@ def cmd_start(args):
     # the project's agents were looked at above; once, so each note shows once
     check_roles(panel)
     check_codex(switches, base, "the same command.")
-    budget = (
-        switches["Judge rounds"]["value"]
-        if "Judge rounds" in switches
-        else DEFAULT_BUDGET
-    )
+    budget = start_budget(switches, args.high_risk)
+    # a Final round: line says it outright; else Judge rules off: combined-final
+    line = switches.get("Final round")
+    off = "combined-final" in rules_off(switches)
+    full_final = args.full_final or (line["value"] == "full" if line else off)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens)
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
@@ -1001,6 +1039,8 @@ def cmd_start(args):
         panel_reason=reason,
         panel_forced=forced,
         budget=budget,
+        full_final=full_final,
+        high_risk=args.high_risk,
         token_budget={"limit": fit["limit"], "input": fit["input"]},
         switches=list(switches.values()),
         agents=args.agents,
@@ -1012,8 +1052,15 @@ def cmd_start(args):
     loop.mkdir()
     try:
         if plan:
+            if plan[5]["issues"]:
+                loop.st["plan_loop"].update(plan[5])
             loop.write("plan.md", plan[0])
             loop.write("criteria.md", plan[1])
+            if plan[3]:
+                loop.write("questions.md", plan[3])
+            if plan[4]:
+                loop.write("plan-settled.md", plan[4])
+                loop.write("settled.md", plan[4])
         loop.save()
     except OSError:
         loop.put_back()
@@ -1045,7 +1092,12 @@ def cmd_start(args):
             "(written by loop.py save; the answer file is named in the brief)"
         )
     say(f"Budget: {count(budget, 'round')}")
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed):
+    if size and size.sensitive and not args.high_risk and budget < HIGH_RISK_BUDGET:
+        say(
+            f"Round cap: {budget}; {show_path(size.sensitive)} looks high-risk: "
+            f"start --high-risk for {HIGH_RISK_BUDGET}"
+        )
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
         say(line)
     say(loop_closed.scope_line(scope))
     if stack:
@@ -1065,21 +1117,21 @@ def cmd_start(args):
         say(CODEX_SENTENCE)
     j = len(panel)
     later = list(COMBINED) + extras(loop.st)
-    if combines(loop.st) and final_panel(loop.st) == "combined":
-        runs = f"{j} judge runs in round 1, {len(later)} in each round after it, "
-        runs += "the final round included; "
-        runs += f"at most {count(budget, 'round')} and one final round after them"
-        by_round = (
-            f"round 1 full ({', '.join(panel)}); every round after it combined "
-            f"({', '.join(later)}), the final round included"
-        )
-    elif combines(loop.st):
+    if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
         runs += f"{len(later)} in each round between; "
         runs += f"at most {count(budget, 'round')} and one final round after them"
         by_round = (
             f"round 1 and the final round full ({', '.join(panel)}); "
             f"the rounds between combined ({', '.join(later)})"
+        )
+    elif combines(loop.st):
+        runs = f"{j} judge runs in round 1, "
+        runs += f"{len(later)} in each round after it; "
+        runs += f"at most {count(budget, 'round')}"
+        by_round = (
+            f"round 1 full ({', '.join(panel)}); every round after it combined "
+            f"({', '.join(later)}), a final round included"
         )
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
@@ -1158,6 +1210,20 @@ def configure_start(sub):
         "--tokens",
         help="the token budget of this loop in weighted tokens, as 2.5M or 800k; "
         "the user's answer when one round does not fit the budget",
+    )
+    sub.add_argument(
+        "--high-risk",
+        dest="high_risk",
+        action="store_true",
+        help="the change touches security, auth, permissions, data loss or "
+        "concurrency: 5 rounds, or more by a Judge rounds: line (a Judge budget: "
+        "line can cut them)",
+    )
+    sub.add_argument(
+        "--full-final",
+        dest="full_final",
+        action="store_true",
+        help="a final round of the full panel after the combined judges reach 10",
     )
     sub.add_argument(
         "--no-sweep",
