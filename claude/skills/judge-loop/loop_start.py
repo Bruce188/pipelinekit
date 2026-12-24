@@ -1138,12 +1138,16 @@ def cmd_start(args):
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
         runs += f" ({count(j * budget, 'judge run')})"
-        by_round = "the same judges every round"
+        same = "the same judge" if j == 1 else "the same judges"
+        by_round = f"{same} every round ({', '.join(panel)})"
     tail = ""
     if combines(loop.st) and not full_final:
-        # ponytail: it runs only when a 10 rests on earlier work, so it is named,
+        # ponytail: it runs only when a 10 rests on earlier work, so it is bounded,
         # not estimated
-        tail = "; a combined final round after them is not counted"
+        tail = (
+            "; a combined final round may follow when a 10 rests on earlier work: "
+            f"at most {count(len(later), 'more judge run')}, not in this estimate"
+        )
     say(f"Expected cost: {runs}, one fix pass between rounds{tail}")
     say(f"Panel by round: {by_round}")
     head = (

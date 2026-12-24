@@ -201,6 +201,13 @@ def test_the_stop_rules_are_the_judge_loops():
     assert ship_judged.STOP_RULES == loop_start().STOP_RULES
 
 
+def test_the_extra_roles_and_switch_lines_are_the_judge_loops():
+    loop = loop_start()
+    assert loop.EXTRA_ROLES == ship_judged.EXTRA_ROLES
+    assert ship_judged.SWITCH.pattern == loop.SWITCH.pattern
+    assert ship_judged.SWITCH.flags == loop.SWITCH.flags
+
+
 # ---------------------------------------------------------------- the record's path
 
 

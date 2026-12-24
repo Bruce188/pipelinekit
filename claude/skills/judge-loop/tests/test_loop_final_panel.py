@@ -1,6 +1,7 @@
-"""Tests of the final round of a full-panel loop: the three combined judges,
-each reading every touched file whole, by default; the six roles with a
-Final round: full line, as with start --full-final."""
+"""Tests of the final round of a full-panel loop: the three combined judges by
+default, where a judge whose 10 rests on less than a full read of this work
+reads every touched file whole; the six roles with a Final round: full line, as
+with start --full-final."""
 
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ COMBINED = list(loop.COMBINED)
 FULL = ", ".join(loop.FULL_PANEL)
 PAIRS = ", ".join(COMBINED)
 FINAL_FULL = "Final round: full\n"
+COST_TAIL = (
+    "; a combined final round may follow when a 10 rests on earlier work: at most "
+)
 ON_MAIN = "(CLAUDE.md:1 on main)"
 
 
@@ -46,7 +50,8 @@ def rows(sb, n, x):
 
 def to_final(sb, *flags, more=None):
     """Round 2 leaves an item per combined judge; their 10s in round 3 rest on
-    the changes only, so a combined final round follows. Not yet briefed."""
+    the changes only (unless more says otherwise), so a combined final round
+    follows. Not yet briefed; returns the round's run."""
     two_rounds(sb, 9, *flags)
     sb.change("app.py", 6, tag="r3")
     rows(sb, 2, "I1")
@@ -55,6 +60,7 @@ def to_final(sb, *flags, more=None):
     run = sb.judge(answers)
     assert run.code == 1 and run.last.startswith("Final round: every judge"), run
     assert sb.state()["final"] is True
+    return run
 
 
 def starts(run):
@@ -83,9 +89,14 @@ def test_combined_tens_on_a_full_read_end_the_loop_without_the_six_roles(sb):
 
 
 def test_a_combined_final_round_reads_every_touched_file_whole(sb):
-    to_final(sb)
+    run = to_final(sb)
+    assert run.last == (
+        f"Final round: every judge is at 10, 3 of them on earlier work. "
+        f"Next: {loop.FINAL_NEXT}"
+    ), run
     status = json.loads(sb.run("status", "--json").out)
     assert status["next_panel"] == "combined"
+    assert status["next"] == loop.FINAL_NEXT
     run = sb.run("brief")
     assert run.code == 0, run
     pending = sb.state()["pending"]
@@ -107,6 +118,20 @@ def test_a_combined_final_round_reads_every_touched_file_whole(sb):
     card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
     assert card[2].startswith("r3 (combined panel): "), card
     assert card[3].startswith("r4 (combined panel, final): "), card
+
+
+def test_a_combined_judge_at_ten_on_a_full_read_of_this_work_is_skipped(sb):
+    run = to_final(sb, more={"correctness+tests": result(10)})
+    assert run.last.startswith("Final round: every judge is at 10, 2 of them "), run
+    run = sb.run("brief")
+    assert run.code == 0, run
+    modes = dict.fromkeys(COMBINED, "full")
+    modes["correctness+tests"] = "skipped"
+    assert sb.state()["pending"]["modes"] == modes
+    for judge in COMBINED[1:]:
+        assert sb.save(judge, 10).code == 0
+    assert sb.run("round").code == 0
+    assert sb.state()["outcome"] == "done"
 
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
@@ -191,7 +216,10 @@ def test_a_final_round_full_line_brings_back_the_six_roles(sb):
     for role in loop.FULL_PANEL:
         assert sb.save(role, 10).code == 0
     assert sb.run("round").code == 0
-    assert sb.state()["outcome"] == "done"
+    st = sb.state()
+    assert st["outcome"] == "done" and st["rounds"][-1]["final"] is True
+    card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
+    assert card[2].startswith("r3 (full panel, final): "), card
 
 
 def test_a_final_round_combined_line_wins_over_judge_rules_off(sb):
@@ -238,8 +266,8 @@ def test_the_start_names_the_panel_of_each_round(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "3 rounds, one fix pass between rounds; a combined final round after them "
-        "is not counted" in run.lines
+        f"3 rounds, one fix pass between rounds{COST_TAIL}3 more judge runs, not in "
+        "this estimate" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}); every round after it combined "
@@ -254,8 +282,8 @@ def test_the_start_names_codex_in_each_panel(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 7 judge runs in round 1, 4 in each round after it; at most "
-        "3 rounds, one fix pass between rounds; a combined final round after them "
-        "is not counted" in run.lines
+        f"3 rounds, one fix pass between rounds{COST_TAIL}4 more judge runs, not in "
+        "this estimate" in run.lines
     ), run
     assert (
         f"Panel by round: round 1 full ({FULL}, codex); every round after it "
@@ -288,7 +316,12 @@ def test_a_loop_that_keeps_its_judges_says_the_line_has_no_effect(sb, value, rol
     no_effect = ": no effect, this loop keeps its judges every round"
     line = f"switch used: Final round: {value} {ON_MAIN}{no_effect}"
     assert line in run.lines, run
-    assert "Panel by round: the same judges every round" in run.lines, run
+    assert f"Panel by round: the same judges every round ({roles})" in run.lines, run
+
+
+def test_a_loop_of_one_judge_names_it_in_the_panel_by_round(sb):
+    run = sb.start_build()
+    assert "Panel by round: the same judge every round (general)" in run.lines, run
 
 
 def test_a_loop_of_chosen_judges_keeps_them_in_its_final_round():

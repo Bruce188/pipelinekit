@@ -197,7 +197,7 @@ Agents load at session start: after an install, start a new session.
 ## The closed list
 
 - Read `references/closed-list.md` before closing the list or briefing judges on a closed list.
-- **The end.** The loop ends `done` when every judge's open list is empty, whatever round each judge reached 10 in. The final full read before `done` still runs: each combined judge reads every touched file whole; codex and a one-role judge reread only a 10 that rests on less than a full read. The last line of `done`, `budget` and `accepted` names `followups.md`, ready to be opened as issues.
+- **The end.** The loop ends `done` when every judge's open list is empty, whatever round each judge reached 10 in. The final full read before `done` still runs: a 10 that rests on less than a full read of this work is read whole once more. The last line of `done`, `budget` and `accepted` names `followups.md`, ready to be opened as issues.
 - **Scope.** The project's `CLAUDE.md` or `.claude/CLAUDE.md` on the base branch can name the work that must reach 10, `Judge to 10: <paths or kinds of work>`, and the work that follows the round budget, `Judge to the cap: <paths or kinds of work>`: paths in backticks (a file, a folder or a pattern like `*.py`), or words such as `plans` and `builds`. A plan loop matches `plan` or `plans`; a build loop matches `build`, `builds` or a path it changed. The first `Judge to 10:` line that matches wins, then the first `Judge to the cap:` line; `start` prints the deciding line as `Scope:`. A loop judged to 10 does not stop at its budget: `round` adds one round at a time. A loop that no line matches follows the round budget, and going past it asks the user first (`resume --rounds N`, see "Asking the user"). A loop takes its scope from its own work, never from another loop's line. `Owner decides:`: references/follow-ups.md.
 
 ## The sweep
@@ -224,6 +224,7 @@ Work of several issues is built and judged as stacks of pull requests by default
 - What the record proves: the record says results were saved, not that a judge ran or judged well. It is a local file the session can write or remove.
 - `accept`, `settle`, `skip` and `--user-ok` rest on the session's word, like `record --tester session` of the ship skill.
 - Coverage: a build needs no plan loop, and commits after the judged one are covered by the acceptance test.
+- With `--agents fallback` the sweep agent has write tools: SWEEP.md, Limits.
 - The panel and the size are taken once, at `start`: a change that grows afterwards is not measured again.
 - A combined judge reads for two roles in one run: a round after the first costs three runs instead of six, and only `--full-final` or `Final round: full` has the six roles read everything once more.
 - The user-level `Judge loop: off` is a local file the session can edit, and no permission rule of the kit guards it.

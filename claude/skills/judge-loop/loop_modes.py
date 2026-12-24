@@ -250,9 +250,6 @@ def decide_modes(loop, n, moved, work, areas, judges):
         full = all(rnd.get("read", {}).get(other, "full") == "full" for other in seen)
         if any(rnd.get("read", {}).get(other) == "part" for other in seen):
             modes[judge] = "full"
-        elif st.get("final") and is_combined(judge):
-            # the combined final round reads in full, even on the same work
-            modes[judge] = "full"
         elif own and ten and full and same_work(loop.kind, rnd, work):
             modes[judge] = "skipped"
         elif st.get("final"):
