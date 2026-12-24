@@ -214,6 +214,14 @@ def test_opt_out_in_other_places(sb):
         assert done.returncode == 0, word
 
 
+def test_a_base_claude_md_over_the_limit_stops_the_policy_gate(sb):
+    big = "Merges: ask first\n" + "x" * (1024 * 1024) + "\n"
+    sb.change("CLAUDE.md", big, "# Project\n")
+    policy = gates(sb.ship("status", "--json"))["policy"]
+    assert policy["state"] == "fail", policy
+    assert policy["detail"].startswith("cannot read CLAUDE.md on main (larger than")
+
+
 def test_a_sentence_about_the_opt_out_does_not_opt_out(sb):
     text = "- A project turns this off with the line `Merges: ask first`.\n"
     (sb.work / "CLAUDE.md").write_text(text)
@@ -673,6 +681,9 @@ def test_merge_takes_a_check_that_comes_after_the_skipped_one(sb):
     done = sb.ship("merge")
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(sb.calls("pr merge")) == 1
+    # The gate table says what status says: the check is still to come.
+    [ci] = [row for row in done.stdout.splitlines() if " ci " in row]
+    assert "a check is still to come" in ci and "none failed" not in ci, ci
 
 
 def test_the_gate_table_comes_before_the_watch_line_through_a_pipe(sb):
