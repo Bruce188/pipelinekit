@@ -170,14 +170,12 @@ def owner_kinds(switches):
     return []
 
 
-def start_budget(switches, high_risk):
-    """The round cap of a new loop: a "Judge rounds:" line, else 3; at least 5
-    for a change that touches security, auth, permissions, data loss or
-    concurrency, and 5 when the project turned the cap rule off."""
-    off = "round-cap" in rules_off(switches)
-    entry = switches.get("Judge rounds")
-    budget = entry["value"] if entry else (HIGH_RISK_BUDGET if off else DEFAULT_BUDGET)
-    return max(budget, HIGH_RISK_BUDGET) if high_risk else budget
+def start_budget(switches):
+    """The round cap of a new loop: a "Judge rounds:" line, else 4, or 5 when the
+    project turned the cap rule off."""
+    if entry := switches.get("Judge rounds"):
+        return entry["value"]
+    return UNCAPPED_BUDGET if "round-cap" in rules_off(switches) else DEFAULT_BUDGET
 
 
 def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):

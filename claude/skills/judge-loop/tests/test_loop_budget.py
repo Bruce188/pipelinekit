@@ -118,10 +118,10 @@ def test_start_prints_the_estimate_and_the_budget(sb):
     assert st["token_budget"] == {"limit": 2_500_000, "input": tokens_in}
     assert tokens_in > 0
     assert "Token budget: 2.5M weighted tokens (the default)" in run.lines
-    about = loop.amount_text(loop.estimate(GENERAL, 3, tokens_in))
+    about = loop.amount_text(loop.estimate(GENERAL, 4, tokens_in))
     assert estimate_line(run).startswith(
         f"Estimate: about {about} weighted tokens (5 x output + fresh input + 0.1 x "
-        "cache read) for at most 3 rounds, from "
+        "cache read) for at most 4 rounds, from "
     )
     assert estimate_line(run).endswith(" of input")
     assert not any(line.startswith("Round cap: ") for line in run.lines)
@@ -136,14 +136,14 @@ def test_a_plan_loop_assumes_the_size_of_its_plan(sb):
 
 def test_a_budget_line_caps_the_rounds(sb):
     sb.on_base("CLAUDE.md", "Judge budget: 200k\n")
-    run = sb.start_build("--high-risk")
+    run = sb.start_build()
     st = sb.state()
     tokens_in = st["token_budget"]["input"]
     assert st["token_budget"]["limit"] == 200_000
-    assert st["budget"] == loop.round_cap(GENERAL, 5, tokens_in, 200_000) == 3
+    assert st["budget"] == loop.round_cap(GENERAL, 4, tokens_in, 200_000) == 3
     assert "Budget: 3 rounds" in run.lines
     assert (
-        "Round cap: 3 rounds, cut from 5 so the estimate fits the token budget"
+        "Round cap: 3 rounds, cut from 4 so the estimate fits the token budget"
         in run.lines
     )
     assert (
@@ -202,7 +202,7 @@ def test_the_loop_stops_at_its_token_budget(sb):
     run = spend(sb, 2_480_000)
     assert run.code == 3, run
     assert sb.state()["outcome"] == "spent"
-    assert run.lines[0].startswith("Round 1 of 3: average 9.0")
+    assert run.lines[0].startswith("Round 1 of 4: average 9.0")
     assert "Cost so far: 2.48M of 2.5M weighted tokens (1 judge run)" in run.lines
     assert "Averages: round 1 9.0" in run.lines
     assert "Judges below 10: general 9" in run.lines
@@ -260,7 +260,7 @@ def test_resume_adds_tokens_to_the_budget(sb):
         "Cost so far: 2.48M of 3.5M weighted tokens (1 judge run); "
         "the next round about 60k"
     ) in run.lines
-    assert run.last.startswith("Open: the user's answer is recorded, 2 rounds left.")
+    assert run.last.startswith("Open: the user's answer is recorded, 3 rounds left.")
     note = {"round": 1, "action": "resume", "text": "the user adds 1M"}
     assert st["notes"][-1] == note
     row = "- r1 [general I1] answered: the evidence\n"
@@ -332,7 +332,7 @@ def test_status_shows_the_cost_against_the_budget(sb):
 def test_status_of_a_spent_loop(sb):
     spend(sb, 2_480_000)
     run = sb.run("status")
-    assert "Outcome: spent, round 1 of 3" in run.lines
+    assert "Outcome: spent, round 1 of 4" in run.lines
     assert (
         "Cost so far: 2.48M of 2.5M weighted tokens (1 judge run); "
         "the next round about 60k"

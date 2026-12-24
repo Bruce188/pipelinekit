@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from loop_fixtures import brief_of, ends, item, loop, result
 
 # planning ---------------------------------------------------------------------
@@ -151,11 +152,14 @@ def start_stack(sb):
     return run
 
 
-def test_a_high_risk_stack_gets_five_rounds(sb):
-    sb.on_base("CLAUDE.md", "Judge rounds: 8\n")
-    run = sb.run("start", "build", "--stack", build_stack(sb), "--high-risk")
+@pytest.mark.parametrize("flags", ((), ("--high-risk",)))
+def test_a_stack_says_round_one_of_four(sb, flags):
+    run = sb.run("start", "build", "--stack", build_stack(sb), *flags)
     assert run.code == 0, run
-    assert sb.state()["budget"] == loop.STACK_BUDGET == 5
+    sb.criteria(text=CRITERIA)
+    assert sb.state()["budget"] == 4
+    run = sb.run("brief")
+    assert run.last.startswith("Open: round 1 of 4 briefed"), run
 
 
 def tens(**others):
@@ -168,12 +172,21 @@ def nine_on(pr, x="I1"):
     return result(9, improvements=[item(x, pr=pr)])
 
 
-def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb):
-    sb.on_base("CLAUDE.md", "Judge rounds: 8\n")
+@pytest.mark.parametrize(
+    ("lines", "budget"),
+    (
+        ("Judge rounds: 8\n", loop.STACK_BUDGET),
+        ("Judge rounds: 2\n", 2),
+        ("Judge rules off: round-cap\n", 5),
+    ),
+)
+def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb, lines, budget):
+    sb.on_base("CLAUDE.md", lines)
     run = start_stack(sb)
     st = sb.state()
     assert st["panel"] == list(loop.FULL_PANEL)
-    assert st["budget"] == 5
+    assert loop.STACK_BUDGET == 5
+    assert st["budget"] == budget
     assert [e["pr"] for e in st["stack"]["prs"]] == [21, 22]
     assert "Stack: #21 feat/11-a, #22 feat/12-b, bottom first, on main" in run.lines
     assert run.last.endswith(

@@ -1006,7 +1006,7 @@ def test_a_second_start(sb):
     run = sb.run("start", "build")
     assert (run.code, run.last) == (
         2,
-        "Refused: this loop is not finished (open, round 1 of 3). "
+        "Refused: this loop is not finished (open, round 1 of 4). "
         "Next: loop.py status; loop.py accept or abandon ends it.",
     )
     assert sb.judge({"general": 10}).code == 0

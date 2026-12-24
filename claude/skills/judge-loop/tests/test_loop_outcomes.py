@@ -228,7 +228,7 @@ def test_the_closing_lines_of_a_plan(sb):
     run = sb.run("accept", "--note", "good enough", *which)
     assert run.code == 0
     assert run.last == (
-        "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). Next: "
+        "Accepted: by the user in round 1 of 4 with 1 item left (0 blocking). Next: "
         "loop.py leftovers --kind plan --name p3 --file, loop.py finish --kind plan "
         "--name p3, then " + HANDOVER.format(n=1).replace("p1", "p3")
     )
@@ -238,7 +238,7 @@ def test_the_closing_lines_of_a_plan(sb):
 
 
 ACCEPTED_LINE = (
-    "Accepted: by the user in round 1 of 3 with 1 item left (0 blocking). "
+    "Accepted: by the user in round 1 of 4 with 1 item left (0 blocking). "
     "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
     "finish, then the acceptance test."
 )
@@ -397,7 +397,7 @@ def test_the_fix_list_again_after_a_stop(sb, kind, outcome, command):
     head = (
         "Open: the cause is recorded. "
         if command == "diagnosed"
-        else "Open: the user's answer is recorded, 1 round left. "
+        else "Open: the user's answer is recorded, 2 rounds left. "
     )
     assert run.last == head + fix
     st = sb.state(*which)
