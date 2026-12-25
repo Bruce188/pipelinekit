@@ -369,20 +369,33 @@ def base_blob(repo, spec):
     return done.stdout if done.returncode == 0 else None
 
 
+def base_texts(repo, base):
+    """(file, text, why) of each project CLAUDE.md on the base branch as the
+    remote has it. Both the policy gate and the judged gate read them through
+    this, with the limit read_policy keeps: a larger file comes with text None
+    and `why`. The policy gate then stops, as it may hold the opt-out line; the
+    judged gate leaves it out, so a `Judge loop: off` in it does not count."""
+    if not base:
+        return
+    ref = f"refs/remotes/{repo.remote}/{base}"
+    for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        data = base_blob(repo, f"{ref}:{rel}")
+        if data is None:
+            continue
+        if len(data) > MAX_TEXT_FILE:
+            yield rel, None, f"larger than {MAX_TEXT_FILE // (1024 * 1024)} MB"
+        else:
+            yield rel, data.decode("utf-8", "replace"), ""
+
+
 def switch_sources(repo, base):
     """(sources, why): the texts switch lines count in, as (file, text, where),
     and why the user-level file cannot be read ('' when it can, or is not there).
 
     The project's files count on the base branch as the remote has it, then the
     user-level file, read as the policy gate reads it (read_policy)."""
-    sources = []
-    if base:
-        ref = f"refs/remotes/{repo.remote}/{base}"
-        for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):
-            data = base_blob(repo, f"{ref}:{rel}")
-            if data is not None and len(data) <= MAX_TEXT_FILE:
-                text = data.decode("utf-8", "replace")
-                sources.append((rel, text, f" on {show_branch(base)}"))
+    on = f" on {show_branch(base)}"
+    sources = [(rel, text, on) for rel, text, _ in base_texts(repo, base) if text]
     path, shown = user_file()
     text, why = read_policy(path)
     if text:
@@ -702,13 +715,21 @@ def base_mismatch(st, base):
     return f"{head}: /judge-loop (loop.py start build --base {now})"
 
 
+# Why a loop that waits for the owner stopped, for the owner's issue.
+STOP_WHY = {
+    "ask": "Its score stopped rising: the owner decides how to go on.",
+    "blocked": "A blocking item was still open after its last round.",
+    "spent": "It used its token budget: the owner resumes or accepts it.",
+}
+
+
 # A row of changes.md, as the judge loop writes it; and an issue number.
 ROW = re.compile(
     r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
     r"(fixed|answered|owner): \S.*"
 )
 ISSUE_NUMBER = re.compile(r"(?<![\w&])#\d{1,9}\b")
-NOTES = ("changes.md", "leftovers/all.md")
+NOTES = ("changes.md", "leftovers/all.md", "questions.md")
 # A builder's followup: row of changes.md and the (#N) that files it; copies of
 # the judge loop's FOLLOWUP_ROW and FILED (loop_issues.py).
 LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
@@ -718,10 +739,35 @@ FOLLOWUP_ROW = re.compile(
     re.I,
 )
 FILED = re.compile(r"\(#([1-9][0-9]*)\)")
+# The lines of questions.md, copies of the judge loop's Q_LINE, LATER_LINE and
+# ISSUE_LINE (loop_issues.py).
+Q_LINE = re.compile(r"(?:[-*]\s+)?Q[0-9]{0,3}:\s*\S.*")
+LATER_LINE = re.compile(r"(?:[-*]\s+)?Later[0-9]{0,3}:\s*\S.*")
+ISSUE_LINE = re.compile(r"(?:[-*]\s+)?Issue[0-9]{0,3}:\s*#[0-9]{1,9}\b.*")
 
 
 def is_issue(value):
     return is_int(value) and value > 0
+
+
+def unfiled_laters(lines):
+    """The questions of questions.md with more `Later:` lines than `Issue:`
+    lines, entries cut as the judge loop's question_entries cuts them."""
+    counts = []  # [laters, issues] per entry; text before the first Q: is one
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if Q_LINE.fullmatch(line):
+            counts.append([0, 0])
+            continue
+        if not counts:
+            counts.append([0, 0])
+        if ISSUE_LINE.fullmatch(line):
+            counts[-1][1] += 1
+        elif LATER_LINE.fullmatch(line):
+            counts[-1][0] += 1
+    return [n for n, (later, issue) in enumerate(counts, 1) if later > issue]
 
 
 def unfiled(root, folder, st):
@@ -729,12 +775,16 @@ def unfiled(root, folder, st):
 
     These are the follow-ups the judge loop's `leftovers` lists, as far as ship
     reads them: an item still open when the loop ended, an owner row (the last
-    row of an item in changes.md is `owner:`), a later item (followups.md), and
-    a builder's `followup:` row. An item or later item is filed when the record
-    holds its issue number (`leftovers --file`, `settle --issue N`) or a line of
+    row of an item in changes.md is `owner:`), a later item (followups.md), a
+    builder's `followup:` row, and a decision for later (a `Later:` line in
+    questions.md). An item or later item is filed when the record holds its
+    issue number (`leftovers --file`, `settle --issue N`) or a line of
     changes.md or leftovers/all.md names it (`[role id]` or `role id`) next to
     an issue number; an owner row settled with `--done`, and a later item done,
-    need none; a followup: row carries its `(#N)`.
+    need none; a followup: row carries its `(#N)`, a decision for later an
+    `Issue: #N` line under its question. Left out: a question still without an
+    answer (the loop asks it before a brief), and the plan loop's issues, which
+    are filed already.
     """
     texts = {}
     for name in NOTES:
@@ -744,8 +794,8 @@ def unfiled(root, folder, st):
         text = (data or b"").decode("utf-8", errors="replace")
         texts[name] = text.replace("\r\n", "\n").split("\n") if data else []
     lines = texts["changes.md"] + texts["leftovers/all.md"]
-    last = {}
-    for line in lines:
+    last = {}  # the last row of each item in changes.md, as the loop reads it
+    for line in texts["changes.md"]:
         m = ROW.fullmatch(line.rstrip())
         if m:
             key, rnd = (m.group(2), m.group(3)), int(m.group(1))
@@ -781,6 +831,8 @@ def unfiled(root, folder, st):
     for line in texts["changes.md"]:
         if FOLLOWUP_ROW.fullmatch(line.rstrip()) and not FILED.search(line):
             left.append(f"followup row: {clean(line.strip(), 60)}")
+    for n in unfiled_laters(texts["questions.md"]):
+        left.append(f"decision for later: question {n}")
     return left, ""
 
 
@@ -789,7 +841,8 @@ def unfiled_detail(folder, left):
         f"the judge loop {folder} ended with {count(len(left), 'item')} that "
         f"{'has' if len(left) == 1 else 'have'} no issue ({', '.join(left)}): "
         "file them with /judge-loop (loop.py leftovers --file), or write each "
-        f"number (#N) next to it in {folder}/changes.md or leftovers/all.md"
+        f"number (#N) next to it in {folder}/changes.md or leftovers/all.md "
+        "(for a decision for later, an `Issue: #N` line under it in questions.md)"
     )
 
 
@@ -887,11 +940,13 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
-        return judged(
+        result = judged(
             "fail",
             f"judge loop {folder} not finished (round {n} of {st['budget']}): "
             "loop.py status",
         )
+        result["running"] = True
+        return result
     if outcome in ("ask", "blocked", "spent"):
         # spent: stopped at its token budget, for the user to resume or accept
         result = judged(
@@ -900,6 +955,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             stop=True,
         )
         result["owner_findings"] = list(open_items(st))
+        result["owner_why"] = STOP_WHY[outcome]
         return result
     if outcome == "abandoned":
         return judged(
@@ -918,7 +974,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
     waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
     if waits:
         why = " and this loop started before it" if stale else ""
-        return judged(
+        result = judged(
             "fail",
             f"waits for the owner, as the project's Owner decides: line asks{why}: "
             f"{', '.join(waits)}. Ask the owner, then record the answer with "
@@ -926,6 +982,8 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
             "--done)",
             stop=True,
         )
+        result["owner_findings"] = waits
+        return result
     sha = st["commit"]
     if outcome == "skip":
         if sha != head:

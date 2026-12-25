@@ -406,7 +406,9 @@ def update_base(repo, base):
 def refusal(gates):
     """The last line when a gate prevents a merge."""
     bad = [g for g in gates if g["state"] in ("fail", "pending")] or gates
-    first = next((g for g in bad if g["stop"]), bad[0])
+    # A judge loop still running names its folder first: it will change the head.
+    running = [g for g in bad if g.get("running")]
+    first = next((g for g in bad if g["stop"]), (running or bad)[0])
     rest = ", ".join(g["gate"] for g in bad if g is not first)
     also = f" Also not holding: {rest}." if rest else ""
     line = f"{first['gate']}: {first['detail'].rstrip('.')}.{also}"
@@ -495,6 +497,13 @@ def cmd_merge(args, repo):
         grace = grace_seconds(args, repo, pr.get("baseRefName"))
         ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
         pr = seen or pr
+        if ci["state"] == "pass":
+            prs = repo.runs_on_prs(pr.get("baseRefName")) and not args.allow_no_checks
+            coming = ci_gate(pr, prs=prs)
+            if coming["state"] == "pending":
+                # Only skipped checks on a draft: say what status says, and go
+                # on to mark it ready, which starts the check that is to come.
+                ci = {**coming, "state": "pass"}
         if ci["state"] == "pass":
             # The base may have moved while the checks ran: check it again, and
             # CI on the head has to have passed as well as on the base.

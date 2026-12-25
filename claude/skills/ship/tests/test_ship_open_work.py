@@ -215,6 +215,34 @@ def test_an_owner_row_needs_an_issue(sb):
     assert gate(sb, "judged")["state"] == "pass"
 
 
+def test_only_changes_md_decides_an_owner_row(sb):
+    """The judge loop reads owner rows from changes.md alone."""
+    sb.judged()
+    notes(sb, "leftovers/all.md", "- r1 [security S1] owner: the user picks\n")
+    assert gate(sb, "judged")["state"] == "pass"
+    notes(sb, "changes.md", "- r1 [security S1] owner: the user picks\n")
+    notes(sb, "leftovers/all.md", "- r2 [security S1] fixed: picked\n")
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[security S1]" in found["detail"]
+
+
+def test_a_decision_for_later_needs_an_issue_line(sb):
+    sb.judged()
+    notes(
+        sb, "questions.md", "# Questions\nQ1: Dark mode?\nA: later\nLater: dark mode\n"
+    )
+    found = gate(sb, "judged")
+    assert found["state"] == "fail", found
+    assert "decision for later: question 1" in found["detail"]
+    assert "`Issue: #N` line under it in questions.md" in found["detail"]
+    notes(
+        sb,
+        "questions.md",
+        "Q1: Dark mode?\nA: later\nLater: dark mode\nIssue: #44\nQ2: Font?\nA: Inter\n",
+    )
+    assert gate(sb, "judged")["state"] == "pass"
+
+
 def test_an_issue_for_another_item_does_not_count(sb):
     sb.judged(items={"general:G2": item(), "general:G20": item()})
     notes(sb, "leftovers/all.md", "- [ ] general G20 #31\n")
@@ -389,7 +417,37 @@ def test_a_judge_stop_leaves_the_findings_for_the_owner(sb, outcome):
     body = created[created.index("--body") + 1]
     assert "B1" in body and "B4" in body and "B2" not in body and "B3" not in body
     assert LOOP_DIR in body and REPORT not in body
+    assert "/judge-loop" in body and "acceptance test" not in body
     assert "Waiting for the owner: #7 feat/1-thing" in sb.ship("status").stdout
+
+
+def test_a_judge_stop_without_open_items_says_why_it_stopped(sb):
+    sb.passed()
+    sb.judged(outcome="blocked")
+    refused(sb, "judged", 3)
+    [created] = sb.calls("issue create")
+    body = created[created.index("--body") + 1]
+    assert "No finding is named." in body and "none named" not in body
+    assert "A blocking item was still open after its last round." in body
+
+
+def test_an_owner_decides_stop_goes_to_the_owner(sb):
+    sb.passed()
+    owner = [{"key": "Owner decides", "value": ["money"], "where": "CLAUDE.md:1"}]
+    money = {**item("improvement"), "owner_kind": "money"}
+    sb.judged(outcome="budget", switches=owner, items={"general:I1": money})
+    refused(sb, "judged", 3)
+    assert ["pr", "edit", "7", "--add-label", "needs-owner"] in sb.all_calls()
+    [created] = sb.calls("issue create")
+    body = created[created.index("--body") + 1]
+    assert "Stuck findings: [general I1] (money)." in body
+
+
+def test_a_running_loop_is_named_first_when_the_merge_is_refused(sb):
+    sb.judged(outcome="open")
+    done = refused(sb, "judged", 1)
+    assert last_line(done).startswith(f"Not merged: judged: judge loop {LOOP_DIR} ")
+    assert "Also not holding: " in last_line(done) and "tested" in last_line(done)
 
 
 def test_a_judge_stop_does_not_label_someone_elses_pull_request(sb):
@@ -454,6 +512,17 @@ def test_no_owner_issue_is_opened_when_the_list_fails(sb):
     assert done.returncode == 3
     assert sb.calls("issue create") == []
     assert "Could not look for an open issue for the owner: HTTP 503" in done.stdout
+
+
+def test_park_does_not_label_someone_elses_pull_request(sb):
+    sb.state(pr=sb.pr(author={"login": "someone"}))
+    done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
+    assert done.returncode == 3
+    assert not sb.calls("pr edit")
+    assert "#7 not labelled needs-owner: opened by someone, not by me." in done.stdout
+    [created] = sb.calls("issue create")
+    title = created[created.index("--title") + 1]
+    assert title == "Branch feat/1-thing waits for the owner"
 
 
 def test_park_names_the_findings_it_holds(sb):

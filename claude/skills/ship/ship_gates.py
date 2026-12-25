@@ -29,7 +29,14 @@ from ship_checks import (
 )
 from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
 from ship_combined import combined_gate
-from ship_judged import READ_FIX, cannot_read, judged_gate, read_policy, user_file
+from ship_judged import (
+    READ_FIX,
+    base_texts,
+    cannot_read,
+    judged_gate,
+    read_policy,
+    user_file,
+)
 from ship_links import linked_gate
 from ship_open_work import criteria_gate
 
@@ -156,10 +163,9 @@ def policy_texts(repo, base=""):
             yield label, None, cannot_read(name, why)
         elif text is not None:
             yield label, text, ""
-    for name in ("CLAUDE.md", ".claude/CLAUDE.md") if base else ():
-        rc, text, _ = repo.try_git("show", f"refs/remotes/{repo.remote}/{base}:{name}")
-        if not rc:
-            yield f"{name} on {base}", text, ""
+    for name, text, why in base_texts(repo, base):
+        where = f"{name} on {base}"
+        yield where, text, cannot_read(where, why) if why else ""
 
 
 def policy_gate(repo, pr=None):
@@ -740,7 +746,8 @@ def project_lines(texts):
             found[m.group(1).lower()] += [
                 v for v in values if v and "<" not in v and v != "-->"
             ]
-    return found["file"], found["branch"]
+    # The checkout and the base branch often hold the same line: name it once.
+    return list(dict.fromkeys(found["file"])), list(dict.fromkeys(found["branch"]))
 
 
 def version_change(repo, base, own=(), release_files=()):

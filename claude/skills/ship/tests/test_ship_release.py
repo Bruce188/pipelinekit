@@ -924,6 +924,12 @@ def test_status_names_a_release_file_value_that_matches_nothing(sb):
     assert "Release files: nothing.txt matches no" in sb.ship("status").stdout
 
 
+def test_a_release_files_line_on_the_base_and_in_the_checkout_is_named_once(sb):
+    sb.on_main("CLAUDE.md", "Release files: nothing.txt\n")
+    release = gates(sb.ship("status", "--json"))["release"]
+    assert release["hints"] == ["Release files: nothing.txt matches no tracked file"]
+
+
 def test_merge_refuses_a_change_to_a_release_file_of_the_project(sb):
     sb.change("CLAUDE.md", "# Rules\n", "# Rules\n\nRelease files: app/build.txt\n")
     sb.change("app/build.txt", "7\n", "8\n")

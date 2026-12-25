@@ -244,20 +244,40 @@ def open_owner_issue(repo, title):
     return None, ""
 
 
+def not_ours(repo, pr):
+    """Why the pull request is not ours to label, as the `own` gate reads it."""
+    try:
+        user = repo.user()
+    except ToolError as exc:
+        return f"cannot tell whose it is: {str(exc).rstrip('.')}"
+    author = (pr.get("author") or {}).get("login") or ""
+    if author.lower() != user.lower():
+        return f"opened by {author or 'someone else'}, not by {user}"
+    if pr.get("isCrossRepository"):
+        return "it comes from a fork"
+    return ""
+
+
 def park(repo, reason, findings):
-    """Hand an acceptance test stop to the owner, even before there is a PR."""
+    """Hand an acceptance test stop to the owner, even before there is a PR.
+    Someone else's pull request is not labelled; the issue names the branch."""
     lines = []
     try:
         pr = repo.pr()
     except ToolError as exc:
         pr = None
         lines.append(f"Could not read the pull request: {str(exc).rstrip('.')}.")
+    why = not_ours(repo, pr) if pr else ""
+    if why:
+        lines.append(f"#{pr.get('number')} not labelled {NEEDS_OWNER}: {why}.")
+        pr = None
     report = report_file(repo).relative_to(repo.root).as_posix()
     evidence = (
         f"Their steps and evidence are in the local test report ({report}) "
         "of the checkout that ran the test."
     )
-    return lines + park_pr(repo, pr, reason, findings, evidence)
+    then = "run the acceptance test again"
+    return lines + park_pr(repo, pr, reason, findings, evidence, then)
 
 
 def park_judge_stop(repo, pr, gates):
@@ -266,11 +286,18 @@ def park_judge_stop(repo, pr, gates):
     judged = by_name["judged"]
     if "owner_findings" not in judged or by_name["own"]["state"] != "pass":
         return []
-    evidence = "The judge record is local to the checkout that ran the loop."
-    return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence)
+    evidence = " ".join(
+        [
+            judged.get("owner_why", ""),
+            "The judge record is local to the checkout that ran the loop: "
+            "loop.py status there shows the rounds and the items.",
+        ]
+    ).strip()
+    then = "go on with the judge loop (/judge-loop)"
+    return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence, then)
 
 
-def park_pr(repo, pr, reason, findings, evidence):
+def park_pr(repo, pr, reason, findings, evidence, then):
     """Label the pull request and open an issue for the owner; lines to print."""
     lines = []
     rc, out, err = repo.gh(
@@ -289,7 +316,8 @@ def park_pr(repo, pr, reason, findings, evidence):
     title = title_for(repo, pr)
     known, error = open_owner_issue(repo, title)
     # A judge's key includes the role as well as an id of up to 20 characters.
-    stuck = ", ".join(clean(str(f), 40) for f in findings) or "none named"
+    stuck = ", ".join(clean(str(f), 40) for f in findings)
+    stuck = f"Stuck findings: {stuck}." if stuck else "No finding is named."
     if error:
         lines.append(
             f"Could not look for an open issue for the owner: {error}. None "
@@ -297,7 +325,7 @@ def park_pr(repo, pr, reason, findings, evidence):
         )
         return lines
     if known:
-        note = f"ship stopped again: {clean(reason)}. Stuck findings: {stuck}."
+        note = f"ship stopped again: {clean(reason)}. {stuck}"
         rc, out, err = repo.gh("issue", "comment", str(known), "--body", note)
         if rc:
             why = answer(err or out, rc).rstrip(".")
@@ -314,11 +342,11 @@ def park_pr(repo, pr, reason, findings, evidence):
         [
             f"ship stopped on {where}: {clean(reason)}.",
             "",
-            f"Stuck findings: {stuck}. {evidence}",
+            f"{stuck} {evidence}",
             "",
             "The work waits for a decision. Once it is made, take the "
-            f"{NEEDS_OWNER} label off the pull request, close this issue and run "
-            "the acceptance test again.",
+            f"{NEEDS_OWNER} label off the pull request, close this issue and "
+            f"{then}.",
         ]
     )
     cmd = ["issue", "create", "--title", title, "--body", body]
