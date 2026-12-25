@@ -613,16 +613,23 @@ def test_tens_on_earlier_work_in_the_last_round_end_the_loop(sb):
     assert sb.state()["budget"] == 2
 
 
-def test_tens_on_earlier_work_are_read_again_when_the_early_stop_is_off(sb):
-    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rules off: no-serious\n")
+@pytest.mark.parametrize("off", [True, False])
+def test_tens_on_earlier_work_are_read_again_only_with_the_early_stop_off(sb, off):
+    rules = "Judge rules off: no-serious\n" if off else ""
+    sb.on_base("CLAUDE.md", f"Judges: general, tests\n{rules}")
     sb.start_build()
     assert sb.judge({"general": 10, "tests": nine(on("money", "T1"))}).code == 1
     (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10, "tests": 10})
     assert sb.state()["rounds"][1]["modes"]["general"] == "skipped"
-    assert (run.code, run.last) == (1, loop.FINAL_TENS.format(k=1)), run
-    assert (sb.state()["outcome"], sb.state()["final"]) == ("open", True)
+    st = sb.state()
+    if off:
+        assert (run.code, run.last) == (1, loop.FINAL_TENS.format(k=1)), run
+        assert (st["outcome"], st["final"]) == ("open", True)
+    else:
+        ends(run, 0, "Done: 10 from every judge in 2 rounds.")
+        assert (st["outcome"], st["budget"]) == ("done", 4)
 
 
 def test_the_full_final_read_waits_for_tens_when_the_early_stop_is_off(sb):
