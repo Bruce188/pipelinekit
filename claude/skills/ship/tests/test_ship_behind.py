@@ -7,6 +7,7 @@ and ship.py itself never rebases, merges or pushes to bring a branch up to date.
 
 import json
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -823,27 +824,38 @@ def test_the_docs_say_a_name_that_is_not_plain_gets_no_command(rel):
     assert "prints no command" in text and "not plain" in text, rel
 
 
-def component_row(text, name):
-    marker = f"| `{name}` |"
-    if marker in text:
-        return next(line for line in text.splitlines() if line.startswith(marker))
-    start = text.index(f"<td><code>{name}</code></td>")
-    return text[start : text.index("</tr>", start)]
-
-
 @pytest.mark.parametrize(
     "rel",
     ["docs-source/components.md", "CHANGELOG.md", "documentation/components.html"],
 )
 def test_the_docs_name_the_up_to_date_gate_and_both_steps(rel):
-    text = gate = repo_text(rel)
-    if rel.endswith(("components.md", "components.html")):
-        gate = component_row(text, "up-to-date")
-        # Only the rule listing the guarded flags may mention --force.
-        text = text.replace(component_row(text, "git.force-push"), "", 1)
-    assert "`up-to-date`" in gate or "<code>up-to-date</code>" in gate, rel
-    assert "a rebase while" in gate and "a merge once" in gate, rel
-    assert "--force" not in text, rel
+    text = repo_text(rel)
+    assert "`up-to-date`" in text or "<code>up-to-date</code>" in text, rel
+    assert "a rebase while" in text and "a merge once" in text, rel
+    gate = up_to_date_blocks(text)
+    assert gate, rel
+    for block in gate:
+        assert "--force" not in block and "push -f" not in block, (rel, block)
+
+
+def up_to_date_blocks(text):
+    """The paragraphs, list items and table rows that describe the gate.
+
+    The page also lists the guard's force-push rule, which names the flags
+    it asks before; only the text about bringing a branch up to date must
+    not tell anyone to force push.
+    """
+    blocks = re.split(r"\n\s*\n|</tr>|</li>|</p>|\n(?=\| |- )", text)
+    return [b for b in blocks if "up-to-date" in b or "rebase" in b]
+
+
+def test_the_gate_blocks_catch_a_force_push_next_to_the_gate():
+    page = (
+        "| `git.force-push` | ask | `--force` |\n"
+        "| `up-to-date` | behind, it names a rebase, then `git push --force` |\n"
+    )
+    blocks = up_to_date_blocks(page)
+    assert len(blocks) == 1 and "--force" in blocks[0]
 
 
 @pytest.mark.parametrize("rel", ["docs-source/upgrading.md", "CHANGELOG.md"])
