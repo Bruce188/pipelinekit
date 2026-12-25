@@ -1,5 +1,7 @@
 """Which workflows ship.py counts as CI for a pull request: the `on:` block decides."""
 
+import time
+
 import pytest
 import ship_ci
 from ship_fixtures import check, gates, last_line
@@ -253,3 +255,38 @@ def test_checks_on_a_tagged_head_count_as_usual(sb):
     done = sb.ship("status", "--json", "--allow-no-checks")
     assert gates(done)["ci"]["state"] == "pass"
     assert sb.ship("wait", "--allow-no-checks").returncode == 0
+
+
+def test_a_trailer_is_called_a_trailer(sb):
+    skip_tagged(sb, "chore: thing\n\nskip-checks: true")
+    ci = gates(sb.ship("status", "--json"))["ci"]
+    assert ci["detail"].endswith("push a commit without the trailer")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "﻿on: [push, pull_request]\n",
+        "t: &t [push, pull_request]\non: *t\n",
+    ],
+)
+def test_an_on_block_the_reader_cannot_follow_counts_as_running(text):
+    """A BOM or an alias must not turn the ci gate's wait off."""
+    assert ship_ci.runs_on_prs(text)
+    assert ship_ci.runs_for(text, BRANCH)
+
+
+def test_a_skip_tag_does_not_stop_a_pull_request_target_run(sb):
+    """GitHub honours [skip ci] for push and pull_request runs only."""
+    skip_tagged(sb)
+    sb.workflow("on:\n  pull_request_target:\n")
+    ci = gates(sb.ship("status", "--json"))["ci"]
+    assert ci["state"] == "pending" and "no check has shown up yet" in ci["detail"]
+
+
+def test_wait_waits_the_whole_timeout_before_it_says_so(sb):
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", None, "IN_PROGRESS")]))
+    start = time.monotonic()
+    done = sb.ship("wait", "--timeout", "2", "--grace", "0")
+    assert time.monotonic() - start >= 2
+    assert done.returncode == 1 and "still running after 2 s: lint" in done.stdout

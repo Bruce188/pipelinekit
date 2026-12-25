@@ -582,10 +582,10 @@ def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     sb.judged(outcome=outcome)
     assert stops(sb) == (True, 3)
     done = refused(sb, "judged", 3)
+    why = ship_judged.STOP_WHY[outcome][:-1]
     assert last_line(done) == (
-        f"STOP: judged: the judge loop {LOOP_DIR} is waiting for the user: "
-        "loop.py status. "
-        "Ask the user."
+        f"STOP: judged: the judge loop {LOOP_DIR} is waiting for the user. "
+        f"{why} (loop.py status). Ask the user."
     )
 
 
@@ -990,9 +990,9 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
-    assert (
-        detail(sb)
-        == f"the judge loop {LOOP_DIR} is waiting for the user: loop.py status"
+    assert detail(sb) == (
+        f"the judge loop {LOOP_DIR} is waiting for the user. A blocking item was "
+        "still open after its last round (loop.py status)"
     )
 
 
