@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ship_judged import Unreadable, checked, is_int, linked, t3_left, tracked_loops
+
 NAME = "stack"
 # The judge loop's own cap on its state (MAX_STATE in judge-loop/loop_text.py);
 # a test holds the two equal.
@@ -15,6 +17,7 @@ MAX_STATE = 5 * 1000 * 1000
 SHOWN = 5
 # A loop that ended judged: the items it left are follow-up issues.
 JUDGED = ("done", "budget", "accepted")
+OTHER_KIT = "written by another version of the kit"
 
 
 def plural(n, word):
@@ -66,6 +69,32 @@ def read_state(path):
     return st, None
 
 
+def record_why(repo, root, path, st):
+    """Why the record of a stack loop does not count, or None. One that git tracks
+    or that a link leads to may come from anyone, whatever its schema says."""
+    if linked(root, path.parent.parent.name):
+        return "reached through a link"
+    rc, tracked, _ = tracked_loops(repo, root)
+    if rc:
+        return "git could not say whether it is tracked"
+    if tracked:
+        return "files under docs/loops are tracked by git there"
+    if not is_int(st.get("schema")):
+        return "its schema is not a number"
+    if st["schema"] == 1:
+        return None
+    try:
+        known = checked(st)
+    except Unreadable:
+        return "not a readable judge record"
+    if not known:
+        return OTHER_KIT
+    prs = st["stack"]["prs"]
+    if st["kind"] != "build" or not prs or prs[-1].get("branch") != st["branch"]:
+        return "not the build loop of the top branch of its stack"
+    return None
+
+
 def stack_states(repo):
     """(path, state) of every stack loop in any worktree, oldest first, and
     (path, why) of every loop record that cannot be read: it may be a stack's."""
@@ -73,6 +102,8 @@ def stack_states(repo):
     for root in worktrees(repo):
         for path in sorted((root / "docs" / "loops").glob("*/build/state.json")):
             st, why = read_state(path)
+            if st:
+                why = record_why(repo, root, path, st)
             if why:
                 damaged.append((path, why))
             elif st:
@@ -134,11 +165,12 @@ def stack_gate(repo, pr, gate):
     states, damaged = stack_states(repo)
     if damaged:
         path, why = damaged[0]
+        repair = "repair it or move it away"
         return gate(
             NAME,
             "fail",
             f"cannot read the judge loop's record {path.as_posix()} ({why}): "
-            "repair it or move it away, then ship again",
+            f"{'run the installer' if why == OTHER_KIT else repair}, then ship again",
         )
     found = find_stack(states, number)
     if not found:
@@ -154,6 +186,13 @@ def stack_gate(repo, pr, gate):
         return gate(NAME, "fail", f"the stack loop in {where} has no judged round yet")
     if st.get("outcome") not in JUDGED:
         left = open_at_or_below(st, set(numbers[: k + 1]))
+        if st["schema"] == 2 and st["outcome"] == "blocked" and (left or t3_left(st)):
+            return gate(
+                NAME,
+                "fail",
+                f"the stack loop in {where} is waiting for the user: loop.py status",
+                stop=True,
+            )
         if left:
             shown = ", ".join(left[:SHOWN]) + (", ..." if len(left) > SHOWN else "")
             return gate(
