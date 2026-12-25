@@ -1,7 +1,7 @@
-"""The rules that stop a judge loop early: a round of nits alone, two dry
-rounds in a row, fixes that change only docs, comments or formatting, and
-fixes that grow the change too much. A "Judge rules off:" line turns a rule
-off; references/stopping.md explains them."""
+"""The rules that stop a judge loop early: a round that leaves nothing serious
+open, a round of nits alone, two dry rounds in a row, fixes that change only
+docs, comments or formatting, and fixes that grow the change too much. A "Judge
+rules off:" line turns a rule off; references/stopping.md explains them."""
 
 # ruff: noqa: F403, F405
 from __future__ import annotations
@@ -127,9 +127,8 @@ def growth_limit(st):
 
 def stop_loop(st, rule, why, ask=False, fix_tokens=None):
     """End the loop by a stop rule: done with the rounds, or the user's call when
-    ask is set or a blocking item is still open."""
-    _, open_blocking = open_counts(st)
-    st["outcome"] = "blocked" if ask or open_blocking else "budget"
+    ask is set or an item still waits for the user."""
+    st["outcome"] = "blocked" if ask or serious_open(st) else "budget"
     st["stop"] = {"rule": rule, "round": len(st["rounds"]), "why": why}
     if fix_tokens is not None:
         st["stop"]["fix_tokens"] = fix_tokens
@@ -173,13 +172,22 @@ def rule_on(st, rule):
     )
 
 
-def stop_after_round(st):
-    """Stop after a round with no real catch: one of nits alone, or the second
-    dry round in a row since the last stop the user went past. The reason, or
-    ''."""
+def stop_after_round(st, final=False):
+    """Stop after a round that leaves nothing serious open (not in a loop of
+    schema 1), or one with no real catch: of nits alone, or the second dry round
+    in a row since the last stop the user went past. After a final round only
+    the first holds. The reason, or ''."""
     if not may_stop(st):
         return ""
     rnd = st["rounds"][-1]
+    if new_loop(st):
+        if serious_open(st):
+            return ""
+        if rule_on(st, "no-serious"):
+            why = f"round {rnd['n']} left no open item that is blocking or "
+            return stop_loop(st, "no-serious", why + SERIOUS_WORDS)
+    if final:
+        return ""
     labels = rnd.get("labels")
     if not isinstance(labels, dict) or real_catches(labels):
         return ""
@@ -277,8 +285,8 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
     pages and the files the judged base's .gitattributes marks generated count
     for neither; a lockfile is never cosmetic but its lines are not growth.
     Fixes the judges have not seen end the loop for the user's call: always for
-    growth, and for docs-only while a blocker or should is open. The reason, or
-    ''."""
+    growth, and for docs-only while a blocker, a should or a serious item is
+    open. The reason, or ''."""
     st = loop.st
     if loop.kind == "build" and not st["pending"]:
         rescope(loop)
@@ -290,6 +298,8 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
     last, head = st["rounds"][-1]["commit"], work["commit"]
     if last == head:
         return ""
+    if by_cap(st) and (st.get("tier3") or {}).get("round") == len(st["rounds"]):
+        docs = False  # T3 was called and has not read yet: its round comes first
     try:
         rows, subs = changed_rows(loop.ctx, last, head, sep="..")
         pages, marked = generated_names(loop.ctx, last, head, work["base_sha"])

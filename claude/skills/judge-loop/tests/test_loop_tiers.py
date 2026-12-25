@@ -10,6 +10,9 @@ from types import SimpleNamespace
 import pytest
 from loop_fixtures import ends, loop, nine, result
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 FOLDER = "docs/loops/feat-1-x/build"
 CODEX_STOP = (
     "STOP: Second family: codex is set (CLAUDE.md:1 on main) and codex is not "
@@ -125,6 +128,7 @@ def test_brief_stops_when_codex_went_away(sb):
     assert not (sb.loopdir() / "judge" / "in" / "r1_codex.prompt.txt").exists()
 
 
+@pytest.mark.usefixtures("both")
 def test_every_brief_of_the_loop_holds_the_codex_judge(sb):
     codex_on(sb)
     sb.start_build()
@@ -208,6 +212,7 @@ def test_a_plan_loop_without_a_t3_case_never_briefs_the_strongest_model(sb):
     assert t3_line(run) == NO_CASE_PLAN
 
 
+@pytest.mark.usefixtures("both")
 def test_a_ten_next_to_a_blocker_calls_t3(sb):
     sb.two_judges()
     sb.start_build()
@@ -427,6 +432,7 @@ def brief3(sb, *flags):
     return run
 
 
+@pytest.mark.usefixtures("both")
 def test_a_fix_only_round_runs_the_strongest_judge_on_opus(sb):
     fix_only(sb)
     st = sb.state()
@@ -449,6 +455,7 @@ def test_a_fix_only_round_runs_the_strongest_judge_on_opus(sb):
     }
 
 
+@pytest.mark.usefixtures("both")
 def test_the_first_t3_read_runs_on_fable(sb):
     fix_only(sb)
     r2 = sb.briefs[1]

@@ -23,6 +23,15 @@ CLOSED_HEAD = (
     "The list is closed since round {k}: re-check only your open items below and "
     f'raise a new blocking item (label "blocker") only for {BLOCKING_KINDS}.'
 )
+NEW_ITEMS = (
+    f'an item that is blocking (label "blocker": {BLOCKING_KINDS}) or {SERIOUS_WORDS}'
+)
+# A loop whose items say what they are about: a serious one may still be raised.
+CLOSED_HEAD_ABOUT = (
+    "The list is closed since round {k}: re-check only your open items below and "
+    f"raise a new item only when it is {NEW_ITEMS}."
+)
+EMPTY_LIST_ABOUT = f"Your open list is empty: give 10 unless you find {NEW_ITEMS}."
 OPEN_LIST = "Your open items, word for word:"
 EMPTY_LIST = (
     "Your open list is empty: give 10 unless you find a new blocking item (label "
@@ -34,6 +43,8 @@ CLOSED_CHANGES = (
     "may come from this read: the full read before the loop ends has a final round "
     "of its own."
 )
+# A loop that ends as soon as no serious item is left has no such round.
+CLOSED_CHANGES_CAP = CLOSED_CHANGES.partition(": the full read")[0] + "."
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
     "improvement, labelled should or nit, counted in the 50 items. An improvement "
@@ -42,26 +53,50 @@ LATER_SCHEMA = (
     'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
     "not."
 )
+LATER_SCHEMA_ABOUT = LATER_SCHEMA.replace(
+    "your open items is a later item too.",
+    f"your open items is a later item too, unless it is {SERIOUS_WORDS}: then it "
+    "stays in the list and holds the loop open.",
+)
+CLOSED_NOW_ABOUT = (
+    f"List closed in round {{n}}: no open item is blocking or {SERIOUS_WORDS}. From "
+    "now on a judge re-checks only its open items and raises only new items of those "
+    "kinds; every other gap goes to {rel}/followups.md."
+)
 CLOSED_NOW = (
     "List closed in round {n}: no blocking item is open. From now on a judge "
     "re-checks only its open items and raises only new blocking items; every other "
     "gap goes to {rel}/followups.md."
 )
 PAST_BUDGET = "Past the budget: this loop is judged to 10; round {n} added."
+# The one extra round of a loop with a round budget, by why it is added.
+ONE_MORE = {
+    "money": "One more round: a blocking item about money is left after round "
+    f"{DEFAULT_BUDGET}; round {{n}} is the last one.",
+    "t3": "One more round: T3 was first called in the last round; round {n} is the "
+    "last one.",
+}
 
 
-def closed_asks(path):
+def closed_asks(path, about=False):
     """The three things a judge answers once the list is closed."""
+    new = (
+        f'2. New blocking items, under "blocking" with the label "blocker": only '
+        f"{BLOCKING_KINDS}."
+    )
+    if about:
+        new += f' A new item {SERIOUS_WORDS} that does not block: under "improvements".'
     return [
         "Answer three things:",
         "1. Which of these items are still open: raise each again under its id and "
         'name it in "still_open"; an item you do not raise again is closed.',
-        f'2. New blocking items, under "blocking" with the label "blocker": only '
-        f"{BLOCKING_KINDS}.",
+        new,
         f'3. Later items, under "later": every other gap. They go to {path} as '
         "follow-ups; they do not lower your score and do not keep the loop open. Do "
         "not repeat what that file holds.",
-        "With nothing still open and no new blocking item, give 10.",
+        "With nothing still open and no new item under 2, give 10."
+        if about
+        else "With nothing still open and no new blocking item, give 10.",
     ]
 
 
@@ -79,20 +114,23 @@ def own_open(st, judge):
 def closed_prompt(loop, judge):
     """The lines of a brief that hold the closed list of one judge."""
     st = loop.st
-    lines = [CLOSED_HEAD.format(k=st["closed"])]
+    about = new_loop(st)
+    head = CLOSED_HEAD_ABOUT if about else CLOSED_HEAD
+    lines = [head.format(k=st["closed"])]
     mine = own_open(st, judge)
     if mine:
         lines.append(OPEN_LIST)
         for shown, item in mine:
-            lines.append(f"- [{shown}] {item['kind']}")
+            what = f", about {item['about']}" if about else ""
+            lines.append(f"- [{shown}] {item['kind']}{what}")
             lines += [
                 f"  {field}: {clean(item[field], MAX_FIELD)}"
                 for field in ITEM_FIELDS
                 if item.get(field)
             ]
     else:
-        lines.append(EMPTY_LIST)
-    return lines + closed_asks(f"{loop.rel}/{FOLLOWUPS}")
+        lines.append(EMPTY_LIST_ABOUT if about else EMPTY_LIST)
+    return lines + closed_asks(f"{loop.rel}/{FOLLOWUPS}", about)
 
 
 def add_later(st, judge, entries, n):
@@ -129,8 +167,9 @@ def add_later(st, judge, entries, n):
                 saved["pr"] = entry["pr"]
             later.append(saved)
             have[key] = saved
-        if "owner_kind" in entry:
-            saved["owner_kind"] = entry["owner_kind"]
+        for field in ("owner_kind", "about"):
+            if field in entry:
+                saved[field] = entry[field]
 
 
 # A path on a WSL share (\\\\wsl.localhost\\<distro>\\home\\...) and a file URL name
@@ -194,7 +233,9 @@ def write_followups(loop):
 def closed_list_line(loop):
     st = loop.st
     if not st.get("closed"):
-        return "List: open; it closes after a round with no blocking item open."
+        what = f"item open that is blocking or {SERIOUS_WORDS}"
+        what = what if new_loop(st) else "blocking item open"
+        return f"List: open; it closes after a round with no {what}."
     n = len(st.get("later") or [])
     return (
         f"List: closed in round {st['closed']}; {count(n, 'later item')} in "
@@ -267,11 +308,12 @@ def cmd_close(args):
             "Next: loop.py status shows the rounds.",
         )
     m = int(value)
-    named = round_ids(loop, st["rounds"][m - 1])
+    # serious items stay in the list, whatever round first named them
+    named = round_ids(loop, st["rounds"][m - 1]) | set(serious_items(st))
     moved = [
         key
         for key, item in st["items"].items()
-        if effective_open(item) and item["kind"] != "blocking" and key not in named
+        if effective_open(item) and key not in named
     ]
     for key in moved:
         item = st["items"][key]
@@ -291,7 +333,8 @@ def cmd_close(args):
         after = fix_next(st) if k else f"{BRIEF_WAVE}."
     raise Exit(
         0,
-        f"Closed: the list of round {m}; {count(k, 'item')} stay open ({b} blocking), "
+        f"Closed: the list of round {m}; {count(k, 'item')} stay open "
+        f"({open_words(st, b)}), "
         f"{len(moved)} moved to {loop.rel}/{FOLLOWUPS}. Next: {after}",
     )
 
@@ -379,7 +422,3 @@ def scope_line(scope):
     if scope.get("to") == "ten":
         return f"Scope: judged to 10, past the round budget ({scope['why']})"
     return f"Scope: the round budget; going past it asks the user ({scope['why']})"
-
-
-def scope_ten(st):
-    return (st.get("scope") or {}).get("to") == "ten"

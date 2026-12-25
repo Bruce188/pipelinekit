@@ -41,6 +41,11 @@
   `start --high-risk`). `start` still takes `--high-risk` but says that it no
   longer changes the number of rounds; `Judge rounds: N` still does. A loop
   that is already open keeps the number it started with.
+- A judge loop ends when no blocking item and none about correctness, security
+  or money is open (`no-serious`; items carry `about`). One left after the last
+  round waits for the user: `ship.py` refuses the merge, `accept` and `settle`
+  need `--user-ok`. Only a blocking money item after round 4, or a first T3
+  call in the last round, adds one round. Open loops keep their rules.
 - A `Final round: full` line in a project's CLAUDE.md gives a full-panel judge
   loop a final round of the six roles, as `start --full-final` does;
   `Final round: combined` keeps the combined judges, even with

@@ -7,7 +7,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from loop_fixtures import brief_of, item, loop, result, scored
+from loop_fixtures import ONE_MORE_TAIL, brief_of, item, loop, result, scored
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 COMBINED = list(loop.COMBINED)
 FINAL_LINE = (
@@ -55,6 +58,7 @@ def test_round_one_runs_the_full_panel(sb):
     assert f"Panel of round 1: full ({', '.join(loop.FULL_PANEL)})" in run.lines
 
 
+@pytest.mark.usefixtures("both")
 def test_the_rounds_between_run_three_combined_judges_at_high_effort(sb):
     sb.start_build("--panel", "full")
     assert sb.judge(full()).code == 1
@@ -178,6 +182,7 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     assert sb.state()["rounds"][-1]["panel"] == "full"
 
 
+@pytest.mark.usefixtures("both")
 def test_a_final_round_below_ten_starts_another_combined_round(sb):
     two_rounds(sb, second=10)
     scores = {role: 10 for role in loop.FULL_PANEL}
@@ -345,9 +350,7 @@ def test_the_start_names_the_cost_of_the_panels(sb):
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
-        "4 rounds, one fix pass between rounds; a combined final round may follow "
-        "when a 10 rests on earlier work: at most 3 more judge runs, not in this "
-        "estimate" in run.lines
+        f"4 rounds, one fix pass between rounds{ONE_MORE_TAIL}" in run.lines
     ), run
 
 
@@ -355,8 +358,8 @@ def test_the_start_names_the_cost_of_a_full_final_round(sb):
     run = sb.start_build("--panel", "full", "--full-final")
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
-        "round between; at most 4 rounds and one final round after them, one fix "
-        "pass between rounds" in run.lines
+        "round between; at most 4 rounds, one fix pass between "
+        f"rounds{ONE_MORE_TAIL}" in run.lines
     ), run
 
 

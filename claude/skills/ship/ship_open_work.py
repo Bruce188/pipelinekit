@@ -414,18 +414,20 @@ def park(repo, reason, findings):
 def park_judge_stop(repo, pr, gates):
     """Use the PR and findings checked by the gates, only on our own open PR."""
     by_name = {g["gate"]: g for g in gates}
-    judged = by_name["judged"]
-    if "owner_findings" not in judged or by_name["own"]["state"] != "pass":
+    waits = [by_name[n] for n in ("judged", "stack") if "owner_findings" in by_name[n]]
+    if not waits or by_name["own"]["state"] != "pass":
         return []
+    stop = waits[0]
+    reason = stop.get("owner_reason", stop["detail"])
     evidence = " ".join(
         [
-            judged.get("owner_why", ""),
+            stop.get("owner_why", ""),
             "The judge record is local to the checkout that ran the loop: "
             "loop.py status there shows the rounds and the items.",
         ]
     ).strip()
     then = "go on with the judge loop (/judge-loop)"
-    return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence, then)
+    return park_pr(repo, pr, reason, stop["owner_findings"], evidence, then)
 
 
 def last_text(repo, n):

@@ -27,7 +27,11 @@ from loop_fixtures import (
     play,
     result,
     with_labels,
+    without_about,
 )
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 # Cleaning, names and reasons --------------------------------------------------
 
@@ -56,7 +60,7 @@ def test_judge_text_is_cleaned_where_it_is_printed(sb):
         )
     ).encode()
     outs = [sb.judge({"general": data})]
-    assert sb.stored("general", n=1).read_bytes() == data
+    assert sb.stored("general", n=1).read_bytes() == without_about(data)
     outs.append(sb.run("status"))
     assert sb.run("accept", "--note", "ok").code == 0
     outs.append(sb.run("leftovers"))
@@ -942,7 +946,7 @@ def test_a_state_that_cannot_be_read_is_kept(sb):
 
 def test_a_state_of_another_schema_is_kept(sb):
     sb.start_build()
-    st = sb.set_state(schema=2)
+    st = sb.set_state(schema=3)
     before = (sb.loopdir() / "state.json").read_bytes()
     sb.change("app.py", 5)
     for argv in (("start", "build"), ("status",)):
@@ -953,7 +957,7 @@ def test_a_state_of_another_schema_is_kept(sb):
             "of the kit. Next: run the installer.",
         )
     assert (sb.loopdir() / "state.json").read_bytes() == before
-    assert st["schema"] == 2
+    assert st["schema"] == 3
 
 
 def damaged_notice(rel):

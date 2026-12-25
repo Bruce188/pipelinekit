@@ -327,16 +327,22 @@ def hold_plan(loop, rnd):
     st = loop.st
     st["held"] = {"round": rnd["n"], "budget": st["budget"]}
     st["outcome"], st["final"] = "open", False
-    st["budget"] = max(st["budget"], rnd["n"] + 1)
+    if not by_cap(st):
+        st["budget"] = max(st["budget"], rnd["n"] + 1)
 
 
 def held_check(loop, briefing):
     """A held plan whose plan.md differs from the judged copy only by (#N)
     marks needs no new wave. brief refuses; round ends it done once every
-    line has its number. A plan changed beyond the marks is judged again."""
+    line has its number. A plan changed beyond the marks is judged again, or
+    waits for the user when no round is left."""
     st = loop.st
     hold = st["held"]
     if plan_source(loop)[0] != "plan.md":
+        if by_cap(st) and len(st["rounds"]) >= st["budget"]:
+            st["outcome"] = "blocked"
+            loop.save()
+            raise Exit(3, closing_line(loop))
         if briefing:
             del st["held"]
             return

@@ -22,7 +22,7 @@ The rows are read from the top; the first that fits gives the model. The first t
 | Any other judge but the strongest | Opus | `T2 judge` |
 | The strongest judge's first read | Fable | `T3 called after round N: <the T3 case>`, or `T3 reads the whole work` |
 | The strongest judge, when the base branch moved since the last round | Fable | `base moved` |
-| The strongest judge in the final full read, when every judge is at 10 and some on earlier work | Fable | `final full read` |
+| The strongest judge in the final full read: some tens rest on earlier work, or `Final round: full` asked for it (scores below 10 may come before it) | Fable | `final full read` |
 | Any other full read of the strongest judge | Fable | `T3 reads the whole work` |
 | The strongest judge, when the work so far (the whole branch against its base) changes a high-risk path or is a release PR | Fable | `T3 case in the work: <the T3 case>` |
 | The strongest judge, when a round since its last read shows a T3 case | Fable | `T3 case in round N: <the T3 case>` |

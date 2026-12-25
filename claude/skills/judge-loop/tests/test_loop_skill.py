@@ -154,7 +154,6 @@ ROWS = {
     "a plan ends in `ask`": [
         (
             "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item",
             "resume --note <summary>`",
             "(with `--rounds N` when no round is left)",
         ),
@@ -162,19 +161,10 @@ ROWS = {
         ("resume --note <summary> --rounds N`",),
         ("abandon --note <summary>`",),
     ],
-    "`blocked`": [
-        (
-            "settle <role> <id> --note <summary> --done --user-ok`",
-            "resume --note <summary> --rounds N`",
-        ),
-        ("accept --note <summary>`",),
-        ("resume --note <summary> --rounds N`",),
-        ("abandon --note <summary>`",),
-    ],
+    "`blocked`": [],  # its options are in references/last-round.md
     "a build is `stalled`": [
         (
             "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item",
             "diagnosed --note <summary>`",
         ),
         ("accept --note <summary>`",),
@@ -202,10 +192,7 @@ ROWS = {
         ("start build`",),
     ],
     "a settled item is raised again": [
-        (
-            "settle <role> <id> --note <summary> --done`",
-            "(`--user-ok` for a blocking item)",
-        ),
+        ("settle <role> <id> --note <summary> --done`",),
         (),
     ],
     "a loop is `spent`": [
@@ -213,7 +200,7 @@ ROWS = {
             "resume --tokens N --note <summary>`",
             "the same `start` command with `--tokens N`",
         ),
-        ("accept --note <summary>`",),
+        ("accept --note <summary> --user-ok`",),
         ("abandon --note <summary>`",),
     ],
     "a re-judge": [
@@ -272,6 +259,7 @@ def test_each_option_names_its_commands(start):
 def test_asking_the_user_says_how_to_ask():
     text = flat(section(skill(), "Asking the user"))
     for words in (
+        "`settle` and `accept` then need `--user-ok`, the user's own yes",
         'marks it "(Recommended)"',
         "The user may end a loop early at any time",
     ):
@@ -826,6 +814,28 @@ def test_the_texts_name_the_default_rounds(rel, phrases):
         assert old not in text, old
 
 
+OPTIONS = {
+    "Go on": "resume --note <summary>",
+    "Decide": "settle <role> <id> --note <summary> --done --user-ok",
+    "Take the work": "accept --note <summary> --user-ok",
+    "More rounds": "resume --note <summary> --rounds N",
+    "End it": "abandon --note <summary>",
+}
+
+
+def test_last_round_md_holds_the_options_of_a_blocked_loop():
+    text = (SKILL.parent / "references" / "last-round.md").read_text(encoding="utf-8")
+    assert "~/.claude/skills" not in text  # only the SKILL.md files are rewritten
+    options = re.findall(r"^\d\. \*\*(.+?)\*\*(.*)$", text, re.M)
+    assert [name.rstrip(":") for name, _ in options] == list(OPTIONS)
+    for (name, line), command in zip(options, OPTIONS.values(), strict=True):
+        assert f"`loop.py {command}`" in line, name
+        assert "Upside: " in line and "Downside: " in line, name
+    assert "(only after an early stop, with rounds left)" in options[0][1]
+    (row,) = [x for x in skill().splitlines() if x.startswith("| `blocked`")]
+    assert "references/last-round.md" in row
+
+
 def test_the_rule_stands_after_design():
     heads = re.findall(r"^## (.+)$", repo_text("claude/CLAUDE.md.template"), re.M)
     i = heads.index("Plan, build, judge")
@@ -1060,8 +1070,8 @@ def test_another_home_is_absolute_and_stays_set(rel):
 def test_the_components_say_how_a_loop_ends(rel):
     text = plain(rel)
     for words in (
-        "What is left after the last round becomes follow-up issues",
-        "Claude stops and asks you, with options",
+        "a serious item left after the last round waits for the user",
+        "Claude asks you, with options",
         "You can say at any time to take the work as it is or to end the loop.",
     ):
         assert words in text, words

@@ -27,6 +27,7 @@ def stack_state(
     prs = prs or [{"pr": 7, "issue": 1, "branch": BRANCH}]
     heads = {str(e["pr"]): head or sandbox.head() for e in prs}
     st = {
+        "schema": 1,
         "kind": "build",
         "branch": prs[-1]["branch"],
         "stack": {"base": "main", "prs": prs},

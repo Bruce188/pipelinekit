@@ -21,7 +21,11 @@ from pathlib import Path
 
 from ship_base import *
 
-JUDGE_SCHEMA = 1
+# The schemas of a judge loop this gate reads; SCHEMAS in loop_text.py. In the
+# second one each item says what it is about.
+JUDGE_SCHEMAS = (1, 2)
+SERIOUS = ("correctness", "security", "money")
+ABOUTS = (*SERIOUS, "other")
 ROLES = (
     "general",
     "correctness",
@@ -38,6 +42,7 @@ FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 MAX_SWITCH_ROUNDS = 20
 STOP_RULES = (
+    "no-serious",
     "all-nits",
     "two-dry",
     "docs-only",
@@ -474,15 +479,93 @@ def skip_ok(st):
     )
 
 
+def tier3_ok(t3):
+    """The T3 record: empty, or the round that called T3 and why."""
+    if not isinstance(t3, dict):
+        return False
+    return not t3 or (
+        is_int(t3.get("round"))
+        and t3["round"] >= 1
+        and isinstance(t3.get("reasons"), list)
+        and all(isinstance(reason, str) for reason in t3["reasons"])
+    )
+
+
+def new_fields_ok(st):
+    """The fields of schema 2, by the rule of new_fields_ok in loop_state.py; the
+    shapes that function finds checked are checked here too."""
+    if st["schema"] != 2:
+        return True
+    later, accepted = st.get("later", []), st.get("accepted_open", {})
+    extra = st.get("extra", {"round": 1, "why": "t3"})
+    if not isinstance(later, list):
+        return False
+    entries = [*st["items"].values(), *later]
+    return (
+        all(isinstance(e, dict) and e.get("about") in ABOUTS for e in entries)
+        and all(
+            isinstance(rnd, dict)
+            and isinstance(rnd.get("serious"), list)
+            and all(isinstance(key, str) for key in rnd["serious"])
+            for rnd in st["rounds"]
+        )
+        and isinstance(accepted, dict)
+        and all(
+            isinstance(took, dict)
+            and set(took) == {"kind", "about"}
+            and took["kind"] in ("blocking", "improvement")
+            and took["about"] in ABOUTS
+            for took in accepted.values()
+        )
+        and isinstance(extra, dict)
+        and set(extra) == {"round", "why"}
+        and is_int(extra["round"])
+        and extra["round"] >= 1
+        and extra["why"] in ("money", "t3")
+        and tier3_ok(st.get("tier3", {}))
+    )
+
+
+def is_accepted(st, key):
+    """True while an open item is what the user took with the work: raised again
+    as blocking, or about another serious thing, it is open again."""
+    took, item = st.get("accepted_open", {}).get(key), st["items"][key]
+    if not took or (item["kind"] == "blocking" and took["kind"] != "blocking"):
+        return False
+    return item["about"] == "other" or item["about"] == took["about"]
+
+
+def serious_open(st):
+    """The items that wait for the user: open, not accepted, and blocking or about
+    correctness, security or money; in schema 1 the open blocking ones."""
+    return [
+        key
+        for key, item in st["items"].items()
+        if effective_open(item)
+        and (item["kind"] == "blocking" or item.get("about") in SERIOUS)
+        and not (st["schema"] == 2 and is_accepted(st, key))
+    ]
+
+
+def t3_left(st):
+    """True while T3 has a case from the newest round and has not read."""
+    return st.get("tier3", {}).get("round") == len(st["rounds"])
+
+
 def load_state(data):
     """The record as a dict; Unreadable when it is not one; None: another schema."""
     try:
         st = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Unreadable from exc
+    return checked(st)
+
+
+def checked(st):
+    """A record as it was read, once each field fits; as load_state gives it."""
     if not isinstance(st, dict) or not is_int(st.get("schema")):
         raise Unreadable
-    if st["schema"] != JUDGE_SCHEMA:
+    if st["schema"] not in JUDGE_SCHEMAS:
         return None
     for key, kind in STATE_TYPES.items():
         value = st.get(key)
@@ -493,6 +576,12 @@ def load_state(data):
     if not (items_ok(st["items"]) and skip_ok(st)):
         raise Unreadable
     if not all(isinstance(entry, dict) for entry in st["switches"]):
+        raise Unreadable
+    if not new_fields_ok(st):
+        raise Unreadable
+    # a new loop ends as blocked, or takes the user's yes, while one is open
+    ended = st["outcome"] in ("done", "budget", "accepted")
+    if st["schema"] == 2 and ended and serious_open(st):
         raise Unreadable
     return st
 
@@ -737,6 +826,25 @@ STOP_WHY = {
 }
 
 
+def stop_why(st):
+    """Why this loop waits for the owner. A new loop is also blocked by an item
+    about correctness, security or money, by a judge that has not read, or, with
+    neither, until the owner says how it goes on."""
+    why = STOP_WHY[st["outcome"]]
+    if st["schema"] == 1:
+        return why
+    if st["outcome"] == "blocked":
+        why = "The owner resumes or accepts it."
+        if serious_open(st):
+            why = (
+                "An item that is blocking or about correctness, security or money "
+                "is still open."
+            )
+    if t3_left(st):
+        why += " The strongest judge was called and has not read the work."
+    return why
+
+
 # A row of changes.md, as the judge loop writes it; and an issue number.
 ROW = re.compile(
     r"- r([0-9]{1,4}) \[([a-z-]+) ([A-Z][A-Za-z0-9_-]{0,19})\] "
@@ -880,12 +988,14 @@ PATHSPEC_VARS = (
 )
 
 
-def tracked_loops(repo):
-    """`git ls-files` for docs/loops in any case, with the pathspec variables
-    of the environment set aside for that one call."""
+def tracked_loops(repo, root):
+    """`git ls-files` for docs/loops of the worktree at `root`, in any case, with
+    the pathspec variables of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+        return repo.try_git(
+            "-C", str(root), "ls-files", "-z", "--", ":(icase)docs/loops"
+        )
     finally:
         os.environ.update(saved)
 
@@ -915,7 +1025,7 @@ def judged_gate(repo, head, base, pr_number=None):
             f"the judge record is reached through a link ({record}): "
             f"replace the link with a plain folder, then {move}",
         )
-    rc, out, err = tracked_loops(repo)
+    rc, out, err = tracked_loops(repo, repo.root)
     if rc:
         return judged(
             "fail",
@@ -979,14 +1089,17 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
         return result
     if outcome in ("ask", "blocked", "spent"):
         # spent: stopped at its token budget, for the user to resume or accept
+        why = stop_why(st)
         result = judged(
             "fail",
             f"the judge loop {folder} is waiting for the user. "
-            f"{STOP_WHY[outcome][:-1]} (loop.py status)",
+            f"{why[:-1]} (loop.py status)",
             stop=True,
         )
-        result["owner_findings"] = list(open_items(st))
-        result["owner_why"] = STOP_WHY[outcome]
+        # a new loop waits over its serious items, not over a nit beside them
+        new = st["schema"] == 2 and outcome == "blocked"
+        result["owner_findings"] = serious_open(st) if new else list(open_items(st))
+        result["owner_why"] = why
         return result
     if outcome == "abandoned":
         return judged(

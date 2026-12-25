@@ -15,6 +15,9 @@ from test_loop_stack import (
     tens,
 )
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 REL = "docs/loops/feat-1-x/build"
 
 

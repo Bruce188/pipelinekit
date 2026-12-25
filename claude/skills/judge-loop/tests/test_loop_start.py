@@ -66,6 +66,7 @@ def test_brief_writes_settled_md_anew(sb):
 
 
 def test_brief_refuses_an_edited_counted_result(sb):
+    sb.old_loop = True
     sb.start_build()
     assert sb.judge({"general": nine("I1")}).code == 1
     sb.stored("general", n=1).write_bytes(result(10))
@@ -137,6 +138,7 @@ def moved_base(sb, how):
 
 @pytest.mark.parametrize("how", ["merge", "rebase"])
 def test_the_base_moved_between_rounds(sb, how):
+    sb.old_loop = True
     run = moved_base(sb, how)
     assert run.code == 0, run
     new = sb.git("merge-base", "HEAD", "origin/main")
@@ -195,6 +197,7 @@ def test_plan_r1_is_the_plan(sb):
 
 
 def test_the_layout_of_a_brief(sb):
+    sb.old_loop = True
     sb.start_build()
     st = sb.state()
     st["notes"] = [{"round": 0, "action": "accept", "text": "NOTE-TEXT-HERE"}]
@@ -436,6 +439,7 @@ def test_the_judges_line_in_a_plan_loop(sb):
 
 
 def test_the_panel_does_not_change_after_start(sb):
+    sb.old_loop = True
     sb.start_build()
     sb.two_judges("correctness, tests")
     assert sb.judge({"general": nine("I1")}).code == 1
@@ -471,7 +475,8 @@ def test_the_start_output_of_a_build(sb):
     )
     assert (
         "Expected cost: 2 judge runs per round, at most 3 rounds (6 judge runs), "
-        "one fix pass between rounds"
+        "one fix pass between rounds; one more round may follow (T3 first called in "
+        "the last round), not in this estimate"
     ) in run.lines
     assert "Agents: kit" in run.lines
     assert loop.FALLBACK_SENTENCE not in run.lines

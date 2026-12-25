@@ -8,6 +8,9 @@ import sys
 
 from loop_fixtures import loop, plan_stage, play, scored
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 RED = (
     "no CI run on abc1234 of main: run CI again with gh workflow run ci.yml --ref main"
 )

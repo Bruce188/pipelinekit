@@ -22,6 +22,9 @@ from loop_fixtures import (
     result,
 )
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 FOLDER = "docs/loops/feat-1-x/build"
 SKILL = LOOP_PY.parent
 MAP_LINE = (

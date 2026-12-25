@@ -424,7 +424,7 @@ def test_a_git_failure_is_told_apart_from_no_tracked_files(sb, monkeypatch):
     found = gate_with(
         sb,
         monkeypatch,
-        lambda args: args[0] == "ls-files",
+        lambda args: "ls-files" in args,
         (128, "", "hint: x\nfatal: bad index file"),
     )
     assert found == (
@@ -524,7 +524,7 @@ def test_a_record_that_is_not_a_json_object_is_unreadable(sb, text):
 
 
 def test_a_record_of_another_schema(sb):
-    sb.judged(schema=2)
+    sb.judged(schema=3)
     assert detail(sb) == (
         f"the judge record {RECORD} was written by another version of the kit: "
         "run the installer"
@@ -873,10 +873,11 @@ def loop(sb, *args):
 FOLDER = Path("docs") / "loops" / SLUG / "build"
 
 
-def finding(x, label):
+def finding(x, label, about="other"):
     return {
         "id": x,
         "label": label,
+        "about": about,
         "problem": f"problem {x}",
         "evidence": f"app.py:1 evidence {x}",
         "fix": f"fix {x}",
@@ -902,7 +903,7 @@ ANSWERS = {
         "overall": 9,
         "verdict": "CHANGES",
         "blocking": [],
-        "improvements": [finding("I1", "should")],
+        "improvements": [finding("I1", "should", "correctness")],
         **TIERS,
     },
     5: {
@@ -986,7 +987,7 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     sb = real
     start(sb)
     rewrite(sb, budget=1)
-    judge_round(sb, 9)
+    judge_round(sb, 9, improvements=[finding("I1", "should")])
     assert record(sb)["outcome"] == "budget"
     assert "[general I1]" in detail(sb)
     filed(sb, "- [ ] general I1: filed as #50")
@@ -998,8 +999,9 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
     assert detail(sb) == (
-        f"the judge loop {LOOP_DIR} is waiting for the user. A blocking item was "
-        "still open after its last round (loop.py status)"
+        f"the judge loop {LOOP_DIR} is waiting for the user. An item that is "
+        "blocking or about correctness, security or money is still open "
+        "(loop.py status)"
     )
 
 
@@ -1022,7 +1024,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
     start(sb)
     budget = record(sb)["budget"]
     assert judge_round(sb, 9) == 1
-    ok(loop(sb, "accept", "--note", "good enough"))
+    ok(loop(sb, "accept", "--note", "good enough", "--user-ok"))
     assert record(sb)["outcome"] == "accepted"
     filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == (
@@ -1270,7 +1272,9 @@ def stop_with_same_problem(sb, kind):
     sb.change("CLAUDE.md", line, line + "More.\n")
     start(sb, "--panel", "single")
     first = dict(finding("I1", "should"), owner_kind="none")
-    assert judge_round(sb, 9, improvements=[first]) == 1
+    wrong = dict(finding("C1", "should", "correctness"), owner_kind="none")
+    assert judge_round(sb, 9, improvements=[first, wrong]) == 1
+    rewrite(sb, closed=1)  # the list the later findings stay out of
     more(sb, 1)
     sb.git("push", "-q", "origin", BRANCH)
     later = [

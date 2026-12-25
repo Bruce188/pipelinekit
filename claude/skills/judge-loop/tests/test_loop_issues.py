@@ -12,6 +12,9 @@ from loop_closed import hide_local
 from loop_fixtures import BRANCH, nine, plan_stage
 from loop_issues import LOOP_ISSUE
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 FAKE_GH = """#!PYTHON
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))

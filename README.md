@@ -74,7 +74,7 @@ off. Every rule id is in
 | `mobile` | Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist |
 | `kit` | Self-check, run as `/kit`: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from `settings.json`, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. `/kit update` applies it after asking |
 | `ship` | Run as `/ship`: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then `ship.py` merges once every gate holds (own pull request, not a release, linked issues, no required review, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with `Merges: ask first` in its `CLAUDE.md` |
-| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
+| `judge-loop` | Run as `/judge-loop`: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within four rounds each by default; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. `loop.py` keeps the state under `docs/loops/` (local, on the never-stage list) and says what comes next |
 | `garden` | Run as `/garden`: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's `CLAUDE.md` and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through `ship`. `/garden report` stops after the report. `garden.py` keeps its record in `docs/garden/` (local, on the never-stage list) |
 
 ### CLAUDE.md template
@@ -104,7 +104,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 |------|--------|
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan, a build or a stack (4 by default; a stack at most 5) |
-| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round (a `Final round:` line wins) |
+| `Judge rules off: no-serious, all-nits` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round (a `Final round:` line wins) |
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
@@ -124,17 +124,22 @@ a Fable model; an account without one sets `Judge loop: off`. See
 [Components](documentation/components.html#plan-build-judge).
 
 Judges label each item `blocker`, `should` or `nit` and end with a verdict,
-`APPROVE` or `CHANGES`. A loop stops early once a round leaves only nits, after
-two rounds in a row without a blocker or a should, when the fixes after a round
-changed only docs, comments or formatting, or when they added more than 400
-lines; what is open becomes follow-up issues. The rules, and how to turn each
-off, are in `claude/skills/judge-loop/references/stopping.md`. The reviewer
+`APPROVE` or `CHANGES`. Each item also says whether it is about correctness,
+security, money or something else. A loop stops early once a round leaves no
+blocking item and no item about the first three, and what is open becomes
+follow-up issues. A blocking item, or one about correctness, security or money,
+that is still open after the last round waits for you. A loop also stops when the
+fixes after a round changed only docs, comments or formatting, or added more than
+400 lines. The rules, how to turn each off, and the one extra round a loop can
+get are in
+`claude/skills/judge-loop/references/stopping.md` and `last-round.md`. The reviewer
 brief follows the `sol-loop` reviewer rules of
 [t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT).
 
 `ship.py` merges a pull request only once its `judged` gate holds: the
 branch's build loop ended in 10, a used budget or your accept, or
-`loop.py skip --reason` recorded that there was nothing to judge. After an
+`loop.py skip --reason` recorded that there was nothing to judge. A loop that
+waits for you holds the merge until you decide. After an
 update to this version, an open branch without a record shows
 `judged FAIL no judge record ...`; Claude asks you, then records work built
 before the update with

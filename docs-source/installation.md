@@ -70,7 +70,7 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## The judge loop
 
-The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR; see [Plan, build, judge](components.html#plan-build-judge).
+The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR, in at most four rounds each by default; see [Plan, build, judge](components.html#plan-build-judge).
 
 - **Models.** The loop needs both an Opus model (planner, builder, judges) and a Fable model (the T3 judge, except its fix-only re-checks; see [Judge models](judge-models.html)). An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
 - **Switch lines.** `Judge loop: off`, `Judge rounds: N`, `Judges: ...`, `Second family: codex`, `High risk: ...`, `Stacks: off` and `Final round: full` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` count for every project; a reinstall keeps them under `## Local` at the end of that file.

@@ -61,6 +61,16 @@ def _owner_kind(item, field, kinds):
     return kind
 
 
+def _about(item, field):
+    """What one item is about: correctness, security, money or other."""
+    if "about" not in item:
+        raise NoScore(f"{field}.about", MISSING)
+    about = item["about"]
+    if not isinstance(about, str) or about not in ABOUTS:
+        raise NoScore(f"{field}.about", NOT_AN_ABOUT)
+    return about
+
+
 def _verdict(data, entries):
     """APPROVE or CHANGES; APPROVE holds no blocker and no should item."""
     if "verdict" not in data:
@@ -89,6 +99,7 @@ def check_result(
     closed=False,
     legacy=False,
     kinds=(),
+    about=None,
 ) -> dict:
     """The result of one judge as a score, or NoScore with its reason.
 
@@ -102,6 +113,10 @@ def check_result(
     the judge wrote. Each item carries a label and the result a verdict;
     `legacy` reads a result stored before labels, which may lack both. With
     `kinds`, the project's Owner decides: line, each item carries "owner_kind".
+    `about` is {open id: what the item is about}, None for a loop of schema 1:
+    with it each item says what it is about. An open item stays about correctness,
+    security or money, and an item about one of them is needed for the 10, stays
+    in a closed list and is never a later item.
     """
     if len(raw) > MAX_RESULT:
         raise NoScore("size", OVER_SIZE)
@@ -185,6 +200,14 @@ def check_result(
                 if not isinstance(item["needed_for_10"], bool):
                     raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
                 entry["needed_for_10"] = item["needed_for_10"]
+            if about is not None:
+                entry["about"] = _about(item, field)
+                if entry["about"] == "other":
+                    entry["about"] = about.get(item_id, "other")
+                if entry["about"] in SERIOUS:
+                    entry["needed_for_10"] = True
+                    if name == "later":
+                        raise NoScore(f"{field} {item_id}", SERIOUS_LATER)
             if prs:
                 entry["pr"] = item_pr(item, f"{field}.pr", prs)
             seen[item_id] = entry
@@ -196,7 +219,11 @@ def check_result(
 
     later = items["later"]
     if closed:
-        kept = [e for e in items["improvements"] if e["id"] in open_ids]
+        kept = [
+            e
+            for e in items["improvements"]
+            if e["id"] in open_ids or e.get("about") in SERIOUS
+        ]
         later = [e for e in items["improvements"] if e not in kept] + later
         items["improvements"] = kept
     raised = {e["id"] for e in items["blocking"] + items["improvements"]}
@@ -257,6 +284,9 @@ def check_result(
     if overall == 10:
         if items["blocking"]:
             raise NoScore("overall", TEN_WITH_BLOCKING)
+        for e in items["improvements"]:
+            if e.get("about") in SERIOUS:
+                raise NoScore(f"item {e['id']}", TEN_WITH_SERIOUS)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
         part = read == "part" or (mode == "full" and read != "full")
@@ -289,6 +319,18 @@ def open_ids(st, judge):
         for key, item in st["items"].items()
         if key.partition(":")[0] in mine and item["open"]
     }
+
+
+def open_abouts(st, judge):
+    """{open id of this judge: what the item is about}; None in an old loop."""
+    if not new_loop(st):
+        return None
+    out = {}
+    for key, item in st["items"].items():
+        role, _, bare = key.partition(":")
+        if role in covers(judge) and item["open"]:
+            out[key if is_combined(judge) else bare] = item["about"]
+    return out
 
 
 # Items and the Fix list -------------------------------------------------------
@@ -419,9 +461,14 @@ def item_pr(item, field, prs):
     return item["pr"]
 
 
-def item_line(key, item):
+def item_line(key, item, accepted=False):
+    """The Fix line of an item; accepted: the user took the work with it."""
     role, _, item_id = key.partition(":")
     on = f" on #{item['pr']}" if "pr" in item else ""
+    if item.get("about") in SERIOUS:
+        on += f", {item['about']}"
+    if accepted:
+        on += ", accepted"
     line = (
         f"  [{role} {item_id}{on}] {field_text(item['problem'])} | evidence: "
         f"{field_text(item['evidence'])} | fix: {field_text(item['fix'])}"
@@ -451,7 +498,7 @@ def print_items(loop, questions_since=None):
             f"  New answers: questions.md changed since round {questions_since}; read "
             "it first"
         )
-    lines += [item_line(k, it) for k, it in items]
+    lines += [item_line(k, it, is_accepted(st, k)) for k, it in items]
     if lines:
         final = st.get("final") and not st["pending"]
         finished = st["outcome"] not in UNFINISHED or final
@@ -580,7 +627,83 @@ ABANDONED = (
 )
 
 
+ACCEPT_WAY = "accept or abandon"
+
+
+def accept_asks(st):
+    """True when accept needs --user-ok: in a `blocked` or `spent` loop, while a
+    serious item is open and while T3 was called and has not read."""
+    stopped = st["outcome"] in ("blocked", "spent")
+    return new_loop(st) and bool(stopped or t3_unread(st) or serious_open(st))
+
+
+def name_ok(st, text):
+    """A text that offers "accept or abandon", with the --user-ok accept needs."""
+    if not accept_asks(st):
+        return text
+    return text.replace(ACCEPT_WAY, "accept --user-ok or abandon")
+
+
+def t3_left(st):
+    """True when the loop stopped before T3, first called after the last round,
+    could read."""
+    return st["outcome"] in ("blocked", "spent") and t3_unread(st)
+
+
+def waiting_words(st):
+    """(the reason, the ways on) of a new loop that waits for the user
+    (references/last-round.md)."""
+    n, held = len(st["rounds"]), len(serious_open(st))
+    stop = stop_now(st)
+    unread = "T3 has a case and no round is left"
+    if stop:
+        reason = (
+            f"stopped early by {stop['rule']} after round {n}; the fixes since are "
+            "not judged"
+        )
+        ways = "resume --note to go on with the rounds left, accept or abandon"
+        unread = T3_WAITS
+    elif held:
+        reason = (
+            f"{count(held, 'item')} {SERIOUS_WORDS}, or blocking, "
+            f"{'is' if held == 1 else 'are'} left "
+            "after the last round"
+        )
+        ways = "resume --rounds N, accept or abandon"
+    elif t3_left(st):
+        return unread, "resume --rounds 1 to let it read, accept or abandon"
+    elif st.get("held"):
+        reason = f"plan.md changed since round {n} and no round is left"
+        ways = "resume --rounds 1 to judge the change, accept or abandon"
+    else:
+        rest = open_counts(st)[0]
+        reason = "every item is settled"
+        if rest:
+            reason = (
+                "every blocking, correctness, security and money item is settled; "
+                f"{count(rest, 'other item')} {'is' if rest == 1 else 'are'} left"
+            )
+        ways = "accept --user-ok, resume --rounds N or abandon"
+    if t3_left(st):
+        reason += f"; {unread}"
+    return reason, ways
+
+
+def accept_reason(st):
+    """Why accept needs the user's yes, when it is not a serious item alone."""
+    if st["outcome"] == "blocked":
+        return waiting_words(st)[0]
+    reasons = ["the token budget is reached"] if st["outcome"] == "spent" else []
+    return "; ".join(reasons + [T3_WAITS] * t3_unread(st))
+
+
 def blocked_line(st):
+    if new_loop(st):
+        reason, ways = waiting_words(st)
+        return (
+            f"STOP: {reason}. Next: ask the user (the skill's options for blocked); "
+            f"then loop.py {ways}."
+        )
     stop = stop_now(st)
     if not stop:
         return BLOCKED
@@ -595,6 +718,48 @@ def blocked_line(st):
 def open_counts(st):
     items = [it for it in st["items"].values() if effective_open(it)]
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
+
+
+def is_accepted(st, key):
+    """True while an open item is what the user took with the work: raised again
+    as blocking, or about another serious thing, it is open again."""
+    took, item = (st.get("accepted_open") or {}).get(key), st["items"].get(key)
+    if not took or not item or not effective_open(item):
+        return False
+    if item["kind"] == "blocking" and took["kind"] != "blocking":
+        return False
+    return item["about"] == "other" or item["about"] == took["about"]
+
+
+def serious_items(st):
+    """The keys of the open items that are blocking or about correctness, security
+    or money; in a loop of schema 1 the blocking ones."""
+    return [
+        key
+        for key, item in ordered_open(st)
+        if item["kind"] == "blocking" or item.get("about") in SERIOUS
+    ]
+
+
+def serious_open(st):
+    """The serious items that wait for the user: open and not accepted."""
+    return [key for key in serious_items(st) if not is_accepted(st, key)]
+
+
+def open_words(st, blocking):
+    """The words after a count of open items; only a loop that stopped for the user
+    says that they wait."""
+    text = f"{blocking} blocking"
+    if new_loop(st):
+        held = serious_open(st)
+        n = len(held)
+        if st["outcome"] in ("open", "stalled", "abandoned"):
+            if not n:
+                return "none serious"
+            b = sum(1 for key in held if st["items"][key]["kind"] == "blocking")
+            return f"{n} serious, {f'{b} of them' if b else 'none'} blocking"
+        text += f", {n} {'waits' if n == 1 else 'wait'} for the user"
+    return text
 
 
 def after_next(st):
@@ -645,7 +810,7 @@ def accepted_line(st):
     k, b = open_counts(st)
     return (
         f"Accepted: by the user in round {len(st['rounds'])} of {st['budget']} with "
-        f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st)}"
+        f"{count(k, 'item')} left ({open_words(st, b)}). Next: {leftovers_next(st)}"
     )
 
 
@@ -661,14 +826,16 @@ def skipped_line(st):
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
+    if outcome == "blocked" and new_loop(loop.st):
+        return Exit(3, closing_line(loop))
     if outcome == "blocked" and stop_now(loop.st):
         return Exit(3, blocked_line(loop.st))
     if outcome == "stalled":
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
-        return Exit(3, USER_WAIT)
+        return Exit(3, name_ok(loop.st, USER_WAIT))
     if outcome == "spent":
-        return Exit(3, spent_line(loop.st))
+        return Exit(3, name_ok(loop.st, spent_line(loop.st)))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
@@ -693,6 +860,7 @@ def closing_line(loop):
             "stalled": STALLED,
             "ask": ASK,
         }[st["outcome"]]
+    line = name_ok(st, line)
     if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
         # The owner's items still wait behind whatever else stopped the loop.
         head, sep, tail = line.partition(" Next: ")
