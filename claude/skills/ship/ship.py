@@ -2,9 +2,13 @@
 """Finish a pull request you opened: test record, CI wait, gated merge.
 
   ship.py status [--json] [--exit-zero]    every merge gate and why it holds or not
+  ship.py prepare                          before the test: keep docs/uat/ out of
+                                           git, print where the reports go
   ship.py record --result pass|fail ...    store one round of the acceptance test
   ship.py wait [--timeout S] [--grace S]   return when CI on the head commit is done
   ship.py merge [--dry-run] [--stay]       check the gates, wait for CI, merge
+  ship.py park --reason TEXT [--open ID]   stop for the owner: label the pull
+                                           request, open an issue for the owner
   ship.py green [--base B]                 did the latest CI run on base and head pass
   ship.py combined [--release B]           merge the open stack locally and check it
 
@@ -20,6 +24,8 @@ Standard library only. Needs git and a signed-in gh.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import math
 import os
@@ -42,9 +48,17 @@ try:
         open_pr,
     )
     from ship_checks import ci_workflow, current_criteria
+    from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_combined import cmd_combined
     from ship_gates import *
+    from ship_judged import clean
     from ship_links import after_merge
+    from ship_open_work import (
+        park,
+        park_judge_stop,
+        parked_refusal,
+        waiting,
+    )
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -105,43 +119,71 @@ def report(repo, pr, gates):
 def cmd_status(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks, args.base or "")
+    numbers, lines, error = waiting(repo, pr)
     if args.json:
-        print(json.dumps(report(repo, pr, gates), indent=2))
+        found = {"waiting": numbers, "waiting_error": error}
+        print(json.dumps({**report(repo, pr, gates), **found}, indent=2))
     else:
-        print(render(repo, pr, gates))
+        print("\n".join([*lines, render(repo, pr, gates)]))
     return 0 if args.exit_zero else verdict(gates)
+
+
+def cmd_prepare(args, repo):
+    """Before the acceptance test: keep docs/uat/ out of git, say where to write.
+
+    `status` changes nothing in the repository, so this is the step that adds
+    the exclude line before the tester writes its first file.
+    """
+    problem = ensure_ignored(repo)
+    if problem:
+        problem = f"{problem}. Add the line docs/uat/ to .git/info/exclude by hand"
+    stem = repo.record_file.with_suffix("").relative_to(repo.root).as_posix()
+    try:
+        (repo.root / stem).mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        problem = (
+            problem or f"could not make the folder {stem}/: {why}. Make it by hand"
+        )
+    print(f"Report: {stem}.md")
+    print(f"Screenshots: {stem}/")
+    if problem:
+        print(f"Not ready: {problem}.")
+        return EXIT_FAIL
+    print("docs/uat/ is kept out of git.")
+    return 0
 
 
 # ---------------------------------------------------------------- CI wait
 
 
-def grace_seconds(args, repo):
+def grace_seconds(args, repo, base=None):
+    """How long to wait for the first check of a pull request into `base`.
+
+    No time where no workflow runs for it, or where --allow-no-checks says none
+    runs for this change: a check that does show up is still waited for.
+    """
     if args.grace is not None:
         return args.grace
-    return FIRST_CHECK if repo.has_workflows() else 0
-
-
-def ran_checks(pr):
-    """The checks that ran on the pull request; a skipped one did not."""
-    return [
-        item
-        for item in pr.get("statusCheckRollup") or []
-        if (item.get("conclusion") or item.get("state") or "").upper() != "SKIPPED"
-    ]
+    if getattr(args, "allow_no_checks", False):
+        return 0
+    return FIRST_CHECK if repo.expects_checks(base) else 0
 
 
 def settle_seconds(args, repo, pr):
     """How long a draft has to stay mergeable after it is marked ready.
 
     A workflow can skip a draft and start when it is marked ready. Where one
-    says so, or where no check has really run on the head yet, the first check
-    gets as long to show up as it gets in `wait`.
+    says so, or where no check has really run on the head yet and a workflow
+    here runs on pull requests, the first check gets as long to show up as it
+    gets in `wait`. A push workflow does not start then.
     """
     if args.settle is not None:
         return args.settle
-    expected = repo.expects_checks() and not args.allow_no_checks
+    base = pr.get("baseRefName")
+    expected = repo.runs_on_prs(base) and not args.allow_no_checks
     if repo.starts_on_ready() or (expected and not ran_checks(pr)):
-        return max(SETTLE, grace_seconds(args, repo))
+        return max(SETTLE, grace_seconds(args, repo, base))
     return SETTLE
 
 
@@ -151,38 +193,62 @@ def nap(step, waited, *limits):
     time.sleep(max(0.01, min([step, *left])))
 
 
-def wait_for_ci(repo, timeout, grace, no_checks_ok=False):
+def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     """Poll until every check on the local HEAD has finished.
 
     Returns (ci gate, pull request). `grace` is how long to wait for the first
-    check to show up, and for GitHub to see a push, before judging. No check
-    at all is a failure when a workflow here runs on pull requests, unless
-    the caller says that none of them runs for this change.
+    check to show up, and for GitHub to see a push, before judging; None takes
+    the default for the pull request's base, no time where no check is
+    expected, but still SETTLE seconds for GitHub to show the push. No check
+    at all is a failure when a workflow here runs on pull requests or on
+    pushes to this branch, unless the caller says that none of them runs for
+    this change. A head commit that asks GitHub to skip the workflows fails at
+    once: no check will come. A draft whose checks were all skipped gets the
+    gate status shows: a check is still to come once it is marked ready.
     """
-    expected = repo.expects_checks() and not no_checks_ok
+    expected = None
+    floor = SETTLE if grace is None else 0
+    skip = ""
     start = time.monotonic()
     shown = ""
     while True:
         pr = repo.pr()
         if pr is None or pr.get("state") != "OPEN":
             return gate("ci", "fail", f"no open pull request for {repo.branch}"), pr
+        if expected is None:  # the base is known from the first answer on
+            base = pr.get("baseRefName")
+            expected = repo.expects_checks(base) and not no_checks_ok
+            skip = skip_for(repo, repo.head, base) if expected else ""
+            prs = repo.runs_on_prs(base) and not no_checks_ok
+            if grace is None:
+                grace = FIRST_CHECK if expected else 0
         waited = time.monotonic() - start
         seen = pr.get("headRefOid") == repo.head
         passed, failed, pending = sort_checks(
             pr.get("statusCheckRollup") if seen else []
         )
         if failed or (seen and passed and not pending):
-            return ci_gate(pr), pr
+            return ci_gate(pr, skip=skip, prs=prs), pr
+        if seen and not pending and skip:  # no check is to come
+            return gate("ci", "fail", skip_detail(skip, repo.head)), pr
         if seen and not pending and waited >= grace:
             if expected:
                 detail = (
-                    f"no check has shown up after {int(waited)} s, and workflows "
-                    "here run on pull requests: look at the Actions tab; when "
-                    "none of them runs for this change, add --allow-no-checks"
+                    f"no check has shown up after {int(waited)} s, and {RUNS_HERE}: "
+                    "look at the Actions tab; when none of them runs for this "
+                    "change, add --allow-no-checks"
                 )
                 return gate("ci", "fail", detail), pr
-            return ci_gate(pr), pr
-        if not seen and waited >= grace:
+            why = (
+                "--allow-no-checks says none runs for this change"
+                if no_checks_ok
+                else "no workflow here runs on pull requests or on pushes to "
+                "this branch"
+            )
+            return gate(
+                "ci", "pass", f"no CI checks on this pull request, and {why}"
+            ), pr
+        if not seen and waited >= max(grace, floor):
             detail = (
                 f"the pull request's head is {short(pr.get('headRefOid'))}, "
                 f"local HEAD is {short(repo.head)}: push first"
@@ -199,14 +265,13 @@ def wait_for_ci(repo, timeout, grace, no_checks_ok=False):
         else:
             line = "waiting for GitHub to show the pushed commit"
         if line != shown:
-            print(line, file=sys.stderr, flush=True)
+            progress(line)
             shown = line
-        nap(poll_seconds(), waited, timeout, *(() if pending else (grace,)))
+        nap(poll_seconds(), waited, timeout, *(() if pending else (grace, floor)))
 
 
 def cmd_wait(args, repo):
-    grace = grace_seconds(args, repo)
-    ci, _ = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
+    ci, _ = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
     print(f"CI {WORD[ci['state']]}: {ci['detail']}")
     for hint in ci["hints"]:
         print(f"  {hint}")
@@ -331,16 +396,16 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
                 if marked and expected and not ran_checks(pr):
                     detail = (
                         f"no check ran on #{number} in the {int(waited)} s after "
-                        "it was marked ready, and workflows here run on pull "
-                        "requests: look at the Actions tab; when none of them "
-                        "runs for this change, add --allow-no-checks"
+                        f"it was marked ready, and {RUNS_ON_PRS}: look at the "
+                        "Actions tab; when none of them runs for this change, "
+                        "add --allow-no-checks"
                     )
                     return gate("ci", "fail", detail)
                 return None
             if settle >= 1:
                 line = f"watching #{number} for {settle:g} s before the merge"
         if line != shown:
-            print(line, file=sys.stderr, flush=True)
+            progress(line)
             shown = line
         nap(step, waited, limit)
 
@@ -367,9 +432,11 @@ def update_base(repo, base):
 
 
 def refusal(gates):
-    """The last line when a gate does not hold and nothing was changed."""
+    """The last line when a gate prevents a merge."""
     bad = [g for g in gates if g["state"] in ("fail", "pending")] or gates
-    first = next((g for g in bad if g["stop"]), bad[0])
+    # A judge loop still running names its folder first: it will change the head.
+    running = [g for g in bad if g.get("running")]
+    first = next((g for g in bad if g["stop"]), (running or bad)[0])
     rest = ", ".join(g["gate"] for g in bad if g is not first)
     also = f" Also not holding: {rest}." if rest else ""
     line = f"{first['gate']}: {first['detail'].rstrip('.')}.{also}"
@@ -384,8 +451,12 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr):
-    """Every gate holds: mark ready, watch, merge. The outcome is the last line."""
+def finish(args, repo, pr, head_due=False):
+    """Every gate holds: mark ready, watch, merge. The outcome is the last line.
+
+    `head_due`: the CI run on the head only starts once the draft is ready, so
+    the green gate still has to read it after the watch.
+    """
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
     method, subject, problem = merge_plan(repo, pr, args)
@@ -410,7 +481,9 @@ def finish(args, repo, pr):
             print(f"Not merged: gh pr ready failed: {why}.")
             return EXIT_TOOL
         undrafted = f" #{number} is no longer a draft."
-    expected = repo.expects_checks() and not args.allow_no_checks
+    # Marking the draft ready starts a run only where a workflow runs on pull
+    # requests: only there must a check have run by the end of the watch.
+    expected = repo.runs_on_prs(base) and not args.allow_no_checks
     problem = watch(repo, number, args.timeout, settle, draft, expected)
     if problem:
         for hint in problem["hints"]:
@@ -424,6 +497,8 @@ def finish(args, repo, pr):
         return EXIT_FAIL
     # The base may have moved while the pull request was watched.
     again = base_gate(repo, pr)
+    if again["state"] == "pass" and head_due:
+        again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
     if again["state"] != "pass":
         for hint in again["hints"]:
             print(f"  {hint}")
@@ -453,27 +528,37 @@ def cmd_merge(args, repo):
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
-        grace = grace_seconds(args, repo)
-        ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
+        ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
         pr = seen or pr
+        if ci.get("coming"):
+            # Only skipped checks on a draft: go on to mark it ready, which
+            # starts the check that is to come, and say so.
+            ci = {**ci, "state": "pass", "detail": ci["ready"]}
         if ci["state"] == "pass":
             # The base may have moved while the checks ran: check it again, and
-            # CI on the head has to have passed as well as on the base.
+            # CI on the head has to have passed as well as on the base; on a
+            # draft whose jobs were all skipped, finish checks the head's run.
             base = pr.get("baseRefName") or ""
-            head = pr.get("headRefName") or ""
+            head = (pr.get("headRefName") or "", pr.get("headRefOid") or "")
             fresh = (
                 base_gate(repo, pr),
-                green_gate(repo, base, head, pr.get("headRefOid") or ""),
+                green_gate(repo, base, *(() if ci.get("coming") else head)),
             )
             by_name = {g["gate"]: g for g in fresh}
             before_ci = [by_name.get(g["gate"], g) for g in before_ci]
         gates = [*before_ci, ci]
+    if args.dry_run and gates[-1].get("coming"):
+        # As the real merge does: marking the draft ready starts the check.
+        gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
     if code:
+        if code == EXIT_STOP and not args.dry_run:
+            for line in park_judge_stop(repo, pr, gates):
+                print(line)
         print(refusal(gates))
         return code
-    return finish(args, repo, pr)
+    return finish(args, repo, pr, bool(gates[-1].get("coming")))
 
 
 # ---------------------------------------------------------------- entry
@@ -501,6 +586,10 @@ def build_parser():
     status = sub.add_parser("status", help="show every merge gate")
     status.add_argument("--json", action="store_true", help="machine-readable")
     status.add_argument("--exit-zero", action="store_true", help="always exit 0")
+    sub.add_parser(
+        "prepare",
+        help="before the test: keep docs/uat/ out of git, print where the reports go",
+    )
     record = sub.add_parser("record", help="store one round of the acceptance test")
     record.add_argument("--result", required=True, choices=("pass", "fail"))
     record.add_argument(
@@ -578,7 +667,8 @@ def build_parser():
             default=None,
             metavar="S",
             help="how long to wait for the first check to show up "
-            f"(default {FIRST_CHECK} with workflows in the repository, else 0)",
+            f"(default {FIRST_CHECK} where {RUNS_HERE} and --allow-no-checks "
+            "is not given, else 0)",
         )
     for cmd in (status, wait, merge):
         cmd.add_argument(
@@ -599,14 +689,25 @@ def build_parser():
         default=None,
         metavar="S",
         help="how long a draft has to stay mergeable after it is marked ready "
-        f"(default {SETTLE}; as --grace where a check is still to come)",
+        f"(default {SETTLE}; where a check is still to come, the --grace time "
+        "when that is longer)",
+    )
+    park = sub.add_parser(
+        "park",
+        help="stop for the owner: label the pull request needs-owner and open an "
+        "issue that names what is stuck",
+    )
+    park.add_argument("--reason", required=True, help="one line: what waits")
+    park.add_argument(
+        "--open", nargs="*", default=[], metavar="ID", help="the findings it holds"
     )
     return parser
 
 
 def cmd_record_current(args, repo):
-    """Record a round; a pass only while the branch contains its base, CI on
-    the base is green, and with the acceptance criteria it was tested against."""
+    """Record a round: a pass only while the tester's report has no parked
+    finding, the branch contains its base, CI on the base is green, and with
+    the acceptance criteria it was tested against. A stop goes to the owner."""
     asked = args.base or ""
 
     def green():
@@ -622,13 +723,36 @@ def cmd_record_current(args, repo):
             return [], ""
         return current_criteria(repo, pr)
 
-    return cmd_record(
-        args,
-        repo,
-        behind=lambda: behind_refusal(repo, asked),
-        green=green,
-        criteria=criteria,
-    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cmd_record(
+            args,
+            repo,
+            behind=lambda: parked_refusal(repo) or behind_refusal(repo, asked),
+            green=green,
+            criteria=criteria,
+        )
+    lines = out.getvalue().splitlines()
+    if code == EXIT_STOP:
+        # The STOP line stays last: the agent reads it as the answer.
+        try:
+            rounds = load_record(repo.record_file)["rounds"]
+            found = [f for f in rounds[-1].get("open") or [] if isinstance(f, str)]
+            lines[-1:-1] = park(repo, stop_reason(rounds), found)
+        except Exception as exc:  # the STOP line must still be printed
+            why = clean(str(exc) or type(exc).__name__, 200)
+            lines[-1:-1] = [f"Could not hand the stop to the owner: {why}"]
+    for line in lines:
+        print(line)
+    return code
+
+
+def cmd_park(args, repo):
+    """Stop for the owner: a product decision the criteria do not settle."""
+    for line in park(repo, args.reason, args.open):
+        print(line)
+    print(f"STOP: {clean(args.reason).rstrip('.')}. Ask the user.")
+    return EXIT_STOP
 
 
 def fetch_base(repo, base):
@@ -673,9 +797,11 @@ def cmd_green(args, repo):
 
 COMMANDS = {
     "status": cmd_status,
+    "prepare": cmd_prepare,
     "record": cmd_record_current,
     "wait": cmd_wait,
     "merge": cmd_merge,
+    "park": cmd_park,
     "green": cmd_green,
     "combined": cmd_combined,
 }
@@ -684,8 +810,9 @@ COMMANDS = {
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cmd == "record":
+    if args.cmd in ("record", "park"):
         args.open = finding_ids(args.open)
+    if args.cmd == "record":
         if args.result == "pass" and args.open:
             parser.error("a passed round has no open findings; record it as fail")
         if args.result == "fail" and not args.open:

@@ -229,7 +229,7 @@ def test_linked_names_the_release_pull_request_that_closes_the_issue(sb):
         "request #12 (feat/2-base -> main) will: ship adds the `Closes` lines to it "
         "after the merge",
     )
-    asked = sb.calls("pr list")[-1]
+    asked = [row for row in sb.calls("pr list") if "--head" in row][-1]
     assert "--base" not in asked
     assert asked[asked.index("--head") + 1] == TEAM
     assert asked[asked.index("--state") + 1] == "open"

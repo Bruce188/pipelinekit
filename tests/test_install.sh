@@ -638,7 +638,7 @@ grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *)" "$KH/sk
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
 fi
-grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py status*), Bash(python3 $KH/skills/judge-loop/loop.py skip *)" "$KH/skills/ship/SKILL.md" ||
+grep -qF "Bash(python3 $KH/skills/judge-loop/loop.py status *), Bash(python3 $KH/skills/judge-loop/loop.py skip *)" "$KH/skills/ship/SKILL.md" ||
   { echo "test_install: the ship skill does not name loop.py in this home" >&2; exit 1; }
 grep -qF "python3 $KH/skills/judge-loop/loop.py <command>" "$KH/skills/ship/SKILL.md" ||
   { echo "test_install: the ship skill's command form names another home" >&2; exit 1; }
@@ -654,6 +654,32 @@ fi
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
 # Its path rules name it by its place below HOME.
 rules_name "$KH" \~/kit-home
+
+# The kit and ship skills pre-approve their helper by the folder Claude Code
+# loads the skill from (${CLAUDE_SKILL_DIR}), so no home needs a rewrite: in
+# both homes the rules are the kit's own, and the skill's first command, filled
+# in the way Claude Code fills it in, runs the installed helper.
+# shellcheck disable=SC2016 # a literal backtick and ${CLAUDE_SKILL_DIR}
+run_preload() { # run_preload <home> <skill>: the skill's !`...` line
+  local line
+  line="$(sed -n 's/^!`\(.*\)`$/\1/p' "$1/skills/$2/SKILL.md")"
+  [[ -n "$line" ]] || { echo "test_install: no load command in the $2 skill" >&2; exit 1; }
+  (cd "$T" && CLAUDE_HOME="$1" bash -c "${line//'${CLAUDE_SKILL_DIR}'/$1/skills/$2}")
+}
+for h in "$CLAUDE_HOME" "$KH"; do
+  # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
+  grep -qxF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/check.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/update.py" plan)' "$h/skills/kit/SKILL.md" ||
+    { echo "test_install: the kit skill's rules changed in $h" >&2; exit 1; }
+  # shellcheck disable=SC2016
+  grep -qF 'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), ' "$h/skills/ship/SKILL.md" ||
+    { echo "test_install: the ship skill's rule for ship.py changed in $h" >&2; exit 1; }
+  out="$(run_preload "$h" kit)"
+  grep -q '^Result: ' <<<"$out" ||
+    { echo "test_install: the kit skill's first command gave no report in $h" >&2; exit 1; }
+  out="$(run_preload "$h" ship)"
+  grep -q 'not inside a git repository' <<<"$out" ||
+    { echo "test_install: the ship skill's first command did not run ship.py in $h" >&2; exit 1; }
+done
 
 # A home the skills' Bash command patterns cannot hold (a space), or a
 # relative one: refused with one line before anything is created.
@@ -673,6 +699,15 @@ HOME="$SU" CLAUDE_HOME="$SU/.claude" GIT_CONFIG_GLOBAL="$SU/.gitconfig" XDG_CONF
   bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/space.out" 2>&1 &&
   HOME="$SU" CLAUDE_HOME="$SU/.claude" bash "$REPO_ROOT/scripts/verify.sh" >>"$T/space.out" 2>&1 ||
   { echo "test_install: the install or verify failed in a HOME with a space" >&2; cat "$T/space.out" >&2; exit 1; }
+# The kit and ship skills' first commands quote their folder, so they run the
+# installed helper in this home too.
+(
+  export HOME="$SU"
+  grep -q '^Result: ' <<<"$(run_preload "$SU/.claude" kit)" ||
+    { echo "test_install: the kit skill's first command gave no report in a HOME with a space" >&2; exit 1; }
+  grep -q 'not inside a git repository' <<<"$(run_preload "$SU/.claude" ship)" ||
+    { echo "test_install: the ship skill's first command did not run ship.py in a HOME with a space" >&2; exit 1; }
+)
 
 # A home outside HOME: its path rules name it from the root (//).
 # Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
@@ -777,7 +812,7 @@ if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh
 fi
 grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *)" "$KB/skills/judge-loop/SKILL.md" ||
   { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
-grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status*), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
+grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
   { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 
 echo "test_install: PASS"

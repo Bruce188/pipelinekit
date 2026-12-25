@@ -1,10 +1,12 @@
 """ship.py against a fake gh and a throwaway repository with a bare origin."""
 
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from ship_fixtures import (
@@ -212,10 +214,55 @@ def test_opt_out_in_other_places(sb):
         assert done.returncode == 0, word
 
 
+def test_a_base_claude_md_over_the_limit_stops_the_policy_gate(sb):
+    big = "Merges: ask first\n" + "x" * (1024 * 1024) + "\n"
+    sb.change("CLAUDE.md", big, "# Project\n")
+    policy = gates(sb.ship("status", "--json"))["policy"]
+    assert policy["state"] == "fail", policy
+    assert policy["detail"].startswith("cannot read CLAUDE.md on main (larger than")
+
+
 def test_a_sentence_about_the_opt_out_does_not_opt_out(sb):
     text = "- A project turns this off with the line `Merges: ask first`.\n"
     (sb.work / "CLAUDE.md").write_text(text)
     assert gates(sb.ship("status", "--json"))["policy"]["state"] == "pass"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+def test_a_named_pipe_as_the_user_level_claude_md_is_named_not_waited_on(sb):
+    sb.passed()
+    home = Path(sb.env["CLAUDE_HOME"])
+    home.mkdir()
+    os.mkfifo(home / "CLAUDE.md")
+    policy = gates(sb.ship("status", "--json", timeout=20))["policy"]
+    assert policy["state"] == "fail", policy
+    assert policy["detail"].startswith("cannot read $CLAUDE_HOME/CLAUDE.md"), policy
+    assert "named pipe" in policy["detail"]
+    done = sb.ship("merge", "--grace", "0", "--timeout", "1", timeout=20)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert sb.calls("pr merge") == [] and sb.calls("pr ready") == []
+    # The judged gate cannot see a `Judge loop: off` line in it either.
+    assert last_line(done) == (
+        f"STOP: policy: {policy['detail']}. Also not holding: judged. Ask the user."
+    )
+
+
+def test_a_project_claude_md_that_is_a_folder_is_named(sb):
+    sb.passed()
+    (sb.work / "CLAUDE.local.md").mkdir()
+    policy = gates(sb.ship("status", "--json", timeout=20))["policy"]
+    assert policy["state"] == "fail", policy
+    assert policy["detail"].startswith("cannot read CLAUDE.local.md (a folder"), policy
+
+
+def test_a_linked_user_level_claude_md_is_still_read(sb):
+    sb.passed()
+    home = Path(sb.env["CLAUDE_HOME"])
+    home.mkdir()
+    real = home.parent / "dotfiles-claude.md"
+    real.write_text("Merges: ask first\n")
+    (home / "CLAUDE.md").symlink_to(real)
+    assert "user-level" in refused(sb, "policy", 3).stdout
 
 
 # ---------------------------------------------------------------- merge
@@ -406,6 +453,70 @@ def test_record_writes_the_round_and_keeps_it_out_of_commits(sb):
     assert sb.git("status", "--porcelain") == ""
 
 
+def exclude_bytes(sb):
+    path = sb.work / ".git/info/exclude"
+    return path.read_bytes() if path.exists() else None
+
+
+def write_report(sb):
+    (sb.work / "docs/uat/feat-1-thing").mkdir(parents=True, exist_ok=True)
+    (sb.work / "docs/uat/feat-1-thing.md").write_text("# Report\n")
+    (sb.work / "docs/uat/feat-1-thing/home.png").write_bytes(b"png")
+
+
+def test_prepare_keeps_the_report_out_of_git_status_before_the_first_record(sb):
+    done = sb.ship("prepare")
+    assert done.returncode == 0, done.stderr
+    assert "Report: docs/uat/feat-1-thing.md" in done.stdout
+    assert "Screenshots: docs/uat/feat-1-thing/" in done.stdout
+    write_report(sb)
+    assert sb.git("status", "--porcelain") == ""
+    exclude = (sb.work / ".git/info/exclude").read_text()
+    assert exclude.count("docs/uat/") == 1
+    assert sb.ship("prepare").returncode == 0
+    assert (sb.work / ".git/info/exclude").read_text() == exclude
+    assert not (sb.fake / "calls.jsonl").exists()  # no gh call, no network
+
+
+def test_prepare_adds_no_line_where_another_rule_ignores_the_folder(sb):
+    ignore = sb.tmp / "global-ignore"
+    ignore.write_text("docs/\n")
+    (sb.tmp / "gitconfig").write_text(f"[core]\n\texcludesFile = {ignore}\n")
+    before = exclude_bytes(sb)
+    assert sb.ship("prepare").returncode == 0
+    assert exclude_bytes(sb) == before
+
+
+def test_prepare_adds_the_line_where_another_rule_ignores_only_the_record(sb):
+    exclude = sb.work / ".git/info/exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("*.json\n")
+    assert sb.ship("prepare").returncode == 0
+    write_report(sb)
+    assert sb.git("status", "--porcelain") == ""
+    assert exclude.read_text() == "*.json\ndocs/uat/\n"
+
+
+def test_prepare_says_when_it_cannot_write_the_exclude_file(sb):
+    exclude = sb.work / ".git/info/exclude"
+    exclude.unlink(missing_ok=True)
+    exclude.mkdir(parents=True)
+    done = sb.ship("prepare")
+    assert done.returncode == 1
+    assert "could not add docs/uat/ to .git/info/exclude" in done.stdout
+    assert "Report: docs/uat/feat-1-thing.md" in done.stdout
+
+
+def test_status_and_a_dry_run_change_nothing_in_the_repository(sb):
+    write_report(sb)
+    before = exclude_bytes(sb)
+    sb.ship("status")
+    sb.ship("status", "--json", "--exit-zero")
+    sb.ship("merge", "--dry-run")
+    assert exclude_bytes(sb) == before
+    assert sb.git("status", "--porcelain") == "?? docs/"
+
+
 def test_record_checks_its_arguments(sb):
     assert sb.ship("record", "--result", "pass", "--open", "F1").returncode == 2
     assert sb.ship("record", "--result", "fail").returncode == 2
@@ -490,13 +601,115 @@ def test_the_settle_time_follows_what_is_still_to_come(sb):
     sb.workflow()
     assert settle_of(sb) == "30"
     sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
-    assert settle_of(sb) == "90"
-    assert settle_of(sb, "--grace", "200") == "200"
     assert settle_of(sb, "--allow-no-checks") == "30"
-    assert settle_of(sb, "--settle", "5") == "5"
     sb.state()
     sb.workflow("on:\n  pull_request:\n    types: [opened, ready_for_review]\n")
     assert settle_of(sb) == "90"
+
+
+def test_the_settle_time_after_a_skipped_check_is_the_grace_time_when_longer():
+    pr = {"isDraft": True, "statusCheckRollup": [check("lint", "SKIPPED")]}
+    repo = SimpleNamespace(
+        expects_checks=lambda base=None: True,
+        runs_on_prs=lambda base=None: True,
+        starts_on_ready=lambda: False,
+    )
+
+    def settle(*argv):
+        args = ship.build_parser().parse_args(["merge", *argv])
+        return ship.settle_seconds(args, repo, pr)
+
+    assert settle() == 90
+    assert settle("--grace", "200") == 200
+    assert settle("--grace", "5") == 30
+    assert settle("--allow-no-checks") == 30
+    assert settle("--settle", "5") == 5
+
+
+def test_allow_no_checks_does_not_wait_for_a_first_check():
+    repo = SimpleNamespace(expects_checks=lambda base=None: True)
+
+    def grace(*argv):
+        return ship.grace_seconds(ship.build_parser().parse_args(argv), repo)
+
+    for cmd in ("wait", "merge"):
+        assert grace(cmd) == 90
+        assert grace(cmd, "--allow-no-checks") == 0
+        assert grace(cmd, "--allow-no-checks", "--grace", "20") == 20
+
+
+def test_status_and_a_dry_run_say_a_check_is_still_to_come(sb):
+    sb.workflow()
+    sb.passed()
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
+    done = sb.ship("status", "--json")
+    ci = gates(done)["ci"]
+    assert done.returncode == 1 and ci["state"] == "pending", ci
+    assert "a check is still to come" in ci["detail"] and "lint" in ci["detail"]
+    assert "Result: not ready (ci)" in sb.ship("status").stdout
+    # As the real merge: marking the draft ready starts the check it waits for.
+    done = sb.ship("merge", "--dry-run")
+    assert done.returncode == 0, done.stdout
+    assert "then run: gh pr merge 7" in last_line(done)
+    [row] = [row for row in done.stdout.splitlines() if " ci " in row]
+    assert row.split()[0] == "ok" and "merge marks it ready next" in row, row
+    assert sb.calls("pr ready") == [] and sb.calls("pr merge") == []
+    allowed = sb.ship("status", "--json", "--allow-no-checks")
+    assert gates(allowed)["ci"]["state"] == "pass"
+    sb.state(
+        pr=sb.pr(
+            isDraft=False,
+            mergeStateStatus="CLEAN",
+            statusCheckRollup=[check("lint", "SKIPPED")],
+        )
+    )
+    assert gates(sb.ship("status", "--json"))["ci"]["state"] == "pass"
+
+
+def test_a_skipped_draft_is_not_pending_where_only_a_push_workflow_runs(sb):
+    # Marking the draft ready starts no push run: no check is to come.
+    sb.workflow("on: [push]\n")
+    sb.passed()
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
+    ci = gates(sb.ship("status", "--json"))["ci"]
+    assert ci["state"] == "pass" and "still to come" not in ci["detail"], ci
+
+
+def test_merge_takes_a_check_that_comes_after_the_skipped_one(sb):
+    sb.workflow()
+    sb.passed()
+    sb.state(
+        pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]),
+        after_ready_sequence=[{}, {"statusCheckRollup": [check("lint")]}],
+    )
+    done = sb.ship("merge")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(sb.calls("pr merge")) == 1
+    # The gate table says what status says: the check is still to come.
+    [ci] = [row for row in done.stdout.splitlines() if " ci " in row]
+    assert "a check is still to come" in ci and "none failed" not in ci, ci
+
+
+def test_the_gate_table_comes_before_the_watch_line_through_a_pipe(sb):
+    sb.passed()
+    done = subprocess.run(
+        [sys.executable, str(SHIP), "merge", "--settle", "1"],
+        cwd=sb.work,
+        env=sb.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    out = done.stdout
+    assert done.returncode == 0, out
+    table, watch, merged = (
+        out.index("Result: ready to merge"),
+        out.index("watching #7 for 1 s"),
+        out.index("Merged #7"),
+    )
+    assert table < watch < merged, out
 
 
 def test_merge_waits_for_a_check_that_starts_when_marked_ready(sb):
@@ -688,6 +901,13 @@ OPT_OUTS = [
     "Merges: never",
     "Merges: manual",
     "<!-- pipelinekit: Merges: ask first -->",
+    '"Merges: ask first"',
+    "'Merges: ask first'",
+    "\u201cMerges: ask first\u201d",
+    '- "Merges: ask first".',
+    "> \u2018Merges: ask first\u2019",
+    # A sentence that starts with the line counts, as the components page says.
+    "Merges: ask first is what we want.",
 ]
 NOT_OPT_OUTS = [
     "To turn this off, add `Merges: ask first` to this file.",
@@ -777,6 +997,7 @@ def test_no_check_is_not_a_pass_when_workflows_run_on_pull_requests(sb):
     done = sb.ship("wait", "--grace", "0")
     assert done.returncode == 1 and "no check has shown up" in done.stdout
     assert sb.ship("wait", "--grace", "0", "--allow-no-checks").returncode == 0
+    assert sb.ship("wait", "--allow-no-checks", timeout=40).returncode == 0
     assert "--allow-no-checks" in refused(sb, "ci", 1).stdout
     done = sb.ship("merge", "--grace", "0", "--allow-no-checks")
     assert done.returncode == 0, done.stdout + done.stderr

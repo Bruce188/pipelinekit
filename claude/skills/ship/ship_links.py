@@ -61,12 +61,14 @@ BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
 PART = re.compile(r"(?<![\w-])(?:part[ \t]+of|refs?)(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
 # Text where GitHub acts on no keyword, whichever starts first: a fenced code
 # block (to its closing fence, or to the end when it has none), an HTML
-# comment, an inline code span (within one paragraph).
+# comment, an inline code span (within one paragraph and one list item; an
+# escaped backtick, `\``, opens none).
 HIDDEN = re.compile(
     r"^ {0,3}(?P<ticks>`{3,})[^`\n]*$(?:.*?^ {0,3}(?P=ticks)`*[ \t]*$|.*)"
     r"|^ {0,3}(?P<tildes>~{3,})[^\n]*$(?:.*?^ {0,3}(?P=tildes)~*[ \t]*$|.*)"
     r"|<!--.*?(?:-->|\Z)"
-    r"|(?<!`)(?P<span>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=span)(?!`)",
+    r"|(?<!`)(?<!(?<!\\)\\)(?P<span>`+)(?!`)"
+    r"(?:(?!\n[ \t]*\n|\n[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]).)*?(?<!`)(?P=span)(?!`)",
     re.M | re.S,
 )
 NONE_NAMED = (
@@ -104,10 +106,13 @@ def numbers(issues):
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def prose(body):
-    """The body without its code and HTML comments, where GitHub sees no keyword."""
+def prose(body, *, keep_inline=False):
+    """Drop code and HTML comments, keeping inline code for checklist text."""
     text = body if isinstance(body, str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if keep_inline:
+        # A code span can cross lines without starting a new list item.
+        return HIDDEN.sub(lambda m: m[0].replace("\n", " ") if m["span"] else " ", text)
     return HIDDEN.sub(" ", text)
 
 
@@ -191,7 +196,17 @@ def github_closes(data, name_with_owner):
 
 
 def links(repo, number):
-    """(data, error): the body of a pull request and the issues GitHub links."""
+    """(data, error): the body of a pull request and the issues GitHub links.
+
+    Read once for all the gates that need it; `after_merge` reads it afresh.
+    """
+    cache = repo.__dict__.setdefault("_links", {})
+    if str(number) not in cache:
+        cache[str(number)] = read_links(repo, number)
+    return cache[str(number)]
+
+
+def read_links(repo, number):
     rc, out, err = repo.gh(
         "pr", "view", str(number), "--json", "body,closingIssuesReferences"
     )
@@ -540,6 +555,7 @@ def after_merge(repo, pr):
     """
     number, base = pr.get("number"), pr.get("baseRefName") or ""
     head = pr.get("headRefName")
+    repo.__dict__.pop("_links", None)
     try:
         default = default_of(repo)
         data, error = links(repo, number)
