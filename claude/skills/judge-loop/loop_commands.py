@@ -48,6 +48,8 @@ def next_text(loop):
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
+        if any(score != 10 for score in st["rounds"][-1]["scores"].values()):
+            return fix_next(st)
         if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
@@ -97,6 +99,8 @@ def status_data(loop):
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
+        "waits_for_user": serious_open(st),
+        "t3_left": t3_left(st),
         "settled": [
             k
             for k, it in st["items"].items()
@@ -166,7 +170,7 @@ def cmd_status(args):
             )
     k, b = print_items(loop)
     n, sb = settled_counts(st)
-    say(f"Open items: {k} ({b} blocking); settled: {n} ({sb} blocking)")
+    say(f"Open items: {k} ({open_words(st, b)}); settled: {n} ({sb} blocking)")
     say(closed_list_line(loop))
     if st.get("scope"):
         say(scope_line(st["scope"]))
@@ -334,6 +338,19 @@ def cmd_accept(args):
             "Next: judge a round, or loop.py abandon.",
         )
     note = given(args.note, "--note")
+    held = serious_open(st) if new_loop(st) else []
+    if held and not args.user_ok:
+        for key in held:
+            say(item_line(key, st["items"][key]))
+        raise Exit(
+            3,
+            "STOP: ask the user before accepting the work with "
+            f"{count(len(held), 'open item')} {SERIOUS_WORDS}, or blocking. Next: "
+            "with their yes, the same command with --user-ok.",
+        )
+    for key in held:
+        took = {field: st["items"][key][field] for field in ("kind", "about")}
+        st.setdefault("accepted_open", {})[key] = took
     st["outcome"], st["pending"] = "accepted", {}
     add_note(st, "accept", note)
     loop.save()
@@ -372,6 +389,11 @@ def configure_note(sub):
     sub.add_argument("--note", required=True, help=NOTE_HELP)
 
 
+def configure_accept(sub):
+    configure_note(sub)
+    sub.add_argument("--user-ok", dest="user_ok", action="store_true", help=OK_HELP)
+
+
 def configure_cause(sub):
     add_which(sub)
     sub.add_argument("--note", required=True, help=CAUSE_HELP)
@@ -389,7 +411,7 @@ def configure_resume(sub):
 
 COMMANDS["diagnosed"] = (configure_cause, cmd_diagnosed)
 COMMANDS["resume"] = (configure_resume, cmd_resume)
-COMMANDS["accept"] = (configure_note, cmd_accept)
+COMMANDS["accept"] = (configure_accept, cmd_accept)
 COMMANDS["abandon"] = (configure_note, cmd_abandon)
 
 # settle -----------------------------------------------------------------------
@@ -421,10 +443,12 @@ def cmd_settle(args):
         add_note(st, "settle", f"{role} {item_id} ({what}): {note}")
         save_settlement(loop)
         raise Exit(0, f"Settled: {role} {item_id} ({what}). Next: {next_text(loop)}")
-    if item["kind"] == "blocking" and not args.user_ok:
+    if f"{args.role}:{args.id}" in serious_items(st) and not args.user_ok:
+        blocks = item["kind"] == "blocking"
+        what = "a blocking item" if blocks else f"an item {SERIOUS_WORDS}"
         raise Exit(
             3,
-            "STOP: ask the user before settling a blocking item. "
+            f"STOP: ask the user before settling {what}. "
             "Next: with their yes, the same command with --user-ok.",
         )
     note = given(args.note, "--note")
@@ -444,6 +468,9 @@ def cmd_settle(args):
     head = f"Settled: {role} {item_id} ({n} settled, {b} blocking)."
     if st["outcome"] == "open" and st["rounds"] and not st["pending"]:
         raise Exit(0, f"{head} Next: {open_next(loop)}")
+    no_round = len(st["rounds"]) >= st["budget"]
+    if st["outcome"] == "blocked" and by_cap(st) and no_round and not serious_open(st):
+        raise Exit(0, f"{head} Next: loop.py {waiting_words(st)[1]}.")
     if st["outcome"] in ("ask", "blocked"):
         raise Exit(
             0,
@@ -523,7 +550,7 @@ def cmd_leftovers(args):
     if items and not args.dir:
         say("Items left, blocking first:")
         for key, item in items:
-            say(item_line(key, item))
+            say(item_line(key, item, is_accepted(st, key)))
     listed = {key for key, _ in items}
     for entry in entries:
         if entry["issue"]:

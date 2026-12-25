@@ -52,14 +52,16 @@ def round_cost(judges, tokens_in, first) -> int:
 
 def plan_rounds(panel, n, full_final=False):
     """[(judges, first read)] of a loop of n rounds: a full panel runs the
-    combined judges after round 1, and with full_final a final round of all
-    six after them."""
+    combined judges after round 1. full_final: "last" makes the last of the n
+    rounds, from three on, a read of all six; "past" adds one after them, as a
+    loop judged to 10 may."""
     panel = list(panel)
     if n < 1:
         return []
     if set(panel) == set(FULL_PANEL) and n > 1:
-        last = [(panel, True)] if full_final else []
-        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + last
+        last = [(panel, True)] if full_final and (n > 2 or full_final == "past") else []
+        between = n - 1 - (len(last) if full_final == "last" else 0)
+        return [(panel, True)] + [(list(COMBINED), False)] * between + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 

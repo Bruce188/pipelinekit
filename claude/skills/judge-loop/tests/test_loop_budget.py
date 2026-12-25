@@ -9,6 +9,9 @@ import json
 import pytest
 from loop_fixtures import HERE, loop, scored
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 REPO = HERE.parents[3]
 GENERAL = ["general"]
 

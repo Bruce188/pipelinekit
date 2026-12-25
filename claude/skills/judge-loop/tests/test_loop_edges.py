@@ -22,6 +22,9 @@ from loop_fixtures import (
     scored,
 )
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 PATTERN = (
     "Refused: map.md line 2 has a pattern ({path}); paths are files or folders "
     "ending in /. Next: write each path as a file or a folder ending in /, then "

@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from loop_fixtures import brief_of, ends, item, loop, result
+from loop_fixtures import ONE_MORE_TAIL, brief_of, ends, item, loop, result
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 # planning ---------------------------------------------------------------------
 
@@ -156,6 +159,8 @@ def start_stack(sb):
 def test_a_stack_says_round_one_of_four(sb, flags):
     run = sb.run("start", "build", "--stack", build_stack(sb), *flags)
     assert run.code == 0, run
+    cost = next(x for x in run.lines if x.startswith("Expected cost: "))
+    assert cost.endswith(ONE_MORE_TAIL), run
     sb.criteria(text=CRITERIA)
     assert sb.state()["budget"] == 4
     run = sb.run("brief")
@@ -194,6 +199,7 @@ def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb, lines, budg
     )
 
 
+@pytest.mark.usefixtures("both")
 def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     start_stack(sb)
     blocked = result(9, blocking=[item("B1", pr=21)])  # keeps the list open
@@ -213,7 +219,7 @@ def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     run = sb.run("round")
     assert run.code == 1, run
     assert sb.state()["items"]["tests:I2"]["pr"] == 22
-    assert any(line.startswith("  [tests I2 on #22] ") for line in run.lines), run
+    assert any(line.startswith("  [tests I2 on #22") for line in run.lines), run
 
 
 def test_a_stack_starts_on_its_top_branch(sb):
@@ -366,6 +372,7 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
     ), run.last
 
 
+@pytest.mark.usefixtures("both")
 def test_a_pull_request_judged_before_shows_its_changes_since(sb):
     start_stack(sb)
     sb.judge(tens(**{ROLE: nine_on(21)}))

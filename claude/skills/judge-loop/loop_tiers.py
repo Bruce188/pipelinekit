@@ -153,8 +153,15 @@ def tier3_step(loop, results):
     why = "; ".join(reasons)
     line = f"T3: runs in round {n + 1}: {why}."
     at_ten = st["outcome"] == "done" or (st["outcome"] == "open" and st["final"])
-    # a budget end leaves items open: one more round, so T3 still runs
-    if not at_ten and st["outcome"] != "budget":
+    at_ten = at_ten and all(s == 10 for s in st["rounds"][-1]["scores"].values())
+    if by_cap(st) and n >= st["budget"]:
+        if st.get("extra"):
+            st["outcome"], st["final"] = "blocked", False
+            return f"T3: has a case and no round is left: {why}.", False
+        st["extra"] = {"round": n, "why": "t3"}
+    # a budget end leaves items open: one more round, so T3 still runs; a blocked
+    # last round of schema 2 gets it too
+    elif not at_ten and st["outcome"] != "budget":
         return line, False
     st["outcome"] = "open"
     if n >= st["budget"]:

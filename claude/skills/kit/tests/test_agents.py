@@ -442,3 +442,18 @@ def test_the_judge_answer():
     assert answer["overall"] * 2 == int(answer["overall"] * 2)
     for item in answer["blocking"] + answer["improvements"]:
         assert {"id", "label", "problem", "evidence", "fix", "check"} <= set(item)
+
+
+@pytest.mark.parametrize("name", ("kit-judge.md", "kit-strong-judge.md"))
+def test_a_judge_says_what_each_item_is_about_when_asked(name):
+    _, body = parts(name)
+    for phrase in (
+        'When the brief asks for `"about"`',
+        "`about` (when the brief asks for it, on every item, under `later` too)",
+        "`correctness`, `security`, `money` or `other`",
+    ):
+        assert phrase in body, phrase
+    (example,) = re.findall(r"```\n(.*?)\n```", body, re.S)
+    answer = json.loads(example)
+    for item in answer["blocking"] + answer["improvements"]:
+        assert item["about"] in ("correctness", "security", "money", "other")

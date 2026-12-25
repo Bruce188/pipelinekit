@@ -10,6 +10,9 @@ from pathlib import Path
 import pytest
 from loop_fixtures import brief_of, item, loop, nine, result
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 ALPHA = (
     "def alpha(values):\n"
     "    total_of_values = sum(values)\n"

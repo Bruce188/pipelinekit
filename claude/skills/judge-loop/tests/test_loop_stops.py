@@ -8,6 +8,9 @@ import re
 import pytest
 from loop_fixtures import AGENTS, HERE, ROLES_DIR, item, loop, play, result
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 SKILL = HERE.parent
 REPO = HERE.parents[3]
 

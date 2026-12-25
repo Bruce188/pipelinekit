@@ -8,7 +8,10 @@ import re
 import sys
 import unicodedata
 
-SCHEMA = 1
+SCHEMA = 2
+# A loop of schema 1 was started before items said what they are about; it goes
+# on by the rules it started with.
+SCHEMAS = (1, SCHEMA)
 ROLES = (
     "general",
     "correctness",
@@ -67,9 +70,14 @@ UNCAPPED_BUDGET = 5
 LABELS = ("blocker", "should", "nit")
 REAL_LABELS = ("blocker", "should")
 VERDICTS = ("APPROVE", "CHANGES")
+# What an item is about: the first three keep a loop open whatever their label.
+SERIOUS = ("correctness", "security", "money")
+ABOUTS = (*SERIOUS, "other")
+SERIOUS_WORDS = "about correctness, security or money"
 # The rules that stop a loop early, and the cap and final round rules; a
 # "Judge rules off:" line turns any of them off.
 STOP_RULES = (
+    "no-serious",
     "all-nits",
     "two-dry",
     "docs-only",
@@ -197,10 +205,23 @@ OWNER_KIND_RULE = (
     "This project's owner decides items of these kinds: {kinds}. Give each item "
     '"owner_kind": the kind it touches, or "none".'
 )
+NOT_AN_ABOUT = "not correctness, security, money or other"
+TEN_WITH_SERIOUS = f"a 10 with this item {SERIOUS_WORDS} open"
+SERIOUS_LATER = f"an item {SERIOUS_WORDS} is no later item"
+ABOUT_RULE = (
+    'Give each item, one under "later" too, "about": "correctness" (it does '
+    'something wrong), "security", "money" (it can cost or lose money) or "other". '
+    "An item about one of the first three holds the work back whatever its label: "
+    "it counts as needed for the 10, so it rules out a 10, and never goes under "
+    '"later".'
+)
 NOT_A_LEVEL = "not H, M or L"
 WHY_PHRASES = (
     MISSING,
     NOT_AN_OWNER_KIND,
+    NOT_AN_ABOUT,
+    TEN_WITH_SERIOUS,
+    SERIOUS_LATER,
     WRONG_TYPE,
     NOT_A_NUMBER,
     OUT_OF_RANGE,
@@ -373,6 +394,14 @@ BRIEF_WAVE = f"loop.py brief {USAGE_FLAGS}"
 FINAL_NEXT = f"{BRIEF_WAVE}; those judges read everything once."
 FULL_PANEL_NEXT = f"{BRIEF_WAVE}; the full panel reads everything once."
 COMBINED_FINAL = f"Final round: every combined judge is at 10. Next: {FULL_PANEL_NEXT}"
+FINAL_TENS = (
+    "Final round: every judge is at 10, {k} of them on earlier work. "
+    f"Next: {FINAL_NEXT}"
+)
+FULL_READ = (
+    f"Final round: no open item is blocking or {SERIOUS_WORDS}; the full panel reads "
+    "everything once. Next: {next}"
+)
 
 # The commands, filled in by the loop_* command modules: name -> (configure, run).
 COMMANDS: dict = {}
@@ -476,6 +505,21 @@ def outcome_words(outcome) -> str:
     return OUTCOME_WORDS.get(outcome, outcome)
 
 
+def new_loop(st):
+    """True for a loop whose items say what they are about (schema 2)."""
+    return st.get("schema") == SCHEMA
+
+
+def scope_ten(st):
+    return (st.get("scope") or {}).get("to") == "ten"
+
+
+def by_cap(st):
+    """True for a loop that ends at its round budget by the rules of
+    references/last-round.md: not one of schema 1, not one judged to 10."""
+    return new_loop(st) and not scope_ten(st)
+
+
 def stop_now(st):
     """The stop rule that ended the loop after its last round, or None."""
     stop = st.get("stop")
@@ -490,6 +534,8 @@ def stop_now(st):
 
 def outcome_text(st) -> str:
     """A loop's outcome as plain words; an early stop names its rule."""
+    if new_loop(st) and st["outcome"] == "blocked":
+        return OUTCOME_WORDS["ask"]
     stop = stop_now(st)
     if stop:
         return f"stopped early by {stop['rule']} after round {stop['round']}"

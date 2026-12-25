@@ -6,6 +6,9 @@ import pytest
 from loop_fixtures import brief_of, item, loop, result
 from test_loop_issues import pushed_with_pr
 
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
+
 LINE = "Owner decides: money\n"
 KINDS_RULE = (
     "This project's owner decides items of these kinds: money. Give each item "

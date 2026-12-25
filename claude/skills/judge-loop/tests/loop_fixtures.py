@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,16 +87,16 @@ def item(x, **extra):
 
 
 def labelled(entries, label):
-    """Items with a label: this one unless an item names its own; an item whose
-    label is None has none."""
+    """Items with a label and what they are about: this label and "other" unless
+    an item names its own; an item whose label or about is None has none."""
     out = []
     for x in entries:
         entry = item(x)
         if isinstance(entry, dict):
             entry = dict(entry)
-            entry.setdefault("label", label)
-            if entry["label"] is None:
-                del entry["label"]
+            for field, value in (("label", label), ("about", "other")):
+                if entry.setdefault(field, value) is None:
+                    del entry[field]
         out.append(entry)
     return out
 
@@ -113,6 +114,7 @@ def with_labels(data):
             for entry in data[name]:
                 if isinstance(entry, dict):
                     entry.setdefault("label", label)
+                    entry.setdefault("about", "other")
                     entries.append(entry)
     if "verdict" not in data:
         real = any(e.get("label") in ("blocker", "should") for e in entries)
@@ -183,6 +185,11 @@ def ends(run, code, first, tail=None):
         assert run.last.endswith(tail), run
 
 
+# the end of the cost line of a new loop with four rounds
+ONE_MORE_TAIL = (
+    "; one more round may follow (a blocking money item, or T3 first called in the "
+    "last round), not in this estimate"
+)
 CANNOT_CHECK = (
     "STOP: {rel} cannot be checked for an agent name (a link, over 64 kB or not "
     "readable). Next: ask the user: make it a plain, readable file or folder, or "
@@ -198,6 +205,44 @@ FIX_PLAN = (
 )
 
 
+# what no record of a loop holds in the fields of schema 2: name -> the damage
+BAD = {
+    "an unknown about": lambda st: st["items"]["general:I1"].update(about="speed"),
+    "no about": lambda st: st["items"]["general:I1"].pop("about"),
+    "a list as about": lambda st: st["items"]["general:I1"].update(about=["money"]),
+    "a later item without about": lambda st: st.update(
+        later=[{"key": "general:L1", "judge": "general", "id": "L1", "round": 1}]
+    ),
+    "no serious": lambda st: st["rounds"][0].pop("serious"),
+    "serious as text": lambda st: st["rounds"][0].update(serious="general:I1"),
+    "serious with a number": lambda st: st["rounds"][0].update(serious=[1]),
+    "accepted_open as a list": lambda st: st.update(accepted_open=["general:I1"]),
+    "an accepted item as text": lambda st: st.update(accepted_open={"a:b": "money"}),
+    "an accepted item without kind": lambda st: st.update(
+        accepted_open={"a:b": {"about": "money"}}
+    ),
+    "an accepted item of no kind": lambda st: st.update(
+        accepted_open={"a:b": {"kind": "nit", "about": "money"}}
+    ),
+    "an accepted item about nothing": lambda st: st.update(
+        accepted_open={"a:b": {"kind": "blocking", "about": None}}
+    ),
+    "extra as a number": lambda st: st.update(extra=4),
+    "extra without why": lambda st: st.update(extra={"round": 4}),
+    "extra for another reason": lambda st: st.update(extra={"round": 4, "why": "x"}),
+    "extra in round true": lambda st: st.update(extra={"round": True, "why": "t3"}),
+    "extra in round 0": lambda st: st.update(extra={"round": 0, "why": "t3"}),
+    "tier3 in a round of text": lambda st: st.update(
+        tier3={"round": "--output=x", "reasons": []}
+    ),
+}
+
+
+def without_about(data):
+    """The answer of a judge an old loop briefed, byte for byte without the field."""
+    return re.sub(rb',\s*"about": "[a-z]+"', b"", data)
+
+
 class Sandbox:
     """A bare origin, a work checkout on a feature branch, a temporary home."""
 
@@ -207,6 +252,10 @@ class Sandbox:
         self.capsys = capsys
         # loops start with --no-sweep unless a test sets this
         self.sweep = False
+        # True: each loop goes on as one of schema 1, started by an older kit
+        self.old_loop = False
+        # what the items of an answer are about that would be about "other"
+        self.about = "other"
         self.home = tmp / "home"
         self.claude_home = tmp / "claude-home"
         self.bin = tmp / "bin"
@@ -323,7 +372,16 @@ class Sandbox:
             argv = (*argv, "--no-sweep")
         code = loop.main([str(a) for a in argv])
         captured = self.capsys.readouterr()
-        return Run(code, captured.out, captured.err)
+        return self.aged(argv, Run(code, captured.out, captured.err))
+
+    def aged(self, argv, run):
+        """With old_loop: a loop this start made, set to schema 1."""
+        loop_line = re.search(r"^Loop: .* in (\S+)/$", run.out, re.MULTILINE)
+        if self.old_loop and argv[:1] == ("start",) and run.code == 0 and loop_line:
+            top = Path(self.git("rev-parse", "--show-toplevel"))
+            path = top / loop_line.group(1) / "state.json"
+            path.write_text(json.dumps({**json.loads(path.read_text()), "schema": 1}))
+        return run
 
     def kit(self):
         """A copy of the skill next to the agent files, as the installer lays it out."""
@@ -345,7 +403,7 @@ class Sandbox:
             text=True,
             check=False,
         )
-        return Run(proc.returncode, proc.stdout, proc.stderr)
+        return self.aged(argv, Run(proc.returncode, proc.stdout, proc.stderr))
 
     def spawn(self, *argv):
         return subprocess.Popen(
@@ -412,7 +470,10 @@ class Sandbox:
         n = n or self.pending(kind, name)
         path = self.loopdir(kind, name) / "judge" / "in" / f"r{n}_{role}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        asked = data.replace(
+            b'"about": "other"', b'"about": "%s"' % self.about.encode()
+        )
+        path.write_bytes(without_about(data) if self.old_loop else asked)
         return path
 
     def stored(self, role, kind="build", name=None, n=None, ext="json"):

@@ -1022,10 +1022,13 @@ def cmd_start(args):
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
+    scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
+    ten = scope["to"] == "ten"
+    # the final round of a loop judged to 10 may pass the budget, no other one
+    final = full_final and ("past" if ten else "last")
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, final)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
-    scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
         scope=scope,
         kind=kind,
@@ -1097,8 +1100,9 @@ def cmd_start(args):
             "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
             "line in CLAUDE.md on the base branch sets it for loops started after that"
         )
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed, final):
         say(line)
+    full_final = full_final and (ten or budget > 2)
     say(loop_closed.scope_line(scope))
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
@@ -1107,6 +1111,8 @@ def cmd_start(args):
         line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
         if entry["key"] == "Final round" and not combines(loop.st):
             line += ": no effect, this loop keeps its judges every round"
+        elif entry["value"] == "full" and not full_final:
+            line += ": no effect, a full final round needs at least 3 rounds"
         elif entry["key"] == "Final round" and args.full_final:
             line += ": --full-final wins" if entry["value"] != "full" else ""
         say(line)
@@ -1122,7 +1128,8 @@ def cmd_start(args):
     if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
         runs += f"{len(later)} in each round between; "
-        runs += f"at most {count(budget, 'round')} and one final round after them"
+        runs += f"at most {count(budget, 'round')}"
+        runs += " and one final round after them" if ten else ""
         by_round = (
             f"round 1 and the final round full ({', '.join(panel)}); "
             f"the rounds between combined ({', '.join(later)})"
@@ -1133,7 +1140,7 @@ def cmd_start(args):
         runs += f"at most {count(budget, 'round')}"
         by_round = (
             f"round 1 full ({', '.join(panel)}); every round after it combined "
-            f"({', '.join(later)}), a final round included"
+            f"({', '.join(later)})" + (", a final round included" if ten else "")
         )
     else:
         runs = f"{count(j, 'judge run')} per round, at most {count(budget, 'round')}"
@@ -1141,7 +1148,13 @@ def cmd_start(args):
         same = "the same judge" if j == 1 else "the same judges"
         by_round = f"{same} every round ({', '.join(panel)})"
     tail = ""
-    if combines(loop.st) and not full_final:
+    if not ten:
+        money = "a blocking money item, or " if budget == DEFAULT_BUDGET else ""
+        tail = (
+            f"; one more round may follow ({money}T3 first called in the last round), "
+            "not in this estimate"
+        )
+    elif combines(loop.st) and not full_final:
         # ponytail: it runs only when a 10 rests on earlier work, so it is bounded,
         # not estimated
         tail = (
@@ -1262,4 +1275,6 @@ COMMANDS["start"] = (configure_start, cmd_start)
 
 def current_round(st):
     n = len(st["rounds"])
-    return n + 1 if st["outcome"] == "open" else n
+    # a plan that only waits for its issue numbers is in no new round
+    waits = by_cap(st) and st.get("held")
+    return n + 1 if st["outcome"] == "open" and not waits else n

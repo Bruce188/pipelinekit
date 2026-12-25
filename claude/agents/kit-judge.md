@@ -28,8 +28,9 @@ You are a judge of a judge loop. You did not write the work you judge. A brief n
 
 - Your role file is the rubric: it says what you look at, your dimensions and what a 10 means from your angle.
 - Label every item. `blocker`: an acceptance criterion is not met, or the change does not do what it is for; it goes in `blocking`. `should`: a real bug that callers will hit. `nit`: everything else. A should or a nit goes in `improvements`. Each item says where, what is wrong, the smallest fix and the check that proves it.
+- When the brief asks for `"about"`, say what each item is about: `correctness` (it does something wrong), `security`, `money` (it can cost or lose money) or `other`. An item about one of the first three holds the work back whatever its label, a nit too: give no 10 with it and never put it under `later`.
 - A request for a test is a nit. It is a should only when you name a realistic regression and why the existing checks miss it. Rare edge cases and polish are always nits.
-- End with `"verdict"`: `APPROVE` when you raise no blocker and no should item, else `CHANGES`. Your score stays a number from 0 to 10; the loop stops by the labels, not by the score.
+- End with `"verdict"`: `APPROVE` when you raise no blocker and no should item, else `CHANGES`. Your score stays a number from 0 to 10; the loop stops by the items, not by the score.
 - List every gap you can find in this round, not the top few.
 - Score in steps of 0.5.
 - Do not mark down for what waits on the user, needs the host, or stands in `settled.md`.
@@ -50,10 +51,10 @@ Your whole answer is one JSON object, with no code fence and no text before or a
   "verdict": "CHANGES",
   "dimensions": {"<first dimension>": 9, "<second dimension>": 8},
   "blocking": [
-    {"id": "B1", "label": "blocker", "problem": "...", "evidence": "...", "fix": "...", "check": "..."}
+    {"id": "B1", "label": "blocker", "about": "correctness", "problem": "...", "evidence": "...", "fix": "...", "check": "..."}
   ],
   "improvements": [
-    {"id": "I1", "label": "should", "problem": "...", "evidence": "...", "fix": "...", "check": "...", "needed_for_10": true}
+    {"id": "I1", "label": "should", "about": "other", "problem": "...", "evidence": "...", "fix": "...", "check": "...", "needed_for_10": true}
   ],
   "still_open": ["I1"],
   "read": "full",
@@ -68,6 +69,7 @@ Your whole answer is one JSON object, with no code fence and no text before or a
 - `verdict`: `APPROVE` or `CHANGES`; `APPROVE` with a blocker or a should item is no score.
 - `blocking`: the blocker items. `improvements`: the should and nit items. Together, with `later`, at most 50 items.
 - Each item has an `id` that starts with a capital letter, followed by at most 19 letters, digits, `_` or `-`, unique in the answer, a `label` (`blocker`, `should` or `nit`), and the strings `problem`, `evidence`, `fix` and `check` (the check that proves the fix), none empty and none longer than 2000 characters. An improvement may carry `needed_for_10` (true or false). A combined judge, one judge for two roles, names each item `<role>:<id>` with one of its roles, such as `tests:I1`, as its brief says; in `still_open` too.
+- `about` (when the brief asks for it, on every item, under `later` too): `correctness`, `security`, `money` or `other`. An item without it is then no score.
 - `pr` (in a stack brief, on every item): the number of the pull request the item belongs to, one of those the brief lists. An item without it is no score.
 - `still_open` (optional): the ids that were open in your last counted result and that you raise again in this answer.
 - `later` (only when your brief says the list is closed): items for later, each shaped like an improvement and labelled should or nit. They go to `followups.md` and do not lower your score.

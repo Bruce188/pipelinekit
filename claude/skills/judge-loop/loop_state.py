@@ -689,6 +689,38 @@ def stop_fields_ok(st):
     )
 
 
+def new_fields_ok(st):
+    """The fields of schema 2: what each item is about, the serious items of each
+    round, the items the user accepted and the extra round; the last two are
+    optional. ship_judged.py holds a copy."""
+    if not new_loop(st):
+        return True
+    entries = [*st["items"].values(), *st.get("later", [])]
+    accepted = st.get("accepted_open", {})
+    extra = st.get("extra", {"round": 1, "why": "t3"})
+    return (
+        all(entry.get("about") in ABOUTS for entry in entries)
+        and all(
+            isinstance(rnd.get("serious"), list)
+            and all(is_type(key, str) for key in rnd["serious"])
+            for rnd in st["rounds"]
+        )
+        and isinstance(accepted, dict)
+        and all(
+            isinstance(took, dict)
+            and set(took) == {"kind", "about"}
+            and took["kind"] in ("blocking", "improvement")
+            and took["about"] in ABOUTS
+            for took in accepted.values()
+        )
+        and isinstance(extra, dict)
+        and set(extra) == {"round", "why"}
+        and is_type(extra["round"], int)
+        and extra["round"] >= 1
+        and extra["why"] in ("money", "t3")
+    )
+
+
 def tier3_ok(t3):
     """The T3 record: empty, or the round that called T3 and why."""
     if not isinstance(t3, dict):
@@ -838,6 +870,7 @@ def state_ok(st, kind, name, git):
         and sweep_fields_ok(st)
         and stop_fields_ok(st)
         and issue_fields_ok(st)
+        and new_fields_ok(st)
     )
 
 
@@ -977,7 +1010,7 @@ class Loop:
             raise unreadable from None
         if not isinstance(st, dict):
             raise unreadable
-        if is_type(st.get("schema"), int) and st["schema"] != SCHEMA:
+        if is_type(st.get("schema"), int) and st["schema"] not in SCHEMAS:
             raise Exit(
                 2,
                 f"Error: {show_path(rel)} was written by another version of the kit. "

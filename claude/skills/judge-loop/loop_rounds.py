@@ -195,7 +195,9 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     closed = bool(st.get("closed"))
     if mode == "changes":
         lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
-        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
+        ends = by_cap(st) and rule_on(st, "no-serious")  # with no final round
+        listed = CLOSED_CHANGES_CAP if ends else CLOSED_CHANGES
+        lines += [listed] if closed else [START_FROM_LAST, READ_CHANGES]
     elif loop.kind == "plan" or final:
         lines.append(READ_FULL)
     else:
@@ -216,8 +218,10 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     kinds = owner_kinds(st["switches"])
     if kinds:
         lines.append(OWNER_KIND_RULE.format(kinds=", ".join(kinds)))
+    if new_loop(st):
+        lines.append(ABOUT_RULE)
     if closed:
-        lines.append(LATER_SCHEMA)
+        lines.append(LATER_SCHEMA_ABOUT if new_loop(st) else LATER_SCHEMA)
     if is_combined(role):
         lines.append(COMBINED_IDS)
     lines += [ONE_OBJECT, READ_ONLY]
@@ -599,6 +603,15 @@ FIRST_MISS = {
     NOT_AN_OWNER_KIND: (
         'have that judge give each item "owner_kind": "none" or a kind the brief names'
     ),
+    NOT_AN_ABOUT: (
+        'have that judge give each item "about": "correctness", "security", "money" '
+        'or "other"'
+    ),
+    TEN_WITH_SERIOUS: (
+        "have that judge score below 10 while that item is open, or leave the item out "
+        "when it is closed"
+    ),
+    SERIOUS_LATER: 'have that judge put that item in "improvements" and score below 10',
     NOT_A_LABEL: (
         'have that judge give each item a "label": "blocker", "should" or "nit"'
     ),
@@ -687,7 +700,16 @@ def cmd_save(args):
         closed = bool(st.get("closed"))
         ids = open_ids(st, role)
         kinds = owner_kinds(st["switches"])
-        result = check_result(data, role, ids, mode, stack_prs(st), closed, kinds=kinds)
+        result = check_result(
+            data,
+            role,
+            ids,
+            mode,
+            stack_prs(st),
+            closed,
+            kinds=kinds,
+            about=open_abouts(st, role),
+        )
         reason = why = ""
     except NoScore as err:
         result, reason, why = None, err.reason, err.why
@@ -834,6 +856,7 @@ def stored_results(loop, n):
                     closed,
                     legacy=old,
                     kinds=owner_kinds(st["switches"]),
+                    about=open_abouts(st, role),
                 ),
             )
         except NoScore as err:
@@ -881,6 +904,8 @@ def update_items(st, role, result, n):
         if "owner_kind" in entry:
             # Kept once given: a later round's "none" does not clear it.
             item["owner_kind"] = entry["owner_kind"]
+        if "about" in entry:
+            item["about"] = entry["about"]
         if "pr" in entry:
             item["pr"] = entry["pr"]
         if combined:
@@ -891,6 +916,47 @@ def update_items(st, role, result, n):
     for key, item in st["items"].items():
         if key.partition(":")[0] in mine and key not in seen:
             item["open"] = False
+            # a later item under the same id is not the one the user accepted
+            (st.get("accepted_open") or {}).pop(key, None)
+
+
+def lead_on(st, kind, below, earlier):
+    """Where a counted round of a loop with a round budget leads, by
+    references/last-round.md: sets the outcome; the closing line of a round that
+    leads to a final one, else ''."""
+    n, held = len(st["rounds"]), serious_open(st)
+    left, stops = n < st["budget"], rule_on(st, "no-serious")
+    st["outcome"], st["final"] = "open", False
+    if held and not left:
+        money = any(
+            st["items"][key]["kind"] == "blocking"
+            and st["items"][key]["about"] == "money"
+            for key in held
+        )
+        if money and n == DEFAULT_BUDGET and not st.get("extra"):
+            st["budget"] = n + 1
+            st["extra"] = {"round": n, "why": "money"}
+        else:
+            st["outcome"] = "blocked"
+        return ""
+    if not held:
+        if (
+            left
+            and kind == "combined"
+            and wants_full_final(st)
+            and (stops or not below)
+        ):
+            st["final"] = True
+            return FULL_READ.format(next=fix_next(st)) if below else COMBINED_FINAL
+        if not below and earlier and left and not stops:
+            st["final"] = True
+            return FINAL_TENS.format(k=earlier)
+        if not below or not left:
+            st["outcome"] = "budget" if below else "done"
+            return ""
+    if st["streak"] >= 2 and (held or not stops):
+        st["outcome"] = "ask" if st["kind"] == "plan" else "stalled"
+    return ""
 
 
 def count_round(loop, results):
@@ -977,8 +1043,12 @@ def count_round(loop, results):
         st["commit"] = pending["commit"]
     st["pending"] = {}
     _, open_blocking = open_counts(st)
-    if not st.get("closed") and not open_blocking:
+    if new_loop(st):
+        rnd["serious"] = serious_items(st)
+    if not st.get("closed") and not serious_open(st):
         st["closed"] = n
+    if by_cap(st):
+        return lead_on(st, kind, below, earlier)
     ten = scope_ten(st)
     last = n >= st["budget"] and not ten
     full_final = wants_full_final(st)
@@ -999,10 +1069,7 @@ def count_round(loop, results):
         st["budget"] = n + 1
     if not st.get("final"):
         return ""
-    return (
-        f"Final round: every judge is at 10, {earlier} of them on earlier work. "
-        f"Next: {FINAL_NEXT}"
-    )
+    return FINAL_TENS.format(k=earlier)
 
 
 def cmd_round(args):
@@ -1023,12 +1090,14 @@ def cmd_round(args):
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]
     was_final = st.get("final")
+    if new_loop(st):
+        rescope(loop)  # before the round can end a build that is now judged to 10
     final_line = count_round(loop, results)
     rnd = st["rounds"][-1]
     rnd["labels"] = label_counts(st)
-    if not final_line and not was_final:
+    if not final_line and (new_loop(st) or not was_final):
         rescope(loop)
-        stop_after_round(st)
+        stop_after_round(st, was_final)
     t3_line, escalated = tier3_step(loop, results)
     if loop.kind == "build" and st["outcome"] in ("done", "budget"):
         refused = loop_green.refusal(st["base"])
@@ -1051,9 +1120,11 @@ def cmd_round(args):
     say(labels_line(rnd))
     outcome = st["outcome"]
     if st.get("closed") and not was_closed and outcome in UNFINISHED:
-        say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))
+        closed_now = CLOSED_NOW_ABOUT if new_loop(st) else CLOSED_NOW
+        say(closed_now.format(n=st["closed"], rel=loop.rel))
     if st["budget"] != budget and not unfiled:
-        say(PAST_BUDGET.format(n=st["budget"]))
+        more = ONE_MORE[st["extra"]["why"]] if by_cap(st) else PAST_BUDGET
+        say(more.format(n=st["budget"]))
     if stop_now(st):
         say(stop_line(st))
     if unfiled:
@@ -1075,6 +1146,8 @@ def cmd_round(args):
         say(t3_line)
         raise Exit(1, escalated_line(st))
     if final_line:
+        if new_loop(st):
+            print_items(loop)
         say(t3_line)
         raise Exit(1, final_line)
     rounds = st["rounds"]
@@ -1088,7 +1161,7 @@ def cmd_round(args):
     say(t3_line)
     raise Exit(
         1,
-        f"Fix: {count(k, 'item')} ({b} blocking). Next: {fix_next(st)}",
+        f"Fix: {count(k, 'item')} ({open_words(st, b)}). Next: {fix_next(st)}",
     )
 
 

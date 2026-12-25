@@ -117,8 +117,9 @@ report, checks it with gh, and a build after the plan lists it in its pull
 request. The heading may be at
 any level and carry more words (`### Left out (later)`). A row can start
 directly with `followup:` or use a bullet or number. It can also be indented,
-use bold or spell it `follow-up`. A plan held at its last round gets one more
-round, as only the numbers are missing.
+use bold or spell it `follow-up`. A held plan needs no new round once only
+the numbers were added; any other change of `plan.md` is judged in the next
+round, and with no round left the loop is `blocked` ([last-round.md](last-round.md)).
 
 On any branch, `status` prints `plan <name>: judged, not built` for each plan
 that ended done, at its budget or accepted and has no build. The reminder

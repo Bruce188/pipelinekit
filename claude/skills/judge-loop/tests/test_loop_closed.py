@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from loop_fixtures import TIERS, ends, item, loop, nine, result, with_labels
+
+# These loops go on by the rules of schema 1; test_loop_serious.py has the new ones.
+OLD_LOOP = True
 
 REL = "docs/loops/feat-1-x/build"
 SCOPE_CAP = (
@@ -254,6 +258,7 @@ def test_without_scope_lines_a_loop_follows_the_round_budget(sb):
     ends(sb.judge({"general": nine("I1")}), 0, "Budget used: 1 round")
 
 
+@pytest.mark.usefixtures("both")
 def test_a_judge_to_10_line_runs_past_the_budget(sb):
     sb.on_base(
         "CLAUDE.md",
@@ -269,7 +274,7 @@ def test_a_judge_to_10_line_runs_past_the_budget(sb):
     sb.set_state(budget=1)
     run = sb.judge({"general": nine("I1")})
     assert loop.PAST_BUDGET.format(n=2) in run.lines
-    ends(run, 1, "Fix: 1 item (0 blocking).")
+    ends(run, 1, "Fix: 1 item (0 blocking")
     st = sb.state()
     assert (st["budget"], st["outcome"]) == (2, "open")
 
