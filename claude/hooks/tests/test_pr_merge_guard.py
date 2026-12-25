@@ -33,15 +33,15 @@ with open(os.path.join(d, "env.jsonl"), "a") as f:
     f.write(json.dumps(os.environ.get("GH_HOST")) + "\n")
 m = os.path.join(d, "mode")
 mode = open(m).read().strip() if os.path.exists(m) else ""
-if mode == "fail":
+args = sys.argv[1:]
+base = args[args.index("--base") + 1]
+if mode in ("fail", "fail:" + base):
     sys.exit("error connecting to api.github.com")
 if mode == "slow":
     time.sleep(10)
 if mode == "garbage":
     print("not json")
     sys.exit()
-args = sys.argv[1:]
-base = args[args.index("--base") + 1]
 prs = json.load(open(os.path.join(d, "prs.json")))
 limit = int(args[args.index("--limit") + 1])
 print(json.dumps(prs.get(base, [])[:limit]))
@@ -263,10 +263,39 @@ def test_gh_failing_lets_the_push_through_and_says_so(
     rc, out = push(capsys, [ref("feat/base", repo.top), ref("feat/other", repo.top)])
     assert rc == 0
     assert said in out
-    assert out.count("check skipped") == 1
-    assert len(repo.calls()) == 1
+    assert out.count("check skipped") == 2
+    assert "feat/base" in out and "feat/other" in out
+    assert len(repo.calls()) == 2
     assert [(e["kind"], e["rule"]) for e in repo.events()] == [
         ("error", "pre-push.pr-check-skipped")
+    ] * 2
+
+
+def test_a_hit_still_refuses_when_a_later_branch_cannot_be_checked(repo, capsys):
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    repo.mode("fail:feat/other")
+    rc, out = push(capsys, [ref("feat/base", repo.top), ref("feat/other", repo.top)])
+    assert rc == guard.REFUSE
+    assert "#7" in out and "[pre-push.pr-merged-by-push]" in out
+    assert out.count("check skipped") == 1 and "feat/other" in out
+    assert [(e["kind"], e["rule"]) for e in repo.events()] == [
+        ("error", "pre-push.pr-check-skipped"),
+        ("block", "pre-push.pr-merged-by-push"),
+    ]
+
+
+def test_the_override_still_lets_a_hit_through_past_a_skipped_branch(
+    repo, capsys, monkeypatch
+):
+    monkeypatch.setenv("ALLOW_PR_MERGE_PUSH", "1")
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    repo.mode("fail:feat/other")
+    rc, out = push(capsys, [ref("feat/base", repo.top), ref("feat/other", repo.top)])
+    assert rc == 0
+    assert "#7" in out and out.count("check skipped") == 1
+    assert [(e["kind"], e["rule"]) for e in repo.events()] == [
+        ("error", "pre-push.pr-check-skipped"),
+        ("override", "pre-push.allow-pr-merge"),
     ]
 
 

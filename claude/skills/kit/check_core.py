@@ -698,6 +698,7 @@ def probe(c: Check) -> None:
         )
         for k in (
             "ALLOW_MAIN_PUSH",
+            "ALLOW_PR_MERGE_PUSH",
             "PIPELINEKIT_ALLOW_SECRET",
             "PIPELINEKIT_LOG",
             "PIPELINEKIT_SESSION_CHECK",

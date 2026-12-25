@@ -921,7 +921,11 @@ def finish(repo, args, pairs, upto):
 def rerun(args, top):
     if not plain(top, args.remote):
         return "the same command again"
-    cmd = f"python3 {shlex.quote(SCRIPT)} update {top}"
+    # In double quotes, as the skill's allowed-tools rule writes the path, so
+    # the rerun runs without a prompt; a path double quotes cannot hold safely
+    # is quoted for the shell instead (and asks).
+    path = shlex.quote(SCRIPT) if re.search(r'["$`\\\n]', SCRIPT) else f'"{SCRIPT}"'
+    cmd = f"python3 {path} update {top}"
     if args.push:
         cmd += " --push"
     if args.remote != "origin":
