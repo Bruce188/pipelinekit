@@ -248,7 +248,8 @@ A loop started after the update also ends by new rules:
   or for the strongest judge when it is first called in the last round.
 
 A loop that is open during the update goes on by the old rules to its end, and
-`ship.py` reads its record as before. An older kit refuses a loop started after
+`ship.py` reads its record as before, except that it now refuses the record of a
+stack that git tracks or that a link leads to. An older kit refuses a loop started after
 the update: before you go back to one, let such loops end (`loop.py accept` or
 `abandon`) and merge their pull requests.
 

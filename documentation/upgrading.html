@@ -881,7 +881,8 @@ a <code>Judge budget:</code> line).</p>
   or for the strongest judge when it is first called in the last round.</li>
 </ul>
 <p>A loop that is open during the update goes on by the old rules to its end, and
-<code>ship.py</code> reads its record as before. An older kit refuses a loop started after
+<code>ship.py</code> reads its record as before, except that it now refuses the record of a
+stack that git tracks or that a link leads to. An older kit refuses a loop started after
 the update: before you go back to one, let such loops end (<code>loop.py accept</code> or
 <code>abandon</code>) and merge their pull requests.</p>
 <h2 id="rolling-back">Rolling back</h2>

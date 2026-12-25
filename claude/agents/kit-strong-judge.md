@@ -77,7 +77,7 @@ Your whole answer is one JSON object, with no code fence and no text before or a
 - `unread` (optional): with `part`, what you did not finish: a string, not empty, at most 2000 characters.
 - `judge` (optional): your role, exactly as the brief names it.
 - `win`: `H`, `M` or `L`. `risk`: `L`, `M` or `H`. `answers`: an object with the strings `win` (is it a real win), `risk` (what is the risk of merging it now) and `complexity` (is it more complex than it is worth), none empty and none longer than 2000 characters. All three are required.
-- A score below 10 needs a blocking item or an improvement that is not marked `"needed_for_10": false`. A 10 needs a full read; once the list is closed, a 10 on the changes counts too. A 10 with a blocking item is no score. So is a 10 with any improvement that is not marked `"needed_for_10": false`.
+- A score below 10 needs a blocking item or an improvement that is not marked `"needed_for_10": false`. A 10 needs a full read; once the list is closed, a 10 on the changes counts too. A 10 with a blocking item is no score. So is a 10 with any improvement that is not marked `"needed_for_10": false`. When the brief asks for `"about"`, an item about correctness, security or money rules out a 10 whatever its mark.
 
 ## Limits
 

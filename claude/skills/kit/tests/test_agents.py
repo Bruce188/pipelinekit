@@ -397,6 +397,14 @@ def test_the_judge_asks_the_three_questions():
         assert words in text, words
 
 
+@pytest.mark.parametrize("name", ("kit-judge.md", "kit-strong-judge.md"))
+def test_a_serious_item_rules_out_a_10_whatever_its_mark(name):
+    words = (
+        "an item about correctness, security or money rules out a 10 whatever its mark."
+    )
+    assert words in flat(parts(name)[1])
+
+
 def test_the_judge_answer():
     _, body = parts("kit-judge.md")
     for phrase in (
