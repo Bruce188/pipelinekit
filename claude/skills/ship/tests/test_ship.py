@@ -651,6 +651,8 @@ def test_status_and_a_dry_run_say_a_check_is_still_to_come(sb):
     done = sb.ship("merge", "--dry-run")
     assert done.returncode == 0, done.stdout
     assert "then run: gh pr merge 7" in last_line(done)
+    [row] = [row for row in done.stdout.splitlines() if " ci " in row]
+    assert row.split()[0] == "ok" and "merge marks it ready next" in row, row
     assert sb.calls("pr ready") == [] and sb.calls("pr merge") == []
     allowed = sb.ship("status", "--json", "--allow-no-checks")
     assert gates(allowed)["ci"]["state"] == "pass"

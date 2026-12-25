@@ -233,7 +233,7 @@ def read_on(text):
             return inline(lines[0].text)
         node, _ = child(lines, 1, 0)
         return node
-    except (IndexError, RecursionError) as exc:
+    except (IndexError, RecursionError, TypeError) as exc:  # a list as a key
         raise ValueError("the on: block cannot be read") from exc
 
 

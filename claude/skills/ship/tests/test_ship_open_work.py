@@ -34,8 +34,8 @@ def test_an_unticked_criterion_keeps_the_issue_open(sb):
     done = refused(sb, "criteria", 1)
     assert last_line(done) == (
         'Not merged: criteria: #1 has an unticked criterion: "the other thing" '
-        "(and 1 more): tick it once it is built, or write the number of its "
-        "follow-up issue (#M) on the line."
+        "(and 1 more): tick it once it is built, or write the number of an "
+        "open follow-up issue (#M) on the line."
     )
 
 
@@ -61,11 +61,45 @@ def test_an_unticked_command_is_named_and_blocks_the_merge(sb):
 )
 def test_ticked_or_filed_criteria_pass(sb, body):
     sb.passed()
-    criteria(sb, body)
+    criteria(sb, body, issues={"1": "CLOSED", "12": "OPEN"})
     assert gate(sb, "criteria")["state"] == "pass"
     done = sb.ship("merge", "--grace", "0", "--timeout", "1")
     assert done.returncode == 0, done.stdout + done.stderr
     assert sb.calls("pr merge")
+
+
+@pytest.mark.parametrize(
+    ("issues", "why"),
+    [
+        ({"12": "CLOSED"}, "#12 is closed"),
+        ({"12": "MERGED"}, "#12 is merged"),
+        ({}, "#12 is not found"),
+    ],
+)
+def test_a_follow_up_must_be_open(sb, issues, why):
+    criteria(sb, "- [ ] x (see #12)\n", issues={"1": "CLOSED", **issues})
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail", found
+    assert found["detail"].startswith(
+        f'#1 has an unticked criterion: "x (see #12)": {why}'
+    )
+    assert "an open follow-up issue (#M)" in found["detail"]
+
+
+def test_a_follow_up_is_looked_up_once(sb):
+    """An open pull request holds the work as an open issue does."""
+    criteria(sb, "- [ ] x #12\n- [ ] y #12\n", issues={"1": "CLOSED", "12": "OPEN"})
+    assert gate(sb, "criteria")["state"] == "pass"
+    assert [r for r in sb.calls("issue view") if r[2] == "12"] == [
+        ["issue", "view", "12", "--json", "state"]
+    ]
+
+
+def test_a_follow_up_that_cannot_be_read_fails_the_gate(sb):
+    criteria(sb, "- [ ] x #12\n", issue_error="HTTP 502")
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail"
+    assert found["detail"] == "cannot tell whether follow-up #12 is open: HTTP 502"
 
 
 def test_the_criteria_come_from_the_issue_body_alone(sb):
@@ -533,7 +567,8 @@ def test_the_owner_can_distinguish_the_same_id_from_different_judges(sb):
         owner_issues=[{"number": 8, "title": "Pull request #7 waits for the owner"}]
     )
     sb.judged(outcome="blocked", items={"tests:B1": item("blocking")})
-    refused(sb, "judged", 3)
+    # The open owner issue holds the review gate, which comes first.
+    refused(sb, "review", 3)
     [said] = sb.calls("issue comment")
     assert "Stuck findings: tests:B1." in said[-1]
 

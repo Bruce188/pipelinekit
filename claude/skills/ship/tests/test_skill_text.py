@@ -205,9 +205,11 @@ def test_the_skill_says_when_and_how_to_tick_the_criteria():
     skill = " ".join(SKILL.read_text(encoding="utf-8").split())
     record = skill.split("9. **Record.**", 1)[1].split("10. **Judge.**", 1)[0]
     assert "tick in the issue each criterion the pass covered" in record
-    assert "gh issue view N --json body --jq .body > body.md" in record
-    assert "gh issue edit N --body-file body.md" in record
+    assert "gh issue view N --json body --jq .body > docs/uat/issue-N.md" in record
+    assert "gh issue edit N --body-file docs/uat/issue-N.md" in record
+    assert "body.md" not in record
     assert "stop at the `review` gate" in record
+    assert "do not close it yourself" in record
 
 
 def test_the_helper_rule_covers_every_free_text_argument():

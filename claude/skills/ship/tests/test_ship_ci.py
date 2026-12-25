@@ -276,6 +276,12 @@ def test_an_on_block_the_reader_cannot_follow_counts_as_running(text):
     assert ship_ci.runs_for(text, BRANCH)
 
 
+def test_a_list_as_a_key_falls_back_to_naming_the_event():
+    """The reader raises no TypeError for an unhashable key."""
+    assert ship_ci.runs_for("on: {[push]: x}\n", BRANCH)
+    assert not ship_ci.runs_on_prs("on: {[push]: x}\n")
+
+
 def test_a_skip_tag_does_not_stop_a_pull_request_target_run(sb):
     """GitHub honours [skip ci] for push and pull_request runs only."""
     skip_tagged(sb)
@@ -290,3 +296,36 @@ def test_wait_waits_the_whole_timeout_before_it_says_so(sb):
     done = sb.ship("wait", "--timeout", "2", "--grace", "0")
     assert time.monotonic() - start >= 2
     assert done.returncode == 1 and "still running after 2 s: lint" in done.stdout
+
+
+def test_wait_gives_github_time_to_show_the_push_without_checks(sb):
+    """With --allow-no-checks the first poll can still show the old head."""
+    sb.state(pr_sequence=[sb.pr(headRefOid="0" * 40, statusCheckRollup=[]),
+                          sb.pr(statusCheckRollup=[])])  # fmt: skip
+    done = sb.ship("wait", "--allow-no-checks")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "push first" not in done.stdout
+
+
+def test_wait_on_a_draft_with_only_skipped_checks_agrees_with_status(sb):
+    sb.workflow("on: [pull_request]\n")
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
+    done = sb.ship("wait")
+    assert done.returncode == 1, done.stdout
+    assert last_line(done).startswith("CI wait: only skipped checks on the draft")
+    assert "a check is still to come" in last_line(done)
+    assert gates(sb.ship("status", "--json"))["ci"]["state"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        ((), "no workflow here runs on pull requests or on pushes to this branch"),
+        (("--allow-no-checks",), "--allow-no-checks says none runs for this change"),
+    ],
+)
+def test_wait_says_why_no_check_is_expected(sb, args, why):
+    sb.state(pr=sb.pr(statusCheckRollup=[]))
+    done = sb.ship("wait", *args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert last_line(done) == f"CI ok: no CI checks on this pull request, and {why}"

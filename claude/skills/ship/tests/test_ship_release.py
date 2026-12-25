@@ -906,6 +906,8 @@ FILE_VALUES = [
     ("deploy/*/", "deploy/app.yml", False),
     ("deploy/**", "deploy/eu/app.yml", True),
     ("deploy/**", "deploy", False),
+    ("deploy/*", "deploy/eu/app.yml", True),
+    ("team-*", "x/team-red/v.txt", True),
 ]
 
 
