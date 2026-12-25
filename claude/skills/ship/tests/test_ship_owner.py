@@ -41,24 +41,77 @@ def stop_by_record(sb):
 # ---------------------------------------------------------------- the hold
 
 
-def test_a_parked_pull_request_is_not_merged_until_the_label_is_off(sb):
+def test_a_parked_pull_request_is_not_merged_until_the_owner_has_decided(sb):
     sb.passed()
     assert park(sb).returncode == 3
     found = gates(sb.ship("status", "--json"))["review"]
     assert found["state"] == "fail"
     assert found["detail"] == (
         "#7 carries the needs-owner label, so it waits for the owner (issue #99): "
-        "once the owner has decided, take the label off and close that issue"
+        "the owner takes the label off and closes that issue once they have decided"
     )
     done = refused(sb, "review", 3)
     assert not sb.calls("pr merge")
     assert last_line(done).startswith("STOP: review: #7 carries the needs-owner label")
     pr = json.loads((sb.fake / "state.json").read_text())["pr"]
     change(sb, pr={**pr, "labels": []})
+    done = refused(sb, "review", 3)
+    assert "STOP: review: issue #99 asks the owner about #7" in last_line(done)
+    change(sb, owner_issues=[])
     done = sb.ship("merge", "--grace", "0", "--timeout", "1")
     assert done.returncode == 0, done.stdout + done.stderr
     assert sb.calls("pr merge")
-    assert "Issue #99 still asks the owner about this work: close it." in done.stdout
+    assert "close it" not in done.stdout
+
+
+def unlabelled_stop(sb, how):
+    """An owner issue opened without the label on the pull request."""
+    sb.passed()
+    if how == "before the pull request":
+        pr = json.loads((sb.fake / "state.json").read_text())["pr"]
+        change(sb, pr=None)
+        assert park(sb).returncode == 3
+        change(sb, pr=pr)
+    else:
+        change(sb, label_error="HTTP 403")
+        assert park(sb).returncode == 3
+        change(sb, label_error="")
+
+
+@pytest.mark.parametrize("how", ["before the pull request", "label refused"])
+def test_an_owner_issue_holds_the_merge_without_the_label(sb, how):
+    unlabelled_stop(sb, how)
+    done = refused(sb, "review", 3)
+    assert "issue #99 asks the owner about #7" in last_line(done)
+    assert not sb.calls("pr merge")
+    out = sb.ship("status").stdout
+    assert "Waiting for the owner: #7 feat/1-thing (issue #99)" in out
+    assert json.loads(sb.ship("status", "--json").stdout)["waiting"] == [7]
+
+
+def test_a_failed_owner_lookup_holds_a_labelled_pull_request(sb):
+    sb.passed()
+    change(sb, pr=sb.pr(labels=[{"name": "needs-owner"}]), owner_list_error="HTTP 503")
+    found = gates(sb.ship("status", "--json"))["review"]
+    assert found["state"] == "fail"
+    assert "(the owner issue)" in found["detail"] and "HTTP 503" in found["detail"]
+    refused(sb, "review", 3)
+
+
+def test_a_failed_owner_lookup_does_not_let_the_merge_through(sb):
+    sb.passed()
+    sb.state(owner_list_error="HTTP 503")
+    done = refused(sb, "review", 1)
+    assert "cannot look for an open owner issue of #7: HTTP 503" in last_line(done)
+
+
+def test_a_label_no_owner_issue_explains_may_come_from_someone_else(sb):
+    sb.passed()
+    sb.state(pr=sb.pr(labels=[{"name": "needs-owner"}]))
+    found = gates(sb.ship("status", "--json"))["review"]
+    assert found["state"] == "fail"
+    assert "no open owner issue of ship names it" in found["detail"]
+    assert "may have been set by someone else" in found["detail"]
 
 
 def test_a_waiting_loop_merged_twice_asks_the_owner_once(sb):
@@ -73,6 +126,14 @@ def test_a_waiting_loop_merged_twice_asks_the_owner_once(sb):
     assert "Issue #99 already asks the owner about this stop; nothing added." in (
         done.stdout
     )
+
+
+def test_a_stop_whose_reason_is_part_of_an_earlier_one_is_added(sb):
+    sb.ship("park", "--reason", "pick the colour of the logo", "--open", "F2")
+    done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
+    assert done.returncode == 3
+    [said] = sb.calls("issue comment")
+    assert "pick the colour." in said[-1]
 
 
 def test_a_new_stop_on_the_same_work_is_added_to_the_issue(sb):
@@ -137,6 +198,16 @@ def test_without_a_pull_request_a_reader_files_nothing(sb):
         "No owner issue opened: you cannot write to this repository (READ). "
         "Nothing was filed: tell the user."
     ) in done.stdout
+    assert not sb.calls("issue create") and not sb.calls("label create")
+
+
+def test_without_a_pull_request_a_failed_permission_lookup_files_nothing(sb):
+    sb.state(pr=None, repo_view_error="HTTP 502")
+    done = park(sb)
+    assert done.returncode == 3
+    assert "cannot tell whether you can write to this repository: HTTP 502" in (
+        done.stdout
+    )
     assert not sb.calls("issue create") and not sb.calls("label create")
 
 
@@ -257,6 +328,7 @@ def test_a_report_that_is_not_a_plain_file_is_refused(sb, kind):
     done = sb.ship("record", "--result", "pass", "--release", "no", timeout=30)
     assert done.returncode == 1
     assert "is not a plain file of at most 1 MB" in done.stderr
+    assert not (sb.work / REPORT).with_suffix(".json").exists()
 
 
 @pytest.mark.parametrize("name", ["changes.md", "leftovers/all.md", "questions.md"])
@@ -311,3 +383,16 @@ def test_prepare_names_the_exclude_file_when_it_cannot_write_it(sb):
     done = sb.ship("prepare")
     assert done.returncode == 1
     assert "Add the line docs/uat/ to .git/info/exclude by hand." in last_line(done)
+
+
+def test_prepare_names_the_folder_it_cannot_make(sb):
+    folder = sb.work / "docs/uat/feat-1-thing"
+    folder.parent.mkdir(parents=True)
+    folder.write_text("not a folder")
+    done = sb.ship("prepare")
+    assert done.returncode == 1
+    line = last_line(done)
+    assert line.startswith(
+        "Not ready: could not make the folder docs/uat/feat-1-thing/"
+    )
+    assert line.endswith("Make it by hand.") and "exclude" not in line

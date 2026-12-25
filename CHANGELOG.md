@@ -110,7 +110,8 @@
 - ship: open work holds a merge: an unticked checklist item, and what a judge
   loop or a tester left open, needs an issue. A stopped test, `ship.py park`
   and a judge loop waiting for you label the pull request `needs-owner` and
-  open an issue for you.
+  open an issue for you; while the label is on, or the issue is open,
+  `status` and `merge` stop.
 - kit, ship: the skills pre-approve only their installed helper, not any
   script whose path ends the same way; the skills page lists what each skill
   runs without asking.

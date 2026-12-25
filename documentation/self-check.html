@@ -649,7 +649,7 @@ footer {
 </tr>
 <tr>
 <td>Changes since install</td>
-<td>Each installed file, the agent files included, against the hash recorded at install time; a kit script that lost its executable bit (a <code>[warn]</code> with the <code>chmod +x</code>); the kit's hook entries and deny/ask rules in <code>settings.json</code></td>
+<td>Each installed file, the agent files included, against the hash recorded at install time; a kit script that lost its executable bit (a <code>[warn]</code> with the <code>chmod +x</code>); the kit's hook entries and deny/ask rules in <code>settings.json</code>. <code>--quick</code> compares only the hooks and git hooks, so a skill script that changed or lost its executable bit shows in the full run only</td>
 </tr>
 <tr>
 <td>Live probe</td>

@@ -2,8 +2,8 @@
 
 The `criteria` gate reads the issues a pull request is for. Each `- [ ]` line
 of an issue's body, the checklist the `tested` gate reads too, is ticked, or
-names the follow-up issue that holds it (`#M`); otherwise the merge would close
-the issue with that criterion unbuilt.
+names the open follow-up issue or pull request that holds it (`#M`); otherwise
+the merge would close the issue with that criterion unbuilt.
 
 A passed test is not recorded while the tester's report holds a finding of
 `note` severity, or one called out of scope, that is neither fixed nor filed.
@@ -11,7 +11,8 @@ A passed test is not recorded while the tester's report holds a finding of
 When ship stops for the owner, the pull request gets the `needs-owner` label
 and an issue assigned to the owner names what is stuck, so that the stop does
 not live in one chat only. `status` lists the pull requests that wait, and the
-`review` gate holds a pull request while it carries the label. Nothing is
+`review` gate holds a pull request while it carries the label or an open owner
+issue names it. Nothing is
 written to GitHub for someone else's pull request or a repository you cannot
 write to.
 """
@@ -84,7 +85,7 @@ def issue_body(repo, n):
 
 
 def unticked(texts, own=()):
-    """The text of each `- [ ]` line that names no follow-up issue.
+    """(text, numbers) of each `- [ ]` line: the issue numbers it names.
 
     Inline code can be the whole criterion, but a number inside it is no
     follow-up. The issue's own number and the pull request's do not count.
@@ -95,14 +96,30 @@ def unticked(texts, own=()):
         for line in prose(text, keep_inline=True).split("\n"):
             m = UNTICKED.fullmatch(line.rstrip())
             # Keep the list marker so literal fence characters stay inline.
-            if m and not set(FOLLOW_UP.findall(prose(line))) - own:
-                out.append(m.group(1))
+            if m:
+                out.append((m.group(1), set(FOLLOW_UP.findall(prose(line))) - own))
     return out
 
 
+def follow_up_state(repo, m):
+    """(state, error) of follow-up #m as gh reports it; 'NOT FOUND' when there
+    is no issue or pull request of that number."""
+    rc, out, err = repo.gh("issue", "view", m, "--json", "state")
+    if rc:
+        why = answer(err or out, rc)
+        return ("NOT FOUND", "") if "could not resolve" in why.lower() else ("", why)
+    try:
+        state = json.loads(out).get("state")
+    except (ValueError, AttributeError):
+        state = None
+    if not isinstance(state, str):
+        return "", "unreadable answer from gh issue view"
+    return state.upper(), ""
+
+
 def criteria_gate(repo, pr):
-    """Every criterion of the issues the pull request closes is ticked, or has
-    its own issue; or why not."""
+    """Every criterion of the issues the pull request closes is ticked, or names
+    an open follow-up issue or pull request; or why not."""
     number = pr.get("number")
     data, error = links(repo, number)
     if error:
@@ -129,24 +146,39 @@ def criteria_gate(repo, pr):
             "the pull request closes no issue: add `Closes #N` for the issue "
             "that holds the criteria",
         )
-    missing = []
+    lines = []
     for n in issues:
         body, error = issue_body(repo, n)
         if error:
             return criteria("fail", f"cannot read the criteria of #{n}: {error}")
         # A follow-up this merge closes as well is no follow-up.
-        missing += [(n, line) for line in unticked([body], (*issues, number))]
+        lines += [(n, *line) for line in unticked([body], (*issues, number))]
+    # Each number once: a closed issue, or a merged pull request, holds nothing.
+    states = {}
+    for m in sorted({m for *_, nums in lines for m in nums}, key=int):
+        states[m], error = follow_up_state(repo, m)
+        if error:
+            return criteria(
+                "fail", f"cannot tell whether follow-up #{m} is open: {error}"
+            )
+    missing = [
+        (n, text, nums)
+        for n, text, nums in lines
+        if not any(states[m] == "OPEN" for m in nums)
+    ]
     if not missing:
         return criteria(
             "pass", f"every criterion of {numbers(issues)} is ticked or has an issue"
         )
-    n, line = missing[0]
+    n, line, nums = missing[0]
     more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
+    why = "; ".join(f"#{m} is {states[m].lower()}" for m in sorted(nums, key=int))
     detail = (
-        f'#{n} has an unticked criterion: "{clean(line, 120)}"{more}: tick it once '
-        "it is built, or write the number of its follow-up issue (#M) on the line"
+        f'#{n} has an unticked criterion: "{clean(line, 120)}"'
+        f"{': ' + why if why else ''}{more}: tick it once it is built, or write the "
+        "number of an open follow-up issue (#M) on the line"
     )
-    hints = [f"#{k}: - [ ] {clean(text, 120)}" for k, text in missing[1:SHOWN]]
+    hints = [f"#{k}: - [ ] {clean(text, 120)}" for k, text, _ in missing[1:SHOWN]]
     return criteria("fail", detail, hints)
 
 
@@ -276,29 +308,44 @@ def labels_of(pr):
 
 
 def owner_hold(repo, pr):
-    """The `review` gate while the pull request waits for the owner, else None."""
-    if NEEDS_OWNER not in labels_of(pr):
+    """The `review` gate while the pull request waits for the owner, else None.
+
+    It waits while it carries the label, or while an open owner issue names it
+    or its branch: a stop before the pull request opened, or one whose label
+    could not be set, leaves only the issue."""
+    number = pr.get("number")
+    labelled = NEEDS_OWNER in labels_of(pr)
+    found, error = owner_issues(repo)
+    known = pick(found, titles_for(repo, pr))
+    decided = "once they have decided"
+    if labelled and (known or error):
+        issue = f"issue #{known}" if known else "the owner issue"
+        lookup = f". Could not look it up: {error}" if error else ""
+        detail = (
+            f"#{number} carries the {NEEDS_OWNER} label, so it waits for the owner "
+            f"({issue}): the owner takes the label off and closes that issue "
+            f"{decided}{lookup}"
+        )
+    elif labelled:
+        detail = (
+            f"#{number} carries the {NEEDS_OWNER} label, but no open owner issue of "
+            "ship names it, so the label may have been set by someone else: ask the "
+            "user whether it may come off"
+        )
+    elif known:
+        detail = (
+            f"issue #{known} asks the owner about #{number}, so it waits for the "
+            f"owner: the owner closes that issue {decided}"
+        )
+    elif error:
+        return gate(
+            "review",
+            "fail",
+            f"cannot look for an open owner issue of #{number}: {error}",
+        )
+    else:
         return None
-    found, _ = owner_issues(repo)
-    known = pick(found, titles_for(repo, pr))
-    issue = f"issue #{known}" if known else "the owner issue"
-    return gate(
-        "review",
-        "fail",
-        f"#{pr.get('number')} carries the {NEEDS_OWNER} label, so it waits for "
-        f"the owner ({issue}): once the owner has decided, take the label off "
-        "and close that issue",
-        stop=True,
-    )
-
-
-def owner_left(repo, pr):
-    """After a merge: the owner issue of the work that is still open."""
-    found, _ = owner_issues(repo)
-    known = pick(found, titles_for(repo, pr))
-    if not known:
-        return []
-    return [f"Issue #{known} still asks the owner about this work: close it."]
+    return gate("review", "fail", detail, stop=True)
 
 
 def not_ours(repo, pr):
@@ -424,9 +471,20 @@ def park_pr(repo, pr, reason, findings, evidence, then):
             "opened: tell the user."
         )
         return lines
+    where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
     if known:
         said = last_text(repo, known)
-        if clean(reason) in said and stuck in said:  # a retry: said already
+        # A retry says the same, line for line: a reason that is part of an
+        # earlier one is a new stop.
+        lines_said = said.splitlines()
+        before = [
+            f"ship stopped on {w}: {clean(reason)}." for w in (where, "the branch")
+        ]
+        retry = f"ship stopped again: {clean(reason)}. {stuck}" in lines_said or (
+            any(line in lines_said for line in before)
+            and any(line.startswith(stuck) for line in lines_said)
+        )
+        if retry:
             lines.append(
                 f"Issue #{known} already asks the owner about this stop; nothing added."
             )
@@ -443,7 +501,6 @@ def park_pr(repo, pr, reason, findings, evidence, then):
                 f"Issue #{known} already asks the owner; added this stop to it."
             )
         return lines
-    where = f"#{pr.get('number')} ({clean(repo.branch, 80)})" if pr else "the branch"
     body = "\n".join(
         [
             f"ship stopped on {where}: {clean(reason)}.",
@@ -468,9 +525,12 @@ def park_pr(repo, pr, reason, findings, evidence, then):
     return lines
 
 
-def waiting(repo):
+def waiting(repo, pr=None):
     """([pull request numbers], [lines], error): your open pull requests that
-    wait for the owner, each with its owner issue and the step that ends it."""
+    wait for the owner, each with its owner issue and the step that ends it.
+
+    Those with the label, and the open pull request `pr` while an owner issue
+    names it or its branch."""
     rc, out, err = repo.gh(
         "pr", "list", "--state", "open", "--label", NEEDS_OWNER, "--author", "@me",
         "--json", "number,headRefName", "--limit", "50",
@@ -486,9 +546,15 @@ def waiting(repo):
         line = f"Could not list the pull requests that wait for the owner: {why}."
         return [], [line], why
     rows = [p for p in found if isinstance(p, dict) and type(p.get("number")) is int]
-    if not rows:
+    here = pr and pr.get("state") == "OPEN" and type(pr.get("number")) is int
+    if not rows and not here:
         return [], [], ""
     issues, _ = owner_issues(repo)
+    named = here and pr["number"] not in {p["number"] for p in rows}
+    if named and pick(issues, titles_for(repo, pr)):
+        rows.append({"number": pr["number"], "headRefName": pr.get("headRefName")})
+    if not rows:
+        return [], [], ""
     lines = []
     for p in rows:
         head = clean(p.get("headRefName"), 80)
@@ -500,7 +566,7 @@ def waiting(repo):
         where = f" (issue #{known})" if known else ""
         lines.append(f"Waiting for the owner: #{p['number']} {head}{where}")
     lines.append(
-        f"  Once the owner decides: take the {NEEDS_OWNER} label off the pull "
+        f"  Once the owner decides, they take the {NEEDS_OWNER} label off the pull "
         "request and close its owner issue."
     )
     return [p["number"] for p in rows], lines, ""

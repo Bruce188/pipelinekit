@@ -221,12 +221,14 @@ the update can fail them once:
   line per issue, such as `Closes #12`, to the body of the open pull request
   (`gh pr edit <number> --body-file <file>`).
 - **`criteria`**: every checklist item in the body of the issues the pull
-  request closes must be ticked, or name the issue that took it over
+  request closes must be ticked, or name the open issue that took it over
   (`- [ ] ... #14`). A pull request into the default branch that only says
   `Part of #N` needs an issue of its own for that part, which it closes.
-- **`review`**: a pull request that carries the `needs-owner` label waits for
-  the owner. Once the owner has decided, take the label off and close the
-  owner issue.
+- **`review`**: a pull request that carries the `needs-owner` label, or that
+  an open owner issue names, waits for the owner. Once the owner has decided,
+  they take the label off and close the owner issue. A repository that already
+  uses a `needs-owner` label for something else sees its pull requests held:
+  the reason says the label may come from someone else.
 - **Test records**: `ship.py record --result pass` refuses a report that
   leaves a finding as a note or out of scope until its line says
   `F3: fixed` or `F3: filed as #N`.
@@ -235,6 +237,10 @@ the update can fail them once:
   shared, `git merge origin/<base>` once it is; never a force push.
   `ship.py record --result pass` refuses a pass while the branch is behind;
   without a pull request it compares with `--base BRANCH`, like `status`.
+
+A `Release files:` value now reads the way `.gitignore` reads a pattern: `*`
+no longer crosses `/`, so `deploy/*.yml` covers `deploy/app.yml` but not
+`deploy/eu/app.yml`. Write `deploy/**/*.yml` for every level.
 
 ## Judge rounds
 
