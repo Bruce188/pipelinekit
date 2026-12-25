@@ -295,11 +295,11 @@ def test_install_ahead_of_origin(tracked):
 
 
 def test_remote_call_ends_with_its_children():
-    start = time.time()
+    start = time.monotonic()
     rc, out = check_py.run_group(
         ["sh", "-c", "sleep 30 & sleep 30"], dict(os.environ), 1
     )
-    assert (rc, out) == (None, "") and time.time() - start < 10
+    assert (rc, out) == (None, "") and time.monotonic() - start < 10
     assert check_py.run_group(["/no/such/program"], dict(os.environ), 1) == (None, "")
     assert check_py.run_group(["sh", "-c", "echo hi"], dict(os.environ), 5) == (
         0,
@@ -408,9 +408,9 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
     monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)
-    start = time.time()
+    start = time.monotonic()
     c = check_py.run_checks(str(tracked["kit"]["home"]), False)
-    took = time.time() - start
+    took = time.monotonic() - start
     assert asked == ["main"]
     assert took < 3.5, took
     msgs = [i["msg"] for i in c.items if i["section"] == "update"]
