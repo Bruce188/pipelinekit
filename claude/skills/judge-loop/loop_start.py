@@ -992,11 +992,13 @@ def cmd_start(args):
     left_out([lp for lp in others if lenient(lp) is None], args)
     old = existing(loop)
     if old and old["outcome"] in UNFINISHED:
+        from loop_results import ACCEPT_WAY, name_ok
+
         raise Exit(
             2,
             f"Refused: this loop is not finished ({outcome_text(old)}, "
             f"round {current_round(old)} of {old['budget']}). "
-            "Next: loop.py status; loop.py accept or abandon ends it.",
+            f"Next: loop.py status; loop.py {name_ok(old, ACCEPT_WAY)} ends it.",
         )
     rejudge, earlier = rejudge_check(args, old, kind, ctx)
     if not 1 <= args.sweep_share <= 100:
@@ -1247,7 +1249,10 @@ def configure_start(sub):
         "--full-final",
         dest="full_final",
         action="store_true",
-        help="a final round of the full panel after the combined judges reach 10",
+        help="a final round of the full panel, from 3 rounds on: after the first "
+        "combined round that leaves no open item that is blocking or "
+        f"{SERIOUS_WORDS}, scores below 10 included; in a loop judged to 10, after "
+        "the combined judges reach 10",
     )
     sub.add_argument(
         "--no-sweep",

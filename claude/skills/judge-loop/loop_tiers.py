@@ -164,6 +164,8 @@ def tier3_step(loop, results):
     elif not at_ten and st["outcome"] != "budget":
         return line, False
     st["outcome"] = "open"
+    if by_cap(st) and (st.get("stop") or {}).get("round") == n:
+        del st["stop"]  # T3 goes past it, not the user: the next brief measures
     if n >= st["budget"]:
         st["budget"] = n + 1
         note = {"round": n, "action": "t3", "text": "one more round for T3"}

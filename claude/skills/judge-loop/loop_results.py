@@ -627,6 +627,17 @@ ABANDONED = (
 )
 
 
+ACCEPT_WAY = "accept or abandon"
+
+
+def name_ok(st, text):
+    """A text that offers "accept or abandon", with the --user-ok that accept
+    asks for while a serious item is open."""
+    if not new_loop(st) or not serious_open(st):
+        return text
+    return text.replace(ACCEPT_WAY, "accept --user-ok or abandon")
+
+
 def t3_left(st):
     """True when T3 was first called after the last round and no round was left
     for it to read in."""
@@ -664,8 +675,6 @@ def waiting_words(st):
         ways = "accept, resume --rounds N or abandon"
     if t3_left(st):
         reason += f"; {unread}"
-    if held:
-        ways = ways.replace("accept", "accept --user-ok")
     return reason, ways
 
 
@@ -719,10 +728,13 @@ def serious_open(st):
 
 
 def open_words(st, blocking):
-    """The words after a count of open items."""
+    """The words after a count of open items; only a loop that stopped for the user
+    says that they wait."""
     text = f"{blocking} blocking"
     if new_loop(st):
         n = len(serious_open(st))
+        if st["outcome"] in ("open", "stalled", "abandoned"):
+            return f"{text}, {n} serious"
         text += f", {n} {'waits' if n == 1 else 'wait'} for the user"
     return text
 
@@ -798,9 +810,9 @@ def state_exit(loop):
     if outcome == "stalled":
         return Exit(3, STALLED_WAIT)
     if outcome in ("ask", "blocked"):
-        return Exit(3, USER_WAIT)
+        return Exit(3, name_ok(loop.st, USER_WAIT))
     if outcome == "spent":
-        return Exit(3, spent_line(loop.st))
+        return Exit(3, name_ok(loop.st, spent_line(loop.st)))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
@@ -825,6 +837,7 @@ def closing_line(loop):
             "stalled": STALLED,
             "ask": ASK,
         }[st["outcome"]]
+    line = name_ok(st, line)
     if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
         # The owner's items still wait behind whatever else stopped the loop.
         head, sep, tail = line.partition(" Next: ")

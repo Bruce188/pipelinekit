@@ -285,8 +285,8 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
     pages and the files the judged base's .gitattributes marks generated count
     for neither; a lockfile is never cosmetic but its lines are not growth.
     Fixes the judges have not seen end the loop for the user's call: always for
-    growth, and for docs-only while a blocker or should is open. The reason, or
-    ''."""
+    growth, and for docs-only while a blocker, a should or a serious item is
+    open. The reason, or ''."""
     st = loop.st
     if loop.kind == "build" and not st["pending"]:
         rescope(loop)

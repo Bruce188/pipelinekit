@@ -16,6 +16,16 @@ from loop_rounds import *
 # status -----------------------------------------------------------------------
 
 
+def final_next(st):
+    """The words before an announced final round: what is left to fix comes first."""
+    last = st["rounds"][-1]
+    if open_counts(st)[0] and any(score != 10 for score in last["scores"].values()):
+        return fix_next(st)
+    if wants_full_final(st) and panel_of(st, last) == "combined":
+        return FULL_PANEL_NEXT
+    return FINAL_NEXT
+
+
 def next_text(loop):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
@@ -48,11 +58,7 @@ def next_text(loop):
     if sweep_next(loop):
         return sweep_next(loop)
     if st.get("final"):
-        if any(score != 10 for score in st["rounds"][-1]["scores"].values()):
-            return fix_next(st)
-        if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
-            return FULL_PANEL_NEXT
-        return FINAL_NEXT
+        return final_next(st)
     if st["rounds"] and open_counts(st)[0]:
         return fix_next(loop.st)
     return f"{BRIEF_WAVE}."
@@ -233,7 +239,7 @@ def add_note(st, action, text):
 def open_next(loop):
     k, _ = print_items(loop)
     if loop.st.get("final") and not loop.st["pending"]:
-        return FINAL_NEXT
+        return final_next(loop.st)
     return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
 
 
@@ -655,7 +661,7 @@ def cmd_skip(args):
         raise Exit(
             2,
             "Refused: a judge loop is open on this branch. "
-            "Next: finish it, or loop.py accept or abandon.",
+            f"Next: finish it, or loop.py {name_ok(old, ACCEPT_WAY)}.",
         )
     head = ctx.head()
     judged = old and old["outcome"] in ("done", "budget", "accepted") and old["commit"]
