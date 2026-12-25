@@ -90,6 +90,8 @@ elif kind == ["api", "user"]:
         sys.exit(state["user_error"])
     print(state.get("user", "me"))
 elif kind == ["repo", "view"]:
+    if state.get("repo_view_error") and "viewerPermission" in args:
+        sys.exit(state["repo_view_error"])
     print(json.dumps(state["repo"]))
 elif kind == ["pr", "ready"]:
     if state.get("ready_error"):

@@ -857,12 +857,14 @@ the update can fail them once:</p>
   line per issue, such as <code>Closes #12</code>, to the body of the open pull request
   (<code>gh pr edit &lt;number&gt; --body-file &lt;file&gt;</code>).</li>
 <li><strong><code>criteria</code></strong>: every checklist item in the body of the issues the pull
-  request closes must be ticked, or name the issue that took it over
+  request closes must be ticked, or name the open issue that took it over
   (<code>- [ ] ... #14</code>). A pull request into the default branch that only says
   <code>Part of #N</code> needs an issue of its own for that part, which it closes.</li>
-<li><strong><code>review</code></strong>: a pull request that carries the <code>needs-owner</code> label waits for
-  the owner. Once the owner has decided, take the label off and close the
-  owner issue.</li>
+<li><strong><code>review</code></strong>: a pull request that carries the <code>needs-owner</code> label, or that
+  an open owner issue names, waits for the owner. Once the owner has decided,
+  they take the label off and close the owner issue. A repository that already
+  uses a <code>needs-owner</code> label for something else sees its pull requests held:
+  the reason says the label may come from someone else.</li>
 <li><strong>Test records</strong>: <code>ship.py record --result pass</code> refuses a report that
   leaves a finding as a note or out of scope until its line says
   <code>F3: fixed</code> or <code>F3: filed as #N</code>.</li>
@@ -872,6 +874,9 @@ the update can fail them once:</p>
   <code>ship.py record --result pass</code> refuses a pass while the branch is behind;
   without a pull request it compares with <code>--base BRANCH</code>, like <code>status</code>.</li>
 </ul>
+<p>A <code>Release files:</code> value now reads the way <code>.gitignore</code> reads a pattern: <code>*</code>
+no longer crosses <code>/</code>, so <code>deploy/*.yml</code> covers <code>deploy/app.yml</code> but not
+<code>deploy/eu/app.yml</code>. Write <code>deploy/**/*.yml</code> for every level.</p>
 <h2 id="judge-rounds">Judge rounds</h2>
 <p>A new judge loop has a budget of four rounds, on a high-risk path too. The
 default was three, or five with <code>loop.py start --high-risk</code>, so a loop can now
