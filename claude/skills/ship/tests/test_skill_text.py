@@ -42,6 +42,20 @@ EVERY_AGENT = (
 )
 
 
+LINT_RULE = (
+    "Before every push (steps 2 and 5), run the lint commands the project's CI "
+    "runs (in pipelinekit: the `lint` job of `.github/workflows/ci.yml`) "
+    "locally, exactly as CI runs them. A lint error in lines this branch "
+    "changed is fixed here; one that comes from a branch below is reported, "
+    "not fixed here."
+)
+
+
+def test_every_push_is_linted_as_ci_does_first():
+    text = " ".join(SKILL.read_text(encoding="utf-8").split())
+    assert LINT_RULE in text
+
+
 def read_tester_brief() -> str:
     text = SKILL.read_text(encoding="utf-8")
     return text.split("\n## Tester brief\n", 1)[1].split("\n## ", 1)[0]
@@ -51,6 +65,17 @@ def test_the_tester_brief_gives_the_rules_for_every_agent():
     brief = read_tester_brief()
     for words in EVERY_AGENT:
         assert words in brief, words
+
+
+def test_root_cause_comes_after_fix_and_before_test_again():
+    text = SKILL.read_text(encoding="utf-8")
+    fix, cause, again = (
+        text.index("**Fix.**"),
+        text.index("**Root cause.**"),
+        text.index("**Test again.**"),
+    )
+    assert fix < cause < again
+    assert "name the rule, hook, check or test that would have stopped it" in text
 
 
 def test_the_skill_and_the_template_state_the_issue_link_rules():
@@ -100,6 +125,18 @@ def test_the_skill_holds_the_test_until_the_branch_is_up_to_date():
     assert "`record --result pass` refuses while the gate fails" in skill
 
 
+def test_the_skill_names_the_command_that_keeps_the_reports_out_of_git():
+    skill = " ".join(SKILL.read_text(encoding="utf-8").split())
+    assert "Then run `prepare`" in skill
+    assert "`prepare` adds it to `.git/info/exclude`" in skill
+    assert "`status` changes nothing in the repository" in skill
+    assert '| `python3 "${CLAUDE_SKILL_DIR}/ship.py" prepare` |' in skill
+    shipping = INSTALLATION.with_name("shipping.md").read_text(encoding="utf-8")
+    assert "`ship.py prepare` adds it to `.git/info/exclude`" in " ".join(
+        shipping.split()
+    )
+
+
 def flat(path):
     return " ".join(path.read_text(encoding="utf-8").split())
 
@@ -121,13 +158,14 @@ def test_one_meaning_of_shared_and_of_a_skip_after_an_update():
     assert "`git push -u <remote> <branch>`" in flat(SKILL)
 
 
-def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+def test_the_skill_may_run_its_scripts_and_status_and_skip_of_the_loop_helper():
     head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
     loop = "python3 ~/.claude/skills/judge-loop/loop.py"
     assert line == (
-        "allowed-tools: Bash(python3 *skills/ship/ship.py*), "
-        f"Bash({loop} status*), Bash({loop} skip *)"
+        'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), '
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/ship_stack.py" update *), '
+        f"Bash({loop} status *), Bash({loop} skip *)"
     )
 
 
@@ -140,3 +178,24 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
     ) in skill
     assert "no command" in skill
     assert "that the remote has" not in skill
+
+
+ORDER = "green base, then acceptance, then review"
+SHIPPING = Path(__file__).resolve().parents[4] / "docs-source" / "shipping.md"
+
+
+def test_the_standard_checks_are_described_in_order():
+    skill = flat(SKILL)
+    for word in (
+        'ship.py" green`',  # the helper's folder is quoted
+        'ship.py" combined`',
+        "`Green base: off`",
+        "`Acceptance test: off`",
+        "`Combined test: off`",
+    ):
+        assert word in skill, word
+    for path in (SKILL, TEMPLATE, SHIPPING, JUDGE_LOOP, INSTALLATION):
+        assert ORDER in flat(path), path.name
+    order = ((3, "Green base"), (4, "Test"), (10, "Judge"), (11, "Merge"))
+    steps = [skill.index(f"{n}. **{name}.**") for n, name in order]
+    assert steps == sorted(steps)

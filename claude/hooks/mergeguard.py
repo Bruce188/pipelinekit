@@ -35,6 +35,7 @@ import shlex
 from urllib.parse import unquote
 
 import ghguard  # beside this file; reads gh api's flags the same way
+from shellwords import Glob, runtime
 
 REASON = (
     "a pull request merges only through ship.py merge, which runs the merge "
@@ -402,6 +403,21 @@ def alias(name: str) -> str:
                 value = value[1:-1]  # a quoted YAML scalar
             return "merge" if not value or value[0] in "|>" else value
     return ""
+
+
+MERGE_WORDS = re.compile(r"(?i)merge|graphql|enqueue|^(pr|api)$")
+
+
+def name_checked(argv: list[str]) -> bool:
+    """Under group merge alone, is a command name known only at run time
+    refused? Only when the arguments could make up a merge, or name a gh
+    alias saved earlier (`$GH m 5`)."""
+    if any(
+        runtime(a) >= 0 or isinstance(a, Glob) or MERGE_WORDS.search(str(a))
+        for a in argv[1:]
+    ):
+        return True
+    return len(argv) > 1 and bool(alias(str(argv[1])))
 
 
 def alias_merges(expansion: str) -> bool:

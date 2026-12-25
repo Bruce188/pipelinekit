@@ -206,3 +206,20 @@ def test_without_ghguard_a_gh_command_is_refused(tmp_path):
 
     assert run("gh api repos/o/r/pulls") == 2
     assert run("git status") == 0
+
+
+# The merge rule reads mergeguard.py, also for a command name known only at
+# run time; without it, the rule refuses rather than lets a merge through.
+@pytest.mark.parametrize("cmd", ["gh pr merge 1", '"$GH" pr merge 1'])
+def test_without_mergeguard_the_merge_rule_refuses(tmp_path, cmd):
+    for name in ("bash-guard.py", "shellwords.py", "ghguard.py"):
+        shutil.copy(HOOKS / name, tmp_path / name)
+    payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)})
+    p = subprocess.run(
+        [str(tmp_path / "bash-guard.py"), "merge"],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, PIPELINEKIT_LOG="0"),
+    )
+    assert p.returncode == 2 and "[internal.crash]" in p.stderr, p.stderr

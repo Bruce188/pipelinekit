@@ -223,7 +223,7 @@ OVERRIDES = [
     ('export "ALLOW_MAIN_$v=1"; git push origin feat', "git.override-variable"),
     ("export ALLOW_MAIN_PUS{H,X}=1; git push origin feat", "git.override-variable"),
     ('eval "$n=1"; git push origin feat', "git.override-variable"),
-    ("printf -v \"$n\" 1; git push origin feat", "git.override-variable"),
+    ('printf -v "$n" 1; git push origin feat', "git.override-variable"),
 ]
 
 # A shell, su or a config value that runs a command runs git too.
@@ -387,7 +387,7 @@ ALLOWED = [
     ("nice -n 5 git status", "allow"),
     ("GIT_PAGER=cat git log -1", "allow"),
     ("GIT_AUTHOR_NAME=x git commit -m x", "allow"),
-    ("export PATH=\"$PATH:/x\"; git status", "allow"),
+    ('export PATH="$PATH:/x"; git status', "allow"),
     ("echo $HOME; git status", "allow"),
     ("HOME=/tmp/h npm test", "allow"),
     ("git update-index --refresh", "allow"),
@@ -403,7 +403,7 @@ ALLOWED = [
     ("timeout 10 git status", "allow"),
     ("git commit -m 'docs: explain `git push origin main`'", "allow"),
     ("echo '$(git push origin main)'; git status", "allow"),
-    ('git commit -m "$(printf %s \"fix: x\")"', "allow"),
+    ('git commit -m "$(printf %s "fix: x")"', "allow"),
     ("git commit -m 'a ; b' -m '>'", "allow"),
     ("git status # git push origin main", "allow"),
     ("git commit -m 'x' # --no-verify", "allow"),
@@ -435,8 +435,19 @@ ALLOWED = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    ABBREVIATED + WRAPPED + CONFIG_ENV + INDIRECT + PLUMBING + OVERRIDES + NESTED
-    + PARSED + SHELL_READS + RUNTIME + RUN_BY_GIT + RUNNERS + ALLOWED,
+    ABBREVIATED
+    + WRAPPED
+    + CONFIG_ENV
+    + INDIRECT
+    + PLUMBING
+    + OVERRIDES
+    + NESTED
+    + PARSED
+    + SHELL_READS
+    + RUNTIME
+    + RUN_BY_GIT
+    + RUNNERS
+    + ALLOWED,
 )
 def test_route(env, cmd, want):
     assert verdict(env, cmd) == want

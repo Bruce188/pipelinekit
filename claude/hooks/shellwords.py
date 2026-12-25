@@ -1204,10 +1204,11 @@ STDIN_PATH = re.compile(r"^/(dev/stdin|dev/fd/\d+|proc/self/fd/\d+)$")
 
 
 def reads_stdin_code(argv: list[str]) -> bool:
+    """Whether a shell or interpreter reads its code from stdin."""
     name = name_of(argv)
     if name in SHELLS:
         for a in argv[1:]:
-            if a in ("-c", "--version", "--help"):
+            if a == "-c":
                 return False
             if a in ("-s", "--"):
                 return True
@@ -1215,11 +1216,8 @@ def reads_stdin_code(argv: list[str]) -> bool:
                 return False
         return True
     if INTERP.match(name):
-        info = {"--version", "-V", "--help", "-h"}
-        if name in ("node", "perl"):
-            info.add("-v")
         for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p") or a in info:
+            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
                 return False
             if a == "-":
                 return True
@@ -1227,6 +1225,23 @@ def reads_stdin_code(argv: list[str]) -> bool:
                 return False
         return True
     return name == "source" or name == "."
+
+
+def info_only(argv: list[str]) -> bool:
+    """Does a shell or interpreter only print its version or help? Only
+    fed_code() reads it: the fetch group still counts `| bash --version`."""
+    name = name_of(argv)
+    info = {"--version", "--help"}
+    if INTERP.match(name):
+        info |= {"-V", "-h"} | ({"-v"} if name in ("node", "perl") else set())
+    for a in argv[1:]:
+        if a in info:
+            return True
+        if a in ("-c", "-e", "-m", "-E", "--eval", "-p", "-s", "--", "-"):
+            return False
+        if not a.startswith("-"):
+            return False
+    return False
 
 
 def fed_code(argv: list[str]) -> bool:
@@ -1238,4 +1253,9 @@ def fed_code(argv: list[str]) -> bool:
         STDIN_PATH.match(str(a)) for a in argv[1:]
     ):
         return True
-    return reads_stdin_code(argv)
+    return reads_stdin_code(argv) and not info_only(argv)
+
+
+def via_xargs(seg: list[str], argv: list[str]) -> bool:
+    """Does xargs run the command, giving it file names, not code?"""
+    return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])

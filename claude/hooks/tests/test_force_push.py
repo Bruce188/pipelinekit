@@ -175,4 +175,11 @@ def test_force_push_and_aliases(env, cmd, want):
 
 # Only the overrides a hook reads are refused; another ALLOW_ name is plain text.
 def test_a_variable_no_hook_reads_is_not_an_override(env):
-    assert verdict(env, "ALLOW_PR_MERGE_PUSH=1 git push origin feat") == "allow"
+    assert verdict(env, "ALLOW_FAST_PUSH=1 git push origin feat") == "allow"
+
+
+# pre-push reads ALLOW_PR_MERGE_PUSH: a push that merges a pull request is the
+# human's call, as Claude merges only through ship.py merge.
+def test_the_pr_merge_push_override_is_human_only(env):
+    want = "block git.override-variable"
+    assert verdict(env, "ALLOW_PR_MERGE_PUSH=1 git push origin feat") == want
