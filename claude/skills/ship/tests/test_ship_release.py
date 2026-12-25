@@ -521,6 +521,9 @@ HELD_FILES = [
         "setup.py", 'from setuptools import setup\n\nsetup(name="demo", version="%s")\n'
     ),
     bump("include/version.h", '#define DEMO_VERSION "%s"\n'),
+    bump("app/version.py", "VERSION = (%s)\n", "1, 2, 3", "1, 2, 4"),
+    bump("app/__version__.py", "version = [%s]\n", "1, 2, 3", "1, 2, 4"),
+    bump("app/about.py", "VERSION = (%s)\n", "1 , 2 , 3", "1 , 2 , 4"),
     bump(
         "app/build.gradle",
         'android {\n  defaultConfig {\n    versionName "%s"\n  }\n}\n',
