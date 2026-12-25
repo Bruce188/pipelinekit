@@ -1,4 +1,4 @@
-"""The judged gate: the build was judged before the acceptance test."""
+"""The judged gate: the build was judged after the acceptance test."""
 
 import json
 import os
@@ -10,9 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 import ship_judged
-from ship_fixtures import BRANCH, SHIP, gates, last_line, refused, ship
+from ship_fixtures import BRANCH, SHIP, gates, last_line, ref, refused, ship
 
 SLUG = "feat-1-thing"
+LOOP_DIR = f"docs/loops/{SLUG}/build"
 RECORD = f"docs/loops/{SLUG}/build/state.json"
 MOVE = f"move the folder docs/loops/{SLUG}/build away and judge again"
 UNREADABLE = f"not a readable judge record ({RECORD}): {MOVE}"
@@ -51,6 +52,14 @@ def detail(sb, **env):
     return judged(sb, **env)["detail"]
 
 
+def filed(sb, line):
+    """An issue number for an item the loop left, as the user writes it."""
+    path = sb.work / LOOP_DIR / "leftovers" / "all.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(line + "\n")
+
+
 def short(sb, ref="HEAD"):
     return sb.git("rev-parse", "--short=7", ref)
 
@@ -58,9 +67,10 @@ def short(sb, ref="HEAD"):
 # ---------------------------------------------------------------- the gate in place
 
 
-def test_the_judged_gate_stands_just_before_tested(sb):
+def test_green_then_tested_then_judged(sb):
     names = list(gates(sb.ship("status", "--json")))
-    assert names.index("judged") == names.index("tested") - 1
+    assert names.index("green") + 1 == names.index("tested")
+    assert names.index("tested") + 1 == names.index("judged")
 
 
 def test_a_passed_test_without_a_judge_record_is_not_merged(sb):
@@ -270,6 +280,17 @@ def test_the_switch_rule_is_the_judge_loops(sb, monkeypatch):
         assert ship_judged.off_line(SimpleNamespace(), "") == (want, ""), case["name"]
         offs += bool(lines)
     assert offs >= 3
+
+
+def test_the_stop_rules_are_the_judge_loops():
+    assert ship_judged.STOP_RULES == loop_start().STOP_RULES
+
+
+def test_the_extra_roles_and_switch_lines_are_the_judge_loops():
+    loop = loop_start()
+    assert loop.EXTRA_ROLES == ship_judged.EXTRA_ROLES
+    assert ship_judged.SWITCH.pattern == loop.SWITCH.pattern
+    assert ship_judged.SWITCH.flags == loop.SWITCH.flags
 
 
 # ---------------------------------------------------------------- the record's path
@@ -548,25 +569,31 @@ def test_a_record_against_another_base(sb, outcome, tail):
 @pytest.mark.parametrize(("outcome", "n"), [("open", 2), ("stalled", 1)])
 def test_an_unfinished_loop(sb, outcome, n):
     sb.judged(outcome=outcome)
-    assert detail(sb) == f"judge loop not finished (round {n} of 5): loop.py status"
+    assert (
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round {n} of 5): loop.py status"
+    )
     assert stops(sb) == (False, 1)
 
 
-@pytest.mark.parametrize("outcome", ["ask", "blocked"])
+@pytest.mark.parametrize("outcome", ["ask", "blocked", "spent"])
 def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     sb.passed()
     sb.judged(outcome=outcome)
     assert stops(sb) == (True, 3)
     done = refused(sb, "judged", 3)
     assert last_line(done) == (
-        "STOP: judged: the judge loop is waiting for the user: loop.py status. "
+        f"STOP: judged: the judge loop {LOOP_DIR} is waiting for the user: "
+        "loop.py status. "
         "Ask the user."
     )
 
 
 def test_an_abandoned_loop(sb):
     sb.judged(outcome="abandoned")
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 def test_a_skip_on_the_head_passes(sb):
@@ -707,6 +734,14 @@ PASSES = {
         {"outcome": "budget", "items": {"I1": item("improvement"), "I2": item("x")}},
         "budget used, 2 items left, on {sha}",
     ),
+    "stopped early": (
+        {
+            "outcome": "budget",
+            "stop": {"rule": "all-nits", "round": 1, "why": "round 1 raised only nits"},
+            "items": {"I1": item("improvement")},
+        },
+        "stopped early by all-nits after round 1, 1 item left, on {sha}",
+    ),
     "accepted": (
         {"outcome": "accepted", "items": {"B1": item("blocking")}},
         "accepted by the user in round 1 of 5 with 1 item left (1 blocking), on {sha}",
@@ -740,9 +775,61 @@ PASSES = {
 @pytest.mark.parametrize(("fields", "reason"), PASSES.values(), ids=PASSES.keys())
 def test_the_pass_reason(sb, fields, reason):
     sb.judged(**fields)
+    for name in ("I1", "I2", "B1"):
+        filed(sb, f"- [ ] {name}: filed as #50")
     gate = judged(sb)
     assert gate["state"] == "pass"
     assert gate["detail"] == reason.format(sha=short(sb))
+
+
+SIX = ["correctness", "security", "tests", "operations", "user-experience", "scope"]
+THREE = ["correctness+tests", "security+operations", "user-experience+scope"]
+COMBINED_PASSES = {
+    "three": ([], [], "3 combined judges"),
+    "codex": (["codex"], ["codex"], "3 combined judges and codex"),
+    "codex and strongest": (
+        ["codex", "strongest"],
+        ["codex", "strongest"],
+        "3 combined judges, codex and strongest",
+    ),
+    "panel order, not scores order": (
+        ["strongest", "codex"],
+        ["codex", "strongest"],
+        "3 combined judges, strongest and codex",
+    ),
+    "a panel holding a non-string": ([{"x": 1}, 7, "codex"], ["codex"], None),
+}
+
+
+@pytest.mark.parametrize(
+    ("extra", "scored", "who"), COMBINED_PASSES.values(), ids=COMBINED_PASSES.keys()
+)
+def test_the_pass_reason_of_a_combined_last_round(sb, extra, scored, who):
+    commit = sb.head()
+    rounds = [
+        {"n": n, "commit": commit, "panel": "full", "scores": dict.fromkeys(SIX, 9)}
+        for n in (1, 2)
+    ]
+    scores = dict.fromkeys(THREE + scored, 10)
+    rounds.append({"n": 3, "commit": commit, "panel": "combined", "scores": scores})
+    sb.judged(panel=SIX + extra, rounds=rounds)
+    gate = judged(sb)
+    assert gate["state"] == "pass"
+    who = who or "3 combined judges and codex"
+    assert gate["detail"] == f"done, 10 from {who} in 3 rounds on {short(sb)}"
+
+
+@pytest.mark.parametrize(
+    ("rounds", "n"),
+    [([], 0), (["x"], 1), ([{"panel": "combined", "scores": []}], 1)],
+    ids=["no rounds", "a round that is a string", "scores that are a list"],
+)
+def test_a_pass_reason_from_a_bad_last_round_counts_the_panel(sb, rounds, n):
+    sb.judged(panel=SIX, rounds=rounds)
+    gate = judged(sb)
+    assert gate["state"] == "pass"
+    reason = f"done, 10 from 6 judges in {n} round{'s' * (n != 1)} on {short(sb)}"
+    assert gate["detail"] == reason
 
 
 OPEN_BLOCKING = {
@@ -779,20 +866,45 @@ def loop(sb, *args):
 FOLDER = Path("docs") / "loops" / SLUG / "build"
 
 
-def finding(x):
+def finding(x, label):
     return {
         "id": x,
+        "label": label,
         "problem": f"problem {x}",
-        "evidence": f"evidence {x}",
+        "evidence": f"app.py:1 evidence {x}",
         "fix": f"fix {x}",
         "check": f"check {x}",
     }
 
 
+TIERS = {
+    "win": "H",
+    "risk": "L",
+    "answers": {"win": "w", "risk": "r", "complexity": "c"},
+}
 ANSWERS = {
-    10: {"overall": 10, "blocking": [], "improvements": [], "read": "full"},
-    9: {"overall": 9, "blocking": [], "improvements": [finding("I1")]},
-    5: {"overall": 5, "blocking": [finding("B1")], "improvements": []},
+    10: {
+        "overall": 10,
+        "verdict": "APPROVE",
+        "blocking": [],
+        "improvements": [],
+        "read": "full",
+        **TIERS,
+    },
+    9: {
+        "overall": 9,
+        "verdict": "CHANGES",
+        "blocking": [],
+        "improvements": [finding("I1", "should")],
+        **TIERS,
+    },
+    5: {
+        "overall": 5,
+        "verdict": "CHANGES",
+        "blocking": [finding("B1", "blocker")],
+        "improvements": [],
+        **TIERS,
+    },
 }
 
 
@@ -802,7 +914,8 @@ def ok(done, code=0):
 
 
 def start(sb, *flags):
-    ok(loop(sb, "start", "build", *flags))
+    # no sweep step: these tests read the records of judge rounds
+    ok(loop(sb, "start", "build", "--no-sweep", *flags))
     (sb.work / FOLDER / "criteria.md").write_text("- it works\n")
 
 
@@ -816,16 +929,20 @@ def rewrite(sb, **fields):
     (sb.work / FOLDER / "state.json").write_text(json.dumps(st))
 
 
-def judge_round(sb, score):
-    """brief, the answer file, save, round: the loop's exit code."""
+def run_round(sb, score, **fields):
+    """Brief, save the answer and count the round."""
     ok(loop(sb, "brief"))
     n = record(sb)["pending"]["round"]
     folder = sb.work / FOLDER / "judge" / "in"
     folder.mkdir(parents=True, exist_ok=True)
-    data = dict(ANSWERS[score], dimensions={"fit": score})
+    data = dict(ANSWERS[score], dimensions={"fit": score}, **fields)
     (folder / f"r{n}_general.txt").write_text(json.dumps(data))
     ok(loop(sb, "save", "general"))
-    return loop(sb, "round").returncode
+    return loop(sb, "round")
+
+
+def judge_round(sb, score, **fields):
+    return run_round(sb, score, **fields).returncode
 
 
 def more(sb, n):
@@ -846,7 +963,8 @@ def test_the_done_record_the_judge_loop_writes(real):
     start(sb, "--base", "origin/main")
     budget = record(sb)["budget"]
     assert (
-        detail(sb) == f"judge loop not finished (round 1 of {budget}): loop.py status"
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round 1 of {budget}): loop.py status"
     )
     assert judge_round(sb, 10) == 0
     assert record(sb)["outcome"] == "done"
@@ -863,14 +981,33 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     rewrite(sb, budget=1)
     judge_round(sb, 9)
     assert record(sb)["outcome"] == "budget"
+    assert "[general I1]" in detail(sb)
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == f"budget used, 1 item left, on {short(sb)}"
     more(sb, 1)
-    start(sb)
+    start(sb, "--rejudge", "the commit since")
     rewrite(sb, budget=1)
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
-    assert detail(sb) == "the judge loop is waiting for the user: loop.py status"
+    assert (
+        detail(sb)
+        == f"the judge loop {LOOP_DIR} is waiting for the user: loop.py status"
+    )
+
+
+@pytest.mark.parametrize(("rel", "lines"), (("NOTES.md", 2), ("big.py", 500)))
+def test_unjudged_fixes_after_an_early_stop_do_not_pass(real, rel, lines):
+    sb = real
+    start(sb)
+    assert judge_round(sb, 9) == 1  # a should is open
+    (sb.work / rel).write_text("".join(f"fix {i}\n" for i in range(lines)))
+    sb.git("add", rel)
+    sb.git("commit", "-q", "-m", "fix: after round 1")
+    assert loop(sb, "brief").returncode == 3
+    assert record(sb)["outcome"] == "blocked"
+    assert judged(sb)["state"] == "fail"
+    assert stops(sb) == (True, 3)
 
 
 def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
@@ -880,12 +1017,13 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
     assert judge_round(sb, 9) == 1
     ok(loop(sb, "accept", "--note", "good enough"))
     assert record(sb)["outcome"] == "accepted"
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == (
         f"accepted by the user in round 1 of {budget} with 1 item left (0 blocking), "
         f"on {short(sb)}"
     )
     more(sb, 1)
-    start(sb)
+    start(sb, "--rejudge", "the commit since")
     rewrite(sb, budget=5)
     rounds = 0
     while record(sb)["outcome"] == "open" and rounds < 4:
@@ -894,7 +1032,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
         more(sb, rounds + 1)
     assert record(sb)["outcome"] == "stalled"
     assert detail(sb) == (
-        f"judge loop not finished (round {rounds} of 5): loop.py status"
+        f"judge loop {LOOP_DIR} not finished (round {rounds} of 5): loop.py status"
     )
 
 
@@ -907,9 +1045,12 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     sb.git("commit", "-q", "-am", "feat: more")
     done = loop(sb, "start", "build")
     assert done.returncode == 0, done.stdout + done.stderr
+    sb.git("push", "-q")
     done = loop(sb, "abandon", "--note", "not needed")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 # ---------------------------------------------------------------- the docs
@@ -933,6 +1074,25 @@ def repo_text(rel):
     return repo_file(ROOT / rel).read_text()
 
 
+@pytest.mark.parametrize(
+    ("rel", "table"),
+    [
+        ("README.md", r"(?:^\|.*\n)+"),
+        ("docs-source/skills.md", r"(?:^\|.*\n)+"),
+        ("documentation/skills.html", r"<table\b[^>]*>[\s\S]*?</table>"),
+    ],
+)
+def test_owner_decides_is_listed_with_the_judge_and_merge_settings(rel, table):
+    settings = (
+        "Judge to 10:",
+        "Judge to the cap:",
+        "Owner decides:",
+        "Merges: ask first",
+    )
+    tables = re.findall(table, repo_text(rel), re.M)
+    assert any(all(setting in block for setting in settings) for block in tables)
+
+
 def test_the_shipping_page_says_where_an_off_line_counts():
     source = repo_text("docs-source/shipping.md")
     row = next(r for r in source.splitlines() if r.startswith("| `judged` |"))
@@ -948,12 +1108,10 @@ def test_the_shipping_page_says_where_an_off_line_counts():
     )
 
 
-def test_the_ship_skill_judges_the_build_before_the_acceptance_test():
+def test_the_ship_skill_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/skills/ship/SKILL.md")
-    judge = text.index(
-        "\n3. **Judge.** Before the acceptance test, the build is judged"
-    )
-    assert judge < text.index("\n4. **Test.**")
+    judge = text.index("\n10. **Judge.** After the passed test, the build is judged")
+    assert text.index("\n4. **Test.**") < text.index("\n9. **Record.**") < judge
     assert "`python3 ~/.claude/skills/judge-loop/loop.py <command>`" in text
     assert "\n- The branch's judge loop is waiting for the user." in text
 
@@ -969,11 +1127,11 @@ def test_the_gate_names_start_and_abandon_with_the_judge_loop_skill():
     assert "; `start`, `abandon` and the rounds go through `/judge-loop`" in text
 
 
-def test_the_template_judges_the_build_before_the_acceptance_test():
+def test_the_template_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/CLAUDE.md.template")
     assert (
-        "- A PR you opened is yours to finish. The build is judged before the"
-        " acceptance test. Use the `ship` skill:"
+        "- A PR you opened is yours to finish. Its checks run in this order: green"
+        " base, then acceptance, then review (the judge loop). Use the `ship` skill:"
     ) in text
     assert "user says so. Record them with `loop.py skip --reason`.\n" in text
 
@@ -997,3 +1155,283 @@ def test_the_docs_state_the_limits_of_the_judge_record(rel):
     text = repo_text(rel).lower()
     for words in LIMITS:
         assert words in text, (rel, words)
+
+
+# ---------------------------------------------------------------- Owner decides
+
+OWNER = [{"key": "Owner decides", "value": ["money"], "where": "CLAUDE.md:1"}]
+
+
+def owned(kind="money", **over):
+    return {**item("improvement", **over), "owner_kind": kind}
+
+
+@pytest.fixture
+def stopped(real):
+    sb = real
+    line = "Owner decides: money\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
+    start(sb, "--panel", "single")
+    nits = [dict(finding(i, "nit"), owner_kind="none") for i in ("I1", "I2")]
+    assert judge_round(sb, 9, improvements=nits) == 0
+    assert record(sb)["outcome"] == "budget"
+    ok(sb.ship("record", "--result", "pass", "--release", "no"))
+    return sb
+
+
+def listed(sb, *numbers):
+    """List the follow-ups the next `leftovers --file` opens in the pull
+    request body, as finish requires (the fake gh numbers them from 101)."""
+    refs = ", ".join(f"#{n}" for n in numbers)
+    sb.state(pr=sb.pr(body=f"Closes #1\nFollow-ups: {refs}"))
+
+
+def test_merge_refuses_open_items_without_issues(stopped):
+    sb = stopped
+    assert "2 follow-ups without an issue" in ok(loop(sb, "finish"), 3).stdout
+    # The judged gate refuses items without an issue before linked reads them.
+    assert "leftovers --file" in last_line(refused(sb, "judged", 1))
+
+
+def test_listing_issues_does_not_replace_finishing_the_loop(stopped):
+    sb = stopped
+    ok(loop(sb, "leftovers", "--file"))
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    assert "loop.py finish" in last_line(refused(sb, "linked", 1))
+
+
+def test_finish_must_cover_each_open_item_and_later_item(sb):
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    sb.judged(
+        outcome="budget",
+        switches=OWNER,
+        items={"general:I1": dict(item("improvement"), issue=101)},
+        later=[{"role": "general", "id": "L1", "issue": 102}],
+        finished={"commit": sb.head(), "issues": [101]},
+    )
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    rewrite(sb, finished={"commit": sb.head(), "issues": [101, 102]})
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+@pytest.mark.parametrize("host", ["github.com", "git.example.com"])
+def test_follow_ups_can_link_to_issues_in_this_repository(sb, host):
+    sb.env.pop("GH_HOST", None)
+    if host != "github.com":
+        sb.env["GH_HOST"] = host
+    sb.judged(
+        outcome="budget",
+        switches=OWNER,
+        items={
+            "general:I1": dict(item("improvement"), issue=101),
+            "general:I2": dict(item("improvement"), issue=102),
+        },
+        finished={"commit": sb.head(), "issues": [101, 102]},
+    )
+    body = f"Closes #1\nFollow-ups: o/r#101, https://{host}/o/r/issues/102"
+    sb.state(pr=sb.pr(body=body.replace("o/r", "else/where")))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    sb.state(pr=sb.pr(body=body.replace(host, host.replace(".", "-"))))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "fail"
+    sb.state(pr=sb.pr(body=body))
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_one_checklist_issue_for_every_follow_up_links_the_loop(stopped):
+    sb = stopped
+    listed(sb, 101)
+    ok(loop(sb, "leftovers", "--file", "--one"))
+    ok(loop(sb, "finish"))
+    assert record(sb)["finished"]["issues"] == [101]
+    assert gates(sb.ship("status", "--json"))["linked"]["state"] == "pass"
+
+
+def test_a_later_item_completed_before_decided_needs_no_issue(stopped):
+    sb = stopped
+    later = dict(finding("L1", "nit"), role="general", judge="general", round=1)
+    rewrite(sb, later=[dict(later, done=True)])
+    listed(sb, 101, 102)
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    assert record(sb)["finished"]["issues"] == [101, 102]
+    ok(sb.ship("merge", "--grace", "0"))
+
+
+def stop_with_same_problem(sb, kind):
+    """An open item and two later findings with different IDs and evidence."""
+    line = "Owner decides: money\nJudge rounds: 2\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
+    start(sb, "--panel", "single")
+    first = dict(finding("I1", "should"), owner_kind="none")
+    assert judge_round(sb, 9, improvements=[first]) == 1
+    more(sb, 1)
+    sb.git("push", "-q", "origin", BRANCH)
+    later = [
+        dict(finding("L1", "nit"), problem="missing check", owner_kind="none"),
+        dict(finding("L2", "nit"), problem="missing check", owner_kind=kind),
+    ]
+    stop = ok(run_round(sb, 9, improvements=[first], later=later))
+    assert record(sb)["outcome"] == "budget"
+    ok(sb.ship("record", "--result", "pass", "--release", "no"))
+    return stop.stdout
+
+
+def test_each_later_item_with_the_same_problem_needs_its_own_issue(real):
+    sb = real
+    assert "No open item waits for the owner" in stop_with_same_problem(sb, "none")
+    listed(sb, 101, 102, 103)
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Follow-up: #101 open item [general I1]" in report
+    assert "Follow-up: #102 later item [general L1]" in report
+    assert "Follow-up: #103 later item [general L2]" in report
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    assert "#103" in last_line(refused(sb, "linked", 1))
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102, #103"))
+    ok(sb.ship("merge", "--grace", "0"))
+    assert len(sb.calls("pr merge")) == 1
+
+
+def test_a_second_later_item_with_the_same_problem_can_wait_for_the_owner(real):
+    sb = real
+    stop = stop_with_same_problem(sb, "money")
+    assert "Waits for the owner: [general L2] (money)" in stop
+    listed(sb, 101, 102, 103)
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Waits for the owner: [general L2] (money): missing check" in report
+    assert record(sb)["finished"]["waits"] == ["general:L2"]
+    assert "[general L2] (money)" in last_line(refused(sb, "judged", 3))
+
+
+def test_merge_requires_every_follow_up_from_the_stop_report_in_the_body(stopped):
+    sb = stopped
+    listed(sb, 101, 102)
+    ok(loop(sb, "leftovers", "--file"))
+    report = ok(loop(sb, "finish")).stdout
+    assert "Follow-up: #101 open item [general I1]" in report
+    assert "Follow-up: #102 open item [general I2]" in report
+    sb.state()
+    why = last_line(refused(sb, "linked", 1))
+    assert "#101" in why and "#102" in why
+
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #1020\n<!-- #102 -->"))
+    why = last_line(refused(sb, "linked", 1))
+    assert "#102" in why and "#101" not in why
+
+    sb.state(pr=sb.pr(body="Closes #1\nFollow-ups: #101, #102"))
+    ok(sb.ship("merge", "--grace", "0"))
+    assert len(sb.calls("pr merge")) == 1
+    assert [call[2] for call in sb.calls("issue view") if call[-1] == "state"] == ["1"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Closes #1\nCloses #101\nCloses #102",
+        "Closes #1\nFollow-ups: #101\nFixes #102",
+        "Closes #1, #102\nFollow-ups: #101",
+    ],
+)
+def test_a_follow_up_listed_with_a_closing_keyword_is_refused(stopped, body):
+    sb = stopped
+    listed(sb, 101, 102)
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    sb.state(pr=sb.pr(body=body))
+    why = last_line(refused(sb, "linked", 1))
+    assert "#102" in why and "without a closing keyword" in why
+    assert not sb.calls("pr merge")
+
+
+def test_a_follow_up_github_would_close_is_refused(stopped):
+    sb = stopped
+    listed(sb, 101, 102)
+    ok(loop(sb, "leftovers", "--file"))
+    ok(loop(sb, "finish"))
+    pr = sb.pr(body="Closes #1\nFollow-ups: #101, #102")
+    pr["closingIssuesReferences"] = [ref(1), ref(102)]
+    sb.state(pr=pr)
+    assert "#102" in last_line(refused(sb, "linked", 1))
+
+
+def test_an_open_item_of_an_owner_kind_keeps_the_pull_request_open(sb):
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": owned()})
+    gate = judged(sb)
+    assert gate["state"] == "fail"
+    assert gate["detail"] == (
+        "waits for the owner, as the project's Owner decides: line asks: "
+        "[general I1] (money). Ask the owner, then record the answer with "
+        "/judge-loop (loop.py settle <role> <id> --note <why> --issue N or --done)"
+    )
+    assert stops(sb)[0]
+
+
+def test_an_item_raised_again_after_it_was_settled_waits_again(sb):
+    again = {**SETTLED, "raised_again": 2}
+    sb.judged(
+        outcome="budget", switches=OWNER, items={"general:I1": owned(settled=again)}
+    )
+    assert judged(sb)["state"] == "fail"
+
+
+def test_a_later_item_of_an_owner_kind_waits_until_it_is_settled(sb):
+    later = {"round": 1, "judge": "general", "role": "general", "id": "L1"}
+    later["owner_kind"] = "money"
+    sb.judged(outcome="done", switches=OWNER, later=[later])
+    assert "[general L1] (money)" in judged(sb)["detail"]
+    decided = {**later, "decided": True, "issue": 41}  # filed: no item lacks one
+    sb.judged(outcome="done", switches=OWNER, later=[decided])
+    assert judged(sb)["state"] == "pass"
+
+
+def test_a_loop_started_before_the_line_holds_its_open_items(sb):
+    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    sb.judged(outcome="budget", items={"general:I1": item("improvement")})
+    gate = judged(sb)
+    assert gate["state"] == "fail"
+    assert "this loop started before it: [general I1] (untagged)" in gate["detail"]
+
+
+def test_a_loop_started_with_the_line_lets_other_kinds_merge(sb):
+    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    other = {**item("improvement"), "owner_kind": "none", "issue": 41}
+    sb.judged(outcome="budget", switches=OWNER, items={"general:I1": other})
+    assert judged(sb)["state"] == "pass"
+
+
+def test_an_owner_line_that_is_not_a_list_is_unreadable(sb):
+    bad = [{**OWNER[0], "value": "money"}]
+    sb.judged(outcome="budget", switches=bad, items={"general:I1": owned()})
+    assert detail(sb) == UNREADABLE
+
+
+WAITS_NOT = {
+    "settled": {
+        "outcome": "budget",
+        "switches": OWNER,
+        "items": {"general:I1": owned(settled=SETTLED)},
+    },
+    "another kind": {
+        "outcome": "budget",
+        "switches": [{**OWNER[0], "value": ["security"]}],
+        "items": {"general:I1": {**owned(), "issue": 41}},
+    },
+    "no line": {"outcome": "budget", "items": {"general:I1": {**owned(), "issue": 41}}},
+    "accepted": {
+        "outcome": "accepted",
+        "switches": OWNER,
+        "items": {"general:I1": {**owned(), "issue": 41}},
+    },
+}
+
+
+@pytest.mark.parametrize("fields", WAITS_NOT.values(), ids=WAITS_NOT.keys())
+def test_what_does_not_wait_for_the_owner(sb, fields):
+    sb.judged(**fields)
+    assert judged(sb)["state"] == "pass"
+
+
+def test_an_owner_kind_that_is_not_text_is_unreadable(sb):
+    sb.judged(outcome="budget", items={"general:I1": owned(kind=3)})
+    assert detail(sb) == UNREADABLE

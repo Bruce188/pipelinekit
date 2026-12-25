@@ -26,7 +26,7 @@
   {
     "title": "pipelinekit documentation",
     "slug": "index",
-    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, nine skills, three agents, a short CLAUDE.md template, and an installer that copies…",
+    "excerpt": "pipelinekit v0.1.0 is a small Claude Code config kit. It contains guard hooks, permission rules, global git hooks, ten skills, five agents, a short CLAUDE.md template, and an installer that copies…",
     "quadrant": "explanation"
   },
   {
@@ -36,15 +36,27 @@
     "quadrant": "how-to"
   },
   {
+    "title": "Judge models",
+    "slug": "judge-models",
+    "excerpt": "The judge loop runs most judges on Opus and keeps Fable for the reads where the strongest model pays off. This page says which model judges which round, and why, so you can read the Model: line of a…",
+    "quadrant": "explanation"
+  },
+  {
     "title": "Self-check",
     "slug": "self-check",
     "excerpt": "/kit answers one question: is anything in this install not working? Run it after installing or updating the kit, and when a hook blocks something you did not expect or fails to start. Claude can also…",
     "quadrant": "reference"
   },
   {
+    "title": "Side sessions",
+    "slug": "sessions",
+    "excerpt": "When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need…",
+    "quadrant": "explanation"
+  },
+  {
     "title": "Shipping a pull request",
     "slug": "shipping",
-    "excerpt": "With the kit installed, Claude finishes the pull requests it opens instead of handing each one to you to merge. The ship skill (/ship) describes the loop, and claude/skills/ship/ship.py holds the…",
+    "excerpt": "With the kit installed, Claude finishes and merges the pull requests it opens rather than handing them to you. The ship skill (/ship) describes the loop; claude/skills/ship/ship.py holds the merge…",
     "quadrant": "reference"
   },
   {
@@ -54,9 +66,15 @@
     "quadrant": "reference"
   },
   {
+    "title": "Swarm rules",
+    "slug": "swarm",
+    "excerpt": "A swarm is several agents working on one goal at the same time. The kit holds a swarm to three rules: no fixed number of workers, workflows rather than roles, and only work that already proves itself…",
+    "quadrant": "explanation"
+  },
+  {
     "title": "Upgrading from 0.0.1",
     "slug": "upgrading",
-    "excerpt": "How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude.",
+    "excerpt": "How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing ~/.claude. The serena 2 section covers the move from serena 1.x.",
     "quadrant": "how-to"
   }
 ]

@@ -241,8 +241,6 @@ def test_docs_writer_names_its_helpers_by_the_skill_folder():
         'Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *)',
         'Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *)',
         'Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)',
-        'Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_render.sh")',
-        'Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_richness_threshold.sh")',
     ]
 
 
@@ -257,8 +255,14 @@ def test_docs_writer_runs_its_commands_without_a_prompt_from_any_home(home):
         ), script
     for script in ("render.py", "verify_toc.py"):
         assert f'python3 "{skill_dir}/{script}"' in commands, script
+    # The tests stay in the kit's checkout, not in the installed skill: they
+    # ask, as any other command does.
+    checkout = [c for c in commands if c.startswith("bash claude/skills/")]
+    assert len(checkout) == 2, commands
     for command in commands:
-        assert allowed("docs-writer", skill_dir, command), command
+        assert allowed("docs-writer", skill_dir, command) != (command in checkout), (
+            command
+        )
 
 
 @pytest.mark.parametrize("home", HOMES)
@@ -277,6 +281,7 @@ def test_docs_writer_asks_for_any_other_command(home):
         f'python3 "{skill_dir}/render.pyc"',
         f'python3 "{home}/skills/docs-writer-old/richness_check.py" --all',
         f'bash "{skill_dir}/tests/other.sh"',
+        f'bash "{skill_dir}/tests/test_render.sh"',
         f'bash "{skill_dir}/tests/test_render.sh"; rm -rf build',
         f'bash "{skill_dir}/tests/test_render.sh" x',
         f"head -30 {skill_dir}/snippets/search-widget.html",

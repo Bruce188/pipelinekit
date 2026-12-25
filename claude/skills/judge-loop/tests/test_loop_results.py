@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 
 import pytest
 from loop_fixtures import (
@@ -17,6 +18,7 @@ from loop_fixtures import (
     loop,
     nine,
     result,
+    with_labels,
 )
 
 # Messages ---------------------------------------------------------------------
@@ -38,7 +40,7 @@ def test_messages_walk_a_build_loop(sb):
     ends(
         sb.run("start", "build"),
         0,
-        f"Started: build loop {NAME}, 1 judge, at most 5 rounds.",
+        f"Started: build loop {NAME}, 1 judge, at most 4 rounds.",
         "Next: write criteria.md, then loop.py brief.",
     )
     ends(
@@ -55,47 +57,49 @@ def test_messages_walk_a_build_loop(sb):
     ends(
         sb.run("brief"),
         0,
-        "Open: round 1 of 5 briefed for 1 judge.",
+        "Open: round 1 of 4 briefed for 1 judge.",
         "Next: start each judge, write its answer to its answer file, "
         "loop.py save <role>.",
     )
     status = sb.run("status")
-    ends(status, 0, "Open: round 1 of 5, 0 of 1 results saved (missing: general).")
+    ends(status, 0, "Open: round 1 of 4, 0 of 1 results saved (missing: general).")
     ends(sb.run("round"), 3, "STOP: round 1 has no results yet.", "do not fix.")
     ends(sb.run("save", "general"), 2, "Refused: no answer file for general.")
     ends(sb.save("general", nine("I1")), 0, "Saved: general scored 9", "loop.py round.")
     ends(
         sb.run("status"),
         0,
-        "Open: round 1 of 5, 1 of 1 results saved",
+        "Open: round 1 of 4, 1 of 1 results saved",
         "loop.py round.",
     )
     run = sb.run("round")
-    assert run.lines[0] == "Round 1 of 5: average 9.0; general 9 full"
+    assert run.lines[0] == "Round 1 of 4: average 9.0; general 9 full win H risk L"
     ends(run, 1, "Fix: 1 item (0 blocking).", FIX_BUILD)
-    ends(sb.run("status"), 0, "Open: round 2 of 5", FIX_BUILD.removeprefix("Next: "))
-    ends(sb.run("leftovers"), 0, "Open: 1 item open (0 blocking), the loop is not")
+    ends(sb.run("status"), 0, "Open: round 2 of 4", FIX_BUILD.removeprefix("Next: "))
+    ends(sb.run("leftovers"), 3, "Open: 1 item open (0 blocking), the loop is not")
     sb.change("app.py", 4, tag="r2")
     run = sb.judge({"general": 10})
     assert run.lines[0] == (
-        "Round 2 of 5: average 10.0 (round before: 9.0); general 10 changes, read full"
+        "Round 2 of 4: average 10.0 (round before: 9.0); general 10 delta, read full "
+        "win H risk L"
     )
     assert run.code == 0
-    assert (
-        run.last == "Done: 10 from every judge in 2 rounds. Next: the acceptance test."
+    assert run.last == (
+        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "request, loop.py finish, then the acceptance test."
     )
     ends(sb.run("status"), 0, "Done: 10 from every judge in 2 rounds.")
     ends(sb.run("round"), 2, "Refused: no loop is open here.")
     ended = "Refused: this loop ended (done). Next: loop.py status."
     ends(sb.run("round", *WHICH), 2, ended)
     ends(sb.run("brief", *WHICH), 2, ended)
-    ends(sb.run("leftovers"), 0, "Open: nothing left. Next: nothing to file.")
+    ends(sb.run("leftovers"), 0, "Open: nothing left. Next: loop.py finish.")
     for command in ("diagnosed", "resume", "accept", "abandon"):
         ends(
             sb.run(command, "--note", "x", *WHICH),
             2,
             f"Refused: the loop is done; {command} does not apply.",
-            "Next: the acceptance test.",
+            "loop.py finish, then the acceptance test.",
         )
 
 
@@ -107,8 +111,10 @@ def test_the_five_outcome_lines_in_full(sb):
     run = sb.judge({"general": nine("I1", "I2")})
     assert run.code == 0
     assert run.last == (
-        "Budget used: 2 rounds, average 9.0, 2 items left. Next: loop.py leftovers, "
-        "file each as an issue, then the acceptance test."
+        "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers "
+        "--file, "
+        "push the branch, open its pull request, loop.py finish, then the acceptance "
+        "test."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
@@ -119,8 +125,9 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         "Accepted: by the user in round 1 of 2 with 1 item left (0 blocking). "
-        "Next: loop.py leftovers --kind build --name feat-2-y, file each as an "
-        "issue, then the acceptance test."
+        "Next: loop.py leftovers --kind build --name feat-2-y --file, push the "
+        "branch, open its pull request, loop.py finish --kind build --name "
+        "feat-2-y, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/3-z", "main")
     sb.change("c.py", 2)
@@ -133,14 +140,16 @@ def test_the_five_outcome_lines_in_full(sb):
     )
     sb.git("checkout", "-q", "-b", "feat/4-w", "main")
     sb.start_build(rel="d.py")
+    sb.published()
     run = sb.run(
         "abandon", "--note", "dropped", "--kind", "build", "--name", "feat-4-w"
     )
     assert run.code == 0
-    assert run.last == loop.ABANDONED
     assert run.last == (
-        "Abandoned: nothing counts as judged. "
-        "Next: loop.py start when the work is to be judged again."
+        "Abandoned: nothing counts as judged. Next: loop.py leftovers --kind build "
+        "--name feat-4-w lists the "
+        "follow-up issues for the closing report; loop.py start when the work is "
+        "to be judged again."
     )
 
 
@@ -268,13 +277,16 @@ def obj(**fields):
         "dimensions": {"fit": 9},
         "blocking": [],
         "improvements": [item("I9")],
+        "win": "M",
+        "risk": "L",
+        "answers": {"win": "w", "risk": "r", "complexity": "c"},
     }
     for key, value in fields.items():
         if value is None:
             data.pop(key, None)
         else:
             data[key] = value
-    return json.dumps(data).encode()
+    return json.dumps(with_labels(data)).encode()
 
 
 VALID = obj()
@@ -328,6 +340,61 @@ REJECTED = [
         "improvements[1].evidence: empty",
     ),
     (
+        "vague evidence",
+        obj(improvements=[item("I1", evidence="somewhere vague")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a time is not a line",
+        obj(blocking=[item("B1", evidence="seen at 10:30 in the log")]),
+        "blocking[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a word of 2000 letters",
+        obj(improvements=[item("I1", evidence="z" * 1999 + ":")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "bare criteria",
+        obj(improvements=[item("I1", evidence="not covered by any criteria")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare criterion",
+        obj(improvements=[item("I1", evidence="misses the criterion")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a bare section",
+        obj(improvements=[item("I1", evidence="this section is unclear")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section without a name",
+        obj(improvements=[item("I1", evidence="The section is too long")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "section as a plain word",
+        obj(improvements=[item("I1", evidence="a gap in section headers")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a step without a number",
+        obj(improvements=[item("I1", evidence="a step is missing")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a section mark without a name",
+        obj(improvements=[item("I1", evidence="ends with a \u00a7")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
+        "a capital word that starts the evidence",
+        obj(improvements=[item("I1", evidence="Missing section on rollback")]),
+        "improvements[1].evidence: names no file:line, plan section or criterion",
+    ),
+    (
         "field of 2001",
         obj(improvements=[item("I1", problem="x" * 2001)]),
         "improvements[1].problem: too long",
@@ -345,7 +412,12 @@ REJECTED = [
     (
         "10 with blocking",
         obj(overall=10, blocking=[item("B1")]),
-        "overall: a 10 with open items",
+        "overall: a 10 with a blocking item",
+    ),
+    (
+        "10 with blocking not needed for 10",
+        obj(overall=10, blocking=[item("B1", needed_for_10=False)]),
+        "overall: a 10 with a blocking item",
     ),
     (
         "10 with still_open",
@@ -404,6 +476,11 @@ REJECTED = [
         obj(overall=10, read="changes", improvements=[]),
         "overall: a 10 without a full read",
     ),
+    (
+        "10 from a read of the hunks",
+        obj(overall=10, read="hunks", improvements=[]),
+        "overall: a 10 without a full read",
+    ),
     ("no dimensions", obj(dimensions=None), "dimensions: missing"),
     ("dimensions a list", obj(dimensions=[9]), "dimensions: wrong type"),
     ("no blocking", obj(blocking=None), "blocking: missing"),
@@ -436,6 +513,33 @@ REJECTED = [
         obj(blocking=[item("I9")]),
         "improvements[1].id: not unique",
     ),
+    ("no win", obj(win=None), "win: missing"),
+    ("no risk", obj(risk=None), "risk: missing"),
+    ("no answers", obj(answers=None), "answers: missing"),
+    ("win X", obj(win="X"), "win: not H, M or L"),
+    ("risk low", obj(risk="low"), "risk: not H, M or L"),
+    ("win a number", obj(win=1), "win: wrong type"),
+    ("answers a list", obj(answers=["w", "r", "c"]), "answers: wrong type"),
+    (
+        "no complexity answer",
+        obj(answers={"win": "w", "risk": "r"}),
+        "answers.complexity: missing",
+    ),
+    (
+        "empty complexity answer",
+        obj(answers={"win": "w", "risk": "r", "complexity": " "}),
+        "answers.complexity: empty",
+    ),
+    (
+        "risk answer a number",
+        obj(answers={"win": "w", "risk": 2, "complexity": "c"}),
+        "answers.risk: not a string",
+    ),
+    (
+        "win answer of 2001",
+        obj(answers={"win": "w" * 2001, "risk": "r", "complexity": "c"}),
+        "answers.win: too long",
+    ),
 ]
 
 
@@ -443,10 +547,36 @@ def padded(data, size):
     return data + b" " * (size - len(data))
 
 
+EVIDENCE_PLACES = (
+    "loop.py:42",
+    "claude/skills/judge-loop/loop_start.py:10-12 says so",
+    "see Makefile:3",
+    "(C:\\work\\app.py:7)",
+    "https://github.com/o/r/blob/main/a.py#L5",
+    "plan.md ## Steps",
+    "plan.md \u00a7 Steps",
+    "the Tests section of plan.md",
+    "plan step 3",
+    "criterion 2 is not met",
+    "criterion #2",
+    'criterion "a works" is not met',
+    "section 4 of plan.md",
+    "\u00a73 of plan.md",
+    'the "Out of scope" section',
+    "the `Steps` section",
+    "criteria.md ## #11",
+)
+
+
 ACCEPTED = [
+    *(
+        (f"evidence {e}", obj(improvements=[item("I1", evidence=e)]))
+        for e in EVIDENCE_PLACES
+    ),
     ("overall 0", obj(overall=0)),
     ("overall 10", obj(overall=10, read="full", improvements=[])),
     ("9 from a read of the changes", obj(read="changes")),
+    ("9 from a read of the hunks", obj(read="hunks")),
     ("a blocking item alone", obj(improvements=[], blocking=[item("B1")])),
     ("overall 9.5", obj(overall=9.5)),
     ("exactly 200 kB", padded(VALID, loop.MAX_RESULT)),
@@ -481,10 +611,29 @@ def test_result_rules_alone():
     assert err.value.reason == "size: over 200 kB"
 
 
+def test_a_kilobyte_in_a_limit_is_1000_bytes():
+    """The messages say kB and MB; the limits hold the same decimal sizes."""
+    sizes = (loop.MAX_RESULT, loop.MAX_AGENT_FILE, loop.MAX_AREA_FILE)
+    assert sizes == (200_000, 64_000, 200_000)
+    sizes = (loop.MAX_TEXT_FILE, loop.MAX_DIFF, loop.MAX_STATE)
+    assert sizes == (1_000_000, 2_000_000, 5_000_000)
+    assert sys.modules["loop_stack"].MAX_STACK_FILE == 256_000
+    with pytest.raises(loop.NoScore) as err:
+        loop.check_result(padded(VALID, 200_001), "general")
+    assert err.value.reason == "size: over 200 kB"
+
+
+def test_a_result_carries_win_risk_and_the_answers():
+    got = loop.check_result(obj(win="H", risk="M"), "general")
+    assert (got["win"], got["risk"]) == ("H", "M")
+    assert got["answers"] == {"win": "w", "risk": "r", "complexity": "c"}
+
+
 def round_two(sb):
-    """A build loop in round 2, briefed; general has I1 open from round 1."""
+    """A build loop in round 2, briefed; general has I1 and B1 open from round 1,
+    so the list is still open."""
     sb.start_build()
-    sb.judge({"general": nine("I1")})
+    sb.judge({"general": nine("I1", blocking=("B1",))})
     sb.change("app.py", 4, tag="r2")
     assert sb.run("brief").code == 0
     return sb.stored("general", ext="meta")
@@ -553,8 +702,11 @@ def test_save_stores_the_answer_byte_for_byte(sb):
     sb.start_build()
     sb.run("brief")
     first = (
-        b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": '
-        b'[{"id": "I1", "problem": "p", "evidence": "e", "fix": "f", "check": "c"}]}\n'
+        b'{"overall": 9, "dimensions": {}, "blocking": [], "improvements": [{"id": '
+        b'"I1", "label": "should", "problem": "p", "evidence": "a.py:1", "fix": "f", '
+        b'"check": "c"}], "verdict": "CHANGES", '
+        b'"win": "M", "risk": "L", "answers": {"win": "w", "risk": "r", '
+        b'"complexity": "c"}}\n'
     )
     assert sb.save("general", first).code == 0
     assert sb.stored("general").read_bytes() == first
@@ -567,6 +719,21 @@ def test_save_stores_the_answer_byte_for_byte(sb):
         run.last
         == "Refused: tests is not on the panel (general). Next: loop.py status."
     )
+
+
+@pytest.mark.parametrize(
+    "role, shown",
+    [("ge;n", "ge?n"), ("x" * 300, "x" * 40), ("", "that role")],
+    ids=["odd role", "long role", "empty role"],
+)
+def test_save_of_a_role_off_the_panel_shows_it_cut(sb, role, shown):
+    sb.start_build()
+    sb.run("brief")
+    run = sb.run("save", role)
+    assert (run.code, run.last) == (
+        2,
+        f"Refused: {shown} is not on the panel (general). Next: loop.py status.",
+    ), run
 
 
 @pytest.mark.parametrize("how", ["link inside", "link outside", "too big", "missing"])
@@ -780,22 +947,23 @@ def test_status_lists_saved_and_missing_roles(sb):
     sb.start_build()
     run = sb.run("status")
     assert run.last == (
-        "Open: round 1 of 5, 0 of 2 results saved (missing: general, tests). "
-        "Next: loop.py brief."
+        "Open: round 1 of 4, 0 of 2 results saved (missing: general, tests). "
+        "Next: loop.py brief --usage-left N --usage-reset <time>."
     )
     sb.run("brief")
     sb.save("general", 9)
     run = sb.run("status")
     assert run.code == 0
     assert run.last == (
-        "Open: round 1 of 5, 1 of 2 results saved (missing: tests). Next: loop.py "
-        "brief prints the briefs of the missing judges again; start them, write each "
-        "answer to its answer file, loop.py save <role>."
+        "Open: round 1 of 4, 1 of 2 results saved (missing: tests). Next: write the "
+        "answer of each missing judge to its answer file, loop.py save <role>; "
+        "resume a judge that died by its agent id; loop.py brief prints the briefs "
+        "of the judges that never started."
     )
     sb.save("tests", 9)
     run = sb.run("status")
     assert run.last == (
-        "Open: round 1 of 5, 2 of 2 results saved (missing: none). Next: loop.py round."
+        "Open: round 1 of 4, 2 of 2 results saved (missing: none). Next: loop.py round."
     )
 
 

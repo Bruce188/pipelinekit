@@ -1,7 +1,7 @@
 ---
 name: docs-writer
 description: Render a repository's project documentation as offline, self-contained HTML pages committed under its documentation/ folder (markdown sources in docs-source/, rendered with a bundled template that adds a sidebar ToC, search, code highlighting, theme toggle and optional interactive widgets). Use when the user wants to write, add, regenerate or restyle pages in a repo's documentation/ directory, or turn docs-source/*.md into HTML docs. Do NOT use for claude.ai documents or Artifacts, Word/PDF/slides, README.md or other plain markdown files, API docstrings, or docs/ AI-workflow notes.
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *), Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_render.sh"), Bash(bash "${CLAUDE_SKILL_DIR}/tests/test_richness_threshold.sh")
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)
 paths:
   - docs-source/**
   - documentation/**
@@ -95,9 +95,11 @@ Load the `frontend-design` skill before adding a snippet, restyling `template.ht
 
 ## Tests
 
+The tests stay in the pipelinekit checkout; the installed skill has none. From the checkout:
+
 ```bash
-bash "${CLAUDE_SKILL_DIR}/tests/test_render.sh"
-bash "${CLAUDE_SKILL_DIR}/tests/test_richness_threshold.sh"
+bash claude/skills/docs-writer/tests/test_render.sh
+bash claude/skills/docs-writer/tests/test_richness_threshold.sh
 ```
 
 `test_render.sh` also runs `tests/test_interactive.py`, which clicks, drags and types through every snippet and template feature in headless Chromium over `file://` (needs `pip install playwright && playwright install chromium`; prints SKIP otherwise).

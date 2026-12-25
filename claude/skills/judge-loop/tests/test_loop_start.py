@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -113,13 +115,14 @@ def test_the_diff_is_read_through_the_limit(sb, monkeypatch):
     monkeypatch.setattr(loop.loop_state.Git, "capped", spy)
     sb.start_build()
     assert sb.run("brief").code == 0
-    assert calls == [("diff", loop.MAX_DIFF)]
+    # The size of the diff at start, the full diff, then the diff of hunks.patch.
+    assert calls == [("diff", loop.MAX_DIFF)] * 3
 
 
 def moved_base(sb, how):
     """Two judges; general 10 twice, tests rising; the base moves; round 3 is
     briefed."""
-    sb.two_judges()
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rounds: 5\n")
     sb.start_build()
     assert sb.judge({"general": 10, "tests": result(8, improvements=["T1"])}).code == 1
     sb.change("app.py", 4, tag="fix")
@@ -202,6 +205,7 @@ def test_the_layout_of_a_brief(sb):
     rel = "docs/loops/feat-1-x/build"
     assert above == [
         "Start: kit-judge",
+        "Model: opus (T2 judge)",
         f"Repository: {sb.root}",
         f"Answer file: {rel}/judge/in/r1_general.txt",
     ]
@@ -221,7 +225,7 @@ def test_the_layout_of_a_brief(sb):
     sb.change("app.py", 4)
     run = sb.run("brief", "--agents", "fallback")
     above, prompt = brief_of(run, "general", 2)
-    assert above[0] == "Start: general-purpose, model fable"
+    assert above[0] == "Start: general-purpose, model opus"
     assert prompt[0].startswith("Read `") and prompt[0].endswith(
         "kit-judge.md` and follow it as your instructions."
     )
@@ -318,6 +322,12 @@ def test_a_rename_counts_as_two_files(sb):
     )
 
 
+SKIP_STOP = (
+    "STOP: this change is 1 file and {lines}, {cause}. Next: ask the user before "
+    "skipping the judge; with their yes, the same command with --user-ok."
+)
+
+
 def test_a_binary_file_gets_the_full_panel(sb):
     sb.write("img.bin", b"\x00\x01\x02\x00")
     run = sb.start_build(lines=0)
@@ -339,7 +349,10 @@ def test_a_path_the_base_marks_without_diff(sb):
     sb.git("merge", "-q", "--ff-only", "origin/main")
     sb.change("data.txt", 1)
     run = sb.run("skip", "--reason", "small")
-    assert run.code == 3, run
+    assert (run.code, run.last) == (
+        3,
+        SKIP_STOP.format(lines="0 lines", cause="data.txt has no line count"),
+    ), run
     run = sb.start_build(lines=0)
     assert panel_line(run) == f"Panel: {FULL} (auto: data.txt has no line count)"
 
@@ -349,7 +362,10 @@ def test_a_submodule_pointer_alone(sb):
     sb.git("commit", "-q", "-m", "feat: sub")
     (sb.root / "sub").mkdir()  # how a submodule that is not checked out looks
     run = sb.run("skip", "--reason", "small")
-    assert run.code == 3, run
+    assert (run.code, run.last) == (
+        3,
+        SKIP_STOP.format(lines="1 line", cause="sub is a submodule pointer"),
+    ), run
     run = sb.start_build(lines=0)
     assert panel_line(run) == f"Panel: {FULL} (auto: sub is a submodule pointer)"
 
@@ -471,11 +487,11 @@ def test_the_start_output_of_a_build(sb):
 def test_the_start_output_of_a_plan(sb):
     run = sb.run("start", "plan", "--name", "p1", "--agents", "fallback")
     assert run.code == 0
-    assert "Budget: 5 rounds" in run.lines
+    assert "Budget: 4 rounds" in run.lines
     assert "Agents: fallback" in run.lines
     assert loop.FALLBACK_SENTENCE in run.lines
     assert run.last == (
-        "Started: plan loop p1, 1 judge, at most 5 rounds. Next: write criteria.md, "
+        "Started: plan loop p1, 1 judge, at most 4 rounds. Next: write criteria.md, "
         "have a general-purpose agent write plan.md, then loop.py brief."
     )
 
@@ -491,7 +507,7 @@ def test_the_start_output_with_a_plan_loop(sb):
         "before the first brief if needed"
     )
     assert run.last == (
-        "Started: build loop feat-1-x, 1 judge, at most 5 rounds. "
+        "Started: build loop feat-1-x, 1 judge, at most 4 rounds. "
         "Next: loop.py brief --kind build --name feat-1-x."
     )
     plan = sb.loopdir("plan", "p1")
@@ -591,11 +607,31 @@ def test_gh_that_gives_no_base_says_so(sb, how, setup, why):
     assert sb.state()["base"] == "main"
 
 
-@pytest.mark.parametrize("setup", [no_pull_request, gh_develop])
+def not_github(sb):
+    sb.fake_gh(
+        code=1,
+        err="none of the git remotes configured for this repository point to a "
+        "known GitHub host",
+    )
+
+
+@pytest.mark.parametrize("setup", [no_pull_request, gh_develop, not_github])
 def test_gh_that_answers_gives_no_note(sb, setup):
     setup(sb)
     run = sb.start_build()
     assert not [line for line in run.lines if "gh pr view" in line], run
+
+
+def test_no_remote_leaves_gh_alone(sb):
+    only_local("main")(sb)
+    ran = sb.bin / "gh-ran"
+    sb.fake_gh('{"baseRefName": "develop"}')
+    (sb.bin / "gh").write_text(f"#!/bin/sh\n: > '{ran}'\nexit 1\n")
+    run = sb.start_build()
+    assert run.code == 0, run
+    assert not ran.exists(), "gh ran in a repository without a remote"
+    assert not [line for line in run.lines if "gh pr view" in line], run
+    assert sb.state()["base"] == "main"
 
 
 BASES = [
@@ -778,21 +814,111 @@ def user_md(text):
     path.write_text(text)
 
 
-@pytest.mark.parametrize("how", ["a link", "over 1 MB"])
-def test_a_user_file_that_is_not_read(sb, how):
+def user_link(sb, make):
+    """$CLAUDE_HOME/CLAUDE.md as a link to a target that `make` puts in place,
+    as a dotfiles repository lays it out."""
     path = Path(os.environ["CLAUDE_HOME"]) / "CLAUDE.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    if how == "a link":
-        target = sb.tmp / "dotfiles.md"
-        target.write_text("Judges: tests\n")
-        path.symlink_to(target)
-    else:
-        path.write_text("Judges: tests\n" + "x" * loop.MAX_TEXT_FILE)
+    target = sb.tmp / "dotfiles" / "CLAUDE.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    make(target)
+    path.symlink_to(target)
+    return path
+
+
+@contextlib.contextmanager
+def within(seconds):
+    """Fail instead of hanging when the block runs longer than `seconds`."""
+
+    def stop(signum, frame):
+        raise TimeoutError(f"still running after {seconds} s")
+
+    old = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def test_a_linked_user_file_switches_the_loop_off(sb):
+    user_link(sb, lambda target: target.write_text("Judge loop: off\n"))
+    sb.change()
+    run = sb.run("start", "build")
+    assert (run.code, run.last) == (
+        0,
+        "Off: judge loop switched off by $CLAUDE_HOME/CLAUDE.md:1. "
+        "Next: work without it.",
+    ), run
+    assert "not used" not in run.out, run
+    assert not sb.loopdir().exists()
+
+
+def test_a_linked_user_file_names_the_panel(sb):
+    user_link(sb, lambda target: target.write_text("Judges: tests\n"))
     sb.change()
     run = sb.run("start", "build")
     assert run.code == 0, run
-    assert "$CLAUDE_HOME/CLAUDE.md is a link or over 1 MB: not used" in run.lines
-    assert "Panel: tests (Judges line)" not in run.lines
+    assert "Panel: tests (Judges line)" in run.lines, run
+    assert "not used" not in run.out, run
+
+
+def over_limit(target):
+    target.write_text("Judge loop: off\n" + "x" * loop.MAX_TEXT_FILE)
+
+
+NOT_READ = [
+    pytest.param(
+        os.mkfifo if hasattr(os, "mkfifo") else None,
+        "a named pipe, not a regular file",
+        id="a named pipe",
+        marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no mkfifo"),
+    ),
+    pytest.param(Path.mkdir, "a folder, not a file", id="a folder"),
+    pytest.param(lambda target: None, "a link to a missing file", id="a missing file"),
+    pytest.param(over_limit, "larger than 1 MB", id="over 1 MB"),
+]
+
+
+@pytest.mark.parametrize(("make", "why"), NOT_READ)
+def test_a_linked_user_file_that_cannot_be_read(sb, make, why):
+    user_link(sb, make)
+    sb.change()
+    with within(60):
+        run = sb.run("start", "build")
+    assert run.code == 0, run
+    named = [line for line in run.lines if "$CLAUDE_HOME/CLAUDE.md" in line]
+    assert named == [f"cannot read $CLAUDE_HOME/CLAUDE.md ({why}): not used"], run
+    assert "Traceback" not in run.out + run.err
+    assert sb.state()["outcome"] == "open"
+
+
+def test_a_user_file_over_the_limit_is_not_read(sb):
+    over_limit(Path(os.environ["CLAUDE_HOME"]) / "CLAUDE.md")
+    sb.change()
+    run = sb.run("start", "build")
+    assert run.code == 0, run
+    assert (
+        "cannot read $CLAUDE_HOME/CLAUDE.md (larger than 1 MB): not used" in run.lines
+    ), run
+    assert sb.state()["outcome"] == "open"
+
+
+def test_only_the_user_file_is_read_through_a_link(sb):
+    user = user_link(sb, lambda target: target.write_text("Judges: tests\n"))
+    assert loop.read_policy(user, loop.MAX_TEXT_FILE) == ("Judges: tests\n", "")
+    assert loop.read_plain(user, loop.MAX_TEXT_FILE) is False
+    sb.start_build()
+    state = sb.loopdir() / "state.json"
+    outside = sb.tmp / "outside.json"
+    outside.write_bytes(state.read_bytes())
+    state.unlink()
+    state.symlink_to(outside)
+    for command in ("status", "brief"):
+        run = sb.run(command)
+        assert run.code == 2, run
+        assert "is tracked by git or reached through a link." in run.last, run
 
 
 @pytest.mark.parametrize("how", ["unset", "empty"])
@@ -822,6 +948,7 @@ KEYS = {
     "Judge loop": ("Judge loop: off\n", "Judge loop: off\n"),
     "Judge rounds": ("Judge rounds: 3\n", "Judge rounds: 4\n"),
     "Judges": ("Judges: tests\n", "Judges: security\n"),
+    "Judge budget": ("Judge budget: 200k\n", "Judge budget: 3M\n"),
 }
 PLACES = {
     "base": ("CLAUDE.md:1 on main", None),
@@ -876,17 +1003,24 @@ def test_where_a_switch_line_counts(sb, key, where):
         return
     assert run.code == 0, run
     st = sb.state()
-    value = st["budget"] if key == "Judge rounds" else st["panel"]
+    value = {
+        "Judge rounds": st["budget"],
+        "Judges": st["panel"],
+        "Judge budget": st["token_budget"]["limit"],
+    }[key]
     if not used:
-        assert value == (
-            5
-            if key == "Judge rounds"
-            else ["general"]
-            if where != "checkout"
-            else list(loop.FULL_PANEL)
+        panel = ["general"] if where != "checkout" else list(loop.FULL_PANEL)
+        assert (
+            value
+            == {
+                "Judge rounds": 4,
+                "Judges": panel,
+                "Judge budget": loop.DEFAULT_TOKEN_BUDGET,
+            }[key]
         )
         return
-    assert value == (3 if key == "Judge rounds" else ["tests"])
+    used_value = {"Judge rounds": 3, "Judges": ["tests"], "Judge budget": 200_000}
+    assert value == used_value[key]
     assert f"switch used: {line.strip()} ({used})" in run.lines
     if where == "base and user":
         assert (
