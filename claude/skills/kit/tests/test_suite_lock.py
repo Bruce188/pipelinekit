@@ -45,13 +45,13 @@ def pytest_cmdline_main(config):
         f.write("x")
 
 def pytest_collection_modifyitems(config, items):
-    deadline = time.time() + 30
-    while len((OUT / "started").read_text()) < RUNS and time.time() < deadline:
+    deadline = time.monotonic() + 30
+    while len((OUT / "started").read_text()) < RUNS and time.monotonic() < deadline:
         time.sleep(0.05)
-    start = time.time()
+    start = time.monotonic()
     time.sleep(0.3)
     with open(OUT / "runs.jsonl", "a") as f:
-        f.write(json.dumps([start, time.time()]) + "\\n")
+        f.write(json.dumps([start, time.monotonic()]) + "\\n")
 """
 
 

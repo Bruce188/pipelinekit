@@ -5,7 +5,8 @@ Claude Code fills in ${CLAUDE_SKILL_DIR} in a skill's text and in the Bash
 rules of its allowed-tools with the folder it loaded the skill from. A Bash
 rule matches the whole command text; `*` stands for any text, and a trailing
 ` *` that is the rule's only wildcard also matches the bare command
-(code.claude.com/docs/en/permissions, "Wildcard patterns"). The folder is
+(code.claude.com/docs/en/permissions, "Wildcard patterns"). A compound
+command (&&, ||, ;, |, &) is allowed only when each of its parts is. The folder is
 filled in as it is, so a command holds it in double quotes: a space in a
 home such as `/home/u/kit home` would split the path otherwise.
 """
@@ -63,10 +64,39 @@ def matches(rule, command):
     return re.fullmatch(pattern, command, re.S) is not None
 
 
+def subcommands(command):
+    """The commands of a compound command, split at &&, ||, ;, |, & and
+    newlines outside quotes, as Claude Code splits it before matching each."""
+    parts, part, quote, i = [], "", "", 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"' and i + 1 < len(command):
+                part, i = part + command[i : i + 2], i + 2
+                continue
+            quote = "" if c == quote else quote
+        elif c == "\\" and i + 1 < len(command):
+            part, i = part + command[i : i + 2], i + 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif c in ";|&\n":
+            parts.append(part)
+            part = ""
+            i += 2 if command[i : i + 2] in ("&&", "||") else 1
+            continue
+        part += c
+        i += 1
+    parts.append(part)
+    return [p.strip() for p in parts if p.strip()]
+
+
 def allowed(name, skill_dir, command):
     if any(every_bash_command(r) for r in allowed_tools(name)):
         return True
-    return any(matches(r, command) for r in bash_rules(name, skill_dir))
+    rules = bash_rules(name, skill_dir)
+    parts = subcommands(command)
+    return bool(parts) and all(any(matches(r, p) for r in rules) for p in parts)
 
 
 def preload(name, skill_dir):
@@ -114,6 +144,16 @@ def test_the_matcher_follows_the_documented_examples():
     assert not matches("* --help *", "npm --help")
     assert matches("npm run build", "npm run build")
     assert not matches("npm run build", "npm run build --watch")
+
+
+def test_a_compound_command_is_allowed_only_when_each_part_is():
+    assert subcommands("a && b || c; d | e & f\ng") == list("abcdefg")
+    assert subcommands("echo 'a && b' \"c; d\"") == ["echo 'a && b' \"c; d\""]
+    skill_dir = "/home/u/.claude/skills/docs-writer"
+    render = f'python3 "{skill_dir}/render.py"'
+    assert allowed("docs-writer", skill_dir, f"{render} && {render} --check")
+    assert allowed("docs-writer", skill_dir, f"{render} 'a && b'")
+    assert not allowed("docs-writer", skill_dir, f"{render} && rm -rf build")
 
 
 @pytest.mark.parametrize(
@@ -305,6 +345,12 @@ def test_docs_writer_asks_for_any_other_command(home):
         f'bash "{skill_dir}/tests/test_render.sh"',
         f'bash "{skill_dir}/tests/test_render.sh"; rm -rf build',
         f'bash "{skill_dir}/tests/test_render.sh" x',
+        f'python3 "{skill_dir}/render.py" && rm -rf build',
+        f'python3 "{skill_dir}/render.py"; rm -rf build',
+        f'python3 "{skill_dir}/render.py" || rm -rf build',
+        f'python3 "{skill_dir}/render.py" | sh',
+        f'python3 "{skill_dir}/render.py" & rm -rf build',
+        f'python3 "{skill_dir}/render.py"\nrm -rf build',
         f"head -30 {skill_dir}/snippets/search-widget.html",
     ):
         assert not allowed("docs-writer", skill_dir, command), command

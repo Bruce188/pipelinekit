@@ -861,6 +861,8 @@ def test_the_rule_switches_nothing():
     (bullet,) = [b for b in bullets if b.startswith("- Work of several issues")]
     assert bullet + "\n" == stack["text"]
     assert loop.first_switches(stack["text"]) == {}
+    assert "`ship_stack.py update <the branch above>`" in bullet
+    assert "never with a merge loop typed by hand" in bullet
 
 
 # Docs -------------------------------------------------------------------------
@@ -993,6 +995,17 @@ def test_the_skills_page_record_lists_every_file():
         "leftovers/all.md",
     ):
         assert words in text, words
+
+
+@pytest.mark.parametrize("rel", ("docs-source/skills.md", "documentation/skills.html"))
+def test_the_skills_page_merges_a_stack_up_with_the_stack_command(rel):
+    text = plain(rel)
+    assert (
+        "merged into the next one up before the next fixer starts, with python3 "
+        "~/.claude/skills/ship/ship_stack.py update <the branch above>"
+    ) in text
+    assert "never with a merge loop typed by hand and never rebased" in text
+    assert "shipping.html#updating-a-stack" in repo_text(rel)
 
 
 def test_the_changelog_names_the_notes_and_the_fix_list():
