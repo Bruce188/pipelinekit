@@ -127,10 +127,11 @@ Judges label each item `blocker`, `should` or `nit` and end with a verdict,
 `APPROVE` or `CHANGES`. Each item also says whether it is about correctness,
 security, money or something else. A loop stops early once a round leaves no
 blocking item and no item about the first three, and what is open becomes
-follow-up issues. Such an item still open after the last round waits for you. It
-also stops when the fixes after a round changed only docs, comments or
-formatting, or added more than 400 lines. The rules, how to turn each off, and
-the one extra round a loop can get are in
+follow-up issues. A blocking item, or one about correctness, security or money,
+that is still open after the last round waits for you. A loop also stops when the
+fixes after a round changed only docs, comments or formatting, or added more than
+400 lines. The rules, how to turn each off, and the one extra round a loop can
+get are in
 `claude/skills/judge-loop/references/stopping.md` and `last-round.md`. The reviewer
 brief follows the `sol-loop` reviewer rules of
 [t3dotgg/tstack](https://github.com/t3dotgg/tstack) (MIT).
