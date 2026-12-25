@@ -18,7 +18,7 @@ A loop judged to 10 (`Judge to 10:`) follows none of this: it goes on, one round
 
 Two things give a loop one extra round on their own, never both:
 
-- **Money:** a blocking item about money is open after round 4, and that was the last round. The fix gets a round 5. A project whose `Judge rounds:` line gives fewer or more than four gets none.
+- **Money:** a blocking item about money is open after round 4, and that was the last round. The fix gets a round 5. It counts however the loop got to four rounds, by its `Judge rounds:` line or by a `resume`; a loop whose last round is another one gets none.
 - **T3:** the strongest judge is called for the first time in the last round. It reads in the extra round.
 
 | Round 4 | Round 5 | Result |
@@ -35,12 +35,12 @@ An extra round that does not fit the token budget ends the loop as `spent`. A pl
 The closing line gives the reason. Explain it with the average per round and the open items in plain words, then ask. The options in this order, the recommended one first:
 
 1. **Go on** (only after an early stop, with rounds left): `loop.py resume --note <summary>`. Upside: every judge reads the fixes. Downside: a full round, or all that are left. Recommended then.
-2. **Decide:** `loop.py settle <role> <id> --note <summary> --done --user-ok` per item, then `loop.py accept --note <summary>`. Upside: the loop ends on the user's decision. Downside: the item ships as it is. Recommended when the judges disagree or a decision is missing.
+2. **Decide:** `loop.py settle <role> <id> --note <summary> --done --user-ok` per item, then `loop.py accept --note <summary> --user-ok`. Upside: the loop ends on the user's decision. Downside: the item ships as it is. Recommended when the judges disagree or a decision is missing.
 3. **Take the work:** `loop.py accept --note <summary> --user-ok`. Upside: done now. Downside: a known gap ships.
-4. **More rounds:** `loop.py resume --note <summary> --rounds N`. Upside: every judge reads it again. Downside: N rounds of judge runs. Recommended when the fix is large or the average still rose, and with `N` = 1 when T3 has not read.
+4. **More rounds** (only when no round is left): `loop.py resume --note <summary> --rounds N`. Upside: every judge reads it again. Downside: N rounds of judge runs. Recommended when the fix is large or the average still rose, and with `N` = 1 when T3 has not read.
 5. **End it:** `loop.py abandon --note <summary>`. Upside: nothing half-judged stays. Downside: nothing counts as judged.
 
-`accept` and `settle` refuse a serious item without `--user-ok`: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
+`accept` and `settle` refuse a serious item without `--user-ok`, and so does `accept` in any `blocked` loop: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
 
 ## Loops an older kit started
 

@@ -936,6 +936,8 @@ def lead_on(st, kind, below, earlier):
         if money and n == DEFAULT_BUDGET and not st.get("extra"):
             st["budget"] = n + 1
             st["extra"] = {"round": n, "why": "money"}
+            text = "one more round for a blocking money item"
+            st["notes"].append({"round": n, "action": "money", "text": text})
         else:
             st["outcome"] = "blocked"
         return ""
@@ -1096,7 +1098,8 @@ def cmd_round(args):
     rnd = st["rounds"][-1]
     rnd["labels"] = label_counts(st)
     if not final_line and (new_loop(st) or not was_final):
-        rescope(loop)
+        if not new_loop(st):
+            rescope(loop)
         stop_after_round(st, was_final)
     t3_line, escalated = tier3_step(loop, results)
     if loop.kind == "build" and st["outcome"] in ("done", "budget"):

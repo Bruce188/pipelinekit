@@ -632,8 +632,8 @@ ACCEPT_WAY = "accept or abandon"
 
 def name_ok(st, text):
     """A text that offers "accept or abandon", with the --user-ok that accept
-    asks for while a serious item is open."""
-    if not new_loop(st) or not serious_open(st):
+    asks for in a `blocked` loop and while a serious item is open."""
+    if not new_loop(st) or not (st["outcome"] == "blocked" or serious_open(st)):
         return text
     return text.replace(ACCEPT_WAY, "accept --user-ok or abandon")
 
@@ -671,8 +671,14 @@ def waiting_words(st):
         reason = f"plan.md changed since round {n} and no round is left"
         ways = "resume --rounds 1 to judge the change, accept or abandon"
     else:
+        rest = open_counts(st)[0]
         reason = "every item is settled"
-        ways = "accept, resume --rounds N or abandon"
+        if rest:
+            reason = (
+                "every blocking, correctness, security and money item is settled; "
+                f"{count(rest, 'other item')} {'is' if rest == 1 else 'are'} left"
+            )
+        ways = "accept --user-ok, resume --rounds N or abandon"
     if t3_left(st):
         reason += f"; {unread}"
     return reason, ways
@@ -732,9 +738,13 @@ def open_words(st, blocking):
     says that they wait."""
     text = f"{blocking} blocking"
     if new_loop(st):
-        n = len(serious_open(st))
+        held = serious_open(st)
+        n = len(held)
         if st["outcome"] in ("open", "stalled", "abandoned"):
-            return f"{text}, {n} serious"
+            if not n:
+                return "none serious"
+            b = sum(1 for key in held if st["items"][key]["kind"] == "blocking")
+            return f"{n} serious, {f'{b} of them' if b else 'none'} blocking"
         text += f", {n} {'waits' if n == 1 else 'wait'} for the user"
     return text
 

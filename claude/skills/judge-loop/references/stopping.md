@@ -26,6 +26,8 @@ Labels r2: 0 blocker, 1 should, 4 nit; cost: judge tokens 182000, fix tokens 410
 
 The counts are the items still open after that round; items without a label are counted as `unlabelled`. The cost comes from the `--tokens` of each `save` and the `--fix-tokens` of the `brief` before the round; a number the session did not pass is `unknown`, never 0. The state keeps the counts per round (`status --json`: `scores[].labels`), and `round` appends one JSON line per round to `<loop>/rounds.jsonl`: `{"round", "labels", "judge_tokens", "fix_tokens"}`.
 
+The closing line of `round` and the `Open items:` line of `status` count the open items: `Fix: 5 items (2 serious, 1 of them blocking)`. Serious items are the ones explained above; the other three do not hold the loop open.
+
 ## Stop rules
 
 | Rule | When it stops the loop |

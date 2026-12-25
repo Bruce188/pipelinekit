@@ -105,7 +105,10 @@ def status_data(loop):
         "saved": saved,
         "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
         "open": [k for k, _ in ordered_open(st)],
-        "waits_for_user": serious_open(st),
+        "waits_for_user": (
+            serious_open(st) if st["outcome"] in ("ask", "blocked", "spent") else []
+        ),
+        "extra": st.get("extra") or {},
         "t3_left": t3_left(st),
         "settled": [
             k
@@ -345,9 +348,17 @@ def cmd_accept(args):
         )
     note = given(args.note, "--note")
     held = serious_open(st) if new_loop(st) else []
-    if held and not args.user_ok:
+    blocked = new_loop(st) and st["outcome"] == "blocked"
+    if (held or blocked) and not args.user_ok:
         for key in held:
             say(item_line(key, st["items"][key]))
+        if blocked:
+            raise Exit(
+                3,
+                "STOP: ask the user before accepting the work: "
+                f"{waiting_words(st)[0]}. Next: with their yes, the same command with "
+                "--user-ok.",
+            )
         raise Exit(
             3,
             "STOP: ask the user before accepting the work with "
@@ -475,8 +486,14 @@ def cmd_settle(args):
     if st["outcome"] == "open" and st["rounds"] and not st["pending"]:
         raise Exit(0, f"{head} Next: {open_next(loop)}")
     no_round = len(st["rounds"]) >= st["budget"]
-    if st["outcome"] == "blocked" and by_cap(st) and no_round and not serious_open(st):
-        raise Exit(0, f"{head} Next: loop.py {waiting_words(st)[1]}.")
+    if st["outcome"] == "blocked" and by_cap(st) and no_round:
+        if not serious_open(st):
+            raise Exit(0, f"{head} Next: loop.py {waiting_words(st)[1]}.")
+        raise Exit(
+            0,
+            f"{head} Next: settle what else the decision closes, then loop.py accept "
+            "--note --user-ok, or resume --note --rounds N for more rounds.",
+        )
     if st["outcome"] in ("ask", "blocked"):
         raise Exit(
             0,

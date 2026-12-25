@@ -274,8 +274,9 @@ def test_a_judge_to_10_line_runs_past_the_budget(sb):
     sb.set_state(budget=1)
     run = sb.judge({"general": nine("I1")})
     assert loop.PAST_BUDGET.format(n=2) in run.lines
-    ends(run, 1, "Fix: 1 item (0 blocking")
     st = sb.state()
+    left = "1 serious, none blocking" if loop.new_loop(st) else "0 blocking"
+    ends(run, 1, f"Fix: 1 item ({left}).")
     assert (st["budget"], st["outcome"]) == (2, "open")
 
 

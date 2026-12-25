@@ -5,6 +5,8 @@ one still open after the last round waits for the user."""
 from __future__ import annotations
 
 import json
+import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -207,21 +209,31 @@ def test_a_bad_new_field_is_a_damaged_state(sb, name):
 def test_a_nit_about_correctness_shows_and_is_counted(sb):
     run = play(sb, nine(on("correctness", label="nit")))
     assert "[general I1, correctness]" in run.out, run
-    assert run.last.startswith("Fix: 1 item (0 blocking, 1 serious)."), run
+    assert run.last.startswith("Fix: 1 item (1 serious, none blocking)."), run
     status = sb.run("status")
-    assert "Open items: 1 (0 blocking, 1 serious); settled: 0" in status.out
-    assert json.loads(sb.run("status", "--json").out)["waits_for_user"] == [
-        "general:I1"
-    ]
+    assert "Open items: 1 (1 serious, none blocking); settled: 0" in status.out
+    data = json.loads(sb.run("status", "--json").out)
+    assert (data["waits_for_user"], data["open"]) == ([], ["general:I1"])
+
+
+def test_the_count_says_how_many_serious_items_block(sb):
+    blocker = item("B1", about="correctness")
+    run = play(sb, nine(on("correctness"), item("I2"), blocking=[blocker]))
+    words = "3 {}(2 serious, 1 of them blocking)"
+    assert run.last.startswith(f"Fix: {words.format('items ')}."), run
+    assert f"Open items: {words.format('')};" in sb.run("status").out
 
 
 def test_only_a_loop_that_waits_says_that_items_wait(sb):
     play(sb, nine(on("money")), nine(on("money")))
     run = sb.run("close", "--from", "1")
-    assert "1 item stay open (0 blocking, 1 serious), " in run.last, run
+    assert "1 item stay open (1 serious, none blocking), " in run.last, run
     st = sb.state()
     for outcome in ("open", "stalled", "abandoned"):
-        assert loop.open_words({**st, "outcome": outcome}, 0) == "0 blocking, 1 serious"
+        words = loop.open_words({**st, "outcome": outcome}, 0)
+        assert words == "1 serious, none blocking"
+        settled = {**st, "outcome": outcome, "items": {}}
+        assert loop.open_words(settled, 0) == "none serious"
     waits = "0 blocking, 1 waits for the user"
     for outcome in ("ask", "blocked", "spent"):
         assert loop.open_words({**st, "outcome": outcome}, 0) == waits
@@ -255,7 +267,7 @@ def test_a_round_that_leaves_nothing_serious_ends_the_loop(sb):
     assert "every judge is at 10" not in run.out
     st = sb.state()
     assert (st["outcome"], st["stop"]["rule"]) == ("budget", "no-serious")
-    assert "general:I1" in sb.run("leftovers").out or "I1" in sb.run("leftovers").out
+    assert "problem I1" in sb.run("leftovers").out
 
 
 @pytest.mark.parametrize("about", KINDS)
@@ -408,6 +420,31 @@ def test_a_stop_the_loop_went_past_is_not_the_reason_later(sb):
     assert sb.rounds() == 4 and "growth" not in "".join(closing(sb))
 
 
+def needs_a_yes(sb, reason):
+    """`accept` of a waiting loop without a serious item asks for the user's yes."""
+    before = sb.state()
+    run = sb.run("accept", "--note", "as it is")
+    assert (run.code, run.last) == (
+        3,
+        f"STOP: ask the user before accepting the work: {reason}. Next: with their "
+        "yes, the same command with --user-ok.",
+    )
+    assert sb.state() == before
+    assert sb.run("accept", "--note", "as it is", "--user-ok").code == 0
+
+
+def test_growth_without_a_serious_item_needs_the_users_yes(sb):
+    sb.on_base("CLAUDE.md", "Judge growth: 20\nJudge rules off: no-serious\n")
+    play(sb, nine(item("I1")))
+    sb.change("app.py", 60, tag="grown")
+    run = sb.run("brief")
+    assert run.code == 3 and sb.state()["outcome"] == "blocked", run
+    assert run.last == STOPPED.replace("round 2", "round 1")
+    needs_a_yes(
+        sb, "stopped early by growth after round 1; the fixes since are not judged"
+    )
+
+
 def test_growth_after_a_round_only_t3_kept_open_is_still_measured(sb):
     sb.on_base("CLAUDE.md", "Judge growth: 20\n")
     run = play(sb, nine(item("I1"), risk="H"))
@@ -444,13 +481,38 @@ def test_every_item_settled_names_accept_first(sb):
     assert run.code == 3 and "--user-ok" in run.last, run
     assert loop.serious_open(sb.state()) == ["general:I1"]
     run = sb.run(*settle, "--user-ok")
-    ways = "accept, resume --rounds N or abandon."
+    ways = "accept --user-ok, resume --rounds N or abandon."
     assert run.code == 0 and run.last.endswith(f"Next: loop.py {ways}"), run
     last = f"STOP: every item is settled. {ABOUT_THEM}{ways}"
     assert closing(sb) == [last] * 3
     run = sb.run("resume", "--note", "go on")
     assert run.code == 2 and "--rounds N" in run.last, run
-    assert sb.run("accept", "--note", "done").code == 0
+    needs_a_yes(sb, "every item is settled")
+
+
+def test_a_settled_loop_names_the_other_items_still_open(sb):
+    cap(sb, 1)
+    play(sb, nine(on("money"), item("I2")), start=False)
+    settle = ("settle", "general", "--note", "as it is", "--done", "--user-ok")
+    assert sb.run(*settle, "I1").code == 0
+    ways = "accept --user-ok, resume --rounds N or abandon."
+    last = (
+        "STOP: every blocking, correctness, security and money item is settled; 1 "
+        f"other item is left. {ABOUT_THEM}{ways}"
+    )
+    assert closing(sb) == [last] * 3
+    assert sb.run(*settle, "I2").code == 0
+    assert closing(sb) == [f"STOP: every item is settled. {ABOUT_THEM}{ways}"] * 3
+
+
+def test_settling_one_of_two_serious_items_names_accept(sb):
+    cap(sb, 1)
+    play(sb, nine(on("money"), on("security", "I2")), start=False)
+    run = sb.run("settle", "general", "I1", "--note", "as it is", "--done", "--user-ok")
+    assert run.code == 0 and run.last.endswith(
+        "Next: settle what else the decision closes, then loop.py accept --note "
+        "--user-ok, or resume --note --rounds N for more rounds."
+    ), run
 
 
 def test_settling_another_item_needs_no_yes(sb):
@@ -551,6 +613,52 @@ def test_tens_on_earlier_work_in_the_last_round_end_the_loop(sb):
     assert sb.state()["budget"] == 2
 
 
+def test_tens_on_earlier_work_are_read_again_when_the_early_stop_is_off(sb):
+    sb.on_base("CLAUDE.md", "Judges: general, tests\nJudge rules off: no-serious\n")
+    sb.start_build()
+    assert sb.judge({"general": 10, "tests": nine(on("money", "T1"))}).code == 1
+    (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
+    sb.change("app.py", 4, tag="r2")
+    run = sb.judge({"general": 10, "tests": 10})
+    assert sb.state()["rounds"][1]["modes"]["general"] == "skipped"
+    assert (run.code, run.last) == (1, loop.FINAL_TENS.format(k=1)), run
+    assert (sb.state()["outcome"], sb.state()["final"]) == ("open", True)
+
+
+def test_the_full_final_read_waits_for_tens_when_the_early_stop_is_off(sb):
+    full_loop(sb, "Judge rules off: no-serious")
+    assert sb.judge(full(on("money"))).code == 1
+    sb.change("app.py", 5, tag="r2")
+    run = sb.judge(pairs(in_pair("other", "I2")))
+    assert run.code == 1 and run.last.startswith("Fix: 1 item"), run
+    assert sb.state()["final"] is False
+    sb.change("app.py", 6, tag="r3")
+    run = sb.judge(pairs())
+    assert (run.code, run.last) == (1, loop.COMBINED_FINAL), run
+    assert sb.state()["final"] is True
+
+
+def test_a_loop_the_user_reopened_does_not_end_by_that_rule_again(sb):
+    assert play(sb, nine(item("I1"))).code == 0
+    assert sb.run("resume", "--note", "go on").code == 0
+    run = play(sb, nine(item("I1")), start=False)
+    assert run.code == 1 and run.last.startswith("Fix: 1 item (none serious)."), run
+    st = sb.state()
+    assert (st["outcome"], st["passed_stops"]) == ("open", ["no-serious"])
+
+
+def test_a_round_works_out_the_scope_once(sb, monkeypatch):
+    play(sb, nine(on("money")))
+    sb.change("app.py", 6, tag="r2")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", nine(on("money"))).code == 0
+    stops, asked = sys.modules["loop_stops"], []
+    real = stops.loop_scope
+    monkeypatch.setattr(stops, "loop_scope", lambda *a: asked.append(a) or real(*a))
+    assert sb.run("round").code == 1
+    assert len(asked) == 1
+
+
 # At most one extra round ------------------------------------------------------
 
 
@@ -584,9 +692,7 @@ def after(sb, *answers):
 EXTRA_MONEY = {"round": 4, "why": "money"}
 EXTRA_T3 = {"round": 4, "why": "t3"}
 UNREAD = "T3 has a case and no round is left"
-T3_LEFT = (
-    f"STOP: {UNREAD}. {ABOUT_THEM}resume --rounds 1 to let it read, accept or abandon."
-)
+T3_LEFT = f"STOP: {UNREAD}. {ABOUT_THEM}resume --rounds 1 to let it read, {TAKE_IT}."
 
 
 def test_a_money_blocker_after_round_4_adds_one_round(sb):
@@ -594,6 +700,10 @@ def test_a_money_blocker_after_round_4_adds_one_round(sb):
     run, got = after(sb, nine(blocking=[MONEY]))
     assert run.code == 1 and MORE_MONEY in run.lines, run
     assert got == ("open", 5, EXTRA_MONEY)
+    note = {"action": "money", "text": "one more round for a blocking money item"}
+    assert {"round": 4, **note} in sb.state()["notes"]
+    assert note["text"] in sb.run("status").out
+    assert json.loads(sb.run("status", "--json").out)["extra"] == EXTRA_MONEY
     run, got = after(sb, nine(item("I5")))
     assert run.code == 0 and got == ("budget", 5, EXTRA_MONEY), run
 
@@ -609,6 +719,16 @@ def test_money_and_the_first_t3_case_share_the_extra_round(sb):
     assert sb.state()["budget"] == 5
 
 
+def test_a_serious_item_beside_an_unread_t3_case_names_both(sb):
+    to_last(sb)
+    after(sb, nine(blocking=[MONEY]))
+    run, got = after(sb, nine(on("money", "I5"), risk="H"))
+    assert got == ("blocked", 5, EXTRA_MONEY)
+    last = LEFT.replace("last round.", f"last round; {UNREAD}.") + WAYS
+    assert (run.code, run.last) == (3, last), run
+    assert closing(sb) == [last] * 3
+
+
 @pytest.mark.parametrize("fifth", [result(10, risk="H"), nine(item("I5"), risk="H")])
 def test_a_t3_case_after_the_extra_round_waits_for_the_user(sb, fifth):
     to_last(sb)
@@ -621,7 +741,7 @@ def test_a_t3_case_after_the_extra_round_waits_for_the_user(sb, fifth):
     assert closing(sb) == [T3_LEFT] * 3
     assert json.loads(sb.run("status", "--json").out)["t3_left"] is True
     st = sb.state()
-    assert sb.run("accept", "--note", "as it is").code == 0
+    needs_a_yes(sb, UNREAD)
     assert json.loads(sb.run("status", "--json").out)["t3_left"] is False
     sb.put_state(st)
     assert sb.run("resume", "--rounds", "1", "--note", "let it read").code == 0
@@ -683,13 +803,23 @@ def test_a_project_with_two_rounds_gets_no_round_for_money(sb):
     assert got == ("blocked", 2, None)
 
 
+def test_round_4_adds_one_round_for_money_after_a_resume_too(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 2\n")
+    play(sb, *[nine(on("security"))] * 2)
+    assert sb.run("resume", "--rounds", "2", "--note", "go on").code == 0
+    run, got = after(sb, nine(on("security")), nine(blocking=[MONEY]))
+    assert run.code == 1 and MORE_MONEY in run.lines, run
+    assert got == ("open", 5, EXTRA_MONEY)
+
+
 def test_the_token_budget_ends_an_extra_round(sb):
     to_last(sb)
     st = sb.state()
     st["token_budget"]["limit"] = 250_000
     sb.put_state(st)
     run, got = after(sb, nine(blocking=[MONEY]))
-    assert got[0] == "spent", run
+    assert got == ("spent", 5, EXTRA_MONEY)
+    assert run.code == 3 and run.last.endswith(f"resume --tokens N, {TAKE_IT}."), run
 
 
 def test_a_loop_judged_to_10_goes_on_past_round_5(sb):
@@ -727,7 +857,7 @@ def test_a_plan_held_for_its_numbers_and_changed(sb, budget, code):
     if code:
         last = (
             "STOP: plan.md changed since round 1 and no round is left. "
-            f"{ABOUT_THEM}resume --rounds 1 to judge the change, accept or abandon."
+            f"{ABOUT_THEM}resume --rounds 1 to judge the change, {TAKE_IT}."
         )
         assert [run.last, *closing(sb)] == [last] * 4
         assert sb.run("resume", "--rounds", "1", "--note", "judge it").code == 0
@@ -881,12 +1011,18 @@ def test_a_loop_judged_to_10_still_counts_its_final_round(sb):
 # The texts --------------------------------------------------------------------
 
 REPO = HERE.parents[3]
+REASONS = (  # for a fifth round
+    r"blocking (money item|item about money) (left|is open) after round 4",
+    r"(strongest judge|T3) (is )?(first called|called for the first time) in the last "
+    r"round",
+)
 POINTS = (
-    "four",
+    r"\bfour\b",
     "no blocking item and no item about correctness, security or money",
     "one extra round",
     "never both",
     "waits for the user",
+    *REASONS,
 )
 TEXTS = (
     "claude/CLAUDE.md.template",
@@ -905,7 +1041,19 @@ def text_of(rel):
 def test_the_texts_name_the_four_rounds_and_how_they_end(rel):
     text = text_of(rel)
     for words in POINTS:
-        assert words in text, words
+        assert re.search(words, text), words
+
+
+def test_the_skill_names_the_two_reasons_for_a_fifth_round():
+    text = text_of("claude/skills/judge-loop/SKILL.md")
+    for words in ("is four rounds", *REASONS, r"`references/last-round\.md`"):
+        assert re.search(words, text), words
+
+
+def test_each_case_of_a_blocked_loop_has_at_most_four_options():
+    text = text_of("claude/skills/judge-loop/references/last-round.md")
+    assert "**Go on** (only after an early stop, with rounds left)" in text
+    assert "**More rounds** (only when no round is left)" in text
 
 
 def test_the_texts_name_what_an_item_is_about():
