@@ -514,6 +514,14 @@ def scope_ten(st):
     return (st.get("scope") or {}).get("to") == "ten"
 
 
+T3_WAITS = "T3 has a case and has not read"
+
+
+def t3_unread(st):
+    """True when T3 was first called after the last counted round."""
+    return (st.get("tier3") or {}).get("round") == len(st["rounds"])
+
+
 def by_cap(st):
     """True for a loop that ends at its round budget by the rules of
     references/last-round.md: not one of schema 1, not one judged to 10."""

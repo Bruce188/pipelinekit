@@ -348,15 +348,14 @@ def cmd_accept(args):
         )
     note = given(args.note, "--note")
     held = serious_open(st) if new_loop(st) else []
-    blocked = new_loop(st) and st["outcome"] == "blocked"
-    if (held or blocked) and not args.user_ok:
+    if accept_asks(st) and not args.user_ok:
         for key in held:
             say(item_line(key, st["items"][key]))
-        if blocked:
+        if st["outcome"] == "blocked" or not held:
             raise Exit(
                 3,
                 "STOP: ask the user before accepting the work: "
-                f"{waiting_words(st)[0]}. Next: with their yes, the same command with "
+                f"{accept_reason(st)}. Next: with their yes, the same command with "
                 "--user-ok.",
             )
         raise Exit(
@@ -488,7 +487,8 @@ def cmd_settle(args):
     no_round = len(st["rounds"]) >= st["budget"]
     if st["outcome"] == "blocked" and by_cap(st) and no_round:
         if not serious_open(st):
-            raise Exit(0, f"{head} Next: loop.py {waiting_words(st)[1]}.")
+            ways = name_ok(st, waiting_words(st)[1])
+            raise Exit(0, f"{head} Next: loop.py {ways}.")
         raise Exit(
             0,
             f"{head} Next: settle what else the decision closes, then loop.py accept "

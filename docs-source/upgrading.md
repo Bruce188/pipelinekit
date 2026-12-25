@@ -243,7 +243,8 @@ A loop started after the update also ends by new rules:
   early stop, add `no-serious` to that `Judge rules off:` line.
 - Such an item still open after the last round, a `nit` too, makes the loop wait
   for you, and `ship.py` does not merge meanwhile. `loop.py accept` and `settle`
-  ask for `--user-ok` then, and `accept` in every loop that is `blocked`.
+  ask for `--user-ok` then, and `accept` in every loop that is `blocked` or
+  `spent`, or whose strongest judge was called and has not read yet.
 - It gets at most one extra round: for a blocking money item left after round 4,
   or for the strongest judge when it is first called in the last round.
 

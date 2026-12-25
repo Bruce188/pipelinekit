@@ -31,6 +31,10 @@ KINDS = ("correctness", "security", "money")
 ABOUT_THEM = "Next: ask the user (the skill's options for blocked); then loop.py "
 LEFT = f"STOP: 1 item {WORDS}, or blocking, is left after the last round. {ABOUT_THEM}"
 WAYS = "resume --rounds N, accept --user-ok or abandon."
+SPEND_MORE = (
+    "Next: ask the user whether to spend more (the skill's options for the token "
+    "budget); then loop.py resume --tokens N, "
+)
 EARLY = "Stopped early (no-serious): round {n} left no open item that is blocking or "
 
 
@@ -699,6 +703,7 @@ def after(sb, *answers):
 EXTRA_MONEY = {"round": 4, "why": "money"}
 EXTRA_T3 = {"round": 4, "why": "t3"}
 UNREAD = "T3 has a case and no round is left"
+T3_WAITS = "T3 has a case and has not read"
 T3_LEFT = f"STOP: {UNREAD}. {ABOUT_THEM}resume --rounds 1 to let it read, {TAKE_IT}."
 
 
@@ -734,6 +739,9 @@ def test_a_serious_item_beside_an_unread_t3_case_names_both(sb):
     last = LEFT.replace("last round.", f"last round; {UNREAD}.") + WAYS
     assert (run.code, run.last) == (3, last), run
     assert closing(sb) == [last] * 3
+    run = sb.run("settle", "general", "I5", "--note", "x", "--done", "--user-ok")
+    ways = f"Next: loop.py resume --rounds 1 to let it read, {TAKE_IT}."
+    assert run.code == 0 and run.last.endswith(ways), run
 
 
 @pytest.mark.parametrize("fifth", [result(10, risk="H"), nine(item("I5"), risk="H")])
@@ -829,6 +837,20 @@ def test_the_token_budget_ends_an_extra_round(sb):
     assert run.code == 3 and run.last.endswith(f"resume --tokens N, {TAKE_IT}."), run
 
 
+def test_an_extra_round_for_t3_past_the_tokens_says_t3_has_not_read(sb):
+    to_last(sb)
+    st = sb.state()
+    st["token_budget"]["limit"] = 250_000
+    sb.put_state(st)
+    run, got = after(sb, nine(item("I5"), risk="H"))
+    assert got == ("spent", 5, EXTRA_T3)
+    for line in [run.last, *closing(sb)]:
+        assert f"would pass it; {T3_WAITS}. Next: " in line, line
+        assert line.endswith(f"resume --tokens N, {TAKE_IT}."), line
+    assert json.loads(sb.run("status", "--json").out)["t3_left"] is True
+    needs_a_yes(sb, f"the token budget is reached; {T3_WAITS}")
+
+
 def test_a_loop_judged_to_10_goes_on_past_round_5(sb):
     sb.on_base("CLAUDE.md", "Judge to 10: `app.py`\n")
     to_last(sb)
@@ -897,9 +919,38 @@ def test_accept_with_a_blocking_item_needs_the_users_yes(sb):
     assert sb.run("accept", "--note", "x", "--user-ok").code == 0
 
 
-def test_an_old_loop_accepts_without_the_users_yes(sb):
+def test_accept_before_t3_has_read_needs_the_users_yes(sb):
+    run = play(sb, result(10, risk="H"))
+    assert run.code == 1 and sb.state()["outcome"] == "open", run
+    needs_a_yes(sb, T3_WAITS)
+
+
+def test_accept_of_a_loop_out_of_tokens_needs_the_users_yes(sb):
+    sb.on_base("CLAUDE.md", "Judge rules off: no-serious\n")
+    play(sb, nine(item("I1")))
+    st = sb.state()
+    st["token_budget"]["limit"] = 100_000
+    sb.put_state(st)
+    sb.change("app.py", 9, tag="r2")
+    run = sb.run("brief")
+    assert run.last.endswith(f"would pass it. {SPEND_MORE}{TAKE_IT}."), run
+    assert json.loads(sb.run("status", "--json").out)["t3_left"] is False
+    needs_a_yes(sb, "the token budget is reached")
+
+
+def test_accept_after_t3_has_read_needs_no_yes(sb):
+    sb.on_base("CLAUDE.md", "Judge rules off: no-serious\n")
+    play(sb, nine(item("I1"), risk="H"))
+    sb.change("app.py", 9, tag="r2")
+    run = sb.judge({"general": nine(item("I2")), "strongest": 10})
+    assert run.code == 1 and sb.state()["outcome"] == "open", run
+    assert sb.run("accept", "--note", "x").code == 0
+
+
+@pytest.mark.parametrize("risk", ["L", "H"])
+def test_an_old_loop_accepts_without_the_users_yes(sb, risk):
     sb.old_loop = True
-    play(sb, nine(blocking=[item("B1")]))
+    play(sb, nine(blocking=[item("B1")], risk=risk))
     assert sb.run("accept", "--note", "x").code == 0
     assert "accepted_open" not in sb.state()
 

@@ -44,7 +44,8 @@
 - A judge loop ends when no blocking item and none about correctness, security
   or money is open (`no-serious`; items carry `about`). One left after
   the last round waits for the user: `ship.py` refuses the merge, and `accept`
-  and `settle` need `--user-ok`. Only a blocking money item after round 4, or a
+  and `settle` need `--user-ok`; so does `accept` of a loop out of tokens or
+  before a called T3 has read. Only a blocking money item after round 4, or a
   first T3 call in the last round, adds one round. Open loops keep their rules.
 - A `Final round: full` line in a project's CLAUDE.md gives a full-panel judge
   loop a final round of the six roles, as `start --full-final` does;

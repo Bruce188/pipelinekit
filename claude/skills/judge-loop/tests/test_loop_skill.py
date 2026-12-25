@@ -200,7 +200,7 @@ ROWS = {
             "resume --tokens N --note <summary>`",
             "the same `start` command with `--tokens N`",
         ),
-        ("accept --note <summary>`",),
+        ("accept --note <summary> --user-ok`",),
         ("abandon --note <summary>`",),
     ],
     "a re-judge": [

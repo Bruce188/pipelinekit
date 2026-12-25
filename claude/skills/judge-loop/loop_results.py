@@ -630,19 +630,24 @@ ABANDONED = (
 ACCEPT_WAY = "accept or abandon"
 
 
+def accept_asks(st):
+    """True when accept needs --user-ok: in a `blocked` or `spent` loop, while a
+    serious item is open and while T3 was called and has not read."""
+    stopped = st["outcome"] in ("blocked", "spent")
+    return new_loop(st) and bool(stopped or t3_unread(st) or serious_open(st))
+
+
 def name_ok(st, text):
-    """A text that offers "accept or abandon", with the --user-ok that accept
-    asks for in a `blocked` loop and while a serious item is open."""
-    if not new_loop(st) or not (st["outcome"] == "blocked" or serious_open(st)):
+    """A text that offers "accept or abandon", with the --user-ok accept needs."""
+    if not accept_asks(st):
         return text
     return text.replace(ACCEPT_WAY, "accept --user-ok or abandon")
 
 
 def t3_left(st):
-    """True when T3 was first called after the last round and no round was left
-    for it to read in."""
-    t3 = st.get("tier3") or {}
-    return st["outcome"] == "blocked" and t3.get("round") == len(st["rounds"])
+    """True when the loop stopped before T3, first called after the last round,
+    could read."""
+    return st["outcome"] in ("blocked", "spent") and t3_unread(st)
 
 
 def waiting_words(st):
@@ -657,7 +662,7 @@ def waiting_words(st):
             "not judged"
         )
         ways = "resume --note to go on with the rounds left, accept or abandon"
-        unread = "T3 has a case and has not read"
+        unread = T3_WAITS
     elif held:
         reason = (
             f"{count(held, 'item')} {SERIOUS_WORDS}, or blocking, "
@@ -682,6 +687,14 @@ def waiting_words(st):
     if t3_left(st):
         reason += f"; {unread}"
     return reason, ways
+
+
+def accept_reason(st):
+    """Why accept needs the user's yes, when it is not a serious item alone."""
+    if st["outcome"] == "blocked":
+        return waiting_words(st)[0]
+    reasons = ["the token budget is reached"] if st["outcome"] == "spent" else []
+    return "; ".join(reasons + [T3_WAITS] * t3_unread(st))
 
 
 def blocked_line(st):

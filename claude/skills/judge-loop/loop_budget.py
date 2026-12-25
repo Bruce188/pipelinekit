@@ -363,12 +363,13 @@ def cost_data(st):
 
 def spent_line(st):
     total = spent(st)[0]
+    waits = f"; {T3_WAITS}" if new_loop(st) and t3_unread(st) else ""
     return (
         f"STOP: the token budget is reached: {amount_text(total)} of "
         f"{limit_text(st['token_budget']['limit'])} weighted tokens used, and the next "
-        f"round (about {amount_text(next_cost(st))}) would pass it. Next: ask the user "
-        "whether to spend more (the skill's options for the token budget); then "
-        "loop.py resume --tokens N, accept or abandon."
+        f"round (about {amount_text(next_cost(st))}) would pass it{waits}. Next: ask "
+        "the user whether to spend more (the skill's options for the token budget); "
+        "then loop.py resume --tokens N, accept or abandon."
     )
 
 

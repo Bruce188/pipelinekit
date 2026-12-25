@@ -28,7 +28,7 @@ Two things give a loop one extra round on their own, never both:
 | a blocking money item, no T3 case | the first T3 case | `blocked`: T3 has not read; no round 6 |
 | the first T3 case | a blocking money item or another serious item is open | `blocked`; no round 6 |
 
-An extra round that does not fit the token budget ends the loop as `spent`. A plan that changed while it was held for its issue numbers, with no round left, gets no extra round either: the loop is `blocked`, and `loop.py resume --rounds 1` judges the change.
+An extra round that does not fit the token budget ends the loop as `spent`; the closing line says when T3 has not read. A plan that changed while it was held for its issue numbers, with no round left, gets no extra round either: the loop is `blocked`, and `loop.py resume --rounds 1` judges the change.
 
 ## The options when a loop is `blocked`
 
@@ -40,7 +40,7 @@ The closing line gives the reason. Explain it with the average per round and the
 4. **More rounds** (only when no round is left): `loop.py resume --note <summary> --rounds N`. Upside: every judge reads it again. Downside: N rounds of judge runs. Recommended when the fix is large or the average still rose, and with `N` = 1 when T3 has not read.
 5. **End it:** `loop.py abandon --note <summary>`. Upside: nothing half-judged stays. Downside: nothing counts as judged.
 
-`accept` and `settle` refuse a serious item without `--user-ok`, and so does `accept` in any `blocked` loop: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
+`accept` and `settle` refuse a serious item without `--user-ok`, and so does `accept` in any `blocked` or `spent` loop, and while T3 was called and has not read: it stands for the user's own yes. An accepted item stays accepted while it is what the user took: raised again as blocking, or as another kind of serious item, it is open again.
 
 ## Loops an older kit started
 
