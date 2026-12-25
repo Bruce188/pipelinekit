@@ -86,6 +86,8 @@ elif kind == ["pr", "view"]:
             pr = dict(pr, **later[min(k, len(later) - 1)])
     print(json.dumps(pr))
 elif kind == ["api", "user"]:
+    if state.get("user_error"):
+        sys.exit(state["user_error"])
     print(state.get("user", "me"))
 elif kind == ["repo", "view"]:
     print(json.dumps(state["repo"]))
@@ -106,12 +108,17 @@ elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
     print(json.dumps(state.get("release_prs", [])))
-elif kind == ["issue", "view"] and "author,body,comments" in args:
+elif kind == ["issue", "view"] and args[-2:] == ["--jq", ".body"]:  # criteria
     if state.get("criteria_error"):
         sys.exit(state["criteria_error"])
-    issue = state.get("criteria", {}).get(args[2], {})
-    print(json.dumps({"author": {"login": "me"}, "body": "", "comments": [], **issue}))
+    print(state.get("criteria", {}).get(args[2], {}).get("body", ""))
+elif kind == ["issue", "view"] and "body,comments" in args:  # an owner issue
+    texts = state.get("owner_texts", {}).get(args[2]) or [""]
+    print(json.dumps({"body": texts[0],
+                      "comments": [{"body": t} for t in texts[1:]]}))
 elif kind == ["label", "create"]:
+    if state.get("label_create_error"):
+        sys.exit(state["label_create_error"])
     if state.get("label_exists"):
         sys.exit("label with name needs-owner already exists")
 elif kind == ["pr", "edit"] and "--add-label" in args:
@@ -123,19 +130,45 @@ elif kind == ["pr", "edit"] and "--add-label" in args:
         entry = {k: pr[k] for k in ("number", "headRefName")}
         if entry not in state.setdefault("waiting", []):
             state["waiting"].append(entry)
-            with open(os.path.join(d, "state.json"), "w") as f:
-                json.dump(state, f)
+        if {"name": label} not in pr.setdefault("labels", []):
+            pr["labels"].append({"name": label})
+        with open(os.path.join(d, "state.json"), "w") as f:
+            json.dump(state, f)
 elif kind == ["issue", "list"]:
     if state.get("owner_list_error"):
         sys.exit(state["owner_list_error"])
-    print(json.dumps(state.get("owner_issues", [])))
+    if "owner_list_raw" in state:
+        print(state["owner_list_raw"])
+        sys.exit()
+    # Like GitHub's search: the issues whose title holds the quoted phrase.
+    search = args[args.index("--search") + 1] if "--search" in args else ""
+    phrase = search.split('"')[1] if search.count('"') >= 2 else None
+    found = [i for i in state.get("owner_issues", [])
+             if phrase is not None and phrase in i.get("title", "")]
+    print(json.dumps(found))
 elif kind == ["issue", "comment"]:
-    print("https://github.com/o/r/issues/8#issuecomment-1")
+    if state.get("comment_error"):
+        sys.exit(state["comment_error"])
+    texts = state.setdefault("owner_texts", {}).setdefault(args[2], [""])
+    texts.append(args[args.index("--body") + 1])
+    with open(os.path.join(d, "state.json"), "w") as f:
+        json.dump(state, f)
+    print("https://github.com/o/r/issues/" + args[2] + "#issuecomment-1")
 elif kind == ["issue", "create"] and "--assignee" in args:  # the owner issue
     if state.get("create_error"):
         sys.exit(state["create_error"])
+    title = args[args.index("--title") + 1]
+    state.setdefault("owner_issues", []).append({"number": 99, "title": title})
+    state.setdefault("owner_texts", {})["99"] = [args[args.index("--body") + 1]]
+    with open(os.path.join(d, "state.json"), "w") as f:
+        json.dump(state, f)
     print("https://github.com/o/r/issues/99")
 elif kind == ["pr", "list"] and "--label" in args and "needs-owner" in args:
+    if state.get("waiting_error"):
+        sys.exit(state["waiting_error"])
+    if "waiting_raw" in state:
+        print(state["waiting_raw"])
+        sys.exit()
     print(json.dumps(state.get("waiting", [])))
 elif kind == ["pr", "list"] and "--base" in args and "open" in args:
     print(json.dumps(state.get("stacked", [])))
@@ -314,6 +347,7 @@ class Sandbox:
             "mergeCommitAllowed": True,
             "squashMergeAllowed": True,
             "rebaseMergeAllowed": False,
+            "viewerPermission": "ADMIN",
         }
         repo.update(over)
         return repo

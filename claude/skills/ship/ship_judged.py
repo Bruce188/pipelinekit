@@ -307,6 +307,20 @@ def read_policy(path, limit=MAX_TEXT_FILE):
     gate up; anything but a regular file of at most `limit` bytes, or a link to
     nothing, gives the reason in `why`.
     """
+    # The type first: opening a device can do something (a tape rewinds), and a
+    # cloned checkout decides where its CLAUDE.md link points.
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return None, "a link to a missing file" if os.path.islink(path) else ""
+    except OSError as exc:
+        return None, (exc.strerror or type(exc).__name__).lower()
+    if stat.S_ISDIR(mode):
+        return None, "a folder, not a file"
+    if stat.S_ISFIFO(mode):
+        return None, "a named pipe, not a regular file"
+    if not stat.S_ISREG(mode):
+        return None, "not a regular file"
     flags = getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
     try:
         fd = os.open(path, os.O_RDONLY | flags)
@@ -740,10 +754,13 @@ FOLLOWUP_ROW = re.compile(
 )
 FILED = re.compile(r"\(#([1-9][0-9]*)\)")
 # The lines of questions.md, copies of the judge loop's Q_LINE, LATER_LINE and
-# ISSUE_LINE (loop_issues.py).
-Q_LINE = re.compile(r"(?:[-*]\s+)?Q[0-9]{0,3}:\s*\S.*")
-LATER_LINE = re.compile(r"(?:[-*]\s+)?Later[0-9]{0,3}:\s*\S.*")
-ISSUE_LINE = re.compile(r"(?:[-*]\s+)?Issue[0-9]{0,3}:\s*#[0-9]{1,9}\b.*")
+# ISSUE_LINE (loop_issues.py); a test holds them equal.
+MARK = r"(?:[-*]\s+)?"
+Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
+LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
+ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
+# The issue a branch is for: feat/12-thing is for #12.
+BRANCH_ISSUE = re.compile(r"[A-Za-z]+/([0-9]{1,9})(?:[-_]|$)")
 
 
 def is_issue(value):
@@ -751,26 +768,27 @@ def is_issue(value):
 
 
 def unfiled_laters(lines):
-    """The questions of questions.md with more `Later:` lines than `Issue:`
-    lines, entries cut as the judge loop's question_entries cuts them."""
-    counts = []  # [laters, issues] per entry; text before the first Q: is one
+    """[(number, Q line)] of the questions of questions.md with more `Later:`
+    lines than `Issue:` lines, entries cut as the judge loop's question_entries
+    cuts them; the Q line is '' for text before the first Q:."""
+    entries = []  # [laters, issues, Q line] per entry
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         if Q_LINE.fullmatch(line):
-            counts.append([0, 0])
+            entries.append([0, 0, line])
             continue
-        if not counts:
-            counts.append([0, 0])
+        if not entries:
+            entries.append([0, 0, ""])
         if ISSUE_LINE.fullmatch(line):
-            counts[-1][1] += 1
+            entries[-1][1] += 1
         elif LATER_LINE.fullmatch(line):
-            counts[-1][0] += 1
-    return [n for n, (later, issue) in enumerate(counts, 1) if later > issue]
+            entries[-1][0] += 1
+    return [(n, q) for n, (later, issue, q) in enumerate(entries, 1) if later > issue]
 
 
-def unfiled(root, folder, st):
+def unfiled(root, folder, st, skip=()):
     """([names], problem): what a finished loop leaves open without an issue.
 
     These are the follow-ups the judge loop's `leftovers` lists, as far as ship
@@ -784,7 +802,8 @@ def unfiled(root, folder, st):
     need none; a followup: row carries its `(#N)`, a decision for later an
     `Issue: #N` line under its question. Left out: a question still without an
     answer (the loop asks it before a brief), and the plan loop's issues, which
-    are filed already.
+    are filed already. The numbers in `skip` (the branch's issue, the pull
+    request) do not file anything: a row that names them is not a filing.
     """
     texts = {}
     for name in NOTES:
@@ -819,7 +838,11 @@ def unfiled(root, folder, st):
         role, item_id = entry.get("role"), entry.get("id")
         if isinstance(role, str) and isinstance(item_id, str):
             wanted.setdefault((role, item_id), entry.get("issue", 0))
-    numbered = [line for line in lines if ISSUE_NUMBER.search(line)]
+    numbered = [
+        line
+        for line in lines
+        if any(int(m.group()[1:]) not in skip for m in ISSUE_NUMBER.finditer(line))
+    ]
     left = []
     for (role, item_id), issue in sorted(wanted.items()):
         if is_issue(issue):
@@ -831,8 +854,9 @@ def unfiled(root, folder, st):
     for line in texts["changes.md"]:
         if FOLLOWUP_ROW.fullmatch(line.rstrip()) and not FILED.search(line):
             left.append(f"followup row: {clean(line.strip(), 60)}")
-    for n in unfiled_laters(texts["questions.md"]):
-        left.append(f"decision for later: question {n}")
+    for n, q in unfiled_laters(texts["questions.md"]):
+        said = f' ("{clean(q, 40)}")' if q else ""
+        left.append(f"decision for later: question {n}{said}")
     return left, ""
 
 
@@ -866,7 +890,7 @@ def tracked_loops(repo):
         os.environ.update(saved)
 
 
-def judged_gate(repo, head, base):
+def judged_gate(repo, head, base, pr_number=None):
     """The build loop of the branch ended on this commit or one before it, or a
     skip record stands on the head; the judge loop is off; or why not."""
     where, unread = off_line(repo, base)
@@ -933,10 +957,14 @@ def judged_gate(repo, head, base):
     why = base_mismatch(st, base)
     if why:
         return judged("fail", why)
-    return outcome_gate(repo, st, head, base, unreadable, folder)
+    skip = {pr_number} if is_issue(pr_number) else set()
+    m = BRANCH_ISSUE.match(repo.branch)
+    if m:
+        skip.add(int(m.group(1)))
+    return outcome_gate(repo, st, head, base, unreadable, folder, skip)
 
 
-def outcome_gate(repo, st, head, base, unreadable, folder):
+def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
     outcome, rounds = st["outcome"], len(st["rounds"])
     if outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
@@ -951,7 +979,8 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
         # spent: stopped at its token budget, for the user to resume or accept
         result = judged(
             "fail",
-            f"the judge loop {folder} is waiting for the user: loop.py status",
+            f"the judge loop {folder} is waiting for the user. "
+            f"{STOP_WHY[outcome][:-1]} (loop.py status)",
             stop=True,
         )
         result["owner_findings"] = list(open_items(st))
@@ -993,7 +1022,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder):
                 "start build), or skip again if there is still nothing to judge",
             )
         return judged("pass", pass_reason(st, sha, 0))
-    left, problem = unfiled(repo.root, folder, st)
+    left, problem = unfiled(repo.root, folder, st, skip)
     if problem or left:
         return judged("fail", problem or unfiled_detail(folder, left))
     gone = (

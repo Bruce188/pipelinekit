@@ -51,8 +51,15 @@ try:
     from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_combined import cmd_combined
     from ship_gates import *
+    from ship_judged import clean
     from ship_links import after_merge
-    from ship_open_work import park, park_judge_stop, parked_refusal, waiting
+    from ship_open_work import (
+        owner_left,
+        park,
+        park_judge_stop,
+        parked_refusal,
+        waiting,
+    )
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -113,9 +120,10 @@ def report(repo, pr, gates):
 def cmd_status(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks, args.base or "")
-    numbers, lines = waiting(repo)
+    numbers, lines, error = waiting(repo)
     if args.json:
-        print(json.dumps({**report(repo, pr, gates), "waiting": numbers}, indent=2))
+        found = {"waiting": numbers, "waiting_error": error}
+        print(json.dumps({**report(repo, pr, gates), **found}, indent=2))
     else:
         print("\n".join([*lines, render(repo, pr, gates)]))
     return 0 if args.exit_zero else verdict(gates)
@@ -129,10 +137,18 @@ def cmd_prepare(args, repo):
     """
     problem = ensure_ignored(repo)
     stem = repo.record_file.with_suffix("").relative_to(repo.root).as_posix()
+    try:
+        (repo.root / stem).mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        problem = problem or f"could not make the folder {stem}/: {why}"
     print(f"Report: {stem}.md")
     print(f"Screenshots: {stem}/")
     if problem:
-        print(f"Not ready: {problem}. Add the line docs/uat/ to it by hand.")
+        print(
+            f"Not ready: {problem}. Add the line docs/uat/ to .git/info/exclude "
+            "by hand."
+        )
         return EXIT_FAIL
     print("docs/uat/ is kept out of git.")
     return 0
@@ -199,7 +215,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
         if expected is None:  # the base is known from the first answer on
             base = pr.get("baseRefName")
             expected = repo.expects_checks(base) and not no_checks_ok
-            skip = skip_asked(repo, repo.head) if expected else ""
+            skip = skip_for(repo, repo.head, base) if expected else ""
             if grace is None:
                 grace = FIRST_CHECK if expected else 0
         waited = time.monotonic() - start
@@ -479,7 +495,7 @@ def finish(args, repo, pr):
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
     print(f"{done[:-1]}; checking its issues...", flush=True)
-    for line in after_merge(repo, pr):
+    for line in after_merge(repo, pr) + owner_left(repo, pr):
         print(line)
     for line in ship_stack.retarget(
         repo, pr.get("headRefName"), base, lambda: login(repo)
@@ -516,6 +532,9 @@ def cmd_merge(args, repo):
             by_name = {g["gate"]: g for g in fresh}
             before_ci = [by_name.get(g["gate"], g) for g in before_ci]
         gates = [*before_ci, ci]
+    if args.dry_run and gates[-1].get("coming"):
+        # As the real merge does: marking the draft ready starts the check.
+        gates[-1] = {**gates[-1], "state": "pass"}
     print(render(repo, pr, gates))
     code = verdict(gates)
     if code:
@@ -706,8 +725,6 @@ def cmd_record_current(args, repo):
             found = [f for f in rounds[-1].get("open") or [] if isinstance(f, str)]
             lines[-1:-1] = park(repo, stop_reason(rounds), found)
         except Exception as exc:  # the STOP line must still be printed
-            from ship_judged import clean
-
             why = clean(str(exc) or type(exc).__name__, 200)
             lines[-1:-1] = [f"Could not hand the stop to the owner: {why}"]
     for line in lines:
@@ -719,7 +736,7 @@ def cmd_park(args, repo):
     """Stop for the owner: a product decision the criteria do not settle."""
     for line in park(repo, args.reason, args.open):
         print(line)
-    print(f"STOP: {args.reason.rstrip('.')}. Ask the user.")
+    print(f"STOP: {clean(args.reason).rstrip('.')}. Ask the user.")
     return EXIT_STOP
 
 

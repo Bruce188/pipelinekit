@@ -843,7 +843,7 @@ one pattern per line. Only the staged list counts.</p>
 <p><a href="file-size.html">File size limit</a> lists the default exemptions
 and how the patterns match.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
-<p><code>ship.py merge</code> checks four more gates. A pull request that was open before
+<p><code>ship.py merge</code> checks more gates. A pull request that was open before
 the update can fail them once:</p>
 <ul>
 <li><strong><code>judged</code></strong>: the branch needs a judge loop record. Judge the build with
@@ -856,8 +856,16 @@ the update can fail them once:</p>
 <li><strong><code>linked</code></strong>: GitHub must close every issue the pull request names. Add one
   line per issue, such as <code>Closes #12</code>, to the body of the open pull request
   (<code>gh pr edit &lt;number&gt; --body-file &lt;file&gt;</code>).</li>
-<li><strong><code>criteria</code></strong>: every checklist item of the issues the pull request closes
-  must be ticked, or name the issue that took it over (<code>- [ ] ... #14</code>).</li>
+<li><strong><code>criteria</code></strong>: every checklist item in the body of the issues the pull
+  request closes must be ticked, or name the issue that took it over
+  (<code>- [ ] ... #14</code>). A pull request into the default branch that only says
+  <code>Part of #N</code> needs an issue of its own for that part, which it closes.</li>
+<li><strong><code>review</code></strong>: a pull request that carries the <code>needs-owner</code> label waits for
+  the owner. Once the owner has decided, take the label off and close the
+  owner issue.</li>
+<li><strong>Test records</strong>: <code>ship.py record --result pass</code> refuses a report that
+  leaves a finding as a note or out of scope until its line says
+  <code>F3: fixed</code> or <code>F3: filed as #N</code>.</li>
 <li><strong><code>up-to-date</code></strong>: the branch must hold the tip of its base. Bring it up to
   date as the line says: <code>git rebase origin/&lt;base&gt;</code> while the branch is not
   shared, <code>git merge origin/&lt;base&gt;</code> once it is; never a force push.

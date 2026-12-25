@@ -38,7 +38,7 @@ from ship_judged import (
     user_file,
 )
 from ship_links import linked_gate
-from ship_open_work import criteria_gate
+from ship_open_work import criteria_gate, owner_hold
 
 # ---------------------------------------------------------------- gates
 
@@ -1009,10 +1009,16 @@ def skip_asked(repo, sha):
 
 
 def skip_detail(tag, sha):
+    what = "trailer" if tag.startswith("skip-checks") else "tag"
     return (
         f"the message of the head commit {short(sha)} holds {tag}, so GitHub "
-        "starts no check for it: push a commit without the tag"
+        f"starts no check for it: push a commit without the {what}"
     )
+
+
+def skip_for(repo, sha, base):
+    """skip_asked, where no `pull_request_target` workflow starts a check anyway."""
+    return "" if repo.target_runs(base) else skip_asked(repo, sha)
 
 
 def ci_gate(pr, expected=False, skip="", prs=False):
@@ -1053,7 +1059,9 @@ def ci_gate(pr, expected=False, skip="", prs=False):
             f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
             "and waits for one"
         )
-        return gate("ci", "pending", detail)
+        coming = gate("ci", "pending", detail)
+        coming["coming"] = True  # merge marks the draft ready, which starts it
+        return coming
     if not passed:
         return gate("ci", "pass", "no CI checks on this pull request")
     return gate("ci", "pass", f"{count(len(passed), 'check')} finished, none failed")
@@ -1095,7 +1103,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     head = pr.get("headRefOid") or ""
     expected = repo.expects_checks(into) and not no_checks_ok
     release = release_gate(repo, pr)
-    judged = judged_gate(repo, head, target)
+    judged = judged_gate(repo, head, target, pr.get("number"))
     return [
         first,
         own_gate(repo, pr),
@@ -1104,7 +1112,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         combined_gate(repo, pr, release, target),
         linked_gate(repo, pr, judged.get("followups", ())),
         criteria_gate(repo, pr),
-        review_gate(pr),
+        owner_hold(repo, pr) or review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
         green_gate(repo, target),
@@ -1114,7 +1122,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         ci_gate(
             pr,
             expected,
-            skip_asked(repo, head) if expected else "",
+            skip_for(repo, head, into) if expected else "",
             prs=repo.runs_on_prs(into) and not no_checks_ok,
         ),
     ]
