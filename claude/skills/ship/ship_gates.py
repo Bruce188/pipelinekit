@@ -1048,6 +1048,8 @@ def ci_gate(pr, expected=False, skip="", prs=False):
             f"no check has shown up yet, and {RUNS_HERE}",
         )
     if prs and pr.get("isDraft") and not ran_checks(pr):
+        if skip:  # GitHub skips the run that marking it ready would start, too
+            return gate("ci", "fail", skip_detail(skip, pr.get("headRefOid")))
         detail = (
             f"only skipped checks on the draft ({check_names(passed)}), and "
             f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
@@ -1103,6 +1105,15 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     expected = repo.expects_checks(into) and not no_checks_ok
     release = release_gate(repo, pr)
     judged = judged_gate(repo, head, target, pr.get("number"))
+    ci = ci_gate(
+        pr,
+        expected,
+        skip_for(repo, head, into) if expected else "",
+        prs=repo.runs_on_prs(into) and not no_checks_ok,
+    )
+    # merge asks for a passed run on the head once the checks are done: say so
+    # here as soon as nothing is left to wait for.
+    on_head = (pr.get("headRefName") or "", head) if ci["state"] == "pass" else ()
     return [
         first,
         own_gate(repo, pr),
@@ -1114,16 +1125,11 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         owner_hold(repo, pr) or review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        green_gate(repo, target),
+        green_gate(repo, target, *on_head),
         tested_gate(repo, head, pr, target),
         judged,
         ship_stack.stack_gate(repo, pr, gate),
-        ci_gate(
-            pr,
-            expected,
-            skip_for(repo, head, into) if expected else "",
-            prs=repo.runs_on_prs(into) and not no_checks_ok,
-        ),
+        ci,
     ]
 
 

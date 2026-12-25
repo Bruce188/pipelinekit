@@ -290,6 +290,19 @@ def test_a_skip_tag_does_not_stop_a_pull_request_target_run(sb):
     assert ci["state"] == "pending" and "no check has shown up yet" in ci["detail"]
 
 
+def test_a_skip_tag_on_a_skipped_draft_is_named(sb):
+    """Marking the draft ready starts no run for such a commit either."""
+    skip_tagged(sb)
+    sb.workflow()
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]))
+    ci = gates(sb.ship("status", "--json"))["ci"]
+    assert ci["state"] == "fail" and "[skip ci]" in ci["detail"], ci
+    for args in (("merge", "--dry-run"), ("merge",), ("wait",)):
+        done = sb.ship(*args)
+        assert done.returncode == 1 and "[skip ci]" in last_line(done), done.stdout
+    assert sb.calls("pr ready") == []
+
+
 def test_wait_waits_the_whole_timeout_before_it_says_so(sb):
     sb.state(pr=sb.pr(statusCheckRollup=[check("lint", None, "IN_PROGRESS")]))
     start = time.monotonic()

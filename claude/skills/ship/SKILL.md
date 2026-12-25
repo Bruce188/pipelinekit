@@ -48,7 +48,7 @@ The pull request body gets a short "Testing" section: what was tested, how, and 
 
 Every pull request goes through three checks, in this order: green base, then acceptance, then review.
 
-1. **Green base.** The latest CI run on the tip of the base branch, and on the pull request's head, passed. A tip with no run fails, and the reason names the command that runs CI again: `gh workflow run ci.yml --ref <branch>`. The CI workflow is `ci.yml` or `ci.yaml`, else the first workflow that runs on pull requests, on the base branch or in the checkout, so a branch that deletes its workflow still needs a green base; without one in either the check passes. `merge`, `record --result pass` and the judge loop's last round all check it.
+1. **Green base.** The latest CI run on the tip of the base branch, and on the pull request's head, passed. A tip with no run fails, and the reason names the command that runs CI again: `gh workflow run ci.yml --ref <branch>`. The CI workflow is `ci.yml` or `ci.yaml`, else the first workflow that runs on pull requests, on the base branch or in the checkout, so a branch that deletes its workflow still needs a green base; without one in either the check passes. `merge`, `record --result pass` and the judge loop's last round all check it; `status` reads the head's run once its checks are done.
 2. **Acceptance.** A fresh tester agent tests the change against every checklist item of the issue, and `record --result pass` stores those items. The `tested` gate names each item no passing round covered, also one added to the issue after the test. An issue without a checklist is refused: write the criteria first.
 3. **Review.** The judge loop (step 10) and the `judged` gate.
 
