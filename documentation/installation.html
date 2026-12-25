@@ -727,7 +727,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 </tbody>
 </table>
 <h2 id="the-judge-loop">The judge loop</h2>
-<p>The <code>judge-loop</code> skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR; see <a href="components.html#plan-build-judge">Plan, build, judge</a>.</p>
+<p>The <code>judge-loop</code> skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR, in at most four rounds each by default; see <a href="components.html#plan-build-judge">Plan, build, judge</a>.</p>
 <ul>
 <li><strong>Models.</strong> The loop needs both an Opus model (planner, builder, judges) and a Fable model (the T3 judge, except its fix-only re-checks; see <a href="judge-models.html">Judge models</a>). An account without one gets a one-line stop when an agent cannot start; put <code>Judge loop: off</code> in the project's <code>CLAUDE.md</code> to turn the rule off there.</li>
 <li><strong>Switch lines.</strong> <code>Judge loop: off</code>, <code>Judge rounds: N</code>, <code>Judges: ...</code>, <code>Second family: codex</code>, <code>High risk: ...</code>, <code>Stacks: off</code> and <code>Final round: full</code> belong in the project's <code>CLAUDE.md</code> (or <code>.claude/CLAUDE.md</code>) on its base branch. The same lines in <code>~/.claude/CLAUDE.md</code> count for every project; a reinstall keeps them under <code>## Local</code> at the end of that file.</li>
