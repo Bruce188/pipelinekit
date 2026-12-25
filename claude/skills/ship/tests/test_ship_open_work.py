@@ -4,7 +4,7 @@ an issue, parked findings; and the owner stops that wait in a new session."""
 import json
 
 import pytest
-from ship_fixtures import gates, last_line, refused
+from ship_fixtures import gates, last_line, ref, refused
 
 LOOP_DIR = "docs/loops/feat-1-thing/build"
 REPORT = "docs/uat/feat-1-thing.md"
@@ -14,17 +14,13 @@ def gate(sb, name):
     return gates(sb.ship("status", "--json"))[name]
 
 
-def criteria(sb, body, comments=(), **over):
-    sb.state(criteria={"1": {"body": body, "comments": list(comments)}}, **over)
+def criteria(sb, body, **over):
+    sb.state(criteria={"1": {"body": body}}, **over)
 
 
 def criteria_reads(sb):
     """The issues the criteria gate read; the tested gate reads their bodies too."""
-    return [row[2] for row in sb.calls("issue view") if "author,body,comments" in row]
-
-
-def comment(login, body):
-    return {"author": {"login": login}, "body": body}
+    return [row[2] for row in sb.calls("issue view") if row[-2:] == ["--jq", ".body"]]
 
 
 # ---------------------------------------------------------------- criteria
@@ -33,6 +29,8 @@ def comment(login, body):
 def test_an_unticked_criterion_keeps_the_issue_open(sb):
     sb.passed()
     criteria(sb, "## Acceptance\n- [x] built\n- [ ] the other thing\n- [ ] more\n")
+    found = gate(sb, "criteria")
+    assert found["hints"] == ["#1: - [ ] more"]
     done = refused(sb, "criteria", 1)
     assert last_line(done) == (
         'Not merged: criteria: #1 has an unticked criterion: "the other thing" '
@@ -70,12 +68,26 @@ def test_ticked_or_filed_criteria_pass(sb, body):
     assert sb.calls("pr merge")
 
 
-def test_the_owner_adds_criteria_in_a_comment_and_others_do_not(sb):
-    criteria(sb, "- [x] built\n", [comment("someone", "- [ ] theirs")])
+def test_the_criteria_come_from_the_issue_body_alone(sb):
+    """As the tested gate reads them: a comment's checklist is not a criterion."""
+    criteria(sb, "- [x] built\n")
     assert gate(sb, "criteria")["state"] == "pass"
-    criteria(sb, "- [x] built\n", [comment("me", "- [ ] mine")])
+    reads = [row for row in sb.calls("issue view") if row[2] == "1"]
+    assert reads and not any("comments" in ",".join(row) for row in reads)
+
+
+def test_seven_unticked_lines_give_four_hints(sb):
+    criteria(sb, "".join(f"- [ ] step {n}\n" for n in range(7)))
     found = gate(sb, "criteria")
-    assert found["state"] == "fail" and '"mine"' in found["detail"]
+    assert '"step 0" (and 6 more)' in found["detail"]
+    assert found["hints"] == [f"#1: - [ ] step {n}" for n in range(1, 5)]
+
+
+def test_an_unreadable_pull_request_body_fails_the_gate(sb):
+    sb.state(links_error="HTTP 502")
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail"
+    assert found["detail"].startswith("cannot read the body of #7")
 
 
 @pytest.mark.parametrize(
@@ -83,8 +95,6 @@ def test_the_owner_adds_criteria_in_a_comment_and_others_do_not(sb):
     [
         ("feat/thing", "A change."),
         ("feat/1-thing", "A change."),
-        ("feat/1-thing", "Part of #1"),
-        ("feat/1-thing", "Refs #1"),
         ("feat/1-thing", "Closes #1"),
     ],
 )
@@ -98,6 +108,30 @@ def test_a_pull_request_that_closes_no_issue_is_not_merged(sb, branch, body):
     assert "Part of #N" not in found["detail"]
     assert done.returncode == 1 and "FAIL  criteria " in done.stdout
     assert not sb.calls("pr merge") and not sb.calls("pr ready")
+
+
+@pytest.mark.parametrize("body", ["Part of #1", "Refs #1"])
+def test_part_of_an_issue_into_the_default_branch_asks_for_its_own_issue(sb, body):
+    """Closes #1 would close the issue that still holds the unbuilt work."""
+    sb.passed()
+    sb.state(pr=sb.pr(body=body, closingIssuesReferences=[]))
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail", found
+    assert found["detail"].startswith("the pull request does part of #1")
+    assert "open an issue for this part" in found["detail"]
+    assert "keep #1 open with `Part of #1`" in found["detail"]
+    assert "Closes #N" not in found["detail"]
+    assert refused(sb, "criteria", 1).returncode == 1
+
+
+def test_a_follow_up_must_not_be_an_issue_this_merge_closes(sb):
+    sb.state(
+        pr=sb.pr(body="Closes #1\nCloses #2", closingIssuesReferences=[ref(1), ref(2)]),
+        criteria={"1": {"body": "- [ ] x #2\n"}, "2": {"body": "- [x] y\n"}},
+        issues={"1": "CLOSED", "2": "CLOSED"},
+    )
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail" and '"x #2"' in found["detail"]
 
 
 def test_an_issue_github_closes_has_its_criteria_read(sb):
@@ -233,7 +267,7 @@ def test_a_decision_for_later_needs_an_issue_line(sb):
     )
     found = gate(sb, "judged")
     assert found["state"] == "fail", found
-    assert "decision for later: question 1" in found["detail"]
+    assert 'decision for later: question 1 ("Q1: Dark mode?")' in found["detail"]
     assert "`Issue: #N` line under it in questions.md" in found["detail"]
     notes(
         sb,
@@ -249,6 +283,24 @@ def test_an_issue_for_another_item_does_not_count(sb):
     found = gate(sb, "judged")
     assert found["state"] == "fail"
     assert "[general G2])" in found["detail"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "- r1 [security S1] owner: scope of #1 unclear\n",
+        "- r1 [security S1] owner: asked on #7\n",
+    ],
+)
+def test_the_branch_issue_or_the_pull_request_does_not_file_a_row(sb, row):
+    """#1 is the branch's issue, #7 the pull request: neither is a follow-up."""
+    sb.state(pr=sb.pr(isDraft=False, mergeStateStatus="CLEAN"))
+    sb.judged()
+    notes(sb, "changes.md", row)
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[security S1]" in found["detail"]
+    notes(sb, "changes.md", row.rstrip() + ", filed as #40\n")
+    assert gate(sb, "judged")["state"] == "pass"
 
 
 def test_an_issue_the_loop_recorded_counts(sb):
@@ -337,6 +389,15 @@ def test_a_parked_finding_blocks_the_pass(sb, found):
         f"ship: not recorded: F3 in {REPORT} is a note or out of scope" in done.stderr
     )
     assert not (sb.work / REPORT).with_suffix(".json").exists()
+
+
+def test_a_severity_after_a_comma_belongs_to_the_next_finding(sb):
+    sb.judged()
+    report(sb, "- F1 (blocker), F2 (note)\n")
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 1
+    assert f"ship: not recorded: F2 in {REPORT} is a note" in done.stderr
+    assert "F1 in" not in done.stderr
 
 
 @pytest.mark.parametrize(
@@ -514,15 +575,24 @@ def test_no_owner_issue_is_opened_when_the_list_fails(sb):
     assert "Could not look for an open issue for the owner: HTTP 503" in done.stdout
 
 
-def test_park_does_not_label_someone_elses_pull_request(sb):
-    sb.state(pr=sb.pr(author={"login": "someone"}))
+@pytest.mark.parametrize(
+    ("pr", "why"),
+    [
+        ({"author": {"login": "someone"}}, "opened by someone, not by me"),
+        ({"isCrossRepository": True}, "it comes from a fork"),
+    ],
+)
+def test_park_writes_nothing_for_someone_elses_pull_request(sb, pr, why):
+    sb.state(pr=sb.pr(**pr))
     done = sb.ship("park", "--reason", "pick the colour", "--open", "F2")
     assert done.returncode == 3
-    assert not sb.calls("pr edit")
-    assert "#7 not labelled needs-owner: opened by someone, not by me." in done.stdout
-    [created] = sb.calls("issue create")
-    title = created[created.index("--title") + 1]
-    assert title == "Branch feat/1-thing waits for the owner"
+    assert not sb.calls("pr edit") and not sb.calls("issue create")
+    assert not sb.calls("label create") and not sb.calls("issue comment")
+    assert (
+        f"#7 not labelled needs-owner and no owner issue opened: {why}. Nothing "
+        "was filed: tell the user."
+    ) in done.stdout
+    assert last_line(done) == "STOP: pick the colour. Ask the user."
 
 
 def test_park_names_the_findings_it_holds(sb):

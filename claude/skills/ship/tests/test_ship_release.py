@@ -547,6 +547,9 @@ HELD_FILES = [
         "export default {\n  define: {\n"
         "    'import.meta.env.VITE_VERSION': JSON.stringify('%s'),\n  },\n};\n",
     ),
+    # A tool key outside the fixed list is held: a decided limit of the gate.
+    bump("Makefile", "KUBECTL_VERSION := %s\n"),
+    bump("group_vars/all.yml", "postgres_version: %s\n"),
 ]
 ORDINARY_FILES = [
     ("pom.xml", POM % ("3.0.0", "1.2.3", "4.13.1"), POM % ("3.0.1", "1.2.3", "4.13.1")),

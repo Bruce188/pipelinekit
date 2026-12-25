@@ -60,6 +60,7 @@ def on_lines(text):
 
     None when the file has no top-level `on:` key.
     """
+    text = text.removeprefix("\ufeff")
     raw = [strip_comment(line.expandtabs()) for line in text.splitlines()]
     at = next((i for i, line in enumerate(raw) if ON_KEY.match(line)), None)
     if at is None:
@@ -331,16 +332,34 @@ def names_event(text, events_re):
     return bool(re.search(rf"\b({events_re})\b", plain))
 
 
-def runs_on_prs(text, base=None):
-    """A pull request trigger of the workflow runs for a pull request into `base`.
+EVENT = re.compile(r"[a-z_]{1,40}")
 
-    Marking a draft ready can start only such a workflow, not a push one.
-    """
+
+def read_events(text):
+    """{event: its settings} of the `on:` block; None when it cannot be read
+    as one: no `on:` key, an alias (`on: *triggers`) or a word that is no
+    event name. The callers then look for the event's name in the file."""
     try:
         found = events(read_on(text))
     except ValueError:
-        return names_event(text, r"pull_request\w*")
-    return any(event in found and pr_runs(found[event], base) for event in PR_EVENTS)
+        return None
+    if not found or not all(EVENT.fullmatch(event) for event in found):
+        return None
+    return found
+
+
+def runs_on_prs(text, base=None, kinds=PR_EVENTS):
+    """A pull request trigger of the workflow runs for a pull request into `base`.
+
+    Marking a draft ready can start only such a workflow, not a push one.
+    `kinds`: the pull request events that count.
+    """
+    found = read_events(text)
+    if found is None:
+        return names_event(
+            text, r"pull_request\w*" if kinds == PR_EVENTS else "|".join(kinds)
+        )
+    return any(event in found and pr_runs(found[event], base) for event in kinds)
 
 
 def runs_for(text, branch, base=None):
@@ -354,9 +373,8 @@ def runs_for(text, branch, base=None):
     """
     if runs_on_prs(text, base):
         return True
-    try:
-        found = events(read_on(text))
-    except ValueError:
+    found = read_events(text)
+    if found is None:
         return names_event(text, "push")
     return "push" in found and push_runs(found["push"], branch)
 

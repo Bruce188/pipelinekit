@@ -459,7 +459,7 @@ def exclude_bytes(sb):
 
 
 def write_report(sb):
-    (sb.work / "docs/uat/feat-1-thing").mkdir(parents=True)
+    (sb.work / "docs/uat/feat-1-thing").mkdir(parents=True, exist_ok=True)
     (sb.work / "docs/uat/feat-1-thing.md").write_text("# Report\n")
     (sb.work / "docs/uat/feat-1-thing/home.png").write_bytes(b"png")
 
@@ -647,8 +647,10 @@ def test_status_and_a_dry_run_say_a_check_is_still_to_come(sb):
     assert done.returncode == 1 and ci["state"] == "pending", ci
     assert "a check is still to come" in ci["detail"] and "lint" in ci["detail"]
     assert "Result: not ready (ci)" in sb.ship("status").stdout
+    # As the real merge: marking the draft ready starts the check it waits for.
     done = sb.ship("merge", "--dry-run")
-    assert done.returncode == 1 and "a check is still to come" in last_line(done)
+    assert done.returncode == 0, done.stdout
+    assert "then run: gh pr merge 7" in last_line(done)
     assert sb.calls("pr ready") == [] and sb.calls("pr merge") == []
     allowed = sb.ship("status", "--json", "--allow-no-checks")
     assert gates(allowed)["ci"]["state"] == "pass"
@@ -902,6 +904,8 @@ OPT_OUTS = [
     "\u201cMerges: ask first\u201d",
     '- "Merges: ask first".',
     "> \u2018Merges: ask first\u2019",
+    # A sentence that starts with the line counts, as the components page says.
+    "Merges: ask first is what we want.",
 ]
 NOT_OPT_OUTS = [
     "To turn this off, add `Merges: ask first` to this file.",

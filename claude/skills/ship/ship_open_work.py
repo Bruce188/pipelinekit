@@ -1,7 +1,7 @@
 """What a merge must not leave behind: criteria, parked findings, owner stops.
 
 The `criteria` gate reads the issues a pull request is for. Each `- [ ]` line
-of an issue (its body, and the comments of whoever opened it) is ticked, or
+of an issue's body, the checklist the `tested` gate reads too, is ticked, or
 names the follow-up issue that holds it (`#M`); otherwise the merge would close
 the issue with that criterion unbuilt.
 
@@ -10,7 +10,10 @@ A passed test is not recorded while the tester's report holds a finding of
 
 When ship stops for the owner, the pull request gets the `needs-owner` label
 and an issue assigned to the owner names what is stuck, so that the stop does
-not live in one chat only. `status` lists the pull requests that wait.
+not live in one chat only. `status` lists the pull requests that wait, and the
+`review` gate holds a pull request while it carries the label. Nothing is
+written to GitHub for someone else's pull request or a repository you cannot
+write to.
 """
 
 # ruff: noqa: F403, F405
@@ -22,6 +25,7 @@ import re
 from ship_base import *
 from ship_judged import clean, read_plain
 from ship_links import (
+    PART,
     answer,
     default_of,
     github_closes,
@@ -35,6 +39,8 @@ UNTICKED = re.compile(r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
 FOLLOW_UP = re.compile(r"(?<![\w&])#(\d{1,9})\b")
 SHOWN = 5
 NEEDS_OWNER = "needs-owner"
+OWNER_PHRASE = "waits for the owner"
+WRITERS = ("ADMIN", "MAINTAIN", "WRITE")
 MAX_REPORT = 1024 * 1024
 FINDING_ID = r"(`F\d{1,4}`|F\d{1,4})"
 FINDING_PREFIX = re.compile(
@@ -42,6 +48,8 @@ FINDING_PREFIX = re.compile(
     r"(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[(?P<task>[ xX])\][ \t]+)?)?"
 )
 FINDING_START = re.compile(rf"(?:\*\*|__)?{FINDING_ID}(?![\w-])")
+# `- F1 (blocker), F2 (note)`: each id of a list on one line starts its own part.
+NEXT_ID = re.compile(rf"[,;][ \t]*(?=(?:\*\*|__)?{FINDING_ID}(?![\w-]))")
 HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
 PARKED = re.compile(
     r"\bseverity\b\W{0,6}note\b|[(\[][`*_]{0,2}note[`*_]{0,2}[)\]]"
@@ -67,29 +75,12 @@ def criteria(state, detail, hints=()):
     return gate("criteria", state, detail, hints=hints)
 
 
-def login(item):
-    author = item.get("author") if isinstance(item, dict) else None
-    name = author.get("login") if isinstance(author, dict) else None
-    return name if isinstance(name, str) else ""
-
-
-def issue_texts(repo, n):
-    """(texts, error): the body of issue `n` and the comments of its author."""
-    rc, out, err = repo.gh("issue", "view", str(n), "--json", "author,body,comments")
+def issue_body(repo, n):
+    """(body, error) of issue `n`: the checklist the tested gate reads too."""
+    rc, out, err = repo.gh("issue", "view", str(n), "--json", "body", "--jq", ".body")
     if rc:
-        return [], answer(err or out, rc)
-    try:
-        data = json.loads(out)
-    except ValueError:
-        data = None
-    if not isinstance(data, dict):
-        return [], "unreadable answer from gh issue view"
-    who = login(data)
-    texts = [data.get("body")]
-    for item in data.get("comments") or []:
-        if who and login(item) == who:
-            texts.append(item.get("body"))
-    return [t for t in texts if isinstance(t, str)], ""
+        return "", answer(err or out, rc)
+    return out, ""
 
 
 def unticked(texts, own=()):
@@ -118,6 +109,15 @@ def criteria_gate(repo, pr):
         return criteria("fail", f"cannot read the body of #{number}: {error}")
     if pr.get("baseRefName") == default_of(repo):
         issues = github_closes(data, repo.info().get("nameWithOwner") or "")
+        part = [m["n"] for m in PART.finditer(prose(data.get("body")))]
+        if not issues and part:
+            return criteria(
+                "fail",
+                f"the pull request does part of #{part[0]}, and a merge into the "
+                "default branch must close an issue: open an issue for this part "
+                f"with its criteria, close that one (`Closes #M`) and keep "
+                f"#{part[0]} open with `Part of #{part[0]}`",
+            )
     else:
         # A later pull request into the default branch carries the closing lines.
         issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
@@ -131,10 +131,11 @@ def criteria_gate(repo, pr):
         )
     missing = []
     for n in issues:
-        texts, error = issue_texts(repo, n)
+        body, error = issue_body(repo, n)
         if error:
             return criteria("fail", f"cannot read the criteria of #{n}: {error}")
-        missing += [(n, line) for line in unticked(texts, (n, number))]
+        # A follow-up this merge closes as well is no follow-up.
+        missing += [(n, line) for line in unticked([body], (*issues, number))]
     if not missing:
         return criteria(
             "pass", f"every criterion of {numbers(issues)} is ticked or has an issue"
@@ -178,18 +179,28 @@ def parked_findings(text):
             continue
         m = FINDING_START.match(line, prefix.end())
         heading = HEADING.match(line)
+        pieces = [(None, line)]
         if m:
             current = m[1].strip("`")
             level = len(heading[1]) if heading else above
-            if current not in sections:
-                order.append(current)
-                sections[current] = []
+            pieces, start = [], 0
+            for cut in NEXT_ID.finditer(line, m.end()):
+                pieces.append(line[start : cut.start()])
+                start = cut.end()
+            pieces.append(line[start:])
+            ids = [current] + [FINDING_START.match(p)[1].strip("`") for p in pieces[1:]]
+            pieces = list(zip(ids, pieces, strict=True))
+            for i, _ in pieces:
+                if i not in sections:
+                    order.append(i)
+                    sections[i] = []
         elif heading and len(heading.group(1)) <= level:
             current, level = None, 7
         if heading:
             above = len(heading.group(1))
-        if current:
-            sections[current].append(line)
+        for i, piece in pieces:
+            if i or current:
+                sections[i or current].append(piece)
     return [
         i for i in order if i not in cleared and PARKED.search("\n".join(sections[i]))
     ]
@@ -220,28 +231,74 @@ def parked_refusal(repo):
 
 def title_for(repo, pr):
     if pr:
-        return f"Pull request #{pr.get('number')} waits for the owner"
-    return f"Branch {clean(repo.branch, 80)} waits for the owner"
+        return f"Pull request #{pr.get('number')} {OWNER_PHRASE}"
+    return f"Branch {clean(repo.branch, 80)} {OWNER_PHRASE}"
 
 
-def open_owner_issue(repo, title):
-    """(number, error): your open issue with this title, labelled or not."""
+def titles_for(repo, pr):
+    """The titles of the owner issue of this work: a stop before the pull
+    request opened named the branch."""
+    return [title_for(repo, pr), title_for(repo, None)] if pr else [title_for(repo, pr)]
+
+
+def owner_issues(repo):
+    """(issues, error): your open owner issues, as [{number, title}]."""
+    # ponytail: the first 200 owner issues; page through them if a user has more.
     rc, out, err = repo.gh(
         "issue", "list", "--state", "open", "--author", "@me",
+        "--search", f'"{OWNER_PHRASE}" in:title',
         "--json", "number,title", "--limit", "200",
     )  # fmt: skip
     if rc:
-        return None, answer(err or out, rc).rstrip(".")
+        return [], answer(err or out, rc).rstrip(".")
     try:
         found = json.loads(out)
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return None, "unreadable answer from gh issue list"
-    for item in found:
-        if isinstance(item, dict) and item.get("title") == title:
-            return item.get("number"), ""
-    return None, ""
+        return [], "unreadable answer from gh issue list"
+    return [i for i in found if isinstance(i, dict)], ""
+
+
+def pick(found, titles):
+    """The number of the first issue with one of these titles, in their order."""
+    for title in titles:
+        for item in found:
+            if item.get("title") == title and type(item.get("number")) is int:
+                return item["number"]
+    return None
+
+
+def labels_of(pr):
+    return {
+        label.get("name") for label in pr.get("labels") or [] if isinstance(label, dict)
+    }
+
+
+def owner_hold(repo, pr):
+    """The `review` gate while the pull request waits for the owner, else None."""
+    if NEEDS_OWNER not in labels_of(pr):
+        return None
+    found, _ = owner_issues(repo)
+    known = pick(found, titles_for(repo, pr))
+    issue = f"issue #{known}" if known else "the owner issue"
+    return gate(
+        "review",
+        "fail",
+        f"#{pr.get('number')} carries the {NEEDS_OWNER} label, so it waits for "
+        f"the owner ({issue}): once the owner has decided, take the label off "
+        "and close that issue",
+        stop=True,
+    )
+
+
+def owner_left(repo, pr):
+    """After a merge: the owner issue of the work that is still open."""
+    found, _ = owner_issues(repo)
+    known = pick(found, titles_for(repo, pr))
+    if not known:
+        return []
+    return [f"Issue #{known} still asks the owner about this work: close it."]
 
 
 def not_ours(repo, pr):
@@ -258,19 +315,45 @@ def not_ours(repo, pr):
     return ""
 
 
+def cannot_write(repo):
+    """Why you may not open an issue in this repository, or ''."""
+    rc, out, err = repo.gh("repo", "view", "--json", "viewerPermission")
+    if rc:
+        why = answer(err or out, rc).rstrip(".")
+        return f"cannot tell whether you can write to this repository: {why}"
+    try:
+        found = json.loads(out).get("viewerPermission")
+    except (ValueError, AttributeError):
+        found = None
+    if found not in WRITERS:
+        return f"you cannot write to this repository ({clean(found or 'unknown', 20)})"
+    return ""
+
+
 def park(repo, reason, findings):
     """Hand an acceptance test stop to the owner, even before there is a PR.
-    Someone else's pull request is not labelled; the issue names the branch."""
+
+    Nothing is written to GitHub for someone else's pull request, one from a
+    fork, or, before there is one, a repository you cannot write to."""
     lines = []
     try:
         pr = repo.pr()
     except ToolError as exc:
         pr = None
         lines.append(f"Could not read the pull request: {str(exc).rstrip('.')}.")
-    why = not_ours(repo, pr) if pr else ""
-    if why:
-        lines.append(f"#{pr.get('number')} not labelled {NEEDS_OWNER}: {why}.")
-        pr = None
+    if pr:
+        why = not_ours(repo, pr)
+        if why:
+            return lines + [
+                f"#{pr.get('number')} not labelled {NEEDS_OWNER} and no owner issue "
+                f"opened: {why}. Nothing was filed: tell the user."
+            ]
+    else:
+        why = cannot_write(repo)
+        if why:
+            return lines + [
+                f"No owner issue opened: {why}. Nothing was filed: tell the user."
+            ]
     report = report_file(repo).relative_to(repo.root).as_posix()
     evidence = (
         f"Their steps and evidence are in the local test report ({report}) "
@@ -297,15 +380,32 @@ def park_judge_stop(repo, pr, gates):
     return park_pr(repo, pr, judged["detail"], judged["owner_findings"], evidence, then)
 
 
+def last_text(repo, n):
+    """The last comment of issue `n`, or its body; '' when gh cannot say."""
+    rc, out, _ = repo.gh("issue", "view", str(n), "--json", "body,comments")
+    try:
+        data = json.loads(out) if rc == 0 else {}
+        texts = [data.get("body")] + [c.get("body") for c in data.get("comments") or []]
+    except (ValueError, AttributeError):
+        return ""
+    texts = [t for t in texts if isinstance(t, str)]
+    return texts[-1] if texts else ""
+
+
 def park_pr(repo, pr, reason, findings, evidence, then):
-    """Label the pull request and open an issue for the owner; lines to print."""
+    """Label the pull request and open an issue for the owner; lines to print.
+
+    Called only for your own pull request, or without one where you can write."""
     lines = []
-    rc, out, err = repo.gh(
-        "label", "create", NEEDS_OWNER, "--color", "D93F0B",
-        "--description", "ship stopped: the owner decides",
-    )  # fmt: skip
-    labelled = rc == 0 or "already exists" in f"{err} {out}".lower()
-    if pr:
+    done = bool(pr) and NEEDS_OWNER in labels_of(pr)
+    labelled = done
+    if not done:
+        rc, out, err = repo.gh(
+            "label", "create", NEEDS_OWNER, "--color", "D93F0B",
+            "--description", "ship stopped: the owner decides",
+        )  # fmt: skip
+        labelled = rc == 0 or "already exists" in f"{err} {out}".lower()
+    if pr and not done:
         number = str(pr.get("number"))
         rc, out, err = repo.gh("pr", "edit", number, "--add-label", NEEDS_OWNER)
         if rc:
@@ -313,8 +413,8 @@ def park_pr(repo, pr, reason, findings, evidence, then):
             lines.append(f"Could not label #{number} {NEEDS_OWNER}: {why}.")
         else:
             lines.append(f"Labelled #{number} {NEEDS_OWNER}.")
-    title = title_for(repo, pr)
-    known, error = open_owner_issue(repo, title)
+    found, error = owner_issues(repo)
+    known = pick(found, titles_for(repo, pr))
     # A judge's key includes the role as well as an id of up to 20 characters.
     stuck = ", ".join(clean(str(f), 40) for f in findings)
     stuck = f"Stuck findings: {stuck}." if stuck else "No finding is named."
@@ -325,6 +425,12 @@ def park_pr(repo, pr, reason, findings, evidence, then):
         )
         return lines
     if known:
+        said = last_text(repo, known)
+        if clean(reason) in said and stuck in said:  # a retry: said already
+            lines.append(
+                f"Issue #{known} already asks the owner about this stop; nothing added."
+            )
+            return lines
         note = f"ship stopped again: {clean(reason)}. {stuck}"
         rc, out, err = repo.gh("issue", "comment", str(known), "--body", note)
         if rc:
@@ -349,7 +455,7 @@ def park_pr(repo, pr, reason, findings, evidence, then):
             f"{then}.",
         ]
     )
-    cmd = ["issue", "create", "--title", title, "--body", body]
+    cmd = ["issue", "create", "--title", title_for(repo, pr), "--body", body]
     cmd += ["--assignee", "@me"]
     if labelled:
         cmd += ["--label", NEEDS_OWNER]
@@ -363,25 +469,38 @@ def park_pr(repo, pr, reason, findings, evidence, then):
 
 
 def waiting(repo):
-    """([pull request numbers], [lines]): your open pull requests that wait."""
+    """([pull request numbers], [lines], error): your open pull requests that
+    wait for the owner, each with its owner issue and the step that ends it."""
     rc, out, err = repo.gh(
         "pr", "list", "--state", "open", "--label", NEEDS_OWNER, "--author", "@me",
         "--json", "number,headRefName", "--limit", "50",
     )  # fmt: skip
-    if rc:
-        why = answer(err or out, rc).rstrip(".")
-        return [], [f"Could not list the pull requests that wait for the owner: {why}."]
     try:
-        found = json.loads(out)
+        found = json.loads(out) if rc == 0 else None
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return [], [
-            "Could not list the pull requests that wait for the owner: unreadable "
-            "answer from gh pr list."
-        ]
+        why = "unreadable answer from gh pr list"
+        if rc:
+            why = answer(err or out, rc).rstrip(".")
+        line = f"Could not list the pull requests that wait for the owner: {why}."
+        return [], [line], why
     rows = [p for p in found if isinstance(p, dict) and type(p.get("number")) is int]
-    return [p["number"] for p in rows], [
-        f"Waiting for the owner: #{p['number']} {clean(p.get('headRefName'), 80)}"
-        for p in rows
-    ]
+    if not rows:
+        return [], [], ""
+    issues, _ = owner_issues(repo)
+    lines = []
+    for p in rows:
+        head = clean(p.get("headRefName"), 80)
+        titles = [
+            f"Pull request #{p['number']} {OWNER_PHRASE}",
+            f"Branch {head} {OWNER_PHRASE}",
+        ]
+        known = pick(issues, titles)
+        where = f" (issue #{known})" if known else ""
+        lines.append(f"Waiting for the owner: #{p['number']} {head}{where}")
+    lines.append(
+        f"  Once the owner decides: take the {NEEDS_OWNER} label off the pull "
+        "request and close its owner issue."
+    )
+    return [p["number"] for p in rows], lines, ""

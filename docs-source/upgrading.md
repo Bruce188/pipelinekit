@@ -207,7 +207,7 @@ and how the patterns match.
 
 ## New merge gates
 
-`ship.py merge` checks four more gates. A pull request that was open before
+`ship.py merge` checks more gates. A pull request that was open before
 the update can fail them once:
 
 - **`judged`**: the branch needs a judge loop record. Judge the build with
@@ -220,8 +220,16 @@ the update can fail them once:
 - **`linked`**: GitHub must close every issue the pull request names. Add one
   line per issue, such as `Closes #12`, to the body of the open pull request
   (`gh pr edit <number> --body-file <file>`).
-- **`criteria`**: every checklist item of the issues the pull request closes
-  must be ticked, or name the issue that took it over (`- [ ] ... #14`).
+- **`criteria`**: every checklist item in the body of the issues the pull
+  request closes must be ticked, or name the issue that took it over
+  (`- [ ] ... #14`). A pull request into the default branch that only says
+  `Part of #N` needs an issue of its own for that part, which it closes.
+- **`review`**: a pull request that carries the `needs-owner` label waits for
+  the owner. Once the owner has decided, take the label off and close the
+  owner issue.
+- **Test records**: `ship.py record --result pass` refuses a report that
+  leaves a finding as a note or out of scope until its line says
+  `F3: fixed` or `F3: filed as #N`.
 - **`up-to-date`**: the branch must hold the tip of its base. Bring it up to
   date as the line says: `git rebase origin/<base>` while the branch is not
   shared, `git merge origin/<base>` once it is; never a force push.

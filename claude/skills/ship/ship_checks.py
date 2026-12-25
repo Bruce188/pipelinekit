@@ -229,7 +229,19 @@ def show_criteria(items):
     return f"{shown}; and {more} more" if more > 0 else shown
 
 
+# An issue number written on a criterion line, as the criteria gate asks for a
+# follow-up: it does not change what the criterion asks.
+ISSUE_REF = re.compile(r"(?<![\w&])#\d{1,9}\b")
+
+
+def criterion_key(text):
+    """A stored criterion "#<issue> <text>" without the issue numbers in its text."""
+    head, _, rest = str(text).partition(" ")
+    return f"{head} {' '.join(ISSUE_REF.sub(' ', rest).split())}"
+
+
 def missing_criteria(stored, current):
     """The current criteria a passed round did not cover."""
-    covered = set(stored) if isinstance(stored, list) else set()
-    return [c for c in current if c not in covered]
+    stored = stored if isinstance(stored, list) else []
+    covered = {criterion_key(c) for c in stored}
+    return [c for c in current if criterion_key(c) not in covered]
