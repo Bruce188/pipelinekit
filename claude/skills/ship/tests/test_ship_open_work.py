@@ -102,6 +102,15 @@ def test_a_follow_up_that_cannot_be_read_fails_the_gate(sb):
     assert found["detail"] == "cannot tell whether follow-up #12 is open: HTTP 502"
 
 
+def test_a_repository_gh_cannot_resolve_is_no_missing_follow_up(sb):
+    said = "GraphQL: Could not resolve to a Repository with the name 'o/r'."
+    criteria(sb, "- [ ] x #12\n", issue_error=said)
+    found = gate(sb, "criteria")
+    assert found["state"] == "fail"
+    assert "cannot tell whether follow-up #12 is open: " in found["detail"], found
+    assert "not found" not in found["detail"]
+
+
 def test_the_criteria_come_from_the_issue_body_alone(sb):
     """As the tested gate reads them: a comment's checklist is not a criterion."""
     criteria(sb, "- [x] built\n")

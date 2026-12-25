@@ -107,9 +107,10 @@
   and a judge loop waiting for you label the pull request `needs-owner` and
   open an issue for you; while the label is on, or the issue is open,
   `status` and `merge` stop.
-- kit, ship, docs-writer: the skills pre-approve only their installed helper, not any
+- kit, ship: the skills pre-approve only their installed helper, not any
   script whose path ends the same way; the components page lists what each
-  skill runs without asking.
+  skill runs without asking. docs-writer pre-approved every Bash command and
+  now only its three scripts.
 
 ### Fixed
 

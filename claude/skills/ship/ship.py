@@ -228,7 +228,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
             pr.get("statusCheckRollup") if seen else []
         )
         if failed or (seen and passed and not pending):
-            return ci_gate(pr, prs=prs), pr
+            return ci_gate(pr, skip=skip, prs=prs), pr
         if seen and not pending and skip:  # no check is to come
             return gate("ci", "fail", skip_detail(skip, repo.head)), pr
         if seen and not pending and waited >= grace:
@@ -451,8 +451,12 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr):
-    """Every gate holds: mark ready, watch, merge. The outcome is the last line."""
+def finish(args, repo, pr, head_due=False):
+    """Every gate holds: mark ready, watch, merge. The outcome is the last line.
+
+    `head_due`: the CI run on the head only starts once the draft is ready, so
+    the green gate still has to read it after the watch.
+    """
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
     method, subject, problem = merge_plan(repo, pr, args)
@@ -493,6 +497,8 @@ def finish(args, repo, pr):
         return EXIT_FAIL
     # The base may have moved while the pull request was watched.
     again = base_gate(repo, pr)
+    if again["state"] == "pass" and head_due:
+        again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
     if again["state"] != "pass":
         for hint in again["hints"]:
             print(f"  {hint}")
@@ -530,12 +536,13 @@ def cmd_merge(args, repo):
             ci = {**ci, "state": "pass", "detail": ci["ready"]}
         if ci["state"] == "pass":
             # The base may have moved while the checks ran: check it again, and
-            # CI on the head has to have passed as well as on the base.
+            # CI on the head has to have passed as well as on the base; on a
+            # draft whose jobs were all skipped, finish checks the head's run.
             base = pr.get("baseRefName") or ""
-            head = pr.get("headRefName") or ""
+            head = (pr.get("headRefName") or "", pr.get("headRefOid") or "")
             fresh = (
                 base_gate(repo, pr),
-                green_gate(repo, base, head, pr.get("headRefOid") or ""),
+                green_gate(repo, base, *(() if ci.get("coming") else head)),
             )
             by_name = {g["gate"]: g for g in fresh}
             before_ci = [by_name.get(g["gate"], g) for g in before_ci]
@@ -551,7 +558,7 @@ def cmd_merge(args, repo):
                 print(line)
         print(refusal(gates))
         return code
-    return finish(args, repo, pr)
+    return finish(args, repo, pr, bool(gates[-1].get("coming")))
 
 
 # ---------------------------------------------------------------- entry
