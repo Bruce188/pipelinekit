@@ -8,9 +8,11 @@ JSON file, with head commits read from that bare repository.
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -422,7 +424,7 @@ def test_a_conflict_stops_on_that_branch_and_lists_what_is_left(st, capsys):
     assert "merging feat/a into it" in out
     assert "b.txt" in out
     assert "Left: feat/b, feat/c" in out
-    assert "ship_stack.py update feat/c --push" in out
+    assert 'ship_stack.py" update feat/c --push' in out
     assert len(st.worktrees()) == 1
     # what merged before the conflict was pushed; the rest was not
     assert st.on_origin("feat/a") == st.sha("feat/a")
@@ -612,3 +614,13 @@ def test_a_name_that_is_not_a_branch_is_refused():
         ship_stack.main(["update", "--", "-x"])
     with pytest.raises(SystemExit):
         ship_stack.main(["update", "feat..x"])
+
+
+def test_the_rerun_command_matches_the_skills_allowed_tools_rule():
+    text = (SHIP_DIR / "SKILL.md").read_text(encoding="utf-8")
+    (rule,) = re.findall(r"Bash\((python3 \S*ship_stack\.py\" update) \*\)", text)
+    prefix = rule.replace("${CLAUDE_SKILL_DIR}", str(SHIP_DIR)) + " "
+    args = SimpleNamespace(push=True, remote="upstream")
+    cmd = ship_stack.rerun(args, "feat/c")
+    assert cmd == f"{prefix}feat/c --push --remote upstream"
+    assert not re.search(r"[;&|`$<>\n]", cmd[len(prefix) :]), cmd
