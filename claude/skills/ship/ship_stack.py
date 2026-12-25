@@ -6,9 +6,19 @@ the branch it merged into and are brought up to date by a merge."""
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
-from ship_judged import Unreadable, checked, is_int, linked, t3_left, tracked_loops
+from ship_base import git_said
+from ship_judged import (
+    UNFINISHED,
+    Unreadable,
+    checked,
+    is_int,
+    linked,
+    t3_left,
+    tracked_loops,
+)
 
 NAME = "stack"
 # The judge loop's own cap on its state (MAX_STATE in judge-loop/loop_text.py);
@@ -17,7 +27,7 @@ MAX_STATE = 5 * 1000 * 1000
 SHOWN = 5
 # A loop that ended judged: the items it left are follow-up issues.
 JUDGED = ("done", "budget", "accepted")
-OTHER_KIT = "written by another version of the kit"
+REPAIR = "repair it or move it away"  # of a damaged record
 
 
 def plural(n, word):
@@ -70,47 +80,53 @@ def read_state(path):
 
 
 def record_why(repo, root, path, st):
-    """Why the record of a stack loop does not count, or None. One that git tracks
-    or that a link leads to may come from anyone, whatever its schema says."""
+    """(why the record of a stack loop does not count, its repair); (None, None)
+    when it counts. One that git tracks or that a link leads to may come from
+    anyone, whatever its schema says."""
     if linked(root, path.parent.parent.name):
-        return "reached through a link"
-    rc, tracked, _ = tracked_loops(repo, root)
+        return "reached through a link", "replace the link with a plain folder"
+    rc, tracked, err = tracked_loops(repo, root)
     if rc:
-        return "git could not say whether it is tracked"
+        why = f"git could not say whether it is tracked: {git_said(err or tracked, rc)}"
+        return why, f"fix git in {root.as_posix()}"
     if tracked:
-        return "files under docs/loops are tracked by git there"
+        return (
+            "files under docs/loops are tracked by git there",
+            f"git -C {shlex.quote(root.as_posix())} rm -r --cached docs/loops",
+        )
     if not is_int(st.get("schema")):
-        return "its schema is not a number"
+        return "its schema is not a number", REPAIR
     if st["schema"] == 1:
-        return None
+        return None, None
     try:
         known = checked(st)
     except Unreadable:
-        return "not a readable judge record"
+        return "not a readable judge record", REPAIR
     if not known:
-        return OTHER_KIT
+        return "written by another version of the kit", "run the installer"
     prs = st["stack"]["prs"]
     if st["kind"] != "build" or not prs or prs[-1].get("branch") != st["branch"]:
-        return "not the build loop of the top branch of its stack"
-    return None
+        return "not the build loop of the top branch of its stack", REPAIR
+    return None, None
 
 
 def stack_states(repo):
     """(path, state) of every stack loop in any worktree, oldest first, and
-    (path, why) of every loop record that cannot be read: it may be a stack's."""
+    (path, why, repair) of every loop record that cannot be read: it may be a
+    stack's."""
     found, damaged = [], []
     for root in worktrees(repo):
         for path in sorted((root / "docs" / "loops").glob("*/build/state.json")):
-            st, why = read_state(path)
+            (st, why), repair = read_state(path), REPAIR
             if st:
-                why = record_why(repo, root, path, st)
+                why, repair = record_why(repo, root, path, st)
             if why:
-                damaged.append((path, why))
+                damaged.append((path, why, repair))
             elif st:
                 try:
                     found.append((path.stat().st_mtime, str(path), path, st))
                 except OSError:
-                    damaged.append((path, "unreadable"))
+                    damaged.append((path, "unreadable", REPAIR))
     found.sort(key=lambda entry: entry[:2])
     return [(path, st) for _, _, path, st in found], damaged
 
@@ -164,13 +180,12 @@ def stack_gate(repo, pr, gate):
     number = pr.get("number")
     states, damaged = stack_states(repo)
     if damaged:
-        path, why = damaged[0]
-        repair = "repair it or move it away"
+        path, why, repair = damaged[0]
         return gate(
             NAME,
             "fail",
             f"cannot read the judge loop's record {path.as_posix()} ({why}): "
-            f"{'run the installer' if why == OTHER_KIT else repair}, then ship again",
+            f"{repair}, then ship again",
         )
     found = find_stack(states, number)
     if not found:
@@ -186,7 +201,9 @@ def stack_gate(repo, pr, gate):
         return gate(NAME, "fail", f"the stack loop in {where} has no judged round yet")
     if st.get("outcome") not in JUDGED:
         left = open_at_or_below(st, set(numbers[: k + 1]))
-        if st["schema"] == 2 and st["outcome"] == "blocked" and (left or t3_left(st)):
+        outcome, new = st.get("outcome"), st["schema"] == 2
+        unread = new and outcome in UNFINISHED and t3_left(st)
+        if new and outcome in ("blocked", "spent") and (left or unread):
             return gate(
                 NAME,
                 "fail",
@@ -200,6 +217,14 @@ def stack_gate(repo, pr, gate):
                 "fail",
                 f"{plural(len(left), 'item')} open at or below #{number} ({shown}): "
                 f"fix each on its pull request's branch, merge it up, then {again}",
+            )
+        if unread:
+            step = "brief" if outcome == "open" else "status"
+            return gate(
+                NAME,
+                "fail",
+                "the strongest judge was called and has not read the stack: loop.py "
+                f"{step} in {where}",
             )
     base = pr.get("baseRefName") or ""
     below = owner_below(states, path, entries, k, base)

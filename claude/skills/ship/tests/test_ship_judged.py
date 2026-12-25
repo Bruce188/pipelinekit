@@ -487,7 +487,7 @@ def test_an_unfinished_loop(sb, outcome, n):
     assert stops(sb) == (False, 1)
 
 
-@pytest.mark.parametrize("outcome", ["ask", "blocked"])
+@pytest.mark.parametrize("outcome", ["ask", "blocked", "spent"])
 def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     sb.passed()
     sb.judged(outcome=outcome)

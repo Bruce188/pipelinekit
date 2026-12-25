@@ -37,7 +37,7 @@ ROLES = (
 )
 # The judges the judge loop adds to a panel; its EXTRA_ROLES.
 EXTRA_ROLES = ("codex", "strongest")
-UNFINISHED = ("open", "stalled", "ask", "blocked")
+UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED
 MAX_SWITCH_ROUNDS = 20
@@ -828,7 +828,7 @@ def outcome_gate(repo, st, head, base, unreadable):
             "fail",
             f"judge loop not finished (round {n} of {st['budget']}): loop.py status",
         )
-    if outcome in ("ask", "blocked"):
+    if outcome in ("ask", "blocked", "spent"):
         return judged(
             "fail", "the judge loop is waiting for the user: loop.py status", stop=True
         )

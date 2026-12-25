@@ -7,11 +7,13 @@ from __future__ import annotations
 import copy
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 import ship_judged
+import ship_stack
 import test_ship_judged as real_loop
-from ship_fixtures import BRANCH, SHIP, Sandbox, gates, last_line, refused
+from ship_fixtures import BRANCH, SHIP, Sandbox, gates, last_line, refused, ship
 from test_ship_stack import stack_state
 
 LOOP_DIR = SHIP.parents[1] / "judge-loop"
@@ -68,10 +70,10 @@ def gate_of(sb, name):
     return gates(done)[name]
 
 
-def unreadable(path, why):
+def unreadable(path, why, repair="repair it or move it away"):
     return (
-        f"cannot read the judge loop's record {path.as_posix()} ({why}): repair it "
-        "or move it away, then ship again"
+        f"cannot read the judge loop's record {path.as_posix()} ({why}): {repair}, "
+        "then ship again"
     )
 
 
@@ -164,6 +166,39 @@ def test_a_new_stack_that_waits_for_the_user_stops(sb, items, t3, stop):
     assert ("is waiting for the user: loop.py status" in gate["detail"]) == stop
 
 
+T3_CALLED = {"round": 1, "reasons": ["a"]}
+
+
+@pytest.mark.parametrize(
+    ("items", "t3"), [([item("money", pr=7)], {}), ([], T3_CALLED)]
+)
+def test_a_new_stack_out_of_tokens_waits_for_the_user_too(sb, items, t3):
+    path = new(sb, "spent", items, "other", [mine()], tier3=t3)
+    done = sb.ship("status", "--json")
+    where = path.parent.as_posix()
+    assert gates(done)["stack"]["detail"] == (
+        f"the stack loop in {where} is waiting for the user: loop.py status"
+    )
+    assert json.loads(done.stdout)["stop"] is True
+
+
+@pytest.mark.parametrize(
+    ("outcome", "step"), [("open", "brief"), ("stalled", "status")]
+)
+def test_a_stack_the_strongest_judge_has_not_read_holds(sb, outcome, step):
+    path = new(sb, outcome, folder="other", prs=[mine()], tier3=T3_CALLED)
+    gate = gate_of(sb, "stack")
+    assert (gate["state"], gate["detail"]) == (
+        "fail",
+        "the strongest judge was called and has not read the stack: loop.py "
+        f"{step} in {path.parent.as_posix()}",
+    )
+    st = json.loads(path.read_text())
+    st["rounds"].append({**st["rounds"][0], "n": 2})  # it has read since
+    path.write_text(json.dumps(st))
+    assert gate_of(sb, "stack")["state"] == "pass"
+
+
 # ---------------------------------------------------------------- bad records
 
 BAD_STACKS = {
@@ -222,15 +257,37 @@ def test_a_newer_stack_record_that_may_come_from_anyone_holds(sb, schema, how):
     if how == "tracked":
         sb.git("add", "-f", "docs/loops/other/build/state.json", cwd=away)
     why = {
-        "tracked": "files under docs/loops are tracked by git there",
-        "linked": "reached through a link",
+        "tracked": (
+            "files under docs/loops are tracked by git there",
+            f"git -C {away.as_posix()} rm -r --cached docs/loops",
+        ),
+        "linked": (
+            "reached through a link",
+            "replace the link with a plain folder",
+        ),
     }
     gate = gate_of(sb, "stack")
     if how == "plain":
         assert gate["state"] == "pass", gate
         return
     record = folder / "build" / "state.json"
-    assert (gate["state"], gate["detail"]) == ("fail", unreadable(record, why[how]))
+    assert (gate["state"], gate["detail"]) == ("fail", unreadable(record, *why[how]))
+
+
+def test_a_git_that_cannot_say_what_is_tracked_holds_the_stack(sb):
+    path = new(sb, "budget", folder="other", prs=[mine()])
+
+    def try_git(*args):
+        if "ls-files" in args:
+            return 128, "", "hint: x\nfatal: detected dubious ownership"
+        return ship.run(["git", *args], cwd=sb.work)
+
+    repo = SimpleNamespace(root=sb.work, try_git=try_git)
+    pr = {"number": 7}
+    found = ship_stack.stack_gate(repo, pr, lambda *a, **k: (a, k))
+    why = "git could not say whether it is tracked: fatal: detected dubious ownership"
+    repair = f"fix git in {sb.work.as_posix()}"
+    assert found == (("stack", "fail", unreadable(path, why, repair)), {})
 
 
 def test_the_record_check_is_the_judge_loops(sb):
@@ -280,3 +337,31 @@ def test_a_nit_about_money_holds_the_merge_until_the_user_accepts_it(sb):
     done = sb.ship("merge", "--grace", "0")
     assert done.returncode == 0, done.stdout
     assert len(sb.calls("pr merge")) == 1 and last_line(done).startswith("Merged")
+
+
+@pytest.mark.parametrize("about", ["other", "money"])
+def test_the_stack_gate_reads_the_record_of_a_real_stack_loop(sb, about):
+    real_loop.repo_file(real_loop.LOOP)
+    sb.change("app.py", "a\n", "a\nb\nc\n")
+    stack = sb.tmp / "stack.json"
+    stack.write_text(json.dumps({"base": "main", "prs": [mine()]}))
+    real_loop.start(sb, "--stack", str(stack))
+    folder = sb.work / real_loop.FOLDER
+    (folder / "criteria.md").write_text("## #1\n\n- it works\n")
+    real_loop.rewrite(sb, budget=1)
+    left = dict(real_loop.finding("I1", "nit", about), owner_kind="none", pr=7)
+    nine = dict(real_loop.ANSWERS[9], verdict="APPROVE", improvements=[left])
+    real_loop.ok(real_loop.loop(sb, "brief"))
+    (folder / "judge" / "in").mkdir(parents=True, exist_ok=True)
+    for judge in real_loop.record(sb)["panel"]:  # a stack takes the full panel
+        said = nine if judge == "correctness" else real_loop.ANSWERS[10]
+        answer = folder / "judge" / "in" / f"r1_{judge}.txt"
+        answer.write_text(json.dumps({**said, "dimensions": {"fit": said["overall"]}}))
+        real_loop.ok(real_loop.loop(sb, "save", judge))
+    code = real_loop.loop(sb, "round").returncode
+    waits = about == "money"
+    assert code == (3 if waits else 0)
+    gate = gate_of(sb, "stack")
+    assert gate["state"] == ("fail" if waits else "pass"), gate
+    assert ("is waiting for the user" in gate["detail"]) is waits, gate
+    assert waits or "judged in round 1 of the stack" in gate["detail"], gate
