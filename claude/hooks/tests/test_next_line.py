@@ -1,6 +1,6 @@
 """Every refusal of the kit's hooks ends with one `Next:` line that names the
 step to take, after the line that carries the rule id. One case per rule; the
-cases cover every refusing rule in docs-source/components.md."""
+cases cover every refusing rule in docs-source/hooks.md."""
 
 from __future__ import annotations
 
@@ -477,8 +477,7 @@ def test_a_merge_that_brings_in_a_listed_path_names_the_next_step(repo):
     ends_with_next(
         repo.merge().stderr,
         "pre-commit.never-stage",
-        "git merge --abort, take .env out of the branch you merge, then merge "
-        "again.",
+        "git merge --abort, take .env out of the branch you merge, then merge again.",
     )
 
 
@@ -543,12 +542,49 @@ def test_a_push_to_main_names_the_next_step(repo):
     ends_with_next(p.stderr, "pre-push.protected-branch", PUSH)
 
 
+def test_a_push_that_closes_pull_requests_names_the_next_step(
+    monkeypatch, capsys, tmp_path
+):
+    """One refusal line per pull request, then one Next: line."""
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path))
+    mod = load(HOOKS / "pr_merge_guard.py", "pr_merge_next")
+    prs = [{"number": n, "headRefName": f"feat/{n}", "headRefOid": "a"} for n in (7, 8)]
+    monkeypatch.setattr(mod, "resolve", lambda *_a: ("github.com/a/b", ""))
+    monkeypatch.setattr(mod, "open_prs", lambda *_a: prs)
+    monkeypatch.setattr(mod, "holds", lambda *_a: True)
+    monkeypatch.delenv("ALLOW_PR_MERGE_PUSH", raising=False)
+    sha = "b" * 40
+    stdin = f"refs/heads/feat/base {sha} refs/heads/feat/base {'0' * 40}\n"
+    assert mod.main(["origin", "git@github.com:a/b.git"], stdin) == mod.REFUSE
+    err = capsys.readouterr().err
+    assert err.count("[pre-push.pr-merged-by-push]") == 2, err
+    ends_with_next(err, "pre-push.pr-merged-by-push", mod.STEP)
+
+
+def test_a_loop_report_refusal_names_the_next_step(tmp_path):
+    folder = tmp_path / "docs" / "loops" / "1-demo" / "plan"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text("{")
+    target = folder / "stop-report.md"
+    payload = json.dumps(
+        {"tool_input": {"file_path": str(target), "content": "x"}, "cwd": str(tmp_path)}
+    )
+    p = bare(tmp_path, payload)
+    assert p.returncode == 2
+    ends_with_next(
+        p.stderr,
+        "loop.report",
+        "run loop.py finish, then write the report again with every follow-up "
+        "issue number in it.",
+    )
+
+
 # ---------------------------------------------------------------- coverage
 
 
 def refusing_rules() -> set[str]:
     """The rule ids the docs list as a block, and the errors that refuse."""
-    docs = (REPO / "docs-source" / "components.md").read_text()
+    docs = (REPO / "docs-source" / "hooks.md").read_text()
     rows = re.findall(r"^\| `([a-z-]+\.[a-z0-9-]+)` \|[^|]*\| (\w+)", docs, re.M)
     assert len(rows) > 30, rows
     errors = {"input.invalid", "internal.crash", "pre-commit.gitleaks-failed"}

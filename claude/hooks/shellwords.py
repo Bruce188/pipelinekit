@@ -216,6 +216,7 @@ def single(cmd: str, i: int, out: list[str]) -> int:
     out.append(QUOTE + masked(body))
     return end + 1
 
+
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, and the
@@ -376,6 +377,7 @@ def split_words(text: str) -> list[str]:
         return shlex.split(text)
     except ValueError as exc:
         raise ParseError(f"could not parse the command ({exc})") from None
+
 
 # ---------------------------------------------------------------- commands
 
@@ -1195,3 +1197,27 @@ def rebase_execs(args: list[str]) -> list[str]:
                         out.append(val)
                     break
     return out
+
+
+def reads_stdin_code(argv: list[str]) -> bool:
+    """Whether a shell or interpreter reads its code from stdin."""
+    name = name_of(argv)
+    if name in SHELLS:
+        for a in argv[1:]:
+            if a == "-c":
+                return False
+            if a in ("-s", "--"):
+                return True
+            if not a.startswith("-"):
+                return False
+        return True
+    if re.match(r"^(python3?(\.\d+)?|perl|ruby|node)$", name):
+        for a in argv[1:]:
+            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
+                return False
+            if a == "-":
+                return True
+            if not a.startswith("-"):
+                return False
+        return True
+    return name == "source" or name == "."

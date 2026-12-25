@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from loop_panels import *
 from loop_text import *
 
 # Git and files ----------------------------------------------------------------
@@ -217,6 +218,49 @@ def read_plain(path, limit):
     return data if len(data) <= limit else False
 
 
+def read_policy(path, limit):
+    """(text, why) of the user-level CLAUDE.md: text None and why '' when there
+    is none.
+
+    Unlike read_plain, a link is followed, as Claude Code follows it: the file
+    often lives in a dotfiles repository. The file is opened without waiting, so
+    a named pipe or a device at the end of the path cannot hold the loop up;
+    anything but a regular file of at most `limit` bytes, or a link to nothing,
+    gives the reason in `why`. Only this file is read through a link.
+    """
+    flags = getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+    try:
+        fd = os.open(path, os.O_RDONLY | flags)
+    except FileNotFoundError:
+        return None, "a link to a missing file" if os.path.islink(path) else ""
+    except IsADirectoryError:
+        return None, "a folder, not a file"
+    except OSError as exc:
+        return None, (exc.strerror or type(exc).__name__).lower()
+    try:
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISDIR(mode):
+            return None, "a folder, not a file"
+        if stat.S_ISFIFO(mode):
+            return None, "a named pipe, not a regular file"
+        if not stat.S_ISREG(mode):
+            return None, "not a regular file"
+        chunks, size = [], 0
+        while size <= limit:
+            chunk = os.read(fd, limit + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as exc:
+        return None, (exc.strerror or type(exc).__name__).lower()
+    finally:
+        os.close(fd)
+    if size > limit:
+        return None, f"larger than {size_text(limit)}"
+    return b"".join(chunks).decode("utf-8", "replace"), ""
+
+
 def write_atomic(path, data: bytes):
     path = Path(path)
     if path.is_dir() and not path.is_symlink():
@@ -330,15 +374,42 @@ def modes_ok(modes, panel):
     )
 
 
+def models_ok(models, panel):
+    """{role: {"model": ..., "why": ...}} of the judges briefed on a round."""
+    return isinstance(models, dict) and all(
+        r in panel
+        and isinstance(v, dict)
+        and set(v) == {"model", "why"}
+        and v["model"] in JUDGE_MODELS
+        and is_type(v["why"], str)
+        for r, v in models.items()
+    )
+
+
 def tokens_ok(value, absent_ok=True):
     if value is None:
         return absent_ok
     return is_type(value, int) and 0 <= value <= MAX_TOKENS
 
 
+def panel_field_ok(st, kind):
+    """The panel kind of the pending round or a counted one: optional; combined
+    only in a full-panel loop, else the kind of the loop's panel."""
+    if kind is None:
+        return True
+    if kind == "combined":
+        return combines(st)
+    return kind == panel_kind(st["panel"])
+
+
 def round_extras_ok(rnd, panel):
     """The fields of a counted round that the amendment added; each optional."""
     if "modes" in rnd and not modes_ok(rnd["modes"], panel):
+        return False
+    if "models" in rnd and not models_ok(rnd["models"], panel):
+        return False
+    t3 = rnd.get("t3", [])
+    if not (isinstance(t3, list) and all(is_type(r, str) for r in t3)):
         return False
     read = rnd.get("read", {})
     if not (
@@ -346,6 +417,13 @@ def round_extras_ok(rnd, panel):
         and all(r in panel and v in READS for r, v in read.items())
     ):
         return False
+    for key in ("win", "risk"):
+        levels = rnd.get(key, {})
+        if not (
+            isinstance(levels, dict)
+            and all(r in panel and v in LEVELS for r, v in levels.items())
+        ):
+            return False
     skipped = rnd.get("skipped", {})
     if not (
         isinstance(skipped, dict)
@@ -362,6 +440,12 @@ def round_extras_ok(rnd, panel):
     ):
         return False
     if not tokens_ok(rnd.get("fix_tokens")):
+        return False
+    given = rnd.get("given", {})
+    if not (
+        isinstance(given, dict)
+        and all(r in panel and is_number(v) and 0 <= v <= 10 for r, v in given.items())
+    ):
         return False
     counts = rnd.get("items", {"open": 0, "closed": 0, "new": 0})
     return isinstance(counts, dict) and all(
@@ -381,6 +465,242 @@ def skip_ok(st):
     )
 
 
+STACK_PR_BRANCH = re.compile(r"[a-z]+/[1-9][0-9]{0,8}-[A-Za-z0-9._-]+")
+
+
+def heads_ok(heads, prs):
+    return isinstance(heads, dict) and all(
+        k in prs and is_type(v, str) and SHA.fullmatch(v) for k, v in heads.items()
+    )
+
+
+def stack_entry_ok(entry):
+    return (
+        isinstance(entry, dict)
+        and is_type(entry.get("pr"), int)
+        and entry["pr"] > 0
+        and is_type(entry.get("issue"), int)
+        and entry["issue"] > 0
+        and is_type(entry.get("branch"), str)
+        and bool(STACK_PR_BRANCH.fullmatch(entry["branch"]))
+    )
+
+
+LATER_TEXT = ("problem", "evidence", "fix", "check")
+
+
+def later_ok(entry, rounds):
+    return (
+        isinstance(entry, dict)
+        and is_type(entry.get("round"), int)
+        and 1 <= entry["round"] <= rounds
+        and isinstance(entry.get("judge"), str)
+        and (entry["judge"] in ALL_ROLES or is_combined(entry["judge"]))
+        and entry.get("role") in covers(entry["judge"])
+        and isinstance(entry.get("id"), str)
+        and bool(ITEM_ID.fullmatch(entry["id"]))
+        and all(
+            isinstance(entry.get(f), str) and len(entry[f]) <= MAX_FIELD
+            for f in LATER_TEXT
+        )
+        and ("pr" not in entry or (is_type(entry["pr"], int) and entry["pr"] > 0))
+    )
+
+
+def is_issue(value):
+    return is_type(value, int) and value > 0
+
+
+def issue_snapshot_ok(record):
+    if not isinstance(record, dict):
+        return False
+    issues, owners = record.get("issues"), record.get("owners", [])
+    return (
+        isinstance(issues, list)
+        and all(is_issue(n) for n in issues)
+        and isinstance(owners, list)
+        and all(is_issue(n) for n in owners)
+        and set(owners) <= set(issues)
+    )
+
+
+def issue_fields_ok(st):
+    """The issue numbers of items and later items, settled done, and the
+    finished record; each optional."""
+    for item in st["items"].values():
+        if "issue" in item and not is_issue(item["issue"]):
+            return False
+        if not is_type(item["settled"].get("done", False), bool):
+            return False
+    for entry in st.get("later") or []:
+        if "issue" in entry and not is_issue(entry["issue"]):
+            return False
+        if not is_type(entry.get("done", False), bool):
+            return False
+    finished = st.get("finished", {"commit": "", "issues": []})
+    return (
+        issue_snapshot_ok(finished)
+        and is_type(finished.get("commit"), str)
+        and ("abandoned_report" not in st or issue_snapshot_ok(st["abandoned_report"]))
+    )
+
+
+def closed_fields_ok(st):
+    """The closed list, its later items and the loop's scope; each optional."""
+    rounds = len(st["rounds"])
+    closed = st.get("closed", 0)
+    if not (is_type(closed, int) and 0 <= closed <= rounds):
+        return False
+    later = st.get("later", [])
+    if not (isinstance(later, list) and all(later_ok(e, rounds) for e in later)):
+        return False
+    scope = st.get("scope", {"to": "cap", "why": ""})
+    return (
+        isinstance(scope, dict)
+        and scope.get("to") in ("ten", "cap")
+        and isinstance(scope.get("why"), str)
+        and len(scope["why"]) <= MAX_FIELD
+    )
+
+
+def stack_fields_ok(st):
+    """The fields of a stack loop and of waiting; each optional."""
+    stack, prs = st.get("stack"), set()
+    if stack is not None:
+        if not (
+            isinstance(stack, dict)
+            and stack.get("base") == st["base"]
+            and isinstance(stack.get("prs"), list)
+            and 0 < len(stack["prs"]) <= STACK_MAX_PRS
+            and all(stack_entry_ok(entry) for entry in stack["prs"])
+            and stack["prs"][-1]["branch"] == st["branch"]
+        ):
+            return False
+        prs = {str(entry["pr"]) for entry in stack["prs"]}
+        if len(prs) != len(stack["prs"]):
+            return False
+    if "heads" in st["pending"] and not heads_ok(st["pending"]["heads"], prs):
+        return False
+    if any("heads" in rnd and not heads_ok(rnd["heads"], prs) for rnd in st["rounds"]):
+        return False
+    if any(
+        "pr" in it and not (is_type(it["pr"], int) and str(it["pr"]) in prs)
+        for it in st["items"].values()
+    ):
+        return False
+    waiting = st.get("waiting")
+    return waiting is None or (
+        isinstance(waiting, dict)
+        and is_type(waiting.get("since"), str)
+        and is_type(waiting.get("note"), str)
+        and is_type(waiting.get("until", ""), str)
+        and tokens_ok(waiting.get("fix_tokens"))
+    )
+
+
+def budget_fields_ok(st):
+    """The token budget: optional, but a loop stopped at it has one."""
+    budget = st.get("token_budget")
+    if budget is None:
+        return st.get("outcome") != "spent"
+    return (
+        isinstance(budget, dict)
+        and set(budget) == {"limit", "input"}
+        and is_type(budget["limit"], int)
+        and is_type(budget["input"], int)
+        and MIN_TOKEN_BUDGET <= budget["limit"] <= MAX_TOKENS
+        and 0 <= budget["input"] <= MAX_TOKENS
+    )
+
+
+SWEEP_STATES = ("waiting", "saved", "fixed", "skipped", "not needed")
+SWEEP_KEYS = {"step", "state", "items", "sha256", "tokens", "note", "changed"}
+
+
+def sweep_step_ok(step, which):
+    if not (isinstance(step, dict) and set(step) <= SWEEP_KEYS):
+        return False
+    changed = step.get("changed", 0)
+    return (
+        step.get("step") == which
+        and step.get("state") in SWEEP_STATES
+        and is_type(step.get("items"), int)
+        and step["items"] >= 0
+        and is_type(step.get("sha256", ""), str)
+        and is_type(step.get("note", ""), str)
+        and tokens_ok(step.get("tokens"))
+        and is_type(changed, int)
+        and 0 <= changed <= 100
+    )
+
+
+def sweep_fields_ok(st):
+    """The sweep: optional (older loops have none); a first step, then at most
+    a final one once the first is done."""
+    sweep = st.get("sweep")
+    if sweep is None:
+        return True
+    if not (isinstance(sweep, dict) and set(sweep) == {"share", "off", "steps"}):
+        return False
+    steps = sweep["steps"]
+    if not (
+        is_type(sweep["share"], int)
+        and 1 <= sweep["share"] <= 100
+        and is_type(sweep["off"], bool)
+        and isinstance(steps, list)
+        and 1 <= len(steps) <= 2
+    ):
+        return False
+    names = ("first", "final")[: len(steps)]
+    if not all(sweep_step_ok(s, w) for s, w in zip(steps, names, strict=True)):
+        return False
+    if steps[0]["state"] == "not needed":
+        return False
+    return len(steps) == 1 or steps[0]["state"] not in ("waiting", "saved")
+
+
+def stop_fields_ok(st):
+    """The labels of items and rounds, the final round choice and the stop rule
+    that ended the loop; each optional."""
+    if any(it.get("label", "nit") not in LABELS for it in st["items"].values()):
+        return False
+    names = (*LABELS, "unlabelled")
+    for rnd in st["rounds"]:
+        labels = rnd.get("labels", {})
+        if not isinstance(labels, dict) or not all(
+            k in names and is_type(v, int) and v >= 0 for k, v in labels.items()
+        ):
+            return False
+    if not is_type(st.get("full_final", True), bool):
+        return False
+    if not is_type(st.get("high_risk", False), bool):
+        return False
+    passed = st.get("passed_stops", [])
+    if not isinstance(passed, list) or not all(r in STOP_RULES for r in passed):
+        return False
+    stop = st.get("stop")
+    return stop is None or (
+        isinstance(stop, dict)
+        and stop.get("rule") in STOP_RULES
+        and is_type(stop.get("round"), int)
+        and stop["round"] >= 1
+        and is_type(stop.get("why"), str)
+        and tokens_ok(stop.get("fix_tokens"))
+    )
+
+
+def tier3_ok(t3):
+    """The T3 record: empty, or the round that called T3 and why."""
+    if not isinstance(t3, dict):
+        return False
+    return not t3 or (
+        is_type(t3.get("round"), int)
+        and t3["round"] >= 1
+        and isinstance(t3.get("reasons"), list)
+        and all(is_type(r, str) for r in t3["reasons"])
+    )
+
+
 def state_ok(st, kind, name, git):
     """True when a loaded state holds every field with a fitting value."""
     if any(not is_type(st.get(k), t) for k, t in STATE_TYPES.items()):
@@ -389,7 +709,7 @@ def state_ok(st, kind, name, git):
     checks = [
         st["kind"] == kind and st["name"] == name and NAME.fullmatch(name),
         st["outcome"] in OUTCOMES,
-        st["panel"] and all(r in ROLES for r in st["panel"]),
+        st["panel"] and all(r in ALL_ROLES for r in st["panel"]),
         len(set(st["panel"])) == len(st["panel"]),
         st["panel_forced"] in ("", "single", "full"),
         st["agents"] in ("kit", "fallback"),
@@ -398,6 +718,7 @@ def state_ok(st, kind, name, git):
         not build or st["branch"],
         is_type(st.get("final", False), bool),
         skip_ok(st),
+        tier3_ok(st.get("tier3", {})),
     ]
     if not all(checks):
         return False
@@ -415,6 +736,7 @@ def state_ok(st, kind, name, git):
         and NAME.fullmatch(plan_loop["name"])
         and is_type(plan_loop.get("sha256"), str)
         and HEX64.fullmatch(plan_loop["sha256"])
+        and ("issues" not in plan_loop or issue_snapshot_ok(plan_loop))
     ):
         return False
     pending = st["pending"]
@@ -432,7 +754,12 @@ def state_ok(st, kind, name, git):
             is_type(pending.get("sha256"), str) and HEX64.fullmatch(pending["sha256"])
         ):
             return False
-        if not modes_ok(pending.get("modes", {}), st["panel"]):
+        if not panel_field_ok(st, pending.get("panel")):
+            return False
+        judges = judges_of(st, pending.get("panel"))
+        if not modes_ok(pending.get("modes", {}), judges):
+            return False
+        if not models_ok(pending.get("models", {}), judges):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False
@@ -451,20 +778,26 @@ def state_ok(st, kind, name, git):
         scores, results = rnd.get("scores"), rnd.get("results")
         if not (isinstance(scores, dict) and isinstance(results, dict)):
             return False
-        if not all(r in ROLES and is_number(v) for r, v in scores.items()):
+        if not panel_field_ok(st, rnd.get("panel")):
+            return False
+        judges = judges_of(st, rnd.get("panel"))
+        combined = rnd.get("panel") == "combined"
+        names = COMBINED + EXTRA_ROLES if combined else ALL_ROLES
+        if not all(r in names and is_number(v) for r, v in scores.items()):
             return False
         if not all(is_type(v, str) for v in results.values()):
             return False
         if not (is_number(rnd.get("average")) and is_type(rnd.get("blocking"), int)):
             return False
-        if not round_extras_ok(rnd, st["panel"]):
+        if not round_extras_ok(rnd, judges):
             return False
     for key, item in st["items"].items():
         role, _, item_id = key.partition(":")
         if (
-            role not in ROLES
+            role not in ALL_ROLES
             or not ITEM_ID.fullmatch(item_id)
             or not isinstance(item, dict)
+            or item.get("judge", COMBINED[0]) not in COMBINED
         ):
             return False
         if item.get("kind") not in ("blocking", "improvement"):
@@ -496,7 +829,16 @@ def state_ok(st, kind, name, git):
         for note in st["notes"]
     ):
         return False
-    return all(isinstance(entry, dict) for entry in st["switches"])
+    if not all(isinstance(entry, dict) for entry in st["switches"]):
+        return False
+    return (
+        closed_fields_ok(st)
+        and stack_fields_ok(st)
+        and budget_fields_ok(st)
+        and sweep_fields_ok(st)
+        and stop_fields_ok(st)
+        and issue_fields_ok(st)
+    )
 
 
 class Loop:
@@ -506,6 +848,10 @@ class Loop:
         self.ctx, self.kind, self.name = ctx, kind, name
         self.rel = f"docs/loops/{name}/{kind}"
         self.st = None
+        # what this command changed in the folder, oldest first, so that a state
+        # too big to save can put it back: ("mkdir", path, None), ("write",
+        # path, old bytes or None) and ("move", from, to)
+        self.undo = []
 
     def path(self, sub=""):
         rel = f"{self.rel}/{sub}" if sub else self.rel
@@ -521,6 +867,7 @@ class Loop:
             )
             if not os.path.lexists(here):
                 os.mkdir(here)
+                self.undo.append(("mkdir", here, None))
         return self.path(sub)
 
     def read(self, sub, limit=MAX_TEXT_FILE):
@@ -538,7 +885,74 @@ class Loop:
             data = data.encode("utf-8")
         parent = os.path.dirname(sub)
         self.mkdir(parent)
-        write_atomic(self.path(sub), data)
+        path = self.path(sub)
+        try:
+            with open(path, "rb") as fh:
+                old = fh.read()
+        except (FileNotFoundError, IsADirectoryError):
+            old = None
+        write_atomic(path, data)
+        self.undo.append(("write", path, old))
+
+    def remove(self, sub):
+        """Remove a loop file, retaining its contents until the next save."""
+        old = self.read(sub)
+        if old is not None:
+            path = self.path(sub)
+            path.unlink()
+            self.undo.append(("write", path, old))
+
+    def move(self, src, dst):
+        """Move a file or folder of the loop, so that put_back can move it back."""
+        os.replace(src, dst)
+        self.undo.append(("move", src, dst))
+
+    def put_back(self):
+        """Undo what this command wrote, moved and made, last first.
+
+        The number of files put back and the paths that could not be."""
+        done, failed = set(), []
+        while self.undo:
+            what, path, old = self.undo.pop()
+            try:
+                if what == "mkdir":
+                    os.rmdir(path)
+                    continue
+                if what == "move":
+                    os.replace(old, path)
+                elif old is None:
+                    os.unlink(path)
+                else:
+                    write_atomic(path, old)
+                done.add(path)
+            except OSError:
+                if what != "mkdir" and path not in failed:
+                    failed.append(path)
+        return len(done - set(failed)), failed
+
+    def put_back_words(self):
+        """Put back this command's changes; the words that say how it went."""
+        done, failed = self.put_back()
+        if failed:
+            shown = ", ".join(
+                show_path(os.path.relpath(p, self.ctx.root)) for p in failed[:3]
+            )
+            more = ", ..." if len(failed) > 3 else ""
+            return (
+                f"the saved one is kept, but {count(len(failed), 'other file')} this "
+                f"command changed could not be put back ({shown}{more})"
+            )
+        if done == 1:
+            return (
+                "the saved one is kept and the other file this command changed is "
+                "put back as it was"
+            )
+        if done:
+            return (
+                f"the saved one is kept and the {done} other files this command "
+                "changed are put back as they were"
+            )
+        return "the saved one is kept and this command changed no other file"
 
     def exists(self, sub=""):
         return os.path.lexists(self.path(sub))
@@ -584,16 +998,18 @@ class Loop:
         rel = show_path(self.rel)
         kept = f" (the refused round's results stay in {rel}/judge/)" if results else ""
         return (
-            "loop.py abandon, then loop.py leftovers --dir to keep the open items"
-            f"{kept}, then move the folder {rel} away and loop.py start again."
+            "loop.py leftovers --dir to keep the open items"
+            f"{kept}, file each as an issue, then move the folder {rel} away and "
+            "loop.py start again."
         )
 
     def check_size(self, after=None):
         """The state as save writes it; refused when load could not read it back.
 
-        Called before the files written next to state.json, so a refusal leaves
-        them as they were. after is the next step, by default the one that keeps
-        the open items."""
+        Called before the files written next to state.json, so a refusal mostly
+        finds nothing to undo; what this command did change in the folder is
+        put back. after is the next step, by default the one that keeps the open
+        items."""
         data = (json.dumps(self.st, indent=1, sort_keys=True) + "\n").encode("utf-8")
         if len(data) > MAX_STATE:
             rel = show_path(self.rel)
@@ -601,8 +1017,8 @@ class Loop:
             raise Exit(
                 2,
                 f"Error: the new {rel}/state.json would be {len(data):,} bytes, over "
-                f"the {MAX_STATE:,} bytes loop.py reads back; the saved one is kept. "
-                f"Next: tell the user; {after}",
+                f"the {MAX_STATE:,} bytes loop.py reads back; "
+                f"{self.put_back_words()}. Next: tell the user; {after}",
             )
         return data
 
@@ -610,6 +1026,7 @@ class Loop:
         data = self.check_size(after)
         ensure_ignored(self.ctx)
         self.write("state.json", data)
+        self.undo.clear()
 
     def mtime(self):
         return os.lstat(self.path("state.json")).st_mtime_ns
@@ -664,7 +1081,18 @@ def lenient(loop):
     outcome, branch = st.get("outcome"), st.get("branch")
     if not (is_type(outcome, str) and outcome in OUTCOMES and is_type(branch, str)):
         return None
-    return {"outcome": outcome, "branch": branch}
+    plan_loop = st.get("plan_loop")
+    name = plan_loop.get("name") if isinstance(plan_loop, dict) else None
+    plan_loop = name if is_type(name, str) else ""
+    finished = isinstance(st.get("finished"), dict)
+    return {
+        "outcome": outcome,
+        "branch": branch,
+        "plan_loop": plan_loop,
+        "finished": finished,
+        "rounds": len(st["rounds"]) if isinstance(st.get("rounds"), list) else 0,
+        "agents": st["agents"] if is_type(st.get("agents"), str) else "kit",
+    }
 
 
 def left_out(loops, args):
@@ -720,10 +1148,13 @@ def pick(ctx, args, command):
             f"Refused: more than one loop is open ({names}). "
             "Next: the same command with --kind and --name.",
         )
-    elif command in ("status", "leftovers") and found:
+    elif command in ("status", "leftovers", "settle", "finish") and found:
         # the branch's own build first: a file time moves with a copied folder
         # or a clock that steps back, so it decides only among the rest
         loop = max(own or found, key=lambda lp: lp.mtime())
+    elif command == "resume" and own:
+        # a loop a stop rule ended can be resumed; cmd_resume refuses the rest
+        loop = max(own, key=lambda lp: lp.mtime())
     if loop is None:
         for lp in damaged:
             lp.load()  # nothing else is meant: the damaged loop may be the one
@@ -743,7 +1174,7 @@ def chosen(loop):
 
 QUALIFIED = re.compile(
     r"(loop\.py (?:brief|save|round|status|diagnosed|resume|accept|abandon|settle"
-    r"|leftovers))"
+    r"|leftovers|close|finish))"
     r"(?![\w-])"
 )
 

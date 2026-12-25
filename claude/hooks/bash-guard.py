@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for the Bash tool. One process, one parse, four check groups.
+"""PreToolUse guard for the Bash tool. One process, one parse, five check groups.
 
-Usage: bash-guard.py [git|docker|fetch|sql]   (no argument = all groups)
+Usage: bash-guard.py [git|docker|fetch|sql|wait]   (no argument = all groups)
        bash-guard.py pre-commit        (run by the global pre-commit git hook)
        bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
@@ -9,7 +9,8 @@ settings.json registers this script once per group, each with an `if` rule
 (`Bash(git *)`, `Bash(docker *)`, ...), so it only spawns when that kind of
 command is present. The group argument also keeps the handlers distinct.
 
-Exit 0 = allow, exit 2 + stderr = block, exit 0 + JSON on stdout = ask.
+Exit 0 = allow, exit 2 + stderr = block, exit 0 + JSON on stdout = ask, or
+allow with a warning (`additionalContext`, no `permissionDecision`).
 Stdlib only. Never exits 1 on purpose, so `onFailure: "block"` is safe.
 
 Every block and ask carries a rule id (`git.no-verify`, `fetch.pipe-to-shell`)
@@ -21,7 +22,7 @@ The command is read as the shell reads it: quotes, escapes, comments and
 substitutions (`$(...)`, backticks, `<(...)`) are taken apart, and what runs
 inside a substitution, `bash -c`, `eval`, `su -c`, a git alias or a git config
 value that holds a command is checked too. shellwords.py, next to this
-file, does that reading.
+file, does that reading; waitloop.py has the wait group.
 
 Groups:
   git    --no-verify / commit -n (and any prefix git takes of a long option),
@@ -38,6 +39,17 @@ Groups:
          (block) and --privileged (ask).
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
+  wait   warns only (logged as a warn) about a waiting loop: a `while`/`until`
+         loop that sleeps, spins idle on a command or breaks out of `while
+         true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
+         by `exit` or `return` counts as breaking. A `for` loop that sleeps
+         but never breaks (a counted batch) gets no warning. The note gives
+         the foreground alternative. Within one run a refusal or a question
+         wins over it. Each `if` entry passes its keyword (`wait sleep`,
+         `wait while`, ...) and warns only about a loop it owns: the first of
+         those words that starts a command of the line, `sleep` when none
+         does. So a line gets one note. On its own it refuses no command
+         (unreadable hook input is still refused).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -96,6 +108,7 @@ from shellwords import (  # noqa: E402
     names_set,
     pick,
     pipelines,
+    reads_stdin_code,
     rebase_execs,
     runs,
     runtime,
@@ -247,6 +260,7 @@ def never_stage(path: str, patterns: list[str], fold: bool = False) -> str | Non
             hit = pat
     return hit
 
+
 # ---------------------------------------------------------------- pre-commit
 
 # The list installed beside the git hooks: <kit>/hooks/../config/never-stage.txt
@@ -291,9 +305,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
         hits = [
-            (p, pat)
-            for p in staged_paths()
-            if (pat := never_stage(p, patterns, fold))
+            (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         print(f"{hook}: {str(exc).removesuffix(DENY)}", file=sys.stderr)
@@ -323,8 +335,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         file=sys.stderr,
     )
     step = (
-        f"git merge --abort, take {what} out of the branch you merge, then "
-        "merge again."
+        f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge
         else f"git restore --staged -- {what}, then commit without -a or "
         f"{'that path' if len(paths) == 1 else 'those paths'}."
@@ -560,6 +571,7 @@ def check_git(
         )
     elif sub and sub not in GIT_COMMON:
         check_alias(sub, args, gcwd, ctx, defs)
+
 
 def in_worktree(cwd: str) -> bool:
     rc, top = run_git(cwd, "rev-parse", "--show-toplevel")
@@ -931,6 +943,7 @@ def check_push(args: list[str], cwd: str) -> None:
                 "git.push-protected",
             )
 
+
 # ---------------------------------------------------------------- docker
 
 SENSITIVE_EXACT = {
@@ -1038,29 +1051,6 @@ def mount_source(flag: str, val: str) -> str:
 
 
 # ---------------------------------------------------------------- fetch / sql
-
-
-def reads_stdin_code(argv: list[str]) -> bool:
-    name = name_of(argv)
-    if name in SHELLS:
-        for a in argv[1:]:
-            if a == "-c":
-                return False
-            if a in ("-s", "--"):
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    if re.match(r"^(python3?(\.\d+)?|perl|ruby|node)$", name):
-        for a in argv[1:]:
-            if a in ("-c", "-e", "-m", "-E", "--eval", "-p"):
-                return False
-            if a == "-":
-                return True
-            if not a.startswith("-"):
-                return False
-        return True
-    return name == "source" or name == "."
 
 
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
@@ -1277,7 +1267,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None
 
-ALL_GROUPS = {"git", "docker", "fetch", "sql"}
+
+ALL_GROUPS = {"git", "docker", "fetch", "sql", "wait"}
 
 
 def record(
@@ -1291,6 +1282,16 @@ def record(
         kitlog.log(hook, kind, rule, reason, data, "/".join(sys.argv[1:3]))
     except Exception:
         pass
+
+
+def polls(cmd: str) -> str:
+    """waitloop.polls(): the entry owning a waiting loop; "" without waitloop.py."""
+    try:
+        import waitloop
+
+        return waitloop.polls(cmd)
+    except Exception:
+        return ""
 
 
 def utf8_io() -> None:
@@ -1310,6 +1311,7 @@ def main() -> int:
         return pre_commit(sys.argv[1])
     utf8_io()
     groups = set(sys.argv[1:]) & ALL_GROUPS or ALL_GROUPS
+    cmd = ""
     try:
         data = json.load(sys.stdin)
     except (ValueError, RecursionError):
@@ -1325,7 +1327,9 @@ def main() -> int:
     try:
         tool_input = data.get("tool_input")
         cmd = tool_input.get("command") if isinstance(tool_input, dict) else ""
-        guard(str(cmd or ""), str(data.get("cwd") or os.getcwd()), groups)
+        cmd = str(cmd or "")
+        if groups - {"wait"}:
+            guard(cmd, str(data.get("cwd") or os.getcwd()), groups - {"wait"})
     except Block as exc:
         record("block", exc.rule, str(exc), data)
         print(f"BLOCKED: {exc} [{exc.rule}]\nNext: {exc.step}", file=sys.stderr)
@@ -1343,6 +1347,7 @@ def main() -> int:
                 }
             )
         )
+        return 0
     except Exception as exc:
         # A bug in the guard refuses the command; it does not crash.
         name = type(exc).__name__
@@ -1353,6 +1358,13 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    owner = polls(cmd) if "wait" in groups else ""
+    entry = sys.argv[2:3] if sys.argv[1:2] == ["wait"] else []
+    if owner and entry in ([], [owner]):
+        note = sys.modules["waitloop"].WAIT_NOTE
+        record("warn", "wait.poll-loop", "a waiting loop", data)
+        hook = {"hookEventName": "PreToolUse", "additionalContext": note}
+        print(json.dumps({"systemMessage": note, "hookSpecificOutput": hook}))
     return 0
 
 
