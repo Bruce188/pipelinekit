@@ -897,8 +897,10 @@ def judged_gate(repo, head, base, pr_number=None):
     if where:
         return judged("pass", f"off ({clean(where)})")
     if unread:
-        # It may hold `Judge loop: off`: only the user can tell.
-        return judged("fail", f"{unread}: {READ_FIX}", stop=True)
+        # It may hold `Judge loop: off`: only the user can tell. The policy
+        # gate, listed before this one, names the cause and the fix.
+        why = "your user-level CLAUDE.md cannot be read and may say `Judge loop: off`"
+        return judged("fail", f"{why}: see the policy gate", stop=True)
     name = slug(repo.branch)
     if not NAME.fullmatch(name):
         return judged(

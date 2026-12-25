@@ -200,6 +200,12 @@ LINKED = {
 }
 
 
+POINTER = (
+    "your user-level CLAUDE.md cannot be read and may say `Judge loop: off`: "
+    "see the policy gate"
+)
+
+
 @pytest.mark.parametrize("kind", LINKED)
 def test_a_link_to_something_else_is_named_in_one_line(sb, kind):
     make, why = LINKED[kind]
@@ -210,8 +216,9 @@ def test_a_link_to_something_else_is_named_in_one_line(sb, kind):
         "make it a readable regular file or remove it"
     )
     found = gates(sb.ship("status", "--json", timeout=20, CLAUDE_HOME=""))
-    assert (found["judged"]["state"], found["judged"]["detail"]) == ("fail", line)
+    # The cause is named once, by the policy gate; the judged gate points to it.
     assert (found["policy"]["state"], found["policy"]["detail"]) == ("fail", line)
+    assert (found["judged"]["state"], found["judged"]["detail"]) == ("fail", POINTER)
     done = sb.ship(
         "merge", "--grace", "0", "--timeout", "1", timeout=20, CLAUDE_HOME=""
     )

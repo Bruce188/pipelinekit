@@ -644,9 +644,6 @@ def sets(name, old, new):
     return any(sets_version(trail, value) for trail, value in after - before)
 
 
-GLOB_CHARS = re.compile(r"[*?[]")
-
-
 def listed(patterns, value, names=False):
     """True when the branch `value` matches one of the patterns of a project line.
 
@@ -692,9 +689,8 @@ def file_listed(patterns, path):
     Read the way .gitignore reads a pattern: one with a slash at its start or
     in its middle is anchored at the top of the repository, one without
     matches at any depth. `*` does not match a slash, `**` matches any number
-    of directories. `dir/` covers everything below a directory of that name,
-    and so does a plain name without glob characters, which also matches a
-    file of that name.
+    of directories. `dir/` covers everything below a directory it matches; so
+    does a pattern without the slash at its end, which also matches a file.
     """
     parts = path.lower().split("/")
     for pattern in patterns:
@@ -703,11 +699,9 @@ def file_listed(patterns, path):
             continue
         globs = bare.split("/")
         anchored = pattern.startswith("/") or "/" in bare
-        if not pattern.endswith("/"):
-            if parts_match(globs, parts if anchored else parts[-1:]):
-                return True
-            if GLOB_CHARS.search(bare):
-                continue
+        whole = parts if anchored else parts[-1:]
+        if not pattern.endswith("/") and parts_match(globs, whole):
+            return True
         dirs = parts[:-1]
         if anchored:
             if any(parts_match(globs, dirs[:size]) for size in range(1, len(dirs) + 1)):
@@ -1061,6 +1055,11 @@ def ci_gate(pr, expected=False, skip="", prs=False):
         )
         coming = gate("ci", "pending", detail)
         coming["coming"] = True  # merge marks the draft ready, which starts it
+        # What merge shows when it goes on: the word is ok, the reason says why.
+        coming["ready"] = (
+            f"only skipped checks on the draft ({check_names(passed)}), so a check "
+            "is still to come: merge marks it ready next and waits for it"
+        )
         return coming
     if not passed:
         return gate("ci", "pass", "no CI checks on this pull request")

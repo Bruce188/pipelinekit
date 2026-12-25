@@ -54,7 +54,6 @@ try:
     from ship_judged import clean
     from ship_links import after_merge
     from ship_open_work import (
-        owner_left,
         park,
         park_judge_stop,
         parked_refusal,
@@ -120,7 +119,7 @@ def report(repo, pr, gates):
 def cmd_status(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks, args.base or "")
-    numbers, lines, error = waiting(repo)
+    numbers, lines, error = waiting(repo, pr)
     if args.json:
         found = {"waiting": numbers, "waiting_error": error}
         print(json.dumps({**report(repo, pr, gates), **found}, indent=2))
@@ -136,19 +135,20 @@ def cmd_prepare(args, repo):
     the exclude line before the tester writes its first file.
     """
     problem = ensure_ignored(repo)
+    if problem:
+        problem = f"{problem}. Add the line docs/uat/ to .git/info/exclude by hand"
     stem = repo.record_file.with_suffix("").relative_to(repo.root).as_posix()
     try:
         (repo.root / stem).mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         why = exc.strerror or type(exc).__name__
-        problem = problem or f"could not make the folder {stem}/: {why}"
+        problem = (
+            problem or f"could not make the folder {stem}/: {why}. Make it by hand"
+        )
     print(f"Report: {stem}.md")
     print(f"Screenshots: {stem}/")
     if problem:
-        print(
-            f"Not ready: {problem}. Add the line docs/uat/ to .git/info/exclude "
-            "by hand."
-        )
+        print(f"Not ready: {problem}.")
         return EXIT_FAIL
     print("docs/uat/ is kept out of git.")
     return 0
@@ -199,12 +199,15 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     Returns (ci gate, pull request). `grace` is how long to wait for the first
     check to show up, and for GitHub to see a push, before judging; None takes
     the default for the pull request's base, no time where no check is
-    expected. No check at all is a failure when a workflow here runs on pull
-    requests or on pushes to this branch, unless the caller says that none of
-    them runs for this change. A head commit that asks GitHub to skip the
-    workflows fails at once: no check will come.
+    expected, but still SETTLE seconds for GitHub to show the push. No check
+    at all is a failure when a workflow here runs on pull requests or on
+    pushes to this branch, unless the caller says that none of them runs for
+    this change. A head commit that asks GitHub to skip the workflows fails at
+    once: no check will come. A draft whose checks were all skipped gets the
+    gate status shows: a check is still to come once it is marked ready.
     """
     expected = None
+    floor = SETTLE if grace is None else 0
     skip = ""
     start = time.monotonic()
     shown = ""
@@ -216,6 +219,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
             base = pr.get("baseRefName")
             expected = repo.expects_checks(base) and not no_checks_ok
             skip = skip_for(repo, repo.head, base) if expected else ""
+            prs = repo.runs_on_prs(base) and not no_checks_ok
             if grace is None:
                 grace = FIRST_CHECK if expected else 0
         waited = time.monotonic() - start
@@ -224,7 +228,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
             pr.get("statusCheckRollup") if seen else []
         )
         if failed or (seen and passed and not pending):
-            return ci_gate(pr), pr
+            return ci_gate(pr, prs=prs), pr
         if seen and not pending and skip:  # no check is to come
             return gate("ci", "fail", skip_detail(skip, repo.head)), pr
         if seen and not pending and waited >= grace:
@@ -235,8 +239,16 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
                     "change, add --allow-no-checks"
                 )
                 return gate("ci", "fail", detail), pr
-            return ci_gate(pr), pr
-        if not seen and waited >= grace:
+            why = (
+                "--allow-no-checks says none runs for this change"
+                if no_checks_ok
+                else "no workflow here runs on pull requests or on pushes to "
+                "this branch"
+            )
+            return gate(
+                "ci", "pass", f"no CI checks on this pull request, and {why}"
+            ), pr
+        if not seen and waited >= max(grace, floor):
             detail = (
                 f"the pull request's head is {short(pr.get('headRefOid'))}, "
                 f"local HEAD is {short(repo.head)}: push first"
@@ -255,7 +267,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
         if line != shown:
             progress(line)
             shown = line
-        nap(poll_seconds(), waited, timeout, *(() if pending else (grace,)))
+        nap(poll_seconds(), waited, timeout, *(() if pending else (grace, floor)))
 
 
 def cmd_wait(args, repo):
@@ -495,7 +507,7 @@ def finish(args, repo, pr):
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
     print(f"{done[:-1]}; checking its issues...", flush=True)
-    for line in after_merge(repo, pr) + owner_left(repo, pr):
+    for line in after_merge(repo, pr):
         print(line)
     for line in ship_stack.retarget(
         repo, pr.get("headRefName"), base, lambda: login(repo)
@@ -510,16 +522,12 @@ def cmd_merge(args, repo):
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
-        grace = grace_seconds(args, repo, pr.get("baseRefName"))
-        ci, seen = wait_for_ci(repo, args.timeout, grace, args.allow_no_checks)
+        ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
         pr = seen or pr
-        if ci["state"] == "pass":
-            prs = repo.runs_on_prs(pr.get("baseRefName")) and not args.allow_no_checks
-            coming = ci_gate(pr, prs=prs)
-            if coming["state"] == "pending":
-                # Only skipped checks on a draft: say what status says, and go
-                # on to mark it ready, which starts the check that is to come.
-                ci = {**coming, "state": "pass"}
+        if ci.get("coming"):
+            # Only skipped checks on a draft: go on to mark it ready, which
+            # starts the check that is to come, and say so.
+            ci = {**ci, "state": "pass", "detail": ci["ready"]}
         if ci["state"] == "pass":
             # The base may have moved while the checks ran: check it again, and
             # CI on the head has to have passed as well as on the base.
@@ -534,7 +542,7 @@ def cmd_merge(args, repo):
         gates = [*before_ci, ci]
     if args.dry_run and gates[-1].get("coming"):
         # As the real merge does: marking the draft ready starts the check.
-        gates[-1] = {**gates[-1], "state": "pass"}
+        gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
     if code:
