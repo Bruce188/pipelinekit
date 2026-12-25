@@ -5,7 +5,9 @@ allowed-tools:
   - Read
   - Write
   - Edit
-  - Bash
+  - Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *)
+  - Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *)
+  - Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)
   - Glob
   - Grep
 paths:

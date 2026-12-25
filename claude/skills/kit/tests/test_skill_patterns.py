@@ -96,6 +96,27 @@ def test_no_bash_rule_starts_with_a_wildcard_before_the_path(name):
 
 
 @pytest.mark.parametrize("name", SKILL_NAMES)
+def test_no_skill_pre_approves_every_command(name):
+    # A bare `Bash`, or a rule that is only a wildcard, takes any command.
+    assert not {"Bash", "Bash()", "Bash(*)"} & set(allowed_tools(name)), name
+
+
+def test_docs_writer_runs_its_own_scripts_and_nothing_else_unasked():
+    skill_dir = "/home/u/.claude/skills/docs-writer"
+    calls = re.findall(
+        r'^\s*(python3 "\$\{CLAUDE_SKILL_DIR\}/[^#\n]*)',
+        skill_text("docs-writer"),
+        re.M,
+    )
+    assert len(calls) >= 5, calls
+    for call in calls:
+        command = call.strip().replace("${CLAUDE_SKILL_DIR}", skill_dir)
+        assert allowed("docs-writer", skill_dir, command), command
+    for command in ("ls", "git push", "python3 docs-writer/render.py", "rm -r docs"):
+        assert not allowed("docs-writer", skill_dir, command), command
+
+
+@pytest.mark.parametrize("name", SKILL_NAMES)
 def test_a_command_holds_the_skill_folder_in_double_quotes(name):
     # In a rule, in the load command and in the text: a path the Read tool
     # takes as it is needs none.
