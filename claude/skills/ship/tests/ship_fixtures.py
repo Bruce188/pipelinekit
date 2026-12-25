@@ -204,6 +204,8 @@ elif kind == ["run", "list"]:
         sys.exit(state["run_error"])
     branch = args[args.index("--branch") + 1]
     runs = state.get("runs", {})
+    if os.path.exists(os.path.join(d, "ready")):
+        runs = {**runs, **state.get("after_ready_runs", {})}
     if branch in runs:
         print(json.dumps(runs[branch]))
         sys.exit()

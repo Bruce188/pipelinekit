@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import ship_checks
-from ship_fixtures import BRANCH, gates, last_line
+from ship_fixtures import BRANCH, check, gates, last_line
 
 CASES = json.loads((Path(__file__).parent / "switch_line_cases.json").read_text())
 
@@ -155,6 +155,55 @@ def test_merge_refuses_a_head_without_a_run_after_the_wait(sb):
     assert last_line(done).startswith("Not merged: green: no CI run on")
     assert f"gh workflow run ci.yml --ref {BRANCH}" in last_line(done)
     assert sb.calls("pr merge") == []
+
+
+def test_status_and_a_dry_run_ask_for_the_run_on_the_head_that_merge_needs(sb):
+    """The CI workflow does not run for the branch: merge refuses, so status does."""
+    sb.workflow("on:\n  workflow_dispatch:\n")
+    sb.passed()
+    sb.state(pr=sb.pr(statusCheckRollup=[]), runs={BRANCH: []})
+    found = green(sb)
+    assert found["state"] == "fail", found
+    assert f"gh workflow run ci.yml --ref {BRANCH}" in found["detail"]
+    dry = sb.ship("merge", "--dry-run")
+    real = sb.ship("merge", "--grace", "0", "--timeout", "1")
+    assert (dry.returncode, real.returncode) == (1, 1), dry.stdout + real.stdout
+    assert last_line(dry).startswith(f"Not merged: green: {found['detail']}")
+    assert last_line(real) == last_line(dry)
+    assert sb.ship("green").returncode == 1
+    assert sb.calls("pr merge") == [] and sb.calls("pr ready") == []
+
+
+def test_status_leaves_the_head_out_while_its_checks_run(sb):
+    sb.workflow()
+    sb.passed()
+    head = sb.git("rev-parse", "HEAD")
+    runs = {BRANCH: [run(None, "in_progress", sha=head)]}
+    going = sb.pr(statusCheckRollup=[check("lint", None, "IN_PROGRESS")])
+    sb.state(pr=going, runs=runs)
+    assert green(sb)["state"] == "pass"
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint")]), runs=runs)
+    assert green(sb)["detail"] == "CI still running on " + BRANCH
+
+
+@pytest.mark.parametrize("ran", [False, True])
+def test_a_draft_with_a_skipped_run_is_judged_on_the_run_after_ready(sb, ran):
+    """Jobs that skip drafts leave a run that concludes `skipped` on the head."""
+    sb.workflow()
+    sb.passed()
+    head = sb.git("rev-parse", "HEAD")
+    sb.state(
+        pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]),
+        runs={BRANCH: [run("skipped", sha=head)]},
+        after_ready_sequence=[{}, {"statusCheckRollup": [check("lint")]}],
+        after_ready_runs={BRANCH: [run(sha=head, rid=6)] if ran else []},
+    )
+    done = sb.ship("merge")
+    assert done.returncode == (0 if ran else 1), done.stdout + done.stderr
+    assert len(sb.calls("pr merge")) == int(ran)
+    if not ran:
+        assert last_line(done).startswith("Not merged: no CI run on"), done.stdout
+        assert "no longer a draft" in last_line(done)
 
 
 def test_a_workflow_without_dispatch_says_to_add_it(sb):
