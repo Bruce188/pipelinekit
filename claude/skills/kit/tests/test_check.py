@@ -1106,6 +1106,19 @@ def test_environment_covers_what_the_ship_skill_needs(kit):
     assert rc == 0 and not re.search(r"(?im)^ +\[\w+\] .*playwright", out)
 
 
+def test_a_program_that_fails_on_its_version_does_not_pass(kit, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text("#!/bin/sh\necho 'panic: runtime error'\nexit 2\n")
+    gh.chmod(0o755)
+    path = f"{bin_dir}{os.pathsep}{kit['env']['PATH']}"
+    rc, out = check(kit, "--verbose", env={"PATH": path})
+    assert "[warn] gh --version failed (exit 2)" in out, out
+    assert "[pass] gh:" not in out
+    assert "panic" not in out
+
+
 PLUGIN_LINE = "frontend-design is also enabled"
 
 

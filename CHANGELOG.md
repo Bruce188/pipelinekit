@@ -101,6 +101,23 @@
   `judge-loop` skill as it was. `/kit` measures the size of the `judge-loop`
   and `ship` skills as the kit ships them.
 
+- ship: a pull request with no check is not green where a workflow runs on
+  pushes to its branch either; the `on:` block of each workflow decides, not
+  a word in a comment.
+- ship: `--allow-no-checks` no longer waits for a first check, a
+  `--release yes` record stands until a new commit, `status` names a
+  `Release files:` value that matches no file, and the release gate reads
+  more version forms.
+- ship: open work holds a merge: an unticked checklist item, and what a judge
+  loop or a tester left open, needs an issue. A stopped test, `ship.py park`
+  and a judge loop waiting for you label the pull request `needs-owner` and
+  open an issue for you; while the label is on, or the issue is open,
+  `status` and `merge` stop.
+- kit, ship: the skills pre-approve only their installed helper, not any
+  script whose path ends the same way; the components page lists what each
+  skill runs without asking. docs-writer pre-approved every Bash command and
+  now only its three scripts.
+
 ### Fixed
 
 - `install.sh` runs to its end without a `USER` variable or a global git
@@ -118,6 +135,19 @@
   keeps and names any other, which may be your own. A home that is a link,
   the default `~/.claude` too, also gets those rules for the folder it
   resolves to.
+- ship: a `CLAUDE.md` that cannot be read, such as a named pipe, is named
+  and stops the merge instead of hanging `status` and `merge`; a linked one
+  is read alike by the `policy` and `judged` gates.
+- ship: `ship.py prepare` keeps the test reports out of `git status` before
+  the first `record`.
+- ship: on a draft whose checks were all skipped, `status`, `merge --dry-run`
+  and `merge` say a check is still to come. The gate table and the waiting
+  lines stay in order through a pipe.
+- ship: when the head commit asks GitHub to skip the workflows (`[skip ci]`
+  and the like), `status`, `wait` and `merge` say so and to push a commit
+  without the tag, instead of waiting.
+- kit: a `gh`, `claude` or `gitleaks` that fails on `--version` is a warning,
+  not a pass.
 
 ## 0.1.0 — 2026-11-03
 

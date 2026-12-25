@@ -10,7 +10,6 @@ import os
 import plistlib
 import re
 from collections import Counter
-from pathlib import Path
 from xml.etree import ElementTree
 
 try:
@@ -28,9 +27,18 @@ from ship_checks import (
     off_checks,
     show_criteria,
 )
+from ship_ci import RUNS_HERE, RUNS_ON_PRS, skip_request
 from ship_combined import combined_gate
-from ship_judged import judged_gate
+from ship_judged import (
+    READ_FIX,
+    base_texts,
+    cannot_read,
+    judged_gate,
+    read_policy,
+    user_file,
+)
 from ship_links import linked_gate
+from ship_open_work import criteria_gate, owner_hold
 
 # ---------------------------------------------------------------- gates
 
@@ -60,6 +68,15 @@ def sort_checks(rollup):
         else:
             failed.append(item)
     return passed, failed, pending
+
+
+def ran_checks(pr):
+    """The checks that ran on the pull request; a skipped one did not."""
+    return [
+        item
+        for item in pr.get("statusCheckRollup") or []
+        if (item.get("conclusion") or item.get("state") or "").upper() != "SKIPPED"
+    ]
 
 
 def check_names(items):
@@ -108,10 +125,16 @@ def own_gate(repo, pr):
 
 
 def opts_out(text):
-    """True when one line of `text` is the opt-out line itself."""
+    """True when one line of `text` is the opt-out line itself.
+
+    The line may be marked up, quoted or start a sentence; a line that only
+    names it further on does not count.
+    """
     for line in text.lstrip("\ufeff").splitlines():
         cells = [
-            re.sub(r"[*_]", "", LINE_LEAD.sub("", cell.strip(), count=1)).strip()
+            re.sub(r"[*_]", "", LINE_LEAD.sub("", cell.strip(), count=1))
+            .strip()
+            .lstrip("\"'\u201c\u2018")
             for cell in line.split("|")
         ]
         # `| Merges | ask first |`: two cells of a table row read as one line.
@@ -122,26 +145,27 @@ def opts_out(text):
 
 
 def policy_texts(repo, base=""):
-    """(label, text) of every CLAUDE.md that speaks for the project or the user.
+    """(label, text, why) of every CLAUDE.md that speaks for the project or the user.
 
     The project's files count in the checkout and on the base branch, so a
-    branch cannot drop a line for its own pull request.
+    branch cannot drop a line for its own pull request. A file that is there
+    but cannot be read comes with text None and `why` naming it.
     """
-    home = Path(os.environ.get("CLAUDE_HOME") or Path.home() / ".claude")
-    for label, path in (
-        ("CLAUDE.md", repo.root / "CLAUDE.md"),
-        (".claude/CLAUDE.md", repo.root / ".claude" / "CLAUDE.md"),
-        ("CLAUDE.local.md", repo.root / "CLAUDE.local.md"),
-        ("your user-level CLAUDE.md", home / "CLAUDE.md"),
+    user, shown = user_file()
+    for label, path, name in (
+        ("CLAUDE.md", repo.root / "CLAUDE.md", "CLAUDE.md"),
+        (".claude/CLAUDE.md", repo.root / ".claude" / "CLAUDE.md", ".claude/CLAUDE.md"),
+        ("CLAUDE.local.md", repo.root / "CLAUDE.local.md", "CLAUDE.local.md"),
+        ("your user-level CLAUDE.md", user, shown),
     ):
-        try:
-            yield label, path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-    for name in ("CLAUDE.md", ".claude/CLAUDE.md") if base else ():
-        rc, text, _ = repo.try_git("show", f"refs/remotes/{repo.remote}/{base}:{name}")
-        if not rc:
-            yield f"{name} on {base}", text
+        text, why = read_policy(path)
+        if why:
+            yield label, None, cannot_read(name, why)
+        elif text is not None:
+            yield label, text, ""
+    for name, text, why in base_texts(repo, base):
+        where = f"{name} on {base}"
+        yield where, text, cannot_read(where, why) if why else ""
 
 
 def policy_gate(repo, pr=None):
@@ -149,7 +173,11 @@ def policy_gate(repo, pr=None):
     asked = os.environ.get("PIPELINEKIT_MERGE", "").strip()
     if asked and asked.lower() != "auto":
         return gate("policy", "fail", f"PIPELINEKIT_MERGE={asked[:20]}", stop=True)
-    for label, text in policy_texts(repo, (pr or {}).get("baseRefName") or ""):
+    for label, text, why in policy_texts(repo, (pr or {}).get("baseRefName") or ""):
+        if why:
+            # It may hold the opt-out line: only the user can tell.
+            why += f": {READ_FIX}"
+            return gate("policy", "fail", why, stop=True)
         if opts_out(text):
             why = f"{label} says `Merges: ask first`"
             return gate("policy", "fail", why, stop=True)
@@ -393,6 +421,10 @@ def xml_leaves(text):
         here = (*trail, tag)
         for name, value in node.attrib.items():
             out[((*here, "@" + name.rpartition("}")[2]), value)] += 1
+        # `<property name="version" value="1.2.4"/>` of Ant: a key and its value.
+        key = node.attrib.get("name") or node.attrib.get("key")
+        if key and "value" in node.attrib:
+            out[((*here, key), node.attrib["value"])] += 1
         if len(node):
             for child in node:
                 visit(child, here)
@@ -536,7 +568,7 @@ def notes_rule(old, new, own=()):
         below = lines[at + 1] if at + 1 < len(lines) else ""
         if body.startswith(("#", "=")) or UNDERLINE.match(below):
             return True
-        if LINK_DEF.match(line):
+        if LINK_DEF.match(line) or DEBIAN_HEAD.match(line):
             return True
         versions, words = words_of(STRIP_NOTE.sub(" ", body))
         if versions and all(w in own or w in NOTE_WORDS | MONTHS for w in words):
@@ -579,7 +611,7 @@ def code_version(repo, base):
         "--no-color",
         "--no-ext-diff",
         "--no-renames",
-        "-G[Vv][Ee][Rr][Ss][Ii][Oo][Nn]",
+        "-G[Vv][Ee][Rr][Ss][Ii][Oo][Nn]|[Rr][Ee][Ll][Ee][Aa][Ss][Ee]",
         f"refs/remotes/{repo.remote}/{base}...HEAD",
     )
     if rc:
@@ -597,7 +629,7 @@ def code_version(repo, base):
             and path
             and line.startswith("+")
             and place(path) == "code"
-            and CODE_VERSION.match(line[1:])
+            and (CODE_VERSION.match(line[1:]) or HEADER_VERSION.match(line[1:]))
         ):
             return path, ""
     return "", ""
@@ -613,23 +645,85 @@ def sets(name, old, new):
 
 
 def listed(patterns, value, names=False):
-    """True when `value` matches one of the patterns of a project line.
+    """True when the branch `value` matches one of the patterns of a project line.
 
-    `dir/` is everything below a directory, anything else a glob on the whole
-    value and, with `names`, on the file name alone.
+    `dir/` is every branch that starts with it, anything else a glob on the
+    whole name. With `names`, `value` is a file path, read as `file_listed`
+    reads it: the judge loop's T3 check (loop_tiers.py) calls it so.
     """
+    if names:
+        return file_listed(patterns, value)
     low = value.lower()
     for pattern in patterns:
         if pattern.endswith("/"):
             hit = low.startswith(pattern)
         else:
-            name = low.rpartition("/")[2]
-            hit = fnmatch.fnmatchcase(low, pattern) or (
-                names and fnmatch.fnmatchcase(name, pattern)
-            )
+            hit = fnmatch.fnmatchcase(low, pattern)
         if hit:
             return True
     return False
+
+
+def parts_match(globs, parts):
+    """True when the path `parts` match the pattern `globs` part by part.
+
+    `*`, `?` and `[...]` stay within one part; a `**` part stands for any
+    number of parts, and at the end for at least one.
+    """
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        if len(globs) == 1:
+            return bool(parts)
+        return any(parts_match(globs[1:], parts[i:]) for i in range(len(parts) + 1))
+    return (
+        bool(parts)
+        and fnmatch.fnmatchcase(parts[0], globs[0])
+        and parts_match(globs[1:], parts[1:])
+    )
+
+
+def file_listed(patterns, path):
+    """True when `path` is a file a `Release files:` pattern names.
+
+    Read the way .gitignore reads a pattern: one with a slash at its start or
+    in its middle is anchored at the top of the repository, one without
+    matches at any depth. `*` does not match a slash, `**` matches any number
+    of directories. `dir/` covers everything below a directory it matches; so
+    does a pattern without the slash at its end, which also matches a file.
+    """
+    parts = path.lower().split("/")
+    for pattern in patterns:
+        bare = pattern.strip("/")
+        if not bare:
+            continue
+        globs = bare.split("/")
+        anchored = pattern.startswith("/") or "/" in bare
+        whole = parts if anchored else parts[-1:]
+        if not pattern.endswith("/") and parts_match(globs, whole):
+            return True
+        dirs = parts[:-1]
+        if anchored:
+            if any(parts_match(globs, dirs[:size]) for size in range(1, len(dirs) + 1)):
+                return True
+        elif any(fnmatch.fnmatchcase(part, bare) for part in dirs):
+            return True
+    return False
+
+
+def unmatched_files(repo, files):
+    """Hints for `Release files:` values that match no tracked file."""
+    if not files:
+        return []
+    rc, out, _ = repo.try_git("ls-files", "-z")
+    if rc:
+        return []
+    tracked = [path for path in out.split("\0") if path]
+    return [
+        f"Release files: {value} matches no tracked file"
+        for value in files
+        if not any(file_listed([value], path) for path in tracked)
+    ]
 
 
 def project_lines(texts):
@@ -641,11 +735,13 @@ def project_lines(texts):
             m = PROJECT_LINE.match(line)
             if not m:
                 continue
-            values = re.split(r"[,\s]+", m.group(2).lower())
+            # A value may end the sentence: `deploy/.` is `deploy/`.
+            values = [v.rstrip(".") for v in re.split(r"[,\s]+", m.group(2).lower())]
             found[m.group(1).lower()] += [
                 v for v in values if v and "<" not in v and v != "-->"
             ]
-    return found["file"], found["branch"]
+    # The checkout and the base branch often hold the same line: name it once.
+    return list(dict.fromkeys(found["file"])), list(dict.fromkeys(found["branch"]))
 
 
 def version_change(repo, base, own=(), release_files=()):
@@ -661,7 +757,7 @@ def version_change(repo, base, own=(), release_files=()):
     for old_mode, new_mode, old, new, path in files:
         if {"160000", "120000"} & {old_mode, new_mode}:
             continue
-        if listed(release_files, path, names=True):
+        if file_listed(release_files, path):
             return f"the diff changes {shown(path)}, a release file of this project", ""
         kind = place(path)
         if kind == "whole":
@@ -723,7 +819,11 @@ def promoted(repo, head):
 
 
 def recorded_release(repo, head):
-    """What the passed round on `head` says: 'yes', 'no', '' or None for no round."""
+    """What the passed round on `head` says: 'yes', 'no', '' or None for no round.
+
+    A `yes` from any round on `head` stands until a new commit: a later `no`
+    on the same commit does not lift it.
+    """
     try:
         rounds = load_record(repo.record_file)["rounds"]
     except RecordError:
@@ -731,6 +831,8 @@ def recorded_release(repo, head):
     last = rounds[-1] if rounds else {}
     if last.get("result") != "pass" or last.get("commit") != head:
         return None
+    if any(r.get("commit") == head and r.get("release") == "yes" for r in rounds):
+        return "yes"
     answer = last.get("release")
     return answer if answer in ("yes", "no") else ""
 
@@ -741,29 +843,30 @@ def release_gate(repo, pr):
     info = repo.info()
     default = (info.get("defaultBranchRef") or {}).get("name") or ""
     own = own_words(info)
+    texts = (text for _, text, _ in policy_texts(repo, base) if text is not None)
+    files, branches = project_lines(texts)
+    hints = unmatched_files(repo, files)
 
     def stop(why):
-        return gate("release", "fail", why, stop=True)
+        return gate("release", "fail", why, stop=True, hints=hints)
 
     if release_title(pr.get("title"), default, own):
         return stop("the title reads like a release")
     why = release_branches(head, base, default, own)
     if why:
         return stop(why)
-    files, branches = project_lines(text for _, text in policy_texts(repo, base))
     for name in (head, base):
         if listed(branches, name):
             return stop(f"{name} is a release branch of this project")
     why, error = promoted(repo, head)
     if error:
-        return gate("release", "fail", error)
+        return gate("release", "fail", error, hints=hints)
     if why:
         return stop(why)
     why, error = version_change(repo, base, own, files)
     if error:
-        return gate(
-            "release", "fail", f"cannot read what changes against {base}: {error}"
-        )
+        why = f"cannot read what changes against {base}: {error}"
+        return gate("release", "fail", why, hints=hints)
     if why:
         return stop(why)
     answer = recorded_release(repo, pr.get("headRefOid") or "")
@@ -775,8 +878,9 @@ def release_gate(repo, pr):
             "fail",
             "the test record does not say whether this is a release: record the "
             "round again with --release yes or no",
+            hints=hints,
         )
-    return gate("release", "pass", "not a release")
+    return gate("release", "pass", "not a release", hints=hints)
 
 
 def review_gate(pr):
@@ -887,11 +991,41 @@ def record_problem(repo, head):
     return None, last, n
 
 
-def ci_gate(pr, expected=False):
+def skip_asked(repo, sha):
+    """The tag with which commit `sha` asks GitHub to skip its workflows.
+
+    '' when its message holds none, or when the checkout does not have it.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40,64}", sha or ""):
+        return ""
+    rc, out, _ = repo.try_git("log", "-1", "--format=%B", sha, "--")
+    return "" if rc else skip_request(out)
+
+
+def skip_detail(tag, sha):
+    what = "trailer" if tag.startswith("skip-checks") else "tag"
+    return (
+        f"the message of the head commit {short(sha)} holds {tag}, so GitHub "
+        f"starts no check for it: push a commit without the {what}"
+    )
+
+
+def skip_for(repo, sha, base):
+    """skip_asked, where no `pull_request_target` workflow starts a check anyway."""
+    return "" if repo.target_runs(base) else skip_asked(repo, sha)
+
+
+def ci_gate(pr, expected=False, skip="", prs=False):
     """CI as it stands now.
 
-    `expected`: a workflow here runs on pull requests, so a pull request
-    without a single check has not been picked up yet; that is not a pass.
+    `expected`: a workflow here runs on the pull request or on pushes to its
+    branch, so a pull request without a single check has not been picked up
+    yet; that is not a pass. `prs`: a workflow here runs on pull requests into
+    its base, so marking a draft ready can start one. Then a draft whose
+    checks were all skipped is not a pass either: `merge` marks it ready and
+    waits for a check that really runs. A push workflow does not start then.
+    `skip`: the tag with which the head commit asks GitHub to skip the
+    workflows; then no check is to come.
     """
     passed, failed, pending = sort_checks(pr.get("statusCheckRollup"))
     if failed:
@@ -905,12 +1039,30 @@ def ci_gate(pr, expected=False):
             "pending",
             f"{len(pending)} of {total} still running: {check_names(pending)}",
         )
+    if not passed and expected and skip:
+        return gate("ci", "fail", skip_detail(skip, pr.get("headRefOid")))
     if not passed and expected:
         return gate(
             "ci",
             "pending",
-            "no check has shown up yet, and workflows here run on pull requests",
+            f"no check has shown up yet, and {RUNS_HERE}",
         )
+    if prs and pr.get("isDraft") and not ran_checks(pr):
+        if skip:  # GitHub skips the run that marking it ready would start, too
+            return gate("ci", "fail", skip_detail(skip, pr.get("headRefOid")))
+        detail = (
+            f"only skipped checks on the draft ({check_names(passed)}), and "
+            f"{RUNS_ON_PRS}, so a check is still to come: merge marks it ready "
+            "and waits for one"
+        )
+        coming = gate("ci", "pending", detail)
+        coming["coming"] = True  # merge marks the draft ready, which starts it
+        # What merge shows when it goes on: the word is ok, the reason says why.
+        coming["ready"] = (
+            f"only skipped checks on the draft ({check_names(passed)}), so a check "
+            "is still to come: merge marks it ready next and waits for it"
+        )
+        return coming
     if not passed:
         return gate("ci", "pass", "no CI checks on this pull request")
     return gate("ci", "pass", f"{count(len(passed), 'check')} finished, none failed")
@@ -931,6 +1083,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
             skipped("release"),
             skipped("combined"),
             skipped("linked"),
+            skipped("criteria"),
             skipped("review"),
             skipped("current"),
             base_gate(repo, pr, base),
@@ -946,10 +1099,21 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         ]
     # First, because it fetches the base branch, which the policy gate reads.
     up_to_date = base_gate(repo, pr, base)
-    target = pr.get("baseRefName") or ""
+    into = pr.get("baseRefName")
+    target = into or ""
     head = pr.get("headRefOid") or ""
+    expected = repo.expects_checks(into) and not no_checks_ok
     release = release_gate(repo, pr)
-    judged = judged_gate(repo, head, target)
+    judged = judged_gate(repo, head, target, pr.get("number"))
+    ci = ci_gate(
+        pr,
+        expected,
+        skip_for(repo, head, into) if expected else "",
+        prs=repo.runs_on_prs(into) and not no_checks_ok,
+    )
+    # merge asks for a passed run on the head once the checks are done: say so
+    # here as soon as nothing is left to wait for.
+    on_head = (pr.get("headRefName") or "", head) if ci["state"] == "pass" else ()
     return [
         first,
         own_gate(repo, pr),
@@ -957,14 +1121,15 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
         release,
         combined_gate(repo, pr, release, target),
         linked_gate(repo, pr, judged.get("followups", ())),
-        review_gate(pr),
+        criteria_gate(repo, pr),
+        owner_hold(repo, pr) or review_gate(pr),
         current_gate(repo, pr),
         up_to_date,
-        green_gate(repo, target),
+        green_gate(repo, target, *on_head),
         tested_gate(repo, head, pr, target),
         judged,
         ship_stack.stack_gate(repo, pr, gate),
-        ci_gate(pr, repo.expects_checks() and not no_checks_ok),
+        ci,
     ]
 
 

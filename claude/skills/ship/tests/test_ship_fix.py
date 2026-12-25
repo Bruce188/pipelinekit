@@ -19,7 +19,12 @@ from test_ship_stack import stack_state
 LOOP_DIR = SHIP.parents[1] / "judge-loop"
 KINDS = ("correctness", "security", "money")
 ENDED = ("done", "budget", "accepted")
-WAITS = "the judge loop is waiting for the user: loop.py status"
+WAITS = (
+    f"the judge loop {real_loop.LOOP_DIR} is waiting for the user. An item that is "
+    "blocking or about correctness, security or money is still open "
+    "(loop.py status)"
+)
+UNREAD = "The strongest judge was called and has not read the work."
 
 
 @pytest.fixture
@@ -82,7 +87,7 @@ def unreadable(path, why, repair="repair it or move it away"):
 
 @pytest.mark.parametrize("outcome", ENDED)
 def test_a_new_record_with_only_other_items_passes(sb, outcome):
-    new(sb, outcome, [] if outcome == "done" else [item()])
+    new(sb, outcome, [] if outcome == "done" else [item(issue=12)])
     assert gate_of(sb, "judged")["state"] == "pass"
 
 
@@ -119,12 +124,50 @@ def took(about="money", kind="improvement"):
 def test_what_the_user_accepted_holds_while_it_stays_the_same(
     sb, open_, accepted, state
 ):
-    new(sb, "accepted", [open_], accepted_open=accepted)
+    new(sb, "accepted", [{**open_, "issue": 12}], accepted_open=accepted)
     assert gate_of(sb, "judged")["state"] == state
 
 
+def test_what_the_user_accepted_still_needs_its_issue(sb):
+    sb.passed()
+    new(sb, "accepted", [item("money")], accepted_open=took())
+    assert "1 item that has no issue ([general I1])" in (
+        refused(sb, "judged", 1).stdout
+    )
+
+
+def owner_issue(sb):
+    """The body of the one issue opened for the owner."""
+    [created] = sb.calls("issue create")
+    return created[created.index("--body") + 1]
+
+
+def test_the_owner_is_asked_about_the_serious_item_not_the_nit_beside_it(sb):
+    sb.passed()
+    new(sb, "blocked", [item(), item("money")])
+    assert WAITS in refused(sb, "judged", 3).stdout
+    body = owner_issue(sb)
+    assert "Stuck findings: general:I2. An item that is blocking or about" in body
+
+
+@pytest.mark.parametrize(
+    ("outcome", "t3", "why"),
+    [
+        ("blocked", True, f"The owner resumes or accepts it. {UNREAD}"),
+        ("blocked", False, "The owner resumes or accepts it."),
+        ("spent", True, f"{ship_judged.STOP_WHY['spent']} {UNREAD}"),
+        ("spent", False, ship_judged.STOP_WHY["spent"]),
+    ],
+)
+def test_the_owner_reads_why_a_loop_with_nothing_serious_waits(sb, outcome, t3, why):
+    sb.passed()
+    new(sb, outcome, tier3=T3_CALLED if t3 else {})
+    refused(sb, "judged", 3)
+    assert f"No finding is named. {why} The judge record is" in owner_issue(sb)
+
+
 def test_an_accepted_blocking_item_of_an_old_loop_passes_as_before(sb):
-    sb.judged("accepted", items={"general:I1": item("money", "blocking")})
+    sb.judged("accepted", items={"general:I1": item("money", "blocking", issue=12)})
     assert gate_of(sb, "judged")["state"] == "pass"
 
 
@@ -316,7 +359,9 @@ def test_a_record_of_the_kit_before_is_read_as_before(sb):
     st = json.loads(old["files"]["state.json"])
     path.write_text(json.dumps({**st, "branch": BRANCH, "name": path.parents[1].name}))
     gate = gate_of(sb, "judged")
-    assert gate["detail"] == "judge loop not finished (round 1 of 3): loop.py status"
+    assert gate["detail"] == (
+        f"judge loop {real_loop.LOOP_DIR} not finished (round 1 of 3): loop.py status"
+    )
 
 
 # ---------------------------------------------------------------- with the judge loop
@@ -333,7 +378,11 @@ def test_a_nit_about_money_holds_the_merge_until_the_user_accepts_it(sb):
     plain = real_loop.loop(sb, "accept", "--note", "taken")
     assert plain.returncode == 3 and "--user-ok" in plain.stdout, plain
     real_loop.ok(real_loop.loop(sb, "accept", "--note", "taken", "--user-ok"))
+    pr = json.loads((sb.fake / "state.json").read_text())["pr"]
+    sb.state(pr={**pr, "labels": []}, owner_issues=[])  # the owner has decided
     real_loop.ok(sb.ship("record", "--result", "pass", "--release", "no"))
+    assert "1 item that has no issue" in refused(sb, "judged", 1).stdout
+    real_loop.filed(sb, "- [ ] general I1: filed as #50")
     done = sb.ship("merge", "--grace", "0")
     assert done.returncode == 0, done.stdout
     assert len(sb.calls("pr merge")) == 1 and last_line(done).startswith("Merged")

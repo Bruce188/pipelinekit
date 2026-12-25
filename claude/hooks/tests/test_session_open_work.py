@@ -304,6 +304,9 @@ def openwork():
         import openwork as module
     finally:
         sys.path.remove(str(HOOKS))
+    # The limits of the summary() an earlier test ran must not end this one.
+    module.Budget.end, module.Budget.left = float("inf"), module.MAX_TOTAL
+    module.Budget.late = False
     return module
 
 

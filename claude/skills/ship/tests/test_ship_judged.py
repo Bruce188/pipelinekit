@@ -13,6 +13,7 @@ import ship_judged
 from ship_fixtures import BRANCH, SHIP, gates, last_line, ref, refused, ship
 
 SLUG = "feat-1-thing"
+LOOP_DIR = f"docs/loops/{SLUG}/build"
 RECORD = f"docs/loops/{SLUG}/build/state.json"
 MOVE = f"move the folder docs/loops/{SLUG}/build away and judge again"
 UNREADABLE = f"not a readable judge record ({RECORD}): {MOVE}"
@@ -49,6 +50,14 @@ def stops(sb):
 
 def detail(sb, **env):
     return judged(sb, **env)["detail"]
+
+
+def filed(sb, line):
+    """An issue number for an item the loop left, as the user writes it."""
+    path = sb.work / LOOP_DIR / "leftovers" / "all.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(line + "\n")
 
 
 def short(sb, ref="HEAD"):
@@ -140,13 +149,96 @@ def test_off_in_the_user_file_under_home(sb):
     assert detail(sb, CLAUDE_HOME="") == "off (~/.claude/CLAUDE.md:3)"
 
 
-def test_a_linked_user_file_is_not_read(sb):
-    home = Path(sb.env["CLAUDE_HOME"])
+def link_user_file(sb, make):
+    """Make ~/.claude/CLAUDE.md a link to what `make` puts at a path it is given."""
+    home = Path(sb.env["HOME"]) / ".claude"
     home.mkdir()
-    target = sb.tmp / "elsewhere.md"
-    target.write_text("Judge loop: off\n")
-    (home / "CLAUDE.md").symlink_to(target)
-    assert detail(sb) == NO_RECORD
+    folder = sb.tmp / "dotfiles"
+    folder.mkdir()
+    target = folder / "CLAUDE.md"
+    (home / "CLAUDE.md").symlink_to(make(target) or target)
+
+
+def off_file(path):
+    path.write_text("# Me\n\nJudge loop: off\n")
+
+
+def test_a_linked_user_file_is_read_by_status_and_merge(sb):
+    link_user_file(sb, off_file)
+    assert detail(sb, CLAUDE_HOME="") == "off (~/.claude/CLAUDE.md:3)"
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+    done = sb.ship("merge", "--grace", "0", CLAUDE_HOME="")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(sb.calls("pr merge")) == 1
+
+
+def make_fifo(path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no named pipes")
+    os.mkfifo(path)
+
+
+def make_big(path):
+    off_file(path)
+    with path.open("a") as fh:
+        fh.write("x" * (1024 * 1024))
+
+
+def device(path):
+    if not Path(os.devnull).is_char_device():
+        pytest.skip("no character device")
+    return Path(os.devnull)
+
+
+LINKED = {
+    "a named pipe": (make_fifo, "a named pipe, not a regular file"),
+    "a folder": (Path.mkdir, "a folder, not a file"),
+    "a missing file": (lambda path: None, "a link to a missing file"),
+    "a device": (device, "not a regular file"),
+    "a file over a megabyte": (make_big, "larger than 1 MB"),
+}
+
+
+POINTER = (
+    "your user-level CLAUDE.md cannot be read and may say `Judge loop: off`: "
+    "see the policy gate"
+)
+
+
+@pytest.mark.parametrize("kind", LINKED)
+def test_a_link_to_something_else_is_named_in_one_line(sb, kind):
+    make, why = LINKED[kind]
+    link_user_file(sb, make)
+    sb.passed()
+    line = (
+        f"cannot read ~/.claude/CLAUDE.md ({why}): "
+        "make it a readable regular file or remove it"
+    )
+    found = gates(sb.ship("status", "--json", timeout=20, CLAUDE_HOME=""))
+    # The cause is named once, by the policy gate; the judged gate points to it.
+    assert (found["policy"]["state"], found["policy"]["detail"]) == ("fail", line)
+    assert (found["judged"]["state"], found["judged"]["detail"]) == ("fail", POINTER)
+    done = sb.ship(
+        "merge", "--grace", "0", "--timeout", "1", timeout=20, CLAUDE_HOME=""
+    )
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert sb.calls("pr merge") == [] and sb.calls("pr ready") == []
+    assert line in last_line(done)
+
+
+def test_an_off_line_on_the_base_branch_passes_past_an_unreadable_user_file(sb):
+    text = "Judge loop: off\n"
+    sb.change("CLAUDE.md", text, text + "More.\n")
+    link_user_file(sb, lambda path: None)
+    assert judged(sb, CLAUDE_HOME="")["state"] == "pass"
+
+
+def test_both_gates_read_claude_md_through_one_helper():
+    import ship_gates
+
+    assert ship_gates.read_policy is ship_judged.read_policy
+    assert ship_gates.READ_FIX == ship_judged.READ_FIX
 
 
 def test_the_kit_template_as_user_file_does_not_switch_the_judge_off(sb):
@@ -192,7 +284,7 @@ def test_the_switch_rule_is_the_judge_loops(sb, monkeypatch):
         lines = [n for k, v, n, _ in found if k == "Judge loop" and v == "off"]
         want = f"$CLAUDE_HOME/CLAUDE.md:{lines[0]}" if lines else ""
         (home / "CLAUDE.md").write_text(text)
-        assert ship_judged.off_line(SimpleNamespace(), "") == want, case["name"]
+        assert ship_judged.off_line(SimpleNamespace(), "") == (want, ""), case["name"]
         offs += bool(lines)
     assert offs >= 3
 
@@ -373,7 +465,7 @@ def test_a_named_pipe_where_the_record_should_be_is_unreadable(sb):
 
 
 @needs_fifo
-def test_a_named_pipe_as_the_user_file_is_not_read(sb):
+def test_a_named_pipe_as_the_user_file_is_named_not_waited_on(sb):
     home = Path(sb.env["CLAUDE_HOME"])
     home.mkdir()
     os.mkfifo(home / "CLAUDE.md")
@@ -390,7 +482,8 @@ def test_a_named_pipe_as_the_user_file_is_not_read(sb):
         timeout=20,
         check=False,
     )
-    assert done.stdout == "''\n", done.stderr
+    why = "cannot read $CLAUDE_HOME/CLAUDE.md (a named pipe, not a regular file)"
+    assert done.stdout == repr(("", why)) + "\n", done.stderr
 
 
 BAD_FIELDS = {
@@ -483,7 +576,10 @@ def test_a_record_against_another_base(sb, outcome, tail):
 @pytest.mark.parametrize(("outcome", "n"), [("open", 2), ("stalled", 1)])
 def test_an_unfinished_loop(sb, outcome, n):
     sb.judged(outcome=outcome)
-    assert detail(sb) == f"judge loop not finished (round {n} of 5): loop.py status"
+    assert (
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round {n} of 5): loop.py status"
+    )
     assert stops(sb) == (False, 1)
 
 
@@ -493,15 +589,18 @@ def test_a_loop_waiting_for_the_user_stops_the_merge(sb, outcome):
     sb.judged(outcome=outcome)
     assert stops(sb) == (True, 3)
     done = refused(sb, "judged", 3)
+    why = ship_judged.STOP_WHY[outcome][:-1]
     assert last_line(done) == (
-        "STOP: judged: the judge loop is waiting for the user: loop.py status. "
-        "Ask the user."
+        f"STOP: judged: the judge loop {LOOP_DIR} is waiting for the user. "
+        f"{why} (loop.py status). Ask the user."
     )
 
 
 def test_an_abandoned_loop(sb):
     sb.judged(outcome="abandoned")
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 def test_a_skip_on_the_head_passes(sb):
@@ -683,6 +782,8 @@ PASSES = {
 @pytest.mark.parametrize(("fields", "reason"), PASSES.values(), ids=PASSES.keys())
 def test_the_pass_reason(sb, fields, reason):
     sb.judged(**fields)
+    for name in ("I1", "I2", "B1"):
+        filed(sb, f"- [ ] {name}: filed as #50")
     gate = judged(sb)
     assert gate["state"] == "pass"
     assert gate["detail"] == reason.format(sha=short(sb))
@@ -870,7 +971,8 @@ def test_the_done_record_the_judge_loop_writes(real):
     start(sb, "--base", "origin/main")
     budget = record(sb)["budget"]
     assert (
-        detail(sb) == f"judge loop not finished (round 1 of {budget}): loop.py status"
+        detail(sb)
+        == f"judge loop {LOOP_DIR} not finished (round 1 of {budget}): loop.py status"
     )
     assert judge_round(sb, 10) == 0
     assert record(sb)["outcome"] == "done"
@@ -887,6 +989,8 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     rewrite(sb, budget=1)
     judge_round(sb, 9, improvements=[finding("I1", "should")])
     assert record(sb)["outcome"] == "budget"
+    assert "[general I1]" in detail(sb)
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == f"budget used, 1 item left, on {short(sb)}"
     more(sb, 1)
     start(sb, "--rejudge", "the commit since")
@@ -894,7 +998,11 @@ def test_the_budget_and_blocked_records_the_judge_loop_writes(real):
     judge_round(sb, 5)
     assert record(sb)["outcome"] == "blocked"
     assert stops(sb) == (True, 3)
-    assert detail(sb) == "the judge loop is waiting for the user: loop.py status"
+    assert detail(sb) == (
+        f"the judge loop {LOOP_DIR} is waiting for the user. An item that is "
+        "blocking or about correctness, security or money is still open "
+        "(loop.py status)"
+    )
 
 
 @pytest.mark.parametrize(("rel", "lines"), (("NOTES.md", 2), ("big.py", 500)))
@@ -918,6 +1026,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
     assert judge_round(sb, 9) == 1
     ok(loop(sb, "accept", "--note", "good enough", "--user-ok"))
     assert record(sb)["outcome"] == "accepted"
+    filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == (
         f"accepted by the user in round 1 of {budget} with 1 item left (0 blocking), "
         f"on {short(sb)}"
@@ -932,7 +1041,7 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
         more(sb, rounds + 1)
     assert record(sb)["outcome"] == "stalled"
     assert detail(sb) == (
-        f"judge loop not finished (round {rounds} of 5): loop.py status"
+        f"judge loop {LOOP_DIR} not finished (round {rounds} of 5): loop.py status"
     )
 
 
@@ -948,7 +1057,9 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     sb.git("push", "-q")
     done = loop(sb, "abandon", "--note", "not needed")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert detail(sb) == "abandoned: /judge-loop (loop.py start build)"
+    assert detail(sb) == (
+        f"judge loop {LOOP_DIR} abandoned: /judge-loop (loop.py start build)"
+    )
 
 
 # ---------------------------------------------------------------- the docs
@@ -1087,7 +1198,8 @@ def listed(sb, *numbers):
 def test_merge_refuses_open_items_without_issues(stopped):
     sb = stopped
     assert "2 follow-ups without an issue" in ok(loop(sb, "finish"), 3).stdout
-    assert "leftovers --file" in last_line(refused(sb, "linked", 1))
+    # The judged gate refuses items without an issue before linked reads them.
+    assert "leftovers --file" in last_line(refused(sb, "judged", 1))
 
 
 def test_listing_issues_does_not_replace_finishing_the_loop(stopped):
@@ -1279,7 +1391,8 @@ def test_a_later_item_of_an_owner_kind_waits_until_it_is_settled(sb):
     later["owner_kind"] = "money"
     sb.judged(outcome="done", switches=OWNER, later=[later])
     assert "[general L1] (money)" in judged(sb)["detail"]
-    sb.judged(outcome="done", switches=OWNER, later=[{**later, "decided": True}])
+    decided = {**later, "decided": True, "issue": 41}  # filed: no item lacks one
+    sb.judged(outcome="done", switches=OWNER, later=[decided])
     assert judged(sb)["state"] == "pass"
 
 
@@ -1293,7 +1406,7 @@ def test_a_loop_started_before_the_line_holds_its_open_items(sb):
 
 def test_a_loop_started_with_the_line_lets_other_kinds_merge(sb):
     sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
-    other = {**item("improvement"), "owner_kind": "none"}
+    other = {**item("improvement"), "owner_kind": "none", "issue": 41}
     sb.judged(outcome="budget", switches=OWNER, items={"general:I1": other})
     assert judged(sb)["state"] == "pass"
 
@@ -1313,13 +1426,13 @@ WAITS_NOT = {
     "another kind": {
         "outcome": "budget",
         "switches": [{**OWNER[0], "value": ["security"]}],
-        "items": {"general:I1": owned()},
+        "items": {"general:I1": {**owned(), "issue": 41}},
     },
-    "no line": {"outcome": "budget", "items": {"general:I1": owned()}},
+    "no line": {"outcome": "budget", "items": {"general:I1": {**owned(), "issue": 41}}},
     "accepted": {
         "outcome": "accepted",
         "switches": OWNER,
-        "items": {"general:I1": owned()},
+        "items": {"general:I1": {**owned(), "issue": 41}},
     },
 }
 
