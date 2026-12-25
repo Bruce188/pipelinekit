@@ -350,6 +350,22 @@ def test_block_names_its_rule_and_is_logged(env, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "cmd",
+    [
+        "ALLOW_MAIN_PUSH=1 git push origin main",
+        "ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "env ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "export ALLOW_PR_MERGE_PUSH=1; git push origin feat",
+        "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
+    ],
+)
+def test_git_hook_overrides_are_for_humans(env, tmp_path, cmd):
+    p = raw(env, cmd, tmp_path / "s", args=["git", "git"])
+    assert p.returncode == 2
+    assert p.stderr.rstrip().endswith("[git.override-variable]"), p.stderr
+
+
+@pytest.mark.parametrize(
     "remote",
     [
         "https://user:pa ss@h.example/r",

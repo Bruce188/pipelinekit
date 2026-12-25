@@ -44,7 +44,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `commit-msg` | Conventional commits (`feat fix refactor docs test chore perf style build ci revert`, scopes, `!`). Rejects wip (outside `.claude/worktrees/`), AI attribution and emoji. Lets `Merge`, `Revert "`, `fixup!`/`squash!`/`amend!` through |
 | `pre-commit` | `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` skips one commit. Then the [file size limit](#file-size-limit) |
 | `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts, which skips `pre-commit`: the same [file size limit](#file-size-limit) on the merged files |
-| `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides |
+| `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
 
 A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
 
@@ -65,7 +65,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
-| `git.override-variable` | `bash-guard` | block | Setting a human-only override such as `ALLOW_MAIN_PUSH` |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks: `ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET` |
 | `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin` |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master` |
@@ -106,7 +106,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `pre-push.allow-main` | `pre-push` | override | `ALLOW_MAIN_PUSH=1` let such a push through |
 | `pre-push.pr-merged-by-push` | `pre-push` | block | The new tip of a pushed branch holds the head of an open pull request into it, so GitHub would close that pull request as merged |
 | `pre-push.allow-pr-merge` | `pre-push` | override | `ALLOW_PR_MERGE_PUSH=1` let such a push through |
-| `pre-push.pr-check-skipped` | `pre-push` | error | `gh` failed or did not answer, or a branch has more open pull requests into it than the check reads, so they were not all checked; the push goes on |
+| `pre-push.pr-check-skipped` | `pre-push` | error | `gh` failed or did not answer, or a branch has more open pull requests into it than the check reads, or the check itself failed, so they were not all checked; the push goes on unless another pushed branch holds an open pull request's head |
 
 With `ask`, Claude Code prompts you instead of refusing. `warning, not logged` means the hook prints a warning and lets the commit or merge go on. `override` means a human-only variable let something through. `error` means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of `pre-push` step aside and let it through.
 

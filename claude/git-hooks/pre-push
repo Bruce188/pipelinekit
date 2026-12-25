@@ -3,11 +3,11 @@
 # Refuses pushes that update main or master on the remote, judged from the
 # refs git passes on stdin (<local ref> <local sha> <remote ref> <remote sha>),
 # so no command-line parsing is involved. Branch deletions are let through.
-# Then runs the repo's own pre-push hook (.git/hooks/pre-push or .githooks/pre-push).
 # Human override: ALLOW_MAIN_PUSH=1 git push ...
 # Then refuses a push whose new tip holds the head commit of an open pull request
 # into the pushed branch, which GitHub would close as merged (pr_merge_guard.py;
 # skipped, and says so, without gh). Human override: ALLOW_PR_MERGE_PUSH=1.
+# Then runs the repo's own pre-push hook (.git/hooks/pre-push or .githooks/pre-push).
 # A refusal and a use of the override each leave one line in the kit's event log.
 set -u
 

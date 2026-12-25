@@ -16,8 +16,9 @@ with `ssh -G`; one that names github but does not resolve to it is skipped with
 a line saying so. gh is always given the host (--repo github.com/owner/name),
 and $GH_HOST is kept from it for a github.com remote. The check fails open:
 without gh, when gh fails or gives no answer within TIMEOUT seconds, or when a
-branch has more than LIMIT open pull requests into it, the push goes on and one
-line says the check was skipped and why. Human override:
+branch has more than LIMIT open pull requests into it, that branch is not
+checked and one line says so and why; the push goes on unless another pushed
+branch holds an open pull request's head. Human override:
 ALLOW_PR_MERGE_PUSH=1, logged as an override. Exit 3 refuses; any other exit
 lets the push through. Stdlib only.
 """
@@ -236,10 +237,10 @@ def log(kind: str, rule: str, reason: str) -> None:
         pass
 
 
-def skipped(why: str, logged: bool = True) -> int:
+def skipped(why: str, logged: bool = True, goes_on: bool = True) -> int:
+    tail = "; the push goes on" if goes_on else ""
     print(
-        f"pre-push: open pull request check skipped: {why}; "
-        f"the push goes on [{SKIPPED}]",
+        f"pre-push: open pull request check skipped: {why}{tail} [{SKIPPED}]",
         file=sys.stderr,
     )
     if logged:
@@ -257,19 +258,24 @@ def check(argv: list[str], stdin: str) -> int:
         return skipped(note, logged=False)
     if not repo:
         return 0
-    hits = []
-    try:
-        for branch, tip in refs:
+    hits, skips = [], []
+    for branch, tip in refs:
+        try:
             prs = open_prs(repo, branch)
-            found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
-            if not found and len(prs) >= LIMIT:
-                raise Skip(
-                    f"{plain(branch)} has {LIMIT} or more open pull requests into "
-                    f"it and only the first {LIMIT} were read"
-                )
-            hits += found
-    except Skip as err:
-        return skipped(str(err), logged="not installed" not in str(err))
+        except Skip as err:
+            skips.append(f"{err} ({plain(branch)} not checked)")
+            continue
+        found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
+        if not found and len(prs) >= LIMIT:
+            skips.append(
+                f"{plain(branch)} has {LIMIT} or more open pull requests into "
+                f"it and only the first {LIMIT} were read"
+            )
+        hits += found
+    # A branch that could not be checked is skipped on its own line; a hit on
+    # another branch still refuses.
+    for why in skips:
+        skipped(why, logged="not installed" not in why, goes_on=not hits)
     if not hits:
         return 0
     override = os.environ.get("ALLOW_PR_MERGE_PUSH") == "1"
