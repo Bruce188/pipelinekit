@@ -107,7 +107,8 @@ def follow_up_state(repo, m):
     rc, out, err = repo.gh("issue", "view", m, "--json", "state")
     if rc:
         why = answer(err or out, rc)
-        return ("NOT FOUND", "") if "could not resolve" in why.lower() else ("", why)
+        missing = "could not resolve to an issue or pull request" in why.lower()
+        return ("NOT FOUND", "") if missing else ("", why)
     try:
         state = json.loads(out).get("state")
     except (ValueError, AttributeError):
