@@ -225,6 +225,20 @@ def test_a_new_stack_out_of_tokens_waits_for_the_user_too(sb, items, t3):
     assert json.loads(done.stdout)["stop"] is True
 
 
+def test_a_stack_that_waits_is_put_to_the_owner_without_a_local_path(sb):
+    prs = [mine(), {"pr": 9, "issue": 2, "branch": "feat/2-top"}]
+    items = [item("money", pr=7), item("money", pr=9)]
+    new(sb, "blocked", items, "other", prs, branch="feat/2-top")
+    sb.judged("skip")
+    sb.passed()
+    refused(sb, "stack", 3)
+    assert ["pr", "edit", "7", "--add-label", "needs-owner"] in sb.all_calls()
+    body = owner_issue(sb)
+    assert "the judge loop other of its stack is waiting for the user." in body
+    assert "general:I1" in body and "general:I2" not in body
+    assert str(sb.tmp) not in body
+
+
 @pytest.mark.parametrize(
     ("outcome", "step"), [("open", "brief"), ("stalled", "status")]
 )

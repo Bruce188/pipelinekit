@@ -16,6 +16,7 @@ from ship_judged import (
     checked,
     is_int,
     linked,
+    stop_why,
     t3_left,
     tracked_loops,
 )
@@ -204,12 +205,19 @@ def stack_gate(repo, pr, gate):
         outcome, new = st.get("outcome"), st["schema"] == 2
         unread = new and outcome in UNFINISHED and t3_left(st)
         if new and outcome in ("blocked", "spent") and (left or unread):
-            return gate(
+            result = gate(
                 NAME,
                 "fail",
                 f"the stack loop in {where} is waiting for the user: loop.py status",
                 stop=True,
             )
+            # The owner's issue is public: it names the loop, never a local path.
+            result["owner_reason"] = (
+                f"the judge loop {path.parent.parent.name} of its stack is waiting "
+                "for the user"
+            )
+            result["owner_findings"], result["owner_why"] = left, stop_why(st)
+            return result
         if left:
             shown = ", ".join(left[:SHOWN]) + (", ..." if len(left) > SHOWN else "")
             return gate(
