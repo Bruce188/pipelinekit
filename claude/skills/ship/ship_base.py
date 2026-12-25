@@ -331,7 +331,7 @@ DOC_STEMS = wordset(
     "readme license licence copying notice authors contributing contributors "
     "codeowners security todo"
 )
-DOTTED = re.compile(r"\d+[.,]\d")
+DOTTED = re.compile(r"\d+(?:\.|\s*,\s*)\d")
 YAML_PAIR = re.compile(r"([\"']?)([\w.@/$-]+)\1\s*:(?:\s+(.*))?$")
 # What a line of release notes may hold besides the number and still be the
 # heading of a version: `Version 1.2.4`, `1.2.4 - November 10, 2026`.
