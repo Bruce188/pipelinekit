@@ -16,7 +16,7 @@ SCHEMA = 1
 PR_FIELDS = (
     "number,url,title,state,isDraft,isCrossRepository,baseRefName,headRefName,"
     "headRefOid,author,reviewDecision,reviewRequests,mergeable,mergeStateStatus,"
-    "statusCheckRollup"
+    "statusCheckRollup,labels"
 )
 REPO_FIELDS = (
     "nameWithOwner,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,"
@@ -572,6 +572,12 @@ class Repo:
         Only such a workflow can start when a draft is marked ready.
         """
         return any(runs_on_prs(text, base) for text in self.workflows())
+
+    def target_runs(self, base=None):
+        """A `pull_request_target` workflow here runs for a pull request into
+        `base`: GitHub starts it even for a commit that asks to skip CI."""
+        kinds = ("pull_request_target",)
+        return any(runs_on_prs(text, base, kinds) for text in self.workflows())
 
     def starts_on_ready(self):
         return any(starts_when_ready(text) for text in self.workflows())
