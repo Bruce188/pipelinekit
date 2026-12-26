@@ -430,10 +430,12 @@ def test_no_remote_and_a_stored_answer_start_no_call(tracked, monkeypatch, tmp_p
     c.remote = False
     check_py.start_update(c)
     assert c.asking is None
+    # A minute old, so a clock set back a little still finds it in the past.
+    at = int(time.time()) - 60
     check_py.store_answer(
         str(tracked["work"]),
         "main",
-        {"state": "ok", "commit": tracked["head"], "checked_at": int(time.time())},
+        {"state": "ok", "commit": tracked["head"], "checked_at": at},
     )
     c.remote = True
     check_py.start_update(c)
