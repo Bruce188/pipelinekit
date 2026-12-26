@@ -16,7 +16,8 @@ request, read with gh from the repository of --remote, down to the bottom. The
 bottom is the first branch without an open pull request, or the default branch,
 or another long-lived branch (develop, staging, release/1.x): the walk never
 goes through those, so a release pull request is left alone. A branch with
-several open pull requests is refused, since the order is then not clear.
+several open pull requests is refused, since the order is then not clear;
+pull requests from forks do not count.
 
 Bottom-up, each pull request's base is merged into its head with `git merge`.
 The bottom is merged from its remote-tracking branch, so commits that are only
@@ -86,8 +87,7 @@ ZERO = "0" * 40
 DEPTH = 50  # pull requests in one stack, at most
 GH_TIMEOUT = 60
 GIT_TIMEOUT = 300
-FIELDS = "number,state,baseRefName,headRefName"
-OID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+FIELDS = "number,state,baseRefName,headRefName,isCrossRepository"
 SCRIPT = os.path.abspath(__file__)
 
 
@@ -245,7 +245,8 @@ def stack_gate(repo, pr, gate):
                 NAME,
                 "fail",
                 f"{plural(len(left), 'item')} open at or below #{number} ({shown}): "
-                f"fix each on its pull request's branch, merge it up, then {again}",
+                f"fix each on its pull request's branch, merge it up with "
+                f"ship_stack.py update <top>, then {again}",
             )
     base = pr.get("baseRefName") or ""
     below = owner_below(states, path, entries, k, base)
@@ -442,6 +443,7 @@ class Repo:
         self.default = ""
         self.bottom = ""
         self.own = {}  # head -> commits of its own, not on its remote branch
+        self.guard = None  # pr_merge_guard, for the check before a push
 
     def tips(self, branch):
         """(local branch, remote-tracking branch) commits, "" where there is none."""
@@ -504,6 +506,7 @@ def normal(data):
         "state": str(data.get("state") or ""),
         "base": str(data.get("baseRefName") or ""),
         "head": str(data.get("headRefName") or ""),
+        "cross": bool(data.get("isCrossRepository")),
     }
 
 
@@ -519,6 +522,9 @@ def find_pr(branch, repo):
     found = [normal(x) for x in data] if isinstance(data, list) else [None]
     if None in found:
         raise unreadable(what)
+    # A pull request from a fork may have a head of the same name; only the
+    # repository's own pull requests shape the stack.
+    found = [p for p in found if not p["cross"]]
     if len(found) > 1:
         listed = ", ".join(f"#{p['number']} into {name(p['base'])}" for p in found)
         raise Stop(
@@ -540,25 +546,14 @@ def pr_by_number(number, repo):
     return found
 
 
-def open_into(branch, repo):
-    """The open pull requests whose base is `branch`, with their head commits."""
-    what = f"the open pull requests into {name(branch)}"
-    data = gh_json(
-        repo,
-        ["pr", "list", "--repo", repo.gh, "--base", branch, "--state", "open"]
-        + ["--json", "number,headRefName,headRefOid", "--limit", "1000"],
-        what,
-    )
-    if not isinstance(data, list):
-        raise unreadable(what)
-    return [x for x in data if isinstance(x, dict)]
-
-
 def read_stack(top, repo):
     """The open pull requests from `top` down to the bottom, returned bottom-up."""
     if long_lived(top, repo.default):
         kind = "the default branch" if top == repo.default else "a long-lived branch"
-        raise Stop(f"{name(top)} is {kind}, not the top of a stack")
+        raise Stop(
+            f"{name(top)} is {kind}, not the top of a stack: check out the top "
+            "branch of the stack or name it (update <branch>)"
+        )
     pairs, seen, branch = [], {top}, top
     while not long_lived(branch, repo.default):
         found = find_pr(branch, repo)
@@ -587,6 +582,17 @@ def read_stack(top, repo):
             )
     if not pairs:
         raise Stop(f"{name(top)} has no open pull request: there is no stack to update")
+    if branch != repo.default and long_lived(branch, repo.default):
+        try:
+            below = find_pr(branch, repo)
+        except Stop:
+            below = None
+        if below:
+            print(
+                f"Note: stopped at {name(branch)}: it looks long-lived; its pull "
+                f"request #{below['number']} into {name(below['base'])} and those "
+                "below are left alone"
+            )
     return pairs[::-1]
 
 
@@ -594,7 +600,8 @@ def read_stack(top, repo):
 
 
 def checked_out(cwd):
-    """{branch: path} of every worktree with a branch checked out."""
+    """{branch: path} of every worktree with a branch checked out; a worktree
+    whose folder is gone (prunable) does not count."""
     rc, out, err = git("worktree", "list", "--porcelain", cwd=cwd)
     if rc:
         raise Stop(f"git worktree list failed: {why(err, rc)}", 2)
@@ -602,7 +609,7 @@ def checked_out(cwd):
     for line in out.splitlines():
         if line.startswith("worktree "):
             path = line[len("worktree ") :]
-        elif line.startswith("branch refs/heads/") and path:
+        elif line.startswith("branch refs/heads/") and path and os.path.isdir(path):
             trees[line[len("branch refs/heads/") :]] = path
     return trees
 
@@ -654,13 +661,30 @@ def merging(path):
 # ---------------------------------------------------------------- checks
 
 
-def wrong_direction(pr):
+def held(repo, base_tip, head):
+    """`base_tip` holds the local or the remote-tracking tip of `head`."""
+    return any(holds(repo.cwd, base_tip, t) for t in repo.tips(head) if t)
+
+
+def wrong_direction(repo, pr):
     n, head, base = pr["number"], name(pr["head"]), name(pr["base"])
-    return (
+    text = (
         f"wrong direction: {base} already holds {head}, the head of pull request #{n} "
-        f"({head} into {base}). Pushing {base} would make GitHub close #{n} as merged. "
-        f"A stack is updated by merging each base into the branch built on it; repair "
-        f"{base} by hand first"
+        f"({head} into {base}). "
+    )
+    remote = f"{name(repo.remote)}/{base}"
+    if held(repo, repo.tips(pr["base"])[1], pr["head"]):
+        return text + (
+            f"{remote} holds it too, so GitHub closes #{n} as merged: handle it there"
+        )
+    if plain(repo.remote, pr["base"]):
+        how = f" (git branch -f {base} {remote}, or git reset --keep {remote} on it)"
+    else:
+        how = ""
+    return text + (
+        f"Pushing {base} would make GitHub close #{n} as merged. A stack is updated "
+        f"by merging each base into the branch built on it: reset {base} to "
+        f"{remote}{how}, then run this again"
     )
 
 
@@ -718,8 +742,8 @@ def preflight(repo, pairs, trees):
                 "or an unfinished merge: commit or stash them there, then run this "
                 "again; nothing was changed"
             )
-        if holds(repo.cwd, repo.tip(pr["base"]), repo.tip(head)):
-            raise Stop(wrong_direction(pr) + "; nothing was changed")
+        if held(repo, repo.tip(pr["base"]), head):
+            raise Stop(wrong_direction(repo, pr) + "; nothing was changed")
     for pr in pairs:
         repo.own[pr["head"]] = own_commits(repo, pr["head"], repo.tip(pr["base"]))
 
@@ -735,7 +759,7 @@ def merge_in(path, message, commit):
     _, files, _ = git("diff", "--name-only", "--diff-filter=U", cwd=path)
     git("merge", "--abort", cwd=path)
     if files.strip():
-        listed = [name(f) for f in files.split()]
+        listed = [name(f) for f in files.splitlines()]
         more = f" and {len(listed) - 10} more" if len(listed) > 10 else ""
         raise Failed(f"conflicts in {', '.join(listed[:10])}{more}", by_hand=True)
     raise Failed(f"git merge failed: {why(err or out, rc)}", by_hand=True)
@@ -808,7 +832,12 @@ def step(repo, pr, trees):
         again = pr_by_number(n, repo)
     except Stop as stop:
         raise Failed(stop.text) from None
-    if (again["state"], again["head"], again["base"]) != ("OPEN", head, base):
+    if (again["state"], again["head"], again["base"], again["cross"]) != (
+        "OPEN",
+        head,
+        base,
+        False,
+    ):
         now = (
             f"{name(again['head'])} into {name(again['base'])}, "
             f"{again['state'].lower()}"
@@ -817,8 +846,8 @@ def step(repo, pr, trees):
             f"pull request #{n} changed on GitHub since the stack was read (now: {now})"
         )
     head_tip, base_tip = repo.tip(head), repo.tip(base)
-    if holds(repo.cwd, base_tip, head_tip):
-        raise Failed(wrong_direction(pr))
+    if held(repo, base_tip, head):
+        raise Failed(wrong_direction(repo, pr))
     if holds(repo.cwd, head_tip, base_tip):
         print(f"{name(head)} (#{n}): up to date with {name(base)}")
         return
@@ -860,15 +889,17 @@ def push_problems(repo, pairs, todo):
         tip = repo.tip(branch)
         i = heads.index(branch)
         if i + 1 < len(pairs) and holds(repo.cwd, tip, repo.tip(heads[i + 1])):
-            problems.append(wrong_direction(pairs[i + 1]))
+            problems.append(wrong_direction(repo, pairs[i + 1]))
             continue
-        for found in open_into(branch, repo):
-            oid = found.get("headRefOid")
-            if (
-                isinstance(oid, str)
-                and OID.fullmatch(oid)
-                and holds(repo.cwd, tip, oid)
-            ):
+        try:
+            into = repo.guard.open_prs(repo.gh, branch)
+        except repo.guard.Skip as err:
+            problems.append(
+                f"the open pull requests into {name(branch)} could not be read ({err})"
+            )
+            continue
+        for found in into:
+            if repo.guard.holds(tip, found.get("headRefOid")):
                 head = name(str(found.get("headRefName") or "?"))
                 n = found.get("number") if isinstance(found.get("number"), int) else "?"
                 problems.append(
@@ -951,7 +982,7 @@ def stopped(repo, args, top, pairs, i, failed):
             f"run the tests; then run {rerun(args, top)}"
         )
     else:
-        lines.append(f"Fix that, then run {rerun(args, top)}")
+        lines.append(f"Check that, then run {rerun(args, top)}")
     return lines
 
 
@@ -991,7 +1022,9 @@ def update(args):
     if rc:
         raise Stop(f"there is no remote {name(args.remote)}: {why(err, rc)}", 2)
     repo = Repo(cwd, args.remote)
-    repo.gh = github_of(repo, args.remote, load_guard())
+    repo.guard = load_guard()
+    repo.guard.TIMEOUT = GH_TIMEOUT  # this module's own copy: a run may wait longer
+    repo.gh = github_of(repo, args.remote, repo.guard)
     rc, _, err = git("fetch", "--quiet", args.remote, cwd=cwd)
     if rc:
         raise Stop(

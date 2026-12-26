@@ -36,6 +36,10 @@ with open(os.path.join(d, "calls.jsonl"), "a") as f:
     f.write(json.dumps(args) + "\n")
 if os.path.exists(os.path.join(d, "fail")):
     sys.exit("gh: could not connect to api.github.com")
+bad = os.path.join(d, "garbage")
+if os.path.exists(bad) and open(bad).read().strip() == " ".join(args[:2]):
+    print("not json")
+    sys.exit()
 with open(os.path.join(d, "prs.json")) as f:
     prs = json.load(f)
 
@@ -80,8 +84,14 @@ STACK = ("feat/a", "feat/b", "feat/c")
 BASES = ("main",) + STACK[:-1]
 
 
-def pr(number, head, base, state="OPEN"):
-    return {"number": number, "state": state, "headRefName": head, "baseRefName": base}
+def pr(number, head, base, state="OPEN", cross=False):
+    return {
+        "number": number,
+        "state": state,
+        "headRefName": head,
+        "baseRefName": base,
+        "isCrossRepository": cross,
+    }
 
 
 PRS = [pr(1, "feat/a", "main"), pr(2, "feat/b", "feat/a"), pr(3, "feat/c", "feat/b")]
@@ -206,6 +216,9 @@ def repo_of(call):
     return call[2] if call[:2] == ["repo", "view"] else call[call.index("--repo") + 1]
 
 
+RERUN = r'Check that, then run python3 .*ship_stack\.py" update feat/c'
+
+
 def push_lines(out):
     return [line.strip() for line in out.splitlines() if "git push" in line]
 
@@ -293,6 +306,7 @@ def test_a_long_lived_top_is_refused(st, capsys):
     rc, out = update(capsys, "main")
     assert rc == 1
     assert "main is the default branch" in out
+    assert "name it (update <branch>)" in out
 
 
 def test_a_branch_with_several_open_pull_requests_is_refused(st, capsys):
@@ -372,6 +386,8 @@ def test_wrong_direction_is_refused_and_nothing_changes(st, capsys):
     assert "wrong direction" in out
     assert "feat/b already holds feat/c" in out
     assert "#3" in out
+    assert "reset feat/b to origin/feat/b (git branch -f feat/b origin/feat/b" in out
+    assert "then run this again" in out
     assert st.refs() == refs
     assert len(st.worktrees()) == 1
 
@@ -409,6 +425,10 @@ def test_a_base_changed_on_github_since_the_order_was_read_stops(
     rc, out = update(capsys, "feat/c")
     assert rc == 1
     assert "#1" in out and "feat/z" in out
+    assert "Stopped at feat/a (#1)" in out
+    assert "Left: feat/a, feat/b, feat/c" in out
+    assert re.search(RERUN, out)
+    assert "Fix that" not in out
     assert st.refs() == refs
 
 
@@ -519,6 +539,9 @@ def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monke
     rc, out = update(capsys, "feat/c")
     assert rc == 1
     assert "no longer has feat/b checked out" in out
+    assert "Stopped at feat/b (#2)" in out
+    assert "Left: feat/b, feat/c" in out
+    assert re.search(RERUN, out)
     assert st.sha("feat/b") == b_before
     assert git(wt, "status", "--porcelain") == ""
 
@@ -568,17 +591,19 @@ def test_push_is_plain_never_forced(st, capsys, monkeypatch):
     real = ship_stack.run
 
     def spy(cmd, *a, **kw):
-        calls.append(list(cmd))
+        if cmd[:2] == ["git", "push"] and not calls:
+            gh_before.extend(st.calls())
+        if cmd[:2] == ["git", "push"]:
+            calls.append(list(cmd))
         return real(cmd, *a, **kw)
 
+    gh_before = []
     monkeypatch.setattr(ship_stack, "run", spy)
     rc, out = update(capsys, "feat/c", "--push")
     assert rc == 0, out
-    pushes = [c for c in calls if c[:2] == ["git", "push"]]
-    assert pushes == [["git", "push", "origin", b] for b in STACK]
+    assert calls == [["git", "push", "origin", b] for b in STACK]
     # every branch was checked before the first push
-    first = calls.index(pushes[0])
-    checked = [c[c.index("--base") + 1] for c in calls[:first] if "--base" in c]
+    checked = [c[c.index("--base") + 1] for c in gh_before if "--base" in c]
     assert checked == list(STACK)
     assert st.pushed() == {b: st.sha(b) for b in STACK}
     assert "--force" not in out
@@ -610,10 +635,10 @@ def test_gh_failing_is_not_taken_for_the_bottom(st, capsys):
 
 
 def test_a_name_that_is_not_a_branch_is_refused():
-    with pytest.raises(SystemExit):
-        ship_stack.main(["update", "--", "-x"])
-    with pytest.raises(SystemExit):
-        ship_stack.main(["update", "feat..x"])
+    for argv in (["update", "--", "-x"], ["update", "feat..x"]):
+        with pytest.raises(SystemExit) as e:
+            ship_stack.main(argv)
+        assert e.value.code == 2
 
 
 def test_the_rerun_command_matches_the_skills_allowed_tools_rule():
@@ -624,3 +649,219 @@ def test_the_rerun_command_matches_the_skills_allowed_tools_rule():
     cmd = ship_stack.rerun(args, "feat/c")
     assert cmd == f"{prefix}feat/c --push --remote upstream"
     assert not re.search(r"[;&|`$<>\n]", cmd[len(prefix) :]), cmd
+
+
+def other_clone(st):
+    other = st.tmp / "other"
+    if not other.exists():
+        git(st.tmp, "clone", "-q", str(st.origin), str(other))
+    return other
+
+
+def test_a_base_holding_the_heads_remote_branch_is_the_wrong_direction(st, capsys):
+    # feat/a took in origin/feat/b (not pushed); feat/b then got a commit of its
+    # own, so only the remote-tracking head is in feat/a
+    git(st.work, "switch", "-q", "feat/a")
+    git(st.work, "merge", "-q", "--no-edit", "origin/feat/b")
+    git(st.work, "switch", "-q", "feat/b")
+    write(st.work, "more.txt", "more\n", "feat: more")
+    git(st.work, "switch", "-q", "main")
+    refs = st.refs()
+    rc, out = update(capsys, "feat/b")
+    assert rc == 1
+    assert "wrong direction: feat/a already holds feat/b" in out and "#2" in out
+    assert "git push" not in out and "Push them yourself" not in out
+    assert st.refs() == refs
+
+
+def test_a_worktree_whose_folder_is_gone_is_merged_in_a_temporary_one(st, capsys):
+    import shutil
+
+    st.fix_on_main()
+    wt = st.tmp / "wt-b"
+    git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
+    shutil.rmtree(wt)
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert "uncommitted changes" not in out
+    assert st.holds("feat/b", "main") and st.holds("feat/c", "main")
+
+
+def test_a_long_lived_branch_in_the_middle_is_the_bottom_and_said(st, capsys):
+    git(st.work, "push", "-q", "origin", "feat/a:update-live-docs")
+    st.set_prs([pr(1, "update-live-docs", "main"), pr(2, "feat/b", "update-live-docs")])
+    rc, out = update(capsys, "feat/b")
+    assert rc == 0, out
+    assert "Stack, bottom-up: update-live-docs <- feat/b (#2)" in out
+    assert (
+        "Note: stopped at update-live-docs: it looks long-lived; its pull request "
+        "#1 into main and those below are left alone"
+    ) in out
+
+
+def test_a_conflict_in_a_file_name_with_a_space_names_it_once(st, capsys):
+    git(st.work, "switch", "-q", "feat/b")
+    write(st.work, "my file.txt", "b's\n", "feat: my file")
+    git(st.work, "push", "-q", "origin", "feat/b")
+    git(st.work, "switch", "-q", "main")
+    st.fix_on_main("my file.txt", "main's\n")
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    (stop,) = [line for line in out.splitlines() if line.startswith("STOP:")]
+    assert stop.count("my file.txt") == 1 and "conflicts in 'my file.txt'" in stop
+
+
+def test_a_pull_request_from_a_fork_does_not_shape_the_stack(st, capsys):
+    st.fix_on_main()
+    st.set_prs([*PRS, pr(9, "feat/c", "main", cross=True)])
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert "main <- feat/a (#1) <- feat/b (#2) <- feat/c (#3)" in out
+    assert "#9" not in out
+
+
+def test_a_fork_pull_request_on_the_bottom_does_not_extend_the_walk(st, capsys):
+    git(st.work, "push", "-q", "origin", "main:evil")
+    st.set_prs([pr(9, "feat/a", "evil", cross=True), *PRS[1:]])
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0, out
+    assert "Stack, bottom-up: feat/a <- feat/b (#2) <- feat/c (#3)" in out
+    assert "evil" not in out and "#9" not in out
+    assert st.pushed() == before
+
+
+def test_a_branch_only_on_the_remote_is_merged_and_created(st, capsys):
+    other = other_clone(st)
+    git(other, "switch", "-q", "feat/a")
+    write(other, "more.txt", "more\n", "feat: more on a")
+    git(other, "push", "-q", "origin", "feat/a")
+    git(st.work, "branch", "-q", "-D", "feat/a", "feat/b")
+    rc, out = update(capsys, "feat/b")
+    assert rc == 0, out
+    assert st.holds("feat/b", "origin/feat/a")
+    assert git(st.work, "log", "-1", "--format=%s", "feat/b") == (
+        "Merge remote-tracking branch 'origin/feat/a' into feat/b"
+    )
+    assert git(st.work, "branch", "--list", "feat/a") == ""
+    assert push_lines(out) == ["git push origin feat/b"]
+
+
+def test_a_branch_diverged_from_its_remote_branch_is_refused(st, capsys):
+    other = other_clone(st)
+    git(other, "switch", "-q", "feat/b")
+    write(other, "more.txt", "more\n", "feat: more")
+    git(other, "push", "-q", "origin", "feat/b")
+    git(st.work, "switch", "-q", "feat/b")
+    write(st.work, "mine.txt", "mine\n", "feat: mine")
+    git(st.work, "switch", "-q", "main")
+    heads = st.heads()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "feat/b is diverged from origin/feat/b" in out
+    assert st.heads() == heads
+
+
+@pytest.mark.parametrize(
+    "first, said",
+    [
+        (pr(1, "feat/a", "feat/c"), "#1 closes a loop: feat/c is already in"),
+        (pr(1, "feat/a", "feat..x"), "#1 has a base that is not a branch name"),
+    ],
+)
+def test_a_chain_that_cannot_be_a_stack_is_refused(st, capsys, first, said):
+    st.set_prs([first, *PRS[1:]])
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert said in out
+    assert st.refs() == refs
+
+
+def test_a_stack_deeper_than_the_limit_is_refused(st, capsys, monkeypatch):
+    monkeypatch.setattr(ship_stack, "DEPTH", 1)
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "more than 1 pull requests in one stack; nothing was changed" in out
+    assert st.refs() == refs
+
+
+def test_a_bottom_not_on_the_remote_is_refused(st, capsys):
+    st.set_prs([pr(1, "feat/a", "gone"), *PRS[1:]])
+    git(st.work, "branch", "-q", "gone", "main")
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "gone, the bottom of the stack, is not on origin; nothing was changed" in out
+    assert st.refs() == refs
+
+
+def test_a_push_fails_stops_there_and_a_rerun_pushes_the_rest(st, capsys):
+    st.fix_on_main()
+    hook = st.origin / "hooks" / "pre-receive"
+    hook.write_text('#!/bin/sh\n! grep -q " refs/heads/feat/b$"\n')
+    hook.chmod(0o755)
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "STOP: the push of feat/b to origin failed" in out
+    assert "the branches above it were not pushed" in out
+    assert "Done." not in out
+    assert st.on_origin("feat/a") == st.sha("feat/a") != before["feat/a"]
+    assert st.on_origin("feat/b") == before["feat/b"]
+    assert st.on_origin("feat/c") == before["feat/c"]
+    hook.unlink()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0, out
+    assert st.pushed() == {b: st.sha(b) for b in STACK}
+
+
+def test_a_fetch_fails_stops_before_anything_changes(st, capsys):
+    git(st.work, "config", f"url.{st.tmp / 'missing.git'}.insteadOf", URL)
+    git(st.work, "config", "--unset", f"url.{st.origin}.insteadOf")
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 1
+    assert "git fetch origin failed" in out and "nothing was changed" in out
+    assert st.refs() == refs
+
+
+def test_a_wrong_direction_shown_only_after_a_merge_stops_and_pushes_nothing(
+    st, capsys
+):
+    # feat/c, not built on feat/b, already landed in main: once main is merged
+    # up, feat/b holds feat/c's head
+    git(st.work, "switch", "-q", "-C", "feat/c", "main")
+    write(st.work, "c2.txt", "c2\n", "feat: c on its own")
+    git(st.work, "switch", "-q", "main")
+    git(st.work, "merge", "-q", "--ff-only", "feat/c")
+    git(st.work, "push", "-q", "-f", "origin", "main", "feat/c")
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert st.holds("feat/a", "main")
+    assert "Stopped at feat/c (#3): merging feat/b into it: wrong direction" in out
+    assert "Nothing was pushed: wrong direction: feat/b already holds feat/c" in out
+    assert st.pushed() == before
+
+
+def test_a_default_branch_other_than_main_is_read_from_gh(st, capsys):
+    git(st.work, "branch", "-q", "-m", "main", "trunk")
+    git(st.work, "push", "-q", "origin", "trunk")
+    (st.gh / "default").write_text("trunk\n")
+    st.set_prs([pr(1, "feat/a", "trunk"), *PRS[1:]])
+    rc, out = update(capsys, "feat/c")
+    assert rc == 0, out
+    assert "Stack, bottom-up: trunk <- feat/a (#1)" in out
+    rc, out = update(capsys, "trunk")
+    assert rc == 1 and "trunk is the default branch" in out
+
+
+def test_an_answer_from_gh_that_cannot_be_read_stops(st, capsys):
+    (st.gh / "garbage").write_text("repo view")
+    refs = st.refs()
+    rc, out = update(capsys, "feat/c")
+    assert rc == 2
+    assert "could not be read" in out
+    assert st.refs() == refs
