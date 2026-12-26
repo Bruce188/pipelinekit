@@ -12,6 +12,8 @@ REPO = Path(__file__).resolve().parents[4]
 SOURCE = REPO / "docs-source"
 PAGES = REPO / "documentation"
 RENDER = REPO / "claude" / "skills" / "docs-writer" / "render.py"
+# Pygments versions colour and escape code differently; the text is the same.
+COLOUR = re.compile(r"</?span\b[^>]*>")
 # A link to a section of a page: page.html#id, not inside a longer URL.
 LINK = re.compile(r"""(?:^|[\s("'\[=])(?:documentation/)?([a-z0-9-]+)\.html#([\w-]+)""")
 
@@ -44,7 +46,13 @@ def test_every_link_to_a_section_leads_to_it():
     assert not broken, broken
 
 
+def plain(page):
+    text = COLOUR.sub("", page.read_text(encoding="utf-8"))
+    return text.replace("&quot;", '"').replace("&#39;", "'")
+
+
 def test_the_rendered_pages_match_their_sources(tmp_path):
+    pytest.importorskip("markdown", reason="render.py needs the markdown package")
     shutil.copytree(SOURCE, tmp_path / "docs-source")
     subprocess.run(
         [sys.executable, str(RENDER)], cwd=tmp_path, check=True, capture_output=True
@@ -52,6 +60,5 @@ def test_the_rendered_pages_match_their_sources(tmp_path):
     new = tmp_path / "documentation"
     names = sorted(p.name for p in new.iterdir())
     for name in names:
-        assert (new / name).read_bytes() == (PAGES / name).read_bytes(), (
-            f"documentation/{name} is out of date: run render.py"
-        )
+        want, have = (plain(d / name) for d in (new, PAGES))
+        assert want == have, f"documentation/{name} is out of date: run render.py"
