@@ -60,7 +60,8 @@ FIX_RULE = (
     "Every item names its pull request. A fix pass starts one fixer per pull "
     "request, bottom-up and one after another: each fixes only its own pull "
     "request's items, on that branch, and the branch is merged into the next pull "
-    "request up before the next fixer starts; never rebased or force pushed. A fix "
+    "request up with ship_stack.py update <the branch above> before the next fixer "
+    "starts; never rebased or force pushed. A fix "
     "that changes more than 200 lines of one file gets its own fresh fixer."
 )
 
@@ -359,7 +360,8 @@ def chain_heads(ctx, stack, then):
             lower = show_branch(below[0])
             raise refuse(
                 f"{branch} does not hold {lower}, the branch below it",
-                f"merge {lower} into {branch} (never rebase), then {then}",
+                f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
+                f"ship_stack.py update {branch} (never rebase), then {then}",
             )
         heads[str(entry["pr"])] = sha
         below = (entry["branch"], sha)

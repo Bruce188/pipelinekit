@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
+STACK_UPDATE = "python3 ~/.claude/skills/ship/ship_stack.py update"
 FALLBACK = (
     "fallback: the judge and the sweeper are not limited to reading by their tools"
 )
@@ -84,7 +85,7 @@ def test_the_skill_frontmatter():
             'disagreement, risk or a release."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": f"Bash({LOOP} *), Bash({STACK_UPDATE} *)",
     }
 
 
@@ -1275,3 +1276,16 @@ def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
     assert "Do not start a new job in a session that has already compacted" in tokens
     last = [line for line in skill().splitlines() if line.startswith("13. ")][0]
     assert "`docs/loops/handoff-<name>.md`" in last
+
+
+def test_the_stack_merge_up_command_runs_without_a_prompt():
+    sys.path.insert(0, str(HERE.parent))
+    import loop_results
+
+    text = loop_results.stack_fix_next("kit-builder", "fix its items")
+    (cmd,) = re.findall(r"\((python3 \S+/ship_stack\.py update [^;]+);", text)
+    rules = re.findall(r"Bash\(([^()]*)\)", skill().split("---")[1])
+    assert any(r.endswith(" *") and cmd.startswith(r[:-1]) for r in rules), (
+        cmd,
+        rules,
+    )

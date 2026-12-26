@@ -2,7 +2,7 @@
 name: judge-loop
 description: "Plan and build on Opus, have fresh Opus judges score each until 10 out of 10, and call the strongest model (Fable) only on disagreement, risk or a release."
 argument-hint: "[plan|build|status]"
-allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *)
+allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *), Bash(python3 ~/.claude/skills/ship/ship_stack.py update *)
 ---
 
 # judge-loop: plan, build, judge
@@ -214,7 +214,7 @@ Before round 1 `brief` prints the sweep's brief instead of the judges' (`Start: 
 
 ## Stacks
 
-Work of several issues is built and judged as stacks of pull requests by default. `Stacks: off` in the project's CLAUDE.md on its base branch, or in the user-level CLAUDE.md, gives one loop per pull request instead, each on the base branch. Before you form, build, judge, fix or merge a stack, read `STACKS.md` in this skill's folder whole: forming (`loop.py stacks --issues <file>`), building bottom-up, judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
+Work of several issues is built and judged as stacks of pull requests by default. `Stacks: off` in the project's CLAUDE.md on its base branch, or in the user-level CLAUDE.md, gives one loop per pull request instead, each on the base branch. Before any work on a stack, read `STACKS.md` in this skill's folder whole: forming (`loop.py stacks --issues <file>`), building bottom-up, judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
 
 ## Limits
 

@@ -11,6 +11,7 @@ filled in as it is, so a command holds it in double quotes: a space in a
 home such as `/home/u/kit home` would split the path otherwise.
 """
 
+import html
 import re
 from pathlib import Path
 
@@ -182,7 +183,7 @@ def test_no_bash_rule_starts_with_a_wildcard_before_the_path(name):
     for rule in bash_rules(name, "${CLAUDE_SKILL_DIR}"):
         assert not rule.startswith("*"), (name, rule)
         program, _, rest = rule.partition(" ")
-        path = rest.split(" ", 1)[0] if program in ("python3", "bash") else program
+        path = rest.split(" ", 1)[0] if program == "python3" else program
         assert "*" not in path, (name, rule)
         # The one wildcard a rule may hold takes the arguments, after a space.
         assert rule.count("*") <= 1, (name, rule)
@@ -354,3 +355,38 @@ def test_docs_writer_asks_for_any_other_command(home):
         f"head -30 {skill_dir}/snippets/search-widget.html",
     ):
         assert not allowed("docs-writer", skill_dir, command), command
+
+
+def table_rows(name):
+    """The rows of a skill in docs-source/skills.md and documentation/skills.html,
+    as plain text."""
+    repo = SKILLS.parents[1]
+    md = (repo / "docs-source" / "skills.md").read_text(encoding="utf-8")
+    page = (repo / "documentation" / "skills.html").read_text(encoding="utf-8")
+    md_rows = [line for line in md.splitlines() if line.startswith(f"| `{name}` |")]
+    html_rows = [
+        html.unescape(re.sub(r"<[^>]+>", "", row))
+        for row in re.findall(r"<tr>(.*?)</tr>", page, re.S)
+        if row.strip().startswith(f"<td><code>{name}</code></td>")
+    ]
+    return md_rows, html_rows
+
+
+@pytest.mark.parametrize("name", SKILL_NAMES)
+def test_the_skills_table_names_every_helper_a_skill_runs_unasked(name):
+    helpers = []
+    for rule in bash_rules(name, "${CLAUDE_SKILL_DIR}"):
+        words = rule.split(" ")
+        if words[0] != "python3" or len(words) < 2:
+            continue
+        helper = words[1].strip('"').rsplit("/", 1)[-1]
+        if len(words) > 2 and words[2] != "*":
+            helper += " " + words[2]
+        helpers.append(helper)
+    if not helpers:
+        return
+    if name == "docs-writer":
+        helpers.append("Any other Bash command asks")
+    for rows in table_rows(name):
+        flat = [row.replace("`", "") for row in rows]
+        assert any(all(h in row for h in helpers) for row in flat), (name, helpers)

@@ -247,7 +247,10 @@ def test_each_branch_of_a_stack_holds_the_one_below(sb):
     sb.git("checkout", "-q", "feat/12-b")
     run = sb.run("start", "build", "--stack", path)
     ends(run, 2, "Refused: feat/12-b does not hold feat/11-a, the branch below it.")
-    assert "merge feat/11-a into feat/12-b (never rebase)" in run.last
+    assert (
+        "merge feat/11-a into feat/12-b with python3 ~/.claude/skills/ship/"
+        "ship_stack.py update feat/12-b (never rebase)"
+    ) in run.last
 
 
 def test_a_stack_file_over_the_cap_is_refused(sb):
@@ -276,7 +279,8 @@ def test_the_stack_map_starts_one_fixer_per_pull_request(sb):
         "Fixes: Every item names its pull request. A fix pass starts one fixer "
         "per pull request, bottom-up and one after another: each fixes only its "
         "own pull request's items, on that branch, and the branch is merged into "
-        "the next pull request up before the next fixer starts; never rebased or "
+        "the next pull request up with ship_stack.py update <the branch above> "
+        "before the next fixer starts; never rebased or "
         "force pushed. A fix that changes more than 200 lines of one file gets "
         "its own fresh fixer."
     ) in text
