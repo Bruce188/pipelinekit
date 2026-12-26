@@ -46,7 +46,8 @@ printf '%s' "$HOOK_STDIN" | python3 "$(dirname "$(realpath "$0")")/../hooks/pr_m
 case $guard in
   0) ;;
   3) exit 1 ;;   # refused; the guard said why
-  *) echo "pre-push: open pull request check skipped: it could not run (exit $guard); the push goes on" >&2 ;;
+  *) echo "pre-push: open pull request check skipped: it could not run (exit $guard); the push goes on; run /kit [pre-push.pr-check-skipped]" >&2
+     kitlog error pre-push.pr-check-skipped "the check could not run (exit $guard)" ;;
 esac
 
 chain pre-push "$@" || exit $?

@@ -37,6 +37,9 @@ args = sys.argv[1:]
 base = args[args.index("--base") + 1]
 if mode in ("fail", "fail:" + base):
     sys.exit("error connecting to api.github.com")
+if mode == "escape":
+    sys.stderr.write("\x1b[31merror\x07 \x9b2J\n")
+    sys.exit(1)
 if mode == "slow":
     time.sleep(10)
 if mode == "garbage":
@@ -189,6 +192,8 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert "#7" in out and "feat/top" in out and "feat/base" in out
     assert "[pre-push.pr-merged-by-push]" in out
     assert "ALLOW_PR_MERGE_PUSH=1" in out
+    assert "undo the merge on feat/base (git branch -f feat/base origin/" in out
+    assert "then run ship_stack.py update feat/top" in out
     call = repo.calls()[0]
     assert call[:2] == ["pr", "list"]
     assert call[call.index("--repo") + 1] == "github.com/acme/widgets"
@@ -224,8 +229,9 @@ def test_a_head_commit_that_is_not_here_allows(repo, capsys):
     repo.prs(
         {"feat/base": [open_pr(7, "feat/top", "d" * 40), open_pr(8, "x", "not-a-sha")]}
     )
-    rc, _ = push(capsys, [ref("feat/base", repo.top)])
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
     assert rc == 0
+    assert out == ""
 
 
 def test_a_remote_that_is_not_github_is_not_checked(repo, capsys):
@@ -260,15 +266,32 @@ def test_gh_failing_lets_the_push_through_and_says_so(
     monkeypatch.setattr(guard, "TIMEOUT", 1)
     repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
     repo.mode(mode)
-    rc, out = push(capsys, [ref("feat/base", repo.top), ref("feat/other", repo.top)])
+    branches = ("feat/base", "feat/other", "feat/third")
+    rc, out = push(capsys, [ref(b, repo.top) for b in branches])
     assert rc == 0
     assert said in out
-    assert out.count("check skipped") == 2
-    assert "feat/base" in out and "feat/other" in out
-    assert len(repo.calls()) == 2
+    # gh fails the same way for every branch: asked once, one line names all
+    assert out.count("check skipped") == 1
+    assert "(feat/base, feat/other, feat/third not checked)" in out
+    assert len(repo.calls()) == 1
     assert [(e["kind"], e["rule"]) for e in repo.events()] == [
         ("error", "pre-push.pr-check-skipped")
-    ] * 2
+    ]
+
+
+def test_control_characters_from_gh_are_not_printed_or_logged(repo, capsys):
+    repo.mode("escape")
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == 0
+    assert "check skipped: gh failed: ?[31merror?" in out
+    logged = (repo.state / "events.jsonl").read_text()
+    assert [(e["kind"], e["rule"]) for e in repo.events()] == [
+        ("error", "pre-push.pr-check-skipped")
+    ]
+    for bad in ("\x1b", "\x07", "\x9b"):
+        assert bad not in out
+        assert bad not in "".join(e["reason"] for e in repo.events())
+    assert "\\u001b" not in logged
 
 
 def test_a_hit_still_refuses_when_a_later_branch_cannot_be_checked(repo, capsys):
@@ -301,9 +324,10 @@ def test_the_override_still_lets_a_hit_through_past_a_skipped_branch(
 
 def test_gh_missing_lets_the_push_through_and_says_so(repo, capsys, monkeypatch):
     monkeypatch.setenv("PATH", str(repo.work / "no-such-dir"))
-    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    rc, out = push(capsys, [ref("feat/base", repo.top), ref("feat/other", repo.top)])
     assert rc == 0
     assert "check skipped: gh is not installed" in out
+    assert out.count("check skipped") == 1 and "feat/base, feat/other" in out
     assert repo.events() == []
 
 
@@ -314,7 +338,10 @@ def test_a_crash_in_the_guard_fails_open(repo, capsys, monkeypatch):
     monkeypatch.setattr(guard, "open_prs", boom)
     rc, out = push(capsys, [ref("feat/base", repo.top)])
     assert rc == 0
-    assert "check skipped" in out
+    assert "check skipped: the check itself failed (RuntimeError)" in out
+    assert [(e["kind"], e["rule"]) for e in repo.events()] == [
+        ("error", "pre-push.pr-check-skipped")
+    ]
 
 
 def test_the_override_lets_it_through_and_is_logged(repo, capsys, monkeypatch):

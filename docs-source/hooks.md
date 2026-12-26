@@ -106,7 +106,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `pre-push.allow-main` | `pre-push` | override | `ALLOW_MAIN_PUSH=1` let such a push through |
 | `pre-push.pr-merged-by-push` | `pre-push` | block | The new tip of a pushed branch holds the head of an open pull request into it, so GitHub would close that pull request as merged |
 | `pre-push.allow-pr-merge` | `pre-push` | override | `ALLOW_PR_MERGE_PUSH=1` let such a push through |
-| `pre-push.pr-check-skipped` | `pre-push` | error | `gh` failed or did not answer, or a branch has more open pull requests into it than the check reads, or the check itself failed, so they were not all checked; the push goes on unless another pushed branch holds an open pull request's head |
+| `pre-push.pr-check-skipped` | `pre-push` | error | `gh` failed or did not answer, or a branch has more open pull requests into it than the check reads, or the check itself failed or could not run, so they were not all checked; the push goes on unless a branch checked before holds an open pull request's head |
 
 With `ask`, Claude Code prompts you instead of refusing. `warning, not logged` means the hook prints a warning and lets the commit or merge go on. `override` means a human-only variable let something through. `error` means the hook could not do its job: a guard hook then refuses the command or commit, while the session-start check, the file size check and the open pull request check of `pre-push` step aside and let it through.
 

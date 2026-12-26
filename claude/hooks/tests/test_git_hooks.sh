@@ -205,6 +205,17 @@ hub_base_back
 check "ALLOW_PR_MERGE_PUSH=1 allows" ok hub env ALLOW_PR_MERGE_PUSH=1 git -C "$P" push -q hub stack/top:stack/base
 check "log: pre-push.allow-pr-merge" ok logged pre-push override pre-push.allow-pr-merge
 hub_base_back
+# The guard cannot run (here: missing from a partial install): the push goes on,
+# the line says so with its rule id and /kit, and the log has it.
+mkdir -p "$TMP/kit/hooks"; cp -R "$KIT_HOOKS" "$TMP/kit/git-hooks"
+cp "$KIT_HOOKS/../hooks/kitlog.py" "$TMP/kit/hooks/"
+git -C "$P" config core.hooksPath "$TMP/kit/git-hooks"
+n=$(events)
+check "guard missing: push allowed" ok hub git -C "$P" push -q hub stack/top:stack/base
+check "guard missing: says the check could not run" ok grep -q 'check skipped: it could not run (exit 2); the push goes on; run /kit \[pre-push\.pr-check-skipped\]' "$TMP/last"
+check "guard missing: logged" ok sh -c "test \"\$(wc -l <'$LOG')\" -gt $n && tail -1 '$LOG' | grep -q '\"kind\":\"error\",\"rule\":\"pre-push.pr-check-skipped\"'"
+git -C "$P" config core.hooksPath "$KIT_HOOKS"
+hub_base_back
 git init -q --bare "$TMP/plain.git"
 n=$(wc -l <"$TMP/gh.argv")
 check "a remote that is not GitHub: allowed" ok hub git -C "$P" push -q "$TMP/plain.git" stack/top:stack/base

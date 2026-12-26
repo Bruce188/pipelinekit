@@ -17,8 +17,9 @@ a line saying so. gh is always given the host (--repo github.com/owner/name),
 and $GH_HOST is kept from it for a github.com remote. The check fails open:
 without gh, when gh fails or gives no answer within TIMEOUT seconds, or when a
 branch has more than LIMIT open pull requests into it, that branch is not
-checked and one line says so and why; the push goes on unless another pushed
-branch holds an open pull request's head. Human override:
+checked, nor are the branches after it (gh is not asked again), and one line
+says so and why; the push goes on unless a branch checked before holds an
+open pull request's head. Human override:
 ALLOW_PR_MERGE_PUSH=1, logged as an override. Exit 3 refuses; any other exit
 lets the push through. Stdlib only.
 """
@@ -46,6 +47,7 @@ OWNER_REPO = re.compile(rf"{PART}/{PART}")
 SCP = re.compile(r"(?:[^@/:]+@)?([^/:]+):(.*)")  # [user@]host:owner/repo.git
 OID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 NOT_PLAIN = re.compile(r"[^A-Za-z0-9._/+@-]")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class Skip(Exception):
@@ -159,8 +161,10 @@ def plain(text: object) -> str:
 
 
 def first_line(text: str) -> str:
+    """The first line of gh's message, control characters replaced."""
     lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
-    return " ".join((lines[0] if lines else "no message").split())[:200]
+    line = " ".join((lines[0] if lines else "no message").split())
+    return CONTROL.sub("?", line)[:200]
 
 
 def open_prs(repo: str, base: str) -> list[dict]:
@@ -250,6 +254,7 @@ def skipped(why: str, logged: bool = True, goes_on: bool = True) -> int:
 
 def check(argv: list[str], stdin: str) -> int:
     url = argv[1] if len(argv) > 1 else ""
+    remote = argv[0] if argv and argv[0] != url else ""
     refs = pushed(stdin)
     if not refs:
         return 0
@@ -259,12 +264,15 @@ def check(argv: list[str], stdin: str) -> int:
     if not repo:
         return 0
     hits, skips = [], []
-    for branch, tip in refs:
+    for i, (branch, tip) in enumerate(refs):
         try:
             prs = open_prs(repo, branch)
         except Skip as err:
-            skips.append(f"{err} ({plain(branch)} not checked)")
-            continue
+            # gh missing, failing or slow fails the same way for every branch
+            # left: one line names them all, and gh is not asked again.
+            left = ", ".join(plain(b) for b, _ in refs[i:])
+            skips.append(f"{err} ({left} not checked)")
+            break
         found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
         if not found and len(prs) >= LIMIT:
             skips.append(
@@ -272,8 +280,8 @@ def check(argv: list[str], stdin: str) -> int:
                 f"it and only the first {LIMIT} were read"
             )
         hits += found
-    # A branch that could not be checked is skipped on its own line; a hit on
-    # another branch still refuses.
+    # The branches that could not be checked are skipped on one line; a hit on
+    # a branch checked before still refuses.
     for why in skips:
         skipped(why, logged="not installed" not in why, goes_on=not hits)
     if not hits:
@@ -286,6 +294,7 @@ def check(argv: list[str], stdin: str) -> int:
             plain(branch),
         )
         what = f"pull request #{number} ({head} into {base})"
+        where = f"{plain(remote)}/{base}" if remote else "its remote copy"
         if override:
             print(
                 f"pre-push: ALLOW_PR_MERGE_PUSH=1: this push closes {what} as merged",
@@ -301,8 +310,10 @@ def check(argv: list[str], stdin: str) -> int:
             f"pre-push: push to {base} refused: its new tip holds the head of "
             f"open {what}, so GitHub would close it as merged. Bring a stack up "
             "to date by merging each base into the branch built on it "
-            f"(git merge {base} on {head}), never the other "
-            f"way round (humans: ALLOW_PR_MERGE_PUSH=1) [{RULE}]",
+            f"(git merge {base} on {head}), never the other way round: undo the "
+            f"merge on {base} (git branch -f {base} {where} when it holds no "
+            f"other work), then run ship_stack.py update {head} "
+            f"(humans: ALLOW_PR_MERGE_PUSH=1) [{RULE}]",
             file=sys.stderr,
         )
     if override:
