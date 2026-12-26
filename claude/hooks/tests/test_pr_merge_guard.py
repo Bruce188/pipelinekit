@@ -193,7 +193,7 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert "[pre-push.pr-merged-by-push]" in out
     assert "ALLOW_PR_MERGE_PUSH=1" in out
     assert "undo the merge on feat/base (git branch -f feat/base origin/" in out
-    assert "then run ship_stack.py update feat/top" in out
+    assert "python3 ~/.claude/skills/ship/ship_stack.py update feat/top" in out
     call = repo.calls()[0]
     assert call[:2] == ["pr", "list"]
     assert call[call.index("--repo") + 1] == "github.com/acme/widgets"

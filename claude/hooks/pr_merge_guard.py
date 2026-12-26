@@ -312,7 +312,8 @@ def check(argv: list[str], stdin: str) -> int:
             "to date by merging each base into the branch built on it "
             f"(git merge {base} on {head}), never the other way round: undo the "
             f"merge on {base} (git branch -f {base} {where} when it holds no "
-            f"other work), then run ship_stack.py update {head} "
+            "other work), then run python3 ~/.claude/skills/ship/ship_stack.py "
+            f"update {head} "
             f"(humans: ALLOW_PR_MERGE_PUSH=1) [{RULE}]",
             file=sys.stderr,
         )
