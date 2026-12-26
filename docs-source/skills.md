@@ -27,9 +27,9 @@ A skill's `allowed-tools` line lets Claude run the commands it names without a p
 
 | Skill | Runs without asking |
 |-------|---------------------|
-| `kit` | `python3 ~/.claude/skills/kit/check.py`, with any of its options; `python3 ~/.claude/skills/kit/update.py plan`, with nothing after it. `update.py apply` asks |
+| `kit` | `python3 ~/.claude/skills/kit/check.py`, with any of its options; `python3 ~/.claude/skills/kit/update.py plan` and `python3 ~/.claude/skills/kit/protect.py plan`, each with nothing after it. `update.py apply` and `protect.py apply` ask |
 | `ship` | `python3 ~/.claude/skills/ship/ship.py`, with any of its commands (`merge` included); `python3 ~/.claude/skills/ship/ship_stack.py update`, with any of its options; `python3 ~/.claude/skills/judge-loop/loop.py status` and `loop.py skip`, with any of their options; the judge loop's other commands ask |
-| `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands |
+| `judge-loop` | `python3 ~/.claude/skills/judge-loop/loop.py`, with any of its commands; `python3 ~/.claude/skills/ship/ship_stack.py update`, with any of its options, to merge a stack up in a fix pass |
 | `garden` | `python3 ~/.claude/skills/garden/garden.py scan` and `garden.py record`, with any of their options; `garden.py time` asks |
 | `docs-writer` | `python3 ~/.claude/skills/docs-writer/render.py`, `verify_toc.py` and `richness_check.py` in that folder, with any of their options; the `Read`, `Write`, `Edit`, `Glob` and `Grep` tools. Any other Bash command asks, the skill's tests too, which stay in the kit's checkout |
 
