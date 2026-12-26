@@ -485,7 +485,8 @@ def stack_fix_next(who, work):
     return (
         f"one fixer per pull request, bottom first: check out its branch, have "
         f"{who} {work}, then merge that branch into the next pull request up "
-        f"(never rebase) before the next fixer starts; then {BRIEF_WAVE}."
+        f"(python3 ~/.claude/skills/ship/ship_stack.py update <the branch above>; "
+        f"never rebase) before the next fixer starts; then {BRIEF_WAVE}."
     )
 
 

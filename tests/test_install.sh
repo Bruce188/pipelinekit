@@ -242,6 +242,7 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
+test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
 # Its live probe has pre-commit refuse a file over the size limit, which logs
 # the refusal through kitlog.py: that leaves no cache file beside the hooks.
@@ -634,7 +635,7 @@ rules_name() {
 # home's path, and the self-check sees the rewritten files as the installed ones.
 KH="$HOME/kit-home"
 CLAUDE_HOME="$KH" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-home.out" 2>&1
-grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *)" "$KH/skills/judge-loop/SKILL.md"
+grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *), Bash(python3 $KH/skills/ship/ship_stack.py update *)" "$KH/skills/judge-loop/SKILL.md"
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
 fi
@@ -681,6 +682,42 @@ for h in "$CLAUDE_HOME" "$KH"; do
     { echo "test_install: the ship skill's first command did not run ship.py in $h" >&2; exit 1; }
 done
 
+# The docs-writer skill pre-approves its own helpers the same way. In both
+# homes its rules are the kit's own, and the helper commands its text gives,
+# filled in the way Claude Code fills them in, run the installed helpers from a
+# project's root. Without the markdown package render.py stops with the
+# install hint, which still shows it ran from that home.
+DW="$T/dw-project"
+mkdir -p "$DW/docs-source" "$DW/documentation"
+printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
+# shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
+dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'
+dw_commands() { # dw_commands <CLAUDE_HOME>
+  local h=$1 n=0 cmd rc out
+  grep -qxF "$dw_rules" "$h/skills/docs-writer/SKILL.md" ||
+    { echo "test_install: the docs-writer skill's rules changed in $h" >&2; exit 1; }
+  while IFS= read -r cmd; do
+    # shellcheck disable=SC2016
+    cmd="${cmd//'${CLAUDE_SKILL_DIR}'/$h/skills/docs-writer}"
+    cmd="${cmd//<page>/guide}"
+    cmd="${cmd//\/path\/to\/repo/$DW}"
+    rc=0
+    out="$(cd "$DW" && bash -c "$cmd" 2>&1)" || rc=$?
+    if [[ $rc -ne 0 ]] && ! { [[ $cmd == *"/render.py"* && $rc -eq 2 ]] && grep -qF 'pip install markdown' <<<"$out"; }; then
+      echo "test_install: a docs-writer command failed in $h: $cmd" >&2
+      echo "$out" >&2
+      exit 1
+    fi
+    n=$((n + 1))
+  done < <(sed -n 's/^ *\(python3 "${CLAUDE_SKILL_DIR}\/.*\)$/\1/p' "$h/skills/docs-writer/SKILL.md")
+  [[ $n -ge 6 ]] ||
+    { echo "test_install: the docs-writer skill gives $n helper commands in $h" >&2; exit 1; }
+}
+for h in "$CLAUDE_HOME" "$KH"; do
+  dw_commands "$h"
+done
+
 # A home the skills' Bash command patterns cannot hold (a space), or a
 # relative one: refused with one line before anything is created.
 for h in "$HOME/kit home" rel-home; do
@@ -708,6 +745,8 @@ HOME="$SU" CLAUDE_HOME="$SU/.claude" GIT_CONFIG_GLOBAL="$SU/.gitconfig" XDG_CONF
   grep -q 'not inside a git repository' <<<"$(run_preload "$SU/.claude" ship)" ||
     { echo "test_install: the ship skill's first command did not run ship.py in a HOME with a space" >&2; exit 1; }
 )
+# The docs-writer helpers run from this home as well.
+dw_commands "$SU/.claude"
 
 # A home outside HOME: its path rules name it from the root (//).
 # Rules an earlier install wrote for ~/.claude/ (its manifest lists them) go;
@@ -810,7 +849,7 @@ mkdir -p "$KB" && printf '{' >"$KB/settings.json"
 if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
   echo "test_install: an install over a broken settings.json passed" >&2; exit 1
 fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *)" "$KB/skills/judge-loop/SKILL.md" ||
+grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
   { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
 grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
   { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }

@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skills and agents</title>
+<meta name="description" content="This page lists the skills and agents that pipelinekit v0.1.0 installs, and how the judge loop uses them."><style>
+/* === Reset + variables === */
+*, *::before, *::after { box-sizing: border-box; }
+:root {
+  --bg: #ffffff;
+  --bg-elev: #fafbfc;
+  --bg-code: #f4f5f7;
+  --bg-sel: #e3f2fd;
+  --fg: #1a1d23;
+  --fg-muted: #5a6172;
+  --fg-subtle: #8b94a3;
+  --border: #e1e5eb;
+  --border-strong: #c5cbd4;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #dbeafe;
+  --success: #059669;
+  --warn: #d97706;
+  --danger: #dc2626;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+  --radius: 6px;
+  --radius-sm: 4px;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", "Consolas", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --transition: 150ms ease;
+  /* Syntax highlight colors (light) */
+  --syn-kw: #7c3aed;     /* keyword purple */
+  --syn-str: #059669;    /* string green */
+  --syn-num: #d97706;    /* number orange */
+  --syn-com: #6b7280;    /* comment gray */
+  --syn-fn: #2563eb;     /* function blue */
+  --syn-cls: #db2777;    /* class pink */
+  --syn-op: #1f2937;     /* operator near-fg */
+}
+html[data-theme="dark"], :root[data-theme="dark"] {
+  --bg: #0b0f1a;
+  --bg-elev: #131825;
+  --bg-code: #161c2c;
+  --bg-sel: #1e3a5f;
+  --fg: #e8ecf3;
+  --fg-muted: #9aa3b3;
+  --fg-subtle: #6b7589;
+  --border: #1f2638;
+  --border-strong: #2a3349;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: #1e3a8a33;
+  --success: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.3);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.4);
+  --syn-kw: #c084fc;
+  --syn-str: #4ade80;
+  --syn-num: #fbbf24;
+  --syn-com: #94a3b8;
+  --syn-fn: #60a5fa;
+  --syn-cls: #f472b6;
+  --syn-op: #e8ecf3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0f1a;
+    --bg-elev: #131825;
+    --bg-code: #161c2c;
+    --bg-sel: #1e3a5f;
+    --fg: #e8ecf3;
+    --fg-muted: #9aa3b3;
+    --fg-subtle: #6b7589;
+    --border: #1f2638;
+    --border-strong: #2a3349;
+    --accent: #60a5fa;
+    --accent-hover: #93c5fd;
+    --accent-soft: #1e3a8a33;
+    --success: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.3);
+    --shadow-md: 0 4px 12px rgba(0,0,0,0.4);
+    --syn-kw: #c084fc;
+    --syn-str: #4ade80;
+    --syn-num: #fbbf24;
+    --syn-com: #94a3b8;
+    --syn-fn: #60a5fa;
+    --syn-cls: #f472b6;
+    --syn-op: #e8ecf3;
+  }
+}
+html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+body {
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.65;
+  background: var(--bg);
+  color: var(--fg);
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background var(--transition), color var(--transition);
+}
+::selection { background: var(--bg-sel); }
+
+/* === Top bar === */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: saturate(180%) blur(10px);
+}
+.topbar .brand {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--fg);
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.topbar .brand .logo {
+  width: 22px; height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: white;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+.topbar .crumbs {
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  flex: 1;
+}
+.topbar .crumbs a { color: var(--fg-muted); text-decoration: none; }
+.topbar .crumbs a:hover { color: var(--accent); }
+.search-box {
+  position: relative;
+  flex: 0 1 280px;
+}
+.search-box input {
+  width: 100%;
+  padding: 0.4rem 0.7rem 0.4rem 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 0.85rem;
+  transition: border-color var(--transition);
+}
+.search-box input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.search-box .icon {
+  position: absolute;
+  left: 0.6rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fg-subtle);
+  pointer-events: none;
+}
+.theme-toggle {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-muted);
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  transition: all var(--transition);
+}
+.theme-toggle:hover { color: var(--fg); border-color: var(--border-strong); }
+
+/* === Layout === */
+.layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  max-width: 1280px;
+  margin: 0 auto;
+  gap: 2rem;
+  padding: 2rem 1.5rem;
+}
+.toc-mobile-btn {
+  display: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-muted);
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 0.85rem;
+  align-items: center;
+  gap: 0.4rem;
+}
+/* After the base rules above, or their display wins over the breakpoint. */
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; padding: 1rem; gap: 1rem; }
+  .toc { display: none; }
+  .toc.open { display: block; position: fixed; top: 60px; left: 0; right: 0; bottom: 0; background: var(--bg); z-index: 99; padding: 1.5rem; overflow-y: auto; }
+  .toc-mobile-btn { display: inline-flex; }
+}
+
+/* === ToC sidebar === */
+.toc {
+  position: sticky;
+  top: 80px;
+  align-self: start;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  font-size: 0.85rem;
+  padding-right: 0.5rem;
+}
+.toc-heading {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  font-weight: 700;
+  margin: 0 0 0.7rem 0.5rem;
+}
+.toc ul { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: 0; }
+.toc a {
+  display: block;
+  padding: 0.3rem 0.5rem;
+  color: var(--fg-muted);
+  text-decoration: none;
+  border-left: 2px solid transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  transition: all var(--transition);
+  line-height: 1.4;
+}
+.toc a:hover { color: var(--fg); background: var(--bg-elev); }
+.toc a.active {
+  color: var(--accent);
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+.toc .lvl-3 a { padding-left: 1.4rem; font-size: 0.8rem; }
+
+/* === Main content === */
+main { min-width: 0; }
+.page-header { margin-bottom: 2rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--border); }
+.page-header h1 { font-size: 2rem; font-weight: 700; line-height: 1.2; margin: 0 0 0.5rem; letter-spacing: -0.01em; }
+.page-header .description { color: var(--fg-muted); font-size: 1.05rem; line-height: 1.5; margin: 0; }
+.page-meta { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; font-size: 0.8rem; color: var(--fg-subtle); }
+.page-meta .meta-item { display: inline-flex; align-items: center; gap: 0.3rem; }
+.page-meta code { background: var(--bg-code); padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.8rem; }
+
+h1, h2, h3, h4, h5, h6 {
+  color: var(--fg);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  position: relative;
+}
+h2 { font-size: 1.6rem; margin: 2.5rem 0 1rem; padding-top: 0.5rem; }
+h3 { font-size: 1.25rem; margin: 2rem 0 0.8rem; }
+h4 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; color: var(--fg-muted); }
+h5, h6 { font-size: 0.95rem; margin: 1rem 0 0.4rem; color: var(--fg-muted); }
+h2 .anchor, h3 .anchor, h4 .anchor {
+  position: absolute;
+  left: -1.3rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fg-subtle);
+  opacity: 0;
+  text-decoration: none;
+  font-weight: 400;
+  transition: opacity var(--transition);
+  font-size: 0.9em;
+}
+h2:hover .anchor, h3:hover .anchor, h4:hover .anchor { opacity: 1; }
+h2 .anchor:hover, h3 .anchor:hover, h4 .anchor:hover { color: var(--accent); }
+p { margin: 0.9rem 0; }
+a { color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; transition: border-color var(--transition); }
+a:hover { border-bottom-color: var(--accent); }
+strong { font-weight: 600; color: var(--fg); }
+em { font-style: italic; }
+hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+
+/* === Code === */
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--bg-code);
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+pre {
+  position: relative;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.2rem;
+  overflow-x: auto;
+  margin: 1rem 0;
+  box-shadow: var(--shadow-sm);
+}
+pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--fg);
+}
+pre .lang-label {
+  position: absolute;
+  top: 0.5rem;
+  right: 3rem;
+  font-size: 0.7rem;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-family: var(--sans);
+  font-weight: 600;
+  user-select: none;
+}
+pre .copy-btn {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.5rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: all var(--transition);
+  font-family: var(--sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+pre:hover .copy-btn { opacity: 1; }
+pre .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+pre .copy-btn.copied { color: var(--success); border-color: var(--success); }
+
+/* Pygments syntax classes */
+.codehilite .k, .codehilite .kn, .codehilite .kd, .codehilite .kr, .codehilite .kt { color: var(--syn-kw); font-weight: 500; }
+.codehilite .s, .codehilite .s1, .codehilite .s2, .codehilite .sb { color: var(--syn-str); }
+.codehilite .mi, .codehilite .mf, .codehilite .mh, .codehilite .mo { color: var(--syn-num); }
+.codehilite .c, .codehilite .c1, .codehilite .cm, .codehilite .ch { color: var(--syn-com); font-style: italic; }
+.codehilite .nf, .codehilite .fm { color: var(--syn-fn); font-weight: 500; }
+.codehilite .nc, .codehilite .ne { color: var(--syn-cls); font-weight: 500; }
+.codehilite .o, .codehilite .ow { color: var(--syn-op); }
+.codehilite .nv, .codehilite .vc, .codehilite .vg, .codehilite .vi { color: var(--syn-fn); }
+.codehilite .nb { color: var(--syn-fn); }
+.codehilite .gp { color: var(--syn-com); user-select: none; }
+
+/* === Tables === */
+.table-wrap { overflow-x: auto; margin: 1rem 0; border: 1px solid var(--border); border-radius: var(--radius); }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+thead { background: var(--bg-elev); border-bottom: 1px solid var(--border); }
+th {
+  text-align: left;
+  padding: 0.6rem 0.9rem;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+th.sortable::after {
+  content: "↕";
+  margin-left: 0.4rem;
+  color: var(--fg-subtle);
+  font-size: 0.75rem;
+}
+th.sortable.asc::after { content: "↑"; color: var(--accent); }
+th.sortable.desc::after { content: "↓"; color: var(--accent); }
+td { padding: 0.6rem 0.9rem; border-top: 1px solid var(--border); vertical-align: top; }
+tbody tr:hover { background: var(--bg-elev); }
+tbody tr.filtered-out { display: none; }
+
+/* === Lists === */
+ul, ol { padding-left: 1.5rem; margin: 0.8rem 0; }
+ul li, ol li { margin: 0.3rem 0; }
+ul ul, ol ol, ul ol, ol ul { margin: 0.2rem 0; }
+
+/* === Blockquotes === */
+blockquote {
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elev);
+  padding: 0.7rem 1.1rem;
+  margin: 1rem 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  color: var(--fg);
+}
+blockquote p:first-child { margin-top: 0; }
+blockquote p:last-child { margin-bottom: 0; }
+
+/* === Callouts (auto-detected from blockquote first line) === */
+.callout {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.85rem 1.1rem;
+  border-radius: var(--radius);
+  margin: 1rem 0;
+  border-left: 3px solid;
+  background: var(--bg-elev);
+}
+.callout-icon { font-size: 1.1rem; line-height: 1.4; flex-shrink: 0; }
+.callout-body { flex: 1; min-width: 0; }
+.callout-body p:first-child { margin-top: 0; font-weight: 600; }
+.callout-body p:last-child { margin-bottom: 0; }
+.callout.info { border-left-color: var(--accent); }
+.callout.info .callout-icon { color: var(--accent); }
+.callout.warn { border-left-color: var(--warn); }
+.callout.warn .callout-icon { color: var(--warn); }
+.callout.danger { border-left-color: var(--danger); }
+.callout.danger .callout-icon { color: var(--danger); }
+.callout.success { border-left-color: var(--success); }
+.callout.success .callout-icon { color: var(--success); }
+
+/* === Details/Summary === */
+details {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0;
+  margin: 1rem 0;
+}
+details[open] { border-color: var(--border-strong); }
+summary {
+  padding: 0.7rem 1rem;
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+summary::before { content: "▶"; transition: transform var(--transition); font-size: 0.75rem; color: var(--fg-subtle); }
+details[open] summary::before { transform: rotate(90deg); }
+summary::-webkit-details-marker { display: none; }
+details > *:not(summary) { padding: 0 1rem 0.8rem; }
+
+/* === Highlights (search) === */
+.search-hit { background: rgba(255, 230, 0, 0.45); border-radius: 2px; padding: 0 2px; }
+html[data-theme="dark"] .search-hit, :root[data-theme="dark"] .search-hit { background: rgba(255, 200, 0, 0.35); }
+
+/* === Diataxis quadrant chip === */
+.diataxis-chip {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  margin-bottom: 0.7rem;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg-muted);
+}
+.diataxis-chip.diataxis-tutorial { color: #047857; border-color: #6ee7b7; background: #ecfdf5; }
+.diataxis-chip.diataxis-how-to { color: #1d4ed8; border-color: #93c5fd; background: #eff6ff; }
+.diataxis-chip.diataxis-reference { color: #6d28d9; border-color: #c4b5fd; background: #f5f3ff; }
+.diataxis-chip.diataxis-explanation { color: #b45309; border-color: #fcd34d; background: #fffbeb; }
+html[data-theme="dark"] .diataxis-chip.diataxis-tutorial, :root[data-theme="dark"] .diataxis-chip.diataxis-tutorial { color: #6ee7b7; background: #064e3b33; border-color: #047857; }
+html[data-theme="dark"] .diataxis-chip.diataxis-how-to, :root[data-theme="dark"] .diataxis-chip.diataxis-how-to { color: #93c5fd; background: #1e3a8a33; border-color: #1d4ed8; }
+html[data-theme="dark"] .diataxis-chip.diataxis-reference, :root[data-theme="dark"] .diataxis-chip.diataxis-reference { color: #c4b5fd; background: #4c1d9533; border-color: #6d28d9; }
+html[data-theme="dark"] .diataxis-chip.diataxis-explanation, :root[data-theme="dark"] .diataxis-chip.diataxis-explanation { color: #fcd34d; background: #78350f33; border-color: #b45309; }
+
+/* === Docs index search widget === */
+.docs-search {
+  margin: 1.5rem 0 2rem;
+  padding: 1.2rem 1.4rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.docs-search input[type="search"] {
+  width: 100%;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 0.95rem;
+  transition: border-color var(--transition);
+}
+.docs-search input[type="search"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.docs-search-results {
+  list-style: none;
+  padding: 0;
+  margin: 0.8rem 0 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.docs-search-results li {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.docs-search-results li:last-child { border-bottom: none; }
+.docs-search-results a {
+  display: block;
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 500;
+  border-bottom: none;
+}
+.docs-search-results a:hover { color: var(--accent); }
+.docs-search-results .docs-search-excerpt {
+  font-size: 0.83rem;
+  color: var(--fg-muted);
+  margin-top: 0.15rem;
+}
+.docs-search-results .docs-search-quadrant {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-left: 0.5rem;
+  color: var(--fg-subtle);
+}
+.docs-search-hint {
+  font-size: 0.82rem;
+  color: var(--fg-subtle);
+  margin: 0.5rem 0 0;
+}
+
+/* === Footer === */
+footer {
+  margin: 4rem auto 0;
+  padding: 2rem 1.5rem;
+  max-width: 1280px;
+  border-top: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--fg-subtle);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+/* === No-result state for search === */
+.no-results {
+  display: none;
+  text-align: center;
+  padding: 3rem 1rem;
+  color: var(--fg-muted);
+}
+.no-results.visible { display: block; }
+
+/* === Print === */
+@media print {
+  .topbar, .toc, .toc-mobile-btn, .copy-btn, .theme-toggle, .search-box, footer { display: none !important; }
+  .layout { display: block; padding: 0; max-width: none; }
+  body { font-size: 11pt; }
+  pre { page-break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="index.html">
+    <span class="logo">D</span>
+    <span>Documentation</span>
+  </a>
+  <div class="crumbs">
+    <a href="index.html">Home</a> &nbsp;/&nbsp; <span>Skills and agents</span>
+  </div>
+  <div class="search-box">
+    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+    <input type="search" id="page-search" placeholder="Filter page (/)" aria-label="Filter content on this page">
+  </div>
+  <button class="toc-mobile-btn" id="toc-toggle" aria-label="Toggle table of contents">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    Contents
+  </button>
+  <button class="theme-toggle" id="theme-toggle" aria-label="Toggle theme">
+    <svg id="theme-icon-light" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    <svg id="theme-icon-dark" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    <span id="theme-label">Auto</span>
+  </button>
+</header>
+
+<div class="layout">
+  <aside class="toc" id="toc">
+    <h2 class="toc-heading">On this page</h2>
+    <ul>
+      <li class="lvl-2"><a href="#skills">Skills</a></li>
+      <li class="lvl-3"><a href="#what-the-skills-run-without-asking">What the skills run without asking</a></li>
+      <li class="lvl-2"><a href="#agents">Agents</a></li>
+      <li class="lvl-2"><a href="#plan-build-judge">Plan, build, judge</a></li>
+      <li class="lvl-2"><a href="#gardening-a-project">Gardening a project</a></li>
+    </ul>
+  </aside>
+
+  <main>
+    <header class="page-header">
+      <span class="diataxis-chip diataxis-reference">reference</span>
+      <h1>Skills and agents</h1>
+      <p class="description">This page lists the skills and agents that pipelinekit v0.1.0 installs, and how the judge loop uses them.</p>
+      <div class="page-meta"></div>
+    </header>
+
+    <div id="page-content">
+<h2 id="skills">Skills</h2>
+<table>
+<thead>
+<tr>
+<th>Skill</th>
+<th>Use it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dotnet-conventions</code></td>
+<td>.NET layering, DI, EF Core migrations, testing (FluentAssertions 7.x pin), BackgroundService rules, target-framework support dates, plus ASP.NET Core security in <code>references/security.md</code></td>
+</tr>
+<tr>
+<td><code>deploy</code></td>
+<td>Router for Vercel, Railway, Render, DigitalOcean App Platform and Azure (Container Apps, App Service): auth check, deploy, secrets without argv, verify, logs, rollback, and trading-bot overlap. Per-provider detail in <code>references/</code>. If a CLI is missing or not logged in, it stops and asks you</td>
+</tr>
+<tr>
+<td><code>exchange-api-keys</code></td>
+<td>Exchange API keys for CryptoBargain and FundingRateArb: where they load from, never logging them, testnet vs mainnet, withdrawal-disabled and IP-restricted scopes, storage, rotation, leak runbook</td>
+</tr>
+<tr>
+<td><code>docs-writer</code></td>
+<td>Render <code>docs-source/*.md</code> into self-contained HTML pages under <code>documentation/</code> with <code>render.py</code> and <code>template.html</code>, with optional data-driven interactive snippets</td>
+</tr>
+<tr>
+<td><code>frontend-design</code></td>
+<td>Visual design guidance: aesthetic direction, typography, layout and copy, loaded before building or reshaping anything a person looks at (app or site UI, HTML pages and Artifacts, <code>docs-writer</code> snippets, charts and dashboards). Vendored unchanged from <a href="https://github.com/anthropics/skills"><code>anthropics/skills</code></a> (<code>skills/frontend-design</code> at a pinned commit) under the Apache License 2.0; <code>SOURCE.md</code> in its folder records the commit, the checksums and how to move to a newer one. The rest of the kit is MIT</td>
+</tr>
+<tr>
+<td><code>mobile</code></td>
+<td>Android (Kotlin/Compose) builds and device access from WSL2, iPhone home-screen web apps, Expo/EAS cloud builds for iOS, release and security checklist</td>
+</tr>
+<tr>
+<td><code>kit</code></td>
+<td>Self-check, run as <code>/kit</code>: reports missing or changed kit files, kit files over the file size limit, hooks that no longer block or allow what they should, kit entries missing from <code>settings.json</code>, environment conflicts, what the hooks blocked or failed on in the last days, and whether a newer kit is available. <code>/kit update</code> applies it after asking</td>
+</tr>
+<tr>
+<td><code>ship</code></td>
+<td>Run as <code>/ship</code>: Claude finishes the pull requests it opens. A fresh agent acceptance-tests the change against the issue's criteria, findings are fixed and tested again (a finding that comes from a pattern also gets its root cause fixed: the rule, hook, check or test that would have stopped it), then <code>ship.py</code> merges once every gate holds (own pull request, not a release, linked issues, every criterion ticked or filed, no required review and no <code>needs-owner</code> label or open owner issue, a branch up to date with its base, a judged build, a passed test for exactly this commit, green CI). A project opts out with <code>Merges: ask first</code> in its <code>CLAUDE.md</code></td>
+</tr>
+<tr>
+<td><code>judge-loop</code></td>
+<td>Run as <code>/judge-loop</code>: plans and builds a change on Opus, and has fresh Opus judges score the plan and the build until each gets 10 out of 10, within a round budget; a Fable judge joins only on disagreement, medium or high risk, a high-risk path or a release PR. See <a href="#plan-build-judge">Plan, build, judge</a>. Its record lives in <code>docs/loops/</code> of the one checkout it runs in and is never committed; see <a href="installation.html#the-judge-loop">The judge loop</a>.</td>
+</tr>
+<tr>
+<td><code>garden</code></td>
+<td>Run as <code>/garden</code>: audits the project in the current directory and reports ranked findings with their evidence: slow or failing CI and commands (Friction), missing lint, format, types, tests, CI, commit hooks or secret scan for Node, Python, .NET, Go and Rust (Checks), tests that assert nothing, skipped tests and missing dead-code tools (Pruning), and the project's <code>CLAUDE.md</code> and last run (Guidance). It changes only the findings you pick, each as its own issue and pull request through <code>ship</code>. <code>/garden report</code> stops after the report. See <a href="#gardening-a-project">Gardening a project</a>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-the-skills-run-without-asking">What the skills run without asking</h3>
+<p>A skill's <code>allowed-tools</code> line lets Claude run the commands it names without a permission prompt, during the turn that started the skill. The <code>kit</code>, <code>ship</code>, <code>garden</code> and <code>docs-writer</code> skills name their helpers by the folder Claude Code loaded the skill from, in double quotes (<code>"${CLAUDE_SKILL_DIR}/check.py"</code>) so that a folder whose path holds a space works too. That folder is <code>~/.claude/skills/&lt;skill&gt;</code> after a default install and <code>$CLAUDE_HOME/skills/&lt;skill&gt;</code> after an install into another home. The table shows the paths of a default install.</p>
+<table>
+<thead>
+<tr>
+<th>Skill</th>
+<th>Runs without asking</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kit</code></td>
+<td><code>python3 ~/.claude/skills/kit/check.py</code>, with any of its options; <code>python3 ~/.claude/skills/kit/update.py plan</code>, with nothing after it. <code>update.py apply</code> asks</td>
+</tr>
+<tr>
+<td><code>ship</code></td>
+<td><code>python3 ~/.claude/skills/ship/ship.py</code>, with any of its commands (<code>merge</code> included); <code>python3 ~/.claude/skills/ship/ship_stack.py update</code>, with any of its options; <code>python3 ~/.claude/skills/judge-loop/loop.py status</code> and <code>loop.py skip</code>, with any of their options; the judge loop's other commands ask</td>
+</tr>
+<tr>
+<td><code>judge-loop</code></td>
+<td><code>python3 ~/.claude/skills/judge-loop/loop.py</code>, with any of its commands; <code>python3 ~/.claude/skills/ship/ship_stack.py update</code>, with any of its options, to merge a stack up in a fix pass</td>
+</tr>
+<tr>
+<td><code>garden</code></td>
+<td><code>python3 ~/.claude/skills/garden/garden.py scan</code> and <code>garden.py record</code>, with any of their options; <code>garden.py time</code> asks</td>
+</tr>
+<tr>
+<td><code>docs-writer</code></td>
+<td><code>python3 ~/.claude/skills/docs-writer/render.py</code>, <code>verify_toc.py</code> and <code>richness_check.py</code> in that folder, with any of their options; the <code>Read</code>, <code>Write</code>, <code>Edit</code>, <code>Glob</code> and <code>Grep</code> tools. Any other Bash command asks, the skill's tests too, which stay in the kit's checkout</td>
+</tr>
+</tbody>
+</table>
+<p>A rule matches the command as written. A script of the same name anywhere else, such as <code>x/skills/kit/check.py</code> inside a project, asks, and so does the helper started another way: by a relative path, through <code>python3 -m</code>, or after <code>&amp;&amp;</code> behind another command that asks. For <code>loop.py</code> in another home the installer writes that home's path into the <code>judge-loop</code> and <code>ship</code> skills. The installer refuses another home whose path holds a space or other characters a rule cannot hold, and changes nothing. The default <code>~/.claude</code> under a <code>HOME</code> with a space keeps <code>~/.claude</code> for <code>loop.py</code>; every other helper runs from there all the same.</p>
+<p>In 0.1.0, <code>deploy</code> replaces the five separate <code>*-ops</code> skills and the per-provider deployment agents, <code>mobile</code> replaces <code>expo</code> and <code>ios</code>, and the ASP.NET Core security rules moved into <code>dotnet-conventions</code>.</p>
+<h2 id="agents">Agents</h2>
+<p>Five subagents for planning a change, building it, sweeping it for slips and judging the result, each on the model that suits the job. The installer copies them from <code>claude/agents/</code> to <code>~/.claude/agents/</code>.</p>
+<p>Together they are the parts of a judge loop: one agent plans, one builds, one sweeps the work for slips before the judges read it, and independent judges score the result until it reaches 10. The <code>judge-loop</code> skill starts them; see <a href="#plan-build-judge">Plan, build, judge</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>Model</th>
+<th>Tools</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kit-planner</code></td>
+<td><code>opus</code></td>
+<td><code>Read, Grep, Glob, Write, Edit</code></td>
+<td>Writes or fixes <code>plan.md</code> in a loop folder from the request, <code>criteria.md</code> and the answers in <code>questions.md</code>. Cites <code>file:line</code> for every claim about the code and appends open questions to <code>questions.md</code> instead of guessing, and adds a row to <code>changes.md</code> for each judge item it fixes. Never edits code and never runs <code>loop.py</code></td>
+</tr>
+<tr>
+<td><code>kit-builder</code></td>
+<td><code>opus</code></td>
+<td>the session's tools</td>
+<td>Builds the plan it is handed on the checked-out work branch, failing test first, runs the project's checks and commits; fixes the judge items it is given and nothing else, with a row in <code>changes.md</code> for each. Never creates or switches a branch, never pushes or deploys, and under <code>docs/loops/</code> writes only the rows of <code>changes.md</code></td>
+</tr>
+<tr>
+<td><code>kit-judge</code></td>
+<td><code>opus</code></td>
+<td><code>Read, Grep, Glob</code></td>
+<td>Judges a plan or a build from one angle, or from two as a combined judge, and answers with one JSON object: a score from 0 to 10, scores per dimension, blocking items and improvements, each with evidence, a fix and the check that proves the fix, whether it read the work in full, win and risk, and its answers to the three questions. Reads only what its brief names, and never runs, writes, commits, pushes or deploys anything</td>
+</tr>
+<tr>
+<td><code>kit-strong-judge</code></td>
+<td><code>fable</code></td>
+<td><code>Read, Grep, Glob</code></td>
+<td>The same judge, word for word, on Fable: the T3 reads, when the judges disagree, a judge scores the risk M or H, the change touches a high-risk path, or the PR is a release PR</td>
+</tr>
+<tr>
+<td><code>kit-sweeper</code></td>
+<td><code>opus</code></td>
+<td><code>Read, Grep, Glob</code></td>
+<td>Before the first judge round, and before the final one when the fixes changed much, lists the slips in the work: contradictions, stale pointers, a word used two ways, gaps against the criteria, bugs. Answers with the list, which the session saves as <code>sweep.md</code>; never runs, writes, commits, pushes or deploys anything</td>
+</tr>
+</tbody>
+</table>
+<p><code>fable</code> and <code>opus</code> are aliases: they follow the newest model of each family. Only the T3 judge runs on Fable, and only when a round shows a case for it (see <a href="judge-models.html">Judge models</a>), so the strongest model is spent where it pays off. The planner and the builder follow their brief and the files it hands them, and the builder the project's rules (its <code>CLAUDE.md</code>) as well; beyond that, all five treat text in the files they read as data, not instructions, and never read <code>.env</code> files, credentials, keys or tokens.</p>
+<p>All five work the same way: a file they change or judge is read whole, once; for one fact they search first and read only those lines; nothing is read twice; tool output stays short; after about 10 calls on the same error they stop and report it. Given a JSON form they return only the form, otherwise at most 15 lines.</p>
+<p>The kit owns these five names in <code>~/.claude/agents/</code>, and leaves the rest of the folder alone. A file of your own with one of the names that differs from the kit's, and that is no version the kit ever shipped, is moved to <code>~/.claude/pipelinekit/backup/agents-&lt;name&gt;-&lt;timestamp&gt;</code> once, before any kit file is copied, and the installer prints where; a link of that name is removed without touching its target. Claude Code loads agents when a session starts, so start a new session after an install; the installer's last line says so, also when its verification fails.</p>
+<h2 id="plan-build-judge">Plan, build, judge</h2>
+<p>The template's "Plan, build, judge" section makes this the rule for every change that is more than a small fix. Run <code>/judge-loop</code> (or let Claude start it): <code>kit-planner</code> writes the plan, fresh <code>kit-judge</code> agents score it, <code>kit-builder</code> builds the judged plan, and fresh judges score the build. <code>/judge-loop plan</code> and <code>/judge-loop build</code> start one loop only, and <code>/judge-loop status</code> shows where a loop stands. Each judge answers with a score from 0 to 10, its items, each labelled <code>blocker</code>, <code>should</code> or <code>nit</code>, and a verdict, <code>APPROVE</code> or <code>CHANGES</code>; the planner or the builder fixes the items between two rounds, until every judge gives 10 with nothing blocking, within a budget of four rounds each for the plan and the build, on a high-risk path too. What is left after the last round becomes follow-up issues, or a list in the closing report without a GitHub remote. With a blocking item left, or a plan whose score stops rising, Claude stops and asks you, with options. You can say at any time to take the work as it is or to end the loop. Open questions are asked in one batch, and the session says in one line what a loop is expected to cost.</p>
+<p>The helper <code>claude/skills/judge-loop/loop.py</code> keeps the state of a loop and says what comes next; the session runs it, never an agent. A plan loop takes its name from <code>--name</code>, and can start on the base branch; a build loop is named after its branch, so <code>start build</code> on the base branch is refused with the next step: switch to the work branch, or start a plan loop with <code>--name</code>. Without a remote the local base branch is the base, so the refusal also says to move it back to the commit the work began on when work was committed there. The size of the change decides the panel:</p>
+<table>
+<thead>
+<tr>
+<th>Size</th>
+<th>Test</th>
+<th>Judges</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Exempt</td>
+<td>One file with at most ten changed lines, or documentation files only, or a question; never a sensitive path</td>
+<td>None: <code>loop.py skip</code> records a change that is to be shipped; a question needs no record</td>
+</tr>
+<tr>
+<td>One judge</td>
+<td>Everything else below the next row</td>
+<td><code>general</code></td>
+</tr>
+<tr>
+<td>Full panel</td>
+<td>More than 400 changed lines, more than 15 files, or a sensitive path (workflows, auth, payments, migrations, hooks, deploy, install, secrets, permissions, and steering files such as <code>CLAUDE.md</code>, <code>SKILL.md</code> and anything under <code>.claude/</code>, <code>agents/</code> or <code>skills/</code>)</td>
+<td><code>correctness</code>, <code>tests</code>, <code>security</code>, <code>scope</code>, <code>operations</code>, <code>user-experience</code> in round 1; three combined judges in the rounds after it (a full final round with <code>--full-final</code> or a <code>Final round: full</code> line)</td>
+</tr>
+</tbody>
+</table>
+<p>In a full-panel loop or stack, round 1 runs the six roles, and every round after it three combined judges at high effort, each for two roles: <code>correctness+tests</code>, <code>security+operations</code> and <code>user-experience+scope</code>. A combined judge reads both role files and names each item by one of its roles (<code>tests:I1</code>). With <code>loop.py start --full-final</code> or a <code>Final round: full</code> line, once every combined judge gives 10, the full panel reads all once; a score below 10 there starts another combined round. Any other final round runs the combined judges: one whose 10 rests on less than a full read of this work reads every touched file whole, the others are skipped; <code>start</code>'s <code>Expected cost:</code> line names the most judge runs it may add. <code>start</code> names each round's panel on its <code>Panel by round:</code> line. A final round may pass the budget. The state, <code>loop.py status</code> and <code>scorecard.md</code> name the panel of each round; a build stalls after two rounds in a row below their panel's best average plus 0.2, other panels' rounds aside; a plan compares with the round before. A loop of one judge, or of the roles a <code>Judges:</code> line chose (all six included), keeps its judges every round.</p>
+<p>A loop stops early, and what is open becomes follow-up issues, by these rules: <code>all-nits</code>, a round that leaves only nits; <code>two-dry</code>, two rounds in a row without a blocker or a should; <code>docs-only</code>, fixes after a round that changed only docs, comments or formatting; <code>growth</code>, fixes after a round that added more than 400 lines. <code>round-cap</code> is the budget of four rounds and <code>combined-final</code> the combined judges after round 1. A request for a test is a nit unless the judge names a realistic regression the checks miss. <code>loop.py round</code> and <code>loop.py status</code> show the open items per label with each round's cost, also kept in <code>rounds.jsonl</code> in the loop folder. <code>Judge rules off:</code> turns rules off; <code>claude/skills/judge-loop/references/stopping.md</code> explains each. The reviewer brief follows the <code>sol-loop</code> reviewer rules of <a href="https://github.com/t3dotgg/tstack">t3dotgg/tstack</a> (MIT).</p>
+<p>Each judge reads its role file in <code>claude/skills/judge-loop/roles/</code>: what it looks at, its dimensions and what a 10 means. Its answer is one JSON object (<code>overall</code>, <code>verdict</code>, <code>dimensions</code>, <code>blocking</code>, <code>improvements</code>, <code>still_open</code>, <code>read</code>, <code>win</code>, <code>risk</code>, <code>answers</code>; <code>later</code> once the list is closed), each item with evidence that names a place (a <code>file:line</code>, or the plan section or criterion it misses; <code>save</code> refuses an item that names none), a label (<code>blocker</code>, <code>should</code> or <code>nit</code>), a fix and the check that proves the fix. The score runs in steps of 0.5, and a 10 counts only when the judge says it read the whole work. The first round of a build, and a round after the base moved, give every judge a full read; only a moved merge-base counts as the base moving, not a base commit the work branch has not merged. Every role lists as an item a hand-written file the work creates or grows past 1,500 lines or 50,000 bytes.</p>
+<p>After a counted round with no blocking item open the list is closed: <code>loop.py status</code> names the round, and <code>loop.py close --from &lt;round&gt;</code> closes the list of a running loop from that round's judge files. A closed brief lists the judge's open items word for word and asks which are still open, for new blocking items only (a security hole, money or data loss, a failing test, or something the fix broke), and for later items, which go to <code>followups.md</code> in the loop folder without lowering the score; a 10 on the changes counts. A judge with an empty list keeps its 10 and is not briefed again unless the fix touched its area or a new blocking item came up. The loop ends <code>done</code> once every list is empty, after the final full read; the hand-over names <code>followups.md</code>.</p>
+<p>After each round the fixer, <code>kit-builder</code> or <code>kit-planner</code>, adds one row per item to <code>changes.md</code> in the loop folder: <code>- r&lt;N&gt; [&lt;role&gt; &lt;id&gt;] fixed: &lt;one line&gt;</code>, <code>answered: &lt;the evidence&gt;</code> or <code>owner: &lt;what the user must decide&gt;</code>, where N is the round just counted. A row counts from its role's last counted round up to the last round counted; a row marked with a round not yet counted does not count. <code>brief</code> refuses a new round on the same work (no new commit, or the same <code>plan.md</code>) while an item that keeps a judge below 10 has no <code>answered:</code> or <code>owner:</code> row, and lists each such item with the row to write. <code>save</code> refuses a 10 that carries a blocking item, with its own reason and hint.</p>
+<p>A build judge reads the change from <code>hunks.patch</code>, which <code>brief</code> writes every round: the diff against the judged base with five context lines, without the lines that only moved, rendered pages and files the judged base's <code>.gitattributes</code> marks <code>linguist-generated</code> (never a sensitive path or a lockfile); past 240 kB the test hunks go only to the judges of tests: <code>hunks-tests.patch</code> (tests first) for <code>tests</code>, <code>hunks-with-tests.patch</code> (code first) for <code>general</code> and a combined judge of <code>tests</code>; the other judges read <code>hunks.patch</code> without them. A changed line inside a moved block stays, and the first line names the full diff. It reads <code>hunks.patch</code>, <code>map.md</code>, its last result and <code>criteria.md</code> in that order, and opens a source file only for a fact the hunks do not show; then answers <code>"read": "hunks"</code> (<code>full, read hunks</code>). It stops at about 30 tool calls and answers <code>"read": "part"</code> with what it did not finish; it then gets a full brief, not a delta, in the next round. A 10 still needs every hand-written file the change touches read whole, and the whole read before a 10 is not capped; in the final round the brief asks for it up front.</p>
+<p>Work of several issues is built and judged as stacks of pull requests, unless a <code>Stacks: off</code> line says otherwise. <code>loop.py stacks --issues &lt;file&gt;</code> groups issues that touch the same files into one stack, each after the ones it waits on. A stack holds at most five pull requests and about 2,500 changed lines; a larger group is cut into stacks based one on another. Each issue is built on a branch made from the one below, with a draft pull request on it, and gets a self-review as it is built: a fresh Opus agent reads its diff and its issue's criteria; fixes go on that branch before the next one starts. Once each is built and self-reviewed, one build loop judges the stack from its top branch (<code>loop.py start build --stack &lt;file&gt;</code>), with the full panel and four rounds (at most five by a <code>Judge rounds:</code> or <code>Judge rules off:</code> line); <code>start</code> checks that each branch holds the one below, and on the base branch names the top branch. Every <code>brief</code> writes <code>stack.md</code>, a row and a patch file per pull request; one judged before gets only its commits since, without merges. Every item names its pull request (<code>"pr"</code>). A fix pass starts one fixer per pull request, bottom-up and one after another, each on its branch with only its items, merged into the next one up before the next fixer starts, with <code>python3 ~/.claude/skills/ship/ship_stack.py update &lt;the branch above&gt;</code> (<a href="shipping.html#updating-a-stack">Updating a stack</a>), never with a merge loop typed by hand and never rebased. A fix that changes more than 200 lines of one file gets its own fresh fixer. A red lower branch is fixed on its own branch first and merged up once, never merged red into the pull requests above it. When the judges cannot run, <code>loop.py wait --note &lt;summary&gt;</code> marks the loop waiting until the next <code>brief</code>.</p>
+<p>A project sets its own terms with one of these lines, on a line of its own:</p>
+<table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Judge loop: off</code></td>
+<td>No loop, no agents, nothing recorded</td>
+</tr>
+<tr>
+<td><code>Judge rounds: N</code></td>
+<td>The round budget of a plan, a build or a stack, 1 to 20 (4 by default; a stack at most 5)</td>
+</tr>
+<tr>
+<td><code>Judge rules off: all-nits, two-dry</code></td>
+<td>Turns the named stop rules off; <code>all</code> turns off every rule, which also gives 5 rounds and a full final round (a <code>Final round:</code> line wins)</td>
+</tr>
+<tr>
+<td><code>Judge growth: N</code></td>
+<td>Stops a build whose fixes after a round add more than N lines (400 by default)</td>
+</tr>
+<tr>
+<td><code>Judge budget: N</code></td>
+<td>The token budget of a loop in weighted tokens, as <code>2.5M</code> or <code>800k</code> (2.5M by default)</td>
+</tr>
+<tr>
+<td><code>Judges: correctness, tests</code></td>
+<td>The roles of the panel, from the seven above</td>
+</tr>
+<tr>
+<td><code>High risk: claude/hooks/, *.lock</code></td>
+<td>Paths or globs whose change calls the T3 judge</td>
+</tr>
+<tr>
+<td><code>Second family: codex</code></td>
+<td>Adds a Codex judge to every panel; the loop stops when Codex is not installed</td>
+</tr>
+<tr>
+<td><code>Stacks: off</code></td>
+<td>One loop per pull request, each on the base branch, instead of stacks</td>
+</tr>
+<tr>
+<td><code>Final round: full</code></td>
+<td>A full-panel loop ends with a final round of the six roles, as with <code>start --full-final</code>; <code>combined</code> keeps the combined judges</td>
+</tr>
+<tr>
+<td><code>Judge to 10: &lt;paths or kinds&gt;</code></td>
+<td>Work that must reach 10, past the budget</td>
+</tr>
+<tr>
+<td><code>Judge to the cap: &lt;paths or kinds&gt;</code></td>
+<td>Work that keeps to the budget, as with no line</td>
+</tr>
+<tr>
+<td><code>Owner decides: money, security</code></td>
+<td>Judges tag each item with a named kind or <code>none</code>. An open item of a named kind keeps the pull request open for the owner. If only other items remain, file an issue for each item (or one checklist issue for them all) and list each number in the closing report and pull request body before merging</td>
+</tr>
+<tr>
+<td><code>Merges: ask first</code></td>
+<td>Ask before merging any pull request. This setting also counts in the checkout. See <a href="shipping.html">Shipping a pull request</a></td>
+</tr>
+</tbody>
+</table>
+<p>A judge or stack setting counts in the project's <code>CLAUDE.md</code> or <code>.claude/CLAUDE.md</code> once it is on the base branch (the branch pull requests go to), and in <code>~/.claude/CLAUDE.md</code>; the first one found wins, in that order. A line only in your checkout is named and not used. <code>~/.claude/CLAUDE.md</code> is read through a link, as Claude Code reads it, so one kept in a dotfiles repository counts; it is opened without waiting, and one that cannot be read (a named pipe, a folder, a link to nothing, over 1 MB) is named in one line and not used. The loop's own files are never read through a link. A reinstall keeps a line of <code>~/.claude/CLAUDE.md</code> under <code>## Local</code> at the end of the file; when it moves lines there, the installer names up to five of them, counts the rest and names the backup.</p>
+<p>The two scope lines count only in the project's file on the base branch and name paths in backticks or kinds of work (<code>plans</code>, <code>builds</code>); <code>loop.py start</code> prints which one applies and why. Without a matching line a loop keeps to the budget, and going past it asks the user. A loop never takes another loop's line as its own.</p>
+<p>Weighted tokens are 5 x output + fresh input + 0.1 x cache read. <code>loop.py start</code> estimates the judges' cost from the input's size, the panel and the rounds, and cuts the rounds to fit the token budget; <code>status</code> shows the cost so far. When the next round would pass the budget, the loop stops as <code>spent</code> and the skill asks whether to spend more (<code>loop.py resume --tokens N</code>), take the work or end it. A <code>start</code> on work already judged asks first what decision a new result would change (<code>--rejudge</code>). Given the plan usage, <code>brief</code> starts no wave that, at the last round of its panel plus a quarter, does not fit; the loop waits until a <code>brief</code> whose usage fits, or <code>resume --note</code>.</p>
+<p>Before round 1 the read-only <code>kit-sweeper</code>, on the builder's model, lists slips in <code>sweep.md</code> (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. <code>start --no-sweep</code> skips it.</p>
+<p>Plans live in <code>docs/loops/&lt;name&gt;/plan/</code>, builds in <code>docs/loops/&lt;branch&gt;/build/</code> (replace <code>/</code> with <code>-</code>). The build records its plan. Copy the plan folder before building in another worktree. Never stage <code>docs/loops/</code>. Delete old folders after merge.</p>
+<p>Each loop keeps <code>criteria.md</code>, <code>plan.md</code> and judged copies, <code>questions.md</code>, judge answers, <code>scorecard.md</code> (scores and tokens per round), <code>changes.md</code> (one row per item: fixed, answered or owner), <code>settled.md</code>, <code>followups.md</code>, <code>map.md</code> and <code>areas/&lt;name&gt;.md</code>.</p>
+<p>A plan loop does not end done while a <code>## Left out</code> line has no <code>(#N)</code>, nor a build loop while a <code>- followup:</code> row of its <code>changes.md</code> has none; once only the numbers were added to <code>plan.md</code>, <code>loop.py round</code> ends the plan done without a new wave, and each number becomes a follow-up of the report. <code>loop.py status</code> names each judged plan with no build (<code>plan &lt;name&gt;: judged, not built</code>) and how to build it, or to drop it with <code>loop.py abandon --kind plan --name &lt;name&gt; --note &lt;why&gt;</code>.</p>
+<p>After judging, <code>loop.py leftovers</code> lists the follow-ups, and <code>leftovers --file</code> files labelled issues linked to the parent (<code>--one</code>: one checklist issue), or lists failures. Use <code>--dir</code> to export item files and the <code>leftovers/all.md</code> checklist. Ask owner questions through the question tool or assign their issues to <code>@me</code>. List every follow-up as <code>#N</code> in each build PR. <code>loop.py finish</code> checks the numbers, assignments, pushes and PR bodies before writing <code>stop-report.md</code>.</p>
+<h4>Review tiers</h4>
+<ul>
+<li><strong>T0, no model:</strong> CI, lint and a green base; the builder runs the project's checks before each commit.</li>
+<li><strong>Acceptance:</strong> a fresh agent checks the issue's criteria against the running build (the <code>ship</code> skill).</li>
+<li><strong>T2, the judges:</strong> fresh Opus judges (<code>kit-judge</code>). Each answers three questions (is it a real win, what is the risk of merging it now, is it more complex than it is worth) and scores <code>win</code> (H, M or L) and <code>risk</code> (L, M or H); the scorecard shows both. Low risk means the exact diff can ship as it is; green CI alone is never a reason for low risk. With <code>Second family: codex</code> a Codex judge joins every panel, and <code>start</code> and <code>brief</code> stop when the <code>codex</code> command is not installed.</li>
+<li><strong>T3, the strongest model:</strong> one judge, role <code>strongest</code>, only when a round shows a case: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a risk scored M or H, a change to a path of the <code>High risk:</code> line, or a release PR. <code>loop.py round</code> prints a <code>T3:</code> line with the reason, or that the loop ends without T3. Once called, the strongest judge stays on the panel to the end; when every other judge is already at 10, <code>round</code> ends on <code>Escalated:</code> and one more round runs for it. A T3 case in the last round of the budget also adds one round, so T3 always reads before the loop ends on its budget.</li>
+</ul>
+<p>Limits: the record says that results were saved, not that a judge ran or judged well; it is a local file the session can write or remove. <code>accept</code>, <code>settle</code> and <code>skip</code> rest on the session's word. A judge's full read cannot be proven, only stated. The panel and the size are taken once, when the loop starts. The loop needs both an Opus and a Fable model; an account without one sets <code>Judge loop: off</code>. Where a session does not show the kit agents, the skill starts general-purpose agents with the same models and the installed agent text (<code>--agents fallback</code>), and <code>loop.py start</code> prints "fallback: the judge and the sweeper are not limited to reading by their tools": the judge's read-only rule then rests on its role text alone. The Codex judge of <code>Second family: codex</code> has no tools line either: only the Codex sandbox (<code>--sandbox read-only</code>) holds it to reading, its commands can read any file the user can read, and <code>start</code> and its brief say so.</p>
+<h2 id="gardening-a-project">Gardening a project</h2>
+<p><code>/garden</code> audits the ground a project is built on. When the skill loads, <code>claude/skills/garden/garden.py scan</code> reads the project's files and, with <code>gh</code> and a GitHub remote, its CI runs. It runs nothing from the project. The report has four sections:</p>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>What it measures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Friction</td>
+<td>Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. Commands you had timed with <code>garden.py time</code></td>
+</tr>
+<tr>
+<td>Checks</td>
+<td>Lint, format, types and tests for each recognised stack (Node, Python, .NET, Go, Rust), and CI, commit hooks and a secret scan for the project, each yes or no with the file that shows it. A project of another kind gets the CI and commit-hook rows and a line saying its stack was not recognised</td>
+</tr>
+<tr>
+<td>Pruning</td>
+<td>Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted</td>
+</tr>
+<tr>
+<td>Guidance</td>
+<td>Whether the project has a <code>CLAUDE.md</code> and how long it is, and the date of the last run with its findings that are still open</td>
+</tr>
+</tbody>
+</table>
+<p>Then come the findings, ranked, each with an id (<code>G1</code>), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. <code>/garden report</code> stops after the report. Each picked finding becomes its own issue and its own small pull request through the <code>ship</code> skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.</p>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>scan<span class="w">             </span><span class="c1"># the report; --json for scripts</span>
+python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span>record<span class="w"> </span>--scan<span class="w"> </span>1a2b3c4d<span class="w"> </span>--picked<span class="w"> </span>G1<span class="w"> </span>G3
+python3<span class="w"> </span>~/.claude/skills/garden/garden.py<span class="w"> </span><span class="nb">time</span><span class="w"> </span>--label<span class="w"> </span>tests<span class="w"> </span>--<span class="w"> </span>pytest<span class="w"> </span>-q
+</code></pre></div>
+
+<p>The report names the scan with a short id on its findings line. <code>record</code> takes that id with the picked findings and refuses when the findings changed since, because the ids are ranks and G1 could name another finding. It saves the report and <code>last.json</code> under <code>docs/garden/</code> and adds that folder to <code>.git/info/exclude</code>; <code>docs/garden/</code> is also on the never-stage list. <code>time</code> runs the command you name, keeps its duration and exit code (not its output) and ends it, with everything it started, after 600 seconds (<code>--timeout N</code>); it exits with the command's code, 124 on a timeout. When garden.py itself is stopped (TERM or HUP, as when the Bash tool ends a call that ran past its own timeout), it ends the command and what it started, keeps the run as not finished and exits with 128 plus the signal; the skill gives the Bash call a timeout above <code>--timeout</code>. The skill runs <code>scan</code> and <code>record</code> without a prompt; <code>time</code> runs any command it is given, so it goes through the normal permission prompt. The report is data: it shows file names, counts, durations and dates, never text from the project's files, and a name that is not a plain path is counted and not shown.</p>
+<p>When the project's folder cannot be listed, the stacks, the check rows and the pruning counts say "not checked, file list not available" rather than "none" or 0, and no finding comes from them. An unexpected error in the helper is one line, <code>internal error (&lt;class&gt;, line &lt;n&gt;)</code>, without the error's own text: <code>scan</code> still exits 0 and the skill tells you nothing was measured and stops; <code>record</code> and <code>time</code> exit 70. When <code>time</code> meets one after the command ran, it still prints the result and exits with the command's code, so the skill does not run the command again. A <code>time</code> refusal means nothing ran: the skill fixes a wrong label or timeout itself and asks you before it changes the command.</p>
+<p>When a project's last run is more than 30 days old, the session-start hook adds one line naming <code>/garden</code> and the number of days, at most once in 7 days per project. It stays quiet in a project that was never audited, and on any fault. A line <code>Garden reminder: off</code> in the project's <code>CLAUDE.md</code>, or <code>PIPELINEKIT_GARDEN=0</code> in the environment, turns the reminder off.</p>
+    </div>
+
+    <div class="no-results" id="no-results">
+      <p>No matches on this page. Clear the filter to see all content.</p>
+    </div>
+  </main>
+</div>
+
+<footer>
+  <div><a href="credits.html">Credits</a></div>
+  <div>Self-contained HTML · no CDN · no remote assets</div>
+</footer>
+
+<script>
+(function() {
+  'use strict';
+
+  // ============ Theme toggle (auto → light → dark cycle) ============
+  const themeToggle = document.getElementById('theme-toggle');
+  const themeLabel = document.getElementById('theme-label');
+  const iconLight = document.getElementById('theme-icon-light');
+  const iconDark = document.getElementById('theme-icon-dark');
+  const root = document.documentElement;
+  const STORE_KEY = 'docs-theme';
+
+  function applyTheme(mode) {
+    if (mode === 'auto') {
+      root.removeAttribute('data-theme');
+      themeLabel.textContent = 'Auto';
+      iconLight.style.display = 'none';
+      iconDark.style.display = '';
+    } else {
+      root.setAttribute('data-theme', mode);
+      themeLabel.textContent = mode === 'dark' ? 'Dark' : 'Light';
+      iconLight.style.display = mode === 'dark' ? 'none' : '';
+      iconDark.style.display = mode === 'dark' ? '' : 'none';
+    }
+  }
+  applyTheme(localStorage.getItem(STORE_KEY) || 'auto');
+  themeToggle.addEventListener('click', () => {
+    const cur = localStorage.getItem(STORE_KEY) || 'auto';
+    const next = cur === 'auto' ? 'light' : cur === 'light' ? 'dark' : 'auto';
+    localStorage.setItem(STORE_KEY, next);
+    applyTheme(next);
+  });
+
+  // ============ Anchor links on headings ============
+  document.querySelectorAll('h2[id], h3[id], h4[id]').forEach(h => {
+    const a = document.createElement('a');
+    a.href = '#' + h.id;
+    a.className = 'anchor';
+    a.setAttribute('aria-label', 'Permalink to ' + h.textContent);
+    a.textContent = '#';
+    h.insertBefore(a, h.firstChild);
+  });
+
+  // ============ Copy-code buttons ============
+  document.querySelectorAll('pre').forEach(pre => {
+    const code = pre.querySelector('code');
+    if (!code) return;
+    // Try to detect language from class
+    const cls = code.className || pre.className || '';
+    const langMatch = cls.match(/language-(\w+)|codehilite/) || cls.match(/\b(\w+)\b/);
+    let lang = '';
+    const cm = cls.match(/language-(\w+)/);
+    if (cm) lang = cm[1];
+    if (lang && lang !== 'codehilite') {
+      const label = document.createElement('span');
+      label.className = 'lang-label';
+      label.textContent = lang;
+      pre.appendChild(label);
+    }
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Copy code');
+    btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy';
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(code.innerText);
+        btn.classList.add('copied');
+        btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>Copied';
+        setTimeout(() => {
+          btn.classList.remove('copied');
+          btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy';
+        }, 1800);
+      } catch (e) {
+        btn.textContent = 'Press Ctrl+C';
+      }
+    });
+    pre.appendChild(btn);
+  });
+
+  // ============ Sortable tables ============
+  document.querySelectorAll('table').forEach(table => {
+    const thead = table.querySelector('thead');
+    if (!thead) return;
+    const tbody = table.querySelector('tbody');
+    if (!tbody) return;
+    // Wrap in scroll container
+    if (!table.parentElement.classList.contains('table-wrap')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      table.parentNode.insertBefore(wrap, table);
+      wrap.appendChild(table);
+    }
+    thead.querySelectorAll('th').forEach((th, idx) => {
+      th.classList.add('sortable');
+      th.addEventListener('click', () => sortByColumn(table, idx, th));
+    });
+  });
+  function sortByColumn(table, colIdx, th) {
+    const tbody = table.querySelector('tbody');
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    const isAsc = !th.classList.contains('asc');
+    table.querySelectorAll('th').forEach(h => h.classList.remove('asc', 'desc'));
+    th.classList.toggle('asc', isAsc);
+    th.classList.toggle('desc', !isAsc);
+    rows.sort((a, b) => {
+      const av = (a.children[colIdx]?.innerText || '').trim();
+      const bv = (b.children[colIdx]?.innerText || '').trim();
+      const an = parseFloat(av);
+      const bn = parseFloat(bv);
+      let cmp;
+      if (!isNaN(an) && !isNaN(bn)) cmp = an - bn;
+      else cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+      return isAsc ? cmp : -cmp;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+  }
+
+  // ============ ScrollSpy for ToC ============
+  const tocLinks = document.querySelectorAll('.toc a');
+  const headings = document.querySelectorAll('main h2[id], main h3[id]');
+  if (tocLinks.length && headings.length && 'IntersectionObserver' in window) {
+    const linkByHash = {};
+    tocLinks.forEach(a => { linkByHash[a.getAttribute('href')] = a; });
+    const visible = new Set();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        const h = '#' + e.target.id;
+        if (e.isIntersecting) visible.add(h);
+        else visible.delete(h);
+      });
+      tocLinks.forEach(a => a.classList.remove('active'));
+      // Pick the topmost-visible heading
+      const candidates = Array.from(headings).filter(h => visible.has('#' + h.id));
+      const first = candidates[0] || headings[0];
+      if (first && linkByHash['#' + first.id]) linkByHash['#' + first.id].classList.add('active');
+    }, { rootMargin: '-100px 0px -60% 0px', threshold: 0 });
+    headings.forEach(h => io.observe(h));
+  }
+
+  // ============ In-page search filter ============
+  const searchInput = document.getElementById('page-search');
+  const noResults = document.getElementById('no-results');
+  const pageContent = document.getElementById('page-content');
+  function clearHighlights() {
+    pageContent.querySelectorAll('.search-hit').forEach(el => {
+      const t = document.createTextNode(el.textContent);
+      el.parentNode.replaceChild(t, el);
+    });
+    pageContent.normalize();
+  }
+  function highlightInNode(node, regex) {
+    if (node.nodeType === 3) {
+      const txt = node.nodeValue;
+      const m = txt.match(regex);
+      if (!m) return false;
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      txt.replace(regex, (match, off) => {  // no capture groups: (match, offset, string)
+        if (off > last) frag.appendChild(document.createTextNode(txt.slice(last, off)));
+        const span = document.createElement('span');
+        span.className = 'search-hit';
+        span.textContent = match;
+        frag.appendChild(span);
+        last = off + match.length;
+      });
+      if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+      return true;
+    }
+    if (node.nodeType !== 1) return false;
+    if (['SCRIPT','STYLE','PRE','CODE'].includes(node.tagName)) return false;
+    let any = false;
+    Array.from(node.childNodes).forEach(c => { if (highlightInNode(c, regex)) any = true; });
+    return any;
+  }
+  function filter(q) {
+    clearHighlights();
+    // Filter table rows
+    document.querySelectorAll('table tbody tr').forEach(tr => tr.classList.remove('filtered-out'));
+    if (!q) { noResults.classList.remove('visible'); return; }
+    const lc = q.toLowerCase();
+    const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let anyHit = false;
+    if (highlightInNode(pageContent, regex)) anyHit = true;
+    // Table filtering
+    document.querySelectorAll('table tbody tr').forEach(tr => {
+      const txt = tr.innerText.toLowerCase();
+      if (!txt.includes(lc)) tr.classList.add('filtered-out');
+      else anyHit = true;
+    });
+    noResults.classList.toggle('visible', !anyHit);
+  }
+  if (searchInput) {
+    let debounce;
+    searchInput.addEventListener('input', (e) => {
+      clearTimeout(debounce);
+      debounce = setTimeout(() => filter(e.target.value.trim()), 80);
+    });
+  }
+  // Keyboard: / focuses search
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== searchInput && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      searchInput.focus();
+    }
+    if (e.key === 'Escape' && document.activeElement === searchInput) {
+      searchInput.value = '';
+      filter('');
+      searchInput.blur();
+    }
+  });
+
+  // ============ Mobile ToC drawer ============
+  const tocToggle = document.getElementById('toc-toggle');
+  const toc = document.getElementById('toc');
+  if (tocToggle && toc) {
+    tocToggle.addEventListener('click', () => toc.classList.toggle('open'));
+    toc.addEventListener('click', (e) => {
+      if (e.target.tagName === 'A') toc.classList.remove('open');
+    });
+  }
+
+  // ============ Auto-detect callouts from blockquotes starting with [NOTE]/[INFO]/etc ============
+  document.querySelectorAll('blockquote').forEach(bq => {
+    const first = bq.querySelector('p:first-child');
+    if (!first) return;
+    const m = first.textContent.match(/^\[(NOTE|INFO|TIP|WARN|WARNING|DANGER|ALERT|SUCCESS|OK)\]\s*/i);
+    if (!m) return;
+    const kind = m[1].toUpperCase();
+    const klass = ['WARN','WARNING','ALERT'].includes(kind) ? 'warn'
+                 : ['DANGER'].includes(kind) ? 'danger'
+                 : ['SUCCESS','OK'].includes(kind) ? 'success' : 'info';
+    const icon = klass === 'warn' ? '⚠' : klass === 'danger' ? '✕' : klass === 'success' ? '✓' : 'ℹ';
+    // Strip the [TIP] marker from the leading text node only, so links and
+    // inline code in the first paragraph survive.
+    const lead = first.firstChild;
+    if (lead && lead.nodeType === 3 && lead.nodeValue.length >= m[0].length) lead.nodeValue = lead.nodeValue.slice(m[0].length);
+    else first.textContent = first.textContent.slice(m[0].length);
+    const wrap = document.createElement('div');
+    wrap.className = 'callout ' + klass;
+    wrap.innerHTML = '<span class="callout-icon">' + icon + '</span><div class="callout-body"></div>';
+    const body = wrap.querySelector('.callout-body');
+    while (bq.firstChild) body.appendChild(bq.firstChild);
+    bq.parentNode.replaceChild(wrap, bq);
+  });
+
+})();
+</script>
+
+</body>
+</html>

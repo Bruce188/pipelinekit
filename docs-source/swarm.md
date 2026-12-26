@@ -18,4 +18,4 @@ A swarm runs a workflow per piece: plan, build, judge, acceptance test. It is no
 
 Only a workflow that has already proven itself on one piece fans out. The T0 checks (CI, lint, a green base) and the acceptance test of #430 must pass on one piece before the same workflow runs on the others. A workflow that fails on one piece fails on twenty, at twenty times the cost.
 
-See [Plan, build, judge](components.html#plan-build-judge) for the loop each piece goes through.
+See [Plan, build, judge](skills.html#plan-build-judge) for the loop each piece goes through.

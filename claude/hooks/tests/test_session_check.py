@@ -358,7 +358,7 @@ def test_switched_off(home):
 
 @pytest.mark.parametrize("value", ["false", "off", "no", "FALSE", "", " 0"])
 def test_only_0_switches_it_off(home, value):
-    """A switch that is not exactly 0 leaves the check on (see components.md)."""
+    """A switch that is not exactly 0 leaves the check on (see self-check.md)."""
     assert said(run(home, checker(("fail", "x")), PIPELINEKIT_SESSION_CHECK=value))
 
 

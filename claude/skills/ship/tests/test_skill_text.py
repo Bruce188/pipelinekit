@@ -131,9 +131,9 @@ def test_the_skill_names_the_command_that_keeps_the_reports_out_of_git():
     assert "`prepare` adds it to `.git/info/exclude`" in skill
     assert "`status` changes nothing in the repository" in skill
     assert '| `python3 "${CLAUDE_SKILL_DIR}/ship.py" prepare` |' in skill
-    components = INSTALLATION.with_name("components.md").read_text(encoding="utf-8")
+    shipping = INSTALLATION.with_name("shipping.md").read_text(encoding="utf-8")
     assert "`ship.py prepare` adds it to `.git/info/exclude`" in " ".join(
-        components.split()
+        shipping.split()
     )
 
 
@@ -158,12 +158,13 @@ def test_one_meaning_of_shared_and_of_a_skip_after_an_update():
     assert "`git push -u <remote> <branch>`" in flat(SKILL)
 
 
-def test_the_skill_may_run_only_status_and_skip_of_the_loop_helper():
+def test_the_skill_may_run_its_scripts_and_status_and_skip_of_the_loop_helper():
     head = SKILL.read_text(encoding="utf-8").split("\n---\n", 1)[0]
     line = next(x for x in head.splitlines() if x.startswith("allowed-tools:"))
     loop = "python3 ~/.claude/skills/judge-loop/loop.py"
     assert line == (
         'allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/ship.py" *), '
+        'Bash(python3 "${CLAUDE_SKILL_DIR}/ship_stack.py" update *), '
         f"Bash({loop} status *), Bash({loop} skip *)"
     )
 
@@ -180,7 +181,7 @@ def test_the_skill_says_what_on_the_remote_means_as_the_docs_do():
 
 
 ORDER = "green base, then acceptance, then review"
-COMPONENTS = Path(__file__).resolve().parents[4] / "docs-source" / "components.md"
+SHIPPING = Path(__file__).resolve().parents[4] / "docs-source" / "shipping.md"
 
 
 def test_the_standard_checks_are_described_in_order():
@@ -193,7 +194,7 @@ def test_the_standard_checks_are_described_in_order():
         "`Combined test: off`",
     ):
         assert word in skill, word
-    for path in (SKILL, TEMPLATE, COMPONENTS, JUDGE_LOOP, INSTALLATION):
+    for path in (SKILL, TEMPLATE, SHIPPING, JUDGE_LOOP, INSTALLATION):
         assert ORDER in flat(path), path.name
     order = ((3, "Green base"), (4, "Test"), (10, "Judge"), (11, "Merge"))
     steps = [skill.index(f"{n}. **{name}.**") for n, name in order]

@@ -1068,8 +1068,8 @@ def test_the_skip_and_the_abandon_the_judge_loop_writes(real):
     [
         "claude/skills/ship/SKILL.md",
         "README.md",
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/shipping.md",
+        "documentation/shipping.html",
     ],
 )
 def test_the_docs_name_the_judged_gate(rel):
@@ -1085,8 +1085,8 @@ def repo_text(rel):
     ("rel", "table"),
     [
         ("README.md", r"(?:^\|.*\n)+"),
-        ("docs-source/components.md", r"(?:^\|.*\n)+"),
-        ("documentation/components.html", r"<table\b[^>]*>[\s\S]*?</table>"),
+        ("docs-source/skills.md", r"(?:^\|.*\n)+"),
+        ("documentation/skills.html", r"<table\b[^>]*>[\s\S]*?</table>"),
     ],
 )
 def test_owner_decides_is_listed_with_the_judge_and_merge_settings(rel, table):
@@ -1100,14 +1100,14 @@ def test_owner_decides_is_listed_with_the_judge_and_merge_settings(rel, table):
     assert any(all(setting in block for setting in settings) for block in tables)
 
 
-def test_the_components_page_says_where_an_off_line_counts():
-    source = repo_text("docs-source/components.md")
+def test_the_shipping_page_says_where_an_off_line_counts():
+    source = repo_text("docs-source/shipping.md")
     row = next(r for r in source.splitlines() if r.startswith("| `judged` |"))
     assert (
         "`Judge loop: off` on the base branch or in your user-level `CLAUDE.md` "
         "passes and is named in the reason"
     ) in row
-    page = repo_text("documentation/components.html")
+    page = repo_text("documentation/shipping.html")
     start = page.index("<td><code>judged</code></td>")
     row = page[start : page.index("</tr>", start)]
     assert (

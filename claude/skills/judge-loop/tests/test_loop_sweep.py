@@ -333,7 +333,8 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "docs/loops/feat-12-b/build/sweep.md (pr N), commit and record each "
         "under ## Fixed in that file (N. Fixed: <commit> <what>, or N. Not "
         "changed: <why>), then merge that branch into the next pull request "
-        "up (never rebase) before the next fixer starts; then loop.py brief"
+        "up (python3 ~/.claude/skills/ship/ship_stack.py update <the branch "
+        "above>; never rebase) before the next fixer starts; then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last
     sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])
@@ -379,7 +380,7 @@ def test_the_docs_describe_the_sweep():
         "30%",
     ):
         assert words in skill, words
-    page = (REPO / "docs-source" / "components.md").read_text()
+    page = (REPO / "docs-source" / "skills.md").read_text()
     assert "sweep" in page and "--no-sweep" in page
     log = (REPO / "CHANGELOG.md").read_text()
     assert "sweep.md" in log

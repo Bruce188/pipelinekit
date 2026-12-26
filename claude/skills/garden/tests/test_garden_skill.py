@@ -185,9 +185,7 @@ def test_garden_records_are_never_staged():
     assert "docs/garden/" in read("claude/config/never-stage.txt").splitlines()
 
 
-@pytest.mark.parametrize(
-    "rel", ["README.md", "docs-source/components.md", "CHANGELOG.md"]
-)
+@pytest.mark.parametrize("rel", ["README.md", "docs-source/skills.md", "CHANGELOG.md"])
 def test_the_docs_describe_the_skill_the_root_cause_step_and_the_reminder(rel):
     text = read(rel)
     assert "garden" in text, rel
@@ -196,7 +194,7 @@ def test_the_docs_describe_the_skill_the_root_cause_step_and_the_reminder(rel):
 
 
 def test_the_rendered_page_is_up_to_date():
-    rendered = REPO / "documentation" / "components.html"
+    rendered = REPO / "documentation" / "skills.html"
     assert "garden" in rendered.read_text(encoding="utf-8")
 
 

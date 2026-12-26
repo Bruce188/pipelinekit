@@ -70,14 +70,14 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## The judge loop
 
-The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR; see [Plan, build, judge](components.html#plan-build-judge).
+The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judges score both, with a Fable judge only on disagreement, medium or high risk, a high-risk path or a release PR; see [Plan, build, judge](skills.html#plan-build-judge).
 
 - **Models.** The loop needs both an Opus model (planner, builder, judges) and a Fable model (the T3 judge, except its fix-only re-checks; see [Judge models](judge-models.html)). An account without one gets a one-line stop when an agent cannot start; put `Judge loop: off` in the project's `CLAUDE.md` to turn the rule off there.
 - **Switch lines.** `Judge loop: off`, `Judge rounds: N`, `Judges: ...`, `Second family: codex`, `High risk: ...`, `Stacks: off` and `Final round: full` belong in the project's `CLAUDE.md` (or `.claude/CLAUDE.md`) on its base branch. The same lines in `~/.claude/CLAUDE.md` count for every project; a reinstall keeps them under `## Local` at the end of that file.
 - **Another `CLAUDE_HOME`.** The skill names `loop.py` by its path. With `CLAUDE_HOME` set to another folder, the installer writes that folder into the installed `SKILL.md`. The folder must be an absolute path that holds only letters, digits and `. _ / @ + -`; the installer refuses any other before it changes anything. Keep `CLAUDE_HOME` set in the environment the session runs in; the helper reads the user-level switch lines from `$CLAUDE_HOME/CLAUDE.md`, else from `~/.claude/CLAUDE.md`.
 - **Permissions.** The session writes one answer file per judge with the Write tool. In the default permission mode each write may ask; "allow edits for this session" avoids one prompt per file.
 - **The record.** A loop keeps its record in `docs/loops/` of the checkout or worktree it runs in. A build in another worktree needs the plan loop's folder (`docs/loops/<name>/plan/`) copied there first. `docs/loops/` is not committed, so work judged in one checkout and shipped from another must be judged again there, or recorded there with `loop.py skip --reason ...`. Nothing removes old loop folders: delete one once its work is merged.
-- **The merge gate.** `ship.py` merges only once its `judged` gate holds (see [Shipping a pull request](components.html#shipping-a-pull-request)). It reads the branch's build record and does not run the loop. Its limits:
+- **The merge gate.** `ship.py` merges only once its `judged` gate holds (see [Shipping a pull request](shipping.html)). It reads the branch's build record and does not run the loop. Its limits:
   - The record says results were saved, not that a judge ran or judged well, and the session can write or remove it; `accept`, `settle`, `skip` and `--user-ok` rest on the session's word, like `ship.py record --tester session`.
   - A build needs no plan loop, and commits after the judged one are covered by the acceptance test; the panel and the size are taken once, at `start`, and the pass reason shows the size since the judged commit.
   - The user-level `Judge loop: off` is a local file the session can edit and no permission rule of the kit guards; the pass reason names where the line stands.
@@ -87,7 +87,7 @@ The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judg
 
 ## Standard checks
 
-Every pull request the `ship` skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs `ship.py combined` (see [Shipping a pull request](components.html#shipping-a-pull-request)). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its `CLAUDE.md` (or `.claude/CLAUDE.md`) on the base branch:
+Every pull request the `ship` skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs `ship.py combined` (see [Shipping a pull request](shipping.html)). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its `CLAUDE.md` (or `.claude/CLAUDE.md`) on the base branch:
 
 - `Green base: off`
 - `Acceptance test: off`
@@ -97,7 +97,7 @@ The same line on a feature branch, in the checkout or in `~/.claude/CLAUDE.md` d
 
 ## Issue links
 
-GitHub closes an issue when a pull request that names it after a closing keyword merges into the default branch, and only then. A pull request into any other branch, a stacked one into `feat/12-base` for example, merges without closing its issue. `ship.py` has a `linked` gate for this (see [Shipping a pull request](components.html#shipping-a-pull-request)) and follows up the issues after a merge.
+GitHub closes an issue when a pull request that names it after a closing keyword merges into the default branch, and only then. A pull request into any other branch, a stacked one into `feat/12-base` for example, merges without closing its issue. `ship.py` has a `linked` gate for this (see [Shipping a pull request](shipping.html)) and follows up the issues after a merge.
 
 - **Where the issue numbers come from.** The number in the branch name (`<type>/<issue#>-<slug>`, so `feat/260-issue-links` is #260) and every issue the pull request body names after `Close`, `Closes`, `Closed`, `Fix`, `Fixes`, `Fixed`, `Resolve`, `Resolves` or `Resolved`, or after a word that looks like a misspelt one (`Closing #4`, `Fixs #4`). Text inside HTML comments, inline code and fenced code blocks does not count, as GitHub ignores keywords there.
 - **Part of an issue.** A pull request that does only part of its branch's issue says `Part of #N` or `Refs #N` instead of `Closes #N`. The gate passes and says that this merge does not close the issue, and the helper carries no `Closes` line for it to the release pull request.
@@ -115,6 +115,7 @@ A branch is tested and judged as it will merge, so it first takes in what landed
 - **Blocking.** While the gate fails, the `ship` skill does not start the acceptance test, `ship.py record --result pass` refuses to record a pass, and `ship.py merge` refuses to merge. When the base cannot be checked (a failed fetch or `gh` call), `record` refuses too, and runs again once it can, with no new test.
 - **Before there is a pull request.** The base is `--base BRANCH` (`ship.py status --base feat/12-base`), else `branch.<name>.gh-merge-base`, which `gh pr create` reads too, else the repository's default branch. A pull request's own base always wins.
 - **Shared or not.** A branch is shared once it is on the remote, has an open pull request, or has a judge result on one of its commits; an upstream on the base does not count. On the remote means a remote branch of the same name on any remote (fetched here or only on the remote), an upstream of the same name, or an upstream of another name, not the base, on a remote (not `.`) whose copy holds a commit of the branch that is not in the base (`git push -u origin feat:other`). A stacked branch that only tracks its parent's remote branch is not shared by that alone. A judge result counts because it cites the branch's commits: a rebase would void it and cost a new judge loop. `git switch -c feat origin/main` sets `origin/main` as the upstream of a branch that is not shared.
+- **A stack.** Pull requests built on each other are updated together with `python3 ~/.claude/skills/ship/ship_stack.py update <top>`: it merges each pull request's base into its head, bottom-up, refuses a merge in the wrong direction, and with `--push` pushes without force. See [Updating a stack](shipping.html#updating-a-stack).
 - **After the update.** A judge-loop result stays valid across a merge; a skip names one commit, so after a merge or a rebase record the skip again with `loop.py skip`.
 - **Limits.** A conflict is the session's to resolve: it says so in the pull request, and stops and asks when the conflict cannot be resolved safely. A base that moves after the test makes the gate fail again.
 
@@ -168,6 +169,6 @@ Inside a Claude Code session, type `/kit`. From a shell:
 bash scripts/verify.sh
 ```
 
-Both run the same checker, `claude/skills/kit/check.py`. Run it after every install or update, and whenever a hook blocks something you did not expect. [Components](components.html#self-check) lists what it checks.
+Both run the same checker, `claude/skills/kit/check.py`. Run it after every install or update, and whenever a hook blocks something you did not expect. [Self-check](self-check.html) lists what it checks.
 
 The script checks that the kit's hooks, git hooks, skills and agents are present, that `kit-judge.md`, `kit-strong-judge.md` and `kit-sweeper.md` may only read (the one tools line `Read, Grep, Glob`, and no frontmatter key but `name`, `description`, `model` and `tools`), that each hook starts when it is run the way Claude Code runs it, that every hook command in `settings.json` points to a file that exists, that attribution is off, and that the secret deny rules are in place. It reports whether the global `core.hooksPath` points at the kit and whether `gitleaks` is installed.

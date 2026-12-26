@@ -33,6 +33,11 @@
   `Combined test: off` on its base branch; `/kit` lists those lines.
 - `/kit` warns when an installed kit script has lost its executable bit; the
   manifest records which files are executable.
+- `ship_stack.py update [TOP] [--push]` updates a stack of pull requests
+  bottom-up, in the order of the open pull requests' bases, and refuses the
+  wrong direction. `pre-push` refuses a push that would make GitHub close an
+  open pull request as merged (`pre-push.pr-merged-by-push`;
+  `ALLOW_PR_MERGE_PUSH=1` overrides) and says so when it cannot check.
 
 ### Changed
 
@@ -108,9 +113,14 @@
   open an issue for you; while the label is on, or the issue is open,
   `status` and `merge` stop.
 - kit, ship: the skills pre-approve only their installed helper, not any
-  script whose path ends the same way; the components page lists what each
-  skill runs without asking. docs-writer pre-approved every Bash command and
-  now only its three scripts.
+  script whose path ends the same way; the skills page lists what each skill
+  runs without asking.
+- docs-writer pre-approves only its own helpers (`render.py`,
+  `verify_toc.py`, `richness_check.py`, named by `"${CLAUDE_SKILL_DIR}"`), no
+  longer every Bash command; any other command asks while the skill is active.
+- The components page is split under the file size limit: the hooks and rule
+  ids, the skills and agents, the self-check and shipping a pull request each
+  have their own page.
 
 ### Fixed
 

@@ -81,7 +81,7 @@ jobs:
             bash "$t"
           done
       - name: Run python hook, self-check, ship, judge loop and garden tests
-        run: python -m pip install --user pytest && python -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests
+        run: python -m pip install --user pytest markdown pygments && python -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests
       - name: Run docs-writer tests
         run: |
           python -m pip install --user markdown pygments playwright

@@ -350,6 +350,22 @@ def test_block_names_its_rule_and_is_logged(env, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "cmd",
+    [
+        "ALLOW_MAIN_PUSH=1 git push origin main",
+        "ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "env ALLOW_PR_MERGE_PUSH=1 git push origin feat",
+        "export ALLOW_PR_MERGE_PUSH=1; git push origin feat",
+        "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
+    ],
+)
+def test_git_hook_overrides_are_for_humans(env, tmp_path, cmd):
+    p = raw(env, cmd, tmp_path / "s", args=["git", "git"])
+    assert p.returncode == 2
+    assert p.stderr.rstrip().endswith("[git.override-variable]"), p.stderr
+
+
+@pytest.mark.parametrize(
     "remote",
     [
         "https://user:pa ss@h.example/r",
@@ -488,6 +504,7 @@ def guard_rules():
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
     text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
+    text += (HOOKS / "pr_merge_guard.py").read_text()  # run by pre-push
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
 
 
@@ -497,11 +514,10 @@ def test_every_refusal_has_a_rule_id():
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "parse"), rule
-    assert len(git_hook_rules()) == 13, git_hook_rules()
+    assert len(git_hook_rules()) == 16, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
-    docs = (REPO / "docs-source" / "components.md").read_text()
     rules = {rule for _, rule in guard_rules()} | git_hook_rules()
     rules |= {"input.invalid", "internal.crash", "wait.poll-loop"}
     writes = (HOOKS / "block-bare-repo-markers.py").read_text()
@@ -510,9 +526,18 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 4, found
     rules |= found
+    listed = {}
+    for page in sorted((REPO / "docs-source").glob("*.md")):
+        for line in page.read_text().splitlines():
+            row = re.match(r"\| `([a-z-]+\.[a-z-]+)` \|", line)
+            if row and row.group(1) in rules:
+                listed.setdefault(row.group(1), []).append(page.name)
+    missing = sorted(rules - set(listed))
+    assert not missing, f"rule ids missing from docs-source/hooks.md: {missing}"
+    twice = {rule: pages for rule, pages in listed.items() if len(pages) != 1}
+    assert not twice, f"rule ids listed more than once: {twice}"
+    assert {pages[0] for pages in listed.values()} == {"hooks.md"}, listed
+    docs = (REPO / "docs-source" / "hooks.md").read_text()
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
-    listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
-    missing = sorted(rules - listed)
-    assert not missing, f"rule ids missing from docs-source/components.md: {missing}"
-    stale = sorted(listed - rules)
-    assert not stale, f"rule ids no hook uses in docs-source/components.md: {stale}"
+    stale = sorted(set(re.findall(r"^\| `([^`]+)` \|", table, re.M)) - rules)
+    assert not stale, f"rule ids no hook uses in docs-source/hooks.md: {stale}"
