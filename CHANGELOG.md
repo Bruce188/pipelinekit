@@ -52,6 +52,10 @@
   through `gh api`, curl or wget, merging gh aliases, and the same fed to a
   shell or interpreter. A pull request merges only through `ship.py merge`.
   The check is in `mergeguard.py`.
+- `/kit protect` adds a GitHub ruleset to the default branch after asking;
+  `/kit` warns when nothing refuses force pushes to it or its deletion.
+- `bash-guard.py` asks before any force push, and refuses a git alias or
+  `gh api` call that gets around its rules or the ruleset.
 
 ### Changed
 
