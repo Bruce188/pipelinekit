@@ -609,6 +609,30 @@ def test_push_is_plain_never_forced(st, capsys, monkeypatch):
     assert "--force" not in out
 
 
+def test_push_goes_to_origin_only(st, capsys, monkeypatch):
+    st.fix_on_main()
+    git(st.work, "remote", "rename", "origin", "upstream")
+    refs, before = st.refs(), st.pushed()
+    pushes = []
+    real = ship_stack.run
+
+    def spy(cmd, *a, **kw):
+        if cmd[:2] == ["git", "push"]:
+            pushes.append(list(cmd))
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(ship_stack, "run", spy)
+    rc, out = update(capsys, "feat/c", "--push", "--remote", "upstream")
+    assert rc == 2
+    assert "pushes to origin only" in out
+    assert st.refs() == refs and st.calls() == []
+    # without --push the same remote is read and its push commands are printed
+    rc, out = update(capsys, "feat/c", "--remote", "upstream")
+    assert rc == 0, out
+    assert push_lines(out) == [f"git push upstream {b}" for b in STACK]
+    assert pushes == [] and st.pushed() == before
+
+
 def test_up_to_date_stack_changes_nothing(st, capsys):
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
@@ -645,10 +669,13 @@ def test_the_rerun_command_matches_the_skills_allowed_tools_rule():
     text = (SHIP_DIR / "SKILL.md").read_text(encoding="utf-8")
     (rule,) = re.findall(r"Bash\((python3 \S*ship_stack\.py\" update) \*\)", text)
     prefix = rule.replace("${CLAUDE_SKILL_DIR}", str(SHIP_DIR)) + " "
-    args = SimpleNamespace(push=True, remote="upstream")
-    cmd = ship_stack.rerun(args, "feat/c")
-    assert cmd == f"{prefix}feat/c --push --remote upstream"
-    assert not re.search(r"[;&|`$<>\n]", cmd[len(prefix) :]), cmd
+    for args, options in (
+        (SimpleNamespace(push=True, remote="origin"), "--push"),
+        (SimpleNamespace(push=False, remote="upstream"), "--remote upstream"),
+    ):
+        cmd = ship_stack.rerun(args, "feat/c")
+        assert cmd == f"{prefix}feat/c {options}"
+        assert not re.search(r"[;&|`$<>\n]", cmd[len(prefix) :]), cmd
 
 
 def other_clone(st):
