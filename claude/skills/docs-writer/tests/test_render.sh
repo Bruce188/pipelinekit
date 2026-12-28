@@ -53,6 +53,7 @@ Some text with `inline code` and **bold**.
 ```python
 def hello():
     print("world")
+    print('hello')
 ```
 
 ## Section B
@@ -91,6 +92,10 @@ assert_contains "$TMP/sample.html" 'href="#subsection-b-1"' 'ToC links to subsec
 assert_contains "$TMP/sample.html" 'class="codehilite"' 'codehilite wrapper present (Pygments active)'
 assert_contains "$TMP/sample.html" '<table>' 'table rendered as semantic HTML'
 assert_contains "$TMP/sample.html" '<th>Column' 'table header rendered'
+
+# Pygments 2.21 stopped escaping quotes in token text.
+assert_contains "$TMP/sample.html" '&quot;' 'stable double quotes in highlighted code'
+assert_contains "$TMP/sample.html" '&#39;' 'stable single quotes in highlighted code'
 
 # Verify description dedup: the lead paragraph should NOT appear in the body
 # (#page-content). It SHOULD appear in <meta> and .page-header .description.
