@@ -4,8 +4,9 @@ A cloud session is refused GitHub's GraphQL API, which `gh pr merge` needs.
 `ship.py merge` reads every gate there as it does anywhere (ship_rest.py gives
 the facts) and then merges through REST, here. `gh pr merge` looks at the pull
 request once more before it merges, and GitHub's REST API does not: so
-`last_look` does. The merge names the commit that was checked, and GitHub
-refuses it when the pull request has a newer one.
+`last_look` does, with the rules of the base branch (ship_rules.py). The merge
+names the commit that was checked, and GitHub refuses it when the pull request
+has a newer one.
 
 GitHub cannot tie a merge to a commit of the base. Two sessions may merge into
 one base, so the base is read last, right before the merge: when it is not the
@@ -25,10 +26,15 @@ from urllib.parse import quote
 from ship_base import *
 from ship_judged import clean
 from ship_rest import Failed, Rest
+from ship_rules import unmet
 
 READY = ("clean", "unstable", "has_hooks")
 HTTP = re.compile(r"\(HTTP (\d{3})\)")
 TRIES = 3  # how often a base that moves is checked again
+HAND_OVER = (
+    "Run ship.py export here, then ship.py import and ship.py merge on a machine "
+    "that may."
+)
 ODD = (KeyError, TypeError, AttributeError, ValueError)
 
 
@@ -48,11 +54,66 @@ def problem(name, detail, state="fail", stop=False):
 
 
 class Stopped(Exception):
-    """The merge did not happen: its last line, and the exit code."""
+    """The merge did not happen: its last line, and the exit code.
 
-    def __init__(self, line, code=EXIT_FAIL):
+    `stays`: no later run here gets further, since the merge is the user's or
+    the session may not make it. Then a draft goes back to being a draft.
+    """
+
+    def __init__(self, line, code=EXIT_FAIL, may_not=False):
         super().__init__(line)
-        self.line, self.code = line, code
+        self.line, self.code, self.may_not = line, code, may_not
+        self.stays = may_not or code == EXIT_STOP
+
+
+def may_not(number, why):
+    """Stopped for a session whose account GitHub does not let merge."""
+    why = clean(why).rstrip(".")
+    line = f"Not merged: this session may not merge #{number}: {why}."
+    return Stopped(line, may_not=True)
+
+
+def forbidden(text):
+    """True when GitHub's answer says that this account may not do it."""
+    code = HTTP.search(text or "")
+    said_so = code and code[1] in ("403", "404", "405")
+    return bool(said_so) and "rate limit" not in text.lower()
+
+
+def last_line(repo, number, exc, was_draft):
+    """What to print for `exc`; a draft is put back when the merge stays."""
+    note = ""
+    if was_draft:
+        note = f" #{number} is no longer a draft."
+        if exc.stays and not repo.gh("pr", "ready", str(number), "--undo")[0]:
+            note = f" #{number} is a draft again."
+    if exc.may_not:
+        return f"{exc.line}{note or ' Nothing was changed.'} {HAND_OVER}"
+    if exc.code == EXIT_STOP:
+        return f"{exc.line.removesuffix(' Ask the user.')}{note} Ask the user."
+    return f"{exc.line}{note}"
+
+
+def may_merge(repo, pr, method):
+    """Before anything is changed: may this session merge into the base at all?
+
+    Raises Stopped. The checks and reviews a rule asks for are read right
+    before the merge; what no wait brings is read here.
+    """
+    number, rest = pr.get("number"), rest_of(repo)
+    try:
+        info = rest.one(f"repos/{rest.repo}")
+        name = clean(str(info["full_name"]))
+        if (info.get("permissions") or {}).get("push") is not True:
+            raise may_not(number, f"its GitHub account cannot write to {name}")
+        if info.get("archived"):
+            raise may_not(number, f"{name} is archived")
+        why = unmet(rest, pr.get("baseRefName") or "", method)
+    except (Failed, *ODD) as exc:
+        why = f"cannot read what #{number} needs to be merged: {clean(str(exc))}"
+        raise Stopped(f"Not merged: {why}.") from None
+    if why:
+        raise stopped(problem("rules", why, stop=True))
 
 
 def stopped(found):
@@ -76,7 +137,7 @@ def base_now(repo, base):
     return rest.one(f"repos/{rest.repo}/git/ref/heads/{quote(base)}")["object"]["sha"]
 
 
-def last_look(repo, pr):
+def last_look(repo, pr, method):
     """The pull request as GitHub has it now, or the gate that does not hold."""
     rest, number = rest_of(repo), pr.get("number")
     for look in range(UNKNOWN_LOOKS):
@@ -99,9 +160,12 @@ def last_look(repo, pr):
             return problem("draft", f"#{number} is a draft")
         ready = data["mergeable_state"]
         if ready in READY:
-            return None
+            why = unmet(rest, base, method, number, head)
+            return problem("rules", why, stop=True) if why else None
         if ready not in (None, "", "unknown"):
             detail = f"GitHub says #{number} cannot be merged now: {clean(str(ready))}"
+            if ready == "blocked":
+                detail = "branch protection blocks the merge"
             return problem("review", detail, stop=ready == "blocked")
     detail = (
         f"GitHub has not said whether #{number} can be merged: run ship.py merge again"
@@ -131,6 +195,8 @@ def ask(repo, number, method, subject):
     if code and code[1].startswith("4"):
         if "base branch was modified" in why.lower():
             return None
+        if forbidden(err):
+            raise may_not(number, why)
         line = f"Not merged: GitHub refused the merge of #{number}: {why}."
         raise Stopped(line)
     # No clear answer: the merge may have gone through all the same.
@@ -187,7 +253,7 @@ def merge(repo, pr, method, subject, checked, again):
     number, base = pr.get("number"), pr.get("baseRefName") or ""
     for _ in range(TRIES):
         try:
-            found = last_look(repo, pr)
+            found = last_look(repo, pr, method)
             tip = "" if found else base_now(repo, base)
         except (Failed, *ODD) as exc:
             why = f"cannot read #{number} right before the merge: {clean(str(exc))}"

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 import ship_cloud
 import ship_rest
+import ship_rules
 from ship_fixtures import BRANCH, SHIP, last_line
 
 PUT = "PUT pulls/7/merge"
@@ -281,6 +282,331 @@ def test_a_merge_on_the_checked_base_is_told_from_another(cloud, method):
     parents[1] = between
     said = ship_cloud.landed(repo, "main", made(), tip, method)
     assert "1 commit came onto main" in said
+
+
+# ------------------------------------------------ 9: a session that may not merge
+
+READY = "POST pulls/7/ccr/ready_for_review"
+BACK = "POST pulls/7/ccr/convert_to_draft"
+HAND_OVER = "Run ship.py export here, then ship.py import and ship.py merge on"
+
+
+def may_not(cloud, *words):
+    """The merge ends on one line that says so, and the checkout stays put."""
+    before = (cloud.head(), cloud.remote(), cloud.git("branch", "--show-current"))
+    done = cloud.ship("merge", "--grace", "0", "--timeout", "2")
+    assert "Traceback" not in done.stderr, done.stderr
+    assert done.returncode == 1, done.stdout + done.stderr
+    last = last_line(done)
+    assert last.startswith("Not merged: this session may not merge #7: "), last
+    assert HAND_OVER in last
+    for word in words:
+        assert word in last, last
+    after = (cloud.head(), cloud.remote(), cloud.git("branch", "--show-current"))
+    assert after == before
+    return done
+
+
+@pytest.mark.parametrize(
+    ("over", "word"),
+    [
+        ({"permissions": {"push": False, "pull": True}}, "cannot write to o/r"),
+        ({"permissions": {}}, "cannot write to o/r"),
+        ({"archived": True}, "o/r is archived"),
+    ],
+)
+def test_without_write_access_nothing_is_tried(cloud, over, word):
+    cloud.ready(pulls={"7": cloud.pull(draft=True)}, repo_over=over)
+    may_not(cloud, word, "Nothing was changed.")
+    assert cloud.writes() == []
+
+
+@pytest.mark.parametrize("code", [403, 404, 405])
+def test_a_refused_merge_changes_nothing_else(cloud, code):
+    cloud.ready()
+    said = "Resource not accessible by integration"
+    cloud.add(answers=[{"at": PUT, "code": code, "message": said}])
+    may_not(cloud, f"{said} (HTTP {code})", "Nothing was changed.")
+    assert cloud.writes() == [PUT]
+
+
+def test_a_draft_is_a_draft_again_after_a_refused_merge(cloud):
+    cloud.ready(pulls={"7": cloud.pull(draft=True)})
+    refused = {"at": PUT, "code": 403, "message": "Forbidden"}
+    cloud.add(answers=[refused])
+    may_not(cloud, "#7 is a draft again.")
+    assert cloud.writes() == [READY, PUT, BACK]
+    assert cloud.now()["pulls"]["7"]["draft"] is True
+
+
+def test_a_draft_that_stays_ready_is_said_so(cloud):
+    cloud.ready(pulls={"7": cloud.pull(draft=True)})
+    codes = [{"at": at, "code": 403, "message": "Forbidden"} for at in (PUT, BACK)]
+    cloud.add(answers=codes)
+    may_not(cloud, "#7 is no longer a draft.")
+
+
+def test_a_session_that_may_not_mark_a_draft_ready_stops_there(cloud):
+    cloud.ready(pulls={"7": cloud.pull(draft=True)})
+    cloud.add(answers=[{"at": READY, "code": 403, "message": "Forbidden"}])
+    may_not(cloud, "Forbidden (HTTP 403)", "Nothing was changed.")
+    assert cloud.writes() == [READY]
+
+
+def test_a_rate_limit_is_no_missing_permission(cloud):
+    cloud.ready()
+    said = "You have exceeded a secondary rate limit"
+    cloud.add(answers=[{"at": PUT, "code": 403, "message": said}])
+    last = last_line(cloud.merge(code=1))
+    assert "may not merge" not in last
+    assert said in last
+
+
+def test_a_block_that_shows_once_the_draft_is_ready_puts_it_back(cloud):
+    cloud.ready(pulls={"7": cloud.pull(draft=True)}, mergeable_state="blocked")
+    last = last_line(cloud.merge(code=3))
+    assert last.startswith("STOP: branch protection blocks the merge")
+    assert last.endswith("#7 is a draft again. Ask the user.")
+    assert cloud.writes() == [READY, BACK]
+
+
+# ------------------------------------------------ 10: what stays with the user
+
+
+def the_users(cloud, name):
+    """The merge stops at the gate `name` and asks; nothing is written."""
+    done = cloud.ship("merge", "--grace", "0", "--timeout", "1")
+    assert done.returncode == 3, done.stdout + done.stderr
+    last = last_line(done)
+    assert last.startswith("STOP: ") and last.endswith("Ask the user."), last
+    assert f"FAIL  {name} " in done.stdout or name == "rules", done.stdout
+    assert cloud.writes() == []
+    return last
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [
+        {"title": "chore: release 1.2.0"},
+        {"head": "release/1.2.0"},
+        {"base": "production"},
+    ],
+)
+def test_a_release_stays_with_the_user(cloud, pull):
+    cloud.ready()
+    for name in ("head", "base"):
+        if name in pull:
+            at = cloud.head() if name == "head" else cloud.remote()
+            cloud.git("push", "-q", "origin", f"{at}:refs/heads/{pull[name]}")
+            cloud.git("fetch", "-q", "origin")
+    if "head" in pull:
+        name = pull["head"]
+        cloud.git("checkout", "-q", "-b", name, "--track", f"origin/{name}")
+        cloud.judged()
+    cloud.add(pulls={"7": cloud.pull(**pull)})
+    the_users(cloud, "release")
+
+
+@pytest.mark.parametrize("line", ["Release files: app.cfg", "Release branches: feat/*"])
+def test_the_projects_release_lines_count(cloud, line):
+    cloud.on_main("CLAUDE.md", f"{line}\n")
+    (cloud.work / "app.cfg").write_text("x\n")
+    cloud.git("add", "app.cfg")
+    cloud.git("commit", "-q", "-m", "feat: config")
+    cloud.git("push", "-q", "origin", BRANCH)
+    cloud.ready()
+    the_users(cloud, "release")
+
+
+def test_a_project_that_asks_first_is_asked(cloud):
+    """Also when the branch itself dropped the line."""
+    cloud.on_main("CLAUDE.md", "Merges: ask first\n")
+    cloud.git("rm", "-q", "CLAUDE.md")
+    cloud.git("commit", "-q", "-m", "docs: drop the rules")
+    cloud.git("push", "-q", "origin", BRANCH)
+    cloud.ready()
+    the_users(cloud, "policy")
+
+
+def test_the_environment_of_the_session_can_ask_first(cloud):
+    cloud.ready()
+    cloud.merge(code=3, PIPELINEKIT_MERGE="ask")
+    assert cloud.writes() == []
+
+
+def test_somebody_elses_or_a_forks_pull_request_stays(cloud):
+    cloud.ready()
+    for over in ({"user": "you"}, {"head_repo": {"full_name": "x/r"}}):
+        cloud.add(pulls={"7": cloud.pull(**over)})
+        the_users(cloud, "own")
+
+
+def test_a_pull_request_that_waits_for_the_owner_stays(cloud):
+    cloud.ready()
+    cloud.add(pulls={"7": cloud.pull(labels=[{"name": "needs-owner"}])})
+    the_users(cloud, "review")
+
+
+def test_a_protected_branch_that_cannot_be_read_stays(cloud):
+    cloud.ready(protection="unreadable")
+    the_users(cloud, "review")
+
+
+def unmet(rules=(), protection=None):
+    """ship_rules.unmet for a squash of #7 into main, with `lint` passed."""
+    head = "a" * 40
+    run = {"name": "lint", "status": "completed", "conclusion": "success"}
+    said = {
+        "rules/branches/main": list(rules),
+        "branches/main": {"protected": protection is not None},
+        "branches/main/protection": protection,
+        f"commits/{head}/check-runs": {"check_runs": [run]},
+        f"commits/{head}/status": {"statuses": []},
+    }
+
+    def gh(args, cwd, timeout):
+        path = args[1].partition("?")[0].removeprefix("repos/{owner}/{repo}/")
+        return 0, json.dumps(said[path]), ""
+
+    rest = ship_rest.Rest(["pr", "merge"], None, 30, gh)
+    return ship_rules.unmet(rest, "main", "squash", 7, head)
+
+
+def pull_rule(**parameters):
+    return {"type": "pull_request", "parameters": parameters}
+
+
+def checks_rule(*names):
+    found = [{"context": n} for n in names]
+    return {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": found},
+    }
+
+
+ONE = {"required_approving_review_count": 1}
+
+
+def approved(head, who="you", **over):
+    return {
+        "state": "APPROVED",
+        "user": {"login": who},
+        "commit_id": head,
+        "author_association": "COLLABORATOR",
+        **over,
+    }
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"type": "update"},
+        {"type": "merge_queue"},
+        {"type": "required_signatures"},
+        {"type": "a_rule_of_next_year"},
+        pull_rule(require_code_owner_review=True),
+        pull_rule(required_review_thread_resolution=True),
+        pull_rule(require_last_push_approval=True),
+        pull_rule(required_reviewers=[{"minimum_approvals": 1}]),
+        pull_rule(allowed_merge_methods=["rebase"]),
+        checks_rule("lint", "deploy-preview"),
+    ],
+)
+def test_a_rule_the_session_would_bypass_is_never_met(rule):
+    assert unmet(rules=[rule]).startswith("main ")
+
+
+def test_an_admin_never_merges_past_a_rule(cloud):
+    """GitHub lets an admin's merge through REST past a rule: never use that."""
+    over = {"permissions": {"admin": True, "push": True}}
+    cloud.ready(rules=[{"type": "update"}], repo_over=over)
+    assert "main has a rule" in the_users(cloud, "rules")
+    # a check it asks for is looked for right before the merge
+    cloud.add(rules=[checks_rule("lint", "deploy-preview")])
+    assert "did not pass: deploy-preview" in the_users(cloud, "rules")
+
+
+def test_an_unmet_block_is_never_overridden_by_an_admin(cloud):
+    over = {"permissions": {"admin": True, "push": True}}
+    cloud.ready(mergeable_state="blocked", repo_over=over)
+    the_users(cloud, "review")
+
+
+def test_rules_that_hold_let_the_merge_through(cloud):
+    cloud.ready(
+        rules=[
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "required_linear_history"},
+            pull_rule(
+                required_approving_review_count=0,
+                require_code_owner_review=False,
+                allowed_merge_methods=["merge", "squash"],
+            ),
+            checks_rule("lint"),
+        ]
+    )
+    last = the_users_method(cloud, "merge")
+    assert "linear history" in last
+    cloud.merge("--method", "squash")
+
+
+def the_users_method(cloud, method):
+    done = cloud.merge("--method", method, code=3)
+    assert cloud.writes() == []
+    return last_line(done)
+
+
+def test_a_required_review_counts_on_the_checked_commit_only(cloud):
+    cloud.ready(rules=[pull_rule(**ONE)])
+    head = cloud.head()
+    the_users(cloud, "review")
+    for review in (
+        approved("0" * 40),
+        approved(head, author_association="NONE"),
+    ):
+        cloud.add(reviews=[review])
+        assert "approv" in the_users(cloud, "rules")
+    cloud.add(reviews=[approved(head)])
+    cloud.merge()
+
+
+def protected(**over):
+    return {"required_status_checks": None, **over}
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        protected(lock_branch={"enabled": True}),
+        protected(required_signatures={"enabled": True}),
+        protected(required_conversation_resolution={"enabled": True}),
+        protected(restrictions={"users": []}),
+        protected(required_status_checks={"contexts": ["deploy-preview"]}),
+        protected(a_setting_of_next_year={"enabled": True}),
+    ],
+)
+def test_a_protection_the_session_would_bypass_is_never_met(found):
+    assert unmet(protection=found).startswith("main ")
+
+
+def test_a_protection_that_holds_is_met():
+    assert not unmet(
+        protection=protected(
+            url="https://api.github.com/x",
+            required_status_checks={"strict": True, "contexts": ["lint"]},
+            enforce_admins={"enabled": True},
+            allow_force_pushes={"enabled": False},
+            lock_branch={"enabled": False},
+        )
+    )
+
+
+def test_nothing_here_asks_for_an_admin_merge():
+    for path in sorted(SHIP.parent.glob("ship*.py")):
+        text = path.read_text(encoding="utf-8")
+        assert '"--admin"' not in text, path.name
+        assert "bypass_rules" not in text and "auto_merge" not in text, path.name
 
 
 # ------------------------------------------------ the issues a merge closes

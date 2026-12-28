@@ -495,6 +495,10 @@ def finish(args, repo, pr, head_due=False, checked=""):
     undrafted = between = ""
     if draft:
         rc, out, err = repo.gh("pr", "ready", number)
+        if rc and rest_only() and ship_cloud.forbidden(err):
+            exc = ship_cloud.may_not(number, said(err or out, rc))
+            print(ship_cloud.last_line(repo, number, exc, False))
+            return exc.code
         if rc:
             why = said(err or out, rc).rstrip(".")
             print(f"Not merged: gh pr ready failed: {why}.")
@@ -509,6 +513,10 @@ def finish(args, repo, pr, head_due=False, checked=""):
             print(f"  {hint}")
         if problem["gate"] in ("pr", "draft"):
             undrafted = ""
+        elif rest_only() and problem["stop"]:
+            exc = ship_cloud.stopped(problem)
+            print(ship_cloud.last_line(repo, number, exc, draft))
+            return exc.code
         if problem["stop"]:
             print(f"STOP: {problem['detail']}.{undrafted} Ask the user.")
             return EXIT_STOP
@@ -529,7 +537,7 @@ def finish(args, repo, pr, head_due=False, checked=""):
                 repo, pr, method, subject, checked, lambda: check_again(args, repo)
             )
         except ship_cloud.Stopped as exc:
-            print(f"{exc.line}{undrafted}")
+            print(ship_cloud.last_line(repo, number, exc, draft))
             return exc.code
     else:
         rc, out, err = repo.gh(*cmd, timeout=120)
@@ -570,6 +578,14 @@ def cmd_merge(args, repo):
     gates = evaluate(repo, pr, args.allow_no_checks)
     checked = ship_cloud.tip_of(repo, (pr or {}).get("baseRefName") or "")
     before_ci = gates[:-1]
+    if rest_only() and verdict(before_ci) == 0:
+        # Said before the wait for CI, and before anything is changed.
+        try:
+            ship_cloud.may_merge(repo, pr, merge_plan(repo, pr, args)[0])
+        except ship_cloud.Stopped as exc:
+            print(render(repo, pr, gates))
+            print(ship_cloud.last_line(repo, pr.get("number"), exc, False))
+            return exc.code
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
         pr = seen or pr
