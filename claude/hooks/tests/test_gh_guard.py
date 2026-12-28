@@ -1,5 +1,4 @@
-"""bash-guard.py's gh group: `gh api` may read, but not change refs, rulesets
-or branch protection on GitHub (#377)."""
+"""bash-guard.py's gh group: protected writes and attribution in GitHub text."""
 
 from __future__ import annotations
 
@@ -137,7 +136,12 @@ def verdict(cmd: str, groups: list[str], cwd: Path) -> str:
     e = dict(os.environ, PIPELINEKIT_LOG="0")
     payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(cwd)})
     p = subprocess.run(
-        [str(GUARD), *groups], input=payload, capture_output=True, text=True, env=e
+        [str(GUARD), *groups],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=e,
+        timeout=10,
     )
     if p.returncode == 2:
         first = p.stderr.splitlines()[0]
@@ -162,10 +166,98 @@ def test_other_groups_leave_gh_alone(tmp_path):
     assert verdict(f"gh api -X DELETE {REF}", ["git", "git"], tmp_path) == "allow"
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --draft --title fix --body 'Summary\n\nBuilt by: Claude Opus'",
+        "gh pr edit 12 --body='Changes\nco-authored-by: Codex'",
+        "gh issue create --title 'Fix (Generated with Claude Code)' --body ok",
+        "gh pr --repo o/r create --title='BUILT BY a bot'",
+        "gh pr edit 7 -b 'Details\n\nAuthor: Claude Sonnet 4.6'",
+        "gh issue create -t'Generated with Copilot'",
+        "gh pr create -dt=Fix -b'Fix\n— GPT-6.3 Astra through Codex (xhigh effort)'",
+        "gh pr edit --body $'Summary\\n\\nClaude Opus'",
+        "gh issue create --body 'Summary\n**By:** ChatGPT'",
+        "gh issue create --label '--title' --body 'Built by: Claude Opus'",
+        "gh pr edit 2 --body 'Fix\n\nSigned-off-by: GPT-5.3-Codex'",
+        "gh pr edit 4 --body 'Author: Claude Opus <bot@example.invalid>'",
+        "gh issue create --body 'Details\n\n\U0001f916 Claude Code'",
+        "gh pr edit 7 --body 'Notes\nClaude 3.5 Sonnet'",
+        "gh pr create --body 'Notes\n— Claude Opus and GPT-6.3 Astra'",
+        "gh pr create --body \"$(cat <<'EOF'\nBuilt by: Claude Opus\nEOF\n)\"",
+    ],
+)
+def test_attribution_in_title_or_body(cmd, tmp_path):
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "block gh.attribution"
+    assert verdict(cmd, [], tmp_path) == "block gh.attribution"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --title 'Fix Claude Code setup' --body 'Closes #7'",
+        "gh pr edit 7 --body 'Claude Opus and GPT-6.3 work.\nCodex tests pass.'",
+        "gh issue create --body 'Compare Gemini and Claude' --label 'Built by hand'",
+        "gh pr edit 7 --add-label '--body-file' --title 'Fix'",
+        "gh pr create --title 'Fix $HOME expansion' --body 'Quote `$PATH`'",
+        "gh pr create --body \"$(cat <<'EOF'\nSummary\n\nCloses #7\nEOF\n)\"",
+        "gh pr list --search 'Built by: Codex'",
+        "gh issue edit 12 --body 'Generated with Codex'",
+        "echo 'Built by: Claude' && gh pr edit 12 --add-label docs",
+    ],
+)
+def test_clean_or_unrelated_text(cmd, tmp_path):
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "allow"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr create --body-file 'pr text.md'",
+        "gh pr edit 7 --body-file='pr text.md'",
+        "gh issue create -F'pr text.md'",
+        "cd sub && gh pr create -F 'pr text.md'",
+        "env -C sub gh pr edit --body-file 'pr text.md'",
+    ],
+)
+def test_body_file_in_command_directory(cmd, tmp_path):
+    folder = tmp_path / "sub" if "sub " in cmd else tmp_path
+    folder.mkdir(exist_ok=True)
+    body = folder / "pr text.md"
+    body.write_text("Summary\n\nGenerated with Copilot\n")
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "block gh.attribution"
+    body.write_text("Summary\n\nCloses #7\n")
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == "allow"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "--body-file missing",
+        "--body-file -",
+        "-F pipe",
+        '--body-file="$FILE"',
+        '--body "$BODY"',
+        '--title="$(cat title)"',
+    ],
+)
+def test_uncheckable_text_is_refused(flags, tmp_path):
+    os.mkfifo(tmp_path / "pipe")
+    cmd = f"gh pr edit 7 {flags}"
+    assert verdict(cmd, ["gh", "gh"], tmp_path) == UNPARSABLE
+
+
 def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "shellwords.py", "ghguard.py", "mergeguard.py"):
+    names = (
+        "bash-guard.py",
+        "shellwords.py",
+        "ghguard.py",
+        "mergeguard.py",
+        "prattribution.py",
+    )
+    for name in names:
         shutil.copy(HOOKS / name, hooks / name)
     payload = json.dumps(
         {"tool_input": {"command": f"gh api -X DELETE {REF}"}, "cwd": str(tmp_path)}
@@ -179,12 +271,7 @@ def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
         env=e,
     )
     assert p.returncode == 2 and "[gh.refs-write]" in p.stderr
-    assert sorted(f.name for f in hooks.iterdir()) == [
-        "bash-guard.py",
-        "ghguard.py",
-        "mergeguard.py",
-        "shellwords.py",
-    ]
+    assert sorted(f.name for f in hooks.iterdir()) == sorted(names)
 
 
 def test_without_ghguard_a_gh_command_is_refused(tmp_path):

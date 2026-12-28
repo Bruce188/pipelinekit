@@ -465,6 +465,16 @@ def test_a_push_to_another_remote_names_it(env, tmp_path):
     assert e["reason"] == "push to remote 'upstream' is not allowed; only origin"
 
 
+def test_attribution_refusal_keeps_github_text_private(env, tmp_path):
+    cmd = "gh pr create --title 'unpublished-title' --body 'Built by: test-author'"
+    p = raw(env, cmd, tmp_path, args=["gh", "gh"])
+    assert p.returncode == 2 and "[gh.attribution]" in p.stderr
+    (event,) = logged(tmp_path)
+    assert (event["kind"], event["rule"]) == ("block", "gh.attribution")
+    for text in ("unpublished-title", "test-author"):
+        assert text not in p.stderr and text not in json.dumps(event)
+
+
 def test_ask_names_its_rule_and_is_logged(env, tmp_path):
     p = raw(env, 'psql -c "DROP TABLE users"', tmp_path / "s")
     assert p.returncode == 0
@@ -580,6 +590,7 @@ def guard_rules():
         "bash-guard.py",
         "dockerguard.py",
         "ghguard.py",
+        "prattribution.py",
         "mergeguard.py",
         "gitconfigguard.py",
     )

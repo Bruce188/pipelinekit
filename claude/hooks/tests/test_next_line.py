@@ -186,6 +186,11 @@ GUARD_CASES = [
         GH_RULES,
     ),
     (
+        "gh pr create --body 'Built by: Claude Opus'",
+        "gh.attribution",
+        "remove the attribution from the title or body and run the command again.",
+    ),
+    (
         "gh pr merge 7 --auto",
         "gh.pr-merge",
         SHIP,

@@ -31,6 +31,14 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 </details>
 
+### Attribution in pull requests and issues
+
+The `gh` group of `bash-guard.py` checks `gh pr create`, `gh pr edit` and `gh issue create`. It reads `--title` (`-t`), `--body` (`-b`) and the contents of `--body-file` (`-F`). It blocks `Built by`, `Co-Authored-By`, `Generated with` and model signatures such as `Author: Claude Opus`. You can still discuss a model in the description. Keep the builder's name in the loop records.
+
+Write the text literally or save the body in a regular UTF-8 file of at most 1 MiB before running `gh`. The guard also reads a literal body passed with `$(cat <<'EOF' …)`. It refuses unreadable files, standard input (`--body-file -`) and text it can only see at run time, such as `--body "$BODY"`, with `[parse.unparsable]`.
+
+To find earlier pull requests for review, run `python3 scripts/list-pr-attribution.py OWNER/REPO` from the kit checkout with `gh` signed in. It prints one URL per matching body across open, closed and merged pull requests. It makes no edits.
+
 ### The never-stage list
 
 `config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. Two layers hold it:
@@ -101,6 +109,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `fetch.substitution` | `bash-guard` | block | Downloaded code run through substitution, as in `bash -c "$(curl ...)"` |
 | `fetch.process-substitution` | `bash-guard` | block | Downloaded code run through process substitution, as in `bash <(curl ...)` |
 | `sql.destructive` | `bash-guard` | ask | `DROP` or `TRUNCATE` sent to a database client |
+| `gh.attribution` | `bash-guard` | block | Attribution in the [title or body](#attribution-in-pull-requests-and-issues) of a pull request being opened or edited, or an issue being opened |
 | `gh.refs-write` | `bash-guard` | block | `gh api` that creates, moves or deletes a git ref (`git/refs`, with `-X`/`--method` PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL `createRef`, `updateRef(s)` or `deleteRef` mutation: a branch moved past the git hooks and the push rules |
 | `gh.ruleset-write` | `bash-guard` | block | `gh api` that creates, changes or deletes a ruleset (`rulesets`, of a repository or an organization), or a GraphQL ruleset mutation |
 | `gh.protection-write` | `bash-guard` | block | `gh api` that changes or removes classic branch protection (`branches/<branch>/protection` and below), or a GraphQL branch protection rule mutation |
