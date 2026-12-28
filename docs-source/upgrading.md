@@ -134,13 +134,21 @@ The installer pins serena 2.1.0. It keeps the serena on your `PATH` when
 `serena start-mcp-server --help` names `--agent-interface`, the option the kit
 registers it with. Any other serena (a 1.x, or a 2.0 without that option) it
 reinstalls over the old one with
-`uv tool install` and says so. Without `uv` it warns once: install `uv`, then
-run the upgrade command it prints, and run the installer again. A serena it
+`uv tool install` and says so. If it cannot find `uv` for the upgrade, the
+installer warns once. Install `uv`, run the upgrade command it prints, then
+run the installer again. A serena it
 could not upgrade stays registered without `--agent-interface tools`. So does
 a serena 1.x that `uv` did not install (with pip or pipx, say) in a folder that
 comes before `uv`'s on your `PATH`: the installer names it and the folder where
 `uv` put serena 2. Put that folder first on `PATH`, or remove the older serena,
 and run the installer again.
+
+serena 2.1.0 needs `uv` or `uvx` on the MCP server's `PATH` to start the
+Python language server. If the installer finds neither, it still registers
+a compatible serena and warns once. Claude Code may start the MCP server
+without reading your shell profile. If you see `Could not find uvx or uv in PATH`,
+add the folder containing `uv` or `uvx` to the `PATH` Claude Code inherits
+and restart Claude Code.
 
 `uv tool install` pins serena's commit, not the packages serena needs: it
 resolves them afresh on every install and does not read serena's `uv.lock`.

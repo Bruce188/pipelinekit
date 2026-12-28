@@ -800,6 +800,9 @@ else
     SERENA_ARGS=(start-mcp-server --context claude-code --project-from-cwd)
     if tools_form serena; then
       SERENA_ARGS+=(--agent-interface tools)
+      if ! command -v uv >/dev/null 2>&1 && ! command -v uvx >/dev/null 2>&1; then
+        warn "serena's Python language server needs uv or uvx. Neither is on PATH here. Add one to the MCP server's PATH."
+      fi
     elif [[ "$upgraded" == 1 ]]; then
       # A serena that uv did not install (pip, pipx) in a folder before uv's.
       have="$(serena_version)"

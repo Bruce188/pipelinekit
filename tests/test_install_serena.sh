@@ -163,6 +163,24 @@ if grep -qE '^\[install\]\[warn\] .*serena|upgrading to' "$H/out"; then
 fi
 expect "registration (c)" "$NEW" "$(registered)"
 
+# (q) A compatible serena without uv or uvx still registers, with one warning.
+home q "" none
+fake_serena "$H/bin" 2.1.0 tools
+run_install
+expect "registration (q)" "$NEW" "$(registered)"
+expect "serena warning without uv or uvx" \
+  "[install][warn] serena's Python language server needs uv or uvx. Neither is on PATH here. Add one to the MCP server's PATH." \
+  "$(grep '^\[install\]\[warn\] serena' "$H/err")"
+
+# (r) uvx alone is enough for the Python language server.
+home r "" none
+fake_serena "$H/bin" 2.1.0 tools
+printf '#!/bin/sh\nexit 0\n' >"$H/bin/uvx"
+chmod +x "$H/bin/uvx"
+run_install
+expect "registration with uvx alone" "$NEW" "$(registered)"
+expect "serena warning with uvx alone" "" "$(grep '^\[install\]\[warn\] serena' "$H/out")"
+
 # (l) A serena 2 whose start-mcp-server takes no --agent-interface: upgraded
 # to the pin, without the note on project files that serena 2 already wrote.
 home l "2.0.0" ok
