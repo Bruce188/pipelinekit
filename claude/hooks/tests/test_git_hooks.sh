@@ -243,6 +243,61 @@ chmod +x "$R/.git/hooks/pre-push"
 check "chains to .git/hooks/pre-push" ok git -C "$R" push -q origin feat
 check "chained hook gets the refs on stdin" ok grep -q '^refs/heads/feat [0-9a-f]* refs/heads/feat ' "$TMP/prepush.stdin"
 
+# ---------------- pre-push: commits made without pre-commit
+O="$TMP/outgoing"; mkrepo "$O"
+git init -q --bare "$TMP/dest.git"
+git -C "$O" remote add origin "$TMP/dest.git"
+push_out() { git -C "$O" push -q origin "$@"; }
+check "ordinary root commit" ok commit "$O" "feat: base"
+check "push ordinary new branch" ok push_out feat
+base=$(git -C "$O" rev-parse HEAD)
+
+# Point another branch at a root commit built without a worktree or index.
+blob=$(printf 'notes\n' | git -C "$O" hash-object -w --stdin)
+tree=$(printf '100644 blob %s\twhats-next.md\n' "$blob" | git -C "$O" mktree)
+listed=$(git -C "$O" commit-tree "$tree" -m "docs: notes")
+git -C "$O" update-ref refs/heads/notes "$listed"
+check "push update-ref commit on another branch" fail push_out notes
+check "listed path names the push rule" ok grep -q '\[pre-push\.never-stage\]' "$TMP/last"
+check "log: pre-push.never-stage" ok last_is pre-push block pre-push.never-stage
+check "cherry-pick listed file" ok git -C "$O" cherry-pick "$listed"
+git -C "$O" rm -q whats-next.md && git -C "$O" commit -q -m "docs: remove notes"
+check "listed cherry-pick even when later removed" fail push_out feat
+check "cherry-pick names the push rule" ok grep -q '\[pre-push\.never-stage\]' "$TMP/last"
+check "refused range leaves remote alone" ok test "$(git -C "$TMP/dest.git" rev-parse feat)" = "$base"
+
+# Only the outgoing range counts. Simulate a remote that already has the
+# cherry-pick, then push just its deletion and an ordinary commit.
+git -C "$O" push -q --no-verify origin HEAD~1:feat
+check "deletion of a listed path" ok push_out feat
+check "ordinary existing branch commit" ok commit "$O" "feat: change"
+check "ordinary existing branch update" ok push_out feat
+check "new branch off published history" ok push_out feat:topic
+check "listed path in a multi-ref push" fail push_out feat:clean notes:other
+check "no clean ref pushed either" fail git -C "$TMP/dest.git" rev-parse --verify refs/heads/clean
+
+check "ordinary file to scan" ok commit "$O" "feat: scan"
+old=$(git -C "$O" rev-parse origin/feat)
+tip=$(git -C "$O" rev-parse HEAD)
+: >"$TMP/gitleaks.argv"
+check "push finding blocks" fail env PATH="$STUB:$PATH" STUB_EXIT=3 git -C "$O" push -q origin feat
+check "push finding names its rule" ok grep -q '\[pre-push\.secret\]' "$TMP/last"
+check "log: pre-push.secret" ok last_is pre-push block pre-push.secret
+check "scan just the outgoing range, redacted" ok grep -q "^git .*--redact.*$old\.\.$tip" "$TMP/gitleaks.argv"
+check "failed push scan blocks" fail env PATH="$STUB:$PATH" STUB_EXIT=1 STUB_VERSION=8.18.4 git -C "$O" push -q origin feat
+check "older gitleaks scans commits" ok grep -q "^detect .*$old\.\.$tip" "$TMP/gitleaks.argv"
+check "log: pre-push.gitleaks-failed" ok last_is pre-push error pre-push.gitleaks-failed
+check "secret override still checks listed paths" fail env PIPELINEKIT_ALLOW_SECRET=1 git -C "$O" push -q origin notes
+check "human override of a push finding" ok env PATH="$STUB:$PATH" STUB_EXIT=3 PIPELINEKIT_ALLOW_SECRET=1 git -C "$O" push -q origin feat
+check "log: pre-push.allow-secret" ok last_is pre-push override pre-push.allow-secret
+if command -v gitleaks >/dev/null 2>&1; then
+  # The last side branch above contains the synthetic finding.
+  check "real gitleaks blocks a push" fail git -C "$M" push -q "$TMP/dest.git" "side$SIDE"
+  check "real finding names its rule" ok grep -q '\[pre-push\.secret\]' "$TMP/last"
+  check "push finding is redacted" fail grep -qF "$tok" "$TMP/last"
+  check "push finding stays out of log" fail grep -qF "$tok" "$LOG"
+fi
+
 # ---------------- the log never changes what a hook decides
 check "a new commit to push" ok commit "$R" "feat: ahead of main"
 n=$(events)
@@ -306,15 +361,19 @@ check "log: pre-push.allow-pr-merge" ok logged pre-push override pre-push.allow-
 hub_base_back
 # The guard cannot run (here: missing from a partial install): the push goes on,
 # the line says so with its rule id and /kit, and the log has it.
-mkdir -p "$TMP/kit/hooks"; cp -R "$KIT_HOOKS" "$TMP/kit/git-hooks"
-cp "$KIT_HOOKS/../hooks/kitlog.py" "$TMP/kit/hooks/"
+mkdir -p "$TMP/kit/hooks" "$TMP/kit/config"; cp -R "$KIT_HOOKS" "$TMP/kit/git-hooks"
+cp "$KIT_HOOKS"/../hooks/{kitlog,outgoing,bash-guard,shellwords}.py "$TMP/kit/hooks/"
+cp "$KIT_HOOKS/../config/never-stage.txt" "$TMP/kit/config/"
 git -C "$P" config core.hooksPath "$TMP/kit/git-hooks"
 n=$(events)
 check "guard missing: push allowed" ok hub git -C "$P" push -q hub stack/top:stack/base
 check "guard missing: says the check could not run" ok grep -q 'check skipped: it could not run (exit 2); the push goes on; run /kit \[pre-push\.pr-check-skipped\]' "$TMP/last"
 check "guard missing: logged" ok sh -c "test \"\$(wc -l <'$LOG')\" -gt $n && tail -1 '$LOG' | grep -q '\"kind\":\"error\",\"rule\":\"pre-push.pr-check-skipped\"'"
-git -C "$P" config core.hooksPath "$KIT_HOOKS"
 hub_base_back
+rm "$TMP/kit/hooks/outgoing.py"
+check "outgoing check missing: refused" fail hub git -C "$P" push -q hub stack/top:stack/base
+check "outgoing check failure logged" ok last_is pre-push error pre-push.check-failed
+git -C "$P" config core.hooksPath "$KIT_HOOKS"
 git init -q --bare "$TMP/plain.git"
 n=$(wc -l <"$TMP/gh.argv")
 check "a remote that is not GitHub: allowed" ok hub git -C "$P" push -q "$TMP/plain.git" stack/top:stack/base

@@ -583,6 +583,50 @@ def test_a_push_to_main_names_the_next_step(repo):
     ends_with_next(p.stderr, "pre-push.protected-branch", PUSH)
 
 
+def outgoing(repo, sha, **env):
+    p = subprocess.run(
+        [str(GIT_HOOKS / "pre-push"), "origin", "/nowhere"],
+        input=f"refs/heads/feat {sha} refs/heads/feat {'0' * len(sha)}\n",
+        cwd=repo.root,
+        env=dict(repo.env, **env),
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 1, p.stderr
+    return p.stderr
+
+
+def test_a_listed_path_in_a_push_names_the_next_step(repo):
+    repo.write("whats-next.md", "notes\n")
+    assert repo.git("commit", "--no-verify", "-m", "docs: notes").returncode == 0
+    ends_with_next(
+        outgoing(repo, repo.git("rev-parse", "HEAD").stdout.strip()),
+        "pre-push.never-stage",
+        "remove the listed path from the outgoing commits, then push again.",
+    )
+
+
+def test_a_push_scan_names_the_next_step(repo):
+    repo.write("ordinary.txt", "x\n")
+    assert repo.commit().returncode == 0
+    sha = repo.git("rev-parse", "HEAD").stdout.strip()
+    ends_with_next(
+        outgoing(repo, sha, STUB_EXIT="3"),
+        "pre-push.secret",
+        "remove the secret from the outgoing commits, then push again.",
+    )
+    ends_with_next(
+        outgoing(repo, sha, STUB_EXIT="1"),
+        "pre-push.gitleaks-failed",
+        "fix gitleaks, then push again.",
+    )
+    ends_with_next(
+        outgoing(repo, "1" * len(sha)),
+        "pre-push.check-failed",
+        "run /kit and check that git can read the outgoing commits, then push again.",
+    )
+
+
 def test_a_push_that_closes_pull_requests_names_the_next_step(
     monkeypatch, capsys, tmp_path
 ):
@@ -629,6 +673,7 @@ def refusing_rules() -> set[str]:
     rows = re.findall(r"^\| `([a-z-]+\.[a-z0-9-]+)` \|[^|]*\| (\w+)", docs, re.M)
     assert len(rows) > 30, rows
     errors = {"input.invalid", "internal.crash", "pre-commit.gitleaks-failed"}
+    errors.update({"pre-push.check-failed", "pre-push.gitleaks-failed"})
     return {rule for rule, kind in rows if kind == "block"} | errors
 
 

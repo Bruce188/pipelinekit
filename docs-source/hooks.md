@@ -41,12 +41,13 @@ To find earlier pull requests for review, run `python3 scripts/list-pr-attributi
 
 ### The never-stage list
 
-`config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. Two layers hold it:
+`config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. Three checks use the same list.
 
 - `bash-guard.py` refuses Claude's `git add` of a listed path (also with `-f`), a `git update-index --add` or `--cacheinfo` of one, and a `git commit -a` or `git commit <path>` that would stage one (`[git.never-stage]`).
 - The global `pre-commit` git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (`[pre-commit.never-stage]`). The refusal names each path and the pattern it matches, and ends with a `Next: git restore --staged -- <path>` line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records `[pre-commit.never-stage-failed]` and lets the commit through, as the file size check does; `/kit` reports the missing list. A `git merge` without conflicts runs `pre-merge-commit` instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a `Next: git merge --abort` line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.
+- `pre-push` refuses a push if any outgoing commit adds or changes a listed path (`[pre-push.never-stage]`). Remove the path from the commit that introduced it. Deleting the file in a later commit leaves the earlier copy in the history you would send.
 
-Where `core.ignorecase` is set, as git does on Windows and macOS, both layers match a path in any case, so `.ENV` counts as `.env`.
+Where `core.ignorecase` is set, as git does on Windows and macOS, all three checks match a path in any case, so `.ENV` counts as `.env`.
 
 Edit the copy in `~/.claude/config/` to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's `claude/config/never-stage.txt`.
 
@@ -59,9 +60,15 @@ Edit the copy in `~/.claude/config/` to change it for your machine. The installe
 | `commit-msg` | Conventional commits (`feat fix refactor docs test chore perf style build ci revert`, scopes, `!`). Rejects wip (outside `.claude/worktrees/`), AI attribution and emoji. Lets `Merge`, `Revert "`, `fixup!`/`squash!`/`amend!` through |
 | `pre-commit` | Refuses a commit that adds or changes a path on the [never-stage list](#the-never-stage-list). Then a `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan; the scan still runs. Then the [file size limit](#file-size-limit) |
 | `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts, which skips `pre-commit`: the same never-stage list (through `bash-guard.py pre-merge-commit`), the same `gitleaks` scan of what the merge brings in, with the same `PIPELINEKIT_ALLOW_SECRET=1` override for one merge, and the same [file size limit](#file-size-limit) on the merged files. A refused merge is left unfinished. `git merge --no-verify` skips it, as `git commit --no-verify` skips `pre-commit` |
-| `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
+| `pre-push` | Checks [outgoing commits](#outgoing-commits) against the never-stage list and scans them for secrets. Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
 
 A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
+
+### Outgoing commits
+
+For each updated ref, `pre-push` checks the commits reachable from the new tip that the old remote tip did not contain. For a new branch it leaves out history already known through that remote’s tracking branches. Without those branches it checks back to the root. Deleting a ref sends no commits.
+
+The hook checks file names against the never-stage list and runs `gitleaks` on the changes in those commits. It refuses the push if it cannot check the paths, if the scan fails or if the scan finds a secret. If `gitleaks` is missing, the hook warns and still checks paths. A human can set `PIPELINEKIT_ALLOW_SECRET=1` for one push to override a finding or failed scan. The path check still applies.
 
 ### File size limit
 
@@ -137,6 +144,11 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `pre-commit.file-size` | `pre-commit`, `pre-merge-commit` | block | The commit or merge adds a file over the [file size limit](file-size.html) or takes one past it |
 | `pre-commit.file-size-over` | `pre-commit`, `pre-merge-commit` | warning, not logged | A file already over the limit changed; the commit or merge goes on |
 | `pre-commit.file-size-failed` | `pre-commit`, `pre-merge-commit` | error | The file size check failed, so file sizes were not checked |
+| `pre-push.never-stage` | `pre-push` | block | An outgoing commit adds or changes a path on the never-stage list |
+| `pre-push.check-failed` | `pre-push` | error | The hook could not check outgoing commits and refused the push |
+| `pre-push.secret` | `pre-push` | block | gitleaks found a secret in an outgoing commit |
+| `pre-push.gitleaks-failed` | `pre-push` | error | gitleaks failed while scanning outgoing commits |
+| `pre-push.allow-secret` | `pre-push` | override | `PIPELINEKIT_ALLOW_SECRET=1` allowed a push after a finding or a failed scan |
 | `pre-push.protected-branch` | `pre-push` | block | A push to `main` or `master` |
 | `pre-push.allow-main` | `pre-push` | override | `ALLOW_MAIN_PUSH=1` let such a push through |
 | `pre-push.pr-merged-by-push` | `pre-push` | block | The new tip of a pushed branch holds the head of an open pull request into it, so GitHub would close that pull request as merged |

@@ -47,14 +47,15 @@ def test_verbose_lists_every_probe(kit):
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
         "[pass] pre-merge-commit: 3 probes as expected",
-        "[pass] pre-push: 2 probes as expected",
-        "[pass] event log: 8 refusals recorded",
+        "[pass] pre-push: 3 probes as expected",
+        "[pass] event log: 9 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: shellwords.py",
         "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",
+        "[pass] hook helper: outgoing.py",
         "[pass] hook helper: dockerguard.py",
         "[pass] hook helper: ghguard.py",
         "[pass] hook helper: mergeguard.py",
@@ -301,7 +302,7 @@ def test_missing_size_helper(kit):
     ) in out
     assert "[pass] pre-commit: 2 probes as expected" in out
     assert "[pass] pre-merge-commit: 2 probes as expected" in out
-    assert "[pass] event log: 6 refusals recorded" in out
+    assert "[pass] event log: 7 refusals recorded" in out
     assert LIMIT not in out
 
 
@@ -796,6 +797,20 @@ def test_pre_push_that_accepts_main(kit):
     assert "pre-push: push to main gave 'accept', expected 'reject'" in out
 
 
+def test_pre_push_that_skips_outgoing_commits(kit):
+    replace_script(kit, "hooks/outgoing.py", "raise SystemExit(0)\n")
+    rc, out = check(kit)
+    assert rc == 1, out
+    assert "pre-push: push of a listed path gave 'accept', expected 'reject'" in out
+
+
+def test_pre_push_must_name_the_never_stage_rule(kit):
+    replace_script(kit, "hooks/outgoing.py", "raise SystemExit(3)\n")
+    rc, out = check(kit)
+    assert rc == 1, out
+    assert "push of a listed path gave 'reject without [pre-push.never-stage]'" in out
+
+
 # ---------------------------------------------------------------- settings
 
 
@@ -939,6 +954,7 @@ def test_the_kit_names_its_own_high_risk_paths():
     assert len(lines) == 1
     for path in (
         "claude/hooks/bash-guard.py",
+        "claude/hooks/outgoing.py",
         "claude/config/never-stage.txt",
         "claude/git-hooks/",
         "claude/skills/ship/ship_gates.py",
@@ -1041,6 +1057,7 @@ def test_manifest_describes_the_install(kit):
     files = m["files"]
     for rel in (
         "hooks/bash-guard.py",
+        "hooks/outgoing.py",
         "git-hooks/pre-push",
         "git-hooks/pre-merge-commit",
         "skills/kit/check.py",

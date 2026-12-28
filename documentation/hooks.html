@@ -621,6 +621,7 @@ footer {
       <li class="lvl-3"><a href="#attribution-in-pull-requests-and-issues">Attribution in pull requests and issues</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
+      <li class="lvl-3"><a href="#outgoing-commits">Outgoing commits</a></li>
       <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#rule-ids-and-the-event-log">Rule ids and the event log</a></li>
     </ul>
@@ -694,12 +695,13 @@ footer {
 <p>Write the text literally or save the body in a regular UTF-8 file of at most 1 MiB before running <code>gh</code>. The guard also reads a literal body passed with <code>$(cat &lt;&lt;'EOF' …)</code>. It refuses unreadable files, standard input (<code>--body-file -</code>) and text it can only see at run time, such as <code>--body "$BODY"</code>, with <code>[parse.unparsable]</code>.</p>
 <p>To find earlier pull requests for review, run <code>python3 scripts/list-pr-attribution.py OWNER/REPO</code> from the kit checkout with <code>gh</code> signed in. It prints one URL per matching body across open, closed and merged pull requests. It makes no edits.</p>
 <h3 id="the-never-stage-list">The never-stage list</h3>
-<p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
+<p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Three checks use the same list.</p>
 <ul>
 <li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), a <code>git update-index --add</code> or <code>--cacheinfo</code> of one, and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
 <li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
+<li><code>pre-push</code> refuses a push if any outgoing commit adds or changes a listed path (<code>[pre-push.never-stage]</code>). Remove the path from the commit that introduced it. Deleting the file in a later commit leaves the earlier copy in the history you would send.</li>
 </ul>
-<p>Where <code>core.ignorecase</code> is set, as git does on Windows and macOS, both layers match a path in any case, so <code>.ENV</code> counts as <code>.env</code>.</p>
+<p>Where <code>core.ignorecase</code> is set, as git does on Windows and macOS, all three checks match a path in any case, so <code>.ENV</code> counts as <code>.env</code>.</p>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
 <p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.</p>
@@ -725,11 +727,14 @@ footer {
 </tr>
 <tr>
 <td><code>pre-push</code></td>
-<td>Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when <code>gh</code> is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. <code>ALLOW_PR_MERGE_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude)</td>
+<td>Checks <a href="#outgoing-commits">outgoing commits</a> against the never-stage list and scans them for secrets. Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when <code>gh</code> is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. <code>ALLOW_PR_MERGE_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude)</td>
 </tr>
 </tbody>
 </table>
 <p>A repo with its own local <code>core.hooksPath</code> (husky, the pre-commit framework, or a manual setting) bypasses these. Run <code>git config --show-origin core.hooksPath</code> inside it to check.</p>
+<h3 id="outgoing-commits">Outgoing commits</h3>
+<p>For each updated ref, <code>pre-push</code> checks the commits reachable from the new tip that the old remote tip did not contain. For a new branch it leaves out history already known through that remote’s tracking branches. Without those branches it checks back to the root. Deleting a ref sends no commits.</p>
+<p>The hook checks file names against the never-stage list and runs <code>gitleaks</code> on the changes in those commits. It refuses the push if it cannot check the paths, if the scan fails or if the scan finds a secret. If <code>gitleaks</code> is missing, the hook warns and still checks paths. A human can set <code>PIPELINEKIT_ALLOW_SECRET=1</code> for one push to override a finding or failed scan. The path check still applies.</p>
 <h3 id="file-size-limit">File size limit</h3>
 <p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that; a file already over the limit only warns. It leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
 <h2 id="rule-ids-and-the-event-log">Rule ids and the event log</h2>
@@ -1079,6 +1084,36 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
 <td>The file size check failed, so file sizes were not checked</td>
+</tr>
+<tr>
+<td><code>pre-push.never-stage</code></td>
+<td><code>pre-push</code></td>
+<td>block</td>
+<td>An outgoing commit adds or changes a path on the never-stage list</td>
+</tr>
+<tr>
+<td><code>pre-push.check-failed</code></td>
+<td><code>pre-push</code></td>
+<td>error</td>
+<td>The hook could not check outgoing commits and refused the push</td>
+</tr>
+<tr>
+<td><code>pre-push.secret</code></td>
+<td><code>pre-push</code></td>
+<td>block</td>
+<td>gitleaks found a secret in an outgoing commit</td>
+</tr>
+<tr>
+<td><code>pre-push.gitleaks-failed</code></td>
+<td><code>pre-push</code></td>
+<td>error</td>
+<td>gitleaks failed while scanning outgoing commits</td>
+</tr>
+<tr>
+<td><code>pre-push.allow-secret</code></td>
+<td><code>pre-push</code></td>
+<td>override</td>
+<td><code>PIPELINEKIT_ALLOW_SECRET=1</code> allowed a push after a finding or a failed scan</td>
 </tr>
 <tr>
 <td><code>pre-push.protected-branch</code></td>

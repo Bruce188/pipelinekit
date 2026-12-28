@@ -35,6 +35,7 @@ HELPERS = (
     "waitloop.py",
     "openwork.py",
     "pr_merge_guard.py",
+    "outgoing.py",
     "dockerguard.py",
     "ghguard.py",
     "prattribution.py",
@@ -58,6 +59,7 @@ HELPER_LOSS = {
     "pr_merge_guard.py": (
         "pre-push lets pushes through without the open pull request check"
     ),
+    "outgoing.py": "pre-push cannot check outgoing commits and refuses pushes",
     "dockerguard.py": "bash-guard.py refuses every docker and podman command",
     "ghguard.py": "bash-guard.py refuses every gh command, as it cannot check one",
     "prattribution.py": "bash-guard.py cannot check gh commands for attribution",
