@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import time
@@ -372,3 +373,108 @@ def test_the_part_read_fields(data, field):
     with pytest.raises(loop.NoScore) as caught:
         loop.check_result(raw, "general")
     assert caught.value.field == field
+
+
+# The tool-call budget ---------------------------------------------------------
+
+
+def judge_with(sb, role, data, *flags):
+    sb.answer(role, data)
+    run = sb.run("save", role, *flags)
+    assert run.code == 0, run
+    return run
+
+
+@pytest.mark.parametrize("start", ["start_plan", "start_build"])
+def test_every_normal_brief_holds_the_budget(sb, start):
+    getattr(sb, start)()
+    _, prompt = brief_of(sb.run("brief"), "general", 1)
+    assert loop.READ_CAP in prompt
+    assert f"about {loop.CALL_BUDGET} tool calls" in loop.READ_CAP
+    assert '"read": "part"' in loop.READ_CAP
+
+
+def test_the_final_brief_names_the_budget_it_lifts():
+    assert f"about {loop.CALL_BUDGET} tool calls does not hold" in loop.READ_TOUCHED
+
+
+def test_a_round_counts_the_calls_and_names_a_judge_over_the_budget(sb):
+    sb.two_judges("general, tests")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    judge_with(sb, "general", nine("I1"), "--calls", "31")
+    judge_with(sb, "tests", result(10), "--calls", "80")
+    run = sb.run("round")
+    assert run.code == 1, run
+    assert "Tool calls r1: general 31, tests 80" in run.lines, run
+    over = (
+        "Over the budget of about 30 tool calls in round 1, without "
+        '"read": "part": general (31)'
+    )
+    assert over in run.lines, run
+    assert sb.state()["rounds"][0]["calls"] == {"general": 31, "tests": 80}
+    status = sb.run("status")
+    assert "Tool calls r1: general 31, tests 80" in status.lines
+    assert over in status.lines
+    data = json.loads(sb.run("status", "--json").out)
+    assert data["scores"][0]["calls"] == {"general": 31, "tests": 80}
+
+
+@pytest.mark.parametrize("calls, read", [("30", "hunks"), ("45", "part")])
+def test_a_judge_within_the_budget_or_that_said_part_is_not_named(sb, calls, read):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    answer = result(9, improvements=[item("I1")], read=read)
+    judge_with(sb, "general", answer, "--calls", calls)
+    run = sb.run("round")
+    assert f"Tool calls r1: general {calls}" in run.lines, run
+    assert "Over the budget" not in run.out
+
+
+def test_the_full_read_round_has_no_budget(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    sb.change("app.py", 4)
+    sb.set_state(final=True)
+    assert sb.run("brief").code == 0
+    judge_with(sb, "general", nine("I2"), "--calls", "90")
+    run = sb.run("round")
+    assert "Tool calls r2: general 90" in run.lines, run
+    assert "Over the budget" not in run.out
+
+
+def test_calls_not_given_are_unknown_and_kept_on_a_second_save(sb):
+    sb.two_judges("general, tests")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    judge_with(sb, "general", nine("I1"), "--calls", "12")
+    judge_with(sb, "general", nine("I1"))
+    judge_with(sb, "tests", nine("I1"))
+    run = sb.run("round")
+    assert "Tool calls r1: general 12, tests unknown" in run.lines, run
+
+
+def test_calls_are_a_whole_number(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    sb.answer("general", nine("I1"))
+    run = sb.run("save", "general", "--calls", "many")
+    assert run.code == 2 and "--calls" in run.last, run
+
+
+def test_a_state_with_calls_that_are_no_count_is_refused(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    st = sb.state()
+    st["rounds"][0]["calls"] = {"general": -1}
+    sb.put_state(st)
+    assert sb.run("status").code == 2
+
+
+def test_the_docs_describe_the_budget_and_the_count():
+    folder = Path(__file__).resolve().parents[1]
+    page = folder.parents[2] / "docs-source" / "skills.md"
+    for path in (folder / "SKILL.md", page):
+        text = path.read_text()
+        for words in ("hunks.patch", "about 30 tool calls", "--calls"):
+            assert words in text, (path.name, words)

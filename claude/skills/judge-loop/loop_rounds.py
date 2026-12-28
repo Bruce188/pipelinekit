@@ -198,7 +198,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
         lines += [READ_HUNKS, TEN_READ_WHOLE]
     if final:
         lines.append(READ_TOUCHED)
-    elif loop.kind == "build":
+    else:
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
@@ -637,6 +637,7 @@ def miss_exit(role, reason, why, misses, answer):
 
 def cmd_save(args):
     tokens = whole(args.tokens, "--tokens")
+    calls = whole(args.calls, "--calls")
     ctx = Ctx()
     loop = pick(ctx, args, "save")
     st = loop.st
@@ -686,9 +687,11 @@ def cmd_save(args):
     if not is_type(misses, int) or misses < 0:
         misses = 0
     same = old.get("briefed") == briefed and old.get("round") == n
-    if tokens is None and same and old.get("sha256") == sha256(data):
-        kept = old.get("tokens")
-        tokens = kept if tokens_ok(kept, False) else None
+    if same and old.get("sha256") == sha256(data):
+        if tokens is None and tokens_ok(old.get("tokens")):
+            tokens = old.get("tokens")
+        if calls is None and tokens_ok(old.get("calls")):
+            calls = old.get("calls")
     try:
         closed = bool(st.get("closed"))
         ids = open_ids(st, role)
@@ -711,6 +714,8 @@ def cmd_save(args):
         meta["read"] = result["read"]
     if tokens is not None:
         meta["tokens"] = tokens
+    if calls is not None:
+        meta["calls"] = calls
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
@@ -733,6 +738,7 @@ def configure_save(sub):
     sub.add_argument("role", help="the judge's role")
     add_which(sub)
     sub.add_argument("--tokens", help="the tokens the judge used")
+    sub.add_argument("--calls", help="the tool calls the judge made")
 
 
 COMMANDS["save"] = (configure_save, cmd_save)
@@ -844,8 +850,9 @@ def stored_results(loop, n):
             )
         except NoScore as err:
             raise no_score(role, err.reason) from None
-        tokens = meta.get("tokens")
-        out[role][1]["tokens"] = tokens if tokens_ok(tokens, False) else None
+        for key in ("tokens", "calls"):
+            given = meta.get(key)
+            out[role][1][key] = given if tokens_ok(given, False) else None
     for entry in saved:
         if entry[len(f"r{n}_") : -len(".json")] not in round_judges(st):
             raise Exit(
@@ -947,6 +954,9 @@ def count_round(loop, results):
         "skipped": skipped,
         "tokens": {
             r: v[1]["tokens"] for r, v in results.items() if v[1]["tokens"] is not None
+        },
+        "calls": {
+            r: v[1]["calls"] for r, v in results.items() if v[1]["calls"] is not None
         },
         "items": {
             "open": open_counts(st)[0],
@@ -1055,6 +1065,8 @@ def cmd_round(args):
     say(progress_line(st))
     say(scorecard_line(st, rnd))
     say(labels_line(rnd))
+    for text in calls_lines(st, rnd):
+        say(text)
     outcome = st["outcome"]
     if st.get("closed") and not was_closed and outcome in UNFINISHED:
         say(CLOSED_NOW.format(n=st["closed"], rel=loop.rel))

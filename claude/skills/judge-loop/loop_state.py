@@ -439,6 +439,12 @@ def round_extras_ok(rnd, panel):
         and all(r in panel and tokens_ok(v, False) for r, v in tokens.items())
     ):
         return False
+    calls = rnd.get("calls", {})
+    if not (
+        isinstance(calls, dict)
+        and all(r in rnd["scores"] and tokens_ok(v, False) for r, v in calls.items())
+    ):
+        return False
     if not tokens_ok(rnd.get("fix_tokens")):
         return False
     given = rnd.get("given", {})

@@ -418,6 +418,38 @@ def tokens_text(rnd):
     return str(sum(have))
 
 
+def over_calls(rnd):
+    """The judges of a counted round that made more tool calls than the budget and
+    did not say so with "read": "part". The whole read of the final round and the
+    one before a 10 have no budget."""
+    calls, out = rnd.get("calls") or {}, []
+    for judge, made in calls.items():
+        read = rnd.get("read", {}).get(judge)
+        whole = rnd.get("final") and rnd.get("modes", {}).get(judge) == "full"
+        whole = whole or (read == "full" and rnd["scores"][judge] == 10)
+        if made > CALL_BUDGET and read != "part" and not whole:
+            out.append(judge)
+    return out
+
+
+def calls_lines(st, rnd):
+    """The tool calls of a counted round's judges, and the judges over the budget;
+    none for a round counted before the calls were."""
+    calls = rnd.get("calls")
+    if calls is None:
+        return []
+    judges = [r for r in in_order(st, rnd["scores"]) if r in rnd.get("read", {})]
+    told = ", ".join(f"{r} {calls.get(r, 'unknown')}" for r in judges)
+    lines = [f"Tool calls r{rnd['n']}: {told or 'none'}"]
+    over = ", ".join(f"{r} ({calls[r]})" for r in in_order(st, over_calls(rnd)))
+    if over:
+        lines.append(
+            f"Over the budget of about {CALL_BUDGET} tool calls in round "
+            f'{rnd["n"]}, without "read": "part": {over}'
+        )
+    return lines
+
+
 def scorecard_line(st, rnd):
     """One round of the scorecard; the gain is against the round before when the
     same panel judged it. A full-panel loop names the panel of each round and
