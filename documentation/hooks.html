@@ -736,7 +736,7 @@ footer {
 <p>For each updated ref, <code>pre-push</code> checks the commits reachable from the new tip that the old remote tip did not contain. For a new branch it leaves out history already known through that remote’s tracking branches. Without those branches it checks back to the root. Deleting a ref sends no commits.</p>
 <p>The hook checks file names against the never-stage list and runs <code>gitleaks</code> on the changes in those commits. It refuses the push if it cannot check the paths, if the scan fails or if the scan finds a secret. If <code>gitleaks</code> is missing, the hook warns and still checks paths. A human can set <code>PIPELINEKIT_ALLOW_SECRET=1</code> for one push to override a finding or failed scan. The path check still applies.</p>
 <h3 id="file-size-limit">File size limit</h3>
-<p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that; a file already over the limit only warns. It leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
+<p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that. A merge treats a file as new if the current branch lacks it, including under its old name. An existing file over the limit in any parent only warns. Files merged unchanged from a <a href="file-size.html#how-merges-count-existing-files">base branch</a> also only warn. The secret scan still runs. The size check leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
 <h2 id="rule-ids-and-the-event-log">Rule ids and the event log</h2>
 <p>Every refusal names the id of its rule in square brackets and ends with one <code>Next:</code> line that names the step to take:</p>
 <div class="codehilite"><pre><span></span><code>BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]
@@ -1077,7 +1077,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit.file-size-over</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>warning, not logged</td>
-<td>A file already over the limit changed; the commit or merge goes on</td>
+<td>An existing file was already over the limit in a parent, or a merge brings in a file unchanged from a base branch</td>
 </tr>
 <tr>
 <td><code>pre-commit.file-size-failed</code></td>
