@@ -534,6 +534,11 @@ class Repo:
             self._info = self.gh_json("repo", "view", "--json", REPO_FIELDS)
         return self._info
 
+    def forget(self):
+        """Read the repository and the linked issues from GitHub again."""
+        self._info = None
+        self.__dict__.pop("_links", None)
+
     def user(self):
         if self._user is None:
             rc, out, err = self.gh("api", "user", "--jq", ".login")

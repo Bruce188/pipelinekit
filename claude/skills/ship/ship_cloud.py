@@ -6,6 +6,12 @@ the facts) and then merges through REST, here. `gh pr merge` looks at the pull
 request once more before it merges, and GitHub's REST API does not: so
 `last_look` does. The merge names the commit that was checked, and GitHub
 refuses it when the pull request has a newer one.
+
+GitHub cannot tie a merge to a commit of the base. Two sessions may merge into
+one base, so the base is read last, right before the merge: when it is not the
+commit the gates were checked against, every gate is checked again. What is left
+is the moment between that read and GitHub's merge, so `landed` reads afterwards
+what the merge was made on, and says so when something came in between.
 """
 
 # ruff: noqa: F403, F405
@@ -14,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from urllib.parse import quote
 
 from ship_base import *
 from ship_judged import clean
@@ -21,6 +28,7 @@ from ship_rest import Failed, Rest
 
 READY = ("clean", "unstable", "has_hooks")
 HTTP = re.compile(r"\(HTTP (\d{3})\)")
+TRIES = 3  # how often a base that moves is checked again
 ODD = (KeyError, TypeError, AttributeError, ValueError)
 
 
@@ -37,6 +45,35 @@ def command(number, head, method, subject):
 
 def problem(name, detail, state="fail", stop=False):
     return gate(name, state, detail, stop=stop)
+
+
+class Stopped(Exception):
+    """The merge did not happen: its last line, and the exit code."""
+
+    def __init__(self, line, code=EXIT_FAIL):
+        super().__init__(line)
+        self.line, self.code = line, code
+
+
+def stopped(found):
+    """Stopped for one gate that does not hold."""
+    detail = found["detail"].rstrip(".")
+    if found["stop"]:
+        return Stopped(f"STOP: {detail}. Ask the user.", EXIT_STOP)
+    return Stopped(f"Not merged: {detail}.")
+
+
+def tip_of(repo, base):
+    """The base as this checkout last fetched it, which the gates read."""
+    ref = f"refs/remotes/{repo.remote}/{base}^{{commit}}"
+    rc, out, _ = repo.try_git("rev-parse", "-q", "--verify", ref)
+    return "" if rc else out
+
+
+def base_now(repo, base):
+    """The commit the base branch is at on GitHub, this moment."""
+    rest = rest_of(repo)
+    return rest.one(f"repos/{rest.repo}/git/ref/heads/{quote(base)}")["object"]["sha"]
 
 
 def last_look(repo, pr):
@@ -73,38 +110,94 @@ def last_look(repo, pr):
 
 
 def merged_here(repo, number):
-    """True when the pull request is merged at the commit that was checked."""
+    """The merge commit when the pull request is merged at the checked commit."""
     rest = rest_of(repo)
     data = rest.one(f"repos/{rest.repo}/pulls/{number}")
-    return bool(data["merged"]) and data["head"]["sha"] == repo.head
+    same = data["merged"] and data["head"]["sha"] == repo.head
+    return data["merge_commit_sha"] if same else ""
 
 
-def merge(repo, pr, method, subject):
-    """Merge the pull request at the checked commit; None, or why it did not."""
-    number = pr.get("number")
-    try:
-        found = last_look(repo, pr)
-    except (Failed, *ODD) as exc:
-        return problem("pr", f"cannot read #{number} right before the merge: {exc}")
-    if found:
-        return found
+def ask(repo, number, method, subject):
+    """Ask GitHub for the merge: its commit, or None when the base just moved."""
     rc, out, err = repo.gh(*command(number, repo.head, method, subject), timeout=120)
     try:
-        if not rc and json.loads(out)["merged"] is True:
-            return None
+        answer = json.loads(out)
+        if not rc and answer["merged"] is True:
+            return str(answer["sha"])
     except ODD:
         pass
     why = clean(said(err or out, rc)).rstrip(".")
     code = HTTP.search(err or "")
     if code and code[1].startswith("4"):
-        return problem("merge", f"GitHub refused the merge of #{number}: {why}")
+        if "base branch was modified" in why.lower():
+            return None
+        line = f"Not merged: GitHub refused the merge of #{number}: {why}."
+        raise Stopped(line)
     # No clear answer: the merge may have gone through all the same.
     try:
-        if merged_here(repo, number):
-            return None
+        made = merged_here(repo, number)
     except (Failed, *ODD):
-        detail = (
-            f"no clear answer to the merge of #{number} ({why}): look at it on GitHub"
-        )
-        return problem("merge", detail)
-    return problem("merge", f"the merge of #{number} failed: {why}")
+        line = f"No clear answer to the merge of #{number} ({why}): look on GitHub."
+        raise Stopped(line, EXIT_TOOL) from None
+    if made:
+        return str(made)
+    raise Stopped(f"Not merged: the merge of #{number} failed: {why}.")
+
+
+def landed(repo, base, made, checked, method):
+    """'' when the merge was made on the checked base; else what came between.
+
+    The branch holds the checked base, so the merge has exactly its files, and
+    nothing but the merge itself came onto the base.
+    """
+    unsure = (
+        f"But what it was merged onto could not be read: compare {clean(base)} with "
+        "the tested commit, and read CI on it, before anything else merges."
+    )
+    ref = f"refs/remotes/{repo.remote}/{base}"
+    if repo.try_git("fetch", "-q", repo.remote, f"+refs/heads/{base}:{ref}")[0]:
+        return unsure
+    trees = [repo.try_git("rev-parse", f"{x}^{{tree}}") for x in (made, repo.head)]
+    if method == "rebase":  # one new commit for each of the branch's own
+        ours = ("rev-list", "--count", "--no-merges", f"{checked}..{repo.head}")
+        rc, own, _ = repo.try_git(*ours)
+    else:
+        rc, own = 0, "1"
+    walk = ("rev-list", "--count", "--first-parent", f"{checked}..{made}")
+    failed, new, _ = repo.try_git(*walk)
+    if rc or failed or any(t[0] for t in trees):
+        return unsure
+    between = int(new) - int(own)
+    if not between and trees[0][1] == trees[1][1]:
+        return ""
+    came = f"{count(between, 'commit')} came" if between > 0 else "something came"
+    return (
+        f"But {came} onto {clean(base)} between the last check and the merge, so the "
+        f"two were not tested together: read CI on {clean(base)}, or run its tests, "
+        "before anything else merges."
+    )
+
+
+def merge(repo, pr, method, subject, checked, again):
+    """Merge the pull request at the checked commit; '' or a warning about it.
+
+    `checked`: the commit of the base the gates were read against. `again`
+    checks every gate once more and raises Stopped when one does not hold.
+    """
+    number, base = pr.get("number"), pr.get("baseRefName") or ""
+    for _ in range(TRIES):
+        try:
+            found = last_look(repo, pr)
+            tip = "" if found else base_now(repo, base)
+        except (Failed, *ODD) as exc:
+            why = f"cannot read #{number} right before the merge: {clean(str(exc))}"
+            raise Stopped(f"Not merged: {why}.") from None
+        if found:
+            raise stopped(found)
+        made = ask(repo, number, method, subject) if tip == checked else None
+        if made:
+            return landed(repo, base, made, checked, method)
+        print(f"{clean(base)} moved since the gates were read: checking them again.")
+        again()
+        checked = tip_of(repo, base)
+    raise Stopped(f"Not merged: {clean(base)} keeps moving: run ship.py merge again.")

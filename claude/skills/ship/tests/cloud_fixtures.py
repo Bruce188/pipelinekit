@@ -19,6 +19,7 @@ SAID = (
 OTHER = "feat/2-other"
 
 CLOUD_GH = r"""#!/usr/bin/env python3
+import fcntl
 import json
 import os
 import re
@@ -33,6 +34,11 @@ with open(os.path.join(d, "calls.jsonl"), "a") as f:
 store = os.path.join(d, "state.json")
 with open(store) as f:
     state = json.load(f)
+if not state.get("hooks"):  # GitHub answers one request at a time
+    held = open(os.path.join(d, "lock"), "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    with open(store) as f:
+        state = json.load(f)
 
 
 def save():

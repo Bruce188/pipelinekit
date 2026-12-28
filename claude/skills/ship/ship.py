@@ -457,11 +457,22 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr, head_due=False):
+def check_again(args, repo):
+    """Every gate once more, from GitHub as it is now; Stopped when one fails."""
+    repo.forget()
+    pr = repo.pr()
+    gates = evaluate(repo, pr, args.allow_no_checks)
+    print(render(repo, pr, gates))
+    if verdict(gates):
+        raise ship_cloud.Stopped(refusal(gates), verdict(gates))
+
+
+def finish(args, repo, pr, head_due=False, checked=""):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line.
 
     `head_due`: the CI run on the head only starts once the draft is ready, so
-    the green gate still has to read it after the watch.
+    the green gate still has to read it after the watch. `checked`: the commit
+    of the base the gates were read against, for the merge over REST.
     """
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
@@ -481,7 +492,7 @@ def finish(args, repo, pr, head_due=False):
             cmd = ship_cloud.command(number, repo.head, method, subject)
         print(f"Dry run. Would {first}run: gh {shlex.join(cmd)}")
         return 0
-    undrafted = ""
+    undrafted = between = ""
     if draft:
         rc, out, err = repo.gh("pr", "ready", number)
         if rc:
@@ -513,10 +524,13 @@ def finish(args, repo, pr, head_due=False):
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
         return verdict([again])
     if rest_only():
-        problem = ship_cloud.merge(repo, pr, method, subject)
-        if problem:
-            print(f"Not merged: {problem['detail'].rstrip('.')}.{undrafted}")
-            return EXIT_FAIL
+        try:
+            between = ship_cloud.merge(
+                repo, pr, method, subject, checked, lambda: check_again(args, repo)
+            )
+        except ship_cloud.Stopped as exc:
+            print(f"{exc.line}{undrafted}")
+            return exc.code
     else:
         rc, out, err = repo.gh(*cmd, timeout=120)
         if rc:
@@ -533,8 +547,9 @@ def finish(args, repo, pr, head_due=False):
         repo, pr.get("headRefName"), base, lambda: login(repo)
     ):
         print(line)
-    print(done if args.stay else f"{done} {update_base(repo, base)}")
-    return 0
+    now = "" if args.stay else f" {update_base(repo, base)}"
+    print(f"{done}{now}{between and ' '}{between}")
+    return EXIT_FAIL if between else 0
 
 
 def full_run(gates):
@@ -553,6 +568,7 @@ def full_run(gates):
 def cmd_merge(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks)
+    checked = ship_cloud.tip_of(repo, (pr or {}).get("baseRefName") or "")
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
@@ -586,7 +602,7 @@ def cmd_merge(args, repo):
         print(refusal(gates))
         return code
     print(full_run(gates))
-    return finish(args, repo, pr, bool(gates[-1].get("coming")))
+    return finish(args, repo, pr, bool(gates[-1].get("coming")), checked)
 
 
 # ---------------------------------------------------------------- entry

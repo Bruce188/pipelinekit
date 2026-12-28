@@ -1,8 +1,14 @@
 """`ship.py merge` in a cloud session, where GitHub answers over REST only."""
 
+import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
 import pytest
+import ship_cloud
 import ship_rest
-from ship_fixtures import BRANCH, last_line
+from ship_fixtures import BRANCH, SHIP, last_line
 
 PUT = "PUT pulls/7/merge"
 
@@ -115,6 +121,7 @@ def test_every_gate_that_fails_stops_the_merge(cloud, name):
         "GET branches/main",
         "GET commits/[0-9a-f]+/check-runs",
         "GET commits/[0-9a-f]+/status",
+        "GET git/ref/heads/main",
         "GET ",
     ],
 )
@@ -134,6 +141,146 @@ def test_an_answer_that_got_lost_is_looked_up(cloud):
     done = cloud.merge()
     assert last_line(done).startswith("Merged #7 into main (squash) at ")
     assert len(cloud.merges()) == 1
+
+
+# ------------------------------------------------ 8: two sessions, one base
+
+BASE = "GET git/ref/heads/main"
+
+
+def merge_of(other):
+    """The command with which a second session merges its own pull request."""
+    return {
+        "run": [sys.executable, str(SHIP), "merge", "--stay", "--grace", "0"],
+        "cwd": str(other.work),
+    }
+
+
+def test_the_second_of_two_sessions_checks_again_first(cloud):
+    """#8 merges while the merge of #7 is past its gates and about to happen."""
+    cloud.ready()
+    other = cloud.second()
+    other.passed()
+    cloud.fake.joinpath("rest.jsonl").unlink()
+    cloud.add(seen={}, hooks=[{"at": BASE, **merge_of(other)}])
+    done = cloud.merge(code=1)
+    assert cloud.writes() == ["PUT pulls/8/merge"]
+    assert "main moved" in done.stdout
+    assert "FAIL  up-to-date " in done.stdout
+    assert last_line(done).startswith("Not merged: up-to-date: 1 commit behind")
+    # once it holds the new base and was tested again, it merges
+    cloud.git("fetch", "-q", "origin")
+    cloud.git("merge", "-q", "--no-edit", "origin/main")
+    cloud.git("push", "-q", "origin", BRANCH)
+    cloud.add(hooks=[])
+    cloud.passed()
+    cloud.merge()
+    assert cloud.writes() == ["PUT pulls/8/merge", PUT]
+
+
+def test_two_sessions_at_the_same_time_never_lose_one_silently(cloud):
+    """Both run for real, side by side, with nothing that puts them in order."""
+    cloud.ready()
+    other = cloud.second()
+    other.passed()
+    with ThreadPoolExecutor(2) as pool:
+        runs = [
+            pool.submit(s.ship, "merge", "--stay", "--grace", "0")
+            for s in (cloud, other)
+        ]
+        done = [r.result() for r in runs]
+    clean = [d for d in done if d.returncode == 0]
+    held = [d for d in done if d.returncode]
+    assert len(clean) == 1, [d.stdout for d in done]
+    last = last_line(held[0])
+    assert last.startswith("Not merged: ") or "were not tested together" in last
+
+
+def test_a_base_that_moved_within_the_branch_is_checked_again(cloud):
+    """The new tip is in the branch already: every gate again, then the merge."""
+    cloud.commit("feat: more")
+    cloud.git("push", "-q", "origin", BRANCH)
+    cloud.ready()
+    first = cloud.git("rev-parse", "HEAD~1")
+    move = ["git", "push", "-q", "origin", f"{first}:refs/heads/main"]
+    cloud.add(hooks=[{"at": BASE, "run": move, "cwd": str(cloud.work)}])
+    done = cloud.merge()
+    assert "main moved" in done.stdout
+    assert done.stdout.count("Result: ready to merge") == 2
+    assert len(cloud.merges()) == 1
+    assert last_line(done).startswith("Merged #7 ")
+
+
+def test_a_gate_that_no_longer_holds_stops_the_second_look(cloud):
+    cloud.commit("feat: more")
+    cloud.git("push", "-q", "origin", BRANCH)
+    cloud.ready()
+    first = cloud.git("rev-parse", "HEAD~1")
+    unticked = {"1": {"state": "open", "body": "- [x] it works\n- [ ] more"}}
+    script = (
+        f"git push -q origin {first}:refs/heads/main && {sys.executable} -c "
+        "'import json,sys; p=sys.argv[1]; s=json.load(open(p)); "
+        's["issues"]=json.loads(sys.argv[2]); json.dump(s, open(p,"w"))\' '
+        f"{cloud.fake}/state.json '{json.dumps(unticked)}'"
+    )
+    run = ["bash", "-c", script]
+    cloud.add(hooks=[{"at": BASE, "run": run, "cwd": str(cloud.work)}])
+    done = cloud.merge(code=1)
+    assert last_line(done).startswith("Not merged: criteria: ")
+    assert cloud.writes() == []
+
+
+def test_a_base_that_moves_in_the_last_moment_is_reported(cloud):
+    """After the last look, before GitHub merges: nothing can stop that."""
+    cloud.ready()
+    cloud.add(hooks=[{"at": PUT, "run": cloud.push_to_main()}])
+    done = cloud.merge(code=1)
+    last = last_line(done)
+    assert last.startswith("Merged #7 into main (squash) at ")
+    assert "1 commit came onto main between the last check and the merge" in last
+    assert "were not tested together" in last
+
+
+def test_github_that_saw_the_base_move_is_asked_again_after_a_new_look(cloud):
+    cloud.ready()
+    said = "Base branch was modified. Review and try the merge again."
+    cloud.add(answers=[{"at": PUT, "n": 1, "code": 405, "message": said}])
+    done = cloud.merge()
+    assert done.stdout.count("Result: ready to merge") == 2
+    assert len(cloud.merges()) == 2
+
+
+def test_a_base_that_never_holds_still_ends(cloud):
+    cloud.ready()
+    said = "Base branch was modified. Review and try the merge again."
+    cloud.add(answers=[{"at": PUT, "code": 405, "message": said}])
+    done = cloud.merge(code=1)
+    assert "keeps moving" in last_line(done)
+    assert len(cloud.merges()) == 3
+
+
+@pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
+def test_a_merge_on_the_checked_base_is_told_from_another(cloud, method):
+    """`landed` reads the history GitHub made, whatever the merge method."""
+    repo = SimpleNamespace(
+        root=cloud.work, remote="origin", head=cloud.head(),
+        try_git=lambda *a: ship_cloud.run(["git", *a], cwd=cloud.work),
+    )  # fmt: skip
+    tip, head = cloud.remote(), cloud.head()
+    parents = ["-p", tip, "-p", head] if method == "merge" else ["-p", tip]
+
+    def made(*more):
+        tree = cloud.git("rev-parse", f"{more[0] if more else head}^{{tree}}")
+        sha = cloud.git("commit-tree", tree, *parents, "-m", "x")
+        cloud.git("push", "-q", "-f", "origin", f"{sha}:refs/heads/main")
+        return sha
+
+    assert ship_cloud.landed(repo, "main", made(), tip, method) == ""
+    cloud.git("commit", "-q", "--allow-empty", "-m", "feat: elsewhere")
+    between = cloud.git("commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", "between")
+    parents[1] = between
+    said = ship_cloud.landed(repo, "main", made(), tip, method)
+    assert "1 commit came onto main" in said
 
 
 # ------------------------------------------------ the issues a merge closes
@@ -195,8 +342,6 @@ class Api:
         self.sent, self.fail = [], fail
 
     def __call__(self, args, cwd, timeout):
-        import json
-
         if args[0] != "api":
             return 1, "", "HTTP 403: GitHub GraphQL is not available from here"
         method = args[args.index("-X") + 1] if "-X" in args else "GET"
