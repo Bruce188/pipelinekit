@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -352,7 +353,13 @@ def test_a_serious_item_of_a_refused_answer_is_not_dropped(sb, name):
     [
         NO_JSON,
         HUNKS_TEN,
-        b"Overall 10, no blocking items, the security is fine.",
+        b"",
+        b"Overall 10. No blocking items. The names could be shorter.",
+        b"# Verdict\n\n**Blocking:** none\n\n## Security issues\n\nNone.\n\nFine.",
+        b"- No blocking, correctness, security or money items found.\n",
+        b"One non-blocking remark: the name is long.",
+        b"Here it is:\n" + result(9, dimensions={"security": 9}) + b"\nFine.",
+        truncated(result(9, dimensions={"security": 9}, improvements=["I1"])),
         truncated(result(9, improvements=["I1"])),
         result(9, improvements=[item("I1", evidence="the word security: blocker")]),
     ],
@@ -361,6 +368,96 @@ def test_an_answer_without_a_serious_item_holds_nothing(sb, data):
     briefed(sb)
     run = sb.save("general", data)
     assert run.code == 3 and loop.HELD_NOW not in run.lines, run
+
+
+PLAIN = b"B1 (blocker, security): token is logged, app.py:3"
+WORDS_FORMS = {
+    "a plain line": PLAIN,
+    "markdown": b"## Review\n\n- **Blocking** the token is logged, `app.py:3`\n",
+    "capitals": b"SECURITY: THE TOKEN IS LOGGED",
+    "data loss": "The retry can cause data\u2011loss in app.py:9.".encode(),
+    "lost data": b"A second save loses the user data.",
+    "money": b"The money is counted twice.",
+    "correctness": b"One correctness gap: the sum is off by one.",
+    "UTF-16": PLAIN.decode().encode("utf-16"),
+    "text around an answer": b"```json\n" + result(10) + b"\n```\n" + PLAIN,
+    "a list of another shape": b'["blocker: the token is logged"]',
+    "an object of another shape": b'{"findings": [{"severity": "blocker"}]}',
+    "a field of its own": result(9, win=None, notes=PLAIN.decode()),
+    "an item with no kind": result(
+        9, improvements=[item("I1", about=None, problem="a security gap")]
+    ),
+    # a negation that may be none
+    "a missing check": b"There is no security check on the upload.",
+    "an exception": b"No blocking issues. Except one: the token is logged.",
+    "a wrapped line": b"I cannot say there are\nno blocking issues.",
+    "a negation and more": b"No blocking items. The security is weak.",
+    "two lines": b"Blocking: none\nSecurity: the token is logged",
+}
+
+
+@pytest.mark.parametrize("name", WORDS_FORMS)
+def test_a_refused_text_with_serious_words_is_not_dropped(sb, name):
+    data = WORDS_FORMS[name]
+    briefed(sb)
+    run = sb.save("general", data)
+    assert run.code == 3, run
+    held = run.lines[run.lines.index(loop.HELD_NOW) + 1]
+    assert held.startswith("  [general Refused1"), run
+    assert "has the words: " in held, run
+    assert f"{REL}/judge/r1_general.refused1.txt" in held, run
+    assert sb.stored("general", ext="refused1.txt").read_bytes() == data
+    # a later clean 10 does not end the loop
+    assert sb.save("general", 10).code == 0
+    run = sb.run("round")
+    assert run.code == 1 and run.last.startswith("Fix: 1 item (1 serious"), run
+    assert any(line.startswith("  [general Refused1") for line in run.lines), run
+    assert loop.serious_open(sb.state()) == ["general:Refused1"]
+    # the user's decision closes it, as for any item held
+    settle = ("settle", "general", "Refused1", "--note", "x", "--done")
+    assert sb.run(*settle, "--user-ok").code == 0
+    assert loop.serious_open(sb.state()) == []
+
+
+def test_each_refused_text_is_held_on_its_own(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    assert sb.save("general", b"Money is counted twice.").code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    # and a text of the next round does not replace one that is still open
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", b"A blocker is left.").code == 3
+    assert sb.save("general", 10).code == 0
+    sb.run("round")
+    items = sb.state()["items"].values()
+    assert [it["evidence"].rpartition("/")[2] for it in items] == [
+        "r1_general.refused1.txt:1",
+        "r1_general.refused2.txt:1",
+        "r2_general.refused1.txt:1",
+    ]
+
+
+def test_changed_work_does_not_overwrite_a_kept_text(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    sb.change("app.py", 7, tag="new")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", b"Money is counted twice.").code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    held = sb.state()["items"].values()
+    names = [it["evidence"].rpartition("/")[2].partition(":")[0] for it in held]
+    texts = [(sb.loopdir() / "judge" / name).read_bytes() for name in names]
+    assert texts == [PLAIN, b"Money is counted twice."]
+
+
+def test_a_long_refused_text_is_searched_quickly():
+    start = time.monotonic()
+    for part in ("\n", "#", "- ", "data ", "lose a ", "no ", "blocking\n", "money, "):
+        loop.loose_words(part * (200_000 // len(part)), None, True)
+    assert time.monotonic() - start < 10
 
 
 def test_a_held_item_takes_a_fix_and_a_judge_to_close(sb):

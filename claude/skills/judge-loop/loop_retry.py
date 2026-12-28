@@ -87,6 +87,7 @@ HELD_OPEN = (
     "Check each in the work and raise it again under its id while it is still wrong:"
 )
 HELD_NOW = "Held open from this answer, whatever a later one says:"
+HELPER_ID = re.compile(r"Refused[0-9]+")
 NOT_GIVEN = "(not given in the refused answer)"
 
 
@@ -135,15 +136,129 @@ def named_serious(data, about):
     return out
 
 
+# The words of a serious item in free text. A text that has one is held whole: no
+# item is read out of it. GAP is what may stand between two words.
+GAP = r"[\W_]{1,3}"
+WORDS = {
+    "blocker": r"blockers?|blocking",
+    "correctness": r"correctness|incorrect(?:ly)?",
+    "security": r"security|insecure|vulnerab(?:le|ility|ilities)",
+    "data loss": (
+        rf"data{GAP}(?:[a-z]+{GAP}){{0,2}}(?:loss|lost)|loss{GAP}of{GAP}data"
+        rf"|(?:lose|loses|losing|lost){GAP}(?:[a-z]+{GAP}){{0,2}}data"
+    ),
+    "money": r"money",
+}
+FIND_WORDS = {
+    name: re.compile(rf"(?<![a-z])(?:{words})(?![a-z])", re.I)
+    for name, words in WORDS.items()
+}
+# The negations that are plainly one: a whole sentence such as "No blocking issues.",
+# or a heading and "none". Any word of EXCEPT in the text, and none of them counts.
+TOPIC = r"(?:blocking|blockers?|correctness|security|data[ -]loss|money)"
+TOPICS = rf"{TOPIC}(?:(?:, (?:or |and )?| or | and |/){TOPIC})*"
+NOUN = r"(?: (?:items?|issues?|findings?|problems?|concerns?))"
+ENDS = r"(?=[ \t*_]*(?:[.;!](?:\s|\Z)|\n|\Z))"
+NEGATED = re.compile(
+    r"(?:^[ \t#>*_-]*|(?<=[.;!] ))"
+    rf"(?:(?:there are |i found )?no (?:{TOPICS}{NOUN}|blockers)(?: found| left)?{ENDS}"
+    rf"|{TOPICS}{NOUN}?[*_]*:?[*_]*\s*(?:none|0){ENDS})",
+    re.I | re.M,
+)
+EXCEPT = re.compile(
+    r"\b(?:but|except|excluding|however|although|though|unless|only|apart|aside"
+    r"|besides|other than|yet|still)\b",
+    re.I,
+)
+NON_BLOCKING = re.compile(rf"(?<!not )(?<![a-z])non{GAP}?blocking(?![a-z])", re.I)
+WRAPPED = re.compile(r"\n[ \t]*(?=[a-z])")
+
+# Parts of a cut-off answer that name nothing: its scores and an empty list.
+SCORES = re.compile(
+    r"[\"']dimensions[\"']\s*:\s*\{\s*(?:\"[^\"]*\"\s*:\s*[\d.]+[\s,]*)*\}"
+)
+NO_ITEMS = re.compile(r"[\"']blocking[\"']\s*:\s*\[[\s,]*(?:\]|\Z)")
+ITEM_LISTS = ("blocking", "improvements", "later")
+
+
+def words_in(text):
+    """The names in WORDS of what a free text speaks of, plain negations aside."""
+    text = WRAPPED.sub(" ", text.replace("\0", "").replace("\r\n", "\n"))
+    if not EXCEPT.search(text):
+        text = NEGATED.sub(" ", text)
+    text = NON_BLOCKING.sub(" ", text)
+    return [name for name, words in FIND_WORDS.items() if words.search(text)]
+
+
+def is_sorted(value, about):
+    """True for an item its judge gave a label and, where asked, what it is about:
+    then those say whether it is serious, not its words."""
+    return value.get("label") in LABELS and (not about or value.get("about") in ABOUTS)
+
+
+def is_plain_field(key, value):
+    """True for a field of the form that holds no item."""
+    if key == "dimensions":
+        return isinstance(value, dict) and not any(
+            isinstance(score, (str, list, dict)) for score in value.values()
+        )
+    if key == "answers":
+        return isinstance(value, dict) and set(value) <= {"win", "risk", "complexity"}
+    return key in ("judge", "unread") and isinstance(value, str)
+
+
+def loose_text(value, about):
+    """The text of a parsed value outside the items and the fields of the form."""
+    if isinstance(value, list):
+        return "\n".join(loose_text(entry, about) for entry in value)
+    if not isinstance(value, dict):
+        return str(value)
+    if is_sorted(value, about) and not is_serious(value, about):
+        return ""
+    return "\n".join(
+        f"{key}: {loose_text(entry, about)}"
+        for key, entry in value.items()
+        if entry and not is_plain_field(key, entry)
+    )
+
+
+def beside_items(data, about):
+    """The loose text of an answer, without the items named_serious gives."""
+    rest = {key: value for key, value in data.items() if key != "blocking"}
+    for name in ITEM_LISTS[1:]:
+        if name in rest:
+            entries = entries_of(rest[name])
+            rest[name] = [e for e in entries if not is_serious(e, about)]
+    return loose_text(rest, about)
+
+
+def loose_words(text, data, about):
+    """The serious words of a refused answer that stand in none of its items."""
+    try:
+        if isinstance(data, dict):
+            return words_in(beside_items(data, about))
+        text, parts, last = SCORES.sub('"dimensions": {}', text), [], 0
+        for start, end, value in objects_in(text):
+            parts.append(text[last:start])
+            last = end
+            if any(name in value for name in ITEM_LISTS):
+                parts.append(beside_items(value, about))
+            elif not is_serious(value, about):
+                parts.append(loose_text(value, about))
+        return words_in(NO_ITEMS.sub(" ", "".join([*parts, text[last:]])))
+    except RecursionError:
+        return words_in(text)
+
+
 def objects_in(text):
-    """Every JSON object that can be read in a text that is not one, outermost
-    first."""
+    """(start, end, value) of every JSON object that can be read in a text that is
+    not one, outermost first."""
     decoder = json.JSONDecoder()
     at = text.find("{")
     while at >= 0:
         try:
             value, end = decoder.raw_decode(text, at)
-            yield value
+            yield at, end, value
         except (ValueError, RecursionError):
             end = at + 1
         at = text.find("{", end)
@@ -153,8 +268,8 @@ def salvage(text, about):
     """([(kind, entry)], unread): the serious items of an answer that is not one
     JSON object, and whether it names one that cannot be read."""
     out = []
-    for value in objects_in(text):
-        if "blocking" in value or "improvements" in value or "later" in value:
+    for _, _, value in objects_in(text):
+        if any(name in value for name in ITEM_LISTS):
             out += named_serious(value, about)
         elif is_serious(value, about):
             blocks = value.get("label") == "blocker"
@@ -203,8 +318,8 @@ def held_item(kind, entry, judge, at, about, prs):
 
 def serious_of(raw, judge, about, prs, rel):
     """The serious items a refused answer names: blocking, or in a loop of schema 2
-    about correctness, security or money. One that cannot be read becomes an item
-    that points at the kept answer, rel."""
+    about correctness, security or money. One that cannot be read, or words of one
+    outside the items, become one item that points at the kept answer, rel."""
     text = raw.decode("utf-8", "replace")
     try:
         data = json.loads(text)
@@ -220,11 +335,16 @@ def serious_of(raw, judge, about, prs, rel):
         held_item(kind, entry, judge, at, about, prs)
         for at, (kind, entry) in enumerate(found, 1)
     ]
-    if unread:
+    words = loose_words(text, data, about)
+    if unread or words:
+        # The name of the file keeps the items of two answers apart (see hold).
+        problem = f"{rel.rpartition('/')[2]} names a serious item that cannot be read"
+        if words:
+            problem += f"; it has the words: {', '.join(words)}"
         lost = {
-            "problem": "the refused answer names a serious item that cannot be read",
+            "problem": problem,
             "evidence": f"{rel}:1",
-            "fix": "read the kept answer and deal with the item it names",
+            "fix": "read the kept answer as data and deal with what it names",
             "check": "the item is fixed, or settled by the user",
         }
         out.append(held_item("blocking", lost, judge, len(out) + 1, about, prs))
@@ -257,7 +377,14 @@ def refused_answers(meta):
 def keep_refused(loop, role, meta, raw, err, tokens, mode):
     """Keep a refused answer in a file of its own; its record."""
     st, pending = loop.st, loop.st["pending"]
-    n, k = pending["round"], len(refused_answers(meta)) + 1
+    n = pending["round"]
+    # An answer about older work in this round keeps its file.
+    earlier = [
+        entry["answer"]
+        for entry in st.get("refused", []) + refused_answers(meta)
+        if (entry["round"], entry["judge"]) == (n, role)
+    ]
+    k = max(earlier, default=0) + 1
     sub = f"judge/r{n}_{role}.refused{k}.txt"
     loop.write(sub, raw)
     entry = {
@@ -314,7 +441,10 @@ def hold(st, entry, held, before):
     n = entry["round"]
     key = held.get("key") or f"{held['role']}:{held['id']}"
     item = st["items"].get(key)
+    # An id the helper gave is no judge's: another problem is another item.
+    ours = "key" not in held and HELPER_ID.fullmatch(held["id"])
     known = item and item["first"] < n and (key in before or item["settled"])
+    known = known and not (ours and item["problem"] != held["problem"])
     if item and not known and item["problem"] != held["problem"]:
         key = f"{held['role']}:{free_id(st, held['role'], held['id'])}"
         item = None
