@@ -411,8 +411,20 @@ def test_every_option_has_help(sb, args, words):
         assert w in text, w
 
 
+def test_an_empty_timings_object_means_not_measured(sb):
+    sb.write("docs/garden/timings.json", "{}")
+    assert "- Local commands: not measured" in section(sb.scan(), "## Friction")
+
+
 @pytest.mark.parametrize(
-    "text", ["{", "[]", "x" * 10, pytest.param(DEEP_JSON, id="deeply-nested")]
+    "text",
+    [
+        "{",
+        "[]",
+        "x" * 10,
+        pytest.param('{"a": {"a": 1}}', id="no-usable-timings"),
+        pytest.param(DEEP_JSON, id="deeply-nested"),
+    ],
 )
 def test_an_unreadable_timings_file_is_said_and_replaced(sb, text):
     sb.write("docs/garden/timings.json", text)

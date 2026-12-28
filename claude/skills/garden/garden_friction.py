@@ -192,7 +192,7 @@ def ci_runs(project):
 
 
 def load_timings(project):
-    """The kept timings; None when the file is there but cannot be read."""
+    """The kept timings, or None if the file is unreadable or has only bad entries."""
     path = project.garden / TIMINGS
     try:
         st = path.lstat()
@@ -230,6 +230,8 @@ def load_timings(project):
             "timed_out": t.get("timed_out") is True,
             "date": date,
         }
+    if data and not kept:
+        return None
     return kept
 
 
