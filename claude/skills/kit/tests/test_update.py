@@ -335,12 +335,13 @@ def test_a_timeout_ends_all_the_installer_started(monkeypatch, tmp_path):
 
 
 def test_nothing_a_left_child_says_comes_after_the_result(monkeypatch, capsys):
+    monkeypatch.setattr(update_py, "LEFT_CHILD_WAIT", 0.5)
     started = time.monotonic()
     rc, said = update_py.run_installer(
-        ["sh", "-c", "echo done; (sleep 8; echo late) &"], "/nonexistent-home"
+        ["sh", "-c", "echo done; (sleep 2; echo late) &"], "/nonexistent-home"
     )
     assert rc == 0 and said == "done\n"
-    time.sleep(max(0.0, 9 - (time.monotonic() - started)))
+    time.sleep(max(0.0, 3 - (time.monotonic() - started)))
     assert capsys.readouterr().out == "done\n"
 
 
