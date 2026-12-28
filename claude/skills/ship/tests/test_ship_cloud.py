@@ -251,6 +251,20 @@ def test_github_that_saw_the_base_move_is_asked_again_after_a_new_look(cloud):
     assert len(cloud.merges()) == 2
 
 
+def test_a_merge_refused_because_the_base_just_moved_is_no_missing_permission(cloud):
+    """The other session's merge conflicts with this one: a plain 405."""
+    cloud.ready()
+    said = "Pull Request is not mergeable"
+    cloud.add(
+        hooks=[{"at": PUT, "run": cloud.push_to_main()}],
+        answers=[{"at": PUT, "code": 405, "message": said}],
+    )
+    done = cloud.merge(code=1)
+    assert "main moved" in done.stdout
+    assert last_line(done).startswith("Not merged: up-to-date: 1 commit behind")
+    assert len(cloud.merges()) == 1
+
+
 def test_a_base_that_never_holds_still_ends(cloud):
     cloud.ready()
     said = "Base branch was modified. Review and try the merge again."

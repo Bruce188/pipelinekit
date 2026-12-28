@@ -18,6 +18,7 @@ what the merge was made on, and says so when something came in between.
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -181,7 +182,7 @@ def merged_here(repo, number):
     return data["merge_commit_sha"] if same else ""
 
 
-def ask(repo, number, method, subject):
+def ask(repo, number, method, subject, base, checked):
     """Ask GitHub for the merge: its commit, or None when the base just moved."""
     rc, out, err = repo.gh(*command(number, repo.head, method, subject), timeout=120)
     try:
@@ -195,6 +196,10 @@ def ask(repo, number, method, subject):
     if code and code[1].startswith("4"):
         if "base branch was modified" in why.lower():
             return None
+        # A merge that came first can conflict with this one: a plain 405.
+        with contextlib.suppress(Failed, *ODD):
+            if code[1] == "405" and base_now(repo, base) != checked:
+                return None
         if forbidden(err):
             raise may_not(number, why)
         line = f"Not merged: GitHub refused the merge of #{number}: {why}."
@@ -260,7 +265,11 @@ def merge(repo, pr, method, subject, checked, again):
             raise Stopped(f"Not merged: {why}.") from None
         if found:
             raise stopped(found)
-        made = ask(repo, number, method, subject) if tip == checked else None
+        made = (
+            ask(repo, number, method, subject, base, checked)
+            if tip == checked
+            else None
+        )
         if made:
             return landed(repo, base, made, checked, method)
         print(f"{clean(base)} moved since the gates were read: checking them again.")
