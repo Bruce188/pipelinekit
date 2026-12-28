@@ -514,43 +514,141 @@ def test_a_push_that_would_close_a_pull_request_pushes_nothing(st, capsys):
     assert st.pushed() == before
 
 
-def test_a_git_timeout_comparing_pull_requests_stops_the_push(st, capsys, monkeypatch):
-    st.fix_on_main()
-    before = st.pushed()
-    guard = ship_stack_read.load_guard()
+HANG = (124, "", "git gave no answer within 300 s")
+HARD = (128, "", "fatal: unable to read the object store")
 
-    def timeout(tip, oid):
-        raise subprocess.TimeoutExpired(["git", "merge-base"], 60)
 
-    monkeypatch.setattr(guard, "holds", timeout)
-    monkeypatch.setattr(ship_stack, "load_guard", lambda: guard)
-    rc, out = update(capsys, "feat/c", "--push")
-    assert rc == 1
-    assert "STOP: Nothing was pushed:" in out and "timed out" in out
-    assert "feat/a" in out.split("STOP:")[-1] and "Traceback" not in out
+def fail_git(monkeypatch, match, answer, phase="finish"):
+    """From `phase` on, git calls whose arguments `match` get `answer`."""
+    real_run, real_phase, state = ship_stack_read.run, getattr(ship_stack, phase), {}
+
+    def fake_run(cmd, **kwargs):
+        if state and cmd[0] == "git" and match(cmd[1:]):
+            state["hit"] = True
+            return answer
+        return real_run(cmd, **kwargs)
+
+    def start(*args):
+        state["on"] = True
+        return real_phase(*args)
+
+    monkeypatch.setattr(ship_stack_read, "run", fake_run)
+    monkeypatch.setattr(ship_stack, phase, start)
+    return state
+
+
+def reads(ref):
+    return lambda args: args[0] == "rev-parse" and args[-1].startswith(ref)
+
+
+def compares(commit):
+    return lambda args: args[0] == "merge-base" and args[2] == commit
+
+
+def assert_stopped(st, rc, out, before, *said):
+    assert rc == 1, out
+    stop = [line for line in out.splitlines() if line.startswith("STOP:")]
+    assert len(stop) == 1 and "Traceback" not in out and "Done." not in out
+    for text in said:
+        assert text in stop[0]
     assert st.pushed() == before
 
 
-def test_a_git_timeout_checking_the_next_stack_head_stops_the_push(
-    st, capsys, monkeypatch
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+@pytest.mark.parametrize(
+    "ref",
+    [f"refs/heads/{b}" for b in STACK] + [f"refs/remotes/origin/{b}" for b in STACK],
+)
+def test_a_branch_tip_that_cannot_be_read_stops_the_push(
+    st, capsys, monkeypatch, ref, answer
 ):
     st.fix_on_main()
     before = st.pushed()
-
-    def timeout(*args, **kwargs):
-        return 124, "", "git gave no answer within 300 s"
-
-    # The stack's own git wrapper reports a timeout as status 124.
-    def compare(cwd, tip, commit):
-        with monkeypatch.context() as patch:
-            patch.setattr(ship_stack_read, "git", timeout)
-            return ship_stack_read.holds(cwd, tip, commit)
-
-    monkeypatch.setattr(ship_stack_push, "holds", compare)
+    state = fail_git(monkeypatch, reads(ref), answer)
     rc, out = update(capsys, "feat/c", "--push")
-    assert rc == 1
-    assert "STOP: Nothing was pushed:" in out and "300 s" in out
-    assert st.pushed() == before
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "Nothing was pushed", ref, why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_a_failed_comparison_with_the_next_stack_head_stops_the_push(
+    st, capsys, monkeypatch, answer
+):
+    st.fix_on_main()
+    before = st.pushed()
+    # Any comparison in the check: the first is feat/a with the new feat/b.
+    state = fail_git(monkeypatch, lambda args: args[0] == "merge-base", answer)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/a", "compare", why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+@pytest.mark.parametrize("read", [reads, compares], ids=["read", "compare"])
+def test_a_pull_request_head_that_cannot_be_checked_stops_the_push(
+    st, capsys, monkeypatch, read, answer
+):
+    st.fix_on_main()
+    git(st.work, "switch", "-q", "-c", "fix/x", "main")
+    write(st.work, "x.txt", "x\n", "fix: x")
+    git(st.work, "push", "-q", "origin", "fix/x")
+    st.set_prs([*PRS, pr(5, "fix/x", "feat/c")])
+    before = st.pushed()
+    state = fail_git(monkeypatch, read(st.sha("fix/x")), answer)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/c", why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_commits_that_cannot_be_counted_stop_the_push(st, capsys, monkeypatch, answer):
+    # A failed count was taken for one commit of the branch's own: the branches
+    # below it were pushed and the run ended well.
+    st.fix_on_main()
+    before, tip = st.pushed(), st.sha("feat/b")
+    state = fail_git(
+        monkeypatch,
+        lambda args: args[0] == "rev-list" and tip in args,
+        answer,
+        "preflight",
+    )
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/b", why, "nothing was changed")
+
+
+@pytest.mark.parametrize("content", ["garbage", "1" * 40], ids=["broken", "no object"])
+def test_a_ref_that_is_there_but_unreadable_is_not_taken_for_missing(st, content):
+    repo = ship_stack_read.Repo(str(st.work), "origin")
+    Path(st.work, ".git", "refs", "heads", "feat", "b").write_text(content + "\n")
+    with pytest.raises(ship_stack_read.Stop, match="refs/heads/feat/b"):
+        repo.tip("feat/b")
+
+
+def test_a_ref_that_does_not_exist_is_not_a_failure(st, capsys):
+    repo = ship_stack_read.Repo(str(st.work), "origin")
+    assert repo.tips("feat/none") == ("", "")
+    # feat/b has no local branch, and the head of #5 is not in this clone.
+    st.fix_on_main()
+    git(st.work, "branch", "-q", "-D", "feat/b")
+    other = st.tmp / "other"
+    git(st.tmp, "clone", "-q", str(st.origin), str(other))
+    git(other, "switch", "-q", "-c", "fork/x")
+    write(other, "y.txt", "y\n", "feat: y")
+    git(other, "push", "-q", "origin", "fork/x")
+    st.set_prs([*PRS, pr(5, "fork/x", "feat/c", cross=True)])
+    git(st.work, "config", "--unset-all", "remote.origin.fetch")
+    for b in ("main", *STACK):
+        spec = f"+refs/heads/{b}:refs/remotes/origin/{b}"
+        git(st.work, "config", "--add", "remote.origin.fetch", spec)
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0 and "Done." in out and "STOP" not in out
+    assert all(st.pushed()[b] != before[b] for b in STACK)
 
 
 def test_a_truncated_list_of_open_pull_requests_stops_all_pushes(

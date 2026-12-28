@@ -58,8 +58,25 @@ def git(*args, cwd, timeout=GIT_TIMEOUT):
 
 
 def sha(ref, cwd):
-    rc, out, _ = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd)
-    return out if rc == 0 else ""
+    """The commit `ref` names, "" when there is none; a failed read stops the run."""
+
+    def read(what):
+        return git("rev-parse", "--verify", "--quiet", what, cwd=cwd)
+
+    rc, out, err = read(f"{ref}^{{commit}}")
+    if rc == 0:
+        return out
+    # Exit 1 is git's answer for "no such ref", but also for a broken ref, which
+    # it names in a warning, and, without a word, for one whose commit is gone.
+    if rc == 1 and ref not in err:
+        if not ref.startswith("refs/"):
+            return ""
+        rc, _, err = read(ref)
+        if rc == 1 and ref not in err:
+            return ""
+        if rc == 0:
+            err = "the commit it names is missing"
+    raise Stop(f"git could not read {name(ref)}: {why(err, rc)}")
 
 
 def holds(cwd, tip, commit):
@@ -67,8 +84,8 @@ def holds(cwd, tip, commit):
     if not tip or not commit:
         return False
     rc, _, err = git("merge-base", "--is-ancestor", commit, tip, cwd=cwd)
-    if rc == 124:
-        raise Stop(why(err, rc))
+    if rc not in (0, 1):
+        raise Stop(f"git could not compare {tip[:8]} with {commit[:8]}: {why(err, rc)}")
     return rc == 0
 
 
