@@ -76,6 +76,9 @@ if PATH="$T/fakebin:$PATH" CLAUDE_HOME="$T/win" bash "$REPO_ROOT/scripts/install
 fi
 test ! -e "$T/win"
 
+grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
+  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
 for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
@@ -127,14 +130,16 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+grep -qxF "[install]   removed hook entry from settings.json: $H/post-edit-format.sh" "$T/install1.out"
+grep -qF "kept $H/env-scrub.py" "$T/install1.out"
 # The kit hook before `;` is the kit's: replaced, and named for the command it loses.
-grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+grep -qxF "[install]   removed hook entry from settings.json: $H/env-scrub.py" "$T/install1.out"
+grep -qxF "[install]   removed hook entry from settings.json: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
 if grep -qF "mine.sh" "$T/install1.out"; then
   echo "test_install: a bash -c hook was named as removed" >&2; exit 1
 fi
-if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+if grep -qF "removed hook entry from settings.json: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"

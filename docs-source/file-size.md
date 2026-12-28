@@ -10,7 +10,7 @@ A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,
 
 - A commit or merge that adds a file over the limit, or takes a file from under the limit to over it, is refused with `[pre-commit.file-size]`. The refusal names each file, its lines and bytes, and what it was before; a control character in a path is shown as `?`, and a byte that is not UTF-8 as an escape. The event log gets the first path and its size, never the content.
 - A refused merge is left unfinished: split the file, then `git commit` concludes the merge, and `pre-commit` checks it again.
-- A file that was already over the limit before the commit gets a warning with `[pre-commit.file-size-over]`, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or `git merge` records one, a file over the limit in either parent counts as already over.
+- A file that was already over the limit in `HEAD` gets a warning with `[pre-commit.file-size-over]`. A renamed file keeps the size it had under its old name.
 - A check that fails to run warns with `[pre-commit.file-size-failed]`, records an error and lets the commit or merge through.
 
 Why can a 900-line file stop a commit? Compare the staged size with both limits and the file's previous size.
@@ -25,6 +25,14 @@ Why can a 900-line file stop a commit? Compare the staged size with both limits 
 }}
 </script>
 </div>
+
+### How merges count existing files
+
+Both hooks compare the merged files with the current branch (`HEAD`). If a file is new to this branch, the hook refuses it when it exceeds either limit, even if the incoming branch already has the oversized file. If `HEAD` has the file, including under its old name, a warning is enough when any parent was over the limit.
+
+A merge also gets only a warning for a file that matches the exact contents at the same path on `origin/HEAD` (the default branch), `origin/main`, `origin/master` or `origin/release/*`. The hook uses local remote-tracking refs and skips missing refs. It never fetches.
+
+If the base has moved on, the warning still applies to a file brought in unchanged from a merged commit in that base's history. When merging several branches at once, the hook checks which parent supplied each file. These exceptions apply only to file size. The secret scan still checks every incoming change.
 
 ### A sample refusal
 
