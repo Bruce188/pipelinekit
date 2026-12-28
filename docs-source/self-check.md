@@ -43,6 +43,24 @@ The hook never blocks a session. A check that takes longer than 4 seconds is dro
 
 ## Running it from a shell
 
+<details>
+<summary>Find a combination of check.py options by task</summary>
+
+<p>Run these examples from the installed <code>kit</code> skill folder.</p>
+
+<div data-snippet="command-cheatsheet" data-label="Self-check options by task">
+<script type="application/json">
+[
+  {"name": "python3 check.py", "args": "--quick --verbose", "description": "See which startup checks passed without running the live probes."},
+  {"name": "python3 check.py", "args": "--days 30 --session ID", "description": "Find hook activity for one session in the past 30 days. Replace ID with the session id."},
+  {"name": "python3 check.py", "args": "--days 7 --json", "description": "List every rule active in the past week, even when the text report cuts the list short."},
+  {"name": "python3 check.py", "args": "--refresh --verbose", "description": "Ask for updates again now and include passing checks in the report."}
+]
+</script>
+</div>
+
+</details>
+
 The checker is `claude/skills/kit/check.py`, stdlib only. It also runs outside a session:
 
 ```bash

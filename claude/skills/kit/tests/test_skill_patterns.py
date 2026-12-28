@@ -57,6 +57,9 @@ def bash_rules(name, skill_dir):
 
 def matches(rule, command):
     """Whether a Bash allow rule covers one command, as the docs describe."""
+    # A wildcard for arguments cannot approve a command nested inside them.
+    if "$(" in command or "`" in command:
+        return False
     if "*" not in rule:
         return command == rule
     if rule.endswith(" *") and rule.count("*") == 1 and command == rule[:-2]:
@@ -155,6 +158,15 @@ def test_a_compound_command_is_allowed_only_when_each_part_is():
     assert allowed("docs-writer", skill_dir, f"{render} && {render} --check")
     assert allowed("docs-writer", skill_dir, f"{render} 'a && b'")
     assert not allowed("docs-writer", skill_dir, f"{render} && rm -rf build")
+
+
+@pytest.mark.parametrize("home", HOMES)
+@pytest.mark.parametrize("substitution", ["$(pwd)", "`pwd`"])
+def test_command_substitution_in_helper_arguments_asks(home, substitution):
+    skill_dir = f"{home}/skills/docs-writer"
+    render = f'python3 "{skill_dir}/render.py"'
+    assert not allowed("docs-writer", skill_dir, f"{render} {substitution}")
+    assert not allowed("docs-writer", skill_dir, f'{render} --title "{substitution}"')
 
 
 @pytest.mark.parametrize(

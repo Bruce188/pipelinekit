@@ -638,6 +638,146 @@ footer {
 <p>A swarm runs a workflow per piece: plan, build, judge, acceptance test. It is not a standing team of personas such as "the architect" or "the tester" that hand work to each other. Each piece goes through the same steps with fresh agents, and the judge loop decides when a piece is done, by the same rules as work done by one session.</p>
 <h2 id="only-work-that-already-proves-itself">Only work that already proves itself</h2>
 <p>Only a workflow that has already proven itself on one piece fans out. The T0 checks (CI, lint, a green base) and the acceptance test of #430 must pass on one piece before the same workflow runs on the others. A workflow that fails on one piece fails on twenty, at twenty times the cost.</p>
+<!-- snippet:chooser-quiz
+     Multi-step decision quiz: answer each question, get a recommendation.
+
+     The page supplies one data set as a JSON child of the placeholder.
+     Each recommend entry's "match" lists answers that must all equal; the
+     first matching entry wins, and the last entry is the fallback (give it
+     an empty match). icon, runners and link are optional.
+       <div data-snippet="chooser-quiz">
+       <script type="application/json">
+       {"title": "Which database fits?",
+        "questions": [{"key": "scale", "prompt": "Expected data size?",
+          "options": [{"value": "small", "label": "Under 1 GB", "hint": "side project"},
+                      {"value": "large", "label": "Over 1 GB"}]}],
+        "recommend": [{"match": {"scale": "small"}, "pick": "SQLite", "why": "...", "runners": ["embedded"]},
+                      {"match": {}, "pick": "Postgres", "why": "...", "link": "postgres.html"}]}
+       </script>
+       </div>
+-->
+<div class="pkit-chooser" data-snippet-mount="chooser-quiz">
+<script type="application/json">
+{"title": "Can two changes run in parallel?",
+ "questions": [
+   {"key": "changes", "prompt": "Can each be built and judged independently, with no files in common?",
+    "options": [{"value": "separate", "label": "Yes, each stands alone"}, {"value": "linked", "label": "They share files or one needs the other"}]},
+   {"key": "workflow", "prompt": "Has one piece passed CI, lint and acceptance testing on a green base?",
+    "options": [{"value": "proven", "label": "Yes"}, {"value": "unproven", "label": "Not yet"}]}
+ ],
+ "recommend": [
+   {"match": {"changes": "linked"}, "pick": "Keep one worker", "why": "Group the shared edits or finish the prerequisite before starting the dependent change."},
+   {"match": {"workflow": "unproven"}, "pick": "Try one piece first", "why": "Get the checks and acceptance test passing before repeating the workflow."},
+   {"match": {}, "pick": "Use two workers", "why": "Give each worker one change and the whole workflow, from planning through acceptance."}
+ ]}
+</script>
+  <style>
+    .pkit-chooser { margin: 1.5rem 0; padding: 1.5rem; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); }
+    .pkit-chooser .pkit-cq-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 1rem; }
+    .pkit-chooser .pkit-cq-title { font-size: 1.05rem; font-weight: 600; color: var(--fg); margin: 0; }
+    .pkit-chooser .pkit-cq-progress { font-family: var(--mono); font-size: 0.78rem; color: var(--fg-muted); }
+    .pkit-chooser .pkit-cq-bar { height: 4px; background: var(--border); border-radius: 2px; margin-bottom: 1.2rem; overflow: hidden; }
+    .pkit-chooser .pkit-cq-bar-fill { height: 100%; background: var(--accent); transition: width 200ms ease; border-radius: 2px; }
+    .pkit-chooser .pkit-cq-question { font-size: 1rem; font-weight: 600; margin: 0 0 0.9rem; color: var(--fg); }
+    .pkit-chooser .pkit-cq-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.6rem; }
+    .pkit-chooser .pkit-cq-option { padding: 0.8rem 1rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; text-align: left; transition: all var(--transition); font-family: var(--sans); font-size: 0.88rem; color: var(--fg); display: flex; flex-direction: column; gap: 0.25rem; }
+    .pkit-chooser .pkit-cq-option:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+    .pkit-chooser .pkit-cq-option .label { font-weight: 600; }
+    .pkit-chooser .pkit-cq-option .hint { font-size: 0.75rem; color: var(--fg-muted); }
+    .pkit-chooser .pkit-cq-actions { margin-top: 1rem; display: flex; gap: 0.5rem; }
+    .pkit-chooser .pkit-cq-btn { padding: 0.4rem 0.9rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg-muted); font-family: var(--sans); font-size: 0.82rem; cursor: pointer; transition: all var(--transition); }
+    .pkit-chooser .pkit-cq-btn:hover { color: var(--fg); border-color: var(--accent); }
+    .pkit-chooser .pkit-cq-result { padding: 1.2rem; background: var(--bg); border: 1px solid var(--accent); border-radius: var(--radius); }
+    .pkit-chooser .pkit-cq-result .pkit-cq-r-pick { font-size: 1.4rem; font-weight: 700; color: var(--accent); margin: 0 0 0.4rem; display: flex; align-items: center; gap: 0.5rem; }
+    .pkit-chooser .pkit-cq-result .pkit-cq-r-pick svg { width: 24px; height: 24px; }
+    .pkit-chooser .pkit-cq-result .pkit-cq-r-why { font-size: 0.92rem; color: var(--fg); line-height: 1.55; margin: 0.4rem 0; }
+    .pkit-chooser .pkit-cq-result .pkit-cq-r-runners { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0.6rem 0 0; }
+    .pkit-chooser .pkit-cq-result .pkit-cq-r-runner { font-size: 0.8rem; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--fg-muted); }
+    .pkit-chooser .pkit-cq-result a.pkit-cq-r-link { display: inline-block; margin-top: 0.6rem; font-weight: 600; }
+    .pkit-chooser .pkit-cq-trail { font-family: var(--mono); font-size: 0.78rem; color: var(--fg-subtle); margin-top: 0.8rem; }
+  </style>
+
+  <div class="pkit-cq-header">
+    <h3 class="pkit-cq-title">Quiz</h3>
+    <span class="pkit-cq-progress" data-cq-progress>Question 1</span>
+  </div>
+  <div class="pkit-cq-bar"><div class="pkit-cq-bar-fill" data-cq-bar-fill style="width: 0"></div></div>
+  <div data-cq-body></div>
+
+
+</div>
+
+<script>
+(function() {
+  'use strict';
+  document.querySelectorAll('.pkit-chooser[data-snippet-mount="chooser-quiz"]').forEach(q => {
+    if (q.dataset.pkitInit) return;
+    q.dataset.pkitInit = '1';
+
+    const dataEl = q.querySelector('script[type="application/json"]');
+    const body = q.querySelector('[data-cq-body]');
+    const progress = q.querySelector('[data-cq-progress]');
+    const bar = q.querySelector('[data-cq-bar-fill]');
+    const titleEl = q.querySelector('.pkit-cq-title');
+    if (!dataEl || !body) {
+      if (body) body.innerHTML = '<p>(chooser-quiz: no JSON data supplied)</p>';
+      return;
+    }
+    const data = JSON.parse(dataEl.textContent);
+    titleEl.textContent = data.title;
+
+    let step = 0;
+    const answers = {};
+
+    function render() {
+      if (step < data.questions.length) {
+        const question = data.questions[step];
+        progress.textContent = `Question ${step + 1} of ${data.questions.length}`;
+        bar.style.width = (step / data.questions.length * 100) + '%';
+        let html = `<p class="pkit-cq-question">${question.prompt}</p><div class="pkit-cq-options">`;
+        question.options.forEach(opt => {
+          html += `<button class="pkit-cq-option" data-value="${opt.value}">
+                     <span class="label">${opt.label}</span>
+                     <span class="hint">${opt.hint || ''}</span>
+                   </button>`;
+        });
+        html += `</div>`;
+        if (step > 0) html += `<div class="pkit-cq-actions"><button class="pkit-cq-btn" data-act="back">← Back</button></div>`;
+        body.innerHTML = html;
+        body.querySelectorAll('.pkit-cq-option').forEach(b => {
+          b.addEventListener('click', () => { answers[question.key] = b.dataset.value; step++; render(); });
+        });
+        const back = body.querySelector('[data-act="back"]');
+        if (back) back.addEventListener('click', () => { step--; render(); });
+      } else {
+        progress.textContent = `Result`;
+        bar.style.width = '100%';
+        const match = data.recommend.find(r => Object.entries(r.match).every(([k, v]) => answers[k] === v)) || data.recommend[data.recommend.length - 1];
+        const runnersHtml = (match.runners || []).map(r => `<span class="pkit-cq-r-runner">${r}</span>`).join('');
+        const trail = Object.entries(answers).map(([k, v]) => `${k}=${v}`).join(' · ');
+        body.innerHTML = `
+          <div class="pkit-cq-result">
+            <h3 class="pkit-cq-r-pick">${match.icon || '•'} ${match.pick}</h3>
+            <p class="pkit-cq-r-why">${match.why}</p>
+            <div class="pkit-cq-r-runners">${runnersHtml}</div>
+            ${match.link ? `<a class="pkit-cq-r-link" href="${match.link}">Read the full guide →</a>` : ''}
+            <p class="pkit-cq-trail">Your answers: ${trail}</p>
+          </div>
+          <div class="pkit-cq-actions"><button class="pkit-cq-btn" data-act="restart">↻ Start over</button></div>
+        `;
+        body.querySelector('[data-act="restart"]').addEventListener('click', () => {
+          step = 0;
+          Object.keys(answers).forEach(k => delete answers[k]);
+          render();
+        });
+      }
+    }
+    render();
+  });
+})();
+</script>
+
+
 <p>See <a href="skills.html#plan-build-judge">Plan, build, judge</a> for the loop each piece goes through.</p>
     </div>
 

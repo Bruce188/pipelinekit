@@ -18,4 +18,21 @@ A swarm runs a workflow per piece: plan, build, judge, acceptance test. It is no
 
 Only a workflow that has already proven itself on one piece fans out. The T0 checks (CI, lint, a green base) and the acceptance test of #430 must pass on one piece before the same workflow runs on the others. A workflow that fails on one piece fails on twenty, at twenty times the cost.
 
+<div data-snippet="chooser-quiz">
+<script type="application/json">
+{"title": "Can two changes run in parallel?",
+ "questions": [
+   {"key": "changes", "prompt": "Can each be built and judged independently, with no files in common?",
+    "options": [{"value": "separate", "label": "Yes, each stands alone"}, {"value": "linked", "label": "They share files or one needs the other"}]},
+   {"key": "workflow", "prompt": "Has one piece passed CI, lint and acceptance testing on a green base?",
+    "options": [{"value": "proven", "label": "Yes"}, {"value": "unproven", "label": "Not yet"}]}
+ ],
+ "recommend": [
+   {"match": {"changes": "linked"}, "pick": "Keep one worker", "why": "Group the shared edits or finish the prerequisite before starting the dependent change."},
+   {"match": {"workflow": "unproven"}, "pick": "Try one piece first", "why": "Get the checks and acceptance test passing before repeating the workflow."},
+   {"match": {}, "pick": "Use two workers", "why": "Give each worker one change and the whole workflow, from planning through acceptance."}
+ ]}
+</script>
+</div>
+
 See [Plan, build, judge](skills.html#plan-build-judge) for the loop each piece goes through.

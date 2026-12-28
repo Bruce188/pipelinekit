@@ -59,6 +59,17 @@ Repo-specific hooks go in `<repo>/.git/hooks/<name>` (local) or `<repo>/.githook
 
 ## Options
 
+<div data-snippet="command-cheatsheet" data-label="Installer examples">
+<script type="application/json">
+[
+  {"name": "bash scripts/install.sh", "args": "--no-serena", "description": "Leave serena and its registration alone. Keep the Git hooks prompt in a terminal."},
+  {"name": "bash scripts/install.sh", "args": "--no-git-hooks", "description": "Keep your current Git hooks path and run the serena setup."},
+  {"name": "bash scripts/install.sh", "args": "--git-hooks --no-serena", "description": "Set up global Git hooks without a prompt or serena setup. An existing hooks path still takes precedence."},
+  {"name": "bash scripts/install.sh", "args": "--no-git-hooks --no-serena", "description": "Install the kit without changing the Git hooks path or serena."}
+]
+</script>
+</div>
+
 | Variable / flag | Default | Purpose |
 |-----------------|---------|---------|
 | `--no-serena` / `CLAUDE_INSTALL_SKIP_SERENA=1` | off | Skip installing and registering serena |

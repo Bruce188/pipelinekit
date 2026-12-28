@@ -12,6 +12,24 @@ The role `strongest` is the T3 role: it raises only correctness, security, data-
 
 The other judges' briefs say so too: test gaps and polish are theirs to raise. A T3 case is what calls the strongest judge in the first place: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a judge who scores the risk M or H, a change to a path of the `High risk:` line, or a release PR.
 
+<div data-snippet="chooser-quiz">
+<script type="application/json">
+{"title": "Which model will the strongest judge use to recheck just the fixes?",
+ "questions": [
+   {"key": "branch", "prompt": "Does the whole branch touch a high-risk path or make a release?",
+    "options": [{"value": "yes", "label": "Yes, even if the latest fix is small"}, {"value": "no", "label": "Neither"}]},
+   {"key": "rounds", "prompt": "What do the rounds since this judge last read the work show?",
+    "options": [{"value": "case", "label": "A T3 case"}, {"value": "missing", "label": "A missing T3 record"}, {"value": "clear", "label": "Every round recorded no T3 case"}]}
+ ],
+ "recommend": [
+   {"match": {"branch": "yes"}, "pick": "Fable", "why": "The release or high-risk change still counts across the whole branch."},
+   {"match": {"rounds": "case"}, "pick": "Fable", "why": "One T3 case since the last read is enough, even if later rounds were clear."},
+   {"match": {"rounds": "missing"}, "pick": "Fable", "why": "The missing record leaves a possible T3 case unresolved."},
+   {"match": {}, "pick": "Opus", "why": "Only fixes need checking and every intervening round rules out a T3 case."}
+ ]}
+</script>
+</div>
+
 ## Which model, and why
 
 The rows are read from the top; the first that fits gives the model. The first two rows are about the other judges; every row after them is about the strongest judge. The text in the last column is the why that `brief` and `status` print.

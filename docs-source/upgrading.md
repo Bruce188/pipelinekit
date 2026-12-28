@@ -6,6 +6,17 @@ diataxis: how-to
 
 How to move from the 0.0.1 pipeline kit to the 0.1.0 config kit: what was removed, what replaces it, and how to clean up an existing `~/.claude`. The [serena 2](#serena-2) section covers the move from serena 1.x.
 
+<div data-snippet="tutorial-cards">
+<script type="application/json">
+[
+  {"anchor": "upgrade-steps", "title": "Migrate a 0.0.1 install", "desc": "Back up your settings and remove old files before reinstalling."},
+  {"anchor": "serena-2", "title": "Keep serena 1.x", "desc": "Check the project file format before starting serena 2 for the first time."},
+  {"anchor": "new-merge-gates", "title": "Unblock an existing pull request", "desc": "Find the missing record, issue link or check by its gate name."},
+  {"anchor": "rolling-back", "title": "Restore your backup", "desc": "Keep sessions and memory created since the upgrade."}
+]
+</script>
+</div>
+
 ## What was removed
 
 Each of these was dropped because a built-in Claude Code feature covers it.

@@ -23,6 +23,32 @@ The following sessions stay in the sidebar even if they meet one of the conditio
 - A session with an open pull request of its own.
 - A session waiting on the user.
 
+<div data-snippet="chooser-quiz">
+<script type="application/json">
+{"title": "Will Claude archive this Desktop side session?",
+ "questions": [
+   {"key": "session", "prompt": "Which description fits?",
+    "options": [
+      {"value": "protected", "label": "I pinned it or drove it myself"},
+      {"value": "busy", "label": "It is working, waiting for me or has an open pull request"},
+      {"value": "idle", "label": "Claude started it and none of those apply"}
+    ]},
+   {"key": "result", "prompt": "What has the starting session confirmed?",
+    "options": [
+      {"value": "closed", "label": "The pull request merged or closed"},
+      {"value": "checked", "label": "The side session reported done and its work was checked"},
+      {"value": "pending", "label": "Neither yet"}
+    ]}
+ ],
+ "recommend": [
+   {"match": {"session": "protected"}, "pick": "Stays in the sidebar", "why": "You decide when to archive sessions you pinned or drove yourself."},
+   {"match": {"session": "busy"}, "pick": "Stays in the sidebar", "why": "Ongoing work, a pending answer or an open pull request keeps the session visible."},
+   {"match": {"result": "pending"}, "pick": "Stays in the sidebar", "why": "A done message alone still needs a check of the branch, pull request or files."},
+   {"match": {}, "pick": "Ready to archive", "why": "Claude can archive it this turn. If you closed the starting session, reopen it and send a message."}
+ ]}
+</script>
+</div>
+
 ## When a session is opened again
 
 If you closed the starting session before it could archive a finished side session, Claude can catch up when you reopen it. Claude lists the side sessions it started, applies the same rules to those still in the sidebar and names the ones it archived in one line. If there are none to archive, Claude says nothing.

@@ -645,6 +645,134 @@ footer {
 <li>A file that was already over the limit before the commit gets a warning with <code>[pre-commit.file-size-over]</code>, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or <code>git merge</code> records one, a file over the limit in either parent counts as already over.</li>
 <li>A check that fails to run warns with <code>[pre-commit.file-size-failed]</code>, records an error and lets the commit or merge through.</li>
 </ul>
+<p>Why can a 900-line file stop a commit? Compare the staged size with both limits and the file's previous size.</p>
+<!-- snippet:comparison-tabs
+     Side-by-side comparison. The "home" item stays in the left column; tabs
+     pick which other item fills the right column.
+
+     The page supplies the data as a JSON child of the placeholder. Values may
+     contain inline HTML (e.g. <code>).
+       <div data-snippet="comparison-tabs">
+       <script type="application/json">
+       {"home": "a",
+        "items": {
+          "a": {"name": "Option A", "icon": "A", "rows": {"Pricing": "...", "Setup": "..."}},
+          "b": {"name": "Option B", "icon": "B", "rows": {"Pricing": "...", "Setup": "..."}}}}
+       </script>
+       </div>
+     "home" is optional (default: the first item). Optional data-home-label on
+     the placeholder sets the left column badge (default "this page").
+-->
+<div class="pkit-cmp" data-snippet-mount="comparison-tabs" data-home-label="Both limits met">
+<script type="application/json">
+{"items": {
+  "limit": {"name": "At the limit", "rows": {"Before": "New file", "Staged": "1,500 lines, 50,000 bytes", "Size check": "Passes"}},
+  "lines": {"name": "One extra line", "rows": {"Before": "New file", "Staged": "1,501 lines, 48,000 bytes", "Size check": "Refuses the commit on line count alone"}},
+  "bytes": {"name": "One extra byte", "rows": {"Before": "New file", "Staged": "900 lines, 50,001 bytes", "Size check": "Refuses the commit on byte count alone"}},
+  "old": {"name": "Already over", "rows": {"Before": "900 lines, 52,000 bytes", "Staged": "900 lines, 50,001 bytes", "Size check": "Warns and lets the commit through"}}
+}}
+</script>
+  <style>
+    .pkit-cmp { margin: 1.5rem 0; padding: 1.5rem; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); }
+    .pkit-cmp .pkit-cmp-tabs { display: flex; gap: 0.3rem; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 1rem; padding-bottom: 0; }
+    .pkit-cmp .pkit-cmp-tab { padding: 0.5rem 0.9rem; background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--fg-muted); font-family: var(--sans); font-size: 0.88rem; font-weight: 600; cursor: pointer; transition: all var(--transition); position: relative; bottom: -1px; }
+    .pkit-cmp .pkit-cmp-tab:hover { color: var(--fg); }
+    .pkit-cmp .pkit-cmp-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .pkit-cmp .pkit-cmp-tab .icon { margin-right: 0.3rem; }
+    .pkit-cmp .pkit-cmp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 720px) { .pkit-cmp .pkit-cmp-grid { grid-template-columns: 1fr; } }
+    .pkit-cmp .pkit-cmp-col { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; }
+    .pkit-cmp .pkit-cmp-col h4 { margin: 0 0 0.8rem; font-size: 1rem; font-weight: 700; color: var(--fg); display: flex; align-items: center; gap: 0.4rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+    .pkit-cmp .pkit-cmp-col.home h4 { color: var(--accent); }
+    .pkit-cmp .pkit-cmp-col h4 .badge { font-size: 0.65rem; padding: 0.1rem 0.4rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
+    .pkit-cmp .pkit-cmp-row { display: flex; flex-direction: column; padding: 0.55rem 0; border-bottom: 1px dashed var(--border); }
+    .pkit-cmp .pkit-cmp-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .pkit-cmp .pkit-cmp-key { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-subtle); font-weight: 600; margin-bottom: 0.2rem; }
+    .pkit-cmp .pkit-cmp-val { font-size: 0.88rem; color: var(--fg); line-height: 1.5; }
+    .pkit-cmp .pkit-cmp-val code { background: var(--bg-elev); padding: 0.1rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.82rem; border: 1px solid var(--border); }
+    .pkit-cmp .pkit-cmp-note { font-size: 0.78rem; color: var(--fg-subtle); margin-top: 0.8rem; font-style: italic; }
+  </style>
+
+  <div class="pkit-cmp-tabs" data-cmp-tabs></div>
+  <div class="pkit-cmp-grid" data-cmp-grid></div>
+  <p class="pkit-cmp-note">Pick a tab to change the right-hand column.</p>
+</div>
+
+<script>
+(function() {
+  'use strict';
+  document.querySelectorAll('.pkit-cmp[data-snippet-mount="comparison-tabs"]').forEach(cmp => {
+    if (cmp.dataset.pkitInit) return;
+    cmp.dataset.pkitInit = '1';
+
+    const dataEl = cmp.querySelector('script[type="application/json"]');
+    const tabsEl = cmp.querySelector('[data-cmp-tabs]');
+    const gridEl = cmp.querySelector('[data-cmp-grid]');
+    if (!dataEl || !tabsEl || !gridEl) return;
+    const data = JSON.parse(dataEl.textContent);
+
+  const items = data.items || {};
+  const home = data.home in items ? data.home : Object.keys(items)[0];
+  const others = Object.keys(items).filter(k => k !== home);
+  if (!home || !others.length) return;
+  let compareKey = others[0];
+  tabsEl.setAttribute('role', 'tablist');
+  gridEl.setAttribute('role', 'tabpanel');
+  // Arrow keys / Home / End move between tabs (WAI-ARIA tabs pattern).
+  tabsEl.addEventListener('keydown', e => {
+    const i = others.indexOf(compareKey);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: others.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    compareKey = others[(next + others.length) % others.length];
+    render();
+  });
+
+  function render() {
+    // The tabs are rebuilt below; keep keyboard focus on the selected one.
+    const hadFocus = tabsEl.contains(document.activeElement);
+    tabsEl.innerHTML = '';
+    others.forEach(key => {
+      const prov = items[key];
+      const on = key === compareKey;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pkit-cmp-tab' + (on ? ' active' : '');
+      b.dataset.key = key;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      b.innerHTML = (prov.icon ? `<span class="icon">${prov.icon}</span>` : '') + prov.name;
+      b.addEventListener('click', () => { compareKey = key; render(); });
+      tabsEl.appendChild(b);
+      if (on && hadFocus) b.focus();
+    });
+
+    const homeProv = items[home];
+    const otherProv = items[compareKey];
+
+    function colHtml(prov, isHome) {
+      const rows = Object.entries(prov.rows).map(([k, v]) =>
+        `<div class="pkit-cmp-row">
+           <div class="pkit-cmp-key">${k}</div>
+           <div class="pkit-cmp-val">${v}</div>
+         </div>`).join('');
+      const badge = isHome ? ` <span class="badge">${cmp.dataset.homeLabel || 'this page'}</span>` : '';
+      return `<div class="pkit-cmp-col ${isHome ? 'home' : ''}">
+                <h4>${prov.icon || ''} ${prov.name}${badge}</h4>
+                ${rows}
+              </div>`;
+    }
+
+    gridEl.innerHTML = colHtml(homeProv, true) + colHtml(otherProv, false);
+  }
+
+    render();
+  });
+})();
+</script>
+
+
 <h3 id="a-sample-refusal">A sample refusal</h3>
 <div class="codehilite"><pre><span></span><code>pre-commit: commit refused, over the file size limit of 1,500 lines and 50,000 bytes:
   src/parser.py: 1,900 lines, 15,993 bytes (new file)

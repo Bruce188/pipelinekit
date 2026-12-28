@@ -6,6 +6,17 @@ diataxis: reference
 
 With the kit installed, Claude finishes and merges the pull requests it opens rather than handing them to you. The `ship` skill (`/ship`) describes the loop; `claude/skills/ship/ship.py` holds the merge conditions.
 
+<div data-snippet="tutorial-cards">
+<script type="application/json">
+[
+  {"anchor": "the-merge-gates", "title": "A gate failed", "desc": "Find the gate from ship.py status and check what it needs."},
+  {"anchor": "the-release-gate", "title": "A fix looks like a release", "desc": "Check the branch name, title and files that can trigger a hold."},
+  {"anchor": "updating-a-stack", "title": "A stack fell behind", "desc": "Bring in the base changes from the bottom pull request up."},
+  {"anchor": "what-stays-yours", "title": "The pull request needs an owner", "desc": "Find the decision behind a needs-owner label and how to resume."}
+]
+</script>
+</div>
+
 ## How it works
 
 1. The issue lists acceptance criteria as a checklist.
@@ -19,6 +30,13 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 9. `ship.py merge` waits for CI and merges if every gate below holds.
 
 ## The merge gates
+
+<details markdown="1">
+<summary>Why did <code>judged</code> pass while <code>tested</code> failed after a new commit?</summary>
+
+A finished build loop can cover an earlier commit. The acceptance test must pass on the current head. If a judge requested a fix, have a fresh tester check the updated build against the full issue checklist and record the result for that commit.
+
+</details>
 
 The three standard checks run in this order: green base, then acceptance, then review. Each stays on unless `Green base: off`, `Acceptance test: off` or `Combined test: off` stands on its own line in the base branch's `CLAUDE.md`; `/kit` lists those lines.
 

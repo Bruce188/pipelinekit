@@ -13,6 +13,19 @@ A hand-written text file (code, tests, markdown) has at most 1,500 lines and 50,
 - A file that was already over the limit before the commit gets a warning with `[pre-commit.file-size-over]`, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or `git merge` records one, a file over the limit in either parent counts as already over.
 - A check that fails to run warns with `[pre-commit.file-size-failed]`, records an error and lets the commit or merge through.
 
+Why can a 900-line file stop a commit? Compare the staged size with both limits and the file's previous size.
+
+<div data-snippet="comparison-tabs" data-home-label="Both limits met">
+<script type="application/json">
+{"items": {
+  "limit": {"name": "At the limit", "rows": {"Before": "New file", "Staged": "1,500 lines, 50,000 bytes", "Size check": "Passes"}},
+  "lines": {"name": "One extra line", "rows": {"Before": "New file", "Staged": "1,501 lines, 48,000 bytes", "Size check": "Refuses the commit on line count alone"}},
+  "bytes": {"name": "One extra byte", "rows": {"Before": "New file", "Staged": "900 lines, 50,001 bytes", "Size check": "Refuses the commit on byte count alone"}},
+  "old": {"name": "Already over", "rows": {"Before": "900 lines, 52,000 bytes", "Staged": "900 lines, 50,001 bytes", "Size check": "Warns and lets the commit through"}}
+}}
+</script>
+</div>
+
 ### A sample refusal
 
 ```text

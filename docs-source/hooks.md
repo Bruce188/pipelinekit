@@ -6,6 +6,16 @@ diataxis: reference
 
 This page lists the permission rules, guard hooks and git hooks that pipelinekit v0.1.0 installs, and the rule id of every refusal.
 
+<div data-snippet="tutorial-cards">
+<script type="application/json">
+[
+  {"anchor": "rule-ids-and-the-event-log", "title": "Look up a refusal", "desc": "Match the id in square brackets to the hook and the rule it applied."},
+  {"anchor": "the-never-stage-list", "title": "A path was refused", "desc": "Tell a blocked git add from a file already staged when the commit ran."},
+  {"anchor": "git-hooks", "title": "A hook never ran", "desc": "Check which hooks directory Git uses in this repository."}
+]
+</script>
+</div>
+
 ## Guard hooks and permissions
 
 The installer merges `claude/config/settings.template.json` into `~/.claude/settings.json`. The hook scripts live in `~/.claude/hooks/`.

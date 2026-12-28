@@ -8,6 +8,25 @@ This page lists the skills and agents that pipelinekit v0.1.0 installs, and how 
 
 ## Skills
 
+<details>
+<summary>Find a slash command by task</summary>
+
+<div data-snippet="command-cheatsheet" data-label="Kit slash commands">
+<script type="application/json">
+[
+  {"name": "/kit", "description": "Diagnose a broken install or an unexpected hook refusal."},
+  {"name": "/kit", "args": "update", "description": "Preview new commits and confirm the update before installing."},
+  {"name": "/kit", "args": "protect", "description": "Preview a GitHub ruleset for the default branch."},
+  {"name": "/garden", "args": "report", "description": "Audit the project for slow checks, skipped tests and missing tools without changing it."},
+  {"name": "/judge-loop", "args": "plan", "description": "Get a plan reviewed before building."},
+  {"name": "/judge-loop", "args": "status", "description": "See where a review stopped and what remains open."},
+  {"name": "/ship", "description": "Test and finish a pull request Claude opened."}
+]
+</script>
+</div>
+
+</details>
+
 | Skill | Use it for |
 |-------|------------|
 | `dotnet-conventions` | .NET layering, DI, EF Core migrations, testing (FluentAssertions 7.x pin), BackgroundService rules, target-framework support dates, plus ASP.NET Core security in `references/security.md` |
