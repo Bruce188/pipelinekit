@@ -18,6 +18,8 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 8. The build is judged until it reaches 10 ([Plan, build, judge](skills.html#plan-build-judge)), or a small fix is recorded with `loop.py skip --reason`; a judge fix that changes the head is tested again.
 9. `ship.py merge` waits for CI and merges if every gate below holds.
 
+Run `ship.py wait` or `ship.py merge` in the foreground with a 10-minute limit. Both allow 420 seconds by default for CI. For `merge`, that includes the watch after marking a draft ready. If checks are still running, the helper exits with code 1 and names the command to run again. Run it on the same branch to check the latest results. The pull request stays unmerged while checks are pending.
+
 ## The merge gates
 
 The three standard checks run in this order: green base, then acceptance, then review. Each stays on unless `Green base: off`, `Acceptance test: off` or `Combined test: off` stands on its own line in the base branch's `CLAUDE.md`; `/kit` lists those lines.
@@ -124,4 +126,4 @@ python3 ~/.claude/skills/ship/ship.py park --reason '...' --open F2   # stop for
 python3 ~/.claude/skills/ship/ship.py merge --dry-run  # what would be merged, and how
 ```
 
-Exit code 0 means done, 1 a failed gate or check, 2 that the helper could not run, 3 stop and ask.
+Exit code 0 means done, 1 a failed or pending gate or check, 2 that the helper could not run, 3 stop and ask.

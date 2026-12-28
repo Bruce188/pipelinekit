@@ -12,7 +12,7 @@
   ship.py green [--base B]                 did the latest CI run on base and head pass
   ship.py combined [--release B]           merge the open stack locally and check it
 
-Exit codes: 0 ok; 1 a gate or a check failed; 2 usage or tool error; 3 stop and
+Exit codes: 0 ok; 1 a failed or pending gate or check; 2 usage or tool error; 3 stop and
 ask the user (a review, a release, someone else's pull request, a project that
 asks first, or a test loop that does not converge). A passed round says
 whether the pull request is a release: `record --result pass --release no`.
@@ -193,7 +193,7 @@ def nap(step, waited, *limits):
     time.sleep(max(0.01, min([step, *left])))
 
 
-def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
+def wait_for_ci(repo, args):
     """Poll until every check on the local HEAD has finished.
 
     Returns (ci gate, pull request). `grace` is how long to wait for the first
@@ -206,10 +206,15 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
     once: no check will come. A draft whose checks were all skipped gets the
     gate status shows: a check is still to come once it is marked ready.
     """
+    grace, no_checks_ok = args.grace, args.allow_no_checks
     expected = None
     floor = SETTLE if grace is None else 0
     skip = ""
     start = time.monotonic()
+    # A shorter --timeout counts from the first wait. The watch after marking
+    # ready shares its deadline, including the gate checks between the two.
+    args.deadline = min(repo.ci_deadline, start + args.timeout)
+    timeout = args.deadline - start
     shown = ""
     while True:
         pr = repo.pr()
@@ -255,8 +260,11 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
             )
             return gate("ci", "fail", detail), pr
         if waited >= timeout:
-            names = check_names(pending) or "no check has shown up"
-            detail = f"still running after {int(waited)} s: {names}"
+            names = clean(check_names(pending)) or "no check has shown up"
+            detail = (
+                f"still running after {int(waited)} s: {names}. "
+                f"Run ship.py {args.cmd} again"
+            )
             return gate("ci", "pending", detail), pr
         if pending:
             line = f"waiting for CI: {len(passed)} finished, {len(pending)} running"
@@ -271,7 +279,7 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
 
 
 def cmd_wait(args, repo):
-    ci, _ = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
+    ci, _ = wait_for_ci(repo, args)
     print(f"CI {WORD[ci['state']]}: {ci['detail']}")
     for hint in ci["hints"]:
         print(f"  {hint}")
@@ -314,7 +322,7 @@ def merge_plan(repo, pr, args):
     return method, subject, ""
 
 
-def watch(repo, number, timeout, settle=0, marked=False, expected=False):
+def watch(repo, number, deadline, settle=0, marked=False, expected=False):
     """Read the pull request again until GitHub's view of it has held still.
 
     Marking a draft ready can start checks, request a review from the code
@@ -327,6 +335,7 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
     """
     looks = 2 if marked else 1
     start = time.monotonic()
+    timeout = deadline - start
     calm_from = None
     calm = unknown = 0
     shown = ""
@@ -367,8 +376,11 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             # A check showed up: from here on the usual time to settle is enough.
             calm, calm_from, settle = 0, None, min(settle, SETTLE)
             if waited >= timeout:
-                names = check_names(pending)
-                detail = f"checks still running after {int(waited)} s: {names}"
+                names = clean(check_names(pending))
+                detail = (
+                    f"checks still running after {int(waited)} s: {names}. "
+                    "Run ship.py merge again"
+                )
                 return gate("ci", "pending", detail)
             step = poll_seconds()
             line = f"waiting for CI: {len(pending)} running"
@@ -404,10 +416,13 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
                 return None
             if settle >= 1:
                 line = f"watching #{number} for {settle:g} s before the merge"
+        if waited >= timeout:
+            detail = f"#{number} has not settled yet. Run ship.py merge again"
+            return gate("mergeable", "pending", detail)
         if line != shown:
             progress(line)
             shown = line
-        nap(step, waited, limit)
+        nap(step, waited, timeout, limit)
 
 
 def update_base(repo, base):
@@ -431,7 +446,7 @@ def update_base(repo, base):
     return f"Now on {base} at {short(repo.try_git('rev-parse', 'HEAD')[1])}."
 
 
-def refusal(gates):
+def refusal(gates, dry_run):
     """The last line when a gate prevents a merge."""
     bad = [g for g in gates if g["state"] in ("fail", "pending")] or gates
     # A judge loop still running names its folder first: it will change the head.
@@ -440,6 +455,8 @@ def refusal(gates):
     rest = ", ".join(g["gate"] for g in bad if g is not first)
     also = f" Also not holding: {rest}." if rest else ""
     line = f"{first['gate']}: {first['detail'].rstrip('.')}.{also}"
+    if not dry_run and first["gate"] == "green" and first["state"] == "pending":
+        line += " Run ship.py merge again."
     return f"STOP: {line} Ask the user." if first["stop"] else f"Not merged: {line}"
 
 
@@ -475,6 +492,11 @@ def finish(args, repo, pr, head_due=False):
         return 0
     undrafted = ""
     if draft:
+        # A retry cannot tell that we just marked a draft ready. Leave time
+        # for the ready call, the first read and the full observation period.
+        if time.monotonic() + 2 * GH_TIMEOUT + settle > repo.ci_deadline:
+            print("Not merged: no time to watch the draft. Run ship.py merge again.")
+            return EXIT_FAIL
         rc, out, err = repo.gh("pr", "ready", number)
         if rc:
             why = said(err or out, rc).rstrip(".")
@@ -484,7 +506,7 @@ def finish(args, repo, pr, head_due=False):
     # Marking the draft ready starts a run only where a workflow runs on pull
     # requests: only there must a check have run by the end of the watch.
     expected = repo.runs_on_prs(base) and not args.allow_no_checks
-    problem = watch(repo, number, args.timeout, settle, draft, expected)
+    problem = watch(repo, number, args.deadline, settle, draft, expected)
     if problem:
         for hint in problem["hints"]:
             print(f"  {hint}")
@@ -502,9 +524,13 @@ def finish(args, repo, pr, head_due=False):
     if again["state"] != "pass":
         for hint in again["hints"]:
             print(f"  {hint}")
-        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
+        retry = " Run ship.py merge again." if again["state"] == "pending" else ""
+        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}{retry}")
         return verdict([again])
-    rc, out, err = repo.gh(*cmd, timeout=120)
+    if command_timeout(repo, MERGE_TIMEOUT) < MERGE_TIMEOUT:
+        print(f"Not merged: too little time left. Run ship.py merge again.{undrafted}")
+        return EXIT_FAIL
+    rc, out, err = repo.gh(*cmd, timeout=MERGE_TIMEOUT)
     if rc:
         why = said(err or out, rc).rstrip(".")
         print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
@@ -513,13 +539,16 @@ def finish(args, repo, pr, head_due=False):
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
     print(f"{done[:-1]}; checking its issues...", flush=True)
-    for line in after_merge(repo, pr):
-        print(line)
-    for line in ship_stack.retarget(
-        repo, pr.get("headRefName"), base, lambda: login(repo)
-    ):
-        print(line)
-    print(done if args.stay else f"{done} {update_base(repo, base)}")
+    try:
+        for line in after_merge(repo, pr):
+            print(line)
+        for line in ship_stack.retarget(
+            repo, pr.get("headRefName"), base, lambda: login(repo)
+        ):
+            print(line)
+        print(done if args.stay else f"{done} {update_base(repo, base)}")
+    except ToolError as exc:
+        print(f"{done} Incomplete follow-up: {exc}.")
     return 0
 
 
@@ -528,7 +557,7 @@ def cmd_merge(args, repo):
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
     if verdict(before_ci) == 0 and not args.dry_run:
-        ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
+        ci, seen = wait_for_ci(repo, args)
         pr = seen or pr
         if ci.get("coming"):
             # Only skipped checks on a draft: go on to mark it ready, which
@@ -556,7 +585,7 @@ def cmd_merge(args, repo):
         if code == EXIT_STOP and not args.dry_run:
             for line in park_judge_stop(repo, pr, gates):
                 print(line)
-        print(refusal(gates))
+        print(refusal(gates, args.dry_run))
         return code
     return finish(args, repo, pr, bool(gates[-1].get("coming")))
 
@@ -658,7 +687,12 @@ def build_parser():
     merge = sub.add_parser("merge", help="check the gates, wait for CI, merge")
     for cmd in (wait, merge):
         cmd.add_argument(
-            "--timeout", type=seconds, default=1800, metavar="S", help="default 1800"
+            "--timeout",
+            type=seconds,
+            default=CI_TIMEOUT,
+            metavar="S",
+            help="total seconds to wait for CI, including the watch after "
+            "marking ready (default %(default)s)",
         )
         cmd.add_argument(
             "--grace",
@@ -822,7 +856,12 @@ def main(argv=None):
             )
     quiet = getattr(args, "exit_zero", False)
     try:
-        return COMMANDS[args.cmd](args, Repo())
+        start = time.monotonic()
+        repo = Repo()
+        if args.cmd in ("wait", "merge"):
+            # Count setup and the merge gates against the foreground limit.
+            repo.ci_deadline = start + max(CI_TIMEOUT, args.timeout)
+        return COMMANDS[args.cmd](args, repo)
     except ToolError as exc:
         if args.cmd in ("merge", "combined"):
             word = "merged" if args.cmd == "merge" else "combined"

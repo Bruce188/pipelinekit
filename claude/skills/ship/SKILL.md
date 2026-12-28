@@ -113,11 +113,13 @@ Run it through Bash in these forms only. The only text you add is finding ids an
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" wait` | wait until every CI check has a conclusion |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge; `--dry-run` checks the same and shows the command instead of running it |
 
+Run `ship.py wait` and `ship.py merge` in the foreground with the Bash timeout set to 600000 ms (10 minutes). Keep the default `--timeout` of 420 seconds. That time covers both the initial CI wait and the watch after marking a draft ready. If the last line says checks are still running, run the same command again on the same branch. It reads the latest results and leaves the pull request unmerged while checks are pending.
+
 The judge loop has its own skill and helper. From here run the helper only in the form `python3 ~/.claude/skills/judge-loop/loop.py <command>`, for `status` and `skip --reason "..."`; `start`, `abandon` and the rounds go through `/judge-loop`, which is how the `judged` gate names them: `/judge-loop (loop.py start build)`.
 
 A pull request with no check at all is not green where a workflow runs on pull requests or on pushes to the branch: the helper waits for the first check (`--grace`, 90 seconds by default) and then fails. The `on:` block of each workflow decides, with its branch filters (a pull request trigger's against the base, a push trigger's against the branch); a word in a comment does not count, and path filters are not read. Where no workflow runs for the pull request, and with `--allow-no-checks` unless `--grace` is given, `wait` and `merge` do not wait for a first check; one that shows up is still waited for. A head commit whose message asks GitHub to skip the workflows (`[skip ci]` and its relatives, a `skip-checks: true` trailer) gets no check at all: the `ci` gate says so at once; push a commit without the tag or trailer. A `pull_request_target` workflow still runs: there the gate waits as usual. Where a workflow runs on pull requests, a check must really have run after a draft is marked ready: one that was skipped on the draft does not count. Add `--allow-no-checks` to `wait` or `merge` only after the Actions tab showed that no workflow runs for this change.
 
-Exit code: 0 done, 1 a gate or a check failed (fix it and run again), 2 the helper could not run (not a repository, `gh` missing or not logged in), 3 stop and ask the user.
+Exit code: 0 done, 1 a gate or a check failed or is still pending, 2 the helper could not run (not a repository, `gh` missing or not logged in), 3 stop and ask the user.
 
 | Gate | Holds when |
 |------|------------|

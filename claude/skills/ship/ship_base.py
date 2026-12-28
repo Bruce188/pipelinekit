@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -375,6 +376,9 @@ MAX_ROUNDS_OPEN = 3
 # protection that start with "ready for review" take a while to show up.
 SETTLE = 30
 FIRST_CHECK = 90  # how long a first check may take to show up
+CI_TIMEOUT = 420  # leave time for the merge and follow-up in a ten-minute call
+GH_TIMEOUT = 30
+MERGE_TIMEOUT = 120
 UNKNOWN_LOOKS = 20  # how long GitHub may take to say whether it can be merged
 EXIT_FAIL, EXIT_TOOL, EXIT_STOP = 1, 2, 3
 WORD = {"pass": "ok", "fail": "FAIL", "pending": "wait", "skip": "-"}
@@ -386,6 +390,18 @@ class ToolError(Exception):
 
 class RecordError(ToolError):
     """The test record is there but cannot be read."""
+
+
+def command_timeout(repo, seconds):
+    """Bound each git and gh call when the command has a foreground deadline."""
+    deadline = getattr(repo, "ci_deadline", None)
+    if deadline is None:
+        return seconds
+    # Allow for the final poll and the merge, 570 seconds in all by default.
+    left = deadline + GH_TIMEOUT + MERGE_TIMEOUT - time.monotonic()
+    if left <= 0:
+        raise ToolError("foreground time limit reached")
+    return min(seconds, left)
 
 
 def run(cmd, cwd=None, timeout=60):
@@ -478,7 +494,7 @@ class Repo:
         self._workflows = None
 
     def try_git(self, *args):
-        return run(["git", *args], cwd=self.root)
+        return run(["git", *args], cwd=self.root, timeout=command_timeout(self, 60))
 
     def git(self, *args):
         rc, out, err = self.try_git(*args)
@@ -486,8 +502,8 @@ class Repo:
             raise ToolError(f"git {' '.join(args)}: {err or out or f'exit {rc}'}")
         return out
 
-    def gh(self, *args, timeout=30):
-        return run(["gh", *args], cwd=self.root, timeout=timeout)
+    def gh(self, *args, timeout=GH_TIMEOUT):
+        return run(["gh", *args], cwd=self.root, timeout=command_timeout(self, timeout))
 
     def gh_json(self, *args):
         rc, out, err = self.gh(*args)

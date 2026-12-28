@@ -1,10 +1,12 @@
 """Which workflows ship.py counts as CI for a pull request: the `on:` block decides."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
+import ship_base
 import ship_ci
-from ship_fixtures import check, gates, last_line
+from ship_fixtures import check, gates, last_line, ship
 
 BRANCH = "feat/1-thing"
 
@@ -309,6 +311,138 @@ def test_wait_waits_the_whole_timeout_before_it_says_so(sb):
     done = sb.ship("wait", "--timeout", "2", "--grace", "0")
     assert time.monotonic() - start >= 2
     assert done.returncode == 1 and "still running after 2 s: lint" in done.stdout
+
+
+@pytest.mark.parametrize("after_ready", [False, True])
+def test_merge_names_the_retry_when_the_workflow_is_still_running(sb, after_ready):
+    sb.workflow()
+    sb.passed()
+    runs = {BRANCH: [{"headSha": sb.head(), "status": "in_progress"}]}
+    if after_ready:
+        sb.state(
+            pr=sb.pr(statusCheckRollup=[check("lint", "SKIPPED")]),
+            after_ready_sequence=[{"statusCheckRollup": [check("lint")]}],
+            after_ready_runs=runs,
+        )
+    else:
+        sb.state(runs=runs)
+        assert "Run ship.py merge" not in last_line(sb.ship("merge", "--dry-run"))
+    done = sb.ship("merge", "--settle", "0")
+    assert done.returncode == 1 and not sb.calls("pr merge")
+    assert "still running" in last_line(done) and "ship.py merge" in last_line(done)
+
+
+@pytest.fixture
+def clock(sb, monkeypatch):
+    """Run the real entry point against fake gh, advancing time at each poll."""
+    sb.passed()
+    monkeypatch.chdir(sb.work)
+    for key, value in sb.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("SHIP_POLL_SECONDS", "600")
+    clock = SimpleNamespace(now=0)
+
+    def advance(seconds):
+        clock.now += seconds
+
+    # Leave subprocess's clock alone when it waits for git and gh to exit.
+    timer = SimpleNamespace(monotonic=lambda: clock.now, sleep=advance)
+    monkeypatch.setattr(ship, "time", timer)
+    monkeypatch.setattr(ship_base, "time", timer)
+    return clock
+
+
+@pytest.mark.parametrize("cmd", ["wait", "merge"])
+def test_foreground_timeout_and_retry(sb, clock, capsys, cmd):
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "", "IN_PROGRESS")]))
+    for _ in range(2):
+        start = clock.now
+        assert ship.main([cmd]) == 1
+        assert 0 < clock.now - start < 600
+        line = capsys.readouterr().out.splitlines()[-1]
+        assert "still running" in line and "lint" in line and f"ship.py {cmd}" in line
+        assert not sb.calls("pr ready") and not sb.calls("pr merge")
+    sb.state()
+    assert ship.main([cmd]) == 0
+    assert len(sb.calls("pr merge")) == (1 if cmd == "merge" else 0)
+
+
+def test_merge_shares_one_deadline_before_and_after_ready(
+    sb, clock, capsys, monkeypatch
+):
+    timeout = ship.build_parser().parse_args(["merge"]).timeout
+    monkeypatch.setenv("SHIP_POLL_SECONDS", str(timeout - 100))
+    running = sb.pr(statusCheckRollup=[check("lint", "", "QUEUED")])
+    sb.state(
+        pr_sequence=[running, running, sb.pr()],
+        after_ready_sequence=[{"statusCheckRollup": [check("owners", "", "QUEUED")]}],
+    )
+    assert ship.main(["merge"]) == 1
+    assert clock.now == timeout < 600
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert "still running" in line and "owners" in line and "ship.py merge" in line
+    assert "no longer a draft" in line and not sb.calls("pr merge")
+    assert ship.main(["merge"]) == 1
+    assert "owners" in capsys.readouterr().out.splitlines()[-1]
+    assert not sb.calls("pr merge")
+    sb.state()
+    assert ship.main(["merge"]) == 0
+    assert len(sb.calls("pr ready")) == len(sb.calls("pr merge")) == 1
+
+
+def test_merge_keeps_the_draft_when_too_late_to_watch_it(sb, clock, capsys):
+    running = sb.pr(statusCheckRollup=[check("lint", "", "QUEUED")])
+    sb.state(pr_sequence=[running, running, sb.pr()])
+    assert ship.main(["merge"]) == 1
+    assert "ship.py merge" in capsys.readouterr().out.splitlines()[-1]
+    assert not sb.calls("pr ready") and not sb.calls("pr merge")
+    assert ship.main(["merge"]) == 0
+    assert len(sb.calls("pr ready")) == len(sb.calls("pr merge")) == 1
+
+
+@pytest.mark.parametrize("state", ["CLEAN", "UNKNOWN"])
+def test_watch_cannot_outlast_the_deadline_while_settling(sb, clock, capsys, state):
+    sb.state(after_ready=state)
+    assert ship.main(["merge", "--timeout", "2"]) == 1
+    assert clock.now == 2
+    assert "ship.py merge" in capsys.readouterr().out.splitlines()[-1]
+    assert not sb.calls("pr merge")
+
+
+def test_slow_gates_count_towards_the_foreground_limit(sb, clock, capsys, monkeypatch):
+    evaluate = ship.evaluate
+
+    def slow(*args):
+        clock.now += 240
+        return evaluate(*args)
+
+    monkeypatch.setattr(ship, "evaluate", slow)
+    sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "", "QUEUED")]))
+    assert ship.main(["merge"]) == 1
+    assert clock.now < 600
+    assert "ship.py merge" in capsys.readouterr().out.splitlines()[-1]
+    assert not sb.calls("pr merge")
+
+
+def test_slow_follow_up_still_reports_the_merge(sb, clock, capsys, monkeypatch):
+    def consume_time(cmd, cwd, timeout):
+        assert 0 < timeout < 50
+        clock.now += timeout
+        return 124, "", "timed out"
+
+    def slow(repo, pr):
+        clock.now += 550
+        monkeypatch.setattr(ship_base, "run", consume_time)
+        repo.gh("pr", "view", timeout=120)
+        repo.pr()
+        pytest.fail("another call started after the foreground deadline")
+
+    monkeypatch.setattr(ship, "after_merge", slow)
+    sb.state(pr=sb.pr(isDraft=False, mergeStateStatus="CLEAN"))
+    assert ship.main(["merge"]) == 0
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("Merged #7") and "follow-up" in line
+    assert len(sb.calls("pr merge")) == 1
 
 
 def test_wait_gives_github_time_to_show_the_push_without_checks(sb):

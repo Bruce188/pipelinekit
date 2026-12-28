@@ -375,7 +375,7 @@ def base_blob(repo, spec):
             ["git", "cat-file", "blob", spec],
             cwd=repo.root,
             capture_output=True,
-            timeout=30,
+            timeout=command_timeout(repo, 30),
             check=False,
         )
     except (OSError, subprocess.SubprocessError):

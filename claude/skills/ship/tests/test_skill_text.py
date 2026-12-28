@@ -141,6 +141,12 @@ def flat(path):
     return " ".join(path.read_text(encoding="utf-8").split())
 
 
+def test_wait_and_merge_run_in_the_foreground():
+    helper = flat(SKILL).split("## The helper", 1)[1]
+    assert "Run `ship.py wait` and `ship.py merge` in the foreground" in helper
+    assert "600000" in helper and "run the same command again" in helper
+
+
 def test_fix_passes_after_the_first_judge_round_merge():
     assert FIX_PASSES in flat(BUILDER)
     hand_over = JUDGE_LOOP.read_text(encoding="utf-8").split("**Hand-over.**", 1)[1]
