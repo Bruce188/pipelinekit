@@ -6,9 +6,14 @@ from ship_fixtures import (
 )
 
 
+@pytest.fixture(scope="session")
+def template(tmp_path_factory):
+    return Sandbox(tmp_path_factory.mktemp("template"))
+
+
 @pytest.fixture
-def sb(tmp_path):
-    return Sandbox(tmp_path)
+def sb(tmp_path, template):
+    return Sandbox(tmp_path, template)
 
 
 @pytest.fixture(autouse=True)

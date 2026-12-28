@@ -4,6 +4,7 @@ and the merge refusal and release gate checks both test files use."""
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -267,7 +268,13 @@ def ref(number, repo="o/r"):
 
 
 class Sandbox:
-    def __init__(self, tmp):
+    """A bare origin and a work checkout with one commit on a feature branch.
+
+    `template`: a sandbox built before; copying its repositories is much faster
+    than the git commands that make them.
+    """
+
+    def __init__(self, tmp, template=None):
         self.tmp = tmp
         self.fake = tmp / "fake"
         self.work = tmp / "work"
@@ -293,6 +300,13 @@ class Sandbox:
             "TMPDIR": str(tmp / "tmpdir"),
         }
         self.env.pop("PIPELINEKIT_MERGE", None)
+        if template is None:
+            self.build(tmp)
+        else:
+            self.copy(template)
+        self.state()
+
+    def build(self, tmp):
         origin = tmp / "origin.git"
         self.git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp)
         self.git("init", "-q", "-b", "main", str(self.work), cwd=tmp)
@@ -302,7 +316,15 @@ class Sandbox:
         self.git("checkout", "-q", "-b", BRANCH)
         self.commit("feat: thing")
         self.git("push", "-q", "-u", "origin", BRANCH)
-        self.state()
+
+    def copy(self, template):
+        for name in ("origin.git", "work"):
+            shutil.copytree(template.tmp / name, self.tmp / name, symlinks=True)
+        config = self.work / ".git" / "config"
+        text = config.read_text()
+        old, new = (str(tmp / "origin.git") for tmp in (template.tmp, self.tmp))
+        assert old in text
+        config.write_text(text.replace(old, new))
 
     def git(self, *args, cwd=None):
         done = subprocess.run(
