@@ -16,10 +16,8 @@ with `ssh -G`; one that names github but does not resolve to it is skipped with
 a line saying so. gh is always given the host (--repo github.com/owner/name),
 and $GH_HOST is kept from it for a github.com remote. The check fails open:
 without gh, when gh fails or gives no answer within TIMEOUT seconds, or when a
-branch has more than LIMIT open pull requests into it, that branch is not
-checked, nor are the branches after it (gh is not asked again), and one line
-says so and why; the push goes on unless a branch checked before holds an
-open pull request's head. Human override:
+branch reaches LIMIT open pull requests, the check names what it skipped.
+Other branches are still checked. Any match refuses the push. Human override:
 ALLOW_PR_MERGE_PUSH=1, logged as an override. Exit 3 refuses; any other exit
 lets the push through. Stdlib only.
 """
@@ -264,15 +262,13 @@ def check(argv: list[str], stdin: str) -> int:
     if not repo:
         return 0
     hits, skips = [], []
-    for i, (branch, tip) in enumerate(refs):
+    failures: dict[str, list[str]] = {}
+    for branch, tip in refs:
         try:
             prs = open_prs(repo, branch)
         except Skip as err:
-            # gh missing, failing or slow fails the same way for every branch
-            # left: one line names them all, and gh is not asked again.
-            left = ", ".join(plain(b) for b, _ in refs[i:])
-            skips.append(f"{err} ({left} not checked)")
-            break
+            failures.setdefault(str(err), []).append(plain(branch))
+            continue
         found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
         if not found and len(prs) >= LIMIT:
             skips.append(
@@ -280,8 +276,8 @@ def check(argv: list[str], stdin: str) -> int:
                 f"it and only the first {LIMIT} were read"
             )
         hits += found
-    # The branches that could not be checked are skipped on one line; a hit on
-    # a branch checked before still refuses.
+    for error, branches in failures.items():
+        skips.append(f"{error} ({', '.join(branches)} not checked)")
     for why in skips:
         skipped(why, logged="not installed" not in why, goes_on=not hits)
     if not hits:
