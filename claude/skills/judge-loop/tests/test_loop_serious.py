@@ -1102,7 +1102,7 @@ POINTS = (
 TEXTS = (
     "claude/CLAUDE.md.template",
     "claude/skills/judge-loop/references/last-round.md",
-    "docs-source/components.md",
+    "docs-source/skills.md",
 )
 
 
@@ -1132,7 +1132,7 @@ def test_each_case_of_a_blocked_loop_has_at_most_four_options():
 
 
 def test_the_texts_name_what_an_item_is_about():
-    for rel in ("docs-source/components.md", "claude/skills/judge-loop/SKILL.md"):
+    for rel in ("docs-source/skills.md", "claude/skills/judge-loop/SKILL.md"):
         assert "`about`" in text_of(rel), rel
     for path in sorted((HERE.parent / "roles").glob("*.md")):
         if path.stem in loop.ALL_ROLES:

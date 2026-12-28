@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent / "SKILL.md"
 REPO = HERE.parents[3]
 LOOP = "python3 ~/.claude/skills/judge-loop/loop.py"
+STACK_UPDATE = "python3 ~/.claude/skills/ship/ship_stack.py update"
 FALLBACK = (
     "fallback: the judge and the sweeper are not limited to reading by their tools"
 )
@@ -84,7 +85,7 @@ def test_the_skill_frontmatter():
             'disagreement, risk or a release."'
         ),
         "argument-hint": '"[plan|build|status]"',
-        "allowed-tools": f"Bash({LOOP} *)",
+        "allowed-tools": f"Bash({LOOP} *), Bash({STACK_UPDATE} *)",
     }
 
 
@@ -555,10 +556,8 @@ def test_what_a_judge_reads():
         assert words in text, words
 
 
-@pytest.mark.parametrize(
-    "rel", ("docs-source/components.md", "documentation/components.html")
-)
-def test_the_components_name_the_hunks_and_the_cap(rel):
+@pytest.mark.parametrize("rel", ("docs-source/skills.md", "documentation/skills.html"))
+def test_the_skills_page_names_the_hunks_and_the_cap(rel):
     text = plain(rel)
     for words in (
         "reads the change from hunks.patch",
@@ -582,8 +581,8 @@ def test_the_components_name_the_hunks_and_the_cap(rel):
     (
         "claude/skills/judge-loop/STACKS.md",
         "claude/CLAUDE.md.template",
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/skills.md",
+        "documentation/skills.html",
     ),
 )
 def test_each_pull_request_of_a_stack_is_self_reviewed_before_judging(rel):
@@ -610,8 +609,8 @@ def test_a_red_lower_branch_is_fixed_on_its_own_branch_and_merged_up_once():
     "rel",
     (
         "claude/CLAUDE.md.template",
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/skills.md",
+        "documentation/skills.html",
     ),
 )
 def test_the_red_lower_branch_rule_is_repeated_with_the_stack_rules(rel):
@@ -693,8 +692,8 @@ def test_a_stack_fix_pass_starts_one_fixer_per_pull_request():
     "rel",
     (
         "claude/CLAUDE.md.template",
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/skills.md",
+        "documentation/skills.html",
     ),
 )
 def test_the_one_fixer_per_pull_request_rule_is_repeated_with_the_stack_rules(rel):
@@ -800,8 +799,8 @@ UPGRADE_ROUNDS = (
             ),
         ),
         ("README.md", ROUNDS_ROW),
-        ("docs-source/components.md", COMPONENTS_ROUNDS),
-        ("documentation/components.html", COMPONENTS_ROUNDS),
+        ("docs-source/skills.md", COMPONENTS_ROUNDS),
+        ("documentation/skills.html", COMPONENTS_ROUNDS),
         ("docs-source/upgrading.md", UPGRADE_ROUNDS),
         ("documentation/upgrading.html", UPGRADE_ROUNDS),
     ),
@@ -873,6 +872,8 @@ def test_the_rule_switches_nothing():
     (bullet,) = [b for b in bullets if b.startswith("- Work of several issues")]
     assert bullet + "\n" == stack["text"]
     assert loop.first_switches(stack["text"]) == {}
+    assert "`ship_stack.py update <the branch above>`" in bullet
+    assert "never with a merge loop typed by hand" in bullet
 
 
 # Docs -------------------------------------------------------------------------
@@ -914,8 +915,8 @@ def test_a_running_loop_is_told_how_to_keep_the_six_role_final_round():
     "rel",
     (
         "README.md",
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/skills.md",
+        "documentation/skills.html",
         "CHANGELOG.md",
     ),
 )
@@ -996,8 +997,8 @@ def test_the_readme_exempt_size_names_sensitive_paths():
     ) in plain("README.md")
 
 
-def test_the_components_record_lists_every_file():
-    text = plain("docs-source/components.md")
+def test_the_skills_page_record_lists_every_file():
+    text = plain("docs-source/skills.md")
     for words in (
         "changes.md (one row per item: fixed, answered or owner)",
         "map.md",
@@ -1005,6 +1006,17 @@ def test_the_components_record_lists_every_file():
         "leftovers/all.md",
     ):
         assert words in text, words
+
+
+@pytest.mark.parametrize("rel", ("docs-source/skills.md", "documentation/skills.html"))
+def test_the_skills_page_merges_a_stack_up_with_the_stack_command(rel):
+    text = plain(rel)
+    assert (
+        "merged into the next one up before the next fixer starts, with python3 "
+        "~/.claude/skills/ship/ship_stack.py update <the branch above>"
+    ) in text
+    assert "never with a merge loop typed by hand and never rebased" in text
+    assert "shipping.html#updating-a-stack" in repo_text(rel)
 
 
 def test_the_changelog_names_the_notes_and_the_fix_list():
@@ -1019,7 +1031,15 @@ def test_the_changelog_names_the_notes_and_the_fix_list():
 
 
 @pytest.mark.parametrize(
-    "rel", ("docs-source/components.md", "docs-source/installation.md")
+    "rel",
+    (
+        "docs-source/components.md",
+        "docs-source/hooks.md",
+        "docs-source/skills.md",
+        "docs-source/self-check.md",
+        "docs-source/shipping.md",
+        "docs-source/installation.md",
+    ),
 )
 def test_every_heading_follows_a_blank_line(rel):
     lines = repo_text(rel).splitlines()
@@ -1036,8 +1056,8 @@ def _in_fence(lines, i):
 @pytest.mark.parametrize(
     "rel",
     (
-        "docs-source/components.md",
-        "documentation/components.html",
+        "docs-source/skills.md",
+        "documentation/skills.html",
         "docs-source/installation.md",
         "documentation/installation.html",
     ),
@@ -1064,10 +1084,8 @@ def test_another_home_is_absolute_and_stays_set(rel):
     ) in text
 
 
-@pytest.mark.parametrize(
-    "rel", ("docs-source/components.md", "documentation/components.html")
-)
-def test_the_components_say_how_a_loop_ends(rel):
+@pytest.mark.parametrize("rel", ("docs-source/skills.md", "documentation/skills.html"))
+def test_the_skills_page_says_how_a_loop_ends(rel):
     text = plain(rel)
     for words in (
         "a serious item left after the last round waits for the user",
@@ -1132,16 +1150,16 @@ def test_the_upgrade_steps_name_the_agents_and_the_switch_lines(rel):
         assert words in steps, words
 
 
-def test_the_components_entry_links_the_record():
+def test_the_skills_entry_links_the_record():
     row = next(
         line
-        for line in repo_text("docs-source/components.md").splitlines()
+        for line in repo_text("docs-source/skills.md").splitlines()
         if line.startswith("| `judge-loop` |")
     )
     assert "`docs/loops/`" in row
     assert "never committed" in row
     assert "](installation.html#the-judge-loop)" in row
-    page = repo_text("documentation/components.html")
+    page = repo_text("documentation/skills.html")
     assert 'href="installation.html#the-judge-loop"' in page
     assert 'id="the-judge-loop"' in repo_text("documentation/installation.html")
 
@@ -1271,15 +1289,15 @@ def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
 
 
 def test_the_strongest_judge_shares_the_extra_round():
-    text = repo_text("docs-source/components.md")
+    text = repo_text("docs-source/skills.md")
     (tier,) = [line for line in text.splitlines() if line.startswith("- **T3,")]
     assert "First called in the last round, it adds the one extra round" in tier
     assert "already used, the loop waits for you" in tier
     assert "`claude/skills/judge-loop/references/last-round.md`" in text
 
 
-def test_the_components_page_explains_labels_before_the_stop_rules():
-    text = repo_text("docs-source/components.md")
+def test_the_skills_page_explains_labels_before_the_stop_rules():
+    text = repo_text("docs-source/skills.md")
     assert text.index("`should`") < text.index("`two-dry`")
     assert "`growth` always waits for you" in text
     assert (
@@ -1288,7 +1306,7 @@ def test_the_components_page_explains_labels_before_the_stop_rules():
     )
 
 
-@pytest.mark.parametrize("rel", ["README.md", "docs-source/components.md"])
+@pytest.mark.parametrize("rel", ["README.md", "docs-source/skills.md"])
 def test_the_full_final_switch_names_the_minimum_and_cost(rel):
     (row,) = [
         x for x in repo_text(rel).splitlines() if x.startswith("| `Final round: full`")
@@ -1302,7 +1320,7 @@ def test_the_full_final_switch_names_the_minimum_and_cost(rel):
         "README.md",
         "claude/CLAUDE.md.template",
         "claude/skills/judge-loop/references/follow-ups.md",
-        "docs-source/components.md",
+        "docs-source/skills.md",
     ],
 )
 def test_owner_kinds_add_to_the_items_that_always_wait(rel):
@@ -1342,3 +1360,16 @@ def test_correctness_includes_data_loss_and_concurrency():
         "claude/skills/judge-loop/references/stopping.md",
     ):
         assert words in plain(rel)
+
+
+def test_the_stack_merge_up_command_runs_without_a_prompt():
+    sys.path.insert(0, str(HERE.parent))
+    import loop_results
+
+    text = loop_results.stack_fix_next("kit-builder", "fix its items")
+    (cmd,) = re.findall(r"\((python3 \S+/ship_stack\.py update [^;]+);", text)
+    rules = re.findall(r"Bash\(([^()]*)\)", skill().split("---")[1])
+    assert any(r.endswith(" *") and cmd.startswith(r[:-1]) for r in rules), (
+        cmd,
+        rules,
+    )
