@@ -1,8 +1,12 @@
 """The wait group of bash-guard.py: warns about a waiting loop, refuses nothing.
 
-A `while`/`until` loop that sleeps, spins idle on a command or breaks out of
-`while true`/`until false`, or a `for` loop that sleeps and breaks, gets a
-note with the foreground alternative (see bash-guard.py). bash-guard.py
+A waiting loop is a `while`/`until` loop that sleeps, spins idle on a command or
+breaks out of `while true`/`until false`, or a `for` loop that sleeps and breaks.
+Leaving by `exit` or `return` counts as breaking; a `for` loop that sleeps but
+never breaks (a counted batch) gets no note. The note names the foreground
+alternative. Each `if` entry passes its keyword (`wait sleep`, `wait while`, ...)
+and warns only about a loop it owns: the first of those words that starts a
+command of the line, `sleep` when none does. So a line gets one note. bash-guard.py
 imports polls() and WAIT_NOTE from here; without this file it gives no note
 and still decides every other group. Stdlib only.
 """
