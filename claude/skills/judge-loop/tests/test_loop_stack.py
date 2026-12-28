@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from loop_fixtures import brief_of, ends, item, loop, result
+from loop_fixtures import STACK_SCRIPT, brief_of, ends, item, loop, result
 
 # planning ---------------------------------------------------------------------
 
@@ -248,8 +248,8 @@ def test_each_branch_of_a_stack_holds_the_one_below(sb):
     run = sb.run("start", "build", "--stack", path)
     ends(run, 2, "Refused: feat/12-b does not hold feat/11-a, the branch below it.")
     assert (
-        "merge feat/11-a into feat/12-b with python3 ~/.claude/skills/ship/"
-        "ship_stack.py update feat/12-b (never rebase)"
+        f"merge feat/11-a into feat/12-b with python3 {STACK_SCRIPT} "
+        "update feat/12-b (never rebase)"
     ) in run.last
 
 
@@ -365,8 +365,8 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
     assert run.last.endswith(
         "Next: one fixer per pull request, bottom first: check out its branch, have "
         "kit-builder fix only its items (on #N) and commit, then merge that "
-        "branch into the next pull request up (python3 ~/.claude/skills/ship/"
-        "ship_stack.py update <the branch above>; never rebase) before the next "
+        f"branch into the next pull request up (python3 {STACK_SCRIPT} "
+        "update <the branch above>; never rebase) before the next "
         "fixer starts; then loop.py brief --usage-left N --usage-reset <time>."
     ), run.last
 

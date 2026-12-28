@@ -27,8 +27,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 HOOK = "pre-push"
@@ -302,6 +304,13 @@ def check(argv: list[str], stdin: str) -> int:
     if not hits:
         return 0
     override = os.environ.get("ALLOW_PR_MERGE_PUSH") == "1"
+    home = Path(__file__).resolve().parents[1]
+    script = home / "skills/ship/ship_stack.py"
+    command = (
+        "~/.claude/skills/ship/ship_stack.py"
+        if home == Path.home() / ".claude"
+        else shlex.quote(str(script))
+    )
     for branch, pr in hits:
         number, head, base = (
             plain(pr.get("number")),
@@ -327,8 +336,7 @@ def check(argv: list[str], stdin: str) -> int:
             "to date by merging each base into the branch built on it "
             f"(git merge {base} on {head}), never the other way round: undo the "
             f"merge on {base} (git branch -f {base} {where} when it holds no "
-            "other work), then run python3 ~/.claude/skills/ship/ship_stack.py "
-            f"update {head} "
+            f"other work), then run python3 {command} update {head} "
             f"(humans: ALLOW_PR_MERGE_PUSH=1) [{RULE}]",
             file=sys.stderr,
         )

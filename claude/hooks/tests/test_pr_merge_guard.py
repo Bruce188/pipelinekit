@@ -9,6 +9,7 @@ says so, when gh is missing, fails or does not answer.
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -193,7 +194,8 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert "[pre-push.pr-merged-by-push]" in out
     assert "ALLOW_PR_MERGE_PUSH=1" in out
     assert "undo the merge on feat/base (git branch -f feat/base origin/" in out
-    assert "python3 ~/.claude/skills/ship/ship_stack.py update feat/top" in out
+    script = shlex.quote(str(HOOKS.parent / "skills/ship/ship_stack.py"))
+    assert f"python3 {script} update feat/top" in out
     call = repo.calls()[0]
     assert call[:2] == ["pr", "list"]
     assert call[call.index("--repo") + 1] == "github.com/acme/widgets"
@@ -202,6 +204,20 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert [(e["kind"], e["rule"]) for e in events] == [
         ("block", "pre-push.pr-merged-by-push")
     ]
+
+
+@pytest.mark.parametrize("folder", [".claude", "another kit"])
+def test_refusal_names_the_kit_folder_of_the_hook(repo, capsys, monkeypatch, folder):
+    monkeypatch.setenv("HOME", str(repo.work))
+    kit = repo.work / folder
+    monkeypatch.setattr(guard, "__file__", str(kit / "hooks/pr_merge_guard.py"))
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    script = "~/.claude/skills/ship/ship_stack.py"
+    if folder != ".claude":
+        script = f"'{kit}/skills/ship/ship_stack.py'"
+    assert f"python3 {script} update feat/top" in out
 
 
 def test_the_head_ahead_of_the_tip_is_allowed(repo, capsys):
