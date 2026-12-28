@@ -544,6 +544,19 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     assert not (tmp_path / "s").exists()
 
 
+def test_missing_docker_helper_refuses_only_docker_and_podman(env, tmp_path):
+    for name in ("bash-guard.py", "shellwords.py", "kitlog.py"):
+        shutil.copy(HOOKS / name, tmp_path)
+    state = tmp_path / "s"
+    guard = tmp_path / GUARD.name
+    for cmd in ("docker run node", "podman container create node"):
+        p = raw(env, cmd, state, args=["docker"], extra={"PYTHONPATH": ""}, guard=guard)
+        assert p.returncode == 2 and not p.stdout
+        assert "[internal.crash]" in p.stderr and "Next: run /kit" in p.stderr
+    assert [e["rule"] for e in logged(state)] == ["internal.crash"] * 2
+    assert raw(env, "git status", state, guard=guard).returncode == 0
+
+
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
@@ -563,7 +576,13 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
 def guard_rules():
     """(line, rule) for every `raise Block(...)` / `raise Ask(...)` in the guard."""
     found = []
-    names = ("bash-guard.py", "ghguard.py", "mergeguard.py", "gitconfigguard.py")
+    names = (
+        "bash-guard.py",
+        "dockerguard.py",
+        "ghguard.py",
+        "mergeguard.py",
+        "gitconfigguard.py",
+    )
     text = "\n".join((HOOKS / n).read_text() for n in names)
     for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):

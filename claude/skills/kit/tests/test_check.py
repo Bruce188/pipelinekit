@@ -55,6 +55,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",
+        "[pass] hook helper: dockerguard.py",
         "[pass] hook helper: ghguard.py",
         "[pass] hook helper: mergeguard.py",
         "[pass] hook helper: gitconfigguard.py",
@@ -92,6 +93,16 @@ def test_missing_hook_is_reported_once(kit):
     repair, step = out.rstrip().splitlines()[-2:]
     assert repair.startswith("Repair: bash "), out
     assert step == f"Next: {check_py.NEXT_REPAIR}", out
+
+
+def test_missing_docker_helper(kit):
+    (kit["home"] / "hooks" / "dockerguard.py").unlink()
+    rc, out = check(kit, "--quick")
+    assert rc == 1, out
+    assert (
+        "[fail] hook helper missing: dockerguard.py "
+        "(bash-guard.py refuses every docker and podman command)"
+    ) in out
 
 
 def test_hook_not_executable(kit):

@@ -38,22 +38,14 @@ Groups:
          core.ignorecase is set) and bulk staging outside .claude/worktrees/.
          Asks before a force push to any branch (git.force-push).
   docker docker/podman run/create bind-mounts of sensitive host paths
-         (block) and --privileged (ask).
+         (block) and --privileged (ask), checked by dockerguard.py.
   fetch  curl/wget output piped or substituted into a shell or interpreter.
   sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
   gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
          A pull request merged other than through ship.py merge (mergeguard.py).
-  wait   warns only (logged as a warn) about a waiting loop: a `while`/`until`
-         loop that sleeps, spins idle on a command or breaks out of `while
-         true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
-         by `exit` or `return` counts as breaking. A `for` loop that sleeps
-         but never breaks (a counted batch) gets no warning. The note gives
-         the foreground alternative. Within one run a refusal or a question
-         wins over it. Each `if` entry passes its keyword (`wait sleep`,
-         `wait while`, ...) and warns only about a loop it owns: the first of
-         those words that starts a command of the line, `sleep` when none
-         does. So a line gets one note. On its own it refuses no command
-         (unreadable hook input is still refused).
+  wait   waitloop.py warns once per waiting loop command. Its polls() picks
+         which keyword entry prints the note. A refusal or question takes
+         priority. The wait group alone refuses only unreadable hook input.
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -826,112 +818,6 @@ def check_push(args: list[str], cwd: str) -> None:
         )
 
 
-# ---------------------------------------------------------------- docker
-
-SENSITIVE_EXACT = {
-    "/",
-    "/home",
-    "/etc",
-    "/root",
-    "/var",
-    "/usr",
-    "/boot",
-    "/proc",
-    "/sys",
-    "/dev",
-    "/run",
-    "/var/run/docker.sock",
-    "/run/docker.sock",
-    HOME,
-}
-SENSITIVE_TREES = ["/etc", "/root", "/proc", "/sys", "/dev", "/boot"] + [
-    os.path.join(HOME, d)
-    for d in (
-        ".ssh",
-        ".aws",
-        ".azure",
-        ".gnupg",
-        ".kube",
-        ".config",
-        ".docker",
-        ".claude",
-        ".git-credentials",
-        ".npmrc",
-    )
-]
-# Mount sources are compared after symlink resolution, so the lists also need
-# the resolved spellings: on macOS /etc and /var are links into /private.
-SENSITIVE_EXACT |= {os.path.realpath(p) for p in SENSITIVE_EXACT}
-SENSITIVE_TREES += [os.path.realpath(p) for p in SENSITIVE_TREES]
-
-
-def host_path(src: str, cwd: str) -> str | None:
-    """Resolve a bind-mount source; None means it is a named volume."""
-    if not src or not (src[0] in "/.~$" or src.startswith("${")):
-        return None
-    src = re.sub(r"^\$\{?HOME\}?", HOME, src)
-    src = re.sub(r"^\$\{?PWD\}?|^\$\(pwd\)", cwd, src)
-    if "$" in src or "`" in src:
-        raise Block(
-            f"docker mount source '{src}' has an unresolved variable",
-            "docker.mount-variable",
-        )
-    return os.path.realpath(os.path.join(cwd, os.path.expanduser(src)))
-
-
-def check_docker(argv: list[str], cwd: str) -> None:
-    args = argv[1:]
-    if args[:1] == ["container"]:
-        args = args[1:]
-    if not args or args[0] not in ("run", "create"):
-        return
-    sources: list[str] = []
-    privileged = False
-    # ponytail: scans every token instead of modelling docker's option table, so a
-    # `-v src:dst` after the image name is also checked (harmless over-match).
-    i = 1
-    while i < len(args):
-        a = args[i]
-        if a == "--privileged" or a.startswith("--privileged="):
-            privileged = a in ("--privileged", "--privileged=true")
-        elif a in ("-v", "--volume", "--mount"):
-            val = args[i + 1] if i + 1 < len(args) else ""
-            i += 1
-            sources.append(mount_source(a, val))
-        elif a.startswith(("--volume=", "--mount=")):
-            key, val = a.split("=", 1)
-            sources.append(mount_source(key, val))
-        elif a.startswith("-v") and len(a) > 2:
-            sources.append(mount_source("-v", a[2:]))
-        i += 1
-    for src in sources:
-        hp = host_path(src, cwd)
-        if hp is None:
-            continue
-        if hp in SENSITIVE_EXACT or any(
-            hp == t or hp.startswith(t + "/") for t in SENSITIVE_TREES
-        ):
-            raise Block(
-                f"docker mount of sensitive host path '{hp}' is not allowed",
-                "docker.mount-sensitive",
-            )
-    if privileged:
-        raise Ask(
-            "docker --privileged gives the container full host access",
-            "docker.privileged",
-        )
-
-
-def mount_source(flag: str, val: str) -> str:
-    if flag == "--mount":
-        for kv in val.split(","):
-            k, _, v = kv.partition("=")
-            if k in ("source", "src"):
-                return v if v.startswith(("/", ".", "~", "$")) else ""
-        return ""
-    return val.split(":", 1)[0] if ":" in val else ""
-
-
 # ---------------------------------------------------------------- fetch / sql
 
 
@@ -1155,7 +1041,9 @@ def walk(
                 where = os.path.join(run_cwd, cmd.chdir) if cmd.chdir else run_cwd
                 later(ctx, check_git, argv, where, ctx)
             elif name in ("docker", "podman") and "docker" in groups:
-                later(ctx, check_docker, argv, run_cwd)
+                import dockerguard
+
+                later(ctx, dockerguard.check, argv, run_cwd, Block, Ask)
             elif name in ("gh", "gh.exe") and groups & MERGES:
                 import ghguard  # beside this file; only a gh command loads it
                 import mergeguard
