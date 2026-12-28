@@ -21,6 +21,8 @@ Project-specific rules only; user-global rules live in `~/.claude/CLAUDE.md`.
 | `tests/test_install.sh` | Installer test in a throwaway HOME |
 | `tests/test_install_serena.sh` | The installer's serena step, against a fake `uv` and `serena` |
 | `tests/test_install_edges.sh` | Installer cases `tests/test_install.sh` has no room for |
+| `tests/side-by-side.sh` | Runs the shell tests it is given at the same time; CI uses it |
+| `tests/requirements.txt` | The pinned packages CI's tests install and cache; which runners CI uses is in `docs-source/ci-runners.md` |
 | `docs-source/` | Markdown sources for the docs site |
 | `documentation/` | Rendered HTML docs; regenerate with `python3 claude/skills/docs-writer/render.py` |
 
