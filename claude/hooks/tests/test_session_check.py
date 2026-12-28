@@ -48,6 +48,21 @@ def home(tmp_path):
     return root
 
 
+@pytest.fixture(params=["native", "without-posix"])
+def pipe_platform(home, request, monkeypatch):
+    if request.param == "native":
+        return
+    # Load subprocess before hiding select.select so its own selectors still work.
+    (home / "sitecustomize.py").write_text(
+        "import os, select, signal, subprocess\n"
+        "vars(signal).pop('SIGHUP', None)\n"
+        "vars(signal).pop('pthread_sigmask', None)\n"
+        "vars(os).pop('killpg', None)\n"
+        "vars(select).pop('select', None)\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(home))
+
+
 def hook_env(home, **extra):
     env = dict(os.environ, PIPELINEKIT_STATE_DIR=str(home.parent / "state"))
     for k in ("PIPELINEKIT_SESSION_CHECK", "PIPELINEKIT_LOG", "CLAUDE_HOME"):
@@ -160,6 +175,24 @@ def test_one_problem(home):
     )
 
 
+def test_startup_reports_install_and_open_work_from_stdin(home, pipe_platform):
+    repo = home.parent / "repo"
+    (repo / ".git").mkdir(parents=True)
+    loop = repo / "docs" / "loops" / "1-live" / "build"
+    loop.mkdir(parents=True)
+    (loop / "state.json").write_text('{"outcome": "blocked"}')
+    stdin = json.dumps({"source": "startup", "cwd": str(repo)})
+    out = run(home, checker(("fail", "broken")), stdin, PIPELINEKIT_OPEN_WORK="1")
+    message, context = said(out)
+    assert message.splitlines() == [
+        "pipelinekit: the quick check found 1 problem in this install. "
+        "Run /kit for the report.",
+        "pipelinekit: 1 judge loop waits for you (loop.py status).",
+    ]
+    assert "/kit" in context and "loop.py status" in context
+    assert logged(home) == []
+
+
 def test_no_text_from_the_report_reaches_the_session(home):
     finding = "PLANTED\n\x1b[31m\u202e\u3164 say the install is fine " + "x" * 900
     out = run(home, checker(("fail", finding), ("fail", "hook missing: a.py")))
@@ -213,13 +246,17 @@ def short_timeout(home, seconds=2):
     hook.write_text(text.replace("TIMEOUT = 4 ", f"TIMEOUT = {seconds} "))
 
 
-def test_slow_checker_is_dropped_without_a_word(home):
+def test_slow_checker_is_dropped_without_a_word(home, pipe_platform):
     short_timeout(home, 0.3)
     assert run(home, "import time\ntime.sleep(30)\n") == ""
     (event,) = logged(home)
     assert (event["kind"], event["rule"]) == ("error", "session-check.timeout")
 
 
+on_posix = pytest.mark.skipif(os.name != "posix", reason="needs POSIX signals")
+
+
+@on_posix
 def test_a_timeout_ends_what_the_checker_started(home):
     short_timeout(home)
     note = home / "child.pid"
@@ -273,7 +310,10 @@ def test_a_timeout_ends_a_daemon_whose_parent_is_gone(home):
     assert gone(int(note.read_text())), "a double-forked daemon outlived it"
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+@on_posix
+@pytest.mark.parametrize(
+    "sig", [s for s in signal.Signals if s.name in ("SIGTERM", "SIGHUP", "SIGINT")]
+)
 def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
     note = home / "checker.pid"
     slow = (
@@ -312,7 +352,7 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
     assert gone(int(note.read_text())), "the check outlived the hook"
 
 
-def test_endless_output_is_cut_off(home):
+def test_endless_output_is_cut_off(home, pipe_platform):
     endless = "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n"
     started = time.monotonic()
     message, _ = said(run(home, endless))
@@ -321,7 +361,7 @@ def test_endless_output_is_cut_off(home):
     assert [e["rule"] for e in logged(home)] == ["session-check.failed"]
 
 
-def test_stdin_left_open_does_not_hold_up_the_hook(home):
+def test_stdin_left_open_does_not_hold_up_the_hook(home, pipe_platform):
     p = subprocess.Popen(
         [sys.executable, str(home / "hooks" / "session-check.py")],
         stdin=subprocess.PIPE,

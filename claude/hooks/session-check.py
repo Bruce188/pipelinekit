@@ -22,10 +22,10 @@ gives what it counted so far and says more may wait (logged as a warning,
 `session-check.late`), a count that fails is dropped, never the install
 check's line. PIPELINEKIT_OPEN_WORK=0 switches that line off.
 
-It never holds up a session: every path exits 0, a check that takes too long
-is dropped without a word, together with every process it started (on Linux
-also one that left its process group), and it reads a bounded amount of input
-and of the check's output, waiting at most a second for its input to end. Its
+It never holds up a session: every path exits 0. A check that takes too long
+is dropped without a word, along with its process group on POSIX and even
+children that left the group on Linux. It reads a bounded amount of input and
+of the check's output, waiting at most a second for its input to end. Its
 own failures go to the event log as `session-check.timeout`,
 `session-check.failed` and `session-check.stopped` (the hook was ended from
 outside), where /kit shows them.
@@ -61,7 +61,11 @@ INPUT_WAIT = 1  # seconds for Claude Code's input to end; it is sent at once
 MAX_INPUT = 1_000_000  # bytes; the input is a few hundred
 MAX_OUTPUT = 1_000_000  # bytes; check.py --quick --json prints a few thousand
 PR_SET_CHILD_SUBREAPER = 36  # Linux prctl option
-STOP_SIGNALS = ("SIGTERM", "SIGHUP", "SIGINT")
+STOP_SIGNALS = tuple(
+    getattr(signal, name)
+    for name in ("SIGTERM", "SIGHUP", "SIGINT")
+    if hasattr(signal, name)
+)
 REPAIR = "The kit's installer is the repair path and the user runs it."
 RESUMED = (
     "This session was opened again. If it has the tools to list and archive "
@@ -123,8 +127,8 @@ class Stopped(Exception):
 
 
 def on_stop_signal(signum, frame):
-    for name in STOP_SIGNALS:  # a second signal must not cut the cleanup short
-        signal.signal(getattr(signal, name), signal.SIG_IGN)
+    for sig in STOP_SIGNALS:  # a second signal must not cut the cleanup short
+        signal.signal(sig, signal.SIG_IGN)
     raise Stopped(signal.Signals(signum).name)
 
 
@@ -183,15 +187,45 @@ def read_bounded(fd, deadline, limit):
     (data, why): why is "" at the end, "time" or "size" when it stopped early.
     """
     data = bytearray()
-    while len(data) <= limit:
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([fd], [], [], left)[0]:
-            return bytes(data), "time"
-        chunk = os.read(fd, 65536)
-        if not chunk:
-            return bytes(data), ""
-        data += chunk
-    return bytes(data), "size"
+    can_select = os.name == "posix" and hasattr(select, "select")
+
+    def read(source):
+        while len(data) <= limit:
+            left = deadline - time.monotonic()
+            if left <= 0 or (
+                can_select and not select.select([source], [], [], left)[0]
+            ):
+                return "time"
+            chunk = os.read(source, min(65536, limit + 1 - len(data)))
+            if not chunk:
+                return ""
+            data.extend(chunk)
+        return "size"
+
+    if can_select:
+        why = read(fd)
+        return bytes(data), why
+
+    # Windows select only accepts sockets. A blocked read must neither hold
+    # up closing the original descriptor nor keep the hook alive at exit.
+    import threading
+
+    why, error = "time", None
+
+    def read_pipe():
+        nonlocal why, error
+        try:
+            with open(os.dup(fd), "rb", buffering=0) as pipe:
+                why = read(pipe.fileno())
+        except OSError as exc:
+            error = exc
+
+    reader = threading.Thread(target=read_pipe, daemon=True)
+    reader.start()
+    reader.join(max(0, deadline - time.monotonic()))
+    if error:
+        raise error
+    return bytes(data), why
 
 
 def hook_input():
@@ -387,13 +421,18 @@ def garden_reminder(out, data):
 
 
 def stop(p):
-    """End the checker and all it started, also what left its process group.
+    """End the checker and, on POSIX, the processes it started.
 
     Takes at most about a second; a stop signal that comes meanwhile waits
     until the end, so it cannot cut this short.
     """
-    stops = {getattr(signal, name) for name in STOP_SIGNALS}
-    signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+    if not hasattr(os, "killpg") or not hasattr(signal, "pthread_sigmask"):
+        with contextlib.suppress(OSError):
+            p.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+            p.wait(timeout=1)
+        return
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
         end = time.monotonic() + 1
         while True:
@@ -413,13 +452,13 @@ def stop(p):
                 return
             time.sleep(0.01)  # let what was just killed end before looking again
     finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
 
 
 def run_checker(checker, env):
     """The checker's exit code and output, of which at most MAX_OUTPUT is read.
 
-    A timeout or more output than that ends it and all it started, and raises
+    A timeout or more output than that stops the checker and raises
     subprocess.TimeoutExpired or TooMuchOutput.
     """
     deadline = time.monotonic() + TIMEOUT
@@ -429,7 +468,7 @@ def run_checker(checker, env):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         env=env,
-        start_new_session=True,  # its own process group, so a child can go too
+        start_new_session=hasattr(os, "killpg"),  # its own process group on POSIX
     )
     with p.stdout:
         try:
@@ -450,8 +489,8 @@ def main():
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
         return
     utf8_io()
-    for name in STOP_SIGNALS:
-        signal.signal(getattr(signal, name), on_stop_signal)
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, on_stop_signal)
     started = time.monotonic()
     data = {}
     out = Out()
@@ -463,7 +502,8 @@ def main():
             return
         if isinstance(source, str) and source != "startup":
             return  # /clear or a compaction: no session starts
-        adopt_orphans()
+        if sys.platform == "linux":
+            adopt_orphans()
         try:
             kit_check(out, data)
         finally:
