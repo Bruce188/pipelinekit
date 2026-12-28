@@ -14,20 +14,16 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
 from types import SimpleNamespace
 
+from loop_branches import *
 from loop_closed import *
 
 QUESTIONS = "questions.md"
 PLAN_SETTLED = "plan-settled.md"
 STOP_REPORT = "stop-report.md"
-ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
-COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-MARK = r"(?:[-*]\s+)?"
-Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
-A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+Q_LINE = re.compile(r"Q[0-9]{0,3}:\s*\S.*")
+A_LINE = re.compile(r"A[0-9]{0,3}:\s*(\S.*)")
 # A status left while waiting for the question tool is not the owner's reply.
 PENDING_ANSWER = re.compile(
     r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
@@ -39,19 +35,13 @@ PENDING_ANSWER = re.compile(
     r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
     re.I,
 )
-LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
-ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
+LATER_LINE = re.compile(r"Later[0-9]{0,3}:\s*\S.*")
+ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
 ISSUE_ARG = re.compile(r"#?([0-9]{1,9})")
-ISSUE_URL = re.compile(r"/issues/([0-9]{1,9})\s*\Z")
+ISSUE_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/([1-9][0-9]{0,8})")
 LOOP_ISSUE = re.compile(r"[A-Za-z]+[/-]([0-9]{1,9})-")
 # Plans use <issue>-<slug>, but a date such as 2026-12-export is not an issue.
 PLAN_ISSUE = re.compile(r"(?![0-9]{4}-[0-9]{1,2}-)([0-9]{1,9})-.+")
-# The host of a remote URL (scheme://[user@]host or user@host:path).
-REMOTE_HOST = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?|[^@/:]+@)([^/:]+)")
-REMOTE_REPO = re.compile(
-    r"(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]+@)?[^/]+/|[^@/:]+@[^/:]+:)"
-    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
-)
 GH_CREATE_TIMEOUT = 60
 GH_CANNOT = "gh cannot check it"
 LABEL = re.compile(r"[^\x00-\x1f,]{1,50}")
@@ -75,11 +65,24 @@ def question_entries(text):
     entries = []
     loose = None
     for i, raw in enumerate(text.split("\n"), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        line = re.sub("^" + LIST_MARK, "", raw.strip())
+        if not line:
             continue
-        if Q_LINE.fullmatch(line):
+        heading = HEADING.fullmatch(line)
+        if heading:
+            line = heading[2].strip().rstrip("#").rstrip()
+        # Match the labels and pending answers without Markdown emphasis.
+        bold = line.startswith(("**", "__"))
+        line = line.replace("**", "").replace("__", "").strip()
+        answer = A_LINE.fullmatch(line)
+        later = LATER_LINE.fullmatch(line)
+        hit = ISSUE_LINE.fullmatch(line)
+        if Q_LINE.fullmatch(line) or (
+            (heading or bold) and line.endswith("?") and not (answer or later or hit)
+        ):
             entries.append(new_entry(i))
+            continue
+        if heading and not (answer or later or hit):
             continue
         if entries:
             entry = entries[-1]
@@ -87,12 +90,11 @@ def question_entries(text):
             loose = loose or new_entry(i)
             entry = loose
         entry["end"] = i
-        hit = ISSUE_LINE.fullmatch(line)
         if hit:
             entry["issues"].append(int(hit.group(1)))
-        elif LATER_LINE.fullmatch(line):
+        elif later:
             entry["laters"].append(i)
-        elif answer := A_LINE.fullmatch(line):
+        elif answer:
             value = " ".join(COMMENT.sub("", answer[1]).split())
             entry["answered"] = bool(
                 value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
@@ -450,8 +452,10 @@ def follow_ups(loop):
                 "done": bool(entry.get("done")),
             }
         )
-    for entry in question_entries(loop.text(QUESTIONS)):
-        out.extend(question_follow_ups(entry))
+    questions = loop.text(QUESTIONS)
+    lines = questions.split("\n")
+    for entry in question_entries(questions):
+        out.extend(question_follow_ups(entry, lines))
     out.extend(work_follow_ups(loop))
     # The build copies questions.md, but plan items stay in the plan folder.
     plan = st["plan_loop"]
@@ -473,15 +477,16 @@ def follow_ups(loop):
     return out
 
 
-def question_follow_ups(entry):
+def question_follow_ups(entry, lines):
     """One follow-up per Later: line (or one for the question), and one more for
     each Issue: line past those, so every number is listed."""
     n, laters, issues = entry["n"], entry["laters"], entry["issues"]
     out = []
     for slot in range(max(1, len(laters), len(issues))):
+        source = laters[slot] if slot < len(laters) else entry["line"]
         if len(laters) > 1 and slot < len(laters):
             what = f"decision for later {slot + 1} of question {n}"
-            where = laters[slot]
+            where = source
         else:
             what = f"decision for later: question {n}" if laters else f"question {n}"
             where = entry["line"]
@@ -490,6 +495,7 @@ def question_follow_ups(entry):
                 "what": f"{what} ({QUESTIONS} line {where})",
                 "kind": "question",
                 "entry": entry,
+                "text": lines[source - 1],
                 "slot": slot,
                 "issue": issues[slot] if slot < len(issues) else 0,
                 "done": entry["answered"] and not laters,
@@ -577,10 +583,9 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
                 item["settled"] = {
                     "round": len(st["rounds"]),
                     "user_ok": False,
-                    "note": note,
                     "raised_again": 0,
                 }
-            item["settled"]["done"] = done
+            item["settled"].update(note=note, done=done)
             item.pop("issue", None)
             if issue:
                 item["issue"] = issue
@@ -600,60 +605,6 @@ def settle_follow_up(loop, role, item_id, note, done, issue):
 # gh -----------------------------------------------------------------------------
 
 
-def repo_of(url):
-    """OWNER/REPO of a remote URL; "" for a local path, which gh resolves
-    from the checkout; None for a URL it cannot be read from."""
-    if not REMOTE_HOST.match(url):
-        return ""
-    hit = REMOTE_REPO.fullmatch(url)
-    return hit[1] if hit else None
-
-
-def run_gh(ctx, args, timeout=GH_TIMEOUT):
-    """(stdout, '') of a gh command, or (None, why it failed). Issue and pull
-    request commands name the remote's repository, so a gh default set to
-    another repository cannot receive them."""
-    gh = shutil.which("gh")
-    if not gh:
-        return None, "gh is not installed"
-    if args[0] in ("issue", "pr"):
-        proc = ctx.git.run("remote", "get-url", ctx.remote, ok=None)
-        url = os.fsdecode(proc.stdout).strip() if proc.returncode == 0 else ""
-        repo = repo_of(url)
-        if repo is None:
-            return None, "cannot read OWNER/REPO from the remote URL"
-        if repo:
-            args = [*args, "--repo", repo]
-    try:
-        proc = subprocess.run(
-            [gh, *args],
-            cwd=ctx.root,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return None, f"gh gave no answer in {timeout} seconds"
-    except (OSError, subprocess.SubprocessError):
-        return None, "gh did not run"
-    if proc.returncode:
-        said = clean(proc.stderr.decode("utf-8", "replace"), 160)
-        return None, f"gh failed with code {proc.returncode}" + (
-            f": {said}" if said else ""
-        )
-    return proc.stdout.decode("utf-8", "replace"), ""
-
-
-def gh_json(ctx, args):
-    out, why = run_gh(ctx, args)
-    if why:
-        return None, why
-    try:
-        return json.loads(out), ""
-    except ValueError:
-        return None, "gh gave no JSON"
-
-
 def loop_issue(st):
     """Use a plan's explicit issue before falling back to a typed branch."""
     if st["kind"] == "plan":
@@ -665,122 +616,6 @@ def loop_issue(st):
         if hit and int(hit.group(1)):
             return int(hit.group(1))
     return 0
-
-
-# Branches -----------------------------------------------------------------------
-
-
-def loop_branches(st):
-    """Each branch and its designated PR, if this build is a stack."""
-    names = {st["branch"]: None} if st.get("branch") else {}
-    for entry in (st.get("stack") or {}).get("prs", []):
-        names[entry["branch"]] = entry["pr"]
-    return names
-
-
-def missing_refs(text, numbers):
-    """Whole issue references only: #120 is not a reference to #12."""
-    present = {int(hit) for hit in ISSUE_REF.findall(COMMENT.sub("", text))}
-    return [f"#{n}" for n in numbers if n not in present]
-
-
-def branch_problems(loop, numbers):
-    """Each build branch with unpushed commits or no open or merged pull
-    request. A gh that cannot answer counts as a problem."""
-    ctx = loop.ctx
-    if loop.kind != "build":
-        return []
-    if not ctx.has_remote:
-        say("note: no remote, so no branch is checked for a push or a pull request")
-        return []
-    github = on_github(ctx)
-    if not github:
-        say("note: the remote is not on GitHub, so no pull request is checked")
-    out = []
-    for name, designated in loop_branches(loop.st).items():
-        shown = show_branch(name)
-        prs, why = None, ""
-        if github:
-            prs, why = gh_json(
-                ctx,
-                [
-                    "pr",
-                    "list",
-                    "--head",
-                    name,
-                    "--state",
-                    "all",
-                    "--json",
-                    "number,state,body" if numbers else "number,state",
-                ],
-            )
-        pulls = [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
-        if designated is not None:
-            pulls = [p for p in pulls if p.get("number") == designated]
-        pr = next(
-            (
-                p
-                for state in ("OPEN", "MERGED")
-                for p in pulls
-                if p.get("state") == state
-            ),
-            None,
-        )
-        if pr and numbers:
-            body = pr.get("body")
-            absent = missing_refs(body if isinstance(body, str) else "", numbers)
-            if absent:
-                out.append(
-                    f"branch {shown}: pull request #{pr.get('number')} is missing "
-                    f"follow-ups {', '.join(absent)}"
-                )
-        if pr and pr["state"] == "MERGED":
-            continue
-        local = f"refs/heads/{name}"
-        upstream = f"refs/remotes/{ctx.remote}/{name}"
-        has_local = ctx.git.code("rev-parse", "--verify", "-q", local) == 0
-        has_up = ctx.git.code("rev-parse", "--verify", "-q", upstream) == 0
-        if has_local and not has_up:
-            out.append(f"branch {shown}: not pushed")
-            continue
-        if has_local:
-            ahead = int(ctx.git.out("rev-list", "--count", f"{upstream}..{local}"))
-            if ahead:
-                out.append(f"branch {shown}: {count(ahead, 'commit')} not pushed")
-                continue
-        if not github:
-            continue
-        if why:
-            out.append(f"branch {shown}: cannot check its pull request ({why})")
-        elif not pr:
-            closed = next(
-                (p.get("number") for p in pulls if p.get("state") == "CLOSED"), None
-            )
-            if type(closed) is int and closed > 0:
-                out.append(
-                    f"branch {shown}: pull request #{closed} is closed. "
-                    f"Run gh pr reopen {closed}"
-                )
-                continue
-            which = f" #{designated}" if designated else ""
-            out.append(f"branch {shown}: no pull request{which}")
-    return out
-
-
-def on_github(ctx):
-    """True unless the remote's URL names a host other than GitHub (a path
-    or a URL gh cannot place counts as GitHub, so gh is asked)."""
-    proc = ctx.git.run("remote", "get-url", ctx.remote, ok=None)
-    url = os.fsdecode(proc.stdout).strip() if proc.returncode == 0 else ""
-    hit = REMOTE_HOST.match(url)
-    if not hit:
-        return True
-    host = hit.group(1).lower()
-    return host in (
-        "github.com",
-        "ssh.github.com",
-        os.environ.get("GH_HOST", "github.com").lower(),
-    )
 
 
 def issue_numbers(entries):
@@ -813,6 +648,20 @@ def finish_current(loop, entries=None):
     )
 
 
+def owner_login(ctx):
+    """Use the remote's owner. For a path remote, ask gh for the repo owner."""
+    repo = remote_repo(ctx)
+    if repo:
+        return repo.split("/", 1)[0], ""
+    if repo is None:
+        return "", "cannot read OWNER/REPO from the remote URL"
+    owner, why = gh_json(ctx, ["api", "repos/{owner}/{repo}", "--jq", ".owner"])
+    login = owner.get("login") if isinstance(owner, dict) else None
+    if not isinstance(login, str) or not login:
+        return "", why or "gh gave no owner login"
+    return login, ""
+
+
 def issue_problems(loop, entries):
     """Check each number once, including assignment for unanswered questions."""
     ctx = loop.ctx
@@ -823,10 +672,7 @@ def issue_problems(loop, entries):
     github = ctx.has_remote and on_github(ctx)
     login, error = "", ""
     if owners and github:
-        user, error = gh_json(ctx, ["api", "user"])
-        login = user.get("login") if isinstance(user, dict) else None
-        if not isinstance(login, str) or not login:
-            error = error or "gh gave no owner login"
+        login, error = owner_login(ctx)
     unknown, unassigned = [], []
     for number in numbers:
         owner = number in owners
@@ -849,7 +695,9 @@ def issue_problems(loop, entries):
                 and str(u.get("login")).casefold() == login.casefold()
                 for u in users
             ):
-                unassigned.append(f"issue #{number}: not assigned to the owner (@me)")
+                unassigned.append(
+                    f"issue #{number}: not assigned to the owner (@{login})"
+                )
     return unknown, unassigned
 
 
@@ -867,7 +715,7 @@ def check_owners(loop, entries):
             3,
             "STOP: an owner question has no verified assignment. Next: ask with "
             "the question tool and record the answer, or assign each issue to "
-            "the owner (@me) and retry with gh signed in.",
+            "the repository owner and retry with gh signed in.",
         )
 
 
@@ -907,6 +755,20 @@ def issue_body(loop, entry, parent, places):
     return "\n".join(lines) + "\n"
 
 
+def issue_summary(loop, entry, places):
+    """Include the problem next to the tag in the title without local paths."""
+    kind = entry["kind"]
+    if kind == "item":
+        text = loop.st["items"][entry["key"]]["problem"]
+    elif kind == "later":
+        text = loop.st["later"][entry["index"]]["problem"]
+    elif kind == "question":
+        text = entry["text"]
+    else:
+        return entry["what"]  # Work rows already include their first line.
+    return f"{entry['what']}: {clean(hide_local(text, places), 80)}"
+
+
 def body_name(entry):
     if entry["kind"] == "item":
         return entry["key"].replace(":", "-")
@@ -916,6 +778,13 @@ def body_name(entry):
         return f"{entry['kind']}-{entry['line'] + 1}"
     slot = f"-{entry['slot'] + 1}" if entry["slot"] else ""
     return f"question-{entry['entry']['n']}{slot}"
+
+
+def filing_key(entry):
+    """Track a question or work row by its text even when earlier lines move."""
+    if "text" in entry:
+        return entry["kind"] + "-" + sha256(entry["text"].encode())
+    return body_name(entry)
 
 
 def record_issue(loop, entry, number):
@@ -945,6 +814,11 @@ def file_follow_ups(loop, todo, one=False):
     ctx, st = loop.ctx, loop.st
     if not todo:
         return 0
+    uncertain = set(st.get("unconfirmed", []))
+    if any(filing_key(e) in uncertain for e in todo):
+        raise filing_failed(
+            todo, "a previous issue creation was not confirmed", created=True
+        )
     # Before any issue is opened: its number could not be recorded.
     judged = {e["file"] for e in todo if e["kind"] == "left-out"} - {"plan.md"}
     if judged:
@@ -974,15 +848,19 @@ def file_follow_ups(loop, todo, one=False):
     if not names:
         raise filing_failed(todo, f"parent issue #{parent} has no usable labels")
     places = local_places(ctx)
+    owner = ""
+    if any(e["kind"] == "question" or e.get("owner") for e in todo):
+        owner, why = owner_login(ctx)
+        if why:
+            raise filing_failed(todo, why)
     if one:
         lines = [f"Follow-ups of #{parent}, one box each:", ""]
         for e in todo:
             lines.append(f"- [ ] {hide_places(clean(e['what'], MAX_FIELD), places)}")
         rel = "leftovers/checklist.md"
         loop.write(rel, "\n".join(lines) + "\n")
-        assign = any(e["kind"] == "question" or e.get("owner") for e in todo)
         title = f"Follow-ups of #{parent}: {count(len(todo), 'item')}"
-        number = create_issue(loop, todo, title, rel, names, assign)
+        number = create_issue(loop, todo, title, rel, names, owner, one=True)
         for entry in todo:
             if entry["kind"] == "question":
                 entry = fresh_question(loop, entry)
@@ -996,9 +874,11 @@ def file_follow_ups(loop, todo, one=False):
             entry = todo[i] = fresh_question(loop, entry)
         rel = f"leftovers/{body_name(entry)}.md"
         loop.write(rel, issue_body(loop, entry, parent, places))
-        title = f"Follow-up of #{parent}: {hide_places(entry['what'], places)}"
+        title = f"Follow-up of #{parent}: {issue_summary(loop, entry, places)}"
         assign = entry["kind"] == "question" or entry.get("owner")
-        number = create_issue(loop, todo[i:], title, rel, names, assign)
+        number = create_issue(
+            loop, todo[i:], title, rel, names, owner if assign else ""
+        )
         record_issue(loop, entry, number)
         loop.save()
         filed += 1
@@ -1006,7 +886,7 @@ def file_follow_ups(loop, todo, one=False):
     return filed
 
 
-def create_issue(loop, todo, title, rel, names, assign):
+def create_issue(loop, todo, title, rel, names, owner, one=False):
     """gh issue create; the new number, or Exit with the list of todo."""
     args = [
         "issue",
@@ -1017,12 +897,17 @@ def create_issue(loop, todo, title, rel, names, assign):
         str(loop.path(rel)),
         *(f"--label={name}" for name in dict.fromkeys(names)),
     ]
-    if assign:
-        args.append("--assignee=@me")
+    if owner:
+        args.append(f"--assignee={owner}")
+    # Save the affected entries before the external write. A timeout, missing
+    # URL or failed local save must not cause another create on the next run.
+    loop.st["unconfirmed"] = [filing_key(e) for e in (todo if one else todo[:1])]
+    loop.save()
     out, why = run_gh(loop.ctx, args, timeout=GH_CREATE_TIMEOUT)
-    hit = ISSUE_URL.search(out.strip()) if out else None
-    if not hit or not int(hit.group(1)):
-        raise filing_failed(todo, why or "gh gave no issue number", created=True)
+    hit = ISSUE_URL.fullmatch(out.strip()) if out else None
+    if not hit:
+        raise filing_failed(todo, why or "gh gave no issue URL", created=True)
+    del loop.st["unconfirmed"]
     return int(hit.group(1))
 
 
@@ -1041,17 +926,19 @@ def fresh_question(loop, entry):
 def filing_failed(todo, why, created=False):
     for entry in todo:
         say(f"No issue yet: {entry['what']}")
-    late = (
-        " (gh may have opened the first one anyway: look for it in the issues and "
-        "record it with loop.py settle or an Issue: line before you run it)"
-        if created and "no answer in" in why
-        else ""
-    )
+    if created:
+        return Exit(
+            3,
+            f"STOP: gh may have opened an issue ({why}). Next: check the repository "
+            "for it before filing by hand. Record its number with loop.py settle "
+            "<role> <id> --issue N --note <why>, Issue: #N under the question, "
+            "or (#N) on the work row before retrying.",
+        )
     return Exit(
         3,
         f"STOP: {count(len(todo), 'follow-up')} could not be filed ({why}). Next: "
-        f"fix gh (gh auth status), then the same command{late}; or file each "
-        "by hand and record it: loop.py settle <role> <id> --issue N --note "
+        "fix gh (gh auth status), then the same command or file each "
+        "by hand and record it with loop.py settle <role> <id> --issue N --note "
         "<why>, or Issue: #N under the question in questions.md.",
     )
 
@@ -1164,13 +1051,13 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
 
 
 def check_abandon(loop, entries):
+    branches = branch_problems(loop, issue_numbers(entries))
+    for line in branches:
+        say(line)
     gaps = missing(entries)
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
-    branches = branch_problems(loop, issue_numbers(entries))
-    for line in branches:
-        say(line)
     if branches:
         fix_gh = any("cannot check its pull request" in line for line in branches)
         raise Exit(
@@ -1224,7 +1111,7 @@ def check_finish(loop, entries):
                 "the missing issue numbers in its body"
             )
         if unassigned:
-            steps.append("assign each owner question to the owner (@me)")
+            steps.append("assign each owner question to the repository owner")
         if wrong:
             steps.append(
                 "correct each issue number named above (loop.py settle <role> <id> "

@@ -529,6 +529,18 @@ def gh_develop(sb):
     sb.fake_gh('{"baseRefName": "develop"}')
 
 
+def test_base_lookup_names_the_remote_and_branch(sb):
+    from test_loop_issues import fake_gh, gh_calls
+
+    sb.git("remote", "set-url", "origin", "git@github-work:o/r.git")
+    fake_gh(sb)
+    sb.start_build()
+    [call] = gh_calls(sb)
+    assert call[:2] == ["pr", "view"]
+    assert sb.branch() in call
+    assert call[call.index("--repo") + 1] == "o/r"
+
+
 def gh_fails(sb):
     sb.fake_gh(code=1, err="something went wrong")
 

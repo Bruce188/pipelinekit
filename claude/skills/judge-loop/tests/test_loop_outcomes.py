@@ -148,7 +148,8 @@ def test_the_outcome_rows(sb):
         "win H risk L"
     )
     assert run.last == (
-        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "Done: 10 from every judge in 2 rounds. "
+        "branch feat/1-x: not pushed. Next: push the branch, open its pull "
         "request, loop.py finish, then the acceptance test."
     )
 
@@ -189,7 +190,8 @@ def test_done_with_two_improvements_left(sb):
     )
     assert run.code == 0
     assert run.last == (
-        "Done: 10 from every judge in 1 round, 2 improvements left. Next: loop.py "
+        "Done: 10 from every judge in 1 round, 2 improvements left. "
+        "branch feat/1-x: not pushed. Next: loop.py "
         "leftovers --file, "
         "push the branch, open its pull request, loop.py finish, then the acceptance "
         "test."
@@ -239,6 +241,7 @@ def test_the_closing_lines_of_a_plan(sb):
 
 ACCEPTED_LINE = (
     "Accepted: by the user in round 1 of 4 with 1 item left (0 blocking). "
+    "branch feat/1-x: not pushed. "
     "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
     "finish, then the acceptance test."
 )
@@ -423,7 +426,10 @@ def test_nothing_open_after_a_stop(sb, command, outcome):
 
 def test_a_blocked_round_shows_its_blocking_item(sb):
     run = play(sb, "build", 1, [9], blocking=True)
-    assert (run.code, run.last) == (3, loop.BLOCKED)
+    assert (run.code, run.last) == (
+        3,
+        loop.BLOCKED.replace(" Next:", " branch feat/1-x: not pushed. Next:"),
+    )
     assert run.lines[1] == (
         "r1: average 9.0 | general 9 full win H risk L | "
         "items: 2 open, 0 closed, 2 new | "
@@ -645,6 +651,7 @@ def test_every_ten_with_a_settled_item_is_done(sb):
     run = sb.judge({"general": 10})
     done = (
         "Done: 10 from every judge in 2 rounds, 1 settled (0 blocking). "
+        "branch feat/1-x: not pushed. "
         "Next: push the branch, open its pull request, loop.py finish, then the "
         "acceptance test."
     )
@@ -778,7 +785,7 @@ def test_leftovers_name_no_local_path(sb):
     accepted_with_items(sb, i=(), problem=problem)
     assert sb.run("leftovers", "--dir").code == 0
     folder = sb.loopdir() / "leftovers"
-    shown = f"see <repo>/app.py:3 and ~/notes/x.md and ~, not {home}2/y nor /x{home}/z"
+    shown = "see <repo>/app.py:3 and ~/notes/x.md and ~, not <local> nor <local>"
     for name in ("general-B1.md", "all.md"):
         text = (folder / name).read_text()
         assert f"    problem: {shown}" in text.splitlines(), name

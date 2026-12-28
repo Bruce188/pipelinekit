@@ -130,7 +130,8 @@ def test_a_later_item_does_not_lower_the_score(sb):
     ends(
         run,
         0,
-        "Done: 10 from every judge in 3 rounds. Next: loop.py leftovers --file "
+        "Done: 10 from every judge in 3 rounds. "
+        "branch feat/1-x: not pushed. Next: loop.py leftovers --file "
         f"(later items in {REL}/followups.md), push the branch, open its pull "
         "request, loop.py finish, then the acceptance test.",
     )
@@ -331,3 +332,18 @@ def test_scope_lines_in_code_are_not_read():
         "README",
         "tests",
     ]
+
+
+def test_escaped_wsl_and_other_absolute_paths_are_not_published():
+    share = repr(r"\\wsl.localhost\Linux\home\u\repo\app.py")
+    places = [("/home/u/repo", "<repo>"), ("/home/u", "~")]
+    assert loop.hide_local(share, places) == "'<repo>/app.py'"
+    text = (
+        r"/tmp/private/a /home/other/code /var/run/private "
+        r"C:\Users\other\x \\server\private\x "
+        r"at:/tmp/private/a file://server/private/x '/tmp/a folder/private/x'"
+    )
+    masked = loop.hide_local(text, places)
+    assert "private" not in masked and "other" not in masked and "server" not in masked
+    safe = "src/api/app.py:2 https://example.org/a/b ../lib/x.py"
+    assert loop.hide_local(safe, places) == safe

@@ -85,7 +85,8 @@ def test_messages_walk_a_build_loop(sb):
     )
     assert run.code == 0
     assert run.last == (
-        "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
+        "Done: 10 from every judge in 2 rounds. "
+        "branch feat/1-x: not pushed. Next: push the branch, open its pull "
         "request, loop.py finish, then the acceptance test."
     )
     ends(sb.run("status"), 0, "Done: 10 from every judge in 2 rounds.")
@@ -111,7 +112,8 @@ def test_the_five_outcome_lines_in_full(sb):
     run = sb.judge({"general": nine("I1", "I2")})
     assert run.code == 0
     assert run.last == (
-        "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers "
+        "Budget used: 2 rounds, average 9.0, 1 item left. "
+        "branch feat/1-x: not pushed. Next: loop.py leftovers "
         f"--file (later items in docs/loops/{NAME}/build/followups.md), push the "
         "branch, open its pull request, loop.py finish, then the acceptance test."
     )
@@ -124,6 +126,7 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         "Accepted: by the user in round 1 of 2 with 1 item left (0 blocking). "
+        "branch feat/2-y: not pushed. "
         "Next: loop.py leftovers --kind build --name feat-2-y --file, push the "
         "branch, open its pull request, loop.py finish --kind build --name "
         "feat-2-y, then the acceptance test."

@@ -20,7 +20,7 @@ def next_text(loop):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
     if st["outcome"] != "open":
-        return closing_line(loop).split(" Next: ", 1)[1]
+        return closing_line(loop, check_branches=False).split(" Next: ", 1)[1]
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             until = waits_for_usage(st)
@@ -337,7 +337,7 @@ def cmd_accept(args):
     st["outcome"], st["pending"] = "accepted", {}
     add_note(st, "accept", note)
     loop.save()
-    raise Exit(0, accepted_line(st))
+    raise Exit(0, closing_line(loop))
 
 
 def cmd_abandon(args):
@@ -471,7 +471,12 @@ def configure_settle(sub):
     add_which(sub)
     sub.add_argument("--note", required=True, help=NOTE_HELP)
     sub.add_argument("--user-ok", dest="user_ok", action="store_true", help=OK_HELP)
-    sub.add_argument("--done", action="store_true", help="the work is done")
+    sub.add_argument(
+        "--done",
+        action="store_true",
+        help="the work is complete or the decision closes it, so "
+        "no follow-up issue is needed",
+    )
     sub.add_argument("--issue", metavar="N", help="the issue that holds the work")
 
 

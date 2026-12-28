@@ -209,7 +209,8 @@ def test_the_loop_stops_at_its_token_budget(sb):
     assert any("I1" in line for line in run.lines[1:-1]), run
     assert run.last == (
         "STOP: the token budget is reached: 2.48M of 2.5M weighted tokens used, and "
-        "the next round (about 60k) would pass it. Next: ask the user whether to "
+        "the next round (about 60k) would pass it. "
+        "branch feat/1-x: not pushed. Next: ask the user whether to "
         "spend more (the skill's options for the token budget); then loop.py resume "
         "--tokens N, accept or abandon."
     )
@@ -234,6 +235,7 @@ def test_the_brief_stops_at_the_budget(sb):
     assert sb.state()["outcome"] == "spent"
     assert "Cost so far: 100k of 120k weighted tokens (1 judge run)" in run.lines
     assert run.last.startswith("STOP: the token budget is reached: 100k of 120k")
+    assert "branch feat/1-x: not pushed" in run.last
 
 
 def test_resume_adds_tokens_to_the_budget(sb):

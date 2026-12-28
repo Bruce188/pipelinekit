@@ -614,17 +614,15 @@ def finish_step(st, left):
     return f"{step}push the branch, open its pull request, loop.py finish, then "
 
 
-def done_line(st):
+def done_line(st, left):
     n = len(st["rounds"])
     k, _ = open_counts(st)
     head = f"Done: 10 from every judge in {count(n, 'round')}"
     if k:
         head += f", {count(k, 'improvement')} left"
     head += settled_suffix(st)
-    left = bool(k or st.get("later"))
-    owner = owner_text(st)
     steps = f"{owner_next(st)}{finish_step(st, left)}{after_next(st)}"
-    return f"{head}.{owner} Next: {steps}"
+    return f"{head}. Next: {steps}"
 
 
 def leftovers_next(st):
@@ -640,7 +638,7 @@ def budget_line(st):
         head = f"Stopped early by {stop['rule']} after round {stop['round']}: "
     return (
         f"{head}{count(len(st['rounds']), 'round')}, average {avg}, "
-        f"{count(k, 'item')} left{settled_suffix(st)}.{owner_text(st)} "
+        f"{count(k, 'item')} left{settled_suffix(st)}. "
         f"Next: {leftovers_next(st)}"
     )
 
@@ -665,40 +663,54 @@ def skipped_line(st):
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
-    if outcome == "blocked" and stop_now(loop.st):
-        return Exit(3, blocked_line(loop.st))
-    if outcome == "stalled":
-        return Exit(3, STALLED_WAIT)
-    if outcome in ("ask", "blocked"):
-        return Exit(3, USER_WAIT)
-    if outcome == "spent":
-        return Exit(3, spent_line(loop.st))
+    if outcome in ("blocked", "stalled", "ask", "spent"):
+        return Exit(3, closing_line(loop, waiting=True))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
     )
 
 
-def closing_line(loop):
+def closing_line(loop, *, waiting=False, check_branches=True):
+    """Include live branch problems on a build stop, without changing its outcome.
+    Callers that only need the next step (including status --json) skip gh."""
+    from loop_issues import branch_problems, follow_ups, issue_numbers, missing
+
     st = loop.st
+    outcome = st["outcome"]
+    check = (
+        check_branches
+        and loop.kind == "build"
+        and outcome in ("done", "budget", "accepted", "blocked", "spent", "stalled")
+    )
+    entries = follow_ups(loop) if outcome == "done" or check else []
     lines = {
-        "done": done_line,
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
         "spent": spent_line,
         "blocked": blocked_line,
     }
-    if st["outcome"] in lines:
-        line = lines[st["outcome"]](st)
+    if outcome == "done":
+        line = done_line(st, bool(missing(entries)))
+    elif waiting and outcome == "stalled":
+        line = STALLED_WAIT
+    elif waiting and outcome in ("ask", "blocked") and not stop_now(st):
+        line = USER_WAIT
+    elif outcome in lines:
+        line = lines[outcome](st)
     else:
         line = {
             "abandoned": ABANDONED,
             "stalled": STALLED,
             "ask": ASK,
-        }[st["outcome"]]
-    if st["outcome"] in ("blocked", "spent", "stalled", "ask") and owner_waits(st):
-        # The owner's items still wait behind whatever else stopped the loop.
-        head, sep, tail = line.partition(" Next: ")
-        line = f"{head}{owner_text(st)}{sep}{tail}"
-    return line
+        }[outcome]
+    head, sep, tail = line.partition(" Next: ")
+    if check:
+        for problem in branch_problems(loop, issue_numbers(entries)):
+            head += f" {problem}."
+    if outcome in ("done", "budget") or (
+        outcome in ("blocked", "spent", "stalled", "ask") and owner_waits(st)
+    ):
+        head += owner_text(st)
+    return head + sep + tail

@@ -383,7 +383,7 @@ def cmd_brief(args):
     if not st["pending"] and stop_at_budget(loop):
         loop.save()
         say(cost_line(st, ahead=False))
-        raise Exit(3, spent_line(st))
+        raise Exit(3, closing_line(loop))
     brief_check(loop)
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])

@@ -21,7 +21,7 @@ with open(os.path.join(here, "gh.log"), "a") as fh:
 if os.path.exists(os.path.join(here, "gh.fail")):
     sys.stderr.write("HTTP 502\\n")
     sys.exit(1)
-if args[:2] == ["api", "user"]:
+if args[:2] == ["api", "repos/{owner}/{repo}"]:
     print(json.dumps({"login": "Owner"}))
 elif args[:2] == ["pr", "list"]:
     path = os.path.join(here, "gh.prs")
@@ -42,7 +42,11 @@ elif args[:2] == ["issue", "create"]:
     path = os.path.join(here, "gh.next")
     n = int(open(path).read()) if os.path.exists(path) else 100
     open(path, "w").write(str(n + 1))
-    print(f"https://github.com/o/r/issues/{n}")
+    reply = os.path.join(here, "gh.reply")
+    if os.path.exists(reply):
+        print(open(reply).read())
+    else:
+        print(f"https://github.com/o/r/issues/{n}")
 """
 
 
@@ -142,11 +146,15 @@ def test_a_later_fixed_row_answers_the_owner_row(sb):
 
 
 def test_finish_reads_an_owner_row_of_an_item_the_judges_dropped(sb):
-    owner_round(sb)
-    st = sb.state()
-    st["items"]["general:I1"]["open"] = False
-    st["outcome"] = "done"
-    sb.put_state(st)
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    sb.change("app.py", 4, tag="r2")
+    assert sb.run("brief").code == 0
+    (sb.loopdir() / "changes.md").write_text("- r1 [general I1] owner: decide\n")
+    assert sb.save("general", 10).code == 0
+    run = sb.run("round")
+    assert run.code == 0 and "loop.py leftovers --file" in run.last, run
+    assert not sb.state()["items"]["general:I1"]["open"]
     pushed_with_pr(sb)
     run = sb.run("finish")
     assert run.code == 3, run
@@ -354,7 +362,9 @@ def test_leftovers_file_opens_an_issue_for_each_and_records_it(sb):
     made = creates(sb)
     assert len(made) == 3
     assert all("--label=enhancement" in c for c in made)
-    assert "--assignee=@me" in made[2]
+    assert "--assignee=Owner" in made[2]
+    assert "problem I1" in made[0][3] and "problem I2" in made[1][3]
+    assert "which way?" in made[2][3]
     body = made[0][made[0].index("--body-file") + 1]
     with open(body) as fh:
         assert "Follow-up of #1." in fh.read()
@@ -425,6 +435,8 @@ def test_the_loop_issue_comes_only_from_a_branch_with_a_type():
 def test_a_merged_branch_passes_without_its_remote_branch(sb):
     done_build(sb)
     fake_gh(sb, prs=[pr(3, "MERGED")])
+    assert sb.run("finish").code == 3  # No tracking ref or PR head to check.
+    fake_gh(sb, prs=[dict(pr(3, "MERGED"), headRefOid=sb.head())])
     assert sb.run("finish").code == 0
 
 
@@ -463,6 +475,7 @@ def test_settle_replaces_an_issue_number_gh_cannot_find(sb):
     run = sb.run("settle", "general", "I1", "--note", "typo", "--issue", "22")
     assert run.code == 0, run
     assert sb.state()["items"]["general:I1"]["issue"] == 22
+    assert "note: typo | issue #22" in (sb.loopdir() / "settled.md").read_text()
     assert sb.run("finish").code == 0
 
 
@@ -600,7 +613,7 @@ def test_filing_without_a_parent_or_labels_stops_with_the_list(sb, name):
 
 
 @pytest.mark.parametrize("assignees", ["", "someone-else"])
-def test_owner_issues_require_the_authenticated_owner_at_each_gate(sb, assignees):
+def test_owner_issues_require_the_repository_owner_at_each_gate(sb, assignees):
     owner_round(sb)
     assert sb.run("settle", "general", "I1", "--note", "ask", "--issue", "11").code == 0
     (sb.loopdir() / "questions.md").write_text("Q: how fast?\nIssue: #12\n")
@@ -625,7 +638,7 @@ def test_owner_row_filing_assigns_the_owner(sb):
     run = sb.run("leftovers", "--file")
     assert run.code == 0, run
     [call] = creates(sb)
-    assert "--assignee=@me" in call
+    assert "--assignee=Owner" in call
 
 
 def test_finish_checks_the_pr_and_writes_all_five_follow_ups(sb):
@@ -1169,3 +1182,99 @@ def test_leftovers_file_one_opens_one_checklist_issue_for_all(sb):
     body = made[0][made[0].index("--body-file") + 1]
     with open(body) as fh:
         assert "- [ ] open item [general I2]" in fh.read()
+
+
+def test_done_with_only_a_question_or_an_old_settlement_to_file(sb):
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 1
+    assert sb.run("settle", "general", "I1", "--note", "ok", "--done").code == 0
+    st = sb.state()
+    del st["items"]["general:I1"]["settled"]["done"]
+    sb.put_state(st)
+    sb.change("app.py", 5)
+    assert "loop.py leftovers --file" in sb.judge({"general": 10}).last
+    assert sb.run("settle", "general", "I1", "--note", "done", "--done").code == 0
+    assert "leftovers --file" not in sb.run("status").last
+    (sb.loopdir() / "questions.md").write_text("Q: Which file?\n")
+    assert "loop.py leftovers --file" in sb.run("status").last
+    assert "leftovers --file" in json.loads(sb.run("status", "--json").out)["next"]
+
+
+def test_questions_in_headings_and_bold_get_separate_answers_and_issues(sb):
+    sb.start_build()
+    fake_gh(sb)
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text(
+        "# Questions\n## Q: Which port?\n**A:** 80\n"
+        "### Q2: Which host?\n- **Q3:** When?\n**A3:** Pending\n"
+        "**Q4: Which task?**\n**Issue:** #18\n"
+    )
+    run = sb.run("brief")
+    assert run.code == 3 and "2 decisions" in run.last, run
+    assert "question 2 (questions.md line 4)" in run.out
+    assert "question 3 (questions.md line 5)" in run.out
+    assert sb.run("leftovers", "--file").code == 0
+    assert "Which host?\nIssue: #100\n- **Q3:**" in questions.read_text()
+    assert sb.run("brief").code == 0
+
+
+def test_formatted_questions_without_labels_are_separate_entries(sb):
+    sb.start_build()
+    (sb.loopdir() / "questions.md").write_text(
+        "## Which port?\nA: 80\n- **Which host?**\n**When?**\n**A:** **Pending**\n"
+    )
+    run = sb.run("brief")
+    assert run.code == 3 and "2 decisions" in run.last, run
+    assert "question 2 (questions.md line 3)" in run.out
+    assert "question 3 (questions.md line 4)" in run.out
+
+
+@pytest.mark.parametrize("failure", ["", "Unexpected reply at /issues/900", "timeout"])
+def test_uncertain_creation_cannot_duplicate_an_issue_on_retry(
+    sb, monkeypatch, failure
+):
+    done_build(sb)
+    fake_gh(sb)
+    question = sb.loopdir() / "questions.md"
+    question.write_text("Q: Which format?\n")
+    (sb.bin / "gh.reply").write_text(failure)
+    run = subprocess.run
+
+    def timed_out(args, **kwargs):
+        if args[1:3] == ["issue", "create"]:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return run(args, **kwargs)
+
+    if failure == "timeout":
+        monkeypatch.setattr(subprocess, "run", timed_out)
+    first = sb.run("leftovers", "--file")
+    assert first.code == 3 and "may have opened" in first.last, first
+    monkeypatch.setattr(subprocess, "run", run)
+    (sb.bin / "gh.reply").unlink()
+    again = sb.run("leftovers", "--file", "--one")
+    assert again.code == 3 and "may have opened" in again.last, again
+    assert len(creates(sb)) == (0 if failure == "timeout" else 1)
+    question.write_text("Q: When?\nA: Today\n" + question.read_text())
+    assert sb.run("leftovers", "--file").code == 3
+    question.write_text(question.read_text() + "Issue: #100\nQ: When?\n")
+    assert sb.run("leftovers", "--file").code == 0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"items": {"i": {"settled": {}, "issue": True}}},
+        {"items": {"i": {"settled": {"done": 1}}}},
+        {"later": [{"done": "yes"}]},
+        {"later": [{"issue": 0}]},
+        {"later": [{"decided": "no"}]},
+        {"finished": {"commit": "", "issues": [0]}},
+        {"finished": {"commit": "", "issues": [5], "owners": [6]}},
+        {"abandoned_report": {"issues": ["7"]}},
+        {"unconfirmed": [False]},
+    ],
+)
+def test_invalid_follow_up_fields_are_rejected(bad):
+    from loop_state import issue_fields_ok
+
+    assert not issue_fields_ok({"items": {}, **bad})

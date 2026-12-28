@@ -136,20 +136,26 @@ def add_later(st, judge, entries, n):
 # A path on a WSL share (\\\\wsl.localhost\\<distro>\\home\\...) and a file URL name
 # the same local folder as the plain path.
 WSL_SHARE = re.compile(
-    r"(?:\\\\|//)wsl(?:\.localhost|\$)[\\/][^\\/\s]+((?:[\\/][^\\/\s\"'`<>|]*)+)",
+    r"(?:\\{2,4}|//)wsl(?:\.localhost|\$)[\\/]+[^\\/\s]+([\\/][^\s\"'`<>|]*)",
     re.I,
 )
-FILE_URL = re.compile(r"file://(?=/)", re.I)
+FILE_URL = re.compile(r"\bfile:(?://(?=/))?(?=/)", re.I)
+# Leave URLs, relative paths and paths under the marks below intact.
+ABSOLUTE_PATH = re.compile(
+    r"(?<![\w./\\~>-])(?P<quote>[\"'`])?"
+    r"(?:[A-Za-z]:[\\/]|\\{2,}|(?<!:)//+|/(?!/))"
+    r"(?(quote)[^\"'`\n]+(?P=quote)|[^\s\"'`<>|,;)\]]+)"
+)
 
 
 def hide_local(text, places):
-    """text with each local folder in places (path, mark) named by its mark."""
-    text = WSL_SHARE.sub(lambda m: m.group(1).replace("\\", "/"), text)
+    """Keep useful repo-relative paths, masking other absolute paths."""
     text = FILE_URL.sub("", text)
+    text = WSL_SHARE.sub(lambda m: re.sub(r"[\\/]+", "/", m[1]), text)
     for path, mark in places:
         pattern = rf"(?<![A-Za-z0-9._/-]){re.escape(path)}(?![A-Za-z0-9._-])"
         text = re.sub(pattern, mark, text)
-    return text
+    return ABSOLUTE_PATH.sub(r"\g<quote><local>\g<quote>", text)
 
 
 def body_lines(item, places=()):

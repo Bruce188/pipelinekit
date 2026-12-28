@@ -13,6 +13,7 @@ import unicodedata
 from pathlib import Path
 
 import loop_state
+from loop_branches import on_github, remote_repo
 from loop_budget import *
 from loop_state import *
 
@@ -305,11 +306,15 @@ def gh_base(ctx):
     if not ctx.branch or not ctx.has_remote:
         return None
     gh = shutil.which("gh")
-    if not gh:
+    if not gh or not on_github(ctx):
         return None
+    repo = remote_repo(ctx)
+    if repo is None:
+        return gh_note("cannot read OWNER/REPO from the remote URL")
+    target = [ctx.branch, "--repo", repo] if repo else []
     try:
         proc = subprocess.run(
-            [gh, "pr", "view", "--json", "baseRefName"],
+            [gh, "pr", "view", *target, "--json", "baseRefName"],
             cwd=ctx.root,
             capture_output=True,
             timeout=GH_TIMEOUT,
@@ -884,18 +889,17 @@ def judged_plan(ctx, name):
     if st["outcome"] not in ("done", "budget", "accepted") or not st["rounds"]:
         why = f"that loop is {outcome_text(st)}"
     elif not finish_current(plan, entries := follow_ups(plan)):
-        why = "loop.py finish has not run on it"
+        raise Exit(
+            2,
+            f"Refused: plan loop {name} is not finished (loop.py finish has not run "
+            f"on it). Next: loop.py finish --kind plan --name {name}, "
+            "then the same command.",
+        )
     else:
         n = st["rounds"][-1]["n"]
         data = plan.read(f"plan.r{n}.md")
         if not data or sha256(data) != st["rounds"][-1]["plan_sha256"]:
             why = f"plan.r{n}.md is not the plan that was judged"
-    if why == "loop.py finish has not run on it":
-        raise Exit(
-            2,
-            f"Refused: plan loop {name} is not finished ({why}). Next: loop.py "
-            f"finish --kind plan --name {name}, then the same command.",
-        )
     if why:
         raise Exit(
             2,

@@ -537,6 +537,13 @@ def issue_fields_ok(st):
             return False
         if not is_type(entry.get("done", False), bool):
             return False
+        if not is_type(entry.get("decided", False), bool):
+            return False
+    unconfirmed = st.get("unconfirmed", [])
+    if not isinstance(unconfirmed, list) or not all(
+        isinstance(k, str) and k for k in unconfirmed
+    ):
+        return False
     finished = st.get("finished", {"commit": "", "issues": []})
     return (
         issue_snapshot_ok(finished)

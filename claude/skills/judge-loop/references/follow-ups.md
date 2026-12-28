@@ -21,8 +21,10 @@ A later item whose judge reuses an ID for a new problem is kept as `<id>-2`,
 
 `questions.md` holds one entry per `Q:` line, with its answer on an `A:` line,
 an approved decision for later on a `Later:` line and its issue on an
-`Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Text before
-the first `Q:` line counts as one question without an answer.
+`Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Headings
+and bold questions also start entries, as in `## Q: Which port?` and
+`**Which host?**`. Other text before the first question counts as one
+entry. A heading like `# Questions` does not count.
 Each `Later:` line needs its own `Issue: #N` line (matched in order), and every
 `Issue:` line of a question is a follow-up the report and pull request list. An
 `A:` line that only says the question waits (`Not asked yet`, `Pending`) is no
@@ -32,14 +34,20 @@ answer.
 
 - Ask the user in one batch with the question tool and record the answers.
   For unanswered questions and owner rows, `brief`, `abandon` and `finish` check
-  that the signed-in GitHub user (`@me`) is an assignee of the issue. If gh
-  cannot verify the assignment, the command exits 3.
+  that the repository owner is an assignee of the issue. If gh cannot
+  verify the assignment, the command exits 3.
+- When a build stops at done, accepted, budget, blocked, spent or stalled,
+  its last line and `status` name any branch problems. These warnings leave
+  the outcome unchanged. A repository with a GitHub SSH alias such as
+  `git@github-work:o/r` gets the same checks as `git@github.com:o/r`.
 - `abandon` and `finish` exit 3 while any follow-up has no issue, and, for a
   build, while a branch of the loop (its own and the other branches of its
   stack) is not pushed, has commits not pushed, or has no open or merged pull
   request. If the pull request was closed without merging, both commands
-  name it and show `gh pr reopen <number>`. Reopen it and retry. A merged
-  pull request passes even if its remote branch was deleted. `finish` also
+  name it and show `gh pr reopen <number>`. Reopen it and retry. After a
+  merge, both commands still check for unpushed commits. If the remote
+  branch was deleted, they compare the local branch with the head commit
+  of the merged pull request. `finish` also
   exits 3 while gh cannot find a recorded issue number. If gh cannot check
   the pull request, both commands stop. Without a remote no branch is
   checked. With a remote off GitHub only the push is checked.
@@ -135,19 +143,24 @@ abandon --kind plan --name <name> --note <why>`.
 per follow-up with `gh issue create`, in the repository of the remote
 (`--repo`). Use `--dir` to export files only. With more than ten follow-ups,
 ask the user once whether to file them as one checklist issue
-(`leftovers --file --one`). After filing, give each issue a title in your own
-words with `gh issue edit N --title`. The title and body start
+(`leftovers --file --one`). Each individual title includes a short summary
+of the problem. The title and body start
 with `Follow-up of #N`, where N comes from the plan name (`395-demo`) or
 branch (`feat/395-demo`). The helper copies the parent issue's labels and
-assigns questions and owner rows to `@me`. It stops with the list if it
+assigns questions and owner rows to the repository owner's GitHub login.
+If an organization owns the repository, ask the question directly and
+record the answer. The helper lists unfiled entries and stops if it
 cannot identify a parent or find a usable label. Each
 number is recorded at once (`state.json`, or `Issue: #N` under the question),
-so a second run files only what is left. When gh fails the command exits 3 and
-lists what has no issue yet; file those by hand and record each with
-`settle <role> <id> --issue N` or an `Issue: #N` line. After a gh timeout,
-look for an issue gh opened anyway before running it again. `settle --issue N`
-also replaces a number recorded before, such as one `finish` says gh cannot
-find. Run `leftovers --file` on a loop that is still open only before
+so a second run files only what is left. When gh fails the command exits 3
+and lists what has no issue yet. If creation times out or returns no issue
+URL, the helper holds those entries on a retry. Check the repository first.
+If no issue exists, file it by hand. Record the number with
+`settle <role> <id> --issue N --note <why>`, an `Issue: #N` line under a
+question, or `(#N)` on a work row. Settling again updates the note in
+`settled.md` and replaces any earlier issue number. Use `--done` when the
+work or decision leaves nothing to file.
+Run `leftovers --file` on a loop that is still open only before
 `abandon`: an item filed and then fixed leaves its issue open.
 
 Without a GitHub remote, list the follow-ups in the closing report instead.
