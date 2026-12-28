@@ -753,12 +753,13 @@ FOLLOWUP_ROW = re.compile(
     re.I,
 )
 FILED = re.compile(r"\(#([1-9][0-9]*)\)")
-# The lines of questions.md, copies of the judge loop's Q_LINE, LATER_LINE and
-# ISSUE_LINE (loop_issues.py); a test holds them equal.
-MARK = r"(?:[-*]\s+)?"
-Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
-LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
-ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
+# The lines of questions.md, copies of the judge loop's patterns of the same name
+# (loop_issues.py); a test holds them equal.
+HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
+Q_LINE = re.compile(r"Q[0-9]{0,3}:\s*\S.*")
+A_LINE = re.compile(r"A[0-9]{0,3}:\s*(\S.*)")
+LATER_LINE = re.compile(r"Later[0-9]{0,3}:\s*\S.*")
+ISSUE_LINE = re.compile(r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
 # The issue a branch is for: feat/12-thing is for #12.
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/([0-9]{1,9})(?:[-_]|$)")
 
@@ -767,23 +768,40 @@ def is_issue(value):
     return is_int(value) and value > 0
 
 
+def question_line(raw):
+    """(text, is a heading, is bold) of a line of questions.md, without its list
+    mark, heading marks and emphasis, as the judge loop's question_entries reads
+    it."""
+    line = re.sub("^" + LIST_MARK, "", raw.strip())
+    heading = HEADING.fullmatch(line)
+    if heading:
+        line = heading[2].strip().rstrip("#").rstrip()
+    bold = line.startswith(("**", "__"))
+    return line.replace("**", "").replace("__", "").strip(), bool(heading), bold
+
+
 def unfiled_laters(lines):
-    """[(number, Q line)] of the questions of questions.md with more `Later:`
+    """[(number, question)] of the questions of questions.md with more `Later:`
     lines than `Issue:` lines, entries cut as the judge loop's question_entries
-    cuts them; the Q line is '' for text before the first Q:."""
-    entries = []  # [laters, issues, Q line] per entry
+    cuts them; the question is '' for text before the first one."""
+    entries = []  # [laters, issues, question] per entry
     for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        if not raw.strip():
             continue
-        if Q_LINE.fullmatch(line):
+        line, heading, bold = question_line(raw)
+        issue, later = ISSUE_LINE.fullmatch(line), LATER_LINE.fullmatch(line)
+        labelled = issue or later or A_LINE.fullmatch(line)
+        asks = (heading or bold) and line.endswith("?") and not labelled
+        if Q_LINE.fullmatch(line) or asks:
             entries.append([0, 0, line])
+            continue
+        if heading and not labelled:
             continue
         if not entries:
             entries.append([0, 0, ""])
-        if ISSUE_LINE.fullmatch(line):
+        if issue:
             entries[-1][1] += 1
-        elif LATER_LINE.fullmatch(line):
+        elif later:
             entries[-1][0] += 1
     return [(n, q) for n, (later, issue, q) in enumerate(entries, 1) if later > issue]
 

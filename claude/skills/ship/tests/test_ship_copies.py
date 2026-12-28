@@ -27,7 +27,9 @@ def loop_module(name):
     [
         ("loop_issues", "FOLLOWUP_ROW"),
         ("loop_issues", "FILED"),
+        ("loop_issues", "HEADING"),
         ("loop_issues", "Q_LINE"),
+        ("loop_issues", "A_LINE"),
         ("loop_issues", "LATER_LINE"),
         ("loop_issues", "ISSUE_LINE"),
         ("loop_modes", "ROW"),
@@ -42,6 +44,30 @@ def test_the_leftover_patterns_are_the_judge_loops(module, name):
 
 def test_the_list_mark_is_the_judge_loops():
     assert ship_judged.LIST_MARK == loop_module("loop_issues").LIST_MARK
+
+
+@pytest.mark.parametrize(
+    ("questions", "expected"),
+    [
+        ("Q1: Dark mode?\nLater: next\n", [(1, "Q1: Dark mode?")]),
+        ("Q: a?\nLater: x\nIssue: #3\nQ: b?\nLater: y\n", [(2, "Q: b?")]),
+        (
+            "# Questions\n## Dark mode?\nA: yes\n**Which port?**\n- **Later:** x\n",
+            [(2, "Which port?")],
+        ),
+        ("- **Q1:** a?\n1. Later: x\n2) Issue: #3\n+ Later: y\n", [(1, "Q1: a?")]),
+        ("## Q: a?\n## Notes\n### Later: is it worth it?\n", [(1, "Q: a?")]),
+        ("Some text\n**Later: x**\nQ: a?\n", [(1, "")]),
+        ("Q: a?\n**A: really?**\nLater: x\nis this text?\n", [(1, "Q: a?")]),
+        ("__Which host?__\nLater: x\n__Issue: #4__\n", []),
+    ],
+)
+def test_the_decisions_for_later_are_the_judge_loops(questions, expected):
+    entries = loop_module("loop_issues").question_entries(questions)
+    theirs = [e["n"] for e in entries if len(e["laters"]) > len(e["issues"])]
+    ours = ship_judged.unfiled_laters(questions.split("\n"))
+    assert ours == expected
+    assert [n for n, _ in ours] == theirs
 
 
 @pytest.mark.parametrize("kind", ["folder", "fifo"])

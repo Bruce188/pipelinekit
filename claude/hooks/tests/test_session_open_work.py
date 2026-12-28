@@ -476,16 +476,23 @@ PARITY_QUESTIONS = (
     "Q: deferred?\nLater: next release\nA: pending\n",
     "Q: one?\nA: TBD\nQ: two?\nA: todo list first\nQ: three?\n",
     "Q: changed?\nA: yes\nA: not yet asked\n",
+    "# Questions\n## Q1: port?\n**A1: 8080**\n## Q2: host?\n",
+    "## Which port?\n## Which host? ##\nA: localhost\n",
+    "**Which port?**\nLater: next release\n__Which host?__\n",
+    "- **Q1:** which port?\n- **A1:** pending\n- **Q2:** host?\n- **A2:** any\n",
+    "1. Q: one?\n2) A: yes\n+ Q: two?\n",
+    "## Q: one?\n## Notes\n### Issue: #12\n## Q: two?\n",
+    "Q: one?\n**A: really?**\nis this text?\n",
 )
 
 
 def test_the_copied_rules_match_judge_loop(tmp_path):
     issues, modes, text = judge_loop_modules()
     module = openwork()
-    for name in ("PENDING_ANSWER", "A_LINE", "COMMENT"):
+    for name in ("PENDING_ANSWER", "A_LINE", "COMMENT", "HEADING"):
         mine, theirs = getattr(module, name), getattr(issues, name)
         assert (mine.pattern, mine.flags) == (theirs.pattern, theirs.flags), name
-    assert module.MARK == issues.MARK
+    assert module.LIST_MARK == issues.LIST_MARK
     assert module.Q_LINE.pattern == issues.Q_LINE.pattern.replace(r"\S.*", r"(\S.*)")
     assert module.ROW.pattern == modes.ROW.pattern.replace(r"\S.*", r"(\S.*)")
     assert set(module.UNFINISHED) == set(text.UNFINISHED)
@@ -499,6 +506,23 @@ def test_the_copied_rules_match_judge_loop(tmp_path):
             e for e in entries if not (e["answered"] or e["laters"] or e["issues"])
         ]
         assert module.waiting_items(str(folder), {}) == len(open_), questions
+
+
+def test_a_heading_or_bold_question_waits_for_its_answer(tmp_path):
+    (tmp_path / "questions.md").write_text(
+        "# Questions\n\n## Which port?\n\n**Which host?**\nA: localhost\n"
+    )
+    assert openwork().waiting_items(str(tmp_path), {}) == 1
+
+
+def test_an_emphasised_question_repeated_as_an_owner_row_counts_once(tmp_path):
+    (tmp_path / "changes.md").write_text("- r1 [judge B1] owner: Use **SQLite**?\n")
+    (tmp_path / "questions.md").write_text("**Q1:** Use **SQLite**?\n")
+    state = {
+        "items": {"judge:B1": item()},
+        "rounds": [{"n": 1, "scores": {"judge": 6}}],
+    }
+    assert openwork().waiting_items(str(tmp_path), state) == 1
 
 
 @pytest.mark.parametrize(
