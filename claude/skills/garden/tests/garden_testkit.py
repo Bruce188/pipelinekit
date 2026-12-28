@@ -98,6 +98,7 @@ class Sandbox:
             "LANG": "C.UTF-8",
             "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig"),
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CEILING_DIRECTORIES": str(tmp),
             "GIT_AUTHOR_NAME": "Test",
             "GIT_AUTHOR_EMAIL": "test@example.com",
             "GIT_COMMITTER_NAME": "Test",

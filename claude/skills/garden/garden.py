@@ -59,9 +59,11 @@ from garden_friction import (
     load_timings,
     run_timed,
     save_timing,
+    session_evidence,
     when,
 )
 from garden_prune import prune_findings, scan_pruning
+from garden_sessions import DAYS, scan_sessions
 
 SCHEMA = 1
 LAST = "last.json"
@@ -216,7 +218,11 @@ def scan(project):
     checks = scan_checks(project)
     stack_names = [s["stack"] for s in checks["stacks"]]
     pruning = scan_pruning(project, stack_names)
-    friction = {"ci": ci_runs(project), "timings": load_timings(project)}
+    friction = {
+        "ci": ci_runs(project),
+        "timings": load_timings(project),
+        "sessions": scan_sessions(project, now),
+    }
     findings = (
         check_findings(checks) + prune_findings(pruning) + friction_findings(friction)
     )
@@ -318,6 +324,14 @@ def render_friction(friction):
             f"- CI runs on {ci['branch']}: last {ci['runs']} finished, {times}, "
             f"{ci['failed']} of {ci['runs']} failed ({share}%){skipped}"
         )
+    sessions = friction["sessions"]
+    if sessions["files"]:
+        out.append(
+            f"- Sessions over the last {DAYS} days: "
+            f"{plural(sessions['files'], 'transcript')}"
+        )
+        out.extend(f"    {line}" for line in session_evidence(sessions).values())
+    out.extend(f"- Sessions: {note}" for note in sessions["notes"])
     if friction["timings"] is None:
         out.append(
             f"- Local commands: {GARDEN_DIR}/{TIMINGS} could not be read; "

@@ -26,10 +26,20 @@ Arguments given with the command: `$ARGUMENTS`. `report`: show the report and st
 
 | Section | What |
 |---------|------|
-| Friction | median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed (needs `gh` and a GitHub remote); the commands timed with `garden.py time` |
+| Friction | median and longest duration of the last 20 finished CI runs on the default branch, the share that failed (needs `gh` and a GitHub remote), commands timed with `garden.py time` and local agent sessions |
 | Checks | lint, format, types, tests, CI, commit hooks and secret scan, each with yes or no and the file that shows it, for Node, Python, .NET, Go and Rust. Another kind of project gets the CI and commit-hook rows only |
 | Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, the dead-code tools found. It deletes nothing |
 | Guidance | whether the project has a `CLAUDE.md` and how long it is, and the findings of the last run that are still open |
+
+## Local session history
+
+`scan` and `record` read the last 30 days of Claude Code JSONL transcripts under `$HOME/.claude/projects/` for this project and its Git worktrees, including subagents. The transcripts stay on this machine. Only fixed tool categories, counts and durations reach the report. Never open or quote transcripts to explain a finding.
+
+The report shows the three slowest calls, up to three errors that repeated on the same tool, hook blocks and agents stopped or missing a result. An agent without a result may still be running. Polling and waiting time adds up whole calls, including shell commands that use `sleep` or `wait`.
+
+The reader has three seconds to find and read transcripts. It reads the newest files first, up to 256 files or 64 MiB in total, and says when it left history out.
+
+To turn this off, export `PIPELINEKIT_GARDEN_SESSIONS=0` before starting Claude Code or running the helper. This also covers `/garden report`.
 
 ## Timing a command
 

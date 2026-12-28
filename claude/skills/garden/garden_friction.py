@@ -1,4 +1,4 @@
-"""Friction: how long CI and the project's own commands take, and how often CI fails.
+"""Friction from CI runs, timed commands and local agent sessions.
 
 CI runs are read with `gh run list` on the default branch. Local commands are
 timed only when the user runs `garden.py time`; the scan shows what was kept.
@@ -18,7 +18,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 
-from garden_common import SAFE_BRANCH, duration, git, write_new
+from garden_common import SAFE_BRANCH, duration, git, plural, write_new
 
 RUNS = 20
 GH_TIMEOUT = 30
@@ -302,8 +302,81 @@ def run_timed(command, timeout, cwd):
             signal.signal(sig, handler)
 
 
-def friction_findings(friction):
+def session_evidence(s):
+    slow = ", ".join(
+        f"{call['tool']} {duration(call['seconds'])}" for call in s["slowest"]
+    )
+    errors = ", ".join(
+        f"{error['tool']} {error['count']} times" for error in s["repeated_errors"]
+    )
+    return {
+        "slow": f"Slowest tool calls: {slow or 'none timed'}",
+        "errors": f"Repeated errors: {errors or 'none'}",
+        "hooks": plural(s["hook_blocks"], "hook block"),
+        "agents": f"Agents: {s['stopped_agents']} stopped, "
+        f"{s['missing_results']} without a result",
+        "wait": f"Polling or waiting: {plural(s['wait_calls'], 'call')}, "
+        f"{duration(s['wait_seconds'])}",
+    }
+
+
+def session_findings(s):
+    evidence = session_evidence(s)
     out = []
+
+    def add(key, title, change, weight):
+        out.append(
+            {
+                "key": f"friction.sessions.{key}",
+                "area": "Friction",
+                "title": title,
+                "evidence": evidence[key],
+                "change": change,
+                "size": "S",
+                "weight": weight,
+            }
+        )
+
+    if s["slowest"] and s["slowest"][0]["seconds"] > SLOW_COMMAND:
+        add(
+            "slow",
+            "A tool call took over five minutes",
+            "Time the slow step separately and narrow the work it does",
+            65,
+        )
+    if s["repeated_errors"]:
+        add(
+            "errors",
+            "Tool errors recur",
+            "Check the failing tool's prerequisites before retrying it",
+            70,
+        )
+    if s["hook_blocks"]:
+        add(
+            "hooks",
+            "Hooks blocked tool calls",
+            "Document the permitted way to run the blocked operation",
+            60,
+        )
+    if s["stopped_agents"] or s["missing_results"]:
+        add(
+            "agents",
+            "Agents stopped or have no recorded result",
+            "Check for work still in progress before splitting unfinished tasks",
+            60,
+        )
+    if s["wait_calls"]:
+        add(
+            "wait",
+            "Tools spent time polling or waiting",
+            "Use completion notifications for long jobs where available",
+            50,
+        )
+    return out
+
+
+def friction_findings(friction):
+    out = session_findings(friction["sessions"])
     ci = friction["ci"]
     if ci.get("measured") and ci.get("runs"):
         if ci.get("median") is not None and ci["median"] > SLOW_CI:

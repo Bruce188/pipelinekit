@@ -133,10 +133,12 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 
 | Section | What it measures |
 |---------|------------------|
-| Friction | Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed; cancelled and skipped runs are counted but not timed. Commands you had timed with `garden.py time` |
+| Friction | Median and longest duration of the last 20 finished CI runs on the default branch, and the share that failed. Cancelled and skipped runs are counted but not timed. Commands you had timed with `garden.py time` and the last 30 days of local agent sessions |
 | Checks | Lint, format, types and tests for each recognised stack (Node, Python, .NET, Go, Rust), and CI, commit hooks and a secret scan for the project, each yes or no with the file that shows it. A project of another kind gets the CI and commit-hook rows and a line saying its stack was not recognised |
 | Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted |
 | Guidance | Whether the project has a `CLAUDE.md` and how long it is, and the date of the last run with its findings that are still open |
+
+`scan` and `record` read Claude Code transcripts in `~/.claude/projects/` for the project and its Git worktrees. The transcripts stay on your machine. The report uses fixed tool categories, counts and durations to show slow calls, repeated errors, hook blocks, stopped agents, missing results and time spent polling or waiting. An agent may still be running when its result is missing. The reader has a three-second budget and flags incomplete scans. To skip session history, export `PIPELINEKIT_GARDEN_SESSIONS=0` before starting Claude Code or running the helper.
 
 Then come the findings, ranked, each with an id (`G1`), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. `/garden report` stops after the report. Each picked finding becomes its own issue and its own small pull request through the `ship` skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.
 
