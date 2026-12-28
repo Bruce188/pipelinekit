@@ -16,6 +16,7 @@ Stdlib only. bash-guard.py imports it from the same directory.
 
 from __future__ import annotations
 
+import fnmatch
 import glob
 import os
 import re
@@ -840,6 +841,33 @@ def skips_hooks(args: list[str]) -> bool:
         if len(key) > 5 and "--no-verify".startswith(key):
             return True
     return False
+
+
+NO_VERIFY = ["-n", *("--no-verify"[:n] for n in range(6, 12))]
+BRACKET = re.compile(r"\[[!^]?\]?[^\]]*\]")
+
+
+def may_be_option(word: Glob) -> bool:
+    """Whether the shell may put an option in place of `word`: it starts with a
+    dash, or with a bracket expression or extglob that can match one, or it is
+    a wildcard that fits --no-verify. A lone * stands for file names."""
+    raw = word.raw.replace(QUOTE, "").replace("[^", "[!")
+    if word[:1] == "-" or raw[1:2] == MASK["("]:
+        return True
+    first = BRACKET.match(raw)
+    if first:
+        return "[:" in raw or fnmatch.fnmatchcase("-", first.group())
+    if raw[:1] not in ("*", "?") or not raw.strip("*"):
+        return False
+    return any(fnmatch.fnmatchcase(o, raw.translate(UNMASK)) for o in NO_VERIFY)
+
+
+def globbed_option(argv: list[str], sub: str, args: list[str]) -> bool:
+    """Whether a wildcard stands in git's own options, in an option of the
+    subcommand or in an argument of git push."""
+    return any(isinstance(a, Glob) for a in argv[1 : len(argv) - len(args)]) or any(
+        isinstance(a, Glob) and (sub == "push" or may_be_option(a)) for a in args
+    )
 
 
 # Builtins, which no alias can stand in for: these need no alias lookup.

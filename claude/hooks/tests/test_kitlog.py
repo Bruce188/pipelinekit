@@ -298,6 +298,8 @@ def test_cli_exits_zero_when_the_log_cannot_be_written(tmp_path):
         ("https://h.example/o/r.git%3Ftoken=SECRET", "https://h.example/o/r.git"),
         ("https://h.example/o/r.git%3ftoken=SECRET", "https://h.example/o/r.git"),
         ("https://h.example/o/r.git%23SECRET", "https://h.example/o/r.git"),
+        ("https://h.example/o/r.git%3Btok=SECRET", "https://h.example/o/r.git"),
+        ("https://u1:p@s/SECRET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("https://u1:SEC/RET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("https://u1:S/E/C@R/ET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("ssh://u1:SEC/RET@h.example:22/o/r.git", "ssh://h.example:22/o/r.git"),

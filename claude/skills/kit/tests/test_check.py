@@ -243,6 +243,14 @@ def test_a_skill_that_names_another_home_is_measured_as_shipped(kit, tmp_path):
     ) in out, out
 
 
+def test_a_named_pipe_among_the_kit_files_does_not_stop_the_report(kit):
+    path = kit["home"] / "config" / "never-stage.txt"
+    path.unlink()
+    os.mkfifo(path)  # open() on it would wait for a writer for good
+    rc, out = check(kit)
+    assert "\nResult: " in out, out
+
+
 NOT_CHECKED = "[warn] kit file sizes not checked: hooks/filesize.py "
 
 
