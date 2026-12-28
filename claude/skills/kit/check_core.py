@@ -566,11 +566,13 @@ def check_file_sizes(c: Check, files: dict) -> None:
                 continue
             if fs.exempt(rel, patterns):
                 continue
+            if not os.path.isfile(c.path(rel)):
+                continue  # reported as missing; a named pipe would never answer
             try:
                 with open(c.path(rel), "rb") as f:
                     blob = f.read()
             except OSError:
-                continue  # a missing file is reported as missing
+                continue
             if other and rel in HOME_SKILLS:
                 blob = blob.replace(os.fsencode(other), b"~/.claude/")
             size = fs.measure(blob)
