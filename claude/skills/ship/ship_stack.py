@@ -385,8 +385,7 @@ def update(args):
     if args.push and args.remote != "origin":
         raise Stop(
             f"--push pushes to origin only, not to {name(args.remote)}: run this "
-            "without --push, which prints the push commands; nothing was changed",
-            2,
+            "without --push, which prints the push commands; nothing was changed"
         )
     cwd = os.getcwd()
     rc, _, err = git("rev-parse", "--show-toplevel", cwd=cwd)

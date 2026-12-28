@@ -110,7 +110,7 @@ def wrong_direction(repo, pr):
     return text + (
         f"Pushing {base} would make GitHub close #{n} as merged. A stack is updated "
         f"by merging each base into the branch built on it: reset {base} to "
-        f"{remote}{how}, then run this again"
+        f"{remote}{how} when it holds no other work, then run this again"
     )
 
 
@@ -249,7 +249,6 @@ def merge_step(repo, pr, trees):
     finally:
         git("worktree", "remove", tmp, cwd=repo.cwd)
         shutil.rmtree(tmp, ignore_errors=True)
-        git("worktree", "prune", cwd=repo.cwd)
 
 
 def step(repo, pr, trees):
