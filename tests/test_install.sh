@@ -254,6 +254,7 @@ for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/s
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
 test -f "$CLAUDE_HOME/hooks/shellwords.py"
+test -f "$CLAUDE_HOME/hooks/shellrun.py"
 test -f "$CLAUDE_HOME/hooks/waitloop.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"

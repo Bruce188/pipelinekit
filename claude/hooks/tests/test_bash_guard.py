@@ -502,6 +502,7 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     alone.mkdir()
     shutil.copy(GUARD, alone / "bash-guard.py")
     shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
+    shutil.copy(HOOKS / "shellrun.py", alone / "shellrun.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
     )
@@ -515,7 +516,7 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "shellwords.py"):
+    for name in ("bash-guard.py", "kitlog.py", "shellrun.py", "shellwords.py"):
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
@@ -524,6 +525,7 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     assert sorted(f.name for f in hooks.iterdir()) == [
         "bash-guard.py",
         "kitlog.py",
+        "shellrun.py",
         "shellwords.py",
     ]
 

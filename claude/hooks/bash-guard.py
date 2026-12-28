@@ -21,8 +21,8 @@ with a `Next:` line that names the step to take (NEXT_STEP).
 The command is read as the shell reads it: quotes, escapes, comments and
 substitutions (`$(...)`, backticks, `<(...)`) are taken apart, and what runs
 inside a substitution, `bash -c`, `eval`, `su -c`, a git alias or a git config
-value that holds a command is checked too. shellwords.py, next to this
-file, does that reading; waitloop.py has the wait group.
+value that holds a command is checked too. shellwords.py and shellrun.py,
+next to this file, do that reading; waitloop.py has the wait group.
 
 Groups:
   git    --no-verify / commit -n (and any prefix git takes of a long option),
@@ -76,9 +76,11 @@ from collections.abc import Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from shellrun import inner_command, rebase_execs, runs  # noqa: E402
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADD_SAFE,
+    ARITH,
     ASSIGN,
     COMMIT_LONG,
     COMMIT_VALUE,
@@ -89,6 +91,7 @@ from shellwords import (  # noqa: E402
     CONFIG_SHORT,
     CONFIG_VALUE,
     CONFIG_WRITES,
+    DEFAULT_SET,
     GIT_COMMON,
     PUSH_LONG,
     PUSH_VALUE,
@@ -102,16 +105,14 @@ from shellwords import (  # noqa: E402
     Command,
     Glob,
     ParseError,
+    bulk_spec,
     expand,
     globbed_option,
-    inner_command,
     name_of,
     names_set,
     pick,
     pipelines,
     reads_stdin_code,
-    rebase_execs,
-    runs,
     runtime,
     runtime_arg,
     skips_hooks,
@@ -618,17 +619,6 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
             )
 
 
-BULK_PATHSPECS = set(
-    [".", "./", ":/", ":", "*", "-A", "--all", "-u", "--update", "--no-ignore-removal"]
-)
-
-
-def bulk_spec(spec: str) -> bool:
-    """A pathspec that names many files: `.`, `*`, `:/`, or a wildcard the
-    shell turned into file names."""
-    return spec in BULK_PATHSPECS or getattr(spec, "pattern", "") in BULK_PATHSPECS
-
-
 def check_add(args: list[str], cwd: str, ctx: dict) -> None:
     flags: list[str] = []
     specs: list[str] = []
@@ -1109,16 +1099,6 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
 
 
 # ---------------------------------------------------------------- main
-
-
-_CONFIG = r"(?:HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*)"
-# An arithmetic assignment to one of those, as in (( HOME = 1 )) or let.
-ARITH = re.compile(
-    rf"(?<![\w$]){_CONFIG}\s*(?:[-+*/%&|^]|<<|>>|\*\*)?=(?!=)"
-    rf"|(?:\+\+|--)\s*{_CONFIG}\b|(?<![\w$]){_CONFIG}\s*(?:\+\+|--)"
-)
-# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
-DEFAULT_SET = re.compile(rf"\$\{{{_CONFIG}:?=")
 
 
 def check_shell_env(

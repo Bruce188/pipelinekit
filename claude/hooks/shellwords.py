@@ -6,12 +6,12 @@ lists apart and splits the line into pipelines of argv lists; the commands
 inside substitutions (`$(...)`, backticks, `<(...)`, `$((...))`) and inside
 unquoted here-document bodies come back as extra pipelines. Command() takes
 the assignments and wrappers (sudo, env, timeout, ...) off the front of an
-argv, and inner_command() gives the text that `bash -c`, `eval`, `su -c` and
-the like run. A word the shell may still replace with file names comes back
-as a Glob; expand() reads it against the files that are there. A line that
-cannot be read raises ParseError.
+argv. A word the shell may still replace with file names comes back as a Glob;
+expand() reads it against the files that are there. A line that cannot be
+read raises ParseError.
 
-Stdlib only. bash-guard.py imports it from the same directory.
+Stdlib only. bash-guard.py and shellrun.py, which reads the text that `bash
+-c`, `eval`, `find -exec` and the like run, import it from the same directory.
 """
 
 from __future__ import annotations
@@ -459,8 +459,6 @@ WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt
 ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
-SU_VALUE = "command session-command user group supp-group shell whitelist-environment"
-SU_LONG = SU_VALUE.split() + ["login", "preserve-environment", "pty", "fast"]
 
 
 def pick(key: str, names: list[str] | tuple[str, ...]) -> str:
@@ -582,164 +580,6 @@ def strip_wrappers(seg: list[str]) -> list[str]:
     return Command(seg).argv
 
 
-def su_command(argv: list[str]) -> str | None:
-    """The command su or runuser runs, or None for a login shell."""
-    pos: list[str] = []
-    user, i = False, 1
-    while i < len(argv):
-        w = argv[i]
-        i += 1
-        if w == "--":
-            pos += argv[i:]
-            break
-        if w.startswith("--"):
-            key, eq, val = w[2:].partition("=")
-            key = pick(key, SU_LONG)
-            if key in SU_VALUE.split() and not eq and i < len(argv):
-                val, i = argv[i], i + 1
-            if key in ("command", "session-command"):
-                return val
-            user = user or key == "user"
-        elif w.startswith("-") and len(w) > 1:
-            for k, ch in enumerate(w[1:], 2):
-                if ch in "cgGswu":
-                    val = w[k:]
-                    if not val and i < len(argv):
-                        val, i = argv[i], i + 1
-                    if ch == "c":
-                        return val
-                    user = user or ch == "u"
-                    break
-        else:
-            pos.append(w)
-    return shlex.join(pos) if name_of(argv) == "runuser" and user and pos else None
-
-
-# The options of script that take a value, by long name, and their letter.
-SCRIPT_ARGS = {
-    "command": "c",
-    "echo": "E",
-    "log-in": "I",
-    "log-out": "O",
-    "log-io": "B",
-    "log-timing": "T",
-    "logging-format": "m",
-    "output-limit": "o",
-}
-FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
-
-
-def script_command(args: list[str]) -> str | None:
-    """The text script -c runs, or None. script takes its options anywhere."""
-    i = 0
-    while i < len(args):
-        w = args[i]
-        i += 1
-        if w == "--":
-            break
-        if w.startswith("--"):
-            key, eq, val = w[2:].partition("=")
-            ch = SCRIPT_ARGS.get(pick(key, list(SCRIPT_ARGS)), "")
-            if ch and not eq:
-                val, i = (args[i] if i < len(args) else ""), i + 1
-            if ch == "c":
-                return val
-        elif w.startswith("-") and len(w) > 1:
-            for k, ch in enumerate(w[1:], 2):
-                if ch == "t":  # -t[file]: the rest is its file
-                    break
-                if ch in SCRIPT_ARGS.values():
-                    val = w[k:]
-                    if not val:
-                        val, i = (args[i] if i < len(args) else ""), i + 1
-                    if ch == "c":
-                        return val
-                    break
-    return None
-
-
-def find_commands(args: list[str]) -> list[list[str]]:
-    """The commands of find's -exec, -execdir, -ok and -okdir."""
-    out: list[list[str]] = []
-    cur: list[str] | None = None
-    for w in args:
-        if cur is None:
-            cur = [] if w in FIND_EXEC else None
-        elif w in (";", "+"):
-            out.append(cur)
-            cur = None
-        else:
-            cur.append(w)
-    return [c for c in out + [cur or []] if c]
-
-
-def parallel_commands(args: list[str]) -> list[str]:
-    """What GNU parallel may run: its options are many, so each word that is
-    not an option, up to the first :::, is taken as a possible start of the
-    command, which parallel runs in a shell."""
-    end = next((k for k, w in enumerate(args) if w.startswith(":::")), len(args))
-    return [" ".join(args[k:end]) for k in range(end) if not args[k].startswith("-")]
-
-
-def inner_command(argv: list[str]) -> str | None:
-    """The command text that eval, su, script -c, find -exec, parallel or a
-    shell's -c runs, or None."""
-    name = name_of(argv)
-    if name == "eval":
-        return " ".join(argv[1:])
-    if name in SU:
-        return su_command(argv)
-    if name == "script":
-        return script_command(argv[1:])
-    if name == "find":
-        return "\n".join(rejoin(c) for c in find_commands(argv[1:])) or None
-    if name == "parallel":
-        return "\n".join(parallel_commands(argv[1:])) or None
-    if name not in SHELLS:
-        return None
-    run = keyword = False
-    i = 1
-    while i < len(argv):
-        w = argv[i]
-        i += 1
-        if w in ("-", "--"):
-            break
-        if w.startswith("--"):
-            key, eq, val = w.partition("=")
-            if key == "--command" and name == "fish":
-                return val if eq else (argv[i] if i < len(argv) else None)
-            i += key in ("--rcfile", "--init-file") and not eq
-        elif w[:1] in "-+" and len(w) > 1:
-            for ch in w[1:]:
-                run = run or ch == "c"
-                keyword = keyword or (ch == "k" and w[0] == "-")
-                if ch in "oO":
-                    keyword = keyword or argv[i : i + 1] == ["keyword"]
-                    i += 1
-        else:
-            return ("set -k\n" if keyword else "") + w if run else None
-    return None
-
-
-def runs(argv: list[str], names: set[str], cwd: str, depth: int = 0) -> bool:
-    """Whether argv runs one of `names`, itself or in the text a shell, eval
-    or su runs."""
-    if name_of(argv) in names:
-        return True
-    inner = inner_command(argv)
-    if inner is None or depth > 4:
-        return False
-    try:
-        pipes = pipelines(inner)
-    except ParseError:
-        return False
-    return any(
-        runs(Command(expand(s, cwd)).argv, names, cwd, depth + 1)
-        for p in pipes
-        for s in p
-    )
-
-
 def expand(seg: list[str], cwd: str) -> list[str]:
     """seg with each wildcard replaced by the file names it matches, sorted,
     as the shell does; a wildcard that matches nothing stays as it is."""
@@ -825,6 +665,16 @@ def names_set(argv: list[str]) -> list[str]:
     if nameref and name in ("declare", "typeset", "local"):
         names += [w.partition("=")[2] for w in out if "=" in w]
     return names
+
+
+_CONFIG = r"(?:HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*)"
+# An arithmetic assignment to one of those, as in (( HOME = 1 )) or let.
+ARITH = re.compile(
+    rf"(?<![\w$]){_CONFIG}\s*(?:[-+*/%&|^]|<<|>>|\*\*)?=(?!=)"
+    rf"|(?:\+\+|--)\s*{_CONFIG}\b|(?<![\w$]){_CONFIG}\s*(?:\+\+|--)"
+)
+# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
+DEFAULT_SET = re.compile(rf"\$\{{{_CONFIG}:?=")
 
 
 # ---------------------------------------------------------------- git
@@ -941,6 +791,18 @@ ADD_LONG = [
     "no-warn-embedded-repo",
 ]
 ADD_SAFE = {"--all", "--update", "--force", "--no-ignore-removal", "--sparse"}
+
+
+BULK_PATHSPECS = set(
+    [".", "./", ":/", ":", "*", "-A", "--all", "-u", "--update", "--no-ignore-removal"]
+)
+
+
+def bulk_spec(spec: str) -> bool:
+    """A pathspec that names many files: `.`, `*`, `:/`, or a wildcard the
+    shell turned into file names."""
+    return spec in BULK_PATHSPECS or getattr(spec, "pattern", "") in BULK_PATHSPECS
+
 
 # Long options of git commit; "all" first, as a prefix such as --al reads it.
 COMMIT_LONG = [
@@ -1205,36 +1067,6 @@ def runtime_arg(sub: str, args: list[str]) -> str | None:
             continue
         return a
     return None
-
-
-def rebase_execs(args: list[str]) -> list[str]:
-    """The commands git rebase -x/--exec runs."""
-    out: list[str] = []
-    i = 0
-    while i < len(args):
-        a = args[i]
-        i += 1
-        if a == "--":
-            break
-        if a.startswith("--"):
-            key, eq, val = a[2:].partition("=")
-            is_exec = len(key) > 1 and "exec".startswith(key)
-            if not eq and (is_exec or key in ("onto", "strategy", "strategy-option")):
-                val, i = (args[i] if i < len(args) else ""), i + 1
-            if is_exec:
-                out.append(val)
-        elif a.startswith("-") and len(a) > 1:
-            for k, ch in enumerate(a[1:], 2):
-                if ch == "S":  # -S[keyid]: the rest is its key id
-                    break
-                if ch in "sXCx":
-                    val = a[k:]
-                    if not val:
-                        val, i = (args[i] if i < len(args) else ""), i + 1
-                    if ch == "x":
-                        out.append(val)
-                    break
-    return out
 
 
 def reads_stdin_code(argv: list[str]) -> bool:
