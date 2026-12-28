@@ -593,7 +593,9 @@ def expand(seg: list[str], cwd: str) -> list[str]:
             for ch in w.raw
         )
         pat = os.path.expanduser(pat) if pat.startswith("~") else pat
-        hits = sorted(glob.glob(pat, root_dir=cwd or None))
+        # glob's root_dir= needs Python 3.10.
+        root = "" if os.path.isabs(pat) else os.path.join(cwd, "")
+        hits = sorted(h[len(root) :] for h in glob.glob(glob.escape(root) + pat))
         for h in hits:
             m = Match(h)
             m.pattern = str(w)
