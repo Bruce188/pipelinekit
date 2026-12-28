@@ -422,6 +422,31 @@ else
   RESULTS+=("  FAIL  verify_toc.py reported issues on synthetic test page")
 fi
 
+# Cross-page links are relative to the source file, even without a sidebar.
+mkdir -p "$TMP/guide"
+cat > "$TMP/guide/links.html" <<'EOF'
+<a href="../toc-test.html#setup-2">Existing heading</a>
+<a href="https://example.org/other.html#external">External</a>
+<a href="//example.org/other.html#external">External</a>
+EOF
+if python3 "$SKILL_DIR/verify_toc.py" "$TMP/guide/links.html" > /dev/null; then
+  PASS=$((PASS + 1)); RESULTS+=("  PASS  valid cross-page link and external links")
+else
+  FAIL=$((FAIL + 1)); RESULTS+=("  FAIL  valid cross-page link or external link")
+fi
+cat >> "$TMP/guide/links.html" <<'EOF'
+<a href='../toc-test.html#lost'>Missing heading</a>
+<a href="missing.html#setup">Missing page</a>
+EOF
+python3 "$SKILL_DIR/verify_toc.py" "$TMP/guide/links.html" > "$TMP/links.txt" && rc=0 || rc=$?
+if [ "$rc" -eq 1 ] && grep -q '2 broken' "$TMP/links.txt"; then
+  PASS=$((PASS + 1)); RESULTS+=("  PASS  broken cross-page links fail verification")
+else
+  FAIL=$((FAIL + 1)); RESULTS+=("  FAIL  broken cross-page links: rc=$rc")
+fi
+assert_contains "$TMP/links.txt" '../toc-test.html#lost' 'missing anchor named'
+assert_contains "$TMP/links.txt" 'missing.html#setup' 'missing page named'
+
 # Regression: H4 headings in HTML must NOT shift H2/H3 slug assignments.
 # Bug fixed in render.py § fix_heading_ids — pre-fix, an H4 ate a slot from
 # the slug sequence and offset every subsequent H2/H3 id by one. Surfaced by
