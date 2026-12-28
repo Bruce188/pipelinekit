@@ -390,6 +390,7 @@ def test_wrong_direction_is_refused_and_nothing_changes(st, capsys):
     assert "feat/b already holds feat/c" in out
     assert "#3" in out
     assert "reset feat/b to origin/feat/b (git branch -f feat/b origin/feat/b" in out
+    assert "when it holds no other work" in out
     assert "then run this again" in out
     assert st.refs() == refs
     assert len(st.worktrees()) == 1
@@ -626,7 +627,7 @@ def test_push_goes_to_origin_only(st, capsys, monkeypatch):
 
     monkeypatch.setattr(ship_stack_push, "run", spy)
     rc, out = update(capsys, "feat/c", "--push", "--remote", "upstream")
-    assert rc == 2
+    assert rc == 1
     assert "pushes to origin only" in out
     assert st.refs() == refs and st.calls() == []
     # without --push the same remote is read and its push commands are printed
@@ -711,8 +712,10 @@ def test_a_worktree_whose_folder_is_gone_is_merged_in_a_temporary_one(st, capsys
     wt = st.tmp / "wt-b"
     git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
     shutil.rmtree(wt)
+    before = st.worktrees()
     rc, out = update(capsys, "feat/c")
     assert rc == 0, out
+    assert st.worktrees() == before  # keep the missing worktree registered
     assert "uncommitted changes" not in out
     assert st.holds("feat/b", "main") and st.holds("feat/c", "main")
 
