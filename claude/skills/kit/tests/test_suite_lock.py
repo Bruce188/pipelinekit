@@ -227,11 +227,28 @@ def test_a_lock_it_cannot_trust_or_open_is_skipped(tmp_path, make):
 def test_the_suite_is_the_folders_ci_runs():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
     runs = [
-        ln.split("-m pytest -q", 1)[1].split()
+        [a for a in ln.split("-m pytest -q", 1)[1].split() if not a.startswith("-")]
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
     assert runs == [SUITE]
+
+
+def test_the_full_run_with_workers_takes_the_lock_once(tmp_path):
+    pytest.importorskip("xdist")
+    lock = tmp_path / "suite.lock"
+    fd = hold(lock)
+    try:
+        ((code, out),) = finish(
+            start(tmp_path, [*SUITE, "-n2"], PIPELINEKIT_TEST_LOCK_WAIT="1"), timeout=30
+        )
+    finally:
+        os.close(fd)
+    assert code not in (0, 5) and "waiting for the test lock" in out, out
+    # Free again: the run takes it, and its own workers do not wait for it.
+    ((code, out),) = finish(start(tmp_path, [*SUITE, "-n2"]), timeout=30)
+    assert code in (0, 5) and "Another full test run" not in out, out
+    assert lock.read_text().startswith("pid ")
 
 
 @pytest.mark.skipif(not os.path.isdir("/tmp"), reason="no /tmp")

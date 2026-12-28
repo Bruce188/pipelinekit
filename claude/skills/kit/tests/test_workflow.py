@@ -1,7 +1,10 @@
 """Every skill's tests folder runs in CI."""
 
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[4]
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
@@ -123,3 +126,194 @@ def test_pull_requests_to_any_base_run_ci():
         "a branch filter under pull_request skips stacked pull requests (#453)"
     )
     assert any(re.match(r"\s*- main$", line) for line in trigger_block("push"))
+
+
+# ------------------------------------------------- runners, groups and the gate
+
+
+def jobs():
+    """{job id: its lines} of the workflow, comments taken off."""
+    text = WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+    text = re.sub(r"(^|\s)#.*", r"\1", text)
+    parts = re.split(r"^  ([\w-]+):$", text, flags=re.M)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+
+
+def evaluate(expression, **contexts):
+    """The value of one `${{ }}` expression with these contexts.
+
+    Knows what the workflow uses: names, strings, ==, !=, &&, ||, ! and
+    startsWith. A missing name is empty, as in Actions.
+    """
+
+    def name(match):
+        if match.group(1) is not None:
+            return match.group(0)  # a string
+        value = contexts
+        for key in match.group(0).split("."):
+            value = value.get(key, "") if isinstance(value, dict) else ""
+        return repr(value)
+
+    code = re.sub(r"!(?!=)", " not ", expression.strip())
+    code = code.replace("&&", " and ").replace("||", " or ")
+    code = re.sub(r"('[^']*')|\b(?:github|vars)(?:\.\w+)+", name, code)
+    starts = {"startsWith": lambda text, lead: text.startswith(lead)}
+    return eval(code, {"__builtins__": {}, **starts})
+
+
+def runners(github, **variables):
+    """{job id: [the label of each of its runners]}."""
+    found = {}
+    for job, text in jobs().items():
+        labels = re.findall(r"runs-on: \$\{\{ (.*) \}\}$", text, re.M)
+        found[job] = [
+            evaluate(x, github=github, vars=variables)
+            for x in labels
+            if x != "matrix.runs-on"
+        ]
+        assert found[job], f"{job} names no runner"
+        assert len(labels) == text.count("runs-on: "), f"{job}: a fixed runner"
+    return found
+
+
+HERE = "o/r"
+SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac"}
+ON_GITHUB = {
+    "lint": ["ubuntu-latest"],
+    "shell-tests": ["ubuntu-latest", "ubuntu-latest", "macos-latest"],
+    "python-tests": ["ubuntu-latest", "macos-latest"],
+    "install-smoke": ["ubuntu-latest"],
+    "report": ["ubuntu-latest"],
+}
+
+
+def event(name, ref="feat/x", run=1, **more):
+    return {
+        "event_name": name,
+        "repository": HERE,
+        "workflow": "CI",
+        "ref": f"refs/heads/{ref}",
+        "ref_name": ref,
+        "run_id": run,
+        "event": {"repository": {"default_branch": "main"}, **more},
+    }
+
+
+def pull_request(number=7, head=HERE, run=1):
+    pr = {"number": number, "head": {"repo": {"full_name": head} if head else ""}}
+    return event("pull_request", f"{number}/merge", run, pull_request=pr)
+
+
+OURS = [pull_request(), *(event(n) for n in ("push", "schedule", "workflow_dispatch"))]
+
+
+@pytest.mark.parametrize("github", OURS, ids=lambda g: g["event_name"])
+def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
+    assert runners(github) == ON_GITHUB
+    assert runners(github, **SET) == {
+        "lint": ["small"],
+        "shell-tests": ["small", "small", "mac"],
+        "python-tests": ["large", "mac"],
+        "install-smoke": ["small"],
+        "report": ["small"],
+    }
+    one = runners(github, CI_RUNNER_LARGE="large")
+    assert one == {**ON_GITHUB, "python-tests": ["large", "macos-latest"]}
+
+
+@pytest.mark.parametrize("head", ["someone/r", ""], ids=["a fork", "a deleted fork"])
+def test_a_pull_request_from_a_fork_runs_on_github_whatever_the_variables_say(head):
+    assert runners(pull_request(head=head), **SET) == ON_GITHUB
+
+
+def group(github):
+    text = WORKFLOW.read_text(encoding="utf-8")
+    block = re.search(r"^concurrency:\n((?:  .*\n)+)", text, re.M).group(1)
+    assert "cancel-in-progress: true\n" in block
+    line = " ".join(block.split("cancel-in-progress")[0].split())
+    parts = re.split(r"\$\{\{(.*?)\}\}", line.removeprefix("group: >- "))
+    return "".join(
+        str(evaluate(p, github=github)) if i % 2 else p for i, p in enumerate(parts)
+    )
+
+
+def by_hand(ref, run):
+    return event("workflow_dispatch", ref, run)
+
+
+def test_a_newer_run_cancels_the_older_one_of_the_same_branch_only():
+    assert group(by_hand("feat/x", 1)) == group(by_hand("feat/x", 2))
+    assert group(by_hand("feat/x", 1)) != group(by_hand("feat/y", 2))
+    assert group(pull_request(7, run=1)) == group(pull_request(7, run=2))
+    assert group(pull_request(7, run=1)) != group(pull_request(8, run=2))
+    # A cancelled check on the commit under review blocks its merge.
+    assert group(pull_request(7, run=1)) != group(by_hand("feat/x", 2))
+
+
+@pytest.mark.parametrize("name", ["push", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("ref", ["main", "release/v0.1.0"])
+def test_nothing_cancels_a_run_on_a_base_branch(name, ref):
+    others = [event(n, ref, 2) for n in ("push", "schedule", "workflow_dispatch")]
+    others += [pull_request(7), by_hand("feat/x", 2)]
+    assert group(event(name, ref, 1)) not in [group(o) for o in others]
+
+
+def test_every_job_is_there_from_the_start_and_counts():
+    """The merge gate reads the checks a pull request has. A job that waits for
+    another shows no check until that one is done, and a job that may fail
+    reads as passed: neither may happen to a job that tests something."""
+    found = jobs()
+    waiting = {
+        job for job, text in found.items() if re.search(r"^    needs:", text, re.M)
+    }
+    assert waiting == {"report"}
+    assert "continue-on-error" not in "".join(found.values())
+    needs = re.search(r"^    needs: \[(.*)\]$", found["report"], re.M).group(1)
+    assert sorted(needs.split(", ")) == sorted(set(found) - {"report"})
+    assert "failure() && github.event_name == 'schedule'" in found["report"]
+    assert "issues: write" in found["report"]
+
+
+def test_a_run_takes_two_macos_jobs_at_most():
+    assert str(ON_GITHUB).count("macos-latest") == 2
+
+
+def test_the_python_tests_start_one_worker_per_core():
+    (line,) = (x for x in runner_lines() if "-m pytest" in x)
+    assert "--numprocesses=logical" in line and "--maxprocesses" not in line
+
+
+def side_by_side(*tests):
+    return subprocess.run(
+        ["bash", str(REPO / "tests" / "side-by-side.sh"), *map(str, tests)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_shell_tests_run_at_the_same_time_and_one_failure_fails_the_run(tmp_path):
+    # Each waits for the other: one after another, both would give up.
+    for me, other, code in (("a", "b", 0), ("b", "a", 3)):
+        (tmp_path / f"{me}.sh").write_text(
+            f"touch '{tmp_path}/{me}'\n"
+            f"for _ in $(seq 100); do [ -e '{tmp_path}/{other}' ] && break; "
+            "sleep 0.1; done\n"
+            f"[ -e '{tmp_path}/{other}' ] || exit 9\necho 'out of {me}'\nexit {code}\n"
+        )
+    a, b = tmp_path / "a.sh", tmp_path / "b.sh"
+    done = side_by_side(a, b)
+    assert done.returncode == 1, done
+    assert f"=== {a}: exit 0" in done.stdout and "out of a" in done.stdout
+    assert f"=== {b}: exit 3" in done.stdout and "out of b" in done.stdout
+    assert done.stderr == f"FAILED: {b}\n"
+    b.write_text("exit 0\n")
+    done = side_by_side(a, b)
+    assert (done.returncode, done.stderr) == (0, ""), done
+    assert done.stdout.endswith("2 shell tests passed\n")
+
+
+def test_side_by_side_refuses_a_missing_test_and_an_empty_list(tmp_path):
+    assert side_by_side().returncode == 2
+    done = side_by_side(tmp_path / "gone.sh")
+    assert done.returncode == 2 and "no such test" in done.stderr

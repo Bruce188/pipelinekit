@@ -1,0 +1,7 @@
+# What the tests need, pinned: CI installs these and caches them by this file.
+# The kit itself needs none of them.
+markdown==3.11.5
+playwright==1.66.1
+pygments==2.21.1
+pytest==9.2.0
+pytest-xdist==3.9.0
