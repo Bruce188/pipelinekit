@@ -808,22 +808,41 @@ def probe(c: Check) -> None:
                 }
             )
 
-            def session(home: str) -> str:
-                at = dict(env, CLAUDE_HOME=home)
+            results = []
+            for label, want, home in (
+                ("an install with nothing in it", "report", bare),
+                ("this install", "silent", c.home),
+            ):
+                if home == c.home and c.count("fail"):
+                    break
+                # The hook stays silent on a quick-check timeout. Only its
+                # own log for this invocation can tell that from a real answer.
+                state = os.path.join(tmp, f"session-{want}")
+                at = dict(env, CLAUDE_HOME=home, PIPELINEKIT_STATE_DIR=state)
                 rc, out, late = run_hook([script], start, at, plain, SESSION_WAIT)
-                return "timed out" if late else session_decision(rc, out)
-
-            results = [("an install with nothing in it", "report", session(bare))]
-            if results[0][2] != "timed out" and not c.count("fail"):
-                results.append(("this install", "silent", session(c.home)))
-            if any(got == "timed out" for _, _, got in results):
-                c.add(
-                    "probe",
-                    "fail",
-                    f"session-check.py timed out: no answer within {SESSION_WAIT} "
-                    "seconds, where Claude Code gives it 5",
-                )
-            else:
+                if late:
+                    c.add(
+                        "probe",
+                        "fail",
+                        f"session-check.py timed out: no answer within {SESSION_WAIT} "
+                        "seconds, where Claude Code gives it 5",
+                    )
+                    break
+                got = session_decision(rc, out)
+                if got == "silent" and any(
+                    e["hook"] == "session-check"
+                    and e["rule"] == "session-check.timeout"
+                    for e in read_events(state)
+                ):
+                    c.add(
+                        "probe",
+                        "warn",
+                        f"session-check.py: the quick check timed out for {label}",
+                        fix="run /kit again when the machine is less busy",
+                    )
+                    break
+                results.append((label, want, got))
+            if results:
                 probe_results(c, "session-check.py", results)
 
         rc, _, _ = run(["git", "init", "-q", "--template=", repo], env=env)

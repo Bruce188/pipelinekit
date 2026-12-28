@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Install into a throwaway HOME and check the result. Run twice for idempotence.
 # Needs the repo's git history (old kit files are seeded from it).
-set -euo pipefail
+set -Eeuo pipefail
+# Include bare assertions in functions and subshells.
+trap 'echo "test_install: line $LINENO failed (exit $?)" >&2' ERR
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 # A case that stops while a folder is read-only still leaves nothing behind.
@@ -316,7 +318,7 @@ EOF
     echo "# my edit" >"$CLAUDE_HOME/hooks/$hook"
   done
   python3 "$CLAUDE_HOME/skills/kit/update.py" apply --to "$target" >"$T/update.out" ||
-    { cat "$T/update.out" >&2; exit 1; }
+    { echo "test_install: update failed" >&2; cat "$T/update.out" >&2; exit 1; }
   { printf '## Local\n\n'; cat "$T/rules"; } >"$T/want-local"
   sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
   last="$(tail -n 1 "$T/update.out")"
@@ -337,7 +339,7 @@ EOF
   md="$CLAUDE_HOME/CLAUDE.md"
   reinstall() {
     bash "$REPO_ROOT/scripts/install.sh" --no-serena --git-hooks >"$T/merge.out" 2>&1 ||
-      { cat "$T/merge.out" >&2; exit 1; }
+      { echo "test_install: reinstall failed" >&2; cat "$T/merge.out" >&2; exit 1; }
   }
   cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
   reinstall
@@ -473,13 +475,13 @@ EOF
     "$REPO_ROOT/claude/CLAUDE.md.template" >"$CLAUDE_HOME/CLAUDE.md"
   printf -- '- A rule of an older kit release.\n' >>"$CLAUDE_HOME/CLAUDE.md"
   bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit.out" 2>&1 ||
-    { cat "$T/nogit.out" >&2; exit 1; }
+    { echo "test_install: install without history failed" >&2; cat "$T/nogit.out" >&2; exit 1; }
   grep -qE "\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
     { echo "test_install: no word that the kept lines may be the kit's" >&2; grep -F CLAUDE.md "$T/nogit.out" >&2; exit 1; }
   # A CLAUDE.md with no kit header keeps every line; none is an older kit rule.
   printf '## Git\n\nJudge loop: off\n' >"$CLAUDE_HOME/CLAUDE.md"
   bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit2.out" 2>&1 ||
-    { cat "$T/nogit2.out" >&2; exit 1; }
+    { echo "test_install: reinstall without history failed" >&2; cat "$T/nogit2.out" >&2; exit 1; }
   if grep -qF "older kit release" "$T/nogit2.out"; then
     echo "test_install: a file of the user's said to hold kit rules" >&2; exit 1
   fi
@@ -604,7 +606,7 @@ printf 'caf\xe9 rules\na\fb rule\nx\xe2\x80\xa8y\nUse \xe2\x80\x94 dashes\n' > "
 latin1="$(locale -a 2>/dev/null | grep -iEm1 '\.(iso88591|iso-8859-1)$' || true)"
 [ -n "$latin1" ] || echo "test_install: no ISO-8859-1 locale here; the moved lines are written in the current one"
 env ${latin1:+"LC_ALL=$latin1"} bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1 ||
-  { cat "$T/install8.out" >&2; exit 1; }
+  { echo "test_install: install with non-UTF-8 input failed" >&2; cat "$T/install8.out" >&2; exit 1; }
 for line in 'caf\xe9 rules' 'a\fb rule' 'x\xe2\x80\xa8y'; do
   LC_ALL=C grep -qxF "$(printf "$line")" "$CLAUDE_HOME/CLAUDE.md" ||
     { echo "test_install: a line lost its bytes: $line" >&2; exit 1; }
@@ -625,7 +627,14 @@ if CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null 2>&
   echo "test_install: verify passed with a CRLF hook" >&2; exit 1
 fi
 # The session-start check names /kit once a hook is broken.
-echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the report'
+if ! echo '{}' | PIPELINEKIT_STATE_DIR="$T/broken" "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the report'; then
+  if grep -qF 'session-check.timeout' "$T/broken/events.jsonl" 2>/dev/null; then
+    echo "test_install: session-check.py timed out checking the broken hook" >&2
+  else
+    echo "test_install: expected session-check.py to say 'Run /kit for the report' for the broken hook" >&2
+  fi
+  exit 1
+fi
 
 # rules_name <CLAUDE_HOME> <the home as a rule names it> [HOME]: the kit's path
 # rules in that home's settings.json name the home, none names ~/.claude/, and
