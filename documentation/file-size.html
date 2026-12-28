@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#what-is-refused">What is refused</a></li>
+      <li class="lvl-3"><a href="#how-merges-count-existing-files">How merges count existing files</a></li>
       <li class="lvl-3"><a href="#a-sample-refusal">A sample refusal</a></li>
       <li class="lvl-2"><a href="#what-is-not-checked">What is not checked</a></li>
       <li class="lvl-2"><a href="#what-is-not-counted">What is not counted</a></li>
@@ -642,9 +643,13 @@ footer {
 <ul>
 <li>A commit or merge that adds a file over the limit, or takes a file from under the limit to over it, is refused with <code>[pre-commit.file-size]</code>. The refusal names each file, its lines and bytes, and what it was before; a control character in a path is shown as <code>?</code>, and a byte that is not UTF-8 as an escape. The event log gets the first path and its size, never the content.</li>
 <li>A refused merge is left unfinished: split the file, then <code>git commit</code> concludes the merge, and <code>pre-commit</code> checks it again.</li>
-<li>A file that was already over the limit before the commit gets a warning with <code>[pre-commit.file-size-over]</code>, and the commit or merge goes on. A renamed file keeps the size it had under its old name; when a commit concludes a merge, or <code>git merge</code> records one, a file over the limit in either parent counts as already over.</li>
+<li>A file that was already over the limit in <code>HEAD</code> gets a warning with <code>[pre-commit.file-size-over]</code>. A renamed file keeps the size it had under its old name.</li>
 <li>A check that fails to run warns with <code>[pre-commit.file-size-failed]</code>, records an error and lets the commit or merge through.</li>
 </ul>
+<h3 id="how-merges-count-existing-files">How merges count existing files</h3>
+<p>Both hooks compare the merged files with the current branch (<code>HEAD</code>). If a file is new to this branch, the hook refuses it when it exceeds either limit, even if the incoming branch already has the oversized file. If <code>HEAD</code> has the file, including under its old name, a warning is enough when any parent was over the limit.</p>
+<p>A merge also gets only a warning for a file that matches the exact contents at the same path on <code>origin/HEAD</code> (the default branch), <code>origin/main</code>, <code>origin/master</code> or <code>origin/release/*</code>. The hook uses local remote-tracking refs and skips missing refs. It never fetches.</p>
+<p>If the base has moved on, the warning still applies to a file brought in unchanged from a merged commit in that base's history. When merging several branches at once, the hook checks which parent supplied each file. These exceptions apply only to file size. The secret scan still checks every incoming change.</p>
 <h3 id="a-sample-refusal">A sample refusal</h3>
 <div class="codehilite"><pre><span></span><code>pre-commit: commit refused, over the file size limit of 1,500 lines and 50,000 bytes:
   src/parser.py: 1,900 lines, 15,993 bytes (new file)
