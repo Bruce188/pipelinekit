@@ -31,8 +31,9 @@ Groups:
          in a command that runs git, aliases, includes and config values that
          hide one of these, git config writes (--global/--system, any
          core.hooksPath, --edit), git remote add/set-url, push to a
-         non-origin remote, push to main/master, commits made without git
-         commit (commit-tree, fast-import), staging never-stage paths (git
+         non-origin remote, push to main/master, pushes without the pre-push
+         hook (send-pack, http-push), commits made without git commit
+         (commit-tree, fast-import), staging never-stage paths (git
          add/stage, update-index, commit -a, commit <paths>; in any case where
          core.ignorecase is set) and bulk staging outside .claude/worktrees/.
          Asks before a force push to any branch (git.force-push).
@@ -195,6 +196,7 @@ NEXT_STEP = {
     "git.push-remote": "push to origin: git push origin <branch>.",
     "git.push-protected": PUSH_STEP,
     "git.push-all": "push one branch: git push origin <branch>.",
+    "git.hookless-push": "use git push origin <branch> so the pre-push hook runs.",
     "git.hookless-commit": "make the commit with git commit, so the hooks run.",
     "git.never-stage": "leave that path out and git add the other files by name.",
     "git.never-stage-missing": "run /kit; it names the installer command that "
@@ -484,6 +486,8 @@ def check_git(
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
         check_push(args, gcwd)
+    elif sub in ("send-pack", "http-push"):
+        raise Block(f"git {sub} skips the pre-push hook", "git.hookless-push")
     elif sub in ("add", "stage"):
         check_add(args, gcwd, ctx)
     elif sub == "commit":

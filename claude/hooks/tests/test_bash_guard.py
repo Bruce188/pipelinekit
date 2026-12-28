@@ -446,6 +446,18 @@ def test_a_push_to_a_url_is_refused_without_repeating_it(env, tmp_path, remote):
     assert "h.example" not in (tmp_path / "s" / "events.jsonl").read_text()
 
 
+@pytest.mark.parametrize("sub", ["send-pack", "http-push"])
+def test_push_without_the_pre_push_hook_is_refused(env, tmp_path, sub):
+    cmd = f"git {sub} --force https://github.com/o/r main"
+    p = raw(env, cmd, tmp_path / "s", args=["git", "git"])
+    assert p.returncode == 2
+    assert p.stderr.splitlines()[0].endswith("[git.hookless-push]")
+    (event,) = logged(tmp_path / "s")
+    assert (event["kind"], event["rule"]) == ("block", "git.hookless-push")
+    assert "github.com" not in p.stderr
+    assert "github.com" not in (tmp_path / "s" / "events.jsonl").read_text()
+
+
 def test_a_push_to_another_remote_names_it(env, tmp_path):
     p = raw(env, "git push upstream feat", tmp_path / "s")
     assert p.returncode == 2

@@ -901,6 +901,7 @@ footer {
 </tr>
 </tbody>
 </table>
+<p><code>bash-guard.py</code> blocks <code>git send-pack</code> and <code>git http-push</code> under <code>git.hookless-push</code> because both skip the <code>pre-push</code> hook. Use <code>git push origin &lt;branch&gt;</code> to run the hook.</p>
 <h2 id="claude-md-template">CLAUDE.md template</h2>
 <p><code>claude/CLAUDE.md.template</code> is 102 lines of English with no imported rule files. The installer fills in <code>${USER_NAME}</code>, <code>${USER_EMAIL}</code> and <code>${CLAUDE_HOME}</code> and writes the result to <code>~/.claude/CLAUDE.md</code>. It covers:</p>
 <ul>

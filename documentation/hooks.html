@@ -824,6 +824,12 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td>A force push to any branch: <code>-f</code> in any option group (<code>-uf</code>), <code>--force</code>, <code>--force-with-lease</code>, <code>--force-if-includes</code> or a <code>+</code> refspec, also after <code>git -C</code> or through an alias</td>
 </tr>
 <tr>
+<td><code>git.hookless-push</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td><code>git send-pack</code> or <code>git http-push</code>, which skip the <code>pre-push</code> hook even without <code>--force</code></td>
+</tr>
+<tr>
 <td><code>git.hookless-commit</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>

@@ -125,6 +125,11 @@ GUARD_CASES = [
         "push one branch: git push origin <branch>.",
     ),
     (
+        "git -C . send-pack origin feat",
+        "git.hookless-push",
+        "use git push origin <branch> so the pre-push hook runs.",
+    ),
+    (
         "git add .env",
         "git.never-stage",
         "leave '.env' out and git add the other files by name; the file stays on disk.",
