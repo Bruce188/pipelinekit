@@ -51,6 +51,10 @@ try:
     import check_tools
 except ImportError:
     check_tools = None
+try:  # what a cloud session needs; read with --cloud only
+    import check_cloud
+except ImportError:
+    check_cloud = None
 try:  # the Bash sandbox and gh's login file
     import check_sandbox
 except ImportError:
@@ -622,6 +626,7 @@ def run_checks(
     session: str = "",
     remote: bool = True,
     refresh: bool = False,
+    cloud: bool = False,
 ) -> Check:
     c = Check(home, quick, days, session)
     c.remote, c.refresh = remote, refresh
@@ -632,6 +637,10 @@ def run_checks(
     if not quick:
         probe(c)
     check_environment(c)
+    if cloud and check_cloud:
+        check_cloud.check_cloud(c)
+    elif cloud:
+        c.add("cloud", "fail", "check_cloud.py is missing", "run the installer again")
     check_project(c)
     if quick:
         c.update = {"state": "unknown", "reason": "quick"}
@@ -666,6 +675,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="ID",
         help="activity of one Claude Code session only",
     )
+    ap.add_argument(
+        "--cloud",
+        action="store_true",
+        help="also check that this session can judge and test a branch and send "
+        "the records to the machine that merges",
+    )
     asking = ap.add_mutually_exclusive_group()
     asking.add_argument(
         "--no-remote",
@@ -691,7 +706,13 @@ def main(argv: list[str] | None = None) -> int:
         write_manifest(args.write_manifest, home)
         return 0
     c = run_checks(
-        home, args.quick, args.days, args.session, not args.no_remote, args.refresh
+        home,
+        args.quick,
+        args.days,
+        args.session,
+        not args.no_remote,
+        args.refresh,
+        args.cloud,
     )
     print(render_json(c) if args.json else render_text(c, args.verbose))
     return 0 if args.exit_zero or c.count("fail") == 0 else 1
