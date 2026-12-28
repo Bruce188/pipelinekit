@@ -78,7 +78,7 @@ elif args[:2] == ["pr", "list"]:
         found = [pr for pr in found if pr["headRefName"] == opt("--head")]
     if opt("--base"):
         found = [pr for pr in found if pr["baseRefName"] == opt("--base")]
-    print(json.dumps([shown(pr) for pr in found]))
+    print(json.dumps([shown(pr) for pr in found[:int(opt("--limit"))]]))
 else:
     sys.exit("fake gh: unexpected call " + " ".join(args))
 """
@@ -511,6 +511,62 @@ def test_a_push_that_would_close_a_pull_request_pushes_nothing(st, capsys):
     assert rc == 1
     assert "Nothing was pushed" in out
     assert "#5" in out and "fix/x into feat/c" in out
+    assert st.pushed() == before
+
+
+def test_a_git_timeout_comparing_pull_requests_stops_the_push(st, capsys, monkeypatch):
+    st.fix_on_main()
+    before = st.pushed()
+    guard = ship_stack_read.load_guard()
+
+    def timeout(tip, oid):
+        raise subprocess.TimeoutExpired(["git", "merge-base"], 60)
+
+    monkeypatch.setattr(guard, "holds", timeout)
+    monkeypatch.setattr(ship_stack, "load_guard", lambda: guard)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "STOP: Nothing was pushed:" in out and "timed out" in out
+    assert "feat/a" in out.split("STOP:")[-1] and "Traceback" not in out
+    assert st.pushed() == before
+
+
+def test_a_git_timeout_checking_the_next_stack_head_stops_the_push(
+    st, capsys, monkeypatch
+):
+    st.fix_on_main()
+    before = st.pushed()
+
+    def timeout(*args, **kwargs):
+        return 124, "", "git gave no answer within 300 s"
+
+    # The stack's own git wrapper reports a timeout as status 124.
+    def compare(cwd, tip, commit):
+        with monkeypatch.context() as patch:
+            patch.setattr(ship_stack_read, "git", timeout)
+            return ship_stack_read.holds(cwd, tip, commit)
+
+    monkeypatch.setattr(ship_stack_push, "holds", compare)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "STOP: Nothing was pushed:" in out and "300 s" in out
+    assert st.pushed() == before
+
+
+def test_a_truncated_list_of_open_pull_requests_stops_all_pushes(
+    st, capsys, monkeypatch
+):
+    st.fix_on_main()
+    before = st.pushed()
+    guard = ship_stack_read.load_guard()
+    guard.LIMIT = 2
+    monkeypatch.setattr(ship_stack, "load_guard", lambda: guard)
+    # Only the last branch has more pull requests than the check can see.
+    st.set_prs([*PRS, *(pr(n, f"fix/{n}", "feat/c") for n in (4, 5, 6))])
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "STOP: Nothing was pushed:" in out
+    assert "feat/c has 2 or more open pull requests" in out
     assert st.pushed() == before
 
 

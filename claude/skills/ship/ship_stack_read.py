@@ -66,7 +66,9 @@ def holds(cwd, tip, commit):
     """`tip` has `commit` in its history (a commit holds itself)."""
     if not tip or not commit:
         return False
-    rc, _, _ = git("merge-base", "--is-ancestor", commit, tip, cwd=cwd)
+    rc, _, err = git("merge-base", "--is-ancestor", commit, tip, cwd=cwd)
+    if rc == 124:
+        raise Stop(why(err, rc))
     return rc == 0
 
 

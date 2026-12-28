@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 from ship_base import run
 from ship_behind import plain, shown
 from ship_stack_merge import wrong_direction
@@ -29,7 +31,7 @@ def to_push(repo, pairs, upto):
 
 
 def push_problems(repo, pairs, todo):
-    """Why pushing `todo` would close an open pull request as merged."""
+    """Why a push would close a pull request or could not be checked."""
     problems = []
     heads = [p["head"] for p in pairs]
     for branch in todo:
@@ -45,8 +47,19 @@ def push_problems(repo, pairs, todo):
                 f"the open pull requests into {name(branch)} could not be read ({err})"
             )
             continue
+        if len(into) >= repo.guard.LIMIT:
+            problems.append(
+                f"{name(branch)} has {repo.guard.LIMIT} or more open pull requests "
+                "into it and the list may be incomplete"
+            )
         for found in into:
-            if repo.guard.holds(tip, found.get("headRefOid")):
+            try:
+                held = repo.guard.holds(tip, found.get("headRefOid"))
+            except subprocess.TimeoutExpired:
+                raise Stop(
+                    f"git timed out comparing pull requests into {name(branch)}"
+                ) from None
+            if held:
                 head = name(str(found.get("headRefName") or "?"))
                 n = found.get("number") if isinstance(found.get("number"), int) else "?"
                 problems.append(
