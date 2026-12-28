@@ -37,6 +37,25 @@ REDIRECTED = [
     ("echo 'git push' 2>out >&2; git status", "allow"),
 ]
 
+# The text after `--` is the command, and so are the arguments of a parallel
+# that names no command.
+GIVEN = [
+    ("bash -c -- 'git push origin main'", PROTECTED),
+    ("sh -c -- 'git push origin main'", PROTECTED),
+    ("bash -c -x -- 'git push origin main'", PROTECTED),
+    ("bash -c - 'git push origin main'", PROTECTED),
+    ("eval -- 'git push origin main'", PROTECTED),
+    ("parallel ::: 'git push origin main'", PROTECTED),
+    ("parallel -j 2 ::: true 'git push origin main'", PROTECTED),
+    ("parallel --colsep , --bar ::: 'git push origin main'", PROTECTED),
+    ("parallel ::: 'git push' ::: 'origin feat' 'origin main'", PROTECTED),
+    ("bash -c -- 'git status'", "allow"),
+    ("bash -- run.sh -c 'git push origin main'", "allow"),
+    ("eval -- 'git status'", "allow"),
+    ("parallel ::: 'git status' 'npm test'", "allow"),
+    ("parallel :::: 'git push origin main'", "allow"),
+]
+
 # In a cluster of short options, the letter that takes a value takes it.
 CLUSTERED = [
     ('git commit -sm "$M"', "allow"),
@@ -75,7 +94,7 @@ DELETED = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    REDIRECTED + CLUSTERED + WILDCARD + DELETED,
+    REDIRECTED + GIVEN + CLUSTERED + WILDCARD + DELETED,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

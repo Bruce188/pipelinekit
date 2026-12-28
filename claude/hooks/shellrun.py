@@ -6,6 +6,7 @@ reading. Stdlib only.
 
 from __future__ import annotations
 
+import itertools
 import os
 import shlex
 import sys
@@ -119,11 +120,46 @@ def find_commands(args: list[str]) -> list[list[str]]:
     return [c for c in out + [cur or []] if c]
 
 
+# The options of GNU parallel that take a value in the next word.
+PARALLEL_SHORT = "aCdEIjJLnNPsSU"
+PARALLEL_LONG = (
+    "arg-file arg-file-sep arg-sep basefile bf block block-size colsep delay "
+    "delimiter env group-by halt halt-on-error header jobs joblog limit load "
+    "max-args max-chars max-lines max-procs max-replace-args memfree memsuspend "
+    "nice procs profile recend recstart results retries return rpl shard "
+    "sshdelay sshlogin sshloginfile slf tagstring tempdir timeout tmpdir "
+    "transferfile trc trim wd workdir"
+)
+
+
 def parallel_commands(args: list[str]) -> list[str]:
-    """What GNU parallel may run: its options are many, so each word that is
-    not an option, up to the first :::, is taken as a possible start of the
-    command, which parallel runs in a shell."""
+    """What GNU parallel may run, each text in a shell. Its options are many,
+    so each word that is not an option, up to the first :::, is taken as a
+    possible start of the command. Without a command, the arguments after :::
+    are the commands."""
     end = next((k for k, w in enumerate(args) if w.startswith(":::")), len(args))
+    start = 0
+    while start < end and args[start][:1] == "-":
+        w = args[start]
+        start += 1
+        if w == "--":
+            break
+        if w.startswith("--"):
+            takes = w[2:] in PARALLEL_LONG.split()
+        else:
+            at = next((k for k, ch in enumerate(w) if ch in PARALLEL_SHORT), 0)
+            takes = 0 < at == len(w) - 1
+        start += takes
+    if start >= end:
+        sources: list[list[str]] = []
+        for w in args[end:]:
+            if w.startswith(":::"):
+                sources += [[]] if w in (":::", ":::+") else []  # :::: names files
+                names = w not in (":::", ":::+")
+            elif not names:
+                sources[-1].append(w)
+        every = itertools.product(*sources) if sources else ()
+        return [" ".join(words) for words in itertools.islice(every, 256)]
     return [" ".join(args[k:end]) for k in range(end) if not args[k].startswith("-")]
 
 
@@ -132,7 +168,7 @@ def inner_command(argv: list[str]) -> str | None:
     shell's -c runs, or None."""
     name = name_of(argv)
     if name == "eval":
-        return " ".join(argv[1:])
+        return " ".join(argv[2:] if argv[1:2] == ["--"] else argv[1:])
     if name in SU:
         return su_command(argv)
     if name == "script":
@@ -144,11 +180,13 @@ def inner_command(argv: list[str]) -> str | None:
     if name not in SHELLS:
         return None
     run = keyword = False
+    word = None
     i = 1
     while i < len(argv):
         w = argv[i]
         i += 1
         if w in ("-", "--"):
+            word = argv[i] if i < len(argv) else None
             break
         if w.startswith("--"):
             key, eq, val = w.partition("=")
@@ -163,8 +201,9 @@ def inner_command(argv: list[str]) -> str | None:
                     keyword = keyword or argv[i : i + 1] == ["keyword"]
                     i += 1
         else:
-            return ("set -k\n" if keyword else "") + w if run else None
-    return None
+            word = w
+            break
+    return ("set -k\n" if keyword else "") + word if run and word else None
 
 
 def runs(argv: list[str], names: set[str], cwd: str, depth: int = 0) -> bool:
