@@ -64,9 +64,16 @@ The helper never does this itself. The `up-to-date` gate fetches the base and na
 
 ## Two machines
 
-A cloud session can judge and test a branch, and another machine merges it. In the cloud session, once the kit is installed: `python3 ~/.claude/skills/kit/check.py --cloud` checks it before anything is judged. The steps above are the same there; `gh pr` and `gh issue` do not work, and the helper reads the same facts with `gh api` by itself. Draft, ready and merge stay with the other machine: `merge` refuses where GitHub answers over REST only.
+A cloud session can judge, test and merge a branch, or another machine merges it. In the cloud session, once the kit is installed: `python3 ~/.claude/skills/kit/check.py --cloud` checks it before anything is judged. The steps above are the same there; `gh pr` and `gh issue` do not work, and the helper uses `gh api` for the same facts and changes by itself.
 
-After the passed record and the ended judge loop, both on the pushed head, run `export`. It puts both on a ref of their own on `origin` (`refs/pipelinekit/records/...`), never on the branch. On the other machine check out the branch, `git pull`, run `import`, then `merge`. `import` takes a record only when it is for this repository, this branch and this commit (or an earlier one with nothing but the base merged in since), whole, unchanged, from an account that can write to the repository, and not older than what is here; what it replaces is moved aside. Everything else ends on `Not imported: <reason>` and changes nothing: tell the user the reason, never copy the files by hand instead. The gates read an imported record like a local one and say where it came from.
+`merge` works there with every gate, and merges over REST tied to the checked commit. Everything under "What stays with the user" stays with the user. Never call the merge endpoint yourself: GitHub lets an admin merge through it past a branch rule, and only the helper reads the rules first. When the base moved, it checks every gate again. Two last lines need more than a report:
+
+- `Not merged: this session may not merge #N: ...`: nothing else was changed. Run `export` and tell the user to merge on another machine. Do not try another way.
+- `Merged ... But ... came onto <base> between the last check and the merge`: another session merged in the same moment. Read CI on the base (`green`) before anything else merges, and tell the user.
+
+A `Merges: ask first` that is only in the user-level file on the user's computer is not visible in a cloud session: when the user or the task asked for a question before the merge, ask.
+
+To merge on another machine: after the passed record and the ended judge loop, both on the pushed head, run `export`. It puts both on a ref of their own on `origin` (`refs/pipelinekit/records/...`), never on the branch. On the other machine check out the branch, `git pull`, run `import`, then `merge`. `import` takes a record only when it is for this repository, this branch and this commit (or an earlier one with nothing but the base merged in since), whole, unchanged, from an account that can write to the repository, and not older than what is here; what it replaces is moved aside. Everything else ends on `Not imported: <reason>` and changes nothing: tell the user the reason, never copy the files by hand instead. The gates read an imported record like a local one and say where it came from.
 
 ## The full test run
 

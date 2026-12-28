@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Review in the cloud</title>
-<meta name="description" content="A cloud session of Claude Code can take a change all the way to &quot;ready to merge&quot;: build it, run the judge loop, test it. Your computer then checks the records and merges. Without a cloud session nothing on this page is needed, and…"><style>
+<meta name="description" content="A cloud session of Claude Code can take a change all the way: build it, run the judge loop, test it and merge it. Or it stops before the merge, and your computer checks the records and merges. Without a cloud session nothing on this page…"><style>
 /* === Reset + variables === */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#install-the-kit-in-a-cloud-session">Install the kit in a cloud session</a></li>
+      <li class="lvl-2"><a href="#merge-in-the-cloud-session">Merge in the cloud session</a></li>
       <li class="lvl-2"><a href="#send-the-records-and-merge">Send the records and merge</a></li>
       <li class="lvl-2"><a href="#what-is-refused">What is refused</a></li>
       <li class="lvl-2"><a href="#what-a-record-proves">What a record proves</a></li>
@@ -630,7 +631,7 @@ footer {
     <header class="page-header">
       <span class="diataxis-chip diataxis-how-to">how-to</span>
       <h1>Review in the cloud</h1>
-      <p class="description">A cloud session of Claude Code can take a change all the way to &quot;ready to merge&quot;: build it, run the judge loop, test it. Your computer then checks the records and merges. Without a cloud session nothing on this page is needed, and…</p>
+      <p class="description">A cloud session of Claude Code can take a change all the way: build it, run the judge loop, test it and merge it. Or it stops before the merge, and your computer checks the records and merges. Without a cloud session nothing on this page…</p>
       <div class="page-meta"></div>
     </header>
 
@@ -646,9 +647,24 @@ python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </s
 
 <p>The last command is the check. Besides the usual <a href="self-check.html">self-check</a> it tests that the checkout has a remote and its whole history (a shallow clone cannot be compared with its base), that <code>gh api</code> answers about the repository with write access, and that <code>ship.py</code> and <code>loop.py</code> start. It exits 1 and names what to do when one of these is missing.</p>
 <p>Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with <code>--agents fallback</code> and read the skills' <code>SKILL.md</code> files by path. To have them from the start, put the first two commands into the setup script of the cloud environment.</p>
-<p><code>gh pr</code> and <code>gh issue</code> need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and read the same facts with <code>gh api</code>. Labels, comments, marking a pull request ready and merging stay with your computer: <code>ship.py merge</code> refuses in such a session. <code>ship.py status</code> works there; its <code>linked</code> gate fails, because the issues GitHub links to a pull request can be read over GraphQL only.</p>
+<p><code>gh pr</code> and <code>gh issue</code> need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and use <code>gh api</code> for the same facts and the same changes. Where <code>gh pr</code> works, nothing changes.</p>
+<h2 id="merge-in-the-cloud-session">Merge in the cloud session</h2>
+<p>With the judge loop ended and the test recorded on the pushed commit:</p>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span>merge
+</code></pre></div>
+
+<p>It checks <a href="shipping.html#the-merge-gates">every gate</a> it checks on your computer, and a fact it cannot read stops the merge. Then it merges through GitHub's REST API and names the commit that was checked, so GitHub refuses the merge when a newer commit was pushed meanwhile.</p>
+<p><strong>Two sessions, one base.</strong> The base is read once more right before the merge. When it moved since the gates were read, every gate is checked again; mostly the branch is then behind, and the merge stops until the base is merged in and the test ran again. GitHub's REST API cannot tie a merge to a commit of the base, so a gap of about a second is left between that read and the merge. The helper reads afterwards what the merge was made on. When something came in between, the last line says that the two were not tested together, and the exit code is 1: the merge stands, so read CI on the base before anything else merges. Only GitHub can close the gap: with the branch rule "Require branches to be up to date before merging" it refuses the second merge.</p>
+<p><strong>A session that may not merge</strong> ends on one line, <code>Not merged: this session may not merge #N: &lt;reason&gt;</code>, and changes nothing else: no label, no comment, no switch of branch. A draft it had marked ready is a draft again. <a href="#send-the-records-and-merge">Send the records</a> and merge on a machine that may.</p>
+<p><strong>What stays with you</strong> is the same as on your computer: releases, <code>Release files:</code> and <code>Release branches:</code>, <code>Merges: ask first</code>, required reviews, protected branches and pull requests somebody else opened. Three things are stricter here:</p>
+<ul>
+<li>GitHub lets an administrator's merge through its REST API past a rule of the branch, without a word. So the helper reads the rules and the protection of the base itself, and stops at one that is not met or that it cannot check (signed commits, code owners, resolved conversations, a merge queue).</li>
+<li>A cloud session often may not read the protection of a branch. The base then counts as one that requires a review, and you merge.</li>
+<li>An issue linked by hand in the sidebar of a pull request stops the merge: the REST API does not say which issue it is. Name it in the body instead.</li>
+</ul>
+<p>One thing the cloud cannot see: a <code>Merges: ask first</code> that is only in the <code>~/.claude/CLAUDE.md</code> or <code>CLAUDE.local.md</code> on your computer. Put the line in the project's <code>CLAUDE.md</code>, or set <code>PIPELINEKIT_MERGE=ask</code> in the variables of the cloud environment.</p>
 <h2 id="send-the-records-and-merge">Send the records and merge</h2>
-<p>In the cloud session, with the judge loop ended and the test recorded on the pushed commit:</p>
+<p>To merge on your computer instead: in the cloud session, with the judge loop ended and the test recorded on the pushed commit:</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span><span class="nb">export</span>
 </code></pre></div>
 

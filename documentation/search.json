@@ -2,7 +2,7 @@
   {
     "title": "Review in the cloud",
     "slug": "cloud",
-    "excerpt": "A cloud session of Claude Code can take a change all the way to \"ready to merge\": build it, run the judge loop, test it. Your computer then checks the records and merges. Without a cloud session…",
+    "excerpt": "A cloud session of Claude Code can take a change all the way: build it, run the judge loop, test it and merge it. Or it stops before the merge, and your computer checks the records and merges.…",
     "quadrant": "how-to"
   },
   {

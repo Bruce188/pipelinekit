@@ -1,6 +1,6 @@
 # Judge loop: a cloud session
 
-`SKILL.md` points here for a loop that runs in one place and merges in another.
+`SKILL.md` points here for a loop that runs in a cloud session.
 
 ## Before the loop
 
@@ -21,9 +21,12 @@ Every command of the loop is the same. The full test run of a commit is the CI
 run on it: push, then `ship.py green`. Run only the tests of the files you
 touch in the session. A question for the user cannot be asked while nobody
 watches: a loop that ends in `ask`, `blocked` or `spent` is exported as it is,
-and the user answers on the machine that merges (`accept`, `settle`).
+and the user answers on their machine (`accept`, `settle`).
 
-## Sending the records
+## Merging, or sending the records
+
+The cloud session can merge itself: `ship.py merge`, with every gate. To merge on
+another machine, or when it says that this session may not merge, send the records.
 
 Once the loop ended and the acceptance test is recorded, both on the pushed
 head: `python3 ~/.claude/skills/ship/ship.py export`. On the machine that

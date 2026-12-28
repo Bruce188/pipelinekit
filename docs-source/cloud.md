@@ -4,7 +4,7 @@ diataxis: how-to
 
 # Review in the cloud
 
-A cloud session of Claude Code can take a change all the way to "ready to merge": build it, run the judge loop, test it. Your computer then checks the records and merges. Without a cloud session nothing on this page is needed, and everything works as before.
+A cloud session of Claude Code can take a change all the way: build it, run the judge loop, test it and merge it. Or it stops before the merge, and your computer checks the records and merges. Without a cloud session nothing on this page is needed, and everything works as before.
 
 <!-- richness-exempt: a short how-to with commands and one table -->
 
@@ -22,11 +22,33 @@ The last command is the check. Besides the usual [self-check](self-check.html) i
 
 Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with `--agents fallback` and read the skills' `SKILL.md` files by path. To have them from the start, put the first two commands into the setup script of the cloud environment.
 
-`gh pr` and `gh issue` need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and read the same facts with `gh api`. Labels, comments, marking a pull request ready and merging stay with your computer: `ship.py merge` refuses in such a session. `ship.py status` works there; its `linked` gate fails, because the issues GitHub links to a pull request can be read over GraphQL only.
+`gh pr` and `gh issue` need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and use `gh api` for the same facts and the same changes. Where `gh pr` works, nothing changes.
+
+## Merge in the cloud session
+
+With the judge loop ended and the test recorded on the pushed commit:
+
+```bash
+python3 ~/.claude/skills/ship/ship.py merge
+```
+
+It checks [every gate](shipping.html#the-merge-gates) it checks on your computer, and a fact it cannot read stops the merge. Then it merges through GitHub's REST API and names the commit that was checked, so GitHub refuses the merge when a newer commit was pushed meanwhile.
+
+**Two sessions, one base.** The base is read once more right before the merge. When it moved since the gates were read, every gate is checked again; mostly the branch is then behind, and the merge stops until the base is merged in and the test ran again. GitHub's REST API cannot tie a merge to a commit of the base, so a gap of about a second is left between that read and the merge. The helper reads afterwards what the merge was made on. When something came in between, the last line says that the two were not tested together, and the exit code is 1: the merge stands, so read CI on the base before anything else merges. Only GitHub can close the gap: with the branch rule "Require branches to be up to date before merging" it refuses the second merge.
+
+**A session that may not merge** ends on one line, `Not merged: this session may not merge #N: <reason>`, and changes nothing else: no label, no comment, no switch of branch. A draft it had marked ready is a draft again. [Send the records](#send-the-records-and-merge) and merge on a machine that may.
+
+**What stays with you** is the same as on your computer: releases, `Release files:` and `Release branches:`, `Merges: ask first`, required reviews, protected branches and pull requests somebody else opened. Three things are stricter here:
+
+- GitHub lets an administrator's merge through its REST API past a rule of the branch, without a word. So the helper reads the rules and the protection of the base itself, and stops at one that is not met or that it cannot check (signed commits, code owners, resolved conversations, a merge queue).
+- A cloud session often may not read the protection of a branch. The base then counts as one that requires a review, and you merge.
+- An issue linked by hand in the sidebar of a pull request stops the merge: the REST API does not say which issue it is. Name it in the body instead.
+
+One thing the cloud cannot see: a `Merges: ask first` that is only in the `~/.claude/CLAUDE.md` or `CLAUDE.local.md` on your computer. Put the line in the project's `CLAUDE.md`, or set `PIPELINEKIT_MERGE=ask` in the variables of the cloud environment.
 
 ## Send the records and merge
 
-In the cloud session, with the judge loop ended and the test recorded on the pushed commit:
+To merge on your computer instead: in the cloud session, with the judge loop ended and the test recorded on the pushed commit:
 
 ```bash
 python3 ~/.claude/skills/ship/ship.py export
