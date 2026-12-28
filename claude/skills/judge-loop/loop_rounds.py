@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 
 import loop_green
@@ -85,7 +86,12 @@ def counted_results_ok(loop):
             )
 
 
+KEPT_ANSWER = re.compile(r"\.refused[0-9]+\.txt\Z")
+
+
 def move_stale(loop, n):
+    """Move the files of round n away; a refused answer stays, since an item held
+    from it may name its file."""
     stamp = utc_stamp()
     moved = 0
     for sub in ("judge", "judge/in"):
@@ -93,6 +99,8 @@ def move_stale(loop, n):
         if not folder.is_dir():
             continue
         for entry in sorted(os.listdir(folder)):
+            if KEPT_ANSWER.search(entry):
+                continue
             if entry.startswith(f"r{n}_") or entry == f"r{n}.diff":
                 target = loop.mkdir(f"judge/stale/{stamp}")
                 loop.move(loop.path(f"{sub}/{entry}"), target / entry)
