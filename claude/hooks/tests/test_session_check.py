@@ -191,7 +191,8 @@ def test_startup_reports_install_and_open_work_from_stdin(home, pipe_platform):
     assert message.splitlines() == [
         "pipelinekit: the quick check found 1 problem in this install. "
         "Run /kit for the report.",
-        "pipelinekit: 1 judge loop waits for you (loop.py status).",
+        "pipelinekit: 1 judge loop waits for you "
+        "(loop.py status --kind build --name 1-live).",
     ]
     assert "/kit" in context and "loop.py status" in context
     assert logged(home) == []
@@ -347,6 +348,21 @@ def test_slow_checker_is_dropped_without_a_word(home, pipe_platform):
 
 
 on_posix = pytest.mark.skipif(os.name != "posix", reason="needs POSIX signals")
+
+
+@on_posix
+def test_stop_during_project_root_ends_the_hook_before_the_count(home):
+    (home / "hooks" / "openwork.py").write_text(
+        "import signal\n"
+        "def checkout_root(start):\n"
+        "    signal.raise_signal(signal.SIGTERM)\n"
+        "def summary(start, deadline):\n"
+        "    raise AssertionError('count ran after stop')\n"
+    )
+    assert run(home, checker(), PIPELINEKIT_GARDEN="1", PIPELINEKIT_OPEN_WORK="1") == ""
+    (event,) = logged(home)
+    assert event["rule"] == "session-check.stopped"
+    assert "SIGTERM" in event["reason"]
 
 
 @on_posix

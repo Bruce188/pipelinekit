@@ -280,6 +280,19 @@ def test_record_without_a_pull_request_names_the_assumed_base(sb):
     assert "another base: ship.py record --base BRANCH" in done.stderr
 
 
+def test_record_explains_why_it_needs_a_login_even_before_a_pull_request(sb):
+    unshared(sb)
+    (sb.tmp / "bin" / "gh").write_text(
+        "#!/usr/bin/env python3\nimport sys\nsys.exit('not signed in')\n"
+    )
+    done = sb.ship("record", "--result", "pass", "--release", "no", "--base", "main")
+    assert done.returncode == 2 and done.stdout == ""
+    assert "gh pr view: not signed in" in done.stderr
+    assert "gh auth login" in done.stderr
+    assert "pull request" in done.stderr and "base" in done.stderr
+    assert not (sb.work / "docs" / "uat" / "feat-2-new.json").exists()
+
+
 def test_record_asks_for_no_new_test_when_the_base_cannot_be_checked(sb):
     unshared(sb)
     done = sb.ship("record", "--result", "pass", "--release", "no", "--base", "nope")

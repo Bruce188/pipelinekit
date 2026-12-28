@@ -125,11 +125,19 @@ def item(open_=True, settled=None):
     return {"open": open_, "settled": settled, "kind": "blocking"}
 
 
+BLOCKED = (
+    "pipelinekit: 1 judge loop waits for you "
+    "(loop.py status --kind build --name 1-live)"
+)
+
+
 def test_a_blocked_loop_gets_one_line(home, repo):
     loop(repo, "1-live", "build", "blocked")
+    loop(repo, "bad name", "plan", "ask")
     message, context = said(run(home, repo))
-    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert message == BLOCKED + "."
     assert "loop.py status" in context and "before" in context
+    assert "bad name" not in context
 
 
 def test_nothing_open_prints_nothing(home, repo):
@@ -199,8 +207,9 @@ def test_owner_items_questions_and_failed_ships_are_counted(home, repo):
     message, context = said(run(home, repo))
     assert message == (
         "pipelinekit: 1 judge loop waits for you, 4 items wait for your answer "
-        "(loop.py status, docs/loops/<name>/<kind>/questions.md); the last ship "
-        "round failed on 1 branch (docs/uat/<branch-slug>.json)."
+        "(loop.py status --kind <kind> --name <name>, "
+        "docs/loops/<name>/<kind>/questions.md); the last ship round failed on "
+        "1 branch (docs/uat/<branch-slug>.json)."
     )
     assert "4 items" in context and "ship.py status" in context
     assert "questions.md" in context and "docs/uat/<branch-slug>.json" in context
@@ -238,7 +247,7 @@ def test_a_kept_waiting_loop_is_on_hold_not_waiting_for_you(home, repo):
     message, context = said(run(home, repo))
     assert message == (
         "pipelinekit: 1 judge loop waits for you, 2 judge loops are on hold "
-        "(loop.py status)."
+        "(loop.py status --kind <kind> --name <name>)."
     )
     assert "not for the user" in context
 
@@ -286,7 +295,8 @@ def test_only_questions_without_a_reply_wait(home, repo):
     )
     loop(repo, "1-live", "plan", "open", questions=questions)
     message, _ = said(run(home, repo))
-    assert message.startswith("pipelinekit: 2 items wait for your answer")
+    assert message.startswith("pipelinekit: 3 items wait for your answer")
+    assert "loop.py status --kind plan --name 1-live" in message
 
 
 def test_a_record_with_an_odd_branch_does_not_hide_the_rest(home, repo):
@@ -296,7 +306,7 @@ def test_a_record_with_an_odd_branch_does_not_hide_the_rest(home, repo):
     record = {"branch": ["feat/1-live"], "rounds": [{"result": "fail"}]}
     (uat / "odd.json").write_text(json.dumps(record))
     message, _ = said(run(home, repo))
-    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert message == BLOCKED + "."
 
 
 def openwork():
@@ -328,7 +338,7 @@ def test_many_roles_and_rounds_are_counted_in_one_pass(repo):
     began = time.monotonic()
     found = openwork().summary(str(repo), began + 60)
     assert time.monotonic() - began < 10
-    assert found[0] == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert found[0] == BLOCKED + "."
 
 
 def test_a_past_deadline_stops_the_count(repo):
@@ -361,14 +371,28 @@ def test_a_count_cut_short_still_says_what_it_found(repo, monkeypatch):
     module = openwork()
     monkeypatch.setattr(module, "MAX_TOTAL", 1000)
     found = module.summary(str(repo))
-    assert found[0] == (
-        "pipelinekit: 1 judge loop waits for you (loop.py status); "
-        "the count stopped early, so more may wait."
-    )
+    assert found[0] == BLOCKED + "; the count stopped early, so more may wait."
+    assert "`--kind build --name 1-live`" in found[1]
     assert module.Budget.late
     monkeypatch.undo()
     module.summary(str(repo))
     assert not module.Budget.late
+
+
+def test_loop_is_named_when_time_runs_out_reading_questions(repo, monkeypatch):
+    loop(repo, "1-live", "build", "blocked", questions="Q: which?\n")
+    module = openwork()
+    read_text = module.read_text
+
+    def expire(path):
+        if path.endswith("questions.md"):
+            module.Budget.end = time.monotonic() - 1
+        return read_text(path)
+
+    monkeypatch.setattr(module, "read_text", expire)
+    message, context = module.summary(str(repo))
+    assert message == BLOCKED + "; the count stopped early, so more may wait."
+    assert "`--kind build --name 1-live`" in context
 
 
 def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
@@ -377,6 +401,30 @@ def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
     assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
     assert "ship.py status" in context and "loop.py" not in context
     assert "switch to the branch first" in context
+
+
+@pytest.mark.parametrize("with_rounds", [False, True])
+def test_combined_checks_count_without_a_local_release_branch(home, repo, with_rounds):
+    ship(repo, "feat/1-live", "fail")
+    uat = repo / "docs" / "uat"
+    path = uat / "combined-release-v1.json"
+    record = {"schema": 1, "release": "release/v1"}
+    if with_rounds:
+        record["rounds"] = [{"result": "pass"}, {"result": "fail"}]
+    else:
+        record["result"] = "fail"
+    path.write_text(json.dumps(record))
+    (uat / "other.json").write_text('{"release":"other","result":"fail"}')
+    message, context = said(run(home, repo))
+    assert "failed on 1 branch" in message
+    assert "combined" in message and "1 release" in message
+    assert "docs/uat/combined-" in context and "release/v1" not in context
+    if with_rounds:
+        record["rounds"].append({"result": "pass"})
+    else:
+        record["result"] = "pass"
+    path.write_text(json.dumps(record))
+    assert "combined" not in run(home, repo)
 
 
 @pytest.mark.parametrize("wait", [0, 0.125])
@@ -412,7 +460,7 @@ def test_a_named_pipe_does_not_hold_the_hook_up(home, repo):
     os.mkfifo(uat / "pipe.json")
     os.mkfifo(repo / "docs" / "loops" / "1-live" / "build" / "questions.md")
     message, _ = said(run(home, repo))
-    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert message == BLOCKED + "."
 
 
 def test_a_subfolder_of_the_checkout_finds_it(home, repo):
@@ -434,7 +482,7 @@ def test_install_problems_come_first(home, repo):
     message, context = said(run(home, repo))
     first, second = message.split("\n")
     assert first.startswith("pipelinekit: the quick check found 1 problem")
-    assert second == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert second == BLOCKED + "."
     assert "/kit" in context and "loop.py status" in context
 
 
@@ -472,6 +520,36 @@ def test_a_windows_junction_is_left_out(repo, monkeypatch):
     assert module.summary(str(repo)) is None
 
 
+def test_short_reads_keep_going_to_eof_and_charge_every_byte(repo, monkeypatch):
+    module = openwork()
+    path = loop(repo, "1-live", "build", "blocked") / "state.json"
+    data = json.dumps({"outcome": "blocked", "notes": "x" * 200_000}).encode()
+    path.write_bytes(data)
+    read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, size: read(fd, min(size, 4096)))
+    assert module.summary(str(repo))[0] == BLOCKED + "."
+    assert module.Budget.left == module.MAX_TOTAL - len(data)
+    assert module.read(path, len(data) - 1) is None
+    module.Budget.left = 4096
+    with pytest.raises(module.OutOfTime):
+        module.read(path, module.MAX_STATE)
+
+
+@pytest.mark.parametrize("suffix", ["", ".5", "e-2"])
+def test_long_json_numbers_are_bounded_without_pythons_digit_limit(repo, suffix):
+    module = openwork()
+    path = loop(repo, "big", "plan", "ask") / "state.json"
+    path.write_text('{"outcome":"ask","n":' + "9" * 10_000 + suffix + "}")
+    if hasattr(sys, "set_int_max_str_digits"):
+        previous = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(0)
+    try:
+        assert module.read_json(path, module.MAX_STATE) is None
+    finally:
+        if hasattr(sys, "set_int_max_str_digits"):
+            sys.set_int_max_str_digits(previous)
+
+
 def test_oversized_files_are_left_out_even_when_the_prefix_is_valid(repo):
     module = openwork()
     large = loop(repo, "large", "build", "blocked")
@@ -493,7 +571,10 @@ def test_oversized_files_are_left_out_even_when_the_prefix_is_valid(repo):
     ):
         path.write_bytes(path.read_bytes().ljust(limit + 1))
     message, _ = module.summary(str(repo))
-    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert message == (
+        "pipelinekit: 1 judge loop waits for you "
+        "(loop.py status --kind plan --name other)."
+    )
     assert not module.Budget.late
 
 
@@ -515,16 +596,51 @@ def test_switched_off_with_the_session_check(home, repo):
     assert p.stdout == ""
 
 
+def test_more_than_200_finished_loops_are_quiet(home, repo):
+    for i in range(201):
+        loop(repo, f"loop-{i}", "build", "done")
+    assert run(home, repo) == ""
+    assert logged(home) == []
+
+
 def test_more_loop_folders_than_it_reads_says_more_may_wait(repo, monkeypatch):
     for name in ("1-a", "2-b", "3-c"):
         loop(repo, name, "build", "blocked")
+    for i, name in enumerate(("2-b", "3-c", "1-a")):
+        os.utime(repo / "docs" / "loops" / name, (1000 + i * 10,) * 2)
     module = openwork()
     monkeypatch.setattr(module, "MAX_LOOPS", 2)
     found = module.summary(str(repo))
     assert found[0] == (
-        "pipelinekit: 2 judge loops wait for you (loop.py status); "
-        "the count stopped early, so more may wait."
+        "pipelinekit: 2 judge loops wait for you "
+        "(loop.py status --kind <kind> --name <name>); the count stopped early, "
+        "so more may wait."
     )
+    assert "2-b" not in found[1]
+    assert found[1].index("1-a") < found[1].index("3-c")
+    assert module.Budget.late
+
+
+def test_only_the_newest_ship_records_up_to_the_limit_are_read(repo, monkeypatch):
+    records = []
+    for i, branch in enumerate(("feat/2-gone", "feat/1-live", "feat/3-gone")):
+        ship(repo, branch, "fail")
+        path = repo / "docs" / "uat" / f"{branch.replace('/', '-')}.json"
+        os.utime(path, (1000 + i * 10,) * 2)
+        records.append(path)
+    module = openwork()
+    monkeypatch.setattr(module, "MAX_RECORDS", 2)
+    read_json = module.read_json
+    seen = []
+
+    def track(path, limit):
+        seen.append(Path(path))
+        return read_json(path, limit)
+
+    monkeypatch.setattr(module, "read_json", track)
+    message, _ = module.summary(str(repo))
+    assert seen == [records[2], records[1]]
+    assert "failed on 1 branch" in message and "more may wait" in message
     assert module.Budget.late
 
 
@@ -541,10 +657,7 @@ def test_a_record_too_big_to_parse_in_time_cuts_the_count_short(repo, monkeypatc
     module = openwork()
     monkeypatch.setattr(module, "PARSE_RATE", 1_000_000)
     found = module.summary(str(repo), time.monotonic() + 0.5)
-    assert found[0] == (
-        "pipelinekit: 1 judge loop waits for you (loop.py status); "
-        "the count stopped early, so more may wait."
-    )
+    assert found[0] == BLOCKED + "; the count stopped early, so more may wait."
     assert module.Budget.late
 
 
@@ -560,6 +673,11 @@ def judge_loop_modules():
 
 
 PARITY_QUESTIONS = (
+    "# Questions\nFirst line\nmore text\nQ: next?\n",
+    "A: yes\nQ: next?\n",
+    "Pick a port\nA: yes\nQ: next?\n",
+    "Pick a port\nLater: next time\n",
+    "Issue: #12\n",
     "Q: answered?\nA: yes\n",
     "- Q1: still open?\n- A1: pending <!-- asked in the next batch -->\n",
     "Q: filed?\nIssue: #12\n",
@@ -654,7 +772,7 @@ def test_wording_and_order_of_every_count(home, repo):
     message, context = said(run(home, repo))
     assert message == (
         "pipelinekit: 3 judge loops wait for you, 1 judge loop is on hold, "
-        "1 item waits for your answer (loop.py status, "
+        "1 item waits for your answer (loop.py status --kind <kind> --name <name>, "
         "docs/loops/<name>/<kind>/questions.md); the last ship round failed on "
         "2 branches (docs/uat/<branch-slug>.json)."
     )
@@ -707,6 +825,24 @@ def test_no_git_from_the_checkout_reached_through_a_link(home, repo, tmp_path):
     message, _ = said(run(home, repo, PATH=f"{alias / 'bin'}{os.pathsep}{real}"))
     assert not marker.exists()
     assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
+
+
+def test_branch_listing_pins_git_settings_and_turns_off_prompts(repo, monkeypatch):
+    module = openwork()
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+
+    def listing(args, **kwargs):
+        assert args[1 : args.index("for-each-ref")] == [
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.pager=cat",
+        ]
+        assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        return SimpleNamespace(returncode=0, stdout=b"feat/1-live\n")
+
+    monkeypatch.setattr(subprocess, "run", listing)
+    assert module.branches(str(repo)) == {"feat/1-live"}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs a shell script as a command")

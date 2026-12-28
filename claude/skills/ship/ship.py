@@ -829,7 +829,18 @@ def main(argv=None):
             word = "merged" if args.cmd == "merge" else "combined"
             print(f"Not {word}: {str(exc).rstrip('.')}.")
             return EXIT_TOOL
-        print(f"ship: {exc}", file=sys.stdout if quiet else sys.stderr)
+        message = str(exc)
+        if (
+            args.cmd == "record"
+            and args.result == "pass"
+            and message.startswith("gh pr view:")
+        ):
+            message += (
+                "\nRecording a pass needs a GitHub login to check for a pull "
+                "request. Its target branch overrides --base. "
+                "If signed out, run gh auth login."
+            )
+        print(f"ship: {message}", file=sys.stdout if quiet else sys.stderr)
         return 0 if quiet else EXIT_TOOL
 
 

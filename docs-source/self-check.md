@@ -29,13 +29,19 @@ The `session-check.py` hook runs `check.py --quick` only on `startup`. It takes 
 pipelinekit: the quick check found 2 problems in this install. Run /kit for the report.
 ```
 
-After that check, when something waits in the checkout, one more line counts it. Claude gets the same counts, with a `loop.py status --kind <kind> --name <name>` for each loop counted, and is told to open the loop files only when you ask:
+After that check, one more line reports any open work in the checkout. For one loop it gives the status command with the kind and name filled in.
 
 ```text
-pipelinekit: 1 judge loop waits for you (loop.py status).
+pipelinekit: 1 judge loop waits for you (loop.py status --kind build --name 1-live).
 ```
 
-Each count clears by its own step: a loop that stopped for you with `loop.py accept`, `abandon` or `resume`; a loop on hold once its judges or the usage reset let it go on; an item waiting for your answer with an `A:` reply, a `Later:` or an `Issue: #N` line under its `Q:` in `questions.md`, or an `answered:` row in `changes.md`; a failed ship round with a passing one, or by deleting the branch. `PIPELINEKIT_OPEN_WORK=0` turns this line off and leaves the install check on.
+For several loops the line shows `loop.py status --kind <kind> --name <name>`. Claude gets the same counts and up to ten checked loop names and kinds, with instructions to open loop files only when you ask.
+
+The hook reads up to 200 loop folders and 200 ship records, newest first by modification time. If it finds work but stops early, the line says more may wait. Set `PIPELINEKIT_OPEN_WORK=0` to turn off this line and leave the install check on.
+
+- A loop that stopped for you clears with `loop.py accept`, `abandon` or `resume`. A loop on hold can continue once its judges are available or its usage limit resets.
+- In `questions.md`, text before the first `Q:` counts as one question, ignoring headings and blank lines. An `A:` reply, a `Later:` line or an `Issue: #N` line settles a question. An `answered:` row in `changes.md` clears an owner item.
+- A failed ship round clears with a passing one or when you delete the local branch. A failed combined release check counts separately until a check passes, even if the release branch exists only on the remote.
 
 Two settings keep the hook from running at all, and `/kit` warns about both: a SessionStart entry of `session-check.py` whose type is no longer `command` or whose timeout is no longer 5 seconds (the installer writes the entry again), and `disableAllHooks`, which switches off every hook, the kit's guards included (the installer leaves it, so remove it from `settings.json` yourself).
 

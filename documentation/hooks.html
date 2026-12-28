@@ -673,7 +673,7 @@ footer {
 <tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code>, <code>resume</code></td>
-<td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="skills.html#gardening-a-project"><code>/garden</code> reminder</a>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, <code>loop.py wait</code>), the items waiting for your answer (open <code>owner:</code> items, unanswered <code>Q:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>); a count that runs out of time says what it found so far and that more may wait; <code>PIPELINEKIT_OPEN_WORK=0</code> turns that line off. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it all off</td>
+<td>On startup, a quick self-check and the <a href="skills.html#gardening-a-project"><code>/garden</code> reminder</a>. A healthy install stays silent. Problems get a line naming <code>/kit</code>. When something waits in the checkout, <code>openwork.py</code> <a href="self-check.html#when-a-session-starts">counts</a> judge loops that stopped for you, loops on hold (<code>loop.py wait</code>), open <code>owner:</code> items and unanswered questions in <code>questions.md</code>, failed ship rounds and failed combined release checks. <code>PIPELINEKIT_OPEN_WORK=0</code> turns that line off. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it all off</td>
 </tr>
 </tbody>
 </table>
@@ -977,7 +977,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>session-check.late</code></td>
 <td><code>session-check</code></td>
 <td>warn</td>
-<td>The open-work count was cut short (out of time, too much to read, or more loop folders or ship records than it reads); its line said what it found and that more may wait</td>
+<td>The hook reported a partial count and said more may wait, or the checkout stopped responding while an install warning was ready. Reaching the folder or record limit alone logs nothing when the count found no work</td>
 </tr>
 <tr>
 <td><code>session-check.stopped</code></td>

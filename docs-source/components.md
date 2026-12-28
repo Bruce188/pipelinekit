@@ -50,6 +50,8 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 </script>
 </div>
 
+At startup, `session-check.py` uses `openwork.py` to [count open work](self-check.html#when-a-session-starts). The note for Claude includes the kind and folder name of up to ten counted loops. The hook checks each name against the judge loop's naming rules. It never quotes the contents of the files it reads.
+
 ## Pages
 
 | Page | What it covers |

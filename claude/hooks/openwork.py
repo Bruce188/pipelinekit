@@ -12,19 +12,24 @@ checkout the session starts in for:
 - items that wait for the owner's answer, in loops not yet finished: an open
   item whose latest row in changes.md, from the last round that read for its
   role up to the last counted round (judge-loop's counting_rows), is an
-  `owner:` row (judge-loop's owner_keys), and a `Q:`
-  entry in questions.md with no reply: no `A:` line that is a real answer, no
-  `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
-  repeated in both files counts once;
+  `owner:` row (judge-loop's owner_keys), and an entry in questions.md with
+  no reply. Non-heading text before the first `Q:` counts as one entry.
+  A real answer on an `A:` line, a `Later:` or an `Issue: #N` line settles
+  the entry (judge-loop's question_entries). A question repeated in both
+  files counts once;
 - branches whose last ship round failed: a test record,
   docs/uat/<branch-slug>.json (the branch name with / as -), whose last round
   has result fail, for a branch that still exists here (every such record when
   git cannot list the branches, none if the listing runs out of time).
+  A failed combined check in docs/uat/combined-<release-slug>.json counts
+  separately, even when the release branch exists only on the remote.
 
-What it returns holds counts and fixed text only, never text from those files.
-It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
-a size limit and MAX_TOTAL bytes in all; links, junctions, anything that is not
-a plain file and a file it cannot read are left out. Past the deadline
+The note for Claude lists up to MAX_NAMED checked loop folder names and kinds.
+The user sees the name and kind when only one loop counts. No text from the
+files is quoted. It reads up to MAX_LOOPS loop folders and MAX_RECORDS ship
+records, newest modification time first. Each file has a size limit and the
+total is bounded by MAX_TOTAL. It skips links, junctions and files that are
+unreadable or not plain files. Past the deadline
 summary() is given, past MAX_TOTAL, or with more loop folders or records than
 it reads, it reports what it counted, saying more may wait, and sets
 Budget.late; a deadline that has passed before it starts raises OutOfTime.
@@ -33,7 +38,7 @@ Stdlib only.
 
 from __future__ import annotations
 
-import itertools
+import heapq
 import json
 import os
 import re
@@ -129,23 +134,40 @@ def read(path, limit):
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        data = os.read(fd, min(limit, Budget.left) + 1)
+        data = bytearray()
+        while len(data) <= limit:
+            in_time()
+            chunk = os.read(fd, min(65536, limit + 1 - len(data), Budget.left + 1))
+            if not chunk:
+                break
+            Budget.left -= len(chunk)
+            if Budget.left < 0:
+                raise OutOfTime("too much to read")
+            data.extend(chunk)
     except OSError:
         return None
     finally:
         os.close(fd)
-    Budget.left -= len(data)
-    if Budget.left < 0:
-        raise OutOfTime("too much to read")
-    return data if len(data) <= limit else None
+    return bytes(data) if len(data) <= limit else None
+
+
+def parse_number(text):
+    """Bound conversion even on Python without an integer digit limit."""
+    if len(text) > 640:  # Python's smallest configurable integer digit limit
+        raise ValueError("number too long")
+    return int(text) if text.lstrip("-").isdigit() else float(text)
 
 
 def read_json(path, limit):
     data = read(path, limit)
-    if data and time.monotonic() + len(data) / PARSE_RATE > Budget.end:
+    if not data:
+        return None
+    if time.monotonic() + len(data) / PARSE_RATE > Budget.end:
         raise OutOfTime("no time to parse")
     try:
-        value = json.loads(data.decode("utf-8")) if data else None
+        value = json.loads(
+            data.decode("utf-8"), parse_int=parse_number, parse_float=parse_number
+        )
     except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
@@ -163,29 +185,39 @@ def real_dir(path):
         return False
 
 
-def entries(folder, limit):
-    """Up to limit entries of a folder that is not a link; when it holds more,
-    the rest go uncounted and Budget.late is set."""
+def entries(folder, limit, matches, file_type):
+    """Keep only the newest matching entries, with the name breaking ties."""
     if not real_dir(folder):
         return []
-    try:
+
+    def candidates():
         with os.scandir(folder) as it:
-            found = list(itertools.islice(it, limit + 1))
+            for entry in it:
+                in_time()
+                if not matches(entry.name):
+                    continue
+                try:
+                    info = os.lstat(entry.path)
+                except OSError:
+                    continue
+                if plain(info, file_type):
+                    yield info.st_mtime_ns, entry.name, entry
+
+    try:
+        found = heapq.nlargest(limit + 1, candidates())
     except OSError:
         return []
     if len(found) > limit:
         Budget.late = True
-    return found[:limit]
+    return [entry for _, _, entry in found[:limit]]
 
 
 def loop_folders(root):
     folder = os.path.join(root, "docs", "loops")
     if not real_dir(os.path.join(root, "docs")):
         return
-    for entry in entries(folder, MAX_LOOPS):
+    for entry in entries(folder, MAX_LOOPS, NAME.fullmatch, stat.S_ISDIR):
         in_time()
-        if not NAME.fullmatch(entry.name) or not real_dir(entry.path):
-            continue
         for kind in KINDS:
             path = os.path.join(entry.path, kind)
             if real_dir(path):
@@ -266,9 +298,10 @@ def waiting_items(folder, st):
             continue
         if q := Q_LINE.fullmatch(line):
             open_questions.append([q[1].strip(), False, False])
-        elif not open_questions:
-            continue  # text before the first Q: is no question of its own here
-        elif SETTLED_LINE.fullmatch(line):
+            continue
+        if not open_questions:
+            open_questions.append([line, False, False])
+        if SETTLED_LINE.fullmatch(line):
             open_questions[-1][1] = True  # a Later: or Issue: line settles it
         elif a := A_LINE.fullmatch(line):
             value = " ".join(COMMENT.sub("", a[1]).split())
@@ -300,10 +333,12 @@ def loops(root, tally, named):
             tally["waiting"] += 1
         elif isinstance(st.get("waiting"), dict) and st["waiting"]:
             tally["held"] += 1
-        tally["answers"] += waiting_items(folder, st)
-        if sum(tally.values()) > before:
-            name = os.path.basename(os.path.dirname(folder))
-            named.append((os.path.basename(folder), name))
+        try:
+            tally["answers"] += waiting_items(folder, st)
+        finally:
+            if sum(tally.values()) > before:
+                name = os.path.basename(os.path.dirname(folder))
+                named.append((os.path.basename(folder), name))
 
 
 def spellings(path):
@@ -365,27 +400,38 @@ def branches(root):
     return set(p.stdout.decode("utf-8", "replace").splitlines())
 
 
-def failed_ships(root):
-    """Branches here whose last ship round failed."""
+def failed_ships(root, tally):
+    """Count failed branch rounds and failed combined release checks."""
     folder = os.path.join(root, "docs", "uat")
     if not real_dir(os.path.join(root, "docs")):
-        return 0
+        return
     found = []
-    for entry in entries(folder, MAX_RECORDS):
-        if not entry.name.endswith(".json"):
-            continue
+    for entry in entries(
+        folder, MAX_RECORDS, lambda n: n.endswith(".json"), stat.S_ISREG
+    ):
         data = read_json(entry.path, MAX_RECORD)
-        rounds = data.get("rounds") if data else None
+        if not data:
+            continue
+        release = data.get("release")
+        combined = (
+            entry.name.startswith("combined-")
+            and isinstance(release, str)
+            and bool(release)
+        )
+        # ship.py combined writes just the latest result at the top level.
+        rounds = data.get("rounds", [data] if combined else None)
         if not isinstance(rounds, list) or not rounds:
             continue
-        last, branch = rounds[-1], data.get("branch")
-        failed = isinstance(last, dict) and last.get("result") == "fail"
-        if failed and isinstance(branch, str):
-            found.append(branch)
-    if not found:
-        return 0
-    here = branches(root)
-    return sum(1 for b in found if here is None or b in here)
+        last = rounds[-1]
+        if not isinstance(last, dict) or last.get("result") != "fail":
+            continue
+        if combined:
+            tally["combined"] += 1
+        elif isinstance(data.get("branch"), str):
+            found.append(data["branch"])
+    if found:
+        here = branches(root)
+        tally["failed"] = sum(1 for b in found if here is None or b in here)
 
 
 def count(n, word, plural=None):
@@ -408,7 +454,7 @@ def summary(start, deadline=None):
     tally, named = Counter(), []
     try:
         loops(root, tally, named)
-        tally["failed"] = failed_ships(root)
+        failed_ships(root, tally)
     except OutOfTime:
         Budget.late = True  # report what was counted rather than nothing
     waiting, held, answers, failed = (
@@ -426,14 +472,21 @@ def summary(start, deadline=None):
         word = verb(answers, "waits", "wait")
         loop_parts.append(f"{count(answers, 'item')} {word} for your answer")
     if loop_parts:
-        where = "loop.py status"
+        kind, name = named[0] if len(named) == 1 else ("<kind>", "<name>")
+        where = f"loop.py status --kind {kind} --name {name}"
         if answers:
-            where += ", docs/loops/<name>/<kind>/questions.md"
+            where += f", docs/loops/{name}/{kind}/questions.md"
         parts.append(", ".join(loop_parts) + f" ({where})")
     if failed:
         branch = count(failed, "branch", "branches")
         parts.append(
             f"the last ship round failed on {branch} (docs/uat/<branch-slug>.json)"
+        )
+    if tally["combined"]:
+        releases = count(tally["combined"], "release")
+        parts.append(
+            f"the last combined check failed for {releases} "
+            "(docs/uat/combined-<release-slug>.json)"
         )
     if not parts:
         return None

@@ -15,9 +15,10 @@ counts as a startup.
 
 On startup, after the install check, openwork.py counts what waits in the
 checkout the session starts in: judge loops that stopped for the owner, loops
-on hold, items that wait for the owner's answer and branches whose last ship
-round failed. Those counts add one more line, after any install problem. The
-count gets 4 seconds from process start. With an install warning ready, the
+on hold, items that wait for the owner's answer, branches whose last ship
+round failed and releases whose last combined check failed. Those counts add
+one more line after any install problem. The count gets 4 seconds from
+process start. With an install warning ready, the
 main thread can print it even if the checkout stops responding. A count that
 runs out of time reports what it counted so far and says more may wait
 (logged as a warning, `session-check.late`). A failed count is dropped.
@@ -302,8 +303,8 @@ class Out:
 def open_work(out, data, deadline):
     """Add openwork.summary() for the folder the session starts in, by deadline.
 
-    A failure adds nothing and goes to the event log as an error; a count cut
-    short goes there as a warning, as its line already says so.
+    A failure adds nothing and goes to the event log as an error. A count cut
+    short gets a warning only when there is a partial result to report.
     """
     if os.environ.get("PIPELINEKIT_OPEN_WORK") == "0":
         return
@@ -314,7 +315,7 @@ def open_work(out, data, deadline):
         cwd = data.get("cwd")
         start = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         work = openwork.summary(start, deadline)
-        if openwork.Budget.late:
+        if work and openwork.Budget.late:
             reason = "open work: cut short, more may wait"
             record("session-check.late", reason, data, kind="warn")
     except Stopped:
@@ -348,6 +349,8 @@ def project_root(start):
         import openwork
 
         return openwork.checkout_root(start) or os.path.abspath(start)
+    except Stopped:
+        raise
     except Exception:
         return os.path.abspath(start)
 
