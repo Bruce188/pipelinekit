@@ -841,7 +841,9 @@ def probe(c: Check) -> None:
             f.write("updated some stuff\n")
 
         def git_hook(rel: str, args: list[str], stdin: str = "", rule: str = "") -> str:
-            rc, _, err = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
+            # A rule is looked for in the report, which is read as UTF-8.
+            at = dict(env, PYTHONIOENCODING="utf-8") if rule else env
+            rc, _, err = run([c.path(rel), *args], stdin=stdin, env=at, cwd=repo)
             if rc and rule and f"[{rule}]" not in err:
                 return f"reject without [{rule}]"
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
