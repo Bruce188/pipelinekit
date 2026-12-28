@@ -11,12 +11,12 @@ The workflow `.github/workflows/ci.yml` runs on GitHub's runners. Repository var
 | Job | Runner without a variable | Variable |
 |-----|---------------------------|----------|
 | `lint`, `install-smoke`, `shell tests (installer, ubuntu)`, `shell tests (docs-writer, ubuntu)`, `report` | `ubuntu-latest` | `CI_RUNNER` |
-| `python tests (ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
+| `python tests (ship and hooks, ubuntu)`, `python tests (kit and judge loop, ubuntu)` | `ubuntu-latest` | `CI_RUNNER_LARGE` |
 | `python tests (macos)`, `shell tests (macos)` | `macos-latest` | `CI_RUNNER_MACOS` |
 
 Each variable changes its own jobs only. A pull request from a fork runs on GitHub's runners whatever the variables say.
 
-`python tests` starts one worker per core of the runner it gets, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`). Python packages and the Playwright browser are pinned in `tests/requirements.txt` and cached with the official actions, which Blacksmith speeds up without changes.
+Each `python tests` job starts one worker per core of the runner it gets, so an 8 vCPU label runs 8 workers. The shell tests of a job run at the same time (`tests/side-by-side.sh`). Python packages and the Playwright browser are pinned in `tests/requirements.txt` and cached with the official actions, which Blacksmith speeds up without changes.
 
 > A run takes two macOS jobs, because GitHub runs at most five of an account at once.
 
@@ -38,6 +38,8 @@ Blacksmith gives an organization 3,000 free minutes a month, counted in minutes 
 | 4 vCPU Linux | 2x | 1,500 |
 | 8 vCPU Linux | 4x | 750 |
 | 6 vCPU macOS | 20x | 150 |
+
+A full run with the recommended labels should use about 17 of them: about 5 for the small jobs and about 12 for the two `python tests` jobs on 8 vCPU. The free minutes then cover about 175 full runs a month. This is an estimate from the times on GitHub's runners with 4 cores, so check it against Blacksmith's usage page after the first runs. macOS on Blacksmith would change that: 10 minutes on the 6 vCPU runner already count 200, so the free minutes cover about 15 runs.
 
 Use above the free minutes is billed. Prices and factors change, so compare them with [Blacksmith's documentation](https://docs.blacksmith.sh/blacksmith-runners/overview.md) first.
 
