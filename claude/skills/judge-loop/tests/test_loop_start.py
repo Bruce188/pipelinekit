@@ -524,16 +524,23 @@ def develop(sb):
     sb.git("push", "-q", "origin", "main:develop")
 
 
+def github_origin(sb):
+    sb.git("remote", "set-url", "origin", "https://github.com/o/r.git")
+
+
 def gh_develop(sb):
     develop(sb)
+    sb.git("remote", "add", "upstream", "git@github.com:o/r.git")
     sb.fake_gh('{"baseRefName": "develop"}')
 
 
 def gh_fails(sb):
+    github_origin(sb)
     sb.fake_gh(code=1, err="something went wrong")
 
 
 def no_pull_request(sb):
+    github_origin(sb)
     sb.fake_gh(code=1, err="no pull requests found for branch")
 
 
@@ -599,6 +606,7 @@ GH_NOTES = [
 
 @pytest.mark.parametrize("how, setup, why", GH_NOTES, ids=[g[0] for g in GH_NOTES])
 def test_gh_that_gives_no_base_says_so(sb, how, setup, why):
+    github_origin(sb)
     setup(sb)
     run = sb.start_build()
     assert f"note: gh pr view {why}, so the pull request does not set the base" in (
@@ -608,6 +616,7 @@ def test_gh_that_gives_no_base_says_so(sb, how, setup, why):
 
 
 def not_github(sb):
+    github_origin(sb)
     sb.fake_gh(
         code=1,
         err="none of the git remotes configured for this repository point to a "
@@ -622,16 +631,40 @@ def test_gh_that_answers_gives_no_note(sb, setup):
     assert not [line for line in run.lines if "gh pr view" in line], run
 
 
-def test_no_remote_leaves_gh_alone(sb):
-    only_local("main")(sb)
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        "./github.com/o/r.git",
+        "file:///github.com/o/r.git",
+        "https://gitlab.example/github.com/r.git",
+        "ssh://github.com@git.example/o/r.git",
+        "git@github.com.example:o/r.git",
+    ],
+)
+def test_no_github_remote_leaves_gh_alone(sb, url):
+    sb.mp.delenv("GH_HOST", raising=False)
+    if url is None:
+        only_local("main")(sb)
+    else:
+        sb.git("remote", "set-url", "origin", url)
     ran = sb.bin / "gh-ran"
-    sb.fake_gh('{"baseRefName": "develop"}')
+    sb.fake_gh()
     (sb.bin / "gh").write_text(f"#!/bin/sh\n: > '{ran}'\nexit 1\n")
     run = sb.start_build()
     assert run.code == 0, run
-    assert not ran.exists(), "gh ran in a repository without a remote"
+    assert not ran.exists(), "gh ran in a repository without a GitHub remote"
     assert not [line for line in run.lines if "gh pr view" in line], run
     assert sb.state()["base"] == "main"
+
+
+def test_github_enterprise_remote_sets_the_base(sb):
+    sb.mp.setenv("GH_HOST", "git.example")
+    develop(sb)
+    sb.git("remote", "set-url", "origin", "ssh://git@git.example:2222/o/r.git")
+    sb.fake_gh('{"baseRefName": "develop"}')
+    sb.start_build()
+    assert sb.state()["base_source"] == "the pull request"
 
 
 BASES = [
@@ -661,7 +694,7 @@ BASES = [
     ),
     (
         "no gh",
-        lambda sb: None,
+        github_origin,
         (),
         "main",
         "the default name main",

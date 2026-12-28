@@ -11,6 +11,7 @@ import stat
 import subprocess
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import loop_state
 from loop_budget import *
@@ -297,15 +298,35 @@ def plain_base(ctx, value):
 GH_NO_PULL_REQUEST = ("no pull requests found", "known GitHub host")
 
 
-def gh_base(ctx):
-    """The base branch of the pull request; None, with a note when gh misbehaved.
+def has_github_remote(ctx):
+    """Check all remote URLs locally, after Git's URL rewrites."""
+    hosts = {"github.com", "ssh.github.com", os.environ.get("GH_HOST", "").lower()}
+    for line in ctx.git.out("remote", "-v").splitlines():
+        # Git prints name<TAB>url (fetch) or name<TAB>url (push).
+        url = line.partition("\t")[2].partition(" ")[0]
+        if "://" in url:
+            try:
+                parts = urlsplit(url)
+            except ValueError:
+                continue
+            if parts.scheme not in ("http", "https", "ssh", "git"):
+                continue
+            host = parts.hostname
+        else:
+            # scp-style SSH: [user@]host:path
+            match = re.match(r"(?:[^@/:]+@)?([^/:]+):", url)
+            host = match[1].lower() if match else None
+        if host in hosts:
+            return True
+    return False
 
-    Without a remote there is no pull request, so gh is not asked.
-    """
+
+def gh_base(ctx):
+    """The pull request's base branch, or None without a GitHub remote or PR."""
     if not ctx.branch or not ctx.has_remote:
         return None
     gh = shutil.which("gh")
-    if not gh:
+    if not gh or not has_github_remote(ctx):
         return None
     try:
         proc = subprocess.run(
