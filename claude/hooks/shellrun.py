@@ -1,7 +1,7 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
-`bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, and what
-git runs itself for `git rebase --exec`, `git bisect run` and `git submodule
-foreach`.
+`bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
+the line writes to the stdin of a shell, and what git runs itself for `git
+rebase --exec`, `git bisect run` and `git submodule foreach`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -24,6 +24,7 @@ from shellwords import (  # noqa: E402
     SHELLS,
     SU,
     Command,
+    Filled,
     ParseError,
     expand,
     fill,
@@ -32,6 +33,8 @@ from shellwords import (  # noqa: E402
     pick,
     pipelines,
     rejoin,
+    runtime,
+    shown_by,
 )
 
 SU_VALUE = "command session-command user group supp-group shell whitelist-environment"
@@ -144,11 +147,11 @@ PARALLEL_LONG = (
 PARALLEL_FILL = r"\{(?:\d*(?:\.|/\.|//?)?|[#%]|=.*?=)\}"
 
 
-def parallel_commands(args: list[str]) -> list[str]:
+def parallel_commands(args: list[str], fed: str) -> list[str]:
     """What GNU parallel may run, each text in a shell. Its options are many,
     so each word that is not an option, up to the first :::, is taken as a
     possible start of the command. Without a command, the arguments after :::
-    are the commands."""
+    or the lines on stdin are the commands."""
     end = next((k for k, w in enumerate(args) if w.startswith(":::")), len(args))
     start, sure, adds, repl = 0, True, True, PARALLEL_FILL
     while start < end and args[start][:1] == "-":
@@ -169,6 +172,8 @@ def parallel_commands(args: list[str]) -> list[str]:
             adds = adds and not (at and w[at] in "nN" and val == "0")
         start += takes
     if start >= end:
+        if end == len(args):
+            return [fed] if fed else []
         sources: list[list[str]] = []
         for w in args[end:]:
             if w.startswith(":::"):
@@ -189,9 +194,23 @@ def parallel_commands(args: list[str]) -> list[str]:
     return out
 
 
-def shell_code(argv: list[str]) -> str | None:
-    """The text a shell's -c runs, or None."""
-    run = keyword = False
+STDIN_FILE = re.compile(r"/dev/stdin|/dev/fd/\d+|/proc/self/fd/\d+")
+
+
+def code_file(path: str, fed: str) -> str | None:
+    """The code in a file that a shell or `source` reads, when the line itself
+    writes it: stdin by name, or <(echo ...)."""
+    if STDIN_FILE.fullmatch(path):
+        return fed or None
+    if path.startswith("<(") and runtime(path) == 0:
+        return shown_by(path[2:-1]) or None
+    return None
+
+
+def shell_code(argv: list[str], fed: str) -> str | None:
+    """The code a shell runs: the text of -c, or what the line writes to its
+    stdin when it names no script."""
+    run = keyword = stdin = False
     word = None
     i = 1
     while i < len(argv):
@@ -208,6 +227,7 @@ def shell_code(argv: list[str]) -> str | None:
         elif w[:1] in "-+" and len(w) > 1:
             for ch in w[1:]:
                 run = run or ch == "c"
+                stdin = stdin or ch == "s"
                 keyword = keyword or (ch == "k" and w[0] == "-")
                 if ch in "oO":
                     keyword = keyword or argv[i : i + 1] == ["keyword"]
@@ -216,25 +236,37 @@ def shell_code(argv: list[str]) -> str | None:
             word = w
             break
     if not run:
-        return None
-    return joined(["set -k", word], "\n") if word and keyword else word
+        word = fed if stdin or word is None else code_file(word, fed)
+    return joined(["set -k", word], "\n") if word and keyword else word or None
 
 
 def inner_command(argv: list[str]) -> str | None:
     """The command text that eval, su, script -c, find -exec, parallel or a
-    shell's -c runs, or None."""
+    shell runs, or None. What the line writes to its stdin goes with it."""
+    fed = getattr(argv, "fed", "")
+    text = command_text(argv, fed)
+    if text is None or not fed:
+        return text
+    out = Filled(text)
+    out.repl, out.fed = getattr(text, "repl", ""), "" if text == fed else fed
+    return out
+
+
+def command_text(argv: list[str], fed: str) -> str | None:
     name = name_of(argv)
+    args = argv[2:] if argv[1:2] == ["--"] else argv[1:]
     if name == "eval":
-        return joined(argv[2:] if argv[1:2] == ["--"] else argv[1:])
-    if name in SU:
-        return su_command(argv)
-    if name == "script":
-        return script_command(argv[1:])
+        return joined(args)
+    if name in ("source", "."):
+        return code_file(args[0], fed) if args else None
+    if name in SU or name == "script":  # without a command: a shell
+        text = su_command(argv) if name in SU else script_command(argv[1:])
+        return fed or None if text is None else text
     if name == "find":
         return joined([rejoin(c) for c in find_commands(argv[1:])], "\n") or None
     if name == "parallel":
-        return joined(parallel_commands(argv[1:]), "\n") or None
-    return shell_code(argv) if name in SHELLS else None
+        return joined(parallel_commands(argv[1:], fed), "\n") or None
+    return shell_code(argv, fed) if name in SHELLS else None
 
 
 def runs(argv: list[str], names: set[str], cwd: str, depth: int = 0) -> bool:

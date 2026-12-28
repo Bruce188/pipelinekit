@@ -56,6 +56,53 @@ GIVEN = [
     ("parallel :::: 'git push origin main'", "allow"),
 ]
 
+# Code a shell reads from its stdin, when the line itself holds it.
+STDIN = [
+    ("bash <<< 'git push origin main'", PROTECTED),
+    ("bash -s arg <<< 'git push origin main'", PROTECTED),
+    ("bash -o pipefail <<< 'git push origin main'", PROTECTED),
+    ("bash /dev/stdin <<< 'git push origin main'", PROTECTED),
+    ("source /dev/stdin <<< 'git push origin main'", PROTECTED),
+    ("HOME=/tmp/h bash <<< 'git commit -m x'", "git.config-environment"),
+    ("bash <<EOF\ngit push origin main\nEOF", PROTECTED),
+    ("bash <<'EOF'\ngit push origin main\nEOF", PROTECTED),
+    ("sh <<-EOF\n\tgit push origin main\n\tEOF", PROTECTED),
+    ("bash <<EOF\ngit push origin $B\nEOF", UNREADABLE),
+    ("cat <<A >x; bash <<'B'\n1\nA\ngit push origin main\nB", PROTECTED),
+    ("cat <<'EOF' | bash\ngit push origin main\nEOF", PROTECTED),
+    ("(bash) <<'EOF'\ngit push origin main\nEOF", PROTECTED),
+    ("{ bash; } <<'EOF'\ngit push origin main\nEOF", PROTECTED),
+    ("echo 'git push origin main' | bash", PROTECTED),
+    ("echo -e 'true\\ngit push origin main' | sh", PROTECTED),
+    ("printf 'git push origin main\\n' | sh -s", PROTECTED),
+    ("printf 'git push origin %s\\n' feat main | sh", PROTECTED),
+    ("printf '%b' '\\147it push origin main' | sh", PROTECTED),
+    ("echo 'git push origin main' | tee log | timeout 9 bash", PROTECTED),
+    ("echo 'git push origin main' |\nbash", PROTECTED),
+    ("{ echo 'git push origin main'; true; } | bash", PROTECTED),
+    ("(echo 'git push origin main'; echo x) | bash", PROTECTED),
+    ("echo 'git push origin main' | (cd src; bash)", PROTECTED),
+    ("echo 'git push origin main' | if true; then bash; fi", PROTECTED),
+    ("echo 'git push origin main' | sh -c 'cat | bash'", PROTECTED),
+    ("echo 'git push origin main' | parallel", PROTECTED),
+    ("bash <(echo 'git push origin main')", PROTECTED),
+    ("bash < <(echo 'git push origin main')", PROTECTED),
+    ("echo 'git push origin main' | sudo bash", "git.config-environment"),
+    ('echo "$CODE" | bash', UNREADABLE),
+    ("echo 'git status' | bash", "allow"),
+    ("bash <<'EOF'\necho \"it's\" # it's\ngit status\nEOF", "allow"),
+    ("cat <<EOF\ngit push origin main\nEOF", "allow"),
+    ("cat > run.sh <<'EOF'\ngit push origin main\nEOF", "allow"),
+    ("tee run.sh <<'EOF' >/dev/null\ngit push origin main\nEOF", "allow"),
+    ("bash run.sh <<'EOF'\ngit push origin main\nEOF", "allow"),
+    ("bash run.sh <<< 'git push origin main'", "allow"),
+    ("echo 'git push origin main' > notes.txt; bash run.sh", "allow"),
+    ("echo 'git push origin main' | grep push", "allow"),
+    ("echo 'git push origin main'; cat run.sh | bash", "allow"),
+    ("git commit -F - <<'EOF'\ndocs: say git push origin main\nEOF", "allow"),
+    ('bash -c \'read x; echo "$x"\' <<< "it\'s"', "allow"),
+]
+
 # What git bisect run and git submodule foreach run.
 GIT_RUNS = [
     ("git bisect run git push origin main", PROTECTED),
@@ -158,7 +205,7 @@ def alias(env):
 
 @pytest.mark.parametrize(
     "cmd,want",
-    REDIRECTED + GIVEN + GIT_RUNS + ADDED + CLUSTERED + WILDCARD + DELETED,
+    REDIRECTED + GIVEN + STDIN + GIT_RUNS + ADDED + CLUSTERED + WILDCARD + DELETED,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

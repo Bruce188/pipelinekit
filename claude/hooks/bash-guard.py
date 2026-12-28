@@ -1211,7 +1211,7 @@ def walk(
     run_cwd = cwd
     for pipe in pipes:
         if "fetch" in groups:
-            check_fetch(pipe, raw)
+            check_fetch(pipe, raw if pipe is pipes[0] else "")  # raw: once
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
