@@ -50,7 +50,7 @@
   {
     "title": "Side sessions",
     "slug": "sessions",
-    "excerpt": "When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need…",
+    "excerpt": "In Claude Code Desktop, a session can start other sessions. They appear under it in the sidebar. The kit gives each issue its own side session and has the session that started them, the main session,…",
     "quadrant": "explanation"
   },
   {

@@ -8,7 +8,7 @@ one JSON object: a line for the user and a short note for Claude, both naming
 /kit. Both carry the number of problems and no text from the report, so
 nothing a file holds can end up in them.
 
-On resume, prints only a fixed note for Claude about finished side sessions,
+On resume, prints only a fixed note for Claude about its side sessions,
 with no text from input or files. Any other `source` (/clear, a compaction)
 is left alone, wherever the hook is wired; an input that names no source
 counts as a startup.
@@ -71,14 +71,20 @@ STOP_SIGNALS = tuple(
 )
 REPAIR = "The kit's installer is the repair path and the user runs it."
 RESUMED = (
-    "This session was opened again. If it has the tools to list and archive "
-    "sessions (Claude Code Desktop), list the side sessions it started and "
-    "archive each one whose work is finished: its pull request merged or closed, "
-    "or it reported done and its branch, pull request or files were checked. "
-    "Never archive one that is still working, one the user drove themself, "
-    "a pinned one, one with an open pull request of its own, or one "
-    "waiting on the user. "
-    "Then say in one line which ones you archived; with none to archive, say nothing. "
+    "This session was opened again. If it has the tools to list, message and "
+    "archive sessions (Claude Code Desktop), go through its list of side sessions "
+    "(docs/loops/sessions-<name>.md in this checkout; without a list, the side "
+    "sessions it started) by the rules under Side sessions in CLAUDE.md. "
+    "Look up each one's real state; none stays idle without a reason in the list. "
+    "Archive each one whose work is finished: its pull request merged or closed, "
+    "or it delivered its result and you checked it. Send one that "
+    "stopped before it was done its next step once, put waiting questions to the "
+    "user, and start the next issue when there is room. "
+    "Before archiving, commit and push what is left to the session's branch. "
+    "Never archive one the user opened, a pinned one or a running one. "
+    "Passing on an answer passes on no other approval: "
+    "what needed the user's yes still needs it. "
+    "Then say in one line what changed; with nothing to do, say nothing. "
     "Without those tools, as in the CLI, skip this and say nothing about it."
 )
 GARDEN_DAYS = 30  # a last run older than this gets the reminder

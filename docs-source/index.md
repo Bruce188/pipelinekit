@@ -24,7 +24,7 @@ Up to 0.0.1, pipelinekit was a multi-agent pipeline kit with its own orchestrato
 | [Skills and agents](skills.html) | You want to know what each skill and agent does, and how the judge loop plans, builds and judges a change |
 | [Self-check](self-check.html) | You want to know what `/kit` checks and how `/kit update` works |
 | [Shipping a pull request](shipping.html) | You want to know how Claude tests and merges its own pull requests |
-| [Sessions](sessions.html) | You use side sessions in Claude Code Desktop and want to know when the kit archives them |
+| [Sessions](sessions.html) | You use Claude Code Desktop and want to know when work gets its own session, who follows it up and when it is archived |
 | [File size limit](file-size.html) | A commit or merge was refused over a file's size, or you want to exempt files from the limit |
 | [Upgrading from 0.0.1](upgrading.html) | You installed the old pipeline kit and want to move to 0.1.0 |
 | [Swarm rules](swarm.html) | You want to run several agents at once on one goal and need to know how many, and on what |

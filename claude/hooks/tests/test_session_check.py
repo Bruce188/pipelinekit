@@ -112,22 +112,25 @@ def logged(home):
     return [json.loads(line) for line in log.read_text().splitlines()]
 
 
-def test_resume_tells_claude_to_archive_finished_side_sessions(home):
+def test_resume_sends_claude_through_its_list_of_side_sessions(home):
     context = noted(run(home, NOTE_HOME, stdin=RESUME))
     for phrase in (
-        "side sessions it started",
+        "docs/loops/sessions-<name>.md",
+        "without a list, the side sessions it started",
+        "real state",
         "pull request merged or closed",
-        "reported done and its branch, pull request or files were checked",
-        "still working",
-        "the user drove themself",
-        "pinned",
-        "open pull request of its own",
-        "waiting on the user",
+        "delivered its result and you checked it",
+        "stopped before it was done its next step once",
+        "waiting questions to the user",
+        "start the next issue",
+        "Before archiving, commit and push what is left",
+        "Never archive one the user opened, a pinned one or a running one",
+        "what needed the user's yes still needs it",
         "in one line",
-        "with none to archive, say nothing",
+        "with nothing to do, say nothing",
         "Without those tools, as in the CLI, skip this and say nothing",
     ):
-        assert phrase in context
+        assert phrase in context, phrase
     assert not (home / "skills/kit/seen-home").exists()
     assert logged(home) == []
 
