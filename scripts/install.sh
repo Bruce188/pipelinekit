@@ -428,7 +428,27 @@ old = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
 if old[-1] == "":
     old.pop()
 
-local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
+def units(lines):
+    # (start, end, heading level) of each unit: a fenced code block is one, so
+    # what looks like a heading inside it is none. A fence closes only on a run
+    # of its mark at least as long as the opener; one that is never closed is a
+    # line of its own, with level None.
+    at = 0
+    while at < len(lines):
+        end, level = at + 1, 0
+        fence = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[at])
+        if fence:
+            size, mark = len(fence[1]), {fence[1][0]}
+            while end < len(lines) and not (len(lines[end].strip()) >= size and set(lines[end].strip()) == mark):
+                end += 1
+            end, level = (end + 1, 0) if end < len(lines) else (at + 1, None)
+        else:
+            heading = re.match(r" {0,3}(#{1,6})(\s|$)", lines[at])
+            level = len(heading[1]) if heading else 0
+        yield at, end, level
+        at = end
+
+local_at = next((at for at, end, level in units(old) if level and old[at].rstrip() == LOCAL), len(old))
 kept = old[local_at + 1:]
 while kept and not kept[0].strip():
     kept.pop(0)
@@ -540,35 +560,44 @@ for text, base in ((template, home), (previous, installed_home(previous))):
         if text is template or ("${USER_NAME}" not in line and "${USER_EMAIL}" not in line):
             exact.add(render(line, base).rstrip())
 
-# Above "## Local", units: a fenced code block is one (the user's when any
-# line of it is; a fence that is never closed is a line of its own), every
-# other line is one. Moved units that were apart get a blank line between.
-# In a file that is no kit file (no kit header) every line is the user's.
-# A fence closes only on a run of its mark at least as long as the opener.
+# Above "## Local", a code block is the user's when any line of it is. Moved
+# units that were apart get a blank line between. In a file that is no kit
+# file (no kit header) every line is the user's. Units under a heading of the
+# user's go with it; the others go into "## Local" itself.
 # The warning names what is inside a block, not its fence lines.
 have = {l.rstrip() for l in old[:local_at]}
 kit = "# User-Level Instructions" in have
-moved, named, at, last = [], [], 0, None
-while at < local_at:
-    line, end = old[at], at + 1
-    if line.lstrip().startswith(("```", "~~~")):
-        mark = line.lstrip()[0]
-        size = len(line.lstrip()) - len(line.lstrip().lstrip(mark))
-        while end < local_at and not (len(old[end].strip()) >= size and set(old[end].strip()) == {mark}):
-            end += 1
-        end = end + 1 if end < local_at else at + 1
+plain, headed, named, last = [], [], [], None
+moved, top = plain, 6  # top: the highest rank among the moved headings
+for at, end, level in units(old[:local_at]):
     lines = old[at:end]
-    if line.strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines)):
-        if moved and last != at:
+    mine = lines[0].strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines))
+    if level:
+        moved = headed if mine else plain
+        top = min(top, level) if mine else top
+    if mine:
+        if moved and last != (id(moved), at):
             moved.append("")
         moved.extend(l.rstrip() for l in lines)
         named.extend([l for l in lines[1:-1] if l.strip()] or lines[:1])
-        last = end
-    at = end
-local = kept + ([""] if kept and moved else []) + moved
-if local:
+        last = (id(moved), end)
+
+def insert(new, before):
+    # Put new lines into what is under "## Local", before that line of it.
+    if new:
+        gap = [""] if before and kept[before - 1].strip() else []
+        kept[before:before] = gap + new + ([""] if before < len(kept) else [])
+
+# A moved heading goes before the first one of its rank or higher, so that no
+# line comes under another heading. The other lines go before any heading, and
+# before a fence that is never closed. Insert from the bottom up.
+by_rank = next((at for at, end, level in units(kept) if level and level <= top), len(kept))
+by_place = next((at for at, end, level in units(kept) if level != 0), len(kept))
+insert(headed, by_rank)
+insert(plain, by_place)
+if kept:
     with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
-        f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
+        f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(kept) + "\n")
 # Kit lines of the replaced template that the old file lacks: edited or deleted.
 edited = kit and any(
     l.strip() and "${" not in l and l.rstrip() not in have for l in previous.splitlines())
@@ -581,11 +610,13 @@ if named:
     many = len(named) != 1
     back = (" The kit lines your file lacked are back in their sections; where a kept line "
             "is your edit of one, delete the version you do not want.") if edited else ""
+    under = (" Lines that were under a heading of your own moved with it and are still "
+             "under it.") if headed else ""
     older = (" Some may be rules of an older kit release: this checkout has no history "
              "to tell them apart.") if guessed else ""
     print(f"CLAUDE.md: kept {len(named)} line{'s' * many} of yours that the kit's template "
           f"does not have; {'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
-          f"the file (the old file is in {bak}): {names}{more}.{back}{older}")
+          f"the file (the old file is in {bak}): {names}{more}.{under}{back}{older}")
 PY
 then
   rm -f "$RENDERED" "$MOVED_FILE"

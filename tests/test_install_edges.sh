@@ -7,7 +7,8 @@
 # CLAUDE_HOME that is a link, one with a space in its path (refused), a
 # HOME with a space in its path and no email, and, moved from test_install.sh,
 # frontend-design folders and agents of the user's own with kit names (a) to
-# (t), files of the user's own in kit skill folders among them.
+# (t), files of the user's own in kit skill folders among them. Last: where
+# lines moved to "## Local" land among the user's own headings.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -652,5 +653,101 @@ if grep -qF 'kept your own' "$FH/out"; then
   echo "test_install_edges: the kit's own old agent was backed up as yours" >&2; exit 1
 fi
 cmp "$REPO_ROOT/claude/agents/kit-judge.md" "$FH/.claude/agents/kit-judge.md"
+
+# Lines moved to "## Local" go into that section itself, before the first
+# heading of the user's below it. What is there already keeps its place, a
+# heading of the user's moves with its own lines, and a heading (or a
+# "## Local") inside a code block is no section.
+install headings
+[ "$RC" -eq 0 ] || fail "the install for the headings case failed" "$H/err"
+md="$H/.claude/CLAUDE.md"
+cp "$md" "$T/kit.md"
+# local_is <what is wrong otherwise>: CLAUDE.md is the kit's text, then
+# "## Local" and stdin; and one more install changes and says nothing.
+local_is() {
+  { cat "$T/kit.md"; printf '\n## Local\n\n'; cat; } >"$T/want.md"
+  diff -u "$T/want.md" "$md" >&2 || fail "$1"
+  cp "$H/err" "$T/moved.err"
+  install headings
+  diff -u "$T/want.md" "$md" >&2 || fail "a second install changed CLAUDE.md: $1"
+  if grep -qF 'CLAUDE.md: kept' "$H/err"; then fail "a second install named moved lines" "$H/err"; fi
+}
+# add <kit heading> <text>: put the text right under that heading.
+add() {
+  python3 -I - "$md" "$1" "$2" <<'PY'
+import sys
+path, head, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+assert text.count(head + "\n") == 1, head
+open(path, "w", encoding="utf-8").write(text.replace(head + "\n", f"{head}\n\n{new}\n"))
+PY
+}
+cat >"$T/local-start" <<'EOF'
+Old rule
+
+````md
+## Not a heading
+```
+# nor this
+## Local
+````
+#nor-this
+EOF
+cat >"$T/own-headings" <<'EOF'
+### Detail
+Detail rule
+
+## My notes
+Note
+EOF
+{ printf '\n## Local\n\n'; cat "$T/local-start"; echo; cat "$T/own-headings"; } >>"$md"
+add '## Git' 'New rule'
+install headings
+[ "$RC" -eq 0 ] || fail "the install over the user's headings failed" "$H/err"
+{ cat "$T/local-start"; printf '\nNew rule\n\n'; cat "$T/own-headings"; } |
+  local_is "a moved line is not at the end of '## Local' itself"
+grep -qF "it is now under '## Local'" "$T/moved.err" || fail "the moved line is not named" "$T/moved.err"
+if grep -qF 'under a heading of your own' "$T/moved.err"; then
+  fail "the warning speaks of a moved heading, and none moved" "$T/moved.err"
+fi
+
+# A heading of the user's among the kit's sections takes its lines along, to
+# before the next heading of its rank; a line from a later kit section does not
+# land under it. A code block above that shows a "## Local" is not the section.
+add '## Git' $'## Team\nTeam rule'
+add '## Directories' $'Folder rule\n\n```md\n## Local\n\nIn a block\n```'
+install headings
+[ "$RC" -eq 0 ] || fail "the install over a heading among the kit's failed" "$H/err"
+local_is "a moved heading or code block is not where it belongs" <<EOF
+$(cat "$T/local-start")
+
+New rule
+
+Folder rule
+
+\`\`\`md
+## Local
+
+In a block
+\`\`\`
+
+### Detail
+Detail rule
+
+## Team
+Team rule
+
+## My notes
+Note
+EOF
+grep -qF "Lines that were under a heading of your own moved with it and are still under it." "$T/moved.err" ||
+  fail "no word that moved lines are under the user's heading" "$T/moved.err"
+
+# A code block that is never closed in "## Local" does not take a moved line in.
+{ cat "$T/kit.md"; printf '\n## Local\n\nOld rule\n\n```\n# open\n'; } >"$md"
+add '## Git' 'New rule'
+install headings
+[ "$RC" -eq 0 ] || fail "the install over an open code block failed" "$H/err"
+printf 'Old rule\n\nNew rule\n\n```\n# open\n' | local_is "a moved line is inside an open code block"
 
 echo "test_install_edges: PASS"

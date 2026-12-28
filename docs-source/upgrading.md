@@ -88,8 +88,9 @@ alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
 it is there already: the installer warns, names the line and names the backup
-(of more than five lines it names five and counts the rest). A kit line you
-edited counts as yours: the kit's wording is back in its section and yours is
+(of more than five lines it names five and counts the rest). If you have
+headings of your own below `## Local`, the line goes before the first of them.
+A kit line you edited counts as yours: the kit's wording is back in its section and yours is
 under `## Local`, so delete the one you do not want. A line meant for one
 project belongs in the project's `CLAUDE.md`.
 

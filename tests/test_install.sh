@@ -530,7 +530,7 @@ want = rendered + f"\n## Local\n\n{edit}\n\nJudge to 10: the guard hooks\n\nMerg
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
 # Named: five lines, the long one cut at 80 characters, not the fence lines.
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): '- Verify before claiming done: run the build/tests after each change, and the\.\.\.', 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', 'make check' and 1 more\. The kit lines your file lacked are back in their sections; where a kept line is your edit of one, delete the version you do not want\.$" \
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): '- Verify before claiming done: run the build/tests after each change, and the\.\.\.', 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', 'make check' and 1 more\. Lines that were under a heading of your own moved with it and are still under it\. The kit lines your file lacked are back in their sections; where a kept line is your edit of one, delete the version you do not want\.$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -567,8 +567,8 @@ cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
 if grep -qF 'CLAUDE.md: kept' "$T/install6.out"; then
   echo "test_install: a line already under '## Local' was named as moved" >&2; exit 1
 fi
-# A new line of the user's above "## Local" joins the end of that section, and
-# only it is named.
+# A new line of the user's above "## Local" joins that section, before the
+# user's next heading, and only it is named.
 python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 path = sys.argv[1]
@@ -580,8 +580,8 @@ PY
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install6b.out" 2>&1
 python3 - "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
-want = open(sys.argv[1], encoding="utf-8").read().rstrip("\n") + "\n\nNew rule\n"
-assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join the end of '## Local'"
+want = open(sys.argv[1], encoding="utf-8").read().replace("\n## Mine\n", "\nNew rule\n\n## Mine\n")
+assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join '## Local' itself"
 PY
 grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours that the kit's template does not have; it is now under '## Local' .*\): 'New rule'\.$" "$T/install6b.out" ||
   { echo "test_install: the new line above '## Local' was not named alone" >&2; exit 1; }
