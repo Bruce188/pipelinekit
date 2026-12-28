@@ -37,10 +37,12 @@ answer.
 - `abandon` and `finish` exit 3 while any follow-up has no issue, and, for a
   build, while a branch of the loop (its own and the other branches of its
   stack) is not pushed, has commits not pushed, or has no open or merged pull
-  request (a branch with a merged pull request passes, also when its remote
-  branch is deleted). `finish` also exits 3 while gh cannot find a recorded
-  issue number. A gh that cannot answer counts as no pull request. Without a remote no branch is checked; with
-  a remote off GitHub only the push is.
+  request. If the pull request was closed without merging, both commands
+  name it and show `gh pr reopen <number>`. Reopen it and retry. A merged
+  pull request passes even if its remote branch was deleted. `finish` also
+  exits 3 while gh cannot find a recorded issue number. If gh cannot check
+  the pull request, both commands stop. Without a remote no branch is
+  checked. With a remote off GitHub only the push is checked.
 - `start build --plan-loop` checks the current follow-ups against the plan's
   last successful `finish`. A failed recheck revokes that result.
 

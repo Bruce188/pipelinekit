@@ -685,8 +685,8 @@ def missing_refs(text, numbers):
 
 
 def branch_problems(loop, numbers):
-    """Each branch of a build loop that has commits not pushed or no pull
-    request; a gh that cannot answer counts as a problem."""
+    """Each build branch with unpushed commits or no open or merged pull
+    request. A gh that cannot answer counts as a problem."""
     ctx = loop.ctx
     if loop.kind != "build":
         return []
@@ -715,13 +715,14 @@ def branch_problems(loop, numbers):
                 ],
             )
         pulls = [p for p in prs if isinstance(p, dict)] if isinstance(prs, list) else []
+        if designated is not None:
+            pulls = [p for p in pulls if p.get("number") == designated]
         pr = next(
             (
                 p
                 for state in ("OPEN", "MERGED")
                 for p in pulls
                 if p.get("state") == state
-                and (designated is None or p.get("number") == designated)
             ),
             None,
         )
@@ -752,6 +753,15 @@ def branch_problems(loop, numbers):
         if why:
             out.append(f"branch {shown}: cannot check its pull request ({why})")
         elif not pr:
+            closed = next(
+                (p.get("number") for p in pulls if p.get("state") == "CLOSED"), None
+            )
+            if type(closed) is int and closed > 0:
+                out.append(
+                    f"branch {shown}: pull request #{closed} is closed. "
+                    f"Run gh pr reopen {closed}"
+                )
+                continue
             which = f" #{designated}" if designated else ""
             out.append(f"branch {shown}: no pull request{which}")
     return out
@@ -1166,9 +1176,9 @@ def check_abandon(loop, entries):
         raise Exit(
             3,
             f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
-            "Next: push each branch, open its pull request and list the missing "
-            f"issue numbers in its body{'; fix gh (gh auth status)' if fix_gh else ''}"
-            "; then the same command.",
+            "Next: push each branch, open its pull request or reopen it, and list "
+            "the missing issue numbers in its body"
+            f"{'; fix gh (gh auth status)' if fix_gh else ''}; then the same command.",
         )
 
 
@@ -1210,8 +1220,8 @@ def check_finish(loop, entries):
             parts.append(count(len(problems), "problem"))
         if branches:
             steps.append(
-                "push each branch, open its pull request and list the missing "
-                "issue numbers in its body"
+                "push each branch, open its pull request or reopen it, and list "
+                "the missing issue numbers in its body"
             )
         if unassigned:
             steps.append("assign each owner question to the owner (@me)")

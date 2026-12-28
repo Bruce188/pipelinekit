@@ -715,6 +715,30 @@ def test_abandon_names_a_branch_that_is_not_pushed_or_has_no_pull_request(sb):
     assert "#123" in report.read_text()
 
 
+@pytest.mark.parametrize("command", ["abandon", "finish"])
+def test_closed_pull_request_needs_reopening_after_all_commits_are_pushed(sb, command):
+    if command == "finish":
+        done_build(sb)
+    else:
+        sb.start_build()
+    args = ("--note", "stop") if command == "abandon" else ()
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    fake_gh(sb, prs=[pr(7, "CLOSED")])
+    sb.change("app.py", 5, tag="more")
+    run = sb.run(command, *args)
+    assert run.code == 3 and f"branch {BRANCH}: 1 commit not pushed" in run.out, run
+
+    sb.git("push", "-q")
+    state = sb.state()
+    run = sb.run(command, *args)
+    assert run.code == 3, run
+    assert f"branch {BRANCH}: pull request #7 is closed" in run.out
+    assert "gh pr reopen 7" in run.out and "no pull request" not in run.out
+    assert sb.state() == state and not (sb.loopdir() / "stop-report.md").exists()
+    fake_gh(sb, prs=[pr(7)])
+    assert sb.run(command, *args).code == 0
+
+
 def test_abandon_without_a_remote_or_off_github_notes_what_it_skips(sb):
     sb.start_build()
     sb.git("push", "-q", "-u", "origin", BRANCH)
