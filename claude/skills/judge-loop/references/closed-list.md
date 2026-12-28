@@ -7,3 +7,4 @@ For an install outside `~/.claude`, use the path to `loop.py` from the Commands 
 - **The read of a 10.** On a `changes` brief a 10 with `"read": "changes"` counts. On a `full` brief (a moved base, a partial read before it, the final round) a 10 counts only with `"read": "full"`, also when only later items lowered the score. The brief says which of the two holds, and `save` checks the same.
 - **Later items** go to `<loop>/followups.md`. They do not lower the judge's score and do not keep the loop open: a judge with nothing still open and no new serious item scores 10, and `save` prints the score it gave next to the one that counts.
 - **An empty list** keeps its 10: that judge is not briefed again unless the fix touched one of its areas in `map.md` or a new serious item was raised in the round before.
+- **Its limit.** A closed list rests on each judge's split between blocking and later: a later item holds nothing back, and only `followups.md` keeps it.

@@ -21,3 +21,9 @@
   `Final round: full` has the six roles read everything once more (from 3
   rounds on).
 - With `--agents fallback` the sweep agent has write tools: `SWEEP.md`, Limits.
+- `start` and each codex brief print "codex: the codex judge is not limited to
+  reading by its tools; ..." when `Second family: codex` puts it on the panel:
+  only the Codex sandbox (`--sandbox read-only`) holds it, and its commands can
+  read any file the user can read.
+- Scope lines match by name: a path term matches a changed file, a folder it
+  lies in, or its name.

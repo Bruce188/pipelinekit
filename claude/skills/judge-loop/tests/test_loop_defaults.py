@@ -1,0 +1,160 @@
+"""One rule for what a planner decides and what the user is asked, and the list of
+the defaults taken by it.
+
+The text tests read repository files and skip outside the repository.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from loop_fixtures import loop
+
+HERE = Path(__file__).resolve().parent
+SKILL = HERE.parent / "SKILL.md"
+REPO = HERE.parents[3]
+RULE = (
+    "Take a clear default yourself (what already exists, a project convention, or an "
+    "option you would recommend that is cheap to undo) and write the choice down with "
+    "its reason. Ask the user only about scope, money, security, data loss, a product "
+    "choice without a clear favourite, or something hard to undo, and take no default "
+    "there."
+)
+RECORD = "`A: default: <choice>, because <reason>`"
+KEPT = "Q: Which status for a clash?\nA: default: 409, because the handler gives it\n"
+SHOWN = "  Which status for a clash? 409, because the handler gives it"
+HEAD = "Defaults taken without asking: 1. Show the user this list; one they change gets"
+
+
+def flat(rel):
+    path = REPO / rel
+    if not (REPO / "claude" / "CLAUDE.md.template").is_file() or not path.is_file():
+        pytest.skip("not running from the repository")
+    return " ".join(path.read_text(encoding="utf-8").split())
+
+
+# The rule ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "claude/agents/kit-planner.md",
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/CLAUDE.md.template",
+        "docs-source/skills.md",
+        "documentation/skills.html",
+    ],
+)
+def test_the_same_rule_stands_everywhere_once(rel):
+    assert flat(rel).count(RULE) == 1
+
+
+def test_the_planner_prompt_gives_the_rule_and_the_form():
+    text = SKILL.read_text(encoding="utf-8")
+    start = text.index("Start: kit-planner")
+    prompt = text[start : text.index("Start: kit-planner", start + 1)]
+    assert RULE in prompt
+    assert (
+        "In questions.md a default is a Q: line with A: default: <choice>, because "
+        "<reason> under it; a question for the user is a Q: line alone."
+    ) in prompt
+    assert "Append what you cannot decide" not in text
+
+
+def test_the_planner_writes_a_default_with_its_reason():
+    text = flat("claude/agents/kit-planner.md")
+    assert RECORD in text
+    assert "instead of guessing" not in text
+
+
+def test_the_session_checks_the_questions_before_it_asks():
+    text = " ".join(SKILL.read_text(encoding="utf-8").split())
+    for words in (
+        "check each open question in `questions.md` against the rule in the planner's "
+        "prompt and answer one with a clear default yourself, in its form",
+        "Show the user the defaults `brief` and `status` list, in one short list",
+    ):
+        assert words in text, words
+    text = flat("claude/CLAUDE.md.template")
+    assert (
+        "Before the first round, answer the planner's questions that have a clear "
+        "default yourself, show the user every default taken in one short list, ask "
+        "the user every open question in one batch"
+    ) in text
+    assert "Do not ask about things that have a conventional default" not in text
+
+
+# The list ----------------------------------------------------------------------
+
+
+def ask(sb, text, *which):
+    (sb.loopdir(*which) / "questions.md").write_text(text)
+
+
+def test_a_default_lets_the_loop_go_on_and_is_listed(sb):
+    sb.start_plan()
+    ask(sb, KEPT, "plan", "p1")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    at = next(i for i, line in enumerate(run.lines) if line.startswith(HEAD))
+    assert run.lines[at + 1] == SHOWN
+    status = sb.run("status")
+    assert SHOWN in status.lines
+    data = json.loads(sb.run("status", "--json").out)
+    assert data["defaults"] == [SHOWN.strip()]
+
+
+def test_only_a_default_is_listed(sb):
+    sb.start_build()
+    ask(sb, "Q: which way?\nA: left\n")
+    for command in ("brief", "status"):
+        assert "Defaults taken" not in sb.run(command).out
+    assert json.loads(sb.run("status", "--json").out)["defaults"] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Q: a?\nA: default: b, because c\n", ["a? b, because c"]),
+        ("- Q2: a?\n- A2: Default: b\n", ["a? b (no reason given)"]),
+        ("Q: a?\nmore words\nA: default: b, because c\n", ["a? b, because c"]),
+        ("Q: a?\nA: default: b, because c\nA: d\n", []),
+        ("Q: a?\nA: default:\n", ["a? (no choice given)"]),
+        ("Q: a?\nA: the default\n", []),
+        ("Q: a?\nQ: d?\nA: default: b, because c\n", ["d? b, because c"]),
+        ("Q: a?\n<!-- A: default: b, because c -->\n", []),
+    ],
+)
+def test_what_counts_as_a_default(text, want):
+    assert loop.defaults_of(text) == want
+
+
+def test_the_list_is_shown_again_only_when_it_changed(sb):
+    sb.start_build()
+    ask(sb, KEPT)
+    assert HEAD in sb.run("brief").out
+    assert sb.save("general", 9).code == 0
+    sb.run("round")
+    if sb.state()["outcome"] != "open":
+        assert sb.run("resume", "--note", "x").code == 0
+    sb.change("app.py", 5, tag="r2")
+    run = sb.run("brief")
+    assert run.code == 0 and "Defaults taken" not in run.out, run
+    ask(sb, KEPT + "\nQ: Which log level?\nA: default: info, because the rest is\n")
+    sb.change("app.py", 7, tag="r3")
+    run = sb.run("brief")
+    assert "Defaults taken without asking: 2." in run.out, run
+
+
+def test_a_question_that_is_left_stops_with_the_rule(sb):
+    sb.start_build()
+    ask(sb, KEPT + "\nQ: Delete the old rows?\n")
+    run = sb.run("brief")
+    assert run.code == 3, run
+    assert (
+        "Next: put A: default: <choice>, because <reason> under a question with a "
+        "clear default; ask the user the rest with the question tool, in one batch;"
+    ) in run.last

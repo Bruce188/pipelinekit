@@ -312,7 +312,8 @@ def test_the_planner_limits():
         "or anything under `judge/`"
     ) in body
     assert "`file:line`" in body
-    assert "append the question to `questions.md` instead of guessing" in body
+    assert "Take a clear default yourself" in body  # test_loop_defaults.py has the rule
+    assert "A question for the user is a `Q:` line alone" in body
 
 
 def test_the_builder_limits():

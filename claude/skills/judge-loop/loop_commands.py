@@ -133,6 +133,7 @@ def status_data(loop):
         "cost": cost_data(st),
         "refused": refused_data(st),
         "retries": waiting_steps(loop),
+        "defaults": defaults_of(loop.text(QUESTIONS)),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
@@ -190,6 +191,7 @@ def cmd_status(args):
         say(waiting_line(st))
     if st["pending"]:
         say(pending_line(st))
+    print_defaults(loop)
     for note in st["notes"]:
         if is_type(note.get("text"), str) and is_type(note.get("action"), str):
             say(

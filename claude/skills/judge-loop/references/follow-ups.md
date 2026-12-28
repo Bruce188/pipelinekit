@@ -26,7 +26,9 @@ the first `Q:` line counts as one question without an answer.
 Each `Later:` line needs its own `Issue: #N` line (matched in order), and every
 `Issue:` line of a question is a follow-up the report and pull request list. An
 `A:` line that only says the question waits (`Not asked yet`, `Pending`) is no
-answer.
+answer. A default taken without asking is an answer too:
+`A: default: <choice>, because <reason>`. `brief` and `status` list these for the
+user; one the user changes gets their answer on that `A:` line.
 
 ## Where the loop stops
 

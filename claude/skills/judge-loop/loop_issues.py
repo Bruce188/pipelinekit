@@ -28,6 +28,7 @@ COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+DEFAULT = re.compile(r"default:\s*(.*)", re.I)
 # A status left while waiting for the question tool is not the owner's reply.
 PENDING_ANSWER = re.compile(
     r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
@@ -102,6 +103,38 @@ def question_entries(text):
     for n, entry in enumerate(entries, 1):
         entry["n"] = n
     return entries
+
+
+def defaults_of(text):
+    """The defaults taken without asking, "<question> <choice>, because <reason>"
+    each: an answer `A: default: ...` that no later answer replaced."""
+    out = []
+    lines = COMMENT.sub("", text).split("\n")
+    for entry in question_entries("\n".join(lines)):
+        own = [line.strip() for line in lines[entry["line"] - 1 : entry["end"]]]
+        given = [hit[1] for line in own if (hit := A_LINE.fullmatch(line))]
+        taken = DEFAULT.fullmatch(given[-1]) if given else None
+        if not taken or not Q_LINE.fullmatch(own[0]):
+            continue
+        question, choice = own[0].partition(":")[2].strip(), taken[1]
+        if not choice:
+            choice = "(no choice given)"
+        elif ", because " not in choice:
+            choice += " (no reason given)"
+        out.append(clean(f"{question} {choice}"))
+    return out
+
+
+def print_defaults(loop):
+    """The one short list of defaults, for the user."""
+    taken = defaults_of(loop.text(QUESTIONS))
+    if taken:
+        say(
+            f"Defaults taken without asking: {len(taken)}. Show the user this list; "
+            "one they change gets their answer on its A: line in questions.md"
+        )
+    for line in taken:
+        say(f"  {line}")
 
 
 def new_entry(line):
@@ -530,10 +563,11 @@ def brief_check(loop):
     raise Exit(
         3,
         f"STOP: {count(k, 'decision')} {'waits' if k == 1 else 'wait'} for the "
-        "user. Next: ask the user with the question tool, in one batch; record "
-        "each answer: for an owner row loop.py settle <role> <id> --note <why> "
-        "with --done or --issue N, or a fixed: row in changes.md once it is "
-        "built; for a question an A: line under it, or Issue: #N once it is "
+        "user. Next: put A: default: <choice>, because <reason> under a question "
+        "with a clear default; ask the user the rest with the question tool, in one "
+        "batch; record each answer: for an owner row loop.py settle <role> <id> "
+        "--note <why> with --done or --issue N, or a fixed: row in changes.md once it "
+        "is built; for a question an A: line under it, or Issue: #N once it is "
         "an issue; then loop.py brief.",
     )
 

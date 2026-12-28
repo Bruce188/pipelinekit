@@ -447,6 +447,15 @@ def fresh_brief(loop, role):
     )
 
 
+def new_defaults(loop):
+    """questions.md may hold defaults the user has not seen: it changed since the
+    last counted round, or since the plan loop a build comes from."""
+    st = loop.st
+    if st["rounds"]:
+        return st["rounds"][-1].get("questions_sha256") != questions_sha(loop)
+    return loop.kind == "plan" or not st.get("plan_loop")
+
+
 def cmd_brief(args):
     fix_tokens = whole(args.fix_tokens, "--fix-tokens")
     ctx = Ctx()
@@ -462,6 +471,8 @@ def cmd_brief(args):
         say(cost_line(st, ahead=False))
         raise Exit(3, name_ok(st, spent_line(st)))
     brief_check(loop)
+    if new_defaults(loop):
+        print_defaults(loop)
     if args.fresh is not None:
         fresh_brief(loop, args.fresh)
     agents = args.agents or st["agents"]

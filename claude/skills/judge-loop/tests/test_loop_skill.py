@@ -326,7 +326,6 @@ PROMPTS = (
     "Write the plan for this request into <loop>/plan.md: <the user's request>",
     "Acceptance criteria: <loop>/criteria.md. Questions and answers: "
     "<loop>/questions.md.",
-    "Append what you cannot decide to questions.md; do not guess.",
     "Fix <loop>/plan.md: these lines and nothing else.",
     "<the lines round, resume, diagnosed or settle printed last, unchanged>",
     "The judge results these lines come from lie in <loop>/judge/.",
