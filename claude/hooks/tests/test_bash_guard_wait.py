@@ -212,7 +212,7 @@ def test_the_installer_wires_the_wait_group():
 
 
 def test_the_docs_and_the_hook_define_a_waiting_loop_alike():
-    docs = (REPO / "docs-source" / "components.md").read_text()
+    docs = (REPO / "docs-source" / "hooks.md").read_text()
     assert "| `wait.poll-loop` | `bash-guard` | warn |" in docs
     doc = ast.get_docstring(ast.parse(GUARD.read_text()))
     for text in (docs, doc):

@@ -50,6 +50,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: openwork.py",
+        "[pass] hook helper: pr_merge_guard.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
         "[pass] settings.json: 16 kit hook entries wired",

@@ -84,5 +84,5 @@ def test_sessions_page_is_published():
 
 
 def test_hook_tables_cover_both_events():
-    for path in ("README.md", "docs-source/components.md"):
+    for path in ("README.md", "docs-source/hooks.md"):
         assert "| `session-check.py` | SessionStart `startup`, `resume` |" in read(path)

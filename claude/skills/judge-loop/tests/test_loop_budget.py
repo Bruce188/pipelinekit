@@ -445,9 +445,9 @@ def test_the_skill_describes_the_budget():
 
 
 def test_the_docs_describe_the_budget():
-    for rel in ("docs-source/components.md", "README.md"):
+    for rel in ("docs-source/skills.md", "README.md"):
         text = repo_text(rel)
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
-    assert "Judge budget: N" in repo_text("documentation/components.html")
+    assert "Judge budget: N" in repo_text("documentation/skills.html")
     assert "Judge budget" in repo_text("CHANGELOG.md")
