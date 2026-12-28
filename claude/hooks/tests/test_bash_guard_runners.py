@@ -12,6 +12,31 @@ __all__ = ["env"]  # the fixture
 PROTECTED = "git.push-protected"
 UNREADABLE = "parse.unparsable"
 
+# A redirection may stand anywhere in a command, with the number (or the
+# {name}) of a file in front of it.
+REDIRECTED = [
+    ("2>/dev/null git push origin main", PROTECTED),
+    ("1>out git commit --no-verify -m x", "git.no-verify"),
+    ("true; 2>/dev/null git push origin main", PROTECTED),
+    ("true;2>/dev/null git push origin main", PROTECTED),
+    ("true;>out git push origin main", PROTECTED),
+    ("true &2>/dev/null git push origin main", PROTECTED),
+    ("(>out git push origin main)", PROTECTED),
+    ("git 2>/dev/null push origin main", PROTECTED),
+    (">/dev/null 2>&1 git push origin main", PROTECTED),
+    ("2>&- {fd}>out git push origin main", PROTECTED),
+    ("x=$(2>/dev/null git push origin main)", PROTECTED),
+    ("git push 2 origin", "git.push-remote"),
+    ("git push '2'>out origin", "git.push-remote"),
+    ("git push \\2>out origin", "git.push-remote"),
+    ("git push 2 >out origin", "git.push-remote"),
+    ("git push 2>/dev/null origin feat", "allow"),
+    ("git push origin feat >out 2>&1", "allow"),
+    ("git push origin feat &>out", "allow"),
+    ("true &>out; git status 2>&1 | cat", "allow"),
+    ("echo 'git push' 2>out >&2; git status", "allow"),
+]
+
 # In a cluster of short options, the letter that takes a value takes it.
 CLUSTERED = [
     ('git commit -sm "$M"', "allow"),
@@ -50,7 +75,7 @@ DELETED = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    CLUSTERED + WILDCARD + DELETED,
+    REDIRECTED + CLUSTERED + WILDCARD + DELETED,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

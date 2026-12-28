@@ -59,6 +59,11 @@ DELIM = re.compile(r"<<(-?)[ \t]*((?:[^\s;&|()<>'\"\\]|\\.|'[^']*'|\"[^\"]*\")+)
 SEQ = re.compile(
     r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?"
 )
+DESCRIPTOR = re.compile(r"[0-9]+|\{\w+\}")  # before a redirection: 2>x, {fd}>x
+# The operators: a run of those that end a command, or one redirection.
+OPERATORS = re.compile(
+    r"(?:&&|\|\||\|&|;;&|;;|;&|&(?!>)|[;|()\n])+|&>>?|<<<|<<|<>|[<>]&|>>|>\||[<>]"
+)
 PRIVATE_MSG = "the command holds a private-use character, so it cannot be checked"
 PRIVATE_STEP = "take that character out and run the command again."
 UNCLOSED = "could not parse the command (No closing quotation)"
@@ -228,6 +233,16 @@ def single(cmd: str, i: int, out: list[str]) -> int:
     return end + 1
 
 
+def drop_descriptor(out: list[str]) -> None:
+    """Take the file number (2>x) or variable ({fd}>x) glued to a redirection
+    off the end of `out`; a quoted or escaped one is a word of its own."""
+    k = len(out)
+    while k and out[k - 1][-1:] not in WORD_END:
+        k -= 1
+    if DESCRIPTOR.fullmatch("".join(out[k:])):
+        out[k:] = [" "]
+
+
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, and the
@@ -240,13 +255,15 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
     i, n = 0, len(cmd)
     while i < n:
         c, nxt = cmd[i], cmd[i + 1 : i + 2]
+        if not dq and c in "<>" and nxt != "(":
+            drop_descriptor(out)
         if c == "\\":
             if dq and nxt not in ("$", "`", '"', "\\", "\n"):
                 out.append(MASK[c])
                 i += 1
                 continue
             if nxt != "\n":  # a line continuation is dropped
-                out.append(MASK.get(nxt, nxt) if nxt else MASK[c])
+                out.append(QUOTE + MASK.get(nxt, nxt) if nxt else MASK[c])
             i += 2
         elif c == '"' and not here:
             dq = not dq
@@ -355,26 +372,27 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     seg: list[str] = []
     skip = False
     budget = [256]
-    for t in toks:
-        ops = bool(t) and set(t) <= PUNCT
-        if ops and ("(" in t or ")" in t or set(t) <= SEPS):
-            skip = False
-            if seg:
-                pipe.append(seg)
-                seg = []
-            if t.lstrip(")") not in ("|", "|&") and pipe:
-                out.append(pipe)
-                pipe = []
-            if t == "((":
-                seg = [t]  # an arithmetic command
-        elif skip:
-            skip = False
-        elif ops:  # a redirection: drop it and its target
-            skip = True
-        else:
-            for w in braces(t, budget):
-                if w:  # an unquoted word a brace list leaves empty is dropped
-                    seg.append(word_of(w))
+    for tok in toks:
+        ops = bool(tok) and set(tok) <= PUNCT
+        for t in OPERATORS.findall(tok) if ops else [tok]:
+            if ops and set(t) <= SEPS:
+                skip = False
+                if seg:
+                    pipe.append(seg)
+                    seg = []
+                if t.lstrip(")") not in ("|", "|&") and pipe:
+                    out.append(pipe)
+                    pipe = []
+                if t == "((":
+                    seg = [t]  # an arithmetic command
+            elif ops:  # a redirection: drop it and its target
+                skip = True
+            elif skip:
+                skip = False
+            else:
+                for w in braces(t, budget):
+                    if w:  # an unquoted word a brace list leaves empty is dropped
+                        seg.append(word_of(w))
     if seg:
         pipe.append(seg)
     if pipe:
