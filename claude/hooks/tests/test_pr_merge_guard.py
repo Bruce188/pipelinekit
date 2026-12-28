@@ -240,6 +240,25 @@ def test_a_remote_that_is_not_github_is_not_checked(repo, capsys):
     assert repo.calls() == []
 
 
+def test_a_rewritten_github_remote_is_named_without_printing_urls(repo, capsys):
+    git(repo.work, "remote", "add", "origin", URL)
+    mirror = "https://user:secret@mirror.example/"
+    git(repo.work, "config", f"url.{mirror}.insteadOf", "git@github.com:")
+    rewritten = git(repo.work, "remote", "get-url", "--push", "origin")
+    rc, out = push(capsys, [ref("feat/base", repo.top)], url=rewritten)
+    assert rc == 0 and repo.calls() == []
+    assert "check skipped" in out and "origin" in out and "insteadOf" in out
+    assert "secret" not in out and not repo.events()
+
+
+def test_a_configured_non_github_push_url_is_quiet(repo, capsys):
+    git(repo.work, "remote", "add", "origin", URL)
+    mirror = "https://mirror.example/acme/widgets"
+    git(repo.work, "remote", "set-url", "--push", "origin", mirror)
+    rc, out = push(capsys, [ref("feat/base", repo.top)], url=mirror)
+    assert rc == 0 and out == "" and repo.calls() == []
+
+
 def test_deletions_and_tags_do_not_ask_gh(repo, capsys):
     rc, out = push(
         capsys,
