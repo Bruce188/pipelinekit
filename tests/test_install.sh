@@ -77,7 +77,7 @@ fi
 test ! -e "$T/win"
 
 grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
-  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
