@@ -382,5 +382,5 @@ def test_the_docs_describe_the_sweep():
         assert words in skill, words
     page = (REPO / "docs-source" / "skills.md").read_text()
     assert "sweep" in page and "--no-sweep" in page
-    log = (REPO / "CHANGELOG.md").read_text()
+    log = (REPO / "CHANGELOG-judge-loop.md").read_text()
     assert "sweep.md" in log

@@ -941,6 +941,9 @@ def test_a_running_loop_is_told_how_to_keep_the_six_role_final_round():
 )
 def test_the_docs_name_the_agents_the_skill_the_rule_and_the_switches(rel):
     text = repo_text(rel)
+    if rel == "CHANGELOG.md":
+        assert "](CHANGELOG-judge-loop.md)" in text
+        text += repo_text("CHANGELOG-judge-loop.md")
     if rel.endswith(".html"):
         text = html.unescape(re.sub(r"<[^>]+>", "", text))
     for name in NAMES:
@@ -1039,7 +1042,7 @@ def test_the_skills_page_merges_a_stack_up_with_the_stack_command(rel):
 
 
 def test_the_changelog_names_the_notes_and_the_fix_list():
-    text = plain("CHANGELOG.md")
+    text = plain("CHANGELOG-judge-loop.md")
     for words in (
         "Items to fix:",
         "areas/<name>.md",
@@ -1129,6 +1132,7 @@ def test_no_text_pairs_the_planner_with_fable():
     rels = [
         "README.md",
         "CHANGELOG.md",
+        "CHANGELOG-judge-loop.md",
         "claude/CLAUDE.md.template",
         "claude/agents/kit-planner.md",
         "claude/agents/kit-builder.md",

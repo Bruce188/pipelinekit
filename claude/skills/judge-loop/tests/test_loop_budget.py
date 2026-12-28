@@ -450,4 +450,4 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
-    assert "Judge budget" in repo_text("CHANGELOG.md")
+    assert "Judge budget" in repo_text("CHANGELOG-judge-loop.md")
