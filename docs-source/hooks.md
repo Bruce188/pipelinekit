@@ -44,7 +44,9 @@ Edit the copy in `~/.claude/config/` to change it for your machine. The installe
 
 ## Git hooks
 
-`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards.
+
+During a merge, `pre-merge-commit` runs `.githooks/pre-merge-commit` only if it matches the executable file in `HEAD`. When `git commit` finishes a merge, `pre-commit` applies the same check to `.githooks/pre-commit`. This keeps the merge from running a hook it adds or changes.
 
 | Hook | What it does |
 |------|--------------|

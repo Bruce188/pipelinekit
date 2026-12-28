@@ -84,4 +84,6 @@ A line that is not a valid pattern, such as one with the reversed range `[z-a]` 
 
 ## Merges and the repository's own hook
 
-After the size check, `pre-merge-commit` runs the repository's own `.git/hooks/pre-merge-commit`, and `.githooks/pre-merge-commit` only when it is the executable file the current commit has. The merge has already written the incoming branch's files to the working tree, so a merge never runs a hook it brings in; a hook skipped this way gets a one-line warning that says how to commit it as executable (`git add --chmod=+x .githooks/pre-merge-commit`, then `git commit`).
+After the size check, `pre-merge-commit` runs the repository's own `.git/hooks/pre-merge-commit`. It runs `.githooks/pre-merge-commit` only if the file matches the contents and executable mode (`100755`) in `HEAD`. When you finish a merge with `git commit`, `pre-commit` applies the same check to `.githooks/pre-commit`.
+
+If the check fails, the merge continues and a one-line warning names the skipped hook. To use it in future merges, review the file and commit it as executable. For example, run `git add --chmod=+x .githooks/pre-commit`, then `git commit`.

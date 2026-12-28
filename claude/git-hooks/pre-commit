@@ -18,13 +18,28 @@
 #     file over 1,500 lines or 50,000 bytes, or takes one past that, is refused;
 #     a file that was over before only warns. A check that fails warns and
 #     lets the commit through.
+#   - When this commit concludes a merge, .githooks/pre-commit must match
+#     the executable file in HEAD, just as in pre-merge-commit.
 set -u
 
+committed() { # committed <path in repo> <file>: the file is the executable one HEAD has
+  local mode type sha rest
+  read -r mode type sha rest < <(git ls-tree --full-tree HEAD -- "$1" 2>/dev/null) || return 1
+  [ "$mode" = 100755 ] && [ "$type" = blob ] &&
+    [ "$sha" = "$(git hash-object --no-filters -- "$2" 2>/dev/null)" ]
+}
+
 chain() {
-  local name=$1 self h; shift
+  local name=$1 self h top; shift
   self=$(realpath "$0")
-  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/$name"; do
+  top=$(git rev-parse --show-toplevel 2>/dev/null)
+  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$top/.githooks/$name"; do
     [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
+    if [ "$h" = "$top/.githooks/$name" ] && [ -f "$(git rev-parse --git-path MERGE_HEAD)" ] &&
+       ! committed ".githooks/$name" "$h"; then
+      echo "$name: warning: .githooks/$name is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/$name\`, then \`git commit\`)." >&2
+      continue
+    fi
     printf '%s' "${HOOK_STDIN:-}" | "$h" "$@" || return $?
   done
 }

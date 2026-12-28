@@ -697,7 +697,8 @@ footer {
 <p>Where <code>core.ignorecase</code> is set, as git does on Windows and macOS, both layers match a path in any case, so <code>.ENV</code> counts as <code>.env</code>.</p>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
-<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.</p>
+<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards.</p>
+<p>During a merge, <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only if it matches the executable file in <code>HEAD</code>. When <code>git commit</code> finishes a merge, <code>pre-commit</code> applies the same check to <code>.githooks/pre-commit</code>. This keeps the merge from running a hook it adds or changes.</p>
 <table>
 <thead>
 <tr>

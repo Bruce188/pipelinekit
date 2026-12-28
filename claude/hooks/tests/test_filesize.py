@@ -610,8 +610,8 @@ def test_a_clean_merge_runs_the_repositorys_own_pre_merge_commit(repo):
     assert repo.git("rev-parse", "-q", "--verify", "HEAD^2").returncode != 0
 
 
-def add_own_hook(repo, marker: Path) -> None:
-    hook = repo.root / ".githooks" / "pre-merge-commit"
+def add_own_hook(repo, marker: Path, name: str = "pre-merge-commit") -> None:
+    hook = repo.root / ".githooks" / name
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
     hook.chmod(0o755)
@@ -624,6 +624,7 @@ NOT_RUN = (
     "commit it as executable (`git add --chmod=+x "
     ".githooks/pre-merge-commit`, then `git commit`)."
 )
+PRE_COMMIT_NOT_RUN = NOT_RUN.replace("pre-merge-commit", "pre-commit")
 
 
 def test_the_printed_command_makes_an_untracked_hook_run(repo, tmp_path):
@@ -712,6 +713,38 @@ def test_a_clean_merge_runs_the_committed_githooks_pre_merge_commit(repo, tmp_pa
     assert p.returncode == 0, p.stderr
     assert marker.exists()
     assert "is not run" not in p.stderr
+
+
+def test_concluding_a_merge_skips_a_changed_pre_commit(repo, tmp_path):
+    marker = tmp_path / "hook-ran"
+    add_own_hook(repo, marker, "pre-commit")
+    repo.commit_unchecked()
+    hook = ".githooks/pre-commit"
+    branch_commit(repo, hook, f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    assert repo.git("merge", "--no-ff", "--no-commit", "other").returncode == 0
+    assert os.access(repo.root / hook, os.X_OK)
+    p = repo.commit("feat: merge other")
+    assert p.returncode == 0, p.stderr
+    assert not marker.exists()
+    assert p.stderr.splitlines() == [PRE_COMMIT_NOT_RUN]
+
+
+@pytest.mark.parametrize("mode", ["100644", "100755"])
+def test_concluding_a_merge_checks_the_committed_pre_commit_mode(repo, tmp_path, mode):
+    marker = tmp_path / "hook-ran"
+    hook = ".githooks/pre-commit"
+    add_own_hook(repo, marker, "pre-commit")
+    if mode == "100644":
+        assert repo.git("update-index", "--chmod=-x", hook).returncode == 0
+    repo.commit_unchecked()
+    assert repo.git("ls-tree", "HEAD", hook).stdout.startswith(mode + " ")
+    branch_commit(repo, "side.py", text(10))
+    assert repo.git("merge", "--no-ff", "--no-commit", "other").returncode == 0
+    assert os.access(repo.root / hook, os.X_OK)
+    p = repo.commit("feat: merge other")
+    assert p.returncode == 0, p.stderr
+    assert marker.exists() == (mode == "100755")
+    assert p.stderr.splitlines() == ([PRE_COMMIT_NOT_RUN] if mode == "100644" else [])
 
 
 # ---------------------------------------------------------------- not counted
