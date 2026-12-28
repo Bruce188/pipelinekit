@@ -15,11 +15,12 @@
 #     allow. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through a finding or a
 #     failed scan (humans only); it is logged only when it does.
 #     A refused merge is left unfinished, like one with a conflict.
-#   - File size limit (../hooks/filesize.py): a merge that takes a hand-written
-#     file past 1,500 lines or 50,000 bytes is refused and left unfinished;
-#     `git commit` concludes it after the file is split, and pre-commit checks
-#     it again. A file over the limit in either parent only warns. A check
-#     that fails warns and lets the merge through.
+#   - File size limit (../hooks/filesize.py): refuse a new hand-written file
+#     over 1,500 lines or 50,000 bytes or a change that takes one past that.
+#     On a merge, only warn for files already in HEAD (including renames)
+#     and over in any parent, or for files brought in unchanged from a base
+#     branch on origin. The secret scan has no such exceptions. A failed
+#     size check warns and lets the merge through.
 #   - The merge has already written the merged files to the working tree, so
 #     .githooks/pre-merge-commit runs only when it is the executable file the
 #     current commit has: a merge never runs a hook it brings in.
