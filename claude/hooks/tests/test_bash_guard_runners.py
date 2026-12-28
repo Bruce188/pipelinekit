@@ -56,6 +56,22 @@ GIVEN = [
     ("parallel :::: 'git push origin main'", "allow"),
 ]
 
+# What git bisect run and git submodule foreach run.
+GIT_RUNS = [
+    ("git bisect run git push origin main", PROTECTED),
+    ("git bisect run sh -c 'git push origin main'", PROTECTED),
+    ("git submodule foreach 'git push origin main'", PROTECTED),
+    ("git submodule foreach git push origin main", PROTECTED),
+    ("git submodule -q foreach --recursive 'cd x; git push origin main'", PROTECTED),
+    ("git submodule foreach 'git commit --no-verify -m x || :'", "git.no-verify"),
+    ("git submodule foreach 'git \"$@\"' _ push origin main", UNREADABLE),
+    ("git bisect run npm test", "allow"),
+    ("git bisect start HEAD v1", "allow"),
+    ("git submodule foreach 'git pull origin main'", "allow"),
+    ("git submodule foreach --recursive git status", "allow"),
+    ("git submodule update --init", "allow"),
+]
+
 # In a cluster of short options, the letter that takes a value takes it.
 CLUSTERED = [
     ('git commit -sm "$M"', "allow"),
@@ -94,7 +110,7 @@ DELETED = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    REDIRECTED + GIVEN + CLUSTERED + WILDCARD + DELETED,
+    REDIRECTED + GIVEN + GIT_RUNS + CLUSTERED + WILDCARD + DELETED,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

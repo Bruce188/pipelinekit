@@ -76,7 +76,7 @@ from collections.abc import Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from shellrun import inner_command, rebase_execs, runs  # noqa: E402
+from shellrun import inner_command, run_by_git, runs  # noqa: E402
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADD_SAFE,
@@ -565,8 +565,8 @@ def check_git(
         check_commit(args, gcwd, ctx)
     elif sub == "update-index":
         check_update_index(args, gcwd, ctx)
-    elif sub == "rebase":
-        for text in rebase_execs(args):
+    elif sub in ("rebase", "bisect", "submodule"):
+        for text in run_by_git(sub, args):
             with deeper(ctx, alias=False):
                 walk(pipelines(text), gcwd, ctx, text)
     elif sub in ("commit-tree", "fast-import"):

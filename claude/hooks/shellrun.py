@@ -1,7 +1,7 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, and what
-`git rebase --exec` runs. shellwords.py, in the same directory, does the
-reading. Stdlib only.
+git runs itself for `git rebase --exec`, `git bisect run` and `git submodule
+foreach`. shellwords.py, in the same directory, does the reading. Stdlib only.
 """
 
 from __future__ import annotations
@@ -253,3 +253,21 @@ def rebase_execs(args: list[str]) -> list[str]:
                         out.append(val)
                     break
     return out
+
+
+def run_by_git(sub: str, args: list[str]) -> list[str]:
+    """The commands that git rebase --exec, git bisect run and git submodule
+    foreach run."""
+    if sub == "rebase":
+        return rebase_execs(args)
+    if sub == "bisect":
+        args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
+        return [rejoin(args[1:])] if args[:1] == ["run"] else []
+    words = [k for k, a in enumerate(args) if a[:1] != "-"]
+    if not words or args[words[0]] != "foreach":
+        return []
+    args = args[words[0] + 1 :]
+    while args and args[0][:1] == "-":
+        args = args[1:]
+    # The first word is shell text; the others are its arguments.
+    return [f"{args[0]} {rejoin(args[1:])}"] if args else []
