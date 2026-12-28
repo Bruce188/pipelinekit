@@ -103,6 +103,7 @@ SECTIONS = (
     ("probe", "Live probe"),
     ("environment", "Environment"),
     ("project", "Standard checks of this repository"),
+    ("sessions", "Sessions"),
     ("update", "Updates"),
     ("activity", "Activity"),
 )

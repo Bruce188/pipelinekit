@@ -39,6 +39,7 @@ try:
     import protect
     from check_core import *
     from check_project import check_project
+    from check_sessions import check_sessions
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"check.py: cannot load its modules ({e}); install the kit again",
@@ -578,6 +579,7 @@ def run_checks(
     if not quick and remote:
         check_protection(c)
     check_project(c)
+    check_sessions(c)
     if quick:
         c.update = {"state": "unknown", "reason": "quick"}
     else:

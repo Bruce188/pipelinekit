@@ -80,8 +80,11 @@ Use `gh` and keep work traceable on GitHub:
 
 With the tools that start, list, message and archive sessions (Claude Code Desktop), work goes one session per issue and this session sees each through to its end. Without them, as in the CLI, skip this section and say nothing about it.
 
-- A piece of work: find or create its issue (goal, acceptance criteria, decisions made), start one session for it and give the user one line that links both. No session for a quick question (answer it here), a small fix (do it here) or work the user wants done here.
+- A piece of work: find or create its issue (goal, acceptance criteria, decisions made), start one session for it and give the user one line that links both and says where it runs. No session for a quick question (answer it here), a small fix (do it here) or work the user wants done here.
 - That session has its own worktree and branch, and ends in one pull request (or one stack) or one stated result. Its first message names the issue and says it is the session for it; a session started that way builds the issue itself and starts none.
+- It runs in a cloud session when you have a tool that starts one, the project and the branch it starts from are on GitHub, and it needs no secret, key, live data, running service or device of this computer. Otherwise it runs on this computer, and that line says why. Money, credentials and production access stay here unless the project's CLAUDE.md says otherwise; there, on a line of its own, `Cloud: off` keeps every issue here and `Cloud: not <paths>` the changes to those paths.
+- The first message of a cloud session is the brief in `${CLAUDE_HOME}/skills/kit/cloud-brief.md`; read that file first. Say it runs only once the tools show it started; if it does not start, say why and what the user can do, and build here.
+- You keep the issue, the brief, the pull request, its records and CI, and the merge with its gates. Of an issue in the cloud, its builds, full test suites and fix passes run there, never here, whatever a rule above or a skill says: read the CI result of the pushed commit. Its session can finish without a message, so look at its branch.
 - Issues that touch the same files run one after another, or as one stack in one session. A session only for discussion is optional: it writes issues and decisions, and builds nothing.
 - At most 3 sessions at once, each counted until it is archived; `Side sessions: N` on a line of its own in the project's CLAUDE.md sets another number. The other issues wait in the list, by priority.
 - Keep the list in `docs/loops/sessions-<name>.md` in this checkout (`<name>`: this session's work): issue, session, state, next step. A handoff names it, and the next session takes it over. Go through it, with each session's real state from the tools, when a session reports, before you start one, before you end a turn and when this session is opened again:
@@ -90,7 +93,7 @@ With the tools that start, list, message and archive sessions (Claude Code Deskt
 |-------|-------------|
 | Working, itself or its agents | Leave it alone |
 | Merged, closed or result delivered | Check the result, archive it, start the next issue |
-| Pull request open | See it through: checks, review, merge, by the rules above |
+| Pull request open, or a finished branch in the cloud | Open the pull request if there is none. See it through: checks, review, merge, by the rules above |
 | Stopped before it was done | Send it the next step once. Still no progress: write what is done and what is left in the issue, archive it and start a fresh session from the issue. If that one stops too, ask the user |
 | Waiting for the user | Ask the user here, all waiting questions in one list, and pass the answer on |
 | Waiting for something else | Note what for; pick it up when that is over |

@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parents[4]
 SETTING = "archives a session when its pull request closes"
 LIST = "docs/loops/sessions-<name>.md"
 # The rule is loaded in every session, so it stays short.
-MAX_RULE = 3000  # bytes
+MAX_RULE = 4200  # bytes
 # State -> what its row must say, in the template and on the page.
 STATES = {
     "Working": r"Leaves? it alone",

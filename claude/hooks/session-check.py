@@ -76,6 +76,7 @@ RESUMED = (
     "(docs/loops/sessions-<name>.md in this checkout; without a list, the side "
     "sessions it started) by the rules under Side sessions in CLAUDE.md. "
     "Look up each one's real state; none stays idle without a reason in the list. "
+    "A cloud session can finish without a message: look at its branch. "
     "Archive each one whose work is finished: its pull request merged or closed, "
     "or it delivered its result and you checked it. Send one that "
     "stopped before it was done its next step once, put waiting questions to the "

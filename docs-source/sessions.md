@@ -10,9 +10,9 @@ A session pays for its whole history on every step. One session per issue keeps 
 
 ## When work gets its own session
 
-When you ask for a piece of work, Claude finds or creates the issue, starts one session for it and gives you one line that links both. The issue holds the goal, the acceptance criteria and the decisions already made.
+When you ask for a piece of work, Claude finds or creates the issue, starts one session for it and gives you one line that links both and says [where it runs](#where-an-issue-is-built). The issue holds the goal, the acceptance criteria and the decisions already made.
 
-- The session has its own worktree and branch. It ends in one pull request, one stack of pull requests or one stated result.
+- The session has its own branch, and on your computer its own worktree. It ends in one pull request, one stack of pull requests or one stated result.
 - A quick question is answered where you asked it. The main session does a small fix itself, and any work you ask it to do there.
 - Issues that touch the same files run one after another, or as one stack in one session.
 - A side session builds its own issue and starts no sessions.
@@ -29,17 +29,55 @@ Side sessions: 5
 
 The line has the form `Side sessions: N`.
 
+## Where an issue is built
+
+An issue is built in a cloud session by default. Your computer stays free, and the work goes on when it sleeps or restarts. That needs all of these:
+
+- the project is on GitHub, and so is the branch the work starts from;
+- the main session has a tool that starts cloud sessions;
+- the issue needs no secret, key, live data, running service or device of your computer;
+- the project does not [keep it local](#keep-work-on-your-computer).
+
+Anything else is built on your computer, and the same line says why. Code that handles money, credentials or production access stays there too, unless the project's `CLAUDE.md` says such code may be built in the cloud.
+
+The cloud session does everything that needs computing, so none of it runs on your computer: building, full test suites and fix passes. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.
+
+The acceptance test and the judges run where the main session runs. They start from the pushed branch and follow the [normal rules](shipping.html).
+
+### What a cloud session can see
+
+A cloud session works on a fresh clone from GitHub. It sees what is pushed, the project's own `CLAUDE.md` included, and the brief the main session sends it. It does not see your `~/.claude`, the conversation in the main session, work that has not been pushed, files git ignores, or the servers and logins of your computer.
+
+The brief therefore carries the issue, the branch to start from, the name of the new branch, the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch, no force push, no pull request, no merge, no settings, no secrets. The text is in `~/.claude/skills/kit/cloud-brief.md`.
+
+A cloud session uses the same usage allowance as your other sessions. Several at once use it up faster.
+
+### When a cloud session does not start
+
+Claude says a session runs only once it has really started. When the app refuses or the session does not appear, you read why and what you can do about it, and the issue is built on your computer. A session without the tools to start cloud sessions passes the brief to one that has them, or builds locally and says so.
+
+### Keep work on your computer
+
+Put one of these on a line of its own in the project's `CLAUDE.md`:
+
+```text
+Cloud: off
+Cloud: not src/payments/, *.sql
+```
+
+`Cloud: off` keeps every issue on your computer. `Cloud: not <paths>` keeps issues that change those paths there. The line counts as it stands in your checkout; in `~/.claude/CLAUDE.md` it counts for every project without a line of its own. The first line wins. `/kit` shows the line in use, or that there is none.
+
 ## How the main session follows them up
 
 The main session keeps a list in `docs/loops/sessions-<name>.md` in its checkout, where `<name>` stands for its work. The list names each issue, its session, its state and the next step. The file is local and on the never-stage list. You can open it at any time to see why a session is waiting.
 
-Claude goes through the list when a session reports, before it starts another one, before it ends its turn and when you open the main session again. It looks up the real state of each session, so one that went quiet without a report is noticed too. Every session is in one of these states:
+Claude goes through the list when a session reports, before it starts another one, before it ends its turn and when you open the main session again. It looks up the real state of each session, so one that went quiet without a report is noticed too. A cloud session can finish without a message, so Claude also looks at its branch. Every session is in one of these states:
 
 | State | What the main session does |
 |-------|----------------------------|
 | Working, itself or its agents | Leaves it alone |
 | Merged, closed or result delivered | Checks the result, archives it, starts the next issue |
-| Pull request open | Sees it through: checks, review, merge, by the [normal rules](shipping.html) |
+| Pull request open, or a finished branch in the cloud | Opens the pull request if there is none. Sees it through: checks, review, merge, by the [normal rules](shipping.html) |
 | Stopped before it was done | Sends it the next step once. If there is still no progress, writes what is done and what is left in the issue, archives it and starts a fresh session from the issue. If that one stops too, asks you |
 | Waiting for the user | Asks you in the main session, all waiting questions in one list, and passes the answer on |
 | Waiting for something else, such as a usage limit or another pull request | Notes what it waits for and picks it up when that is over |
