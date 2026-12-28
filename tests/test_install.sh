@@ -199,6 +199,9 @@ grep -qxF "[install] kept your own kit-judge.md in $1" "$T/install1.out"
 if grep -qF 'kept your own' "$T/install2.out"; then
   echo "test_install: a second install backed up the kit's own agent" >&2; exit 1
 fi
+if grep -qF 'replaced edited agents/' "$T/install2.out"; then
+  echo "test_install: a clean reinstall reported an edited agent" >&2; exit 1
+fi
 test ! -e "$CLAUDE_HOME/hooks/tests"
 # Skill tests stay in the repo as the hook tests do, no SKILL.md is executable,
 # and the executable files are the scripts the repo commits as executable.
@@ -264,6 +267,8 @@ echo "my edit" >> "$CLAUDE_HOME/agents/kit-planner.md"
 report="$(python3 "$CLAUDE_HOME/skills/kit/check.py" --no-remote)"
 grep -qF 'changed since install: agents/kit-planner.md' <<<"$report"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install3.out" 2>&1
+grep -qxF '[install][warn] replaced edited agents/kit-planner.md without a backup' "$T/install3.out" ||
+  { echo "test_install: no warning for the edited kit agent" >&2; exit 1; }
 cmp "$REPO_ROOT/claude/agents/kit-planner.md" "$CLAUDE_HOME/agents/kit-planner.md"
 if grep -qF 'kept your own' "$T/install3.out"; then
   echo "test_install: an edited kit agent was backed up" >&2; exit 1
@@ -285,6 +290,8 @@ set -- "${CLAUDE_HOME}"/pipelinekit/backup/agents-*
   git config user.name "$USER_NAME"
   git config user.email "$USER_EMAIL"
   cp -R "$REPO_ROOT"/{.gitignore,VERSION,claude,scripts} .
+  # A change in the release itself is not a local agent edit.
+  echo "Previous release" >>claude/agents/kit-builder.md
   cat >>claude/CLAUDE.md.template <<'EOF'
 
 - An instruction from the previous release.
@@ -298,6 +305,7 @@ EOF
   git add .
   git commit -qm "feat: install the old template"
   git clone -q . "$T/checkout"
+  cp "$REPO_ROOT/claude/agents/kit-builder.md" claude/agents/
   cp "$REPO_ROOT/claude/CLAUDE.md.template" claude/
   git commit -qam "refactor: retire the old identity and import"
   target="$(git rev-parse HEAD)"
@@ -320,6 +328,9 @@ EOF
   { printf '## Local\n\n'; cat "$T/rules"; } >"$T/want-local"
   sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
   last="$(tail -n 1 "$T/update.out")"
+  if grep -qF 'replaced edited agents/' "$T/update.out"; then
+    echo "test_install: an upgrade reported an unedited agent" >&2; exit 1
+  fi
   [[ "$last" == "Updated "*'Installer warning'*'CLAUDE.md: kept 5 lines'*'## Local'*'CLAUDE.md.bak-'* ]] ||
     { echo "test_install: missing installer warning in update result: $last" >&2; exit 1; }
   while IFS= read -r rule; do
@@ -794,7 +805,7 @@ no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or iden
     { echo "test_install: the install without USER ($1) failed" >&2; cat "$T/$1.out" >&2; exit 1; }
   env -u USER -u LOGNAME HOME="$NU" CLAUDE_HOME="$NU/.claude" \
     python3 "$NU/.claude/skills/kit/check.py" --no-remote >"$T/$1-check.out" 2>&1 &&
-    ! grep -qE '\[(warn|fail)\]' "$T/$1-check.out" ||
+    ! grep -qE '\[(warn|fail)\]' "$T/$1-check.out" && grep -qxF "Result: healthy" "$T/$1-check.out" ||
     { echo "test_install: the self-check after the install without USER ($1) failed" >&2; cat "$T/$1-check.out" >&2; exit 1; }
 }
 no_user no-user

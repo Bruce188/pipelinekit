@@ -102,11 +102,18 @@ BACKUPS="$(CDPATH='' cd -- "$CLAUDE_HOME" && pwd)/pipelinekit/backup"
 made_pk=0 made_bk=0
 [[ -e "$CLAUDE_HOME/pipelinekit" || -L "$CLAUDE_HOME/pipelinekit" ]] || made_pk=1
 [[ -e "$BACKUPS" || -L "$BACKUPS" ]] || made_bk=1
-undo_new_dirs() {
+moved=()
+stop() {
   [[ "$made_bk" == 0 ]] || rmdir "$BACKUPS" 2>/dev/null || true
   [[ "$made_pk" == 0 ]] || rmdir "$CLAUDE_HOME/pipelinekit" 2>/dev/null || true
+  # A failed skill copy prints its own error. In either case, name every
+  # earlier move on stderr too: those files are no longer in place.
+  if (( ${#moved[@]} )); then
+    printf '[install] already moved %s\n' "${moved[@]}" >&2
+  fi
+  if (( $# )); then die "$1"; fi
+  exit 1
 }
-stop() { undo_new_dirs; die "$1"; }
 
 # frontend-design is a public skill name, so a user may already have a folder of
 # that name; the kit owns it from now on. A link is removed (never followed); a
@@ -128,6 +135,7 @@ elif [[ -e "$FD" ]] && { [[ ! -d "$FD" ]] || { [[ "$listed" == 0 ]] &&
   # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
   { mkdir -p "$BACKUPS" && mv "$FD" "$FD_BACKUP"; } 2>/dev/null ||
     stop "could not move your own skills/frontend-design to $BACKUPS. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again."
+  moved+=("skills/frontend-design to $FD_BACKUP")
   log "kept your own frontend-design skill in $FD_BACKUP"
 fi
 # Files of your own inside a kit skill folder: each folder is replaced as a
@@ -138,7 +146,7 @@ fi
 # kit committed (an older install's tests/), caches. A link is kept as a link, and
 # a file in place of a skill folder is kept as it is. All skills are looked at
 # before any is replaced, so a copy that fails leaves every skill as it was.
-python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || { undo_new_dirs; exit 1; }
+python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || stop
 import filecmp, json, os, shutil, subprocess, sys
 
 src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
@@ -256,20 +264,39 @@ PY
 # leaves the kit's old text) is
 # moved to a backup once, and so is anything else of that name. A missing or
 # damaged manifest lists nothing.
-listed_files="$(python3 -I -c 'import json, sys
-m = json.load(open(sys.argv[1], encoding="utf-8"))
-f = m.get("files") if isinstance(m, dict) else None
-for k in f if isinstance(f, dict) else ():
-    if "\n" not in k and "\r" not in k:
-        print(k)' "$CLAUDE_HOME/pipelinekit/manifest.json" 2>/dev/null)" || listed_files=""
+# Compare with the last install, not the incoming version: a normal upgrade
+# can change an agent too. Only inspect the kit names, never follow a link.
+listed_agents="$(python3 -I -c 'import json, os, re, sys
+home, src = sys.argv[1:3]
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(src, "skills/kit"))
+from check_base import sha256
+m = json.load(open(os.path.join(home, "pipelinekit/manifest.json"), encoding="utf-8"))
+files = m.get("files") if isinstance(m, dict) else None
+for name in sys.argv[3:]:
+    rel = "agents/" + name
+    if not isinstance(files, dict) or rel not in files:
+        continue
+    print(rel)
+    path = os.path.join(home, rel)
+    digest = files[rel]
+    if os.path.islink(path) or not os.path.isfile(path) or not re.fullmatch("[0-9a-f]{64}", str(digest)):
+        continue
+    try:
+        current = sha256(path)
+        if current != digest and current != sha256(os.path.join(src, rel)):
+            print("edited " + rel)
+    except OSError:
+        pass' "$CLAUDE_HOME" "$REPO_ROOT/claude" "${KIT_AGENTS[@]}" 2>/dev/null)" || listed_agents=""
 for a in "${KIT_AGENTS[@]}"; do
   dst="$CLAUDE_HOME/agents/$a"
   if [[ ! -L "$dst" && -e "$dst" ]] && { [[ ! -f "$dst" ]] || { ! cmp -s "$dst" "$REPO_ROOT/claude/agents/$a" &&
-    ! grep -qxF "agents/$a" <<<"$listed_files" && ! kit_file "$dst" "claude/agents/$a"; }; }; then
+    ! grep -qxF "agents/$a" <<<"$listed_agents" && ! kit_file "$dst" "claude/agents/$a"; }; }; then
     backup="$BACKUPS/agents-$a-$TS"
     # A read-only folder or a file named backup: one line of ours, not mkdir's or mv's.
     { mkdir -p "$BACKUPS" && mv "$dst" "$backup"; } 2>/dev/null ||
       stop "could not move your own agents/$a to $BACKUPS. It is untouched and nothing of the kit was copied. Move or rename it yourself, then run the installer again."
+    moved+=("agents/$a to $backup")
     log "kept your own $a in $backup"
   fi
 done
@@ -322,6 +349,9 @@ for a in "${KIT_AGENTS[@]}"; do
   fi
   rm -f "$dst"
   cp "$REPO_ROOT/claude/agents/$a" "$dst"
+  if grep -qxF "edited agents/$a" <<<"$listed_agents"; then
+    warn "replaced edited agents/$a without a backup"
+  fi
 done
 cp -p "$REPO_ROOT/claude/config/never-stage.txt" "$CLAUDE_HOME/config/never-stage.txt"
 log "copied ${#KIT_SKILLS[@]} skills, ${#KIT_AGENTS[@]} agents, hooks, git hooks, config"

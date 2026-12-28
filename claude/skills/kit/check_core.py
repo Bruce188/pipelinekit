@@ -255,15 +255,34 @@ def check_install(c: Check) -> None:
             f"install manifest lists {plural(len(odd), 'skill name')} "
             "no kit skill has: run the installer once",
         )
+    stale = []
     for s in listed:
         if s in odd:
             continue
         rel = f"skills/{s}/SKILL.md"
         if os.path.isfile(c.path(rel)):
             c.add("install", "pass", f"skill: {s}")
+            # Older installs in another home could leave the default helper
+            # in place. A space in HOME itself is fine: ~ still expands there.
+            if rel in HOME_SKILLS and not same_path("~/.claude", c.home):
+                try:
+                    with open(c.path(rel), "rb") as f:
+                        if b"~/.claude/skills/judge-loop/loop.py" in f.read(65536):
+                            stale.append(s)
+                except OSError:
+                    pass  # the file check reports an unreadable skill
         else:
             c.broken.add(rel)
             c.add("install", "fail", f"skill missing: {s}")
+    if stale:
+        verb = "names" if len(stale) == 1 else "name"
+        c.add(
+            "install",
+            "warn",
+            f"{' and '.join(stale)} still {verb} ~/.claude/skills/judge-loop/loop.py "
+            "and cannot find the helper in this CLAUDE_HOME",
+            fix="reinstall in ~/.claude or use an absolute CLAUDE_HOME without spaces",
+        )
     for a in KIT_AGENTS:
         rel = f"agents/{a}"
         if os.path.isfile(c.path(rel)):
@@ -363,8 +382,9 @@ def judge_frontmatter(head: list[str]) -> tuple[list[str], bool, bool]:
 
 def drift_files(c: Check, files: dict) -> None:
     missing: dict[str, list[str]] = {}
-    changed, lost, same = [], [], 0
-    exe = set(as_list(as_dict(c.manifest).get("executable")))
+    changed, lost, gained, same = [], [], [], 0
+    modes = as_dict(c.manifest).get("executable")
+    exe = set(as_list(modes))
     gone = tuple(os.path.dirname(b) + "/" for b in c.broken if b.endswith("/SKILL.md"))
     odd = [rel for rel in files if not SAFE_REL.fullmatch(rel)]
     if odd:
@@ -384,11 +404,17 @@ def drift_files(c: Check, files: dict) -> None:
                 missing.setdefault("/".join(rel.split("/")[:2]), []).append(rel)
             continue
         # A hook that cannot start is already a failure of the install section.
-        if rel in exe and rel not in c.broken and not runnable(c.path(rel)):
-            lost.append(rel)
+        # Older manifests did not record modes at all.
+        mode_changed = (
+            modes is not None
+            and rel not in c.broken
+            and runnable(c.path(rel)) != (rel in exe)
+        )
+        if mode_changed:
+            (lost if rel in exe else gained).append(rel)
         if not digest or sha256(c.path(rel)) != digest:
             changed.append(rel)
-        else:
+        elif not mode_changed:
             same += 1
     for group, rels in missing.items():
         if len(rels) == 1:
@@ -402,13 +428,17 @@ def drift_files(c: Check, files: dict) -> None:
             f"changed since install: {names(changed)} "
             "(fine if you edited them; the installer restores the kit's copy)",
         )
-    if lost:
-        fix = "chmod +x " + " ".join(shlex.quote(c.path(rel)) for rel in lost)
+    for rels, change, mode, note in (
+        (lost, "lost", "+x", " (still runs when started with python3)"),
+        (gained, "gained", "a-x", ""),
+    ):
+        if not rels:
+            continue
+        fix = f"chmod {mode} " + " ".join(shlex.quote(c.path(rel)) for rel in rels)
         c.add(
             "drift",
             "warn",
-            f"lost the executable bit since install: {names(lost)} "
-            "(still runs when started with python3)",
+            f"{change} the executable bit since install: {names(rels)}{note}",
             # a fix the report would shorten or change names the installer instead
             fix=fix if clean(fix) == fix else repair_hint(c),
         )

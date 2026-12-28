@@ -114,6 +114,19 @@ def test_skill_script_that_lost_its_executable_bit_is_a_warning(kit):
     assert "Result: working, 1 warning" in out
 
 
+def test_skill_md_that_gained_an_executable_bit_is_a_warning(kit):
+    skill = kit["home"] / "skills" / "deploy" / "SKILL.md"
+    skill.chmod(0o645)
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert (
+        "Changes since install\n  [warn] gained the executable bit since install: "
+        "skills/deploy/SKILL.md"
+    ) in out, out
+    assert f"fix: chmod a-x {shlex.quote(str(skill))}" in out
+    assert "Result: working, 1 warning" in out
+
+
 def test_a_chmod_fix_too_long_to_show_names_the_installer(kit):
     scripts = [
         "kit/check.py",
@@ -137,17 +150,34 @@ def test_a_chmod_fix_too_long_to_show_names_the_installer(kit):
 
 def test_quick_check_leaves_the_skill_scripts_alone(kit):
     (kit["home"] / "skills" / "kit" / "check.py").chmod(0o644)
+    (kit["home"] / "skills" / "kit" / "SKILL.md").chmod(0o755)
     rc, out = check(kit, "--quick")
     assert rc == 0, out
     assert "lost the executable bit" not in out
+    assert "gained the executable bit" not in out
 
 
 def test_manifest_without_modes_compares_none(kit):
     edit_json(kit, "pipelinekit/manifest.json", lambda m: m.pop("executable"))
     (kit["home"] / "skills" / "ship" / "ship.py").chmod(0o644)
+    (kit["home"] / "skills" / "ship" / "SKILL.md").chmod(0o755)
     rc, out = check(kit)
     assert rc == 0, out
     assert "lost the executable bit" not in out
+    assert "gained the executable bit" not in out
+
+
+def test_old_alternate_home_with_a_space_still_names_the_default_helper(kit):
+    other = kit["root"] / "kit home"
+    other.symlink_to(kit["home"])
+    env = {"HOME": str(kit["root"]), "CLAUDE_HOME": str(other)}
+    rc, out = check(kit, env=env)
+    assert rc == 0, out
+    assert (
+        "[warn] judge-loop and ship still name ~/.claude/skills/judge-loop/loop.py"
+        in out
+    )
+    assert "CLAUDE_HOME" in out and "Result: healthy" not in out
 
 
 @pytest.mark.parametrize("mode", [(), ("--quick",)])

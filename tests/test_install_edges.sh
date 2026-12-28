@@ -76,6 +76,16 @@ if [ "$(id -u)" -ne 0 ]; then
     [ ! -e "$H/.claude/$p" ] || fail "a stopped install left $p"
   done
   [ ! -e "$H/.claude/pipelinekit" ] || fail "a stopped install left an empty pipelinekit folder"
+
+  # The same failed copy after the installer has already moved a folder.
+  mkdir "$H/.claude/skills/frontend-design"
+  chmod 000 "$own/b-secret.md"
+  install partial
+  chmod 644 "$own/b-secret.md"
+  B=("$H"/.claude/pipelinekit/backup/skills-frontend-design-*)
+  [ "$RC" -ne 0 ] && [ -d "${B[0]}" ] &&
+    grep -qxF "[install] already moved skills/frontend-design to ${B[0]}" "$H/err" ||
+    fail "the failed copy did not name the earlier move" "$H/err"
 fi
 
 # Another CLAUDE_HOME with no earlier install: a ~/.claude rule of the user's
@@ -601,9 +611,30 @@ if [ "$(id -u)" -ne 0 ]; then
   [ "$(cat "$FH/.claude/agents/kit-judge.md")" = "my own judge, kept" ]
   B=("$FH"/.claude/pipelinekit/backup/skills-frontend-design-*)
   [ "$(cat "${B[0]}/SKILL.md")" = "my own design" ]
+  grep -qxF "[install] already moved skills/frontend-design to ${B[0]}" "$FH/err" ||
+    fail "the failed agent backup did not name the earlier move" "$FH/err"
   test ! -e "$FH/.claude/skills/frontend-design"
   nothing_copied
 fi
+
+# Fail only the last move. Both earlier moves must be recoverable from stderr.
+seed moves
+mkdir -p "$T/moves/.claude"/{skills/frontend-design,agents} "$T/bin"
+echo "my planner" >"$T/moves/.claude/agents/kit-planner.md"
+echo "my judge" >"$T/moves/.claude/agents/kit-judge.md"
+cat >"$T/bin/mv" <<'SH'
+#!/bin/sh
+case "$1" in */agents/kit-judge.md) exit 1 ;; esac
+exec /bin/mv "$@"
+SH
+chmod +x "$T/bin/mv"
+PATH="$T/bin:$PATH" install moves
+[ "$RC" -ne 0 ] || fail "the install went on after the last move failed"
+for rel in skills/frontend-design agents/kit-planner.md; do
+  B=("$H/.claude/pipelinekit/backup/${rel/\//-}"-*)
+  [ -e "${B[0]}" ] && grep -qxF "[install] already moved $rel to ${B[0]}" "$H/err" ||
+    fail "the failed backup did not name the move of $rel" "$H/err"
+done
 
 # (t) An earlier install stopped before its manifest was written, and the kit's
 # agent text changed since: the old copy is the kit's, so it is replaced
