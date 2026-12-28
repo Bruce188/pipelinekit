@@ -52,7 +52,9 @@ def test_a_merge_of_several_heads_reads_every_head(repo):
     assert p.returncode != 0, p.stderr
     lines = p.stderr.splitlines()
     for name in ("one.py", "two.py"):
-        warning = already_over(name, "1,600 lines, 16,012 bytes", "pre-merge-commit")
+        warning = already_over(
+            name, "1,600 lines, 16,012 bytes", "pre-merge-commit", incoming=True
+        )
         assert warning in lines
     line = "  shared.py: 1,600 lines, 15,712 bytes (was 1,450 lines, 14,512 bytes)"
     assert line in lines
@@ -82,7 +84,9 @@ def test_a_clean_merge_in_a_sha256_repository_reads_the_other_head(tmp_path):
     grow_on_both_sides(repo, 10, 300)
     p = merge(repo)
     assert p.returncode == 0, p.stderr
-    warning = already_over("shared.py", "1,610 lines, 15,512 bytes", "pre-merge-commit")
+    warning = already_over(
+        "shared.py", "1,610 lines, 15,512 bytes", "pre-merge-commit", incoming=True
+    )
     assert p.stderr.splitlines() == [warning]
 
 
@@ -130,3 +134,120 @@ def test_an_attribute_value_that_is_not_utf8_does_not_stop_the_check(repo):
     p = repo.commit()
     assert p.returncode != 0, p.stderr
     assert p.stderr.splitlines() == refusal(BIG)
+
+
+@pytest.fixture(params=["pre-merge-commit", "pre-commit"])
+def hook(request):
+    return request.param
+
+
+def prepare_merge(repo, hook, *, old_name=None):
+    repo.write("common", "original\n")
+    if old_name:
+        repo.write(old_name, text(1300))
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-qb", "other").returncode == 0
+    if old_name and old_name != "big.py":
+        assert repo.git("mv", old_name, "big.py").returncode == 0
+    repo.write("big.py", text(2000))
+    repo.write("wide.py", "x" * 60_100)
+    if hook == "pre-commit":
+        repo.write("common", "theirs\n")
+    repo.commit_unchecked()
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("common", "ours\n")
+    repo.commit_unchecked()
+
+
+def finish_merge(repo, hook):
+    p = merge(repo)
+    if hook == "pre-merge-commit":
+        return p
+    assert p.returncode and repo.git("ls-files", "-u").stdout
+    repo.write("common", "resolved\n")
+    return repo.commit("feat: merge other")
+
+
+def test_new_files_from_a_side_branch_without_a_remote_are_refused(repo, hook):
+    prepare_merge(repo, hook)
+    p = finish_merge(repo, hook)
+    assert p.returncode and f"{hook}:" in p.stderr
+    assert "[pre-commit.file-size]" in p.stderr
+    assert BIG in p.stderr and "wide.py: 1 lines, 60,100 bytes (new file)" in p.stderr
+
+
+@pytest.mark.parametrize("old_name", ["big.py", "old.py"])
+def test_only_the_file_already_in_head_warns(repo, hook, old_name):
+    prepare_merge(repo, hook, old_name=old_name)
+    p = finish_merge(repo, hook)
+    assert p.returncode and "wide.py:" in p.stderr
+    assert (
+        already_over("big.py", "2,000 lines, 20,012 bytes", hook, incoming=True)
+        in p.stderr
+    )
+
+
+def remote(repo, name, revision):
+    ref = f"refs/remotes/origin/{name}"
+    assert repo.git("update-ref", ref, revision).returncode == 0
+    if name == "trunk":
+        assert repo.git("symbolic-ref", "refs/remotes/origin/HEAD", ref).returncode == 0
+
+
+@pytest.mark.parametrize("base", ["main", "master", "release/v1", "trunk"])
+def test_same_blob_on_a_base_warns_only_at_the_same_path(repo, hook, base):
+    prepare_merge(repo, hook)
+    side_branch(repo, "base", {"big.py": text(2000), "copy.py": "x" * 60_100})
+    remote(repo, base, "base")
+    remote(repo, "feature", "other")
+    p = finish_merge(repo, hook)
+    assert p.returncode and "wide.py:" in p.stderr
+    assert f"{hook}: warning: big.py" in p.stderr and "base" in p.stderr
+    assert "[pre-commit.file-size-over]" in p.stderr
+
+
+@pytest.mark.parametrize("advanced", [True, False])
+def test_merging_the_base_warns_even_when_it_has_moved(repo, hook, advanced):
+    prepare_merge(repo, hook)
+    if advanced:
+        assert repo.git("checkout", "-qb", "later", "other").returncode == 0
+        repo.write("big.py", text(20))
+        repo.write("wide.py", "changed")
+        repo.commit_unchecked()
+        assert repo.git("checkout", "-q", "feat").returncode == 0
+    remote(repo, "trunk", "later" if advanced else "other")
+    p = finish_merge(repo, hook)
+    assert p.returncode == 0, p.stderr
+    assert p.stderr.count("[pre-commit.file-size-over]") == 2
+    assert "base" in p.stderr
+
+
+def test_octopus_only_allows_the_file_from_the_base_parent(repo, hook):
+    repo.write("start", "start")
+    repo.commit_unchecked()
+    side_branch(repo, "a", {"legacy.py": text(2000)})
+    side_branch(repo, "b", {"big.py": text(2000)})
+    assert repo.git("checkout", "-qb", "later", "a").returncode == 0
+    repo.write("legacy.py", text(20))
+    repo.commit_unchecked()
+    remote(repo, "main", "later")
+    assert repo.git("checkout", "-q", "feat").returncode == 0
+    repo.write("ours", "ours")
+    repo.commit_unchecked()
+    option = "--no-commit" if hook == "pre-commit" else "--no-edit"
+    p = repo.git("merge", "-q", option, "a", "b")
+    if hook == "pre-commit":
+        assert p.returncode == 0, p.stderr
+        p = repo.commit("feat: merge a and b")
+    assert p.returncode and BIG in p.stderr
+    assert f"{hook}: warning: legacy.py" in p.stderr
+    assert "[pre-commit.file-size]" in p.stderr
+
+
+def test_a_base_merge_still_checks_for_secrets(repo, hook, tmp_path):
+    prepare_merge(repo, hook)
+    remote(repo, "main", "other")
+    (tmp_path / "stub" / "gitleaks").write_text("#!/bin/sh\nexit 3\n")
+    p = finish_merge(repo, hook)
+    assert p.returncode and "[pre-commit.secret]" in p.stderr
+    assert repo.events()[0]["hook"] == hook

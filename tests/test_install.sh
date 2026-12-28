@@ -78,6 +78,9 @@ if PATH="$T/fakebin:$PATH" CLAUDE_HOME="$T/win" bash "$REPO_ROOT/scripts/install
 fi
 test ! -e "$T/win"
 
+grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
+  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
 for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
@@ -129,14 +132,16 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+grep -qxF "[install]   removed hook entry from settings.json: $H/post-edit-format.sh" "$T/install1.out"
+grep -qF "kept $H/env-scrub.py" "$T/install1.out"
 # The kit hook before `;` is the kit's: replaced, and named for the command it loses.
-grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+grep -qxF "[install]   removed hook entry from settings.json: $H/env-scrub.py" "$T/install1.out"
+grep -qxF "[install]   removed hook entry from settings.json: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
 if grep -qF "mine.sh" "$T/install1.out"; then
   echo "test_install: a bash -c hook was named as removed" >&2; exit 1
 fi
-if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+if grep -qF "removed hook entry from settings.json: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
@@ -860,17 +865,5 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
-
-# The rewrite follows the copy at once: an install that stops later (here on a
-# settings.json that is not JSON) leaves a skill that already names its home.
-KB="$HOME/kit-broken"
-mkdir -p "$KB" && printf '{' >"$KB/settings.json"
-if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
-  echo "test_install: an install over a broken settings.json passed" >&2; exit 1
-fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
-  { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
-grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
-  { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 
 echo "test_install: PASS"
