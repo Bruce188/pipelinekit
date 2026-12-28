@@ -1,4 +1,4 @@
-"""The read-only gh calls of the kit over GitHub's REST API.
+"""The gh calls of the kit over GitHub's REST API.
 
 `gh pr`, `gh issue` and `gh repo` ask GitHub's GraphQL API. A cloud session is
 refused that API and only `gh api` answers there. `call` runs the gh command as
@@ -6,14 +6,17 @@ it is; when gh says that GraphQL is refused, it reads the same facts with
 `gh api` and gives them back in the shape gh would have printed. Everywhere
 else nothing changes: any other failure of gh stays the failure it was.
 
-Two facts have no REST form. The issues GitHub links to a pull request are
-given as none, and the review decision is worked out from the reviews and the
-branch rules, leaning towards "a review is required". `ship.py merge` never
-merges on these answers: it refuses while GraphQL is refused.
+Two facts have no REST form of their own. The issues a pull request closes are
+worked out from its body as GitHub reads it; REST tells that an issue was linked
+by hand, not which one, so then the read fails. The review decision is worked
+out from the reviews and the branch rules, leaning towards "a review is
+required".
 
-One call that writes is served too, `gh issue create`: the judge loop opens an
-issue for each item it leaves. A refused call has created nothing, so it is not
-opened twice. The text goes to gh in a file, never through a shell.
+Calls that write are served too: a new issue, a comment, a label, the body and
+the base of a pull request, an update of its branch, and marking a draft ready.
+A refused call has changed nothing, so nothing happens twice. The text goes to
+gh in a file, never through a shell. `gh pr merge` has no form here: the merge
+has checks of its own, in ship_cloud.py.
 """
 
 from __future__ import annotations
@@ -99,7 +102,7 @@ def over_rest(args, cwd, timeout, run):
         found = HANDLERS[tuple(args[:2])](rest)
     except Failed as exc:
         return 1, "", str(exc)
-    except (KeyError, TypeError, AttributeError, ValueError):
+    except (KeyError, TypeError, AttributeError, ValueError, OSError):
         return 1, "", "unreadable answer from gh api"
     if isinstance(found, str):
         return 0, found, ""
@@ -123,6 +126,9 @@ VALUED = [
     "--body-file",
     "--assignee",
     "--body",
+    "--add-label",
+    "--color",
+    "--description",
 ]
 
 
@@ -164,6 +170,25 @@ class Rest:
             return json.loads(out)
         except ValueError:
             raise Failed("unreadable answer from gh api") from None
+
+    def send(self, method, path, data=None):
+        """Change something; the JSON answer, {} when GitHub sent none."""
+        host = ["--hostname", self.host] if self.host else []
+        fd, name = tempfile.mkstemp(prefix="ship-send-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data or {}, fh)
+            cmd = ["api", *host, path, "-X", method, "--input", name]
+            rc, out, err = self.run(cmd, self.cwd, self.timeout)
+        finally:
+            os.unlink(name)
+        if rc:
+            raise Failed(" ".join((err or out).split())[:300] or f"gh api: exit {rc}")
+        try:
+            found = json.loads(out)
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def one(self, path):
         data = self.api(path)
@@ -231,7 +256,7 @@ def pr_fields(rest, data):
         "headRefOid": head["sha"],
         "author": {"login": login_of(data.get("user"))},
         "labels": names(data.get("labels")),
-        "closingIssuesReferences": [],
+        "closingIssuesReferences": lambda: closing(rest, data),
     }
     if "mergeable_state" not in data:  # a row of a listing has less in it
         return values
@@ -250,6 +275,57 @@ def pr_fields(rest, data):
         statusCheckRollup=lambda: rollup(rest, head["sha"]),
     )
     return values
+
+
+# `Closes #4`, and the longer names GitHub reads after a keyword.
+CLOSES = re.compile(
+    r"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
+    r"(?:(?P<repo>[\w.-]+/[\w.-]+)?#|GH-|https?://[\w.:-]+/(?P<url>[\w.-]+/[\w.-]+)"
+    r"/issues/)(?P<n>\d{1,9})(?![\w-])",
+    re.I,
+)
+BY_HAND = (
+    "an issue was linked by hand in the sidebar of #{}, and GitHub's REST API does "
+    "not say which one: unlink it there and name it in the body, or merge where "
+    "gh pr works"
+)
+
+
+def closing(rest, data):
+    """The issues of this repository that merging a pull request closes.
+
+    Keywords count on a pull request into the default branch only. Links made
+    by hand count anywhere, and REST shows only that there are some.
+    """
+    from ship_links import prose  # it imports this module
+
+    number, base = data["number"], data["base"]
+    events = [
+        row.get("event")
+        for row in rest.pages(f"repos/{rest.repo}/issues/{number}/timeline")
+    ]
+    if events.count("connected") > events.count("disconnected"):
+        raise Failed(BY_HAND.format(number))
+    default = base["repo"].get("default_branch")
+    default = default or rest.one(f"repos/{rest.repo}")["default_branch"]
+    if base["ref"] != default:
+        return []
+    here, found = base["repo"]["full_name"].lower(), []
+    for m in CLOSES.finditer(prose(data.get("body"))):
+        n = int(m["n"])
+        named = m["repo"] or m["url"] or here
+        if named.lower() == here and n not in found and is_issue(rest, n):
+            found.append(n)
+    return [{"number": n} for n in found]
+
+
+def is_issue(rest, number):
+    try:
+        return not rest.one(f"repos/{rest.repo}/issues/{number}").get("pull_request")
+    except Failed as exc:
+        if "HTTP 404" in str(exc):
+            return False
+        raise
 
 
 def review_decision(rest, data):
@@ -441,21 +517,71 @@ def issue_list(rest):
 
 def issue_create(rest):
     """Open an issue; its address, as gh prints it."""
-    body = rest.options.get("--body")
-    if body is None:
-        with open(rest.options["--body-file"], encoding="utf-8") as fh:
-            body = fh.read()
-    data = {"title": rest.options["--title"], "body": body, "labels": rest.labels}
+    data = {"title": rest.options["--title"], "body": body(rest), "labels": rest.labels}
     if rest.options.get("--assignee"):
         data["assignees"] = [who(rest)]
-    fd, path = tempfile.mkstemp(prefix="ship-issue-", suffix=".json")
+    return str(rest.send("POST", f"repos/{rest.repo}/issues", data)["html_url"])
+
+
+# ---------------------------------------------------------------- other changes
+
+
+def body(rest):
+    """The text the command gives, from `--body` or from its file."""
+    if "--body" in rest.options:
+        return rest.options["--body"]
+    with open(rest.options["--body-file"], encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def issue_comment(rest):
+    path = f"repos/{rest.repo}/issues/{int(rest.words[0])}/comments"
+    return str(rest.send("POST", path, {"body": body(rest)}).get("html_url") or "")
+
+
+def label_create(rest):
+    name = rest.words[0]
+    data = {"name": name}
+    for option in ("--color", "--description"):
+        if option in rest.options:
+            data[option[2:]] = rest.options[option]
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh)
-        made = rest.api(f"repos/{rest.repo}/issues", "-X", "POST", "--input", path)
-    finally:
-        os.unlink(path)
-    return str(made["html_url"])
+        rest.send("POST", f"repos/{rest.repo}/labels", data)
+    except Failed as exc:
+        try:
+            rest.one(f"repos/{rest.repo}/labels/{quote(name, safe='')}")
+        except Failed:
+            raise exc from None
+        raise Failed(f"label with name {name} already exists") from None
+    return ""
+
+
+def pr_edit(rest):
+    """`--add-label`, `--base` and `--body-file`, one at a time as the kit does."""
+    number = int(rest.words[0])
+    if "--add-label" in rest.options:
+        path = f"repos/{rest.repo}/issues/{number}/labels"
+        rest.send("POST", path, {"labels": [rest.options["--add-label"]]})
+        return ""
+    base = rest.options.get("--base")
+    data = {"base": base} if base else {"body": body(rest)}
+    rest.send("PATCH", f"repos/{rest.repo}/pulls/{number}", data)
+    return ""
+
+
+def pr_update_branch(rest):
+    path = f"repos/{rest.repo}/pulls/{int(rest.words[0])}/update-branch"
+    rest.send("PUT", path)
+    return ""
+
+
+def pr_ready(rest):
+    """REST proper cannot do this; a cloud session has a route of its own."""
+    draft = "--undo" in rest.words
+    number = next(int(w) for w in rest.words if w != "--undo")
+    route = "convert_to_draft" if draft else "ready_for_review"
+    rest.send("POST", f"repos/{rest.repo}/pulls/{number}/ccr/{route}")
+    return ""
 
 
 # ---------------------------------------------------------------- the repository
@@ -482,6 +608,11 @@ HANDLERS = {
     ("issue", "view"): issue_view,
     ("issue", "list"): issue_list,
     ("issue", "create"): issue_create,
+    ("issue", "comment"): issue_comment,
+    ("label", "create"): label_create,
+    ("pr", "edit"): pr_edit,
+    ("pr", "ready"): pr_ready,
+    ("pr", "update-branch"): pr_update_branch,
     ("repo", "view"): repo_view,
 }
 FORMS = [list(pair) for pair in HANDLERS]

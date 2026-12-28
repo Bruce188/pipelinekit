@@ -41,6 +41,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
+    import ship_cloud
     import ship_stack
     from ship_behind import (
         base_gate,
@@ -476,6 +477,8 @@ def finish(args, repo, pr, head_due=False):
         first = ""
         if draft:
             first = f"mark #{number} ready, watch it for {settle:g} s, then "
+        if rest_only():
+            cmd = ship_cloud.command(number, repo.head, method, subject)
         print(f"Dry run. Would {first}run: gh {shlex.join(cmd)}")
         return 0
     undrafted = ""
@@ -509,11 +512,17 @@ def finish(args, repo, pr, head_due=False):
             print(f"  {hint}")
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
         return verdict([again])
-    rc, out, err = repo.gh(*cmd, timeout=120)
-    if rc:
-        why = said(err or out, rc).rstrip(".")
-        print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
-        return EXIT_FAIL
+    if rest_only():
+        problem = ship_cloud.merge(repo, pr, method, subject)
+        if problem:
+            print(f"Not merged: {problem['detail'].rstrip('.')}.{undrafted}")
+            return EXIT_FAIL
+    else:
+        rc, out, err = repo.gh(*cmd, timeout=120)
+        if rc:
+            why = said(err or out, rc).rstrip(".")
+            print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
+            return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
     # Said at once: the follow-up below can take a while, and the merge stands
     # whatever it finds. The outcome is still the last line.
@@ -570,13 +579,6 @@ def cmd_merge(args, repo):
         gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
-    if rest_only() and not args.dry_run and code != EXIT_STOP:
-        print(
-            "Not merged: GitHub answers this session over its REST API only, and "
-            "not every gate can be read there. Run ship.py export, then on the "
-            "machine that merges ship.py import and ship.py merge."
-        )
-        return EXIT_FAIL
     if code:
         if code == EXIT_STOP and not args.dry_run:
             for line in park_judge_stop(repo, pr, gates):

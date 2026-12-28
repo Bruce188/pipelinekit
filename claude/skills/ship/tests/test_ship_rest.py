@@ -319,23 +319,3 @@ def test_an_issue_is_opened_with_its_text_from_a_file(tmp_path):
             },
         )
     ]
-
-
-def test_merge_never_goes_ahead_on_rest_answers(sb):
-    """Not every gate can be read over REST, so the merge itself is refused."""
-    sb.passed()
-    text = (sb.tmp / "bin/gh").read_text()
-    head = '#!/usr/bin/env python3\nimport sys\nif sys.argv[1:3] == ["repo", "view"]:\n'
-    body = f"    sys.exit({SAID!r})\n" + text.split("\n", 1)[1]
-    (sb.tmp / "bin/gh").write_text(head + body)
-    rest = {
-        "full_name": "o/r",
-        "default_branch": "main",
-        "allow_merge_commit": True,
-        "permissions": {"admin": True},
-    }
-    sb.state(rest={R: rest})
-    done = sb.ship("merge", "--grace", "0", "--timeout", "1")
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert "over its REST API only" in done.stdout.splitlines()[-1]
-    assert sb.calls("pr merge") == [] and sb.calls("pr ready") == []
