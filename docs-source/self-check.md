@@ -81,6 +81,10 @@ python3 ~/.claude/skills/kit/update.py plan              # what would change
 python3 ~/.claude/skills/kit/update.py apply --to COMMIT # the full commit id the plan printed
 ```
 
+## In a cloud session
+
+`check.py --cloud` adds a Cloud session section: whether the checkout has a remote and its whole history, whether `gh api` answers about the repository with write access, and whether `ship.py` and `loop.py` start. Run it right after installing the kit there, before anything is judged; see [Review in the cloud](cloud.html).
+
 ## Sandbox and limits
 
 The Environment section warns about one conflict that is easy to miss. When the Bash sandbox is on, a `Read` deny rule for the `gh` login file (`hosts.yml`) also applies to `gh` itself, so `gh` fails in sandboxed commands, and so does `git` over https when it asks `gh` for the token. The line names the fix: add `gh *` to `sandbox.excludedCommands` in `settings.json`, or run `gh` outside the sandbox. Every `Read` deny rule that takes in the login file counts, a broader one such as `Read(~/.config/**)` too, and so does the place `GH_CONFIG_DIR` moves the file to. Excluding a single `gh` command, such as `gh pr list`, leaves the warning on, since the other `gh` commands stay in the sandbox. With `GH_TOKEN` or `GITHUB_TOKEN` set, in the environment or in the `env` of `settings.json`, `gh` does not need the file, and the line is an `[info]`. `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` count only when `GH_HOST` names a GitHub Enterprise Server host, since `gh` uses them for no other host. The line is part of `--quick` too, since it reads settings and starts no program. The session-start check still says nothing about it: it speaks up only on a `[fail]`, and this line is at most a `[warn]`.

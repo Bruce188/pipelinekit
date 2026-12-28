@@ -1,5 +1,11 @@
 [
   {
+    "title": "Review in the cloud",
+    "slug": "cloud",
+    "excerpt": "A cloud session of Claude Code can take a change all the way to \"ready to merge\": build it, run the judge loop, test it. Your computer then checks the records and merges. Without a cloud session…",
+    "quadrant": "how-to"
+  },
+  {
     "title": "Components",
     "slug": "components",
     "excerpt": "This page lists what pipelinekit v0.1.0 installs and what each part does.",
