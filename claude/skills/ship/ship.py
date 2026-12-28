@@ -618,9 +618,10 @@ def build_parser():
     )
     combined = sub.add_parser(
         "combined",
-        help="merge the open stacked pull requests on a throwaway branch from "
-        "the release branch and run the project's checks; never leaves this "
-        "machine",
+        help="check every open pull request stacked on the release branch locally",
+        description="Merge the whole stack on a throwaway local branch and run "
+        "the project's checks. This runs code from drafts, forks and other "
+        "people's pull requests on this machine.",
     )
     combined.add_argument(
         "--release",
@@ -639,11 +640,9 @@ def build_parser():
         "runs again on the release and after each pull request to find the one "
         "that broke it, so a failed run can take (PRs + 2) times as long",
     )
+    # Older callers supplied this to include other authors. All are included now.
     combined.add_argument(
-        "--include-others",
-        action="store_true",
-        help="also merge other people's pull requests (left out by "
-        "default: their code runs on this machine)",
+        "--include-others", action="store_true", help=argparse.SUPPRESS
     )
     for cmd in (status, record, green):
         cmd.add_argument(

@@ -81,20 +81,52 @@ def combined_gate(repo, pr, release, base):
 
 
 def open_prs(repo):
+    """Read the whole connection. A partial list could pass a broken stack."""
+    query = """
+    query($owner: String!, $name: String!, $endCursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequests(states: [OPEN], first: 100, after: $endCursor) {
+          totalCount
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            number headRefName baseRefName headRefOid isCrossRepository isDraft
+            author { login }
+          }
+        }
+      }
+    }"""
     rc, out, err = repo.gh(
-        "pr", "list", "--state", "open", "--limit", "200",
-        "--json",
-        "number,headRefName,baseRefName,headRefOid,isCrossRepository,isDraft,author",
+        "api", "graphql", "--paginate", "--slurp",
+        "-F", "owner={owner}", "-F", "name={repo}", "-f", f"query={query}",
     )  # fmt: skip
     if rc:
-        raise Refused(EXIT_TOOL, f"gh pr list failed: {said(err or out, rc)}")
+        raise Refused(EXIT_TOOL, f"gh api graphql failed: {said(err or out, rc)}")
     try:
-        prs = json.loads(out or "[]")
-    except ValueError:
-        prs = None
-    if not isinstance(prs, list):
-        raise Refused(EXIT_TOOL, "gh pr list gave an unreadable answer")
-    return [p for p in prs if isinstance(p, dict)]
+        pages = json.loads(out)
+        if (
+            not pages
+            or not isinstance(pages, list)
+            or any("errors" in p for p in pages)
+        ):
+            raise ValueError
+        parts = [p["data"]["repository"]["pullRequests"] for p in pages]
+        prs = [pr for part in parts for pr in part["nodes"]]
+        for pr in prs:
+            if not (
+                isinstance(pr["number"], int)
+                and isinstance(pr["isCrossRepository"], bool)
+                and all(
+                    isinstance(pr[k], str) and pr[k]
+                    for k in ("baseRefName", "headRefName", "headRefOid")
+                )
+            ):
+                raise ValueError
+        numbers = {pr["number"] for pr in prs}
+        if len(numbers) != len(prs) or any(p["totalCount"] != len(prs) for p in parts):
+            raise Refused(EXIT_TOOL, "incomplete list of open pull requests: try again")
+    except (KeyError, TypeError, ValueError):
+        raise Refused(EXIT_TOOL, "gh api graphql gave an unreadable answer") from None
+    return prs
 
 
 def find_release(repo, prs, asked):
@@ -132,45 +164,18 @@ def author(pr):
     return (pr.get("author") or {}).get("login") or "someone else"
 
 
-def left_out(pr, me):
-    """Why a pull request stays out of the stack, or ''."""
-    if pr.get("isCrossRepository"):
-        return "fork"
-    if me is not None and author(pr).lower() != me.lower():
-        return f"by {author(pr)}"
-    return ""
-
-
-def stack(prs, release, me=None):
-    """(pull requests to merge bottom-up, [(pull request left out, why)]).
-
-    Breadth-first from the release branch: by depth, then by number. With `me`,
-    other people's pull requests stay out, and so does every pull request that
-    stands on one left out; with None they go in. Drafts go in: every pull
-    request of the kit's flow is a draft until `merge`.
-    """
-    order, left, branches, level = [], [], {release}, {release: ""}
+def stack(prs, release):
+    """Every open pull request above the release, by depth then by number."""
+    by_base = {}
+    for pr in prs:
+        by_base.setdefault(pr["baseRefName"], []).append(pr)
+    order, level = [], {release}
     while level:
-        below, level = level, {}
-        for pr in sorted(prs, key=lambda p: p.get("number") or 0):
-            if pr.get("baseRefName") not in below:
-                continue
-            why = left_out(pr, me)
-            if why == "fork":
-                left.append((pr, why))
-                continue
-            head = pr.get("headRefName")
-            if head in branches:
-                continue
-            branches.add(head)
-            why = below[pr.get("baseRefName")] or why
-            if why:
-                left.append((pr, why))
-                level[head] = f"stands on #{pr.get('number')}"
-            else:
-                order.append(pr)
-                level[head] = ""
-    return order, left
+        current = [pr for base in level for pr in by_base.pop(base, ())]
+        order.extend(sorted(current, key=lambda p: p["number"]))
+        # A fork's head is distinct from a same-named branch in this repository.
+        level = {p["headRefName"] for p in current if not p["isCrossRepository"]}
+    return order
 
 
 # ---------------------------------------------------------------- the checks
@@ -428,16 +433,12 @@ def combine(repo, args, tmp):
     if rc:
         raise Refused(EXIT_TOOL, f"could not fetch {release}: {git_said(err, rc)}")
     release_sha = repo.git("rev-parse", ref)
-    me = None if args.include_others else repo.user()
-    order, left = stack(prs, release, me)
+    order = stack(prs, release)
     for pr in order:
         draft = ", draft" if pr.get("isDraft") else ""
+        fork = ", fork" if pr["isCrossRepository"] else ""
         print(f"to merge: #{pr.get('number')} ({pr.get('headRefName')}) "
-              f"by {author(pr)}{draft}")  # fmt: skip
-    for pr, why in left:
-        print(f"not included: #{pr.get('number')} ({why})")
-    if any(why != "fork" for _, why in left):
-        print("add --include-others to merge other people's pull requests")
+              f"by {author(pr)}{draft}{fork}")  # fmt: skip
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     branch = f"ship-combined/{slug(release)}-{stamp}"
     work = Path(tmp) / "work"

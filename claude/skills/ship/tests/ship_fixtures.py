@@ -220,8 +220,24 @@ elif kind == ["run", "list"]:
                        "conclusion": "success", "url": "https://example.test/run/99"}]))
 elif kind == ["workflow", "run"]:
     pass
+elif kind == ["api", "graphql"]:
+    query = next(a for a in args if a.startswith("query="))
+    assert "pullRequests" in query and "OPEN" in query and "after: $endCursor" in query
+    prs = state.get("open_prs", [])
+    pages = []
+    for i in range(0, len(prs) or 1, 100):
+        page = {"nodes": prs[i:i + 100], "totalCount": len(prs),
+                "pageInfo": {"hasNextPage": i + 100 < len(prs),
+                             "endCursor": str(i + 100)}}
+        pages.append({"data": {"repository": {"pullRequests": page}}})
+        if "--paginate" not in args:
+            break
+    if state.get("incomplete"):
+        pages.pop()
+    print(json.dumps(pages if "--slurp" in args else pages[0]))
 elif kind == ["pr", "list"] and "open" in args:
-    print(json.dumps(state.get("open_prs", [])))
+    limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 30
+    print(json.dumps(state.get("open_prs", [])[:limit]))
 elif kind == ["issue", "view"]:
     if state.get("issue_error"):
         sys.exit(state["issue_error"])

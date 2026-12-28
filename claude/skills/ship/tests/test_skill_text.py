@@ -201,6 +201,13 @@ def test_the_standard_checks_are_described_in_order():
     assert steps == sorted(steps)
 
 
+def test_combined_covers_the_whole_stack_by_default():
+    for path in (SKILL, SHIPPING, INSTALLATION):
+        text = flat(path)
+        assert "drafts, forks and other people's pull requests" in text, path.name
+        assert "--include-others" not in text, path.name
+
+
 def test_the_skill_says_when_and_how_to_tick_the_criteria():
     skill = " ".join(SKILL.read_text(encoding="utf-8").split())
     record = skill.split("9. **Record.**", 1)[1].split("10. **Judge.**", 1)[0]

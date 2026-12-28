@@ -129,36 +129,65 @@ def test_a_check_that_fails_on_the_release_itself(sb):
     assert last_line(done).endswith(f"on {RELEASE} itself: python3 check.py.")
 
 
-def test_a_fork_is_not_included(sb):
+def test_the_stack_can_start_after_two_hundred_unrelated_pull_requests(sb):
     _, prs = stack(sb)
-    fork = open_pr(sb, 14, "their/fix", RELEASE, prs[0]["headRefOid"], fork=True)
-    sb.state(open_prs=[*prs, fork])
+    unrelated = [
+        dict(prs[0], number=n, headRefName=f"feat/{n}", baseRefName="other")
+        for n in range(100, 300)
+    ]
+    sb.state(open_prs=[*unrelated, *prs])
     done = sb.ship("combined")
     assert done.returncode == 0, done.stdout
-    assert "not included: #14 (fork)" in done.stdout
-    assert "merged #14" not in done.stdout
+    assert [p["number"] for p in record(sb)["prs"]] == [11, 13, 12]
 
 
-def test_own_drafts_go_in_and_other_authors_stay_out_unless_asked(sb):
+def test_an_incomplete_list_cannot_pass_even_with_an_explicit_release(sb):
     _, prs = stack(sb)
-    prs[0]["isDraft"] = True
-    prs[2]["author"] = {"login": "alice"}
+    unrelated = [
+        dict(prs[0], number=n, headRefName=f"feat/{n}", baseRefName="other")
+        for n in range(100, 200)
+    ]
+    sb.state(open_prs=[*unrelated, *prs], incomplete=True)
+    done = sb.ship("combined", "--release", RELEASE)
+    assert done.returncode == 2, done.stdout
+    assert "incomplete" in last_line(done)
+    assert not (sb.work / "docs" / "uat").exists()
+
+
+def test_a_missing_base_cannot_silently_drop_a_pull_request(sb):
+    _, prs = stack(sb)
+    prs[2]["baseRefName"] = None
     sb.state(open_prs=prs)
     done = sb.ship("combined")
-    assert done.returncode == 0, done.stdout
-    assert merged(done) == ["merged #11 (feat/11-a)", "merged #12 (feat/12-b)"]
-    assert "to merge: #11 (feat/11-a) by me, draft" in done.stdout
-    assert "not included: #13 (by alice)" in done.stdout
-    assert "--include-others" in done.stdout
-    prs[0]["author"] = {"login": "alice"}
-    sb.state(open_prs=prs)
+    assert done.returncode == 2, done.stdout
+    assert "unreadable" in last_line(done)
+    assert not merged(done)
+
+
+def test_other_authors_drafts_and_same_named_fork_heads_all_go_in(sb):
+    _, prs = stack(sb)
+    prs[0].update(author={"login": "alice"}, isDraft=True)
+    fork = open_pr(sb, 14, "feat/11-a", RELEASE, prs[2]["headRefOid"], fork=True)
+    sb.state(open_prs=[*prs, fork], user_error="no login")
     done = sb.ship("combined")
-    assert merged(done) == []
-    assert "not included: #12 (stands on #11)" in done.stdout
-    done = sb.ship("combined", "--include-others")
     assert done.returncode == 0, done.stdout
-    assert len(merged(done)) == 3
-    assert "to merge: #13 (feat/13-c) by alice" in done.stdout
+    assert "to merge: #11 (feat/11-a) by alice, draft" in done.stdout
+    assert "to merge: #14 (feat/11-a) by me, fork" in done.stdout
+    assert [p["number"] for p in record(sb)["prs"]] == [11, 13, 14, 12]
+
+
+def test_a_fork_can_break_the_checks_but_cannot_be_a_local_base(sb):
+    _, prs = stack(sb, c_files={"bad.txt": "bad\n"})
+    prs[2]["isCrossRepository"] = True
+    unrelated = sb.pr(baseRefName="feat/13-c")
+    sb.state(open_prs=[*prs, unrelated])
+    done = sb.ship("combined")
+    assert done.returncode == 1, done.stdout
+    assert last_line(done) == (
+        "Not combined: check failed after merging #13 (feat/13-c): python3 check.py."
+    )
+    assert record(sb)["result"] == "fail"
+    assert "#7 " not in done.stdout
 
 
 def test_a_branch_that_heads_no_pull_request_needs_a_release(sb):

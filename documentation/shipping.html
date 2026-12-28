@@ -675,7 +675,7 @@ footer {
 </tr>
 <tr>
 <td><code>combined</code></td>
-<td>It is not a release, or <code>ship.py combined</code> passed on its head: it merges the release branch's open stacked pull requests on a throwaway local branch, never pushing, and runs the project's checks there (for the kit: an install into a temporary HOME and a probe of every hook)</td>
+<td>A release needs a passing <code>ship.py combined</code> result on its current head. The command merges the whole open stack bottom-up on a throwaway local branch and never pushes. The project's checks run code from drafts, forks and other people's pull requests by default. Use an isolated environment for untrusted code. For the kit, the command also installs into a temporary HOME and probes every hook</td>
 </tr>
 <tr>
 <td><code>linked</code></td>
