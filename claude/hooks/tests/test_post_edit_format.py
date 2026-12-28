@@ -7,8 +7,10 @@ prettier that hangs is stopped after 5 s.
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -150,6 +152,27 @@ def test_does_nothing_without_package_json(tmp_path):
     loose = tmp_path / "loose"
     fake_prettier(loose)
     assert run_hook(tmp_path, edit(source(loose)))[0] == []
+
+
+def test_formats_and_stops_a_hang_without_timeout(tmp_path, root, monkeypatch):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").symlink_to(sys.executable)
+    for name in ("sh", "sleep"):
+        (tools / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv("PATH", str(tools))
+    assert shutil.which("timeout") is None
+    src = source(root)
+    fake_prettier(root, 'echo "// formatted" >> "$3"')
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
+    assert src.read_text().endswith("// formatted\n")
+
+    pidfile = tmp_path / "formatter.pid"
+    fake_prettier(root, f'echo $$ > "{pidfile}"\nexec sleep 30')
+    _, out, err, took = run_hook(tmp_path, edit(src))
+    assert out == err == ""
+    assert 4 < took < 15, took
+    assert gone(int(pidfile.read_text()))
 
 
 def test_survives_a_hanging_prettier(tmp_path, root):

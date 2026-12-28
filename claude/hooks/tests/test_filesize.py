@@ -146,12 +146,15 @@ def refusal(*listed: str) -> list[str]:
     ]
 
 
-def already_over(path: str, size: str, hook: str = "pre-commit") -> str:
+def already_over(
+    path: str, size: str, hook: str = "pre-commit", *, incoming=False
+) -> str:
     """The warning for a file that was over the limit before."""
     what = "merge" if hook == "pre-merge-commit" else "commit"
+    where = "in a merge parent" if incoming else "in HEAD"
     return (
         f"{hook}: warning: {path} is {size}, over the file size limit of "
-        f"{LIMIT}. It was over the limit before this {what}, so the {what} goes "
+        f"{LIMIT}. It was over the limit {where}, so the {what} goes "
         "on. New code goes in a new file; split this one only when asked. "
         "[pre-commit.file-size-over]"
     )
@@ -516,7 +519,7 @@ def test_concluding_a_merge_warns_for_a_file_over_in_the_other_parent(repo):
     p = repo.commit("feat: merge other")
     assert p.returncode == 0, p.stderr
     assert p.stderr.splitlines() == [
-        already_over("shared.py", "1,650 lines, 16,512 bytes")
+        already_over("shared.py", "1,650 lines, 16,512 bytes", incoming=True)
     ]
 
 
@@ -593,7 +596,7 @@ def test_a_clean_merge_warns_for_a_file_over_in_the_other_parent(repo):
     p = merge(repo)
     assert p.returncode == 0, p.stderr
     assert "pre-merge-commit: warning: shared.py is 1,610 lines" in p.stderr
-    assert "before this merge, so the merge goes on" in p.stderr
+    assert "in a merge parent, so the merge goes on" in p.stderr
     assert "[pre-commit.file-size-over]" in p.stderr
     assert repo.events() == []
 
