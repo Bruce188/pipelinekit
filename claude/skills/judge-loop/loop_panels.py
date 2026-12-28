@@ -78,9 +78,12 @@ def stack_at_limit(st):
 
 
 def final_round(st):
-    """Reserve the last budgeted round of a stack even before combined tens."""
-    return bool(st.get("final")) or (
-        bool(st.get("stack")) and len(st["rounds"]) + 1 == st["budget"]
+    """Reserve the last budgeted round of a stack even before combined tens. The
+    first round is never final: it runs the full panel anyway, on capped hunks."""
+    if st.get("final"):
+        return True
+    return bool(st.get("stack") and st["rounds"]) and (
+        len(st["rounds"]) + 1 == st["budget"]
     )
 
 
