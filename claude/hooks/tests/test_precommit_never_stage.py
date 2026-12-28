@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -135,10 +136,37 @@ def test_a_listed_path_is_refused_on_the_first_commit(repo):
     p = repo.commit()
     refused(repo, p, ".env")
     assert "src/app.py" not in p.stderr
-    assert "Next: git restore --staged -- .env" in p.stderr
+    assert "Next: git reset -q -- .env" in p.stderr
     assert repo.git("rev-parse", "-q", "--verify", "HEAD").returncode != 0
     reason = repo.events()[0]["reason"]
     assert ".env" in reason and "'.env'" in reason
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_the_next_line_works_from_a_subfolder(repo, first):
+    if not first:
+        repo.write("README.md")
+        repo.add("README.md")
+        assert repo.commit().returncode == 0
+    repo.write(".env")
+    repo.write("src/app.py")
+    repo.add("--", ".env", "src/app.py")
+    sub = repo.root / "src"
+    p = subprocess.run(
+        ["git", "commit", "-q", "-m", "feat: change"],
+        cwd=sub,
+        env=repo.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    refused(repo, p, ".env")
+    assert "Next: git reset -q -- :/.env, then commit" in p.stderr
+    step = p.stderr.split("Next: ")[1].split(", then")[0]
+    done = subprocess.run(shlex.split(step), cwd=sub, env=repo.env, check=False)
+    assert done.returncode == 0
+    assert repo.git("diff", "--cached", "--name-only").stdout == "src/app.py\n"
+    assert repo.commit().returncode == 0
 
 
 def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(repo):
@@ -184,8 +212,7 @@ def test_commit_all_of_a_tracked_listed_path_is_refused(repo):
     refused(repo, p, ".npmrc", tracked=True)
     # Committing with -a again would stage the path again.
     assert (
-        "Next: git restore --staged -- .npmrc, then commit without -a or that path."
-        in p.stderr
+        "Next: git reset -q -- .npmrc, then commit without -a or that path." in p.stderr
     )
 
 
@@ -202,7 +229,7 @@ def test_a_path_with_a_space_gets_a_quoted_next_command(repo):
     repo.add("--", "keys/my site.key")
     p = repo.commit()
     refused(repo, p, "keys/my site.key")
-    assert "Next: git restore --staged -- 'keys/my site.key'" in p.stderr
+    assert "Next: git reset -q -- 'keys/my site.key'" in p.stderr
 
 
 def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):

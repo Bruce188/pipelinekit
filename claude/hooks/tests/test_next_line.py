@@ -414,7 +414,7 @@ def test_a_secret_refusal_names_the_next_step(repo):
     ends_with_next(
         repo.commit(STUB_EXIT="3").stderr,
         "pre-commit.secret",
-        "git restore --staged -- <file> for each file gitleaks names above, take "
+        "git reset -q -- <file> for each file gitleaks names above, take "
         "the secret out, then commit again.",
     )
 
@@ -433,7 +433,7 @@ def test_a_never_stage_refusal_names_the_next_step(repo):
     ends_with_next(
         repo.commit().stderr,
         "pre-commit.never-stage",
-        "git restore --staged -- .env, then commit without -a or that path.",
+        "git reset -q -- .env, then commit without -a or that path.",
     )
 
 
@@ -445,7 +445,7 @@ def test_a_never_stage_refusal_of_commit_all_names_a_step_that_gets_out(repo):
     ends_with_next(
         repo.git("commit", "-q", "-a", "-m", "feat: change").stderr,
         "pre-commit.never-stage",
-        "git restore --staged -- .env, then commit without -a or that path.",
+        "git reset -q -- .env, then commit without -a or that path.",
     )
 
 

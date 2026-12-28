@@ -661,7 +661,7 @@ Next: split the file so each part is under the limit, stage the parts, then comm
 
 <p>The <code>Split the file</code> paragraph is one line in the terminal; it is wrapped here. When the unstaged changes of <code>.file-size-exempt</code> list every refused file, the <code>Next:</code> line says to stage the list instead, and a refused merge ends with <code>git commit to conclude the merge</code>.</p>
 <h2 id="what-is-not-checked">What is not checked</h2>
-<p>Git runs neither hook for <code>git rebase</code>, <code>git cherry-pick</code>, <code>git revert</code>, <code>git am</code> or <code>git stash</code>, so what those commands record is not checked. <code>git commit --no-verify</code> skips both hooks too; <code>bash-guard.py</code> refuses it for Claude.</p>
+<p>Git runs neither hook for <code>git rebase</code>, <code>git cherry-pick</code>, <code>git revert</code>, <code>git am</code> or <code>git stash</code>, so what those commands record is not checked. A merge that only moves the branch forward (a fast-forward) records no commit and runs no hook. <code>git commit --no-verify</code> skips both hooks too; <code>bash-guard.py</code> refuses it for Claude.</p>
 <h2 id="what-is-not-counted">What is not counted</h2>
 <ul>
 <li>Binary files (a NUL byte in the first 8,000 bytes, or <code>binary</code> or <code>-diff</code> in a staged <code>.gitattributes</code>), deleted files, symlinks and submodules. A blob over 50,000 bytes is read in pieces and dropped once its first 8,000 bytes show it is binary.</li>

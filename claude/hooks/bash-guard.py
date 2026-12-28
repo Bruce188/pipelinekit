@@ -103,6 +103,7 @@ from shellwords import (  # noqa: E402
     Glob,
     ParseError,
     expand,
+    globbed_option,
     inner_command,
     name_of,
     names_set,
@@ -265,7 +266,7 @@ def never_stage(path: str, patterns: list[str], fold: bool = False) -> str | Non
 
 # ---------------------------------------------------------------- pre-commit
 
-# The list installed beside the git hooks: <kit>/hooks/../config/never-stage.txt
+# The installed list: <kit>/config/never-stage.txt
 HOOK_LIST = os.path.join(
     os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
     "config",
@@ -326,8 +327,9 @@ def pre_commit(hook: str = "pre-commit") -> int:
     for path, pat in hits:
         print(f"  {shown(path)} (pattern '{pat}')", file=sys.stderr)
     paths = [path for path, _ in hits]
+    top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
     what = (
-        " ".join(shlex.quote(shown(p)) for p in paths)
+        " ".join(shlex.quote(top + shown(p)) for p in paths)
         if len(paths) <= 3
         else "<path>..."
     )
@@ -339,7 +341,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
     step = (
         f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge
-        else f"git restore --staged -- {what}, then commit without -a or "
+        else f"git reset -q -- {what}, then commit without -a or "
         f"{'that path' if len(paths) == 1 else 'those paths'}."
     )
     print(f"Next: {step}", file=sys.stderr)
@@ -537,7 +539,7 @@ def check_git(
             "parse.unparsable",
             step="name the git subcommand literally.",
         )
-    if any(isinstance(a, Glob) and (sub == "push" or a[:1] == "-") for a in args):
+    if globbed_option(argv, sub, args):
         raise Block(
             "a git option or refspec with *, ? or [ cannot be checked",
             "parse.unparsable",
