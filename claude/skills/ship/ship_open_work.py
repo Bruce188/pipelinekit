@@ -54,15 +54,17 @@ NEXT_ID = re.compile(rf"[,;][ \t]*(?=(?:\*\*|__)?{FINDING_ID}(?![\w-]))")
 HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
 PARKED = re.compile(
     r"\bseverity\b\W{0,6}note\b|[(\[][`*_]{0,2}note[`*_]{0,2}[)\]]"
-    r"|\bF\d{1,4}\W{1,6}note\b|\|[ \t]*[`*_]{0,2}note[`*_]{0,2}[ \t]*\|"
+    # A bare severity ends the line or has a separator before the title.
+    r"|\bF\d{1,4}\W{1,6}note\b(?:[`*]|[ \t]*(?:$|[:;,|–—]|[.-](?:\s|$)))"
+    r"|\|[ \t]*[`*_]{0,2}note[`*_]{0,2}[ \t]*\|"
     r"|\bout of (?:the )?scope\b|\boutside (?:of )?(?:the )?(?:issue'?s? )?scope\b",
-    re.I,
+    re.I | re.M,
 )
 # What clears a finding: a line of its own that says `F3: fixed` or
 # `F3: filed as #12`, not a word in the finding's own text.
 CLEARED = re.compile(
     rf"\W{{0,6}}{FINDING_ID}[*_]{{0,2}}[ \t]*:[*_]{{0,2}}[ \t]*"
-    r"(?:fixed(?:[ \t]+(?:in|by)[ \t]+(?:[0-9a-f]{7,40}|#\d{1,9})\b)?"
+    r"(?:fixed(?:[ \t]+(?:in|by)[ \t]+(?:[0-9a-f]{7,40}|#(?P<issue>\d{1,9}))\b)?"
     r"|filed as #\d{1,9}\b)"
     r"[\W]*$",
     re.I,
@@ -191,24 +193,30 @@ def report_file(repo):
 
 
 def parked_findings(text):
-    """The ids of the note and out-of-scope findings that are not fixed or filed.
+    """Map each parked finding to the issue numbers that could clear it.
 
     A finding runs from the line that starts with its id (a heading, a list
     item, a bold line or a table row) to the next finding, or to the next
     heading of its own level or higher; a finding that is no heading takes the
     level of the heading above it. It is cleared by a line of its own:
-    `F3: fixed`, `F3: fixed in <commit>`, `F3: filed as #12`.
+    `F3: fixed`, `F3: fixed in <commit>`, `F3: filed as #12`. A numbered fix
+    such as `F3: fixed in #12` still needs a lookup.
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     sections, order, current, level, above = {}, [], None, 7, 2
     cleared = set()
+    fixes = {}
     for line in lines:
         # Parse the prefix once. A task's text cannot start a new heading.
         prefix = FINDING_PREFIX.match(line)
         task = prefix["task"]
         done = CLEARED.match(line, prefix.end() if task else 0)
         if done and task != " ":  # an unchecked task is still pending
-            cleared.add(done[1].strip("`").upper())
+            finding = done[1].strip("`").upper()
+            if done["issue"]:
+                fixes.setdefault(finding, []).append(done["issue"])
+            else:
+                cleared.add(finding)
             continue
         m = FINDING_START.match(line, prefix.end())
         heading = HEADING.match(line)
@@ -234,9 +242,11 @@ def parked_findings(text):
         for i, piece in pieces:
             if i or current:
                 sections[i or current].append(piece)
-    return [
-        i for i in order if i not in cleared and PARKED.search("\n".join(sections[i]))
-    ]
+    return {
+        i: fixes.get(i, [])
+        for i in order
+        if i not in cleared and PARKED.search("\n".join(sections[i]))
+    }
 
 
 def parked_refusal(repo):
@@ -248,7 +258,23 @@ def parked_refusal(repo):
         return ""
     if data is False:
         return f"{rel} is not a plain file of at most 1 MB: make it one"
-    left = parked_findings(data.decode("utf-8", errors="replace"))
+    parked = parked_findings(data.decode("utf-8", errors="replace"))
+    left = []
+    checked = {}
+    for finding, refs in parked.items():
+        if not refs:
+            left.append(finding)
+            continue
+        # A fix can be in a closed issue or merged pull request.
+        for n in refs:
+            if n not in checked:
+                checked[n] = follow_up_state(repo, n)
+            state, error = checked[n]
+            if state in ("OPEN", "CLOSED", "MERGED"):
+                break
+        else:
+            why = error or ("not found" if state == "NOT FOUND" else "unreadable state")
+            return f"cannot verify the fix for {finding} in {rel}: #{n}: {why}"
     if not left:
         return ""
     return (

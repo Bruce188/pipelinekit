@@ -171,7 +171,7 @@ def test_a_follow_up_must_not_be_an_issue_this_merge_closes(sb):
     sb.state(
         pr=sb.pr(body="Closes #1\nCloses #2", closingIssuesReferences=[ref(1), ref(2)]),
         criteria={"1": {"body": "- [ ] x #2\n"}, "2": {"body": "- [x] y\n"}},
-        issues={"1": "CLOSED", "2": "CLOSED"},
+        issues={"1": "OPEN", "2": "OPEN"},
     )
     found = gate(sb, "criteria")
     assert found["state"] == "fail" and '"x #2"' in found["detail"]
@@ -405,6 +405,10 @@ PARKED = "# Report\n\n## F3 (note)\nThe footer is grey.\n\n## Summary\nfine\n"
         "| id | severity | what |\n|----|----|----|\n| F3 | note | grey footer |\n",
         "**F3:** note - the footer is grey\n",
         "F3: note - the footer is grey\n",
+        "F3: Note: the footer is grey\n",
+        "F3: note\nThe footer is grey.\n",
+        "F3: note.",
+        "F3: **note** the footer is grey\n",
         "### F3 grey footer\n#### Severity\nnote\n",
         PARKED + "F3 (note): the body of #409 lists the wrong file\n",
         PARKED + "F1 fixed, F2 fixed; F3 still open\n",
@@ -432,6 +436,17 @@ def test_a_parked_finding_blocks_the_pass(sb, found):
         f"ship: not recorded: F3 in {REPORT} is a note or out of scope" in done.stderr
     )
     assert not (sb.work / REPORT).with_suffix(".json").exists()
+
+
+def test_note_at_the_start_of_a_title_is_not_a_severity(sb):
+    sb.judged()
+    report(
+        sb,
+        "F3: Note editor loses text\nSeverity: blocker\n"
+        "- **F4:** Note-taking fails on save\n",
+    )
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
 
 
 def test_a_severity_after_a_comma_belongs_to_the_next_finding(sb):
@@ -476,6 +491,36 @@ def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
     report(sb, PARKED + line + "\n")
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("line", "state", "why"),
+    [
+        ("F3: fixed in #12", {}, "not found"),
+        ("- [x] `F3`: fixed by #12", {"issue_error": "HTTP 502"}, "HTTP 502"),
+        ("F3: fixed in #12", {"issues": {"12": {}}}, "unreadable"),
+    ],
+)
+def test_a_fix_must_name_an_existing_issue_or_pull_request(sb, line, state, why):
+    sb.state(**state)
+    sb.judged()
+    report(sb, PARKED + line + "\n")
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 1
+    assert "F3" in done.stderr and "#12" in done.stderr and why in done.stderr
+    assert not (sb.work / REPORT).with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("state", ["OPEN", "CLOSED", "MERGED"])
+def test_a_fix_checks_each_number_once_regardless_of_state(sb, state):
+    sb.state(issues={"12": state})
+    sb.judged()
+    report(sb, PARKED + "F4: out of scope\nF3: fixed in #12\nF4: fixed by #12.\n")
+    done = sb.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+    assert [r for r in sb.calls("issue view") if r[2] == "12"] == [
+        ["issue", "view", "12", "--json", "state"]
+    ]
 
 
 def test_a_finding_ends_at_the_next_heading_of_its_group(sb):
