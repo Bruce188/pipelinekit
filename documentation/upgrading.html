@@ -620,6 +620,7 @@ footer {
       <li class="lvl-2"><a href="#what-was-removed">What was removed</a></li>
       <li class="lvl-2"><a href="#upgrade-steps">Upgrade steps</a></li>
       <li class="lvl-2"><a href="#serena-2">serena 2</a></li>
+      <li class="lvl-3"><a href="#use-the-repl-in-one-trusted-project">Use the REPL in one trusted project</a></li>
       <li class="lvl-2"><a href="#file-size-limit">File size limit</a></li>
       <li class="lvl-2"><a href="#merges-only-through-ship-py-merge">Merges only through ship.py merge</a></li>
       <li class="lvl-2"><a href="#new-merge-gates">New merge gates</a></li>
@@ -829,6 +830,27 @@ comes first, so a repository you clone with <code>agent_interface: REPL</code> i
 file would get <code>serena_repl</code>. The kit's <code>settings.json</code> denies that tool
 (<code>mcp__serena__serena_repl</code> in <code>permissions.deny</code>), and a deny rule holds in
 bypass mode too.</p>
+<h3 id="use-the-repl-in-one-trusted-project">Use the REPL in one trusted project</h3>
+<p>The REPL runs Python with your account's permissions, outside the shell guard
+and sandbox. Only enable it in a project you trust. Leave the deny rule in
+place. If <code>.serena/project.yml</code> explicitly selects the tools interface,
+temporarily remove its <code>agent_interface</code> line.</p>
+<p>With serena 2.1.0 on your <code>PATH</code>, run this command from the project root.</p>
+<div class="codehilite"><pre><span></span><code>claude<span class="w"> </span>--strict-mcp-config<span class="w"> </span>--mcp-config<span class="w"> </span><span class="s1">&#39;{</span>
+<span class="s1">  &quot;mcpServers&quot;: {</span>
+<span class="s1">    &quot;trusted_serena&quot;: {</span>
+<span class="s1">      &quot;command&quot;: &quot;serena&quot;,</span>
+<span class="s1">      &quot;args&quot;: [&quot;start-mcp-server&quot;, &quot;--context&quot;, &quot;claude-code&quot;, &quot;--project&quot;, &quot;.&quot;, &quot;--agent-interface&quot;, &quot;repl&quot;]</span>
+<span class="s1">    }</span>
+<span class="s1">  }</span>
+<span class="s1">}&#39;</span>
+</code></pre></div>
+
+<p>For this session, <code>--strict-mcp-config</code> loads only the server above. Check
+<code>/mcp</code> for <code>trusted_serena</code> and <code>serena_repl</code>. The tool's full name is
+<code>mcp__trusted_serena__serena_repl</code>, so the deny rule for the usual <code>serena</code>
+server stays in force. Keep this server out of shared project configuration.</p>
+<p>To switch back, exit, restore any line you removed and start <code>claude</code> normally.</p>
 <h2 id="file-size-limit">File size limit</h2>
 <p>The global <code>pre-commit</code> hook now refuses a commit that adds a hand-written
 file over 1,500 lines or 50,000 bytes, or that takes a file past that, in

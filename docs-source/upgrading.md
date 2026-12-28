@@ -186,6 +186,33 @@ file would get `serena_repl`. The kit's `settings.json` denies that tool
 (`mcp__serena__serena_repl` in `permissions.deny`), and a deny rule holds in
 bypass mode too.
 
+### Use the REPL in one trusted project
+
+The REPL runs Python with your account's permissions, outside the shell guard
+and sandbox. Only enable it in a project you trust. Leave the deny rule in
+place. If `.serena/project.yml` explicitly selects the tools interface,
+temporarily remove its `agent_interface` line.
+
+With serena 2.1.0 on your `PATH`, run this command from the project root.
+
+```bash
+claude --strict-mcp-config --mcp-config '{
+  "mcpServers": {
+    "trusted_serena": {
+      "command": "serena",
+      "args": ["start-mcp-server", "--context", "claude-code", "--project", ".", "--agent-interface", "repl"]
+    }
+  }
+}'
+```
+
+For this session, `--strict-mcp-config` loads only the server above. Check
+`/mcp` for `trusted_serena` and `serena_repl`. The tool's full name is
+`mcp__trusted_serena__serena_repl`, so the deny rule for the usual `serena`
+server stays in force. Keep this server out of shared project configuration.
+
+To switch back, exit, restore any line you removed and start `claude` normally.
+
 ## File size limit
 
 The global `pre-commit` hook now refuses a commit that adds a hand-written

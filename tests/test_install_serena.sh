@@ -82,11 +82,40 @@ expect() { # expect <what> <want> <have>
 
 # (a) No serena: installed at the pin and registered with the tools interface.
 home a "" ok
-run_install
+# A project can override --agent-interface tools, but cannot opt itself in.
+mkdir -p "$H/clone/.serena"
+printf '%s\n' 'project_name: clone' 'language_servers: []' 'agent_interface: REPL' >"$H/clone/.serena/project.yml"
+(cd "$H/clone" && run_install)
 expect "uv call (a)" "tool install --quiet git+https://github.com/oraios/serena@$REF" "$(cat "$H/uv.log")"
 grep -qxF "[install] installing serena 2.1.0 ($REF)" "$H/out" ||
   { echo "test_install_serena: no line naming the version installed" >&2; cat "$H/out" >&2; exit 1; }
 expect "registration (a)" "$NEW" "$(registered)"
+
+# Check the actual one-session command from the upgrading page without
+# executing anything from the page or requiring Claude Code on the runner.
+python3 - "$H" "$REPO_ROOT/docs-source/upgrading.md" <<'PY'
+import json, shlex, sys
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+home, page = map(Path, sys.argv[1:])
+servers = json.loads((home / ".claude.json").read_text())["mcpServers"]
+deny = json.loads((home / ".claude/settings.json").read_text())["permissions"]["deny"]
+assert "mcp__serena__serena_repl" in deny, deny
+
+blocks = page.read_text(encoding="utf-8").split("```bash\n")
+commands = [b.split("\n```")[0] for b in blocks if b.startswith("claude --strict-mcp-config ")]
+assert len(commands) == 1, "expected the trusted-project REPL command in upgrading.md"
+*options, config = shlex.split(commands[0])
+assert options == ["claude", "--strict-mcp-config", "--mcp-config"], options
+[(name, server)] = json.loads(config)["mcpServers"].items()
+assert name == "trusted_serena" and name not in servers, name
+tool = f"mcp__{name}__serena_repl"
+assert f"mcp__{name}" not in deny and not any(fnmatchcase(tool, rule) for rule in deny), deny
+assert server == {"command": "serena", "args": [
+    "start-mcp-server", "--context", "claude-code", "--project", ".", "--agent-interface", "repl"
+]}, server
+PY
 
 # (k) No serena, and uv cannot install it: a warning, and nothing registered.
 home k "" fail
