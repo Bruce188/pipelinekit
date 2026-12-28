@@ -8,7 +8,8 @@
 # HOME with a space in its path and no email, and, moved from test_install.sh,
 # frontend-design folders and agents of the user's own with kit names (a) to
 # (t), files of the user's own in kit skill folders among them. Last: where
-# lines moved to "## Local" land among the user's own headings.
+# lines moved to "## Local" land among the user's own headings, and an install
+# that stops on a broken settings.json.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -749,5 +750,17 @@ add '## Git' 'New rule'
 install headings
 [ "$RC" -eq 0 ] || fail "the install over an open code block failed" "$H/err"
 printf 'Old rule\n\nNew rule\n\n```\n# open\n' | local_is "a moved line is inside an open code block"
+
+# The skills' path rewrite follows the copy at once: an install that stops later
+# (here on a settings.json that is not JSON) leaves a skill that already names
+# its home.
+KB="$T/broken/kit"
+mkdir -p "$KB" && printf '{' >"$KB/settings.json"
+install broken "$KB"
+[ "$RC" -ne 0 ] || fail "an install over a broken settings.json passed" "$H/out"
+grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
+  fail "the stopped install left the skill naming ~/.claude" "$H/err"
+grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
+  fail "the stopped install left the ship skill naming ~/.claude" "$H/err"
 
 echo "test_install_edges: PASS"
