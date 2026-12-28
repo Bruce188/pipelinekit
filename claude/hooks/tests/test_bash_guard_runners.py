@@ -5,7 +5,7 @@ the ordinary commands next to them."""
 from __future__ import annotations
 
 import pytest
-from test_bash_guard_routes import env, verdict
+from test_bash_guard_routes import env, make_repo, verdict
 
 __all__ = ["env"]  # the fixture
 
@@ -28,10 +28,26 @@ CLUSTERED = [
     ('git commit -snm "$M"', "git.no-verify"),
 ]
 
+# What a wildcard matches now is not what it matches when the push runs.
+WILDCARD = [
+    ("git push origin *", UNREADABLE),
+    ("touch main; git push origin *", UNREADABLE),
+    ("git push origin sr*", UNREADABLE),
+    ("git push origin -- *", UNREADABLE),
+    ("git log -- *", "allow"),
+]
+
 
 @pytest.mark.parametrize(
     "cmd,want",
-    CLUSTERED,
+    CLUSTERED + WILDCARD,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want
+
+
+def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
+    repo = make_repo(tmp_path / "bare")
+    for path in (".env", "src/app.ts", "src", "id_rsa"):
+        (repo / path).rmdir() if path == "src" else (repo / path).unlink()
+    assert verdict(env, "git push origin *", cwd=repo) == UNREADABLE

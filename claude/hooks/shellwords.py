@@ -716,9 +716,12 @@ def may_be_option(word: Glob) -> bool:
 
 def globbed_option(argv: list[str], sub: str, args: list[str]) -> bool:
     """Whether a wildcard stands in git's own options, in an option of the
-    subcommand or in an argument of git push."""
+    subcommand or in an argument of git push, where the files it matches now
+    may not be those it matches when the command runs."""
+    if sub == "push" and any(isinstance(a, (Glob, Match)) for a in args):
+        return True
     return any(isinstance(a, Glob) for a in argv[1 : len(argv) - len(args)]) or any(
-        isinstance(a, Glob) and (sub == "push" or may_be_option(a)) for a in args
+        isinstance(a, Glob) and may_be_option(a) for a in args
     )
 
 
