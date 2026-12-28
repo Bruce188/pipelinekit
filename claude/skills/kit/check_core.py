@@ -782,6 +782,53 @@ def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> b
     return not wrong
 
 
+# What the format probe's project has for prettier: it marks the file it is given.
+PROBE_PRETTIER = '#!/bin/sh\n[ "$1 $2" = "--write --" ] && echo formatted >"$3"\n'
+# The folders post-edit-format.py leaves alone; a test keeps them equal.
+FORMAT_SKIPS = {"node_modules", ".git", "dist", "build"}
+
+
+def format_results(project: str, hook) -> list[tuple[str, str, str]]:
+    """What post-edit-format.py does with a file it formats and one it leaves.
+
+    It never blocks, so a project with a prettier of its own shows whether it
+    acts. Empty where that cannot show: a temp folder the hook leaves alone, or
+    one in which no script can run (a noexec mount).
+    """
+    real = os.path.realpath(os.path.dirname(project))
+    if FORMAT_SKIPS.intersection((project + os.sep + real).split(os.sep)):
+        return []
+    modules = os.path.join(project, "node_modules")
+    prettier = os.path.join(modules, ".bin", "prettier")
+    os.makedirs(os.path.dirname(prettier))
+    ours, first = (os.path.join(project, n) for n in ("probe.json", "first.json"))
+    theirs = os.path.join(modules, "probe.json")
+    for path, text in (
+        (os.path.join(project, "package.json"), "{}\n"),
+        (prettier, PROBE_PRETTIER),
+        *((f, "{}\n") for f in (ours, theirs, first)),
+    ):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    os.chmod(prettier, 0o755)
+
+    def state(path: str) -> str:
+        with open(path, encoding="utf-8") as f:
+            return "formatted" if f.read() == "formatted\n" else "left alone"
+
+    run([prettier, "--write", "--", first])
+    if state(first) != "formatted":
+        return []
+    results = []
+    for path, want, label in (
+        (ours, "formatted", "a file in a project with its own prettier"),
+        (theirs, "left alone", "a file under node_modules"),
+    ):
+        got = hook(path)
+        results.append((label, want, state(path) if got == "allow" else got))
+    return results
+
+
 def probe(c: Check) -> None:
     with tempfile.TemporaryDirectory(prefix="kit-probe-") as tmp:
         env = dict(
@@ -881,11 +928,12 @@ def probe(c: Check) -> None:
 
         rel = "hooks/post-edit-format.py"
         if rel not in c.broken:
-            probe_results(
-                c,
-                "post-edit-format.py",
-                [("empty input", "allow", hook(rel, [], "{}", plain))],
+            results = [("empty input", "allow", hook(rel, [], "{}", plain))]
+            results += format_results(
+                os.path.join(tmp, "project"),
+                lambda f: hook(rel, [], payload("Edit", {"file_path": f}, tmp), tmp),
             )
+            probe_results(c, "post-edit-format.py", results)
 
         # The session-start check runs the installed check.py in quick mode.
         rel = "hooks/session-check.py"

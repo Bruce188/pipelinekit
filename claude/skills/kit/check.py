@@ -156,6 +156,30 @@ def check_project_lines(c: Check) -> None:
                 )
 
 
+def check_claude_version(c: Check, shown: str) -> None:
+    """The line for what `claude --version` said: is it new enough for the kit?"""
+    oldest = ".".join(str(n) for n in CLAUDE_OLDEST)
+    found = CLAUDE_VERSION.match(shown)
+    if not found:
+        c.add(
+            "environment",
+            "info",
+            "claude CLI: its version cannot be read, so it is not compared with "
+            f"{oldest}, the oldest Claude Code the kit works with",
+        )
+    elif tuple(int(n) for n in found.groups()) < CLAUDE_OLDEST:
+        c.add(
+            "environment",
+            "warn",
+            f"claude CLI: {found[0]} is older than {oldest}, the oldest Claude Code "
+            "the kit works with: there a guard hook that fails or takes too long "
+            "lets the command through",
+            fix="claude update",
+        )
+    else:
+        c.add("environment", "pass", f"claude CLI: {shown}")
+
+
 def check_environment(c: Check) -> None:
     v = sys.version_info
     version = f"python3 {v.major}.{v.minor}.{v.micro}"
@@ -223,8 +247,10 @@ def check_environment(c: Check) -> None:
             )
             continue
         first = ((out or err).strip().splitlines() or ["version unknown"])[0]
-        label = "claude CLI" if prog == "claude" else prog
-        c.add("environment", "pass", f"{label}: {first.removeprefix('gh version ')}")
+        if prog == "claude":
+            check_claude_version(c, first)
+            continue
+        c.add("environment", "pass", f"{prog}: {first.removeprefix('gh version ')}")
         if prog == "gh" and check_tools:
             check_tools.check_gh_login(c)
     if probe:

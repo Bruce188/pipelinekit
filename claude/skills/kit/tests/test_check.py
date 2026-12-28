@@ -42,7 +42,7 @@ def test_verbose_lists_every_probe(kit):
     for line in (
         "[pass] bash-guard.py: 8 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
-        "[pass] post-edit-format.py: 1 probe as expected",
+        "[pass] post-edit-format.py: 3 probes as expected",
         "[pass] session-check.py: 2 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 3 probes as expected",
