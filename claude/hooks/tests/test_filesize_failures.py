@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -94,6 +95,44 @@ def test_a_cat_file_that_stops_early_lets_the_commit_through(
         f"pre-commit: file size check failed: {why}",
         FAILED,
     ]
+
+
+def test_a_buffered_batch_does_not_hide_an_early_exit(monkeypatch):
+    buffered = threading.Event()
+    resume = threading.Event()
+    real = subprocess.Popen
+
+    def exit_without_reading(_args, **kw):
+        p = real(["true"], **kw)
+        write = p.stdin.write
+
+        def write_and_pause(data):
+            n = write(data)
+            buffered.set()
+            resume.wait()
+            return n
+
+        p.stdin.write = write_and_pause
+        return p
+
+    # Let the reader see EOF with the batch still buffered. Only a join
+    # lets the writer close stdin before Popen does it on the reader's thread.
+    class Writer(threading.Thread):
+        def start(self):
+            super().start()
+            assert buffered.wait(10)
+
+        def join(self):
+            resume.set()
+            super().join()
+
+    monkeypatch.setattr(filesize.subprocess, "Popen", exit_without_reading)
+    monkeypatch.setattr(filesize.threading, "Thread", Writer)
+    try:
+        with pytest.raises(RuntimeError, match="^git cat-file stopped early$"):
+            filesize.read_sizes(["x"])
+    finally:
+        resume.set()
 
 
 @pytest.mark.parametrize("read", ["batch", "stream"])

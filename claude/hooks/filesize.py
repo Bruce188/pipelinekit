@@ -585,7 +585,10 @@ def read_sizes(names: list[str]) -> list[tuple[int, int] | None]:
         except BaseException:
             p.kill()
             raise
-        writer.join()
+        finally:
+            # Let feed close stdin so a broken pipe in Popen.__exit__ cannot
+            # replace the read error.
+            writer.join()
         if p.wait(timeout=TIMEOUT) != 0:
             raise cat_failed(p)
     return out
