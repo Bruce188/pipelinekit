@@ -873,8 +873,7 @@ def probe(c: Check) -> None:
         # Only the staged fixtures use this PATH. A slow secret scan must not
         # spend the hook's timeout before the file size check runs.
         os.symlink("/usr/bin/true", os.path.join(tmp, "gitleaks"))
-        staged_env = dict(env, PYTHONIOENCODING="utf-8")
-        staged_env["PATH"] = tmp + os.pathsep + env.get("PATH", os.defpath)
+        staged_path = tmp + os.pathsep + env.get("PATH", os.defpath)
 
         def refusing_hook(rel: str, rule: str) -> str:
             """git_hook() for a check that refuses a staged file: a refusal
@@ -889,7 +888,7 @@ def probe(c: Check) -> None:
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=staged_env,
+                    env=dict(env, PYTHONIOENCODING="utf-8", PATH=staged_path),
                     cwd=repo,
                     timeout=SIZE_PROBE_TIMEOUT,
                 )
