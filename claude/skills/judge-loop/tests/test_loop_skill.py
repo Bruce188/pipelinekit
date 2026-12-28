@@ -849,6 +849,19 @@ def test_the_rule_names_the_agent_rules():
         assert words in rule, words
 
 
+def test_the_template_keeps_the_long_task_rules_together():
+    template = repo_text("claude/CLAUDE.md.template")
+    (rule,) = [line for line in template.splitlines() if "a long task" in line]
+    for words in (
+        "Before starting a long task",
+        "measured baseline and target",
+        "stop time or token limit for the whole task",
+        "same short tag as the scope in every PR title",
+        "stop and report what is done and what is left",
+    ):
+        assert words in rule, words
+
+
 def test_the_rule_switches_nothing():
     text = repo_text("claude/CLAUDE.md.template")
     assert loop.first_switches(text) == {}
@@ -883,14 +896,28 @@ NAMES = (
 )
 
 
-def test_the_skill_and_the_install_page_name_the_final_round_switch():
+def test_the_template_skill_and_install_page_name_the_final_round_switch():
     for rel in (
+        "claude/CLAUDE.md.template",
         "claude/skills/judge-loop/SKILL.md",
         "claude/skills/judge-loop/references/stopping.md",
         "docs-source/installation.md",
     ):
         assert "Final round: full" in repo_text(rel), rel
     assert "a final round included" in repo_text("claude/skills/judge-loop/SKILL.md")
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (
+        "claude/skills/judge-loop/SKILL.md",
+        "claude/skills/judge-loop/references/stopping.md",
+        "docs-source/skills.md",
+        "documentation/skills.html",
+    ),
+)
+def test_the_scorecard_explains_the_final_round_marker(rel):
+    assert "scorecard.md name each round's panel and mark the final round" in plain(rel)
 
 
 def test_a_running_loop_is_told_how_to_keep_the_six_role_final_round():
@@ -1222,6 +1249,15 @@ def test_the_docs_describe_the_split_of_the_strongest_judge(rel):
     text = skill_plain() if rel == "SKILL.md" else plain(rel)
     assert ROLE_STRONGEST in text
     assert FIX_ONLY in text
+
+
+def test_the_strong_judge_row_distinguishes_opus_rechecks():
+    agents = section(repo_text("docs-source/skills.md"), "Agents")
+    (row,) = [
+        line for line in agents.splitlines() if line.startswith("| `kit-strong-judge`")
+    ]
+    assert "T3 reads on Fable" in row
+    assert "Fix-only re-checks on Opus use `kit-judge`" in row
 
 
 def test_the_judge_models_page():
