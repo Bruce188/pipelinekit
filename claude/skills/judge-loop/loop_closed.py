@@ -333,7 +333,8 @@ def cmd_close(args):
         after = fix_next(st) if k else f"{BRIEF_WAVE}."
     raise Exit(
         0,
-        f"Closed: the list of round {m}; {count(k, 'item')} stay open "
+        f"Closed: the list of round {m}; {count(k, 'item')} "
+        f"{'stays' if k == 1 else 'stay'} open "
         f"({open_words(st, b)}), "
         f"{len(moved)} moved to {loop.rel}/{FOLLOWUPS}. Next: {after}",
     )

@@ -875,7 +875,7 @@ def stored_results(loop, n):
 
 def update_items(st, role, result, n):
     """Record a judge's items under <role>:<id>; a combined judge names the role
-    in the id and is kept on the item. Its roles' items it did not raise close."""
+    in the id and is kept on the item. A partial read cannot clear serious items."""
     seen = set()
     combined = is_combined(role)
     for entry in result["blocking"] + result["improvements"]:
@@ -913,6 +913,8 @@ def update_items(st, role, result, n):
         else:
             item.pop("judge", None)
     mine = covers(role)
+    if new_loop(st) and result["read"] == "part":
+        seen.update(serious_items(st))
     for key, item in st["items"].items():
         if key.partition(":")[0] in mine and key not in seen:
             item["open"] = False
@@ -931,6 +933,8 @@ def lead_on(st, kind, below, earlier):
         money = any(
             st["items"][key]["kind"] == "blocking"
             and st["items"][key]["about"] == "money"
+            # An omission by a partial read needs a decision, not an extra round.
+            and st["items"][key]["last"] == n
             for key in held
         )
         if money and n == DEFAULT_BUDGET and not st.get("extra"):

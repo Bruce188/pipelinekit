@@ -6,7 +6,6 @@ the branch it merged into and are brought up to date by a merge."""
 from __future__ import annotations
 
 import json
-import shlex
 from pathlib import Path
 
 from ship_base import git_said
@@ -19,6 +18,7 @@ from ship_judged import (
     stop_why,
     t3_left,
     tracked_loops,
+    untrack_loops,
 )
 
 NAME = "stack"
@@ -93,7 +93,7 @@ def record_why(repo, root, path, st):
     if tracked:
         return (
             "files under docs/loops are tracked by git there",
-            f"git -C {shlex.quote(root.as_posix())} rm -r --cached docs/loops",
+            untrack_loops(root),
         )
     if not is_int(st.get("schema")):
         return "its schema is not a number", REPAIR

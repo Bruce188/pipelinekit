@@ -172,6 +172,15 @@ def rule_on(st, rule):
     )
 
 
+def needs_full_read(st):
+    """A partial read gets its full brief before a stop without a user decision."""
+    return (
+        new_loop(st)
+        and len(st["rounds"]) < st["budget"]
+        and "part" in st["rounds"][-1].get("read", {}).values()
+    )
+
+
 def stop_after_round(st, final=False):
     """Stop after a round that leaves nothing serious open (not in a loop of
     schema 1), or one with no real catch: of nits alone, or the second dry round
@@ -181,7 +190,7 @@ def stop_after_round(st, final=False):
         return ""
     rnd = st["rounds"][-1]
     if new_loop(st):
-        if serious_open(st):
+        if serious_open(st) or needs_full_read(st):
             return ""
         if rule_on(st, "no-serious"):
             why = f"round {rnd['n']} left no open item that is blocking or "
@@ -323,11 +332,14 @@ def stop_before_brief(loop, work, moved, fix_tokens=None):
             and not subs
             and all(cosmetic(loop.ctx, last, head, path) for path, _, _ in rows)
         ):
+            ask = bool(real_catches(label_counts(st)))
+            if not ask and not serious_open(st) and needs_full_read(st):
+                return ""
             return stop_loop(
                 st,
                 "docs-only",
                 f"the fixes after round {n} changed only docs, comments or formatting",
-                ask=bool(real_catches(label_counts(st))),
+                ask=ask,
                 fix_tokens=fix_tokens,
             )
     except GitFailed:

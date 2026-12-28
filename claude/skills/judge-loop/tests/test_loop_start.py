@@ -475,8 +475,8 @@ def test_the_start_output_of_a_build(sb):
     )
     assert (
         "Expected cost: 2 judge runs per round, at most 3 rounds (6 judge runs), "
-        "one fix pass between rounds; one more round may follow (T3 first called in "
-        "the last round), not in this estimate"
+        "one fix pass between rounds; one more round may follow (the strongest "
+        "judge (T3) first called in the last round), not in this estimate"
     ) in run.lines
     assert "Agents: kit" in run.lines
     assert loop.FALLBACK_SENTENCE not in run.lines

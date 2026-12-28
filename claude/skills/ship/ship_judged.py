@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import unicodedata
@@ -770,9 +771,13 @@ def pass_reason(st, sha, before):
         return f"budget used, {count(left, 'item')} left, on {at}"
     if outcome == "accepted":
         left, blocking = open_counts(st)
+        counts = f"{blocking} blocking"
+        if st["schema"] == 2:
+            serious = sum(it["about"] in SERIOUS for it in open_items(st).values())
+            counts += f", {serious} about correctness, security or money"
         return (
             f"accepted by the user in round {len(st['rounds'])} of {st['budget']} "
-            f"with {count(left, 'item')} left ({blocking} blocking), on {at}"
+            f"with {count(left, 'item')} left ({counts}), on {at}"
         )
     skip = st["skip"]
     asked = ", user asked" if skip["user_ok"] else ""
@@ -988,14 +993,21 @@ PATHSPEC_VARS = (
 )
 
 
+LOOP_PATHSPEC = ":(icase)docs/loops"
+
+
+def untrack_loops(root):
+    return (
+        f"git -C {shlex.quote(str(root))} rm -r --cached {shlex.quote(LOOP_PATHSPEC)}"
+    )
+
+
 def tracked_loops(repo, root):
     """`git ls-files` for docs/loops of the worktree at `root`, in any case, with
     the pathspec variables of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git(
-            "-C", str(root), "ls-files", "-z", "--", ":(icase)docs/loops"
-        )
+        return repo.try_git("-C", str(root), "ls-files", "-z", "--", LOOP_PATHSPEC)
     finally:
         os.environ.update(saved)
 
@@ -1036,7 +1048,7 @@ def judged_gate(repo, head, base, pr_number=None):
         return judged(
             "fail",
             "files under docs/loops are tracked by git; the judge record must be a "
-            "local file: git rm -r --cached docs/loops, then judge again",
+            f"local file: {untrack_loops(repo.root)}, then judge again",
         )
     data = read_plain(repo.root / record, MAX_STATE)
     if data is None:
@@ -1107,7 +1119,8 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
         )
     if outcome not in OUTCOMES or not COMMIT.fullmatch(st["commit"]):
         return judged("fail", unreadable)
-    if outcome in ("done", "budget") and open_counts(st)[1]:
+    # checked() already enforces serious_open for schema 2, including acceptances.
+    if st["schema"] == 1 and outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
     kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
     if kinds is None:

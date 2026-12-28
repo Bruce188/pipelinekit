@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -347,10 +348,15 @@ def test_tracked_files_under_docs_loops_fail(sb, rel):
     sb.git("add", "-f", "--", rel)
     sb.git("commit", "-q", "-m", "chore: notes")
     sb.judged()
-    assert detail(sb) == (
+    reason = detail(sb)
+    assert reason == (
         "files under docs/loops are tracked by git; the judge record must be a "
-        "local file: git rm -r --cached docs/loops, then judge again"
+        f"local file: git -C {shlex.quote(str(sb.work))} rm -r --cached "
+        "':(icase)docs/loops', then judge again"
     )
+    command = reason.split("local file: git ")[1].removesuffix(", then judge again")
+    sb.git(*shlex.split(command))
+    assert file.exists() and "tracked by git" not in detail(sb)
 
 
 @pytest.mark.parametrize(
@@ -368,7 +374,8 @@ def test_a_tracked_record_is_found_whatever_the_pathspec_settings(sb, var):
     sb.git("commit", "-q", "-m", "chore: record")
     assert detail(sb, **{var: "1"}) == (
         "files under docs/loops are tracked by git; the judge record must be a "
-        "local file: git rm -r --cached docs/loops, then judge again"
+        f"local file: git -C {shlex.quote(str(sb.work))} rm -r --cached "
+        "':(icase)docs/loops', then judge again"
     )
 
 
@@ -1028,8 +1035,8 @@ def test_the_accepted_and_stalled_records_the_judge_loop_writes(real):
     assert record(sb)["outcome"] == "accepted"
     filed(sb, "- [ ] general I1: filed as #50")
     assert detail(sb) == (
-        f"accepted by the user in round 1 of {budget} with 1 item left (0 blocking), "
-        f"on {short(sb)}"
+        f"accepted by the user in round 1 of {budget} with 1 item left (0 blocking, "
+        f"1 about correctness, security or money), on {short(sb)}"
     )
     more(sb, 1)
     start(sb, "--rejudge", "the commit since")

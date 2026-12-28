@@ -1104,7 +1104,9 @@ def cmd_start(args):
         )
     for line in fit_lines(fit, panel, rounds, nbytes, assumed, final):
         say(line)
-    full_final = full_final and (ten or budget > 2)
+    if full_final and not ten and budget < 3:
+        say("Note: a full final round needs at least 3 rounds")
+        full_final = False
     say(loop_closed.scope_line(scope))
     if stack:
         say(f"Stack: {loop_stack.stack_list(stack)}")
@@ -1113,8 +1115,6 @@ def cmd_start(args):
         line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
         if entry["key"] == "Final round" and not combines(loop.st):
             line += ": no effect, this loop keeps its judges every round"
-        elif entry["value"] == "full" and not full_final:
-            line += ": no effect, a full final round needs at least 3 rounds"
         elif entry["key"] == "Final round" and args.full_final:
             line += ": --full-final wins" if entry["value"] != "full" else ""
         say(line)
@@ -1153,8 +1153,8 @@ def cmd_start(args):
     if not ten:
         money = "a blocking money item, or " if budget == DEFAULT_BUDGET else ""
         tail = (
-            f"; one more round may follow ({money}T3 first called in the last round), "
-            "not in this estimate"
+            f"; one more round may follow ({money}the strongest judge (T3) first "
+            "called in the last round), not in this estimate"
         )
     elif combines(loop.st) and not full_final:
         # ponytail: it runs only when a 10 rests on earlier work, so it is bounded,

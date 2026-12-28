@@ -111,10 +111,10 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
-| `Final round: full` | A full-panel loop ends with a final round of the six roles, as with `start --full-final`; `combined` keeps the combined judges |
+| `Final round: full` | Restores all six roles for the full panel's last read, like `start --full-final`. It needs at least 3 rounds and counts as one of them. `combined` keeps the combined judges |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
-| `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
+| `Owner decides: design` | Blocking, correctness, security and money items always wait after the last round. This line adds kinds that need the owner before merging. List follow-up issues in the closing report and pull request body |
 | `Merges: ask first` | Ask before merging any pull request. This setting also counts in the checkout |
 
 Judge and stack settings count on the branch pull requests go to. The same

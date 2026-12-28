@@ -488,6 +488,12 @@ def questions_sha(loop):
     return sha256(data) if data else ""
 
 
+def fix_before_final(st):
+    return open_counts(st)[0] and any(
+        score != 10 for score in st["rounds"][-1]["scores"].values()
+    )
+
+
 def print_items(loop, questions_since=None):
     """The Fix list, under its helper line; returns (items, blocking)."""
     st = loop.st
@@ -501,7 +507,9 @@ def print_items(loop, questions_since=None):
     lines += [item_line(k, it, is_accepted(st, k)) for k, it in items]
     if lines:
         final = st.get("final") and not st["pending"]
-        finished = st["outcome"] not in UNFINISHED or final
+        finished = st["outcome"] not in UNFINISHED or (
+            final and not fix_before_final(st)
+        )
         say("Items left:" if finished else "Items to fix:")
         for line in lines:
             say(line)
@@ -650,31 +658,40 @@ def t3_left(st):
     return st["outcome"] in ("blocked", "spent") and t3_unread(st)
 
 
+def serious_count(n):
+    verb = "is" if n == 1 else "are"
+    return f"{count(n, 'item')} that {verb} blocking or {SERIOUS_WORDS}"
+
+
 def waiting_words(st):
     """(the reason, the ways on) of a new loop that waits for the user
     (references/last-round.md)."""
     n, held = len(st["rounds"]), len(serious_open(st))
     stop = stop_now(st)
     unread = "T3 has a case and no round is left"
+    note = '--note "..."'
+    take = f"accept --user-ok {note}"
+    abandon = f"abandon {note}"
+    choices = f"{take} or {abandon}"
     if stop:
         reason = (
             f"stopped early by {stop['rule']} after round {n}; the fixes since are "
             "not judged"
         )
-        ways = "resume --note to go on with the rounds left, accept or abandon"
+        ways = f"resume {note} to go on with the rounds left, {choices}"
         unread = T3_WAITS
     elif held:
         reason = (
-            f"{count(held, 'item')} {SERIOUS_WORDS}, or blocking, "
+            f"{serious_count(held)} "
             f"{'is' if held == 1 else 'are'} left "
             "after the last round"
         )
-        ways = "resume --rounds N, accept or abandon"
+        ways = f"resume --rounds N {note}, {choices}"
     elif t3_left(st):
-        return unread, "resume --rounds 1 to let it read, accept or abandon"
+        return unread, f"resume --rounds 1 {note} to let it read, {choices}"
     elif st.get("held"):
         reason = f"plan.md changed since round {n} and no round is left"
-        ways = "resume --rounds 1 to judge the change, accept or abandon"
+        ways = f"resume --rounds 1 {note} to judge the change, {choices}"
     else:
         rest = open_counts(st)[0]
         reason = "every item is settled"
@@ -683,17 +700,22 @@ def waiting_words(st):
                 "every blocking, correctness, security and money item is settled; "
                 f"{count(rest, 'other item')} {'is' if rest == 1 else 'are'} left"
             )
-        ways = "accept --user-ok, resume --rounds N or abandon"
+        ways = f"{take}, resume --rounds N {note} or {abandon}"
     if t3_left(st):
         reason += f"; {unread}"
     return reason, ways
 
 
 def accept_reason(st):
-    """Why accept needs the user's yes, when it is not a serious item alone."""
+    """All reasons why accept needs the user's yes."""
     if st["outcome"] == "blocked":
         return waiting_words(st)[0]
-    reasons = ["the token budget is reached"] if st["outcome"] == "spent" else []
+    held = len(serious_open(st))
+    reasons = []
+    if held:
+        reasons.append(f"{serious_count(held)} {'remains' if held == 1 else 'remain'}")
+    if st["outcome"] == "spent":
+        reasons.append("the token budget is reached")
     return "; ".join(reasons + [T3_WAITS] * t3_unread(st))
 
 
@@ -757,8 +779,11 @@ def open_words(st, blocking):
             if not n:
                 return "none serious"
             b = sum(1 for key in held if st["items"][key]["kind"] == "blocking")
+            if n == 1 and b:
+                return "1 serious item, blocking"
             return f"{n} serious, {f'{b} of them' if b else 'none'} blocking"
-        text += f", {n} {'waits' if n == 1 else 'wait'} for the user"
+        if n or st["outcome"] != "accepted":
+            text += f", {n} {'waits' if n == 1 else 'wait'} for the user"
     return text
 
 

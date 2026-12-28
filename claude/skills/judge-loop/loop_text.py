@@ -210,7 +210,8 @@ TEN_WITH_SERIOUS = f"a 10 with this item {SERIOUS_WORDS} open"
 SERIOUS_LATER = f"an item {SERIOUS_WORDS} is no later item"
 ABOUT_RULE = (
     'Give each item, one under "later" too, "about": "correctness" (it does '
-    'something wrong), "security", "money" (it can cost or lose money) or "other". '
+    'something wrong, data loss and concurrency included), "security", "money" '
+    '(it can cost or lose money) or "other". '
     "An item about one of the first three holds the work back whatever its label: "
     "it counts as needed for the 10, so it rules out a 10, and never goes under "
     '"later".'

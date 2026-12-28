@@ -12,7 +12,7 @@ Every item a judge raises carries a `"label"`:
 
 A blocker or a should is a real catch. A judge ends its answer with `"verdict"`: `APPROVE` when it raises no blocker and no should, else `CHANGES`. `save` refuses an answer without a verdict, an item without a valid label, a blocker in `"improvements"`, a should or nit in `"blocking"`, and an `APPROVE` with a real catch, naming the field. The 0 to 10 score stays; the stop rules read the items, not the score.
 
-Each item also says what it is about: `"about"` is `correctness` (it does something wrong), `security`, `money` (it can cost or lose money) or `other`. An open item that is blocking, or about one of the first three, is *serious*: it keeps the loop open whatever its label, a `nit` about correctness too, and its judge cannot give a 10. `save` refuses an item without a valid `about`, and a serious one under `"later"`.
+Each item also says what it is about: `"about"` is `correctness` (it does something wrong, data loss and concurrency included), `security`, `money` (it can cost or lose money) or `other`. An open item that is blocking, or about one of the first three, is *serious*: it keeps the loop open whatever its label, a `nit` about correctness too, and its judge cannot give a 10. `save` refuses an item without a valid `about`, and a serious one under `"later"`.
 
 A result saved by an older helper, without labels, still loads. Its items count as real catches, so they never stop a loop early. A loop that was open before items had an `about` goes on by its old rules: `no-serious` does not apply to it, and only a blocking item counts as serious.
 
@@ -39,6 +39,8 @@ The closing line of `round` and the `Open items:` line of `status` count the ope
 | `growth` | the fixes after a round added more than 400 lines (`Judge growth: N` sets the limit), measured the same way, generated files and lockfiles left out |
 
 All five are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
+
+In a new loop, a partial read (`"read": "part"`) leaves any serious item it omits open. With rounds left, that judge gets a full brief before any rule can end the loop without asking the user. At the limit an omitted item waits for the user, even a blocking money item.
 
 An early stop prints one line, in `round`, `brief` and `status`:
 

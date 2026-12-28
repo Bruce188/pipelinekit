@@ -51,15 +51,19 @@ A project names the kinds of item its owner decides with one line in its
 other judge lines:
 
 ```
-Owner decides: money, security
+Owner decides: design
 ```
+
+Blocking, correctness, security and money items always wait after the last round.
+`Owner decides:` adds kinds that need the owner before merging. A tag of
+`none` never clears a serious item.
 
 A kind is one word of letters, digits and `-`. With the line, the brief names
 the kinds and every judge tags each item `"owner_kind"`: one of them, or
 `"none"`; `save` refuses an item without the tag. When the loop ends below 10
 (its budget or an early stop), or at 10 with improvements left:
 
-- No open item of a named kind: the closing line of `round` says `No open
+- With no serious item or owner decision pending, the closing line of `round` says `No open
   item waits for the owner`, each open item becomes an issue as above, and
   the pull request merges like any other.
 - An open item of a named kind, or a later item of one not settled yet: the
@@ -69,11 +73,10 @@ the kinds and every judge tags each item `"owner_kind"`: one of them, or
   --note <why>` with `--issue N` (its follow-up issue, to leave it for later)
   or `--done` (fixed) records the answer and lets it merge.
 
-Without the line nothing waits beyond the release rules and `Merges: ask
-first`. A loop the user accepted (`accept`) does not wait either.
+Release rules and `Merges: ask first` still apply. A loop the user accepted
+(`accept`) needs no further owner decision on its items.
 
-The kind is each judge's call: a money item a judge tags `none` merges like
-any other, so keep a path rule for the files that matter most as well
+Each judge chooses the kind. Keep a path rule for the files that matter most
 (`Judge to 10:`, or a release path). Once an item has a kind, a later round's
 `none` does not clear it. A loop started before the line has no tags; the
 ship gate then holds every open item of it for the owner.

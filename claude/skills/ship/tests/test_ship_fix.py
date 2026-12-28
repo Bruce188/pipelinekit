@@ -110,6 +110,22 @@ def took(about="money", kind="improvement"):
     return {"general:I1": {"kind": kind, "about": about}}
 
 
+def test_a_budget_record_honours_a_blocker_the_user_accepted(sb):
+    blocker = item("money", "blocking", issue=12)
+    new(sb, "budget", [blocker], accepted_open=took(kind="blocking"))
+    assert gate_of(sb, "judged")["state"] == "pass"
+
+
+def test_an_accepted_money_item_shows_in_the_pass_line(sb):
+    new(sb, "accepted", [item("money", issue=12)], accepted_open=took())
+    gate = gate_of(sb, "judged")
+    assert gate["state"] == "pass"
+    assert (
+        "1 item left (0 blocking, 1 about correctness, security or money)"
+        in gate["detail"]
+    )
+
+
 @pytest.mark.parametrize(
     ("open_", "accepted", "state"),
     [
@@ -225,6 +241,17 @@ def test_a_new_stack_out_of_tokens_waits_for_the_user_too(sb, items, t3):
     assert json.loads(done.stdout)["stop"] is True
 
 
+def test_the_top_pull_request_asks_once_for_the_judged_gate(sb):
+    prs = [mine(pr=6, issue=2, branch="feat/2-lower"), mine()]
+    sb.passed()
+    new(sb, "blocked", [item("money", pr=7)], prs=prs)
+    done = refused(sb, "judged", 3)
+    assert "is waiting for the user: loop.py status" in done.stdout
+    body = owner_issue(sb)
+    assert WAITS in body and "Stuck findings: general:I1." in body
+    assert str(sb.tmp) not in body
+
+
 def test_a_stack_that_waits_is_put_to_the_owner_without_a_local_path(sb):
     prs = [mine(), {"pr": 9, "issue": 2, "branch": "feat/2-top"}]
     items = [item("money", pr=7), item("money", pr=9)]
@@ -316,7 +343,7 @@ def test_a_newer_stack_record_that_may_come_from_anyone_holds(sb, schema, how):
     why = {
         "tracked": (
             "files under docs/loops are tracked by git there",
-            f"git -C {away.as_posix()} rm -r --cached docs/loops",
+            f"git -C {away.as_posix()} rm -r --cached ':(icase)docs/loops'",
         ),
         "linked": (
             "reached through a link",

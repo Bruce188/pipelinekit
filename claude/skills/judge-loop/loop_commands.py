@@ -19,7 +19,7 @@ from loop_rounds import *
 def final_next(st):
     """The words before an announced final round: what is left to fix comes first."""
     last = st["rounds"][-1]
-    if open_counts(st)[0] and any(score != 10 for score in last["scores"].values()):
+    if fix_before_final(st):
         return fix_next(st)
     if wants_full_final(st) and panel_of(st, last) == "combined":
         return FULL_PANEL_NEXT
@@ -351,18 +351,11 @@ def cmd_accept(args):
     if accept_asks(st) and not args.user_ok:
         for key in held:
             say(item_line(key, st["items"][key]))
-        if st["outcome"] == "blocked" or not held:
-            raise Exit(
-                3,
-                "STOP: ask the user before accepting the work: "
-                f"{accept_reason(st)}. Next: with their yes, the same command with "
-                "--user-ok.",
-            )
         raise Exit(
             3,
-            "STOP: ask the user before accepting the work with "
-            f"{count(len(held), 'open item')} {SERIOUS_WORDS}, or blocking. Next: "
-            "with their yes, the same command with --user-ok.",
+            "STOP: ask the user before accepting the work: "
+            f"{accept_reason(st)}. Next: with their yes, the same command with "
+            "--user-ok.",
         )
     for key in held:
         took = {field: st["items"][key][field] for field in ("kind", "about")}
@@ -487,7 +480,7 @@ def cmd_settle(args):
     no_round = len(st["rounds"]) >= st["budget"]
     if st["outcome"] == "blocked" and by_cap(st) and no_round:
         if not serious_open(st):
-            ways = name_ok(st, waiting_words(st)[1])
+            ways = waiting_words(st)[1]
             raise Exit(0, f"{head} Next: loop.py {ways}.")
         raise Exit(
             0,
@@ -689,6 +682,17 @@ def cmd_skip(args):
             f"({outcome_text(old)}). "
             "Next: the acceptance test.",
         )
+    if old and old["outcome"] == "abandoned" and new_loop(old) and not args.user_ok:
+        held = serious_open(old)
+        if held:
+            for key in held:
+                say(item_line(key, old["items"][key]))
+            raise Exit(
+                3,
+                "STOP: the abandoned loop still has serious items open. Next: ask "
+                "the user before skipping the judge. With their yes, repeat the "
+                "command with --user-ok.",
+            )
     if not size.exempt and not args.user_ok:
         cause = f", {size.cause}" if size.cause else ""
         raise Exit(

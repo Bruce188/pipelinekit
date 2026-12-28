@@ -187,8 +187,8 @@ def ends(run, code, first, tail=None):
 
 # the end of the cost line of a new loop with four rounds
 ONE_MORE_TAIL = (
-    "; one more round may follow (a blocking money item, or T3 first called in the "
-    "last round), not in this estimate"
+    "; one more round may follow (a blocking money item, or the strongest judge "
+    "(T3) first called in the last round), not in this estimate"
 )
 CANNOT_CHECK = (
     "STOP: {rel} cannot be checked for an agent name (a link, over 64 kB or not "

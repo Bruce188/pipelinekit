@@ -1268,3 +1268,77 @@ def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
     assert "Do not start a new job in a session that has already compacted" in tokens
     last = [line for line in skill().splitlines() if line.startswith("13. ")][0]
     assert "`docs/loops/handoff-<name>.md`" in last
+
+
+def test_the_strongest_judge_shares_the_extra_round():
+    text = repo_text("docs-source/components.md")
+    (tier,) = [line for line in text.splitlines() if line.startswith("- **T3,")]
+    assert "First called in the last round, it adds the one extra round" in tier
+    assert "already used, the loop waits for you" in tier
+    assert "`claude/skills/judge-loop/references/last-round.md`" in text
+
+
+def test_the_components_page_explains_labels_before_the_stop_rules():
+    text = repo_text("docs-source/components.md")
+    assert text.index("`should`") < text.index("`two-dry`")
+    assert "`growth` always waits for you" in text
+    assert (
+        "`docs-only` waits for you with a blocker, a should or a serious item open"
+        in text
+    )
+
+
+@pytest.mark.parametrize("rel", ["README.md", "docs-source/components.md"])
+def test_the_full_final_switch_names_the_minimum_and_cost(rel):
+    (row,) = [
+        x for x in repo_text(rel).splitlines() if x.startswith("| `Final round: full`")
+    ]
+    assert "needs at least 3 rounds and counts as one of them" in row
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "README.md",
+        "claude/CLAUDE.md.template",
+        "claude/skills/judge-loop/references/follow-ups.md",
+        "docs-source/components.md",
+    ],
+)
+def test_owner_kinds_add_to_the_items_that_always_wait(rel):
+    text = plain(rel)
+    assert (
+        "Blocking, correctness, security and money items always wait after the "
+        "last round." in text
+    )
+    assert "Owner decides: design" in text
+
+
+@pytest.mark.parametrize("start", ["a plan ends in `ask`", "a build is `stalled`"])
+def test_taking_the_work_names_the_required_yes(start):
+    (row,) = [r for r in asking_rows() if r.startswith(f"| {start}")]
+    assert (
+        "with `--user-ok` while a blocking, correctness, security or money item is open"
+        in options_of(row)[1]
+    )
+
+
+@pytest.mark.parametrize(
+    "rel", ["docs-source/upgrading.md", "documentation/upgrading.html"]
+)
+def test_going_back_requires_a_finished_or_accepted_loop(rel):
+    text = plain(rel)
+    assert "Judge to 10: runs until every judge gives 10" in text
+    assert "merge only pull requests whose loops finished or were accepted" in text
+    assert "judge abandoned work again under the older kit" in text
+
+
+def test_correctness_includes_data_loss_and_concurrency():
+    words = "it does something wrong, data loss and concurrency included"
+    assert words in loop.ABOUT_RULE
+    for rel in (
+        "claude/agents/kit-judge.md",
+        "claude/agents/kit-strong-judge.md",
+        "claude/skills/judge-loop/references/stopping.md",
+    ):
+        assert words in plain(rel)
