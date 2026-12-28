@@ -1,10 +1,8 @@
 """The installer options that repeat the choices an install was made with.
 
-Part of the self-check (check.py), whose `Repair:` and `fix:` lines name the
-installer with them, and of update.py, which runs the installer with them: a
-repair shown by the check is the same command an update runs. Without a
-terminal the installer does not ask about the git hooks, so the command says
-`--git-hooks` or `--no-git-hooks` as the install manifest records it.
+When check.py recommends the installer, it shows the same options update.py
+uses. Without a terminal the installer does not ask about the git hooks, so
+the command says `--git-hooks` or `--no-git-hooks` as the manifest records it.
 """
 
 from __future__ import annotations

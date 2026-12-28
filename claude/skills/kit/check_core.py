@@ -49,6 +49,7 @@ class Check:
         self.asking: tuple | None = None  # (thread, answer) of start_update
         self.update: dict = {}
         self.items: list[dict] = []
+        self.hooks_fix = ""
         self.activity: list[dict] = []  # one entry per rule that fired
         self.broken: set[str] = set()  # paths already reported as failed
         self.manifest, self.manifest_err = load_json(
@@ -192,12 +193,13 @@ def check_hooks_path(c: Check) -> None:
     if same_path(cur, want):
         c.add("install", "pass", "git: global core.hooksPath set")
     elif same_path(was, want):
+        c.hooks_fix = f"git config --global core.hooksPath {shlex.quote(want)}"
         c.add(
             "install",
             "fail",
             "git: the global git hooks folder was the kit's when it was installed "
             f"and is now {hooks_path_shown(cur)}, so the kit's git hooks do not run",
-            fix=f"git config --global core.hooksPath {want}",
+            fix=c.hooks_fix,
         )
     else:
         c.add(
@@ -440,7 +442,7 @@ def drift_files(c: Check, files: dict) -> None:
             "warn",
             f"{change} the executable bit since install: {names(rels)}{note}",
             # a fix the report would shorten or change names the installer instead
-            fix=fix if clean(fix) == fix else repair_hint(c),
+            fix=fix if clean(fix) == fix else installer_hint(c),
         )
     if same:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
@@ -968,6 +970,15 @@ def probe(c: Check) -> None:
 
 
 def repair_hint(c: Check) -> str:
+    """Restore the hooks path before any reinstall, which would leave it alone."""
+    if not c.hooks_fix:
+        return installer_hint(c)
+    if c.count("fail") == 1 and not any(i.get("fix") == REPAIR_FIX for i in c.items):
+        return c.hooks_fix
+    return f"{c.hooks_fix} && {installer_hint(c)}"
+
+
+def installer_hint(c: Check) -> str:
     """The installer, with the choices the install was made with."""
     m = as_dict(c.manifest)
     checkout = str(m.get("checkout") or "")

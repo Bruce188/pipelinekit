@@ -538,6 +538,16 @@ def write_manifest(repo: str, home: str) -> str:
     for rel in [*kit_files(repo), "CLAUDE.md"]:
         full = os.path.join(home, rel)
         files[rel] = sha256(full) if os.path.isfile(full) else ""
+    target = os.path.join(home, "pipelinekit", "manifest.json")
+    hooks_path = git_value("config", "--global", "--get", "core.hooksPath")
+    want = os.path.join(home, "git-hooks")
+    if hooks_path and not same_path(hooks_path, want):
+        # The installer leaves another folder alone. Keep checking for the
+        # kit's hooks if a previous install recorded them here.
+        previous, _ = load_json(target)
+        was = as_dict(previous).get("hooks_path")
+        if isinstance(was, str) and same_path(was, want):
+            hooks_path = was
     manifest = {
         "schema": SCHEMA,
         "version": version,
@@ -546,7 +556,7 @@ def write_manifest(repo: str, home: str) -> str:
         "origin": without_credentials(g("remote", "get-url", "origin")),
         "checkout": repo,
         "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "hooks_path": git_value("config", "--global", "--get", "core.hooksPath"),
+        "hooks_path": hooks_path,
         # False: installed with --no-serena; an update keeps it that way.
         "serena": os.environ.get("CLAUDE_INSTALL_SKIP_SERENA") != "1",
         "skills": skill_dirs(repo),
@@ -555,7 +565,6 @@ def write_manifest(repo: str, home: str) -> str:
         "executable": executable(home, list(files)),
         "settings": kit_settings(repo, home),
     }
-    target = os.path.join(home, "pipelinekit", "manifest.json")
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target + ".tmp", "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
