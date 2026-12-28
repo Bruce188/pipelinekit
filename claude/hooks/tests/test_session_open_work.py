@@ -280,12 +280,12 @@ def test_only_questions_without_a_reply_wait(home, repo):
         "Q: filed?\nIssue: #12\n"
         "Q: for later?\nLater: build it in the next release\n"
         "Q: deferred?\nLater: next release\nA: pending\n"
-        "**Q:** in bold is not a Q: line\n"
+        "**Q:** in bold is a question too\n"
         "Q: never asked?\n"
     )
     loop(repo, "1-live", "plan", "open", questions=questions)
     message, _ = said(run(home, repo))
-    assert message.startswith("pipelinekit: 2 items wait for your answer")
+    assert message.startswith("pipelinekit: 3 items wait for your answer")
 
 
 def test_a_record_with_an_odd_branch_does_not_hide_the_rest(home, repo):
