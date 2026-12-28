@@ -10,7 +10,9 @@ The judge loop runs most judges on Opus and keeps Fable for the reads where the 
 
 The role `strongest` is the T3 role: it raises only correctness, security, data-loss and money items, and leaves test gaps and polish to the other judges; it runs on Fable unless the round only re-checks fixes and no round since its last read shows a T3 case. Its first read, the final full read, a moved base and every round with a T3 case run it on Fable.
 
-The other judges' briefs say so too: test gaps and polish are theirs to raise. A T3 case is what calls the strongest judge in the first place: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a judge who scores the risk M or H, a change to a path of the `High risk:` line, or a release PR.
+The other judges' briefs say so too: test gaps and polish are theirs to raise. A T3 case is what calls the strongest judge in the first place: an `APPROVE` verdict and a blocker from another judge, risk scores L and H in one round, a judge who scores the risk M or H, a change to a path of the `High risk:` line, or a release PR.
+
+An `APPROVE` at 9 counts as approval, and a `CHANGES` at 10 does not. When a judge skips a round, its last verdict still counts.
 
 ## Which model, and why
 

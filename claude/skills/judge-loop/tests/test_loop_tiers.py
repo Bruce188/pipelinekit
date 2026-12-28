@@ -8,7 +8,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from loop_fixtures import ends, loop, nine, result
+from loop_fixtures import ends, item, loop, nine, result
 
 FOLDER = "docs/loops/feat-1-x/build"
 CODEX_STOP = (
@@ -208,10 +208,15 @@ def test_a_plan_loop_without_a_t3_case_never_briefs_the_strongest_model(sb):
     assert t3_line(run) == NO_CASE_PLAN
 
 
-def test_a_ten_next_to_a_blocker_calls_t3(sb):
+@pytest.mark.parametrize(
+    "approval",
+    [10, result(9, improvements=[item("I1", label="nit")], verdict="APPROVE")],
+    ids=["ten", "nine-with-nit"],
+)
+def test_approval_next_to_a_blocker_calls_t3(sb, approval):
     sb.two_judges()
     sb.start_build()
-    run = sb.judge({"general": 10, "tests": result(9, blocking=["T1"])})
+    run = sb.judge({"general": approval, "tests": result(9, blocking=["T1"])})
     why = "disagreement: general approves while tests names a blocker"
     assert run.code == 1, run
     assert run.last.startswith("Fix: ")
@@ -239,6 +244,22 @@ def test_a_ten_next_to_a_blocker_calls_t3(sb):
     ):
         assert words in strong, words
     assert "test gaps and polish are yours to raise" in between(run.out, "tests", 2)
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_changes_at_ten_next_to_a_blocker_does_not_call_t3(sb, skipped):
+    sb.two_judges()
+    sb.start_build()
+    changes = result(10, verdict="CHANGES")
+    if skipped:
+        (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
+        assert sb.judge({"general": changes, "tests": nine("T1")}).code == 1
+        sb.change(tag="fix")
+    run = sb.judge({"general": changes, "tests": result(9, blocking=["T2"])})
+    assert run.code == 1, run
+    assert ("general: skipped" in sb.briefs[-1]) == skipped
+    assert t3_line(run) == "T3: no case in this round."
+    assert "strongest" not in sb.state()["panel"]
 
 
 def test_a_medium_risk_ten_escalates_to_t3(sb):
@@ -383,6 +404,21 @@ def test_a_skipped_ten_next_to_a_blocker_calls_t3(sb):
     )
     why = "disagreement: general approves while tests names a blocker"
     assert t3_line(run) == f"T3: runs in round 3: {why}."
+
+
+def test_round_checks_the_skipped_result_before_using_its_verdict(sb):
+    sb.two_judges()
+    sb.start_build()
+    (sb.loopdir() / "map.md").write_text("code | app.py | tests\n")
+    assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
+    sb.change(tag="fix")
+    assert sb.run("brief").code == 0
+    assert sb.save("tests", result(9, blocking=["T2"])).code == 0
+    sb.stored("general", n=1).write_bytes(result(10, verdict="CHANGES"))
+    run = sb.run("round")
+    assert run.code == 2, run
+    assert "r1_general.json is not the result that was counted" in run.last
+    assert sb.rounds() == 1
 
 
 def test_codex_at_ten_is_not_skipped_outside_the_areas_of_its_role(sb):

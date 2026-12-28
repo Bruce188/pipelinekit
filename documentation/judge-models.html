@@ -634,7 +634,8 @@ footer {
     <div id="page-content">
 <h2 id="the-strongest-judge">The strongest judge</h2>
 <p>The role <code>strongest</code> is the T3 role: it raises only correctness, security, data-loss and money items, and leaves test gaps and polish to the other judges; it runs on Fable unless the round only re-checks fixes and no round since its last read shows a T3 case. Its first read, the final full read, a moved base and every round with a T3 case run it on Fable.</p>
-<p>The other judges' briefs say so too: test gaps and polish are theirs to raise. A T3 case is what calls the strongest judge in the first place: a judge at 10 next to one that names a blocker, risk scores L and H in one round, a judge who scores the risk M or H, a change to a path of the <code>High risk:</code> line, or a release PR.</p>
+<p>The other judges' briefs say so too: test gaps and polish are theirs to raise. A T3 case is what calls the strongest judge in the first place: an <code>APPROVE</code> verdict and a blocker from another judge, risk scores L and H in one round, a judge who scores the risk M or H, a change to a path of the <code>High risk:</code> line, or a release PR.</p>
+<p>An <code>APPROVE</code> at 9 counts as approval, and a <code>CHANGES</code> at 10 does not. When a judge skips a round, its last verdict still counts.</p>
 <h2 id="which-model-and-why">Which model, and why</h2>
 <p>The rows are read from the top; the first that fits gives the model. The first two rows are about the other judges; every row after them is about the strongest judge. The text in the last column is the why that <code>brief</code> and <code>status</code> print.</p>
 <table>

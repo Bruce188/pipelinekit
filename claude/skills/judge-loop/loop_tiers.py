@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import fnmatch
 import importlib
+import json
 import sys
 
 from loop_modes import *
@@ -88,21 +89,42 @@ def release_reason(loop, paths):
     return ""
 
 
+def counted_result(loop, rnd, role):
+    """Read the result the round counted, including a skipped judge's earlier read."""
+    m = rnd.get("skipped", {}).get(role, rnd["n"])
+    rel = f"judge/r{m}_{role}.json"
+    data = loop.read(rel, MAX_RESULT + 1)
+    if data and sha256(data) == rnd["results"][role]:
+        try:
+            result = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
+            result = None
+        if isinstance(result, dict):
+            return result
+    raise Exit(
+        2,
+        f"Error: {show_path(loop.rel + '/' + rel)} is not the result that was "
+        "counted. Next: tell the user; loop.py abandon, then loop.py start again.",
+    )
+
+
 def tier3_reasons(loop, results):
     """The T3 cases of the round just counted, as helper text."""
     # the judges of the round just counted: combined ones in a middle round
-    panel = [r for r in loop.st["rounds"][-1]["scores"] if r != "strongest"]
+    rnd = loop.st["rounds"][-1]
+    panel = [r for r in rnd["scores"] if r != "strongest"]
     readers = [r for r in panel if r in results]
     data = {r: results[r][1] for r in readers}
     reasons = []
-    # the round's scores hold the 10 of a judge skipped on its earlier 10
-    scores = loop.st["rounds"][-1]["scores"]
-    approves = [r for r in panel if scores.get(r) == 10]
     blocks = [r for r in readers if data[r]["blocking"]]
-    if approves and blocks:
-        reasons.append(
-            f"disagreement: {approves[0]} approves while {blocks[0]} names a blocker"
-        )
+    if blocks:
+        for role in panel:
+            result = data[role] if role in data else counted_result(loop, rnd, role)
+            if result.get("verdict") == "APPROVE":
+                reasons.append(
+                    f"disagreement: {role} approves while {blocks[0]} names a blocker"
+                )
+                break
     steps = [STEP[data[r]["risk"]] for r in readers]
     if steps and max(steps) - min(steps) > 1:
         reasons.append("disagreement: risk scores L and H, more than one step apart")
@@ -111,7 +133,6 @@ def tier3_reasons(loop, results):
         reasons.append(f"medium or high risk: {', '.join(raised)}")
     if loop.kind != "build":
         return reasons
-    rnd = loop.st["rounds"][-1]
     return reasons + work_reasons(loop, rnd["base_sha"], rnd["commit"])
 
 

@@ -67,17 +67,8 @@ def counted_results_ok(loop):
     if not st["rounds"]:
         return
     last = st["rounds"][-1]
-    for role, digest in last["results"].items():
-        m = last.get("skipped", {}).get(role, last["n"])
-        rel = f"judge/r{m}_{role}.json"
-        data = loop.read(rel, MAX_RESULT + 1)
-        if not data or sha256(data) != digest:
-            raise Exit(
-                2,
-                f"Error: {show_path(loop.rel + '/' + rel)} is not the result that was "
-                "counted. Next: tell the user; loop.py abandon, then loop.py start "
-                "again.",
-            )
+    for role in last["results"]:
+        counted_result(loop, last, role)
 
 
 def move_stale(loop, n):
