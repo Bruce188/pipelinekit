@@ -122,9 +122,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: ubuntu
+          - name: ship and hooks, ubuntu
+            ship: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
-          - name: macos
+          - name: kit and judge loop, ubuntu
+            kit: true
+            runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+          - name: macos  # both halves in one job, see shell-tests
+            ship: true
+            kit: true
             runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_MACOS || 'macos-latest' }}
     runs-on: ${{ matrix.runs-on }}
     env:
@@ -140,9 +146,14 @@ jobs:
           cache-dependency-path: tests/requirements.txt
       - name: Install the tests' packages
         run: python -m pip install --user -r tests/requirements.txt
-      - name: Run python hook, self-check, ship, judge loop and garden tests
-        # One worker per core of the runner, whatever its size.
-        run: python -m pytest -q claude/hooks/tests claude/skills/kit/tests claude/skills/ship/tests claude/skills/judge-loop/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40
+      # Two halves that take about as long as each other, on one worker per core
+      # of the runner, whatever its size.
+      - name: Run ship, hook and garden tests
+        if: matrix.ship
+        run: python -m pytest -q claude/skills/ship/tests claude/hooks/tests claude/skills/garden/tests --numprocesses=logical --dist=worksteal --durations=40
+      - name: Run self-check and judge loop tests
+        if: matrix.kit && !cancelled()  # on macOS also after a failure in the first half
+        run: python -m pytest -q claude/skills/kit/tests claude/skills/judge-loop/tests --numprocesses=logical --dist=worksteal --durations=40
 
   install-smoke:
     name: install-smoke

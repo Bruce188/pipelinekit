@@ -181,7 +181,7 @@ SET = {"CI_RUNNER": "small", "CI_RUNNER_LARGE": "large", "CI_RUNNER_MACOS": "mac
 ON_GITHUB = {
     "lint": ["ubuntu-latest"],
     "shell-tests": ["ubuntu-latest", "ubuntu-latest", "macos-latest"],
-    "python-tests": ["ubuntu-latest", "macos-latest"],
+    "python-tests": ["ubuntu-latest", "ubuntu-latest", "macos-latest"],
     "install-smoke": ["ubuntu-latest"],
     "report": ["ubuntu-latest"],
 }
@@ -213,12 +213,12 @@ def test_the_variables_pick_the_runners_and_github_is_the_fallback(github):
     assert runners(github, **SET) == {
         "lint": ["small"],
         "shell-tests": ["small", "small", "mac"],
-        "python-tests": ["large", "mac"],
+        "python-tests": ["large", "large", "mac"],
         "install-smoke": ["small"],
         "report": ["small"],
     }
     one = runners(github, CI_RUNNER_LARGE="large")
-    assert one == {**ON_GITHUB, "python-tests": ["large", "macos-latest"]}
+    assert one == {**ON_GITHUB, "python-tests": ["large", "large", "macos-latest"]}
 
 
 @pytest.mark.parametrize("head", ["someone/r", ""], ids=["a fork", "a deleted fork"])
@@ -279,8 +279,10 @@ def test_a_run_takes_two_macos_jobs_at_most():
 
 
 def test_the_python_tests_start_one_worker_per_core():
-    (line,) = (x for x in runner_lines() if "-m pytest" in x)
-    assert "--numprocesses=logical" in line and "--maxprocesses" not in line
+    lines = [x for x in runner_lines() if "-m pytest" in x]
+    assert lines
+    for line in lines:
+        assert "--numprocesses=logical" in line and "--maxprocesses" not in line
 
 
 def side_by_side(*tests):
