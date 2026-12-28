@@ -142,6 +142,11 @@ comes before `uv`'s on your `PATH`: the installer names it and the folder where
 `uv` put serena 2. Put that folder first on `PATH`, or remove the older serena,
 and run the installer again.
 
+`/kit` keeps warning while the serena arguments in `~/.claude.json` lack
+`--agent-interface tools`. After upgrading serena or fixing your `PATH`, run
+the installer again to update the registration. If you installed the kit with
+`--no-serena`, `/kit` skips this check.
+
 `uv tool install` pins serena's commit, not the packages serena needs: it
 resolves them afresh on every install and does not read serena's `uv.lock`.
 

@@ -791,6 +791,10 @@ a serena 1.x that <code>uv</code> did not install (with pip or pipx, say) in a f
 comes before <code>uv</code>'s on your <code>PATH</code>: the installer names it and the folder where
 <code>uv</code> put serena 2. Put that folder first on <code>PATH</code>, or remove the older serena,
 and run the installer again.</p>
+<p><code>/kit</code> keeps warning while the serena arguments in <code>~/.claude.json</code> lack
+<code>--agent-interface tools</code>. After upgrading serena or fixing your <code>PATH</code>, run
+the installer again to update the registration. If you installed the kit with
+<code>--no-serena</code>, <code>/kit</code> skips this check.</p>
 <p><code>uv tool install</code> pins serena's commit, not the packages serena needs: it
 resolves them afresh on every install and does not read serena's <code>uv.lock</code>.</p>
 <p>serena 2 writes <code>language_servers:</code> in a project's <code>.serena/project.yml</code>, where

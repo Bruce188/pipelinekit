@@ -81,7 +81,7 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 
 | Server | Installed by default | Notes |
 |--------|----------------------|-------|
-| serena | Yes, unless you pass `--no-serena` | Symbol-level code navigation. [serena 2](upgrading.html#serena-2) (upgrades a 1.x), installed with `uv` from a pinned commit and registered at user scope in `~/.claude.json` with `--agent-interface tools`. A project `.mcp.json` entry takes precedence |
+| serena | Yes, unless you pass `--no-serena` | Symbol-level code navigation. The installer uses `uv` to install [serena 2](upgrading.html#serena-2) at a pinned commit or upgrade a 1.x install. `/kit` warns if the user registration in `~/.claude.json` lacks `--agent-interface tools`. A project `.mcp.json` entry takes precedence |
 | context7 | No | Library and framework docs. Copy its entry from `.mcp.json.template` into a project's `.mcp.json` |
 
 ## What is not included

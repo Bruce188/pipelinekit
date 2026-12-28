@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from itertools import pairwise
 
 from check_base import *
 from check_events import *
@@ -178,6 +179,30 @@ def check_settings(c: Check) -> None:
         )
 
 
+def check_serena(c: Check) -> None:
+    if as_dict(c.manifest).get("serena") is not True:
+        return
+    path = os.path.expanduser("~/.claude.json")
+    if not os.path.isfile(path):
+        return
+    config, _ = load_json(path)
+    if config is None:
+        return
+    servers = as_dict(config.get("mcpServers"))
+    args = as_dict(servers.get("serena")).get("args")
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        return
+    if ("--agent-interface", "tools") in pairwise(args):
+        return
+    c.add(
+        "install",
+        "warn",
+        "serena is registered without --agent-interface tools in ~/.claude.json",
+        fix="upgrade serena or put a version that supports this option first on PATH, "
+        "then run the installer again",
+    )
+
+
 def hooks_path_shown(value: str) -> str:
     """A core.hooksPath value as the report names it: once, as a plain path."""
     if not value:
@@ -273,6 +298,7 @@ def check_install(c: Check) -> None:
             c.add("install", "fail", f"agent missing: {a}: run the installer")
     check_judge_tools(c)
     check_settings(c)
+    check_serena(c)
 
 
 def frontmatter(text: str) -> list[str] | None:
