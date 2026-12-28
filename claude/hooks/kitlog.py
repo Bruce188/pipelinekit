@@ -49,9 +49,11 @@ CONTROL = re.compile(
 # scheme's //, where user:password can only end at an @, not even a slash does.
 USER_PASSWORD = re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@")  # user:password@host
 URL_PASSWORD = re.compile(r"//[^\s/@:'\"]*:.{0,400}@")  # //user:pass/word@host
+# The same up to the last @ of the word, for a password that holds an @ as well.
+URL_WORD = re.compile(r"//[^\s/@:'\"]*:[^\s'\"]{0,400}@")
 URL_USER = re.compile(r"//[^/]{0,400}@")  # //token@host
-# ?token=... and #token, also written as %3F and %23
-URL_QUERY = re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[Ff]|%23)[^\s'\"]*")
+# ?token=... and #token, also written as %3F and %23, and an encoded ; (%3B)
+URL_QUERY = re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[BbFf]|%23)[^\s'\"]*")
 URL_PARAMS = re.compile(r"(/[^\s'\";]*);[^\s'\"]+")  # /path;token=...
 # What the kit keeps in its state directory; only such a directory is made private.
 OWN_FILES = {"events.jsonl", "events.jsonl.1", "update.json", "update.json.tmp"}
@@ -88,7 +90,8 @@ def without_credentials(text: str) -> str:
     """Without what a URL or remote can carry as a secret: user:password@,
     a user in front of the host, a query string, a fragment and path
     parameters."""
-    text = URL_PASSWORD.sub("//", USER_PASSWORD.sub("", text))
+    text = USER_PASSWORD.sub("", URL_WORD.sub("//", text))
+    text = URL_PASSWORD.sub("//", text)
     text = URL_USER.sub("//", text)
     return URL_PARAMS.sub(r"\1", URL_QUERY.sub("", text))
 
