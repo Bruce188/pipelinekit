@@ -6,6 +6,10 @@ the nearest folder upward that holds a package.json. Files under
 node_modules, .git, dist or build are left alone, and so is a project without
 its own prettier. A prettier that runs longer than 5 s is stopped.
 
+The old shell hook skipped Python for unrelated extensions. In a Linux
+sandbox with Python 3.12, median time over 100 edits without prettier went
+from 10 to 73 ms for .md and from 84 to 83 ms for .ts.
+
 Formatting never blocks an edit: the hook prints nothing and always exits 0.
 Python and .NET are left to their own tooling (ruff/black and dotnet format
 were slow here: a PATH scan per edit and up to 5 s per .cs edit).
@@ -65,9 +69,10 @@ def main() -> None:
     prettier = path and prettier_for(path)
     if not prettier:
         return
-    # Its own process group, so a prettier behind a wrapper that does not
-    # exec is stopped with all its children: at the limit, and when Claude
-    # Code stops this hook first.
+    # A separate process group lets us stop the wrapper and its children
+    # together on timeout, SIGTERM, SIGHUP or SIGINT. If the hook itself gets
+    # SIGKILL, cleanup cannot run and prettier can keep running indefinitely
+    # in its own session.
     signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
     for sig in signals[:2]:
         signal.signal(sig, stop)

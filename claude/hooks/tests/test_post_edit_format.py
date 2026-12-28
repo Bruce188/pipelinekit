@@ -4,6 +4,7 @@ It never blocks the edit: it exits 0 and prints nothing whatever happens, and a
 prettier that hangs is stopped after 5 s.
 """
 
+import contextlib
 import json
 import os
 import signal
@@ -68,15 +69,22 @@ def run_hook(tmp_path, stdin):
 
 
 def gone(pid, wait=2.0):
-    """Has process `pid` ended (and been reaped) within `wait` seconds?"""
+    """Has process `pid` exited within `wait` seconds?"""
     deadline = time.monotonic() + wait
-    while time.monotonic() < deadline:
+    while True:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             return True
+        # A container's PID 1 may never reap zombies, which pass os.kill(pid, 0).
+        # Linux puts the state after the final ')' of the process name.
+        with contextlib.suppress(OSError):
+            stat = Path(f"/proc/{pid}/stat").read_bytes()
+            if stat.rsplit(b")", 1)[-1].startswith(b" Z "):
+                return True
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(0.05)
-    return False
 
 
 def edit(path, tool="Edit"):
@@ -186,6 +194,15 @@ def test_a_folder_named_like_a_source_file_is_left_alone(tmp_path, root):
     folder = root / "conf.json"
     folder.mkdir()
     assert run_hook(tmp_path, edit(folder))[0] == []
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="needs Linux /proc")
+def test_gone_counts_an_unreaped_child_as_stopped():
+    assert not gone(os.getpid(), wait=0)
+    with subprocess.Popen(["true"]) as child:
+        # Wait for exit but leave the child a zombie until the context reaps it.
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        assert gone(child.pid, wait=0)
 
 
 def test_a_hanging_prettier_leaves_no_process_behind(tmp_path, root):
