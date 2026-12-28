@@ -1045,6 +1045,20 @@ RUNTIME_VALUES = {
 }
 
 
+def value_letter(word: str, short: str) -> int:
+    """Where in a cluster of short options such as -sm the first one that
+    takes a value (one of `short`) stands, or 0. After a letter whose value is
+    optional (-S[key], -u[mode], ...) the rest of the word is that value."""
+    if word[:1] != "-" or word[1:2] == "-":
+        return 0
+    for k, ch in enumerate(word[1:], 1):
+        if ch in short:
+            return k
+        if ch in "SurjC":
+            break
+    return 0
+
+
 def runtime_arg(sub: str, args: list[str]) -> str | None:
     """The first argument of git `sub` known only at run time that is not
     the value of an option listed in RUNTIME_VALUES, or None."""
@@ -1058,14 +1072,13 @@ def runtime_arg(sub: str, args: list[str]) -> str | None:
         if at < 0:
             if a == "--":
                 return next((w for w in args[i:] if runtime(w) >= 0), None)
-            if (a[:2] == "--" and a[2:] in long) or (
-                len(a) == 2 and a[0] == "-" and a[1] in short
-            ):
+            at_end = 0 < value_letter(a, short) == len(a) - 1
+            if at_end or (a[:2] == "--" and a[2:] in long):
                 i += 1  # the option's value, whatever it is
             continue
         if a[:2] == "--" and "=" in a[:at] and a[2:].partition("=")[0] in long:
             continue
-        if a[:1] == "-" and a[1:2] in short and at >= 2:
+        if value_letter(a[:at], short):
             continue
         return a
     return None
