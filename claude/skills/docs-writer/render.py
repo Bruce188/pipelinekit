@@ -45,8 +45,9 @@ from pathlib import Path
 
 try:
     import markdown
-except ImportError:
-    print("error: python markdown library not installed", file=sys.stderr)
+    from pygments.formatters.html import HtmlFormatter
+except ImportError as err:
+    print(f"error: {err}", file=sys.stderr)
     print("  install: pip install markdown pygments", file=sys.stderr)
     sys.exit(2)
 
@@ -291,6 +292,13 @@ def build_slug_sequence(md_text: str) -> list[str]:
     return sequence
 
 
+class CodeFormatter(HtmlFormatter):
+    """Keep the pre-2.21 escaping of quotes in highlighted code."""
+
+    def _translate_parts(self, value):
+        return html_lib.escape(value).replace("&#x27;", "&#39;").split("\n")
+
+
 def render_markdown(md_text: str) -> str:
     """Render markdown to HTML with syntax highlighting and standard extensions."""
     md = markdown.Markdown(
@@ -308,6 +316,7 @@ def render_markdown(md_text: str) -> str:
             "codehilite": {
                 "css_class": "codehilite",
                 "guess_lang": False,
+                "pygments_formatter": CodeFormatter,
                 "noclasses": False,
             },
         },
