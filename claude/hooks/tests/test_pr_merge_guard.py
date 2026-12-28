@@ -34,6 +34,21 @@ with open(os.path.join(d, "env.jsonl"), "a") as f:
 m = os.path.join(d, "mode")
 mode = open(m).read().strip() if os.path.exists(m) else ""
 args = sys.argv[1:]
+if mode.startswith("rest") and args[0] == "pr":
+    sys.exit("HTTP 403: GitHub GraphQL is not available from Claude Code sessions")
+if mode.startswith("rest"):
+    from urllib.parse import parse_qs, urlsplit
+    if mode == "rest-fail":
+        sys.exit("gh: Not Found (HTTP 404)")
+    asked = parse_qs(urlsplit(args[-1]).query)
+    prs = json.load(open(os.path.join(d, "prs.json"))).get(asked["base"][0], [])
+    page, size = int(asked["page"][0]), int(asked["per_page"][0])
+    print(json.dumps([
+        {"number": p["number"],
+         "head": {"ref": p["headRefName"], "sha": p["headRefOid"]}}
+        for p in prs[(page - 1) * size:page * size]
+    ]))
+    sys.exit()
 base = args[args.index("--base") + 1]
 if mode in ("fail", "fail:" + base):
     sys.exit("error connecting to api.github.com")
@@ -202,6 +217,29 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert [(e["kind"], e["rule"]) for e in events] == [
         ("block", "pre-push.pr-merged-by-push")
     ]
+
+
+def test_a_cloud_session_reads_the_pull_requests_over_rest(repo, capsys):
+    """GraphQL, which `gh pr list` needs, is refused there; `gh api` answers."""
+    many = [open_pr(n, f"feat/{n}", repo.base) for n in range(100, 250)]
+    repo.prs({"feat/a b": [*many, open_pr(7, "feat/top", repo.top)]})
+    repo.mode("rest")
+    assert guard.open_prs("github.com/acme/widgets", "feat/a b")[-1] == (
+        open_pr(7, "feat/top", repo.top)
+    )
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    assert "#7" in out
+    rc, _ = push(capsys, [ref("feat/base", repo.base)])
+    assert rc == 0
+
+
+def test_a_rest_read_that_fails_is_said(repo, capsys):
+    repo.mode("rest-fail")
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == 0
+    assert "check skipped: gh failed: gh: Not Found (HTTP 404)" in out
 
 
 def test_the_head_ahead_of_the_tip_is_allowed(repo, capsys):
