@@ -283,5 +283,6 @@ def test_nothing_above_moves_nothing(sb):
 
 
 def test_the_stack_code_has_no_way_past_a_review():
-    text = STACK.read_text()
-    assert "--admin" not in text and "--auto" not in text
+    for path in STACK.parent.glob("ship_stack*.py"):
+        text = path.read_text()
+        assert "--admin" not in text and "--auto" not in text, path
