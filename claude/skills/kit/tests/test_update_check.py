@@ -5,6 +5,7 @@ The install comes from conftest.py; origin is a local repository.
 
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -344,7 +345,12 @@ def test_no_answer_says_when_it_was_asked_and_how_to_ask_again(tracked):
     cache(kit).write_text(json.dumps(saved))
     git(kit, work, "remote", "set-url", "origin", str(tracked["origin"]))
     rc, out = check(kit, env=ON)
-    assert "did not answer (offline, no access or no such remote), checked 30 " in out
+    # A busy machine can take a few more minutes to reach the update line.
+    assert re.search(
+        r"did not answer \(offline, no access or no such remote\), "
+        r"checked 3[0-9] minutes ago\b",
+        out,
+    ), out
     rc, out = check(kit, "--refresh", env=ON)
     assert rc == 0 and "[pass] up to date with origin/main" in out, out
     assert json.loads(cache(kit).read_text())["state"] == "ok"

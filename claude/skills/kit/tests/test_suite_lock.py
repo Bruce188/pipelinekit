@@ -55,6 +55,12 @@ def pytest_collection_modifyitems(config, items):
 """
 
 
+@pytest.fixture(autouse=True)
+def fixed_wait_limit(monkeypatch):
+    # Both the child runs and the in-process probe inherit the caller's limit.
+    monkeypatch.setenv("PIPELINEKIT_TEST_LOCK_WAIT", "30")
+
+
 def start(tmp_path, *argsets, lock=None, **env_extra):
     """Start one pytest run per set of arguments at once."""
     (tmp_path / "probe.py").write_text(textwrap.dedent(PROBE))
@@ -129,9 +135,7 @@ def test_part_of_the_suite_takes_no_lock(tmp_path):
 def test_a_waiting_run_names_the_holder_even_with_capture_off(tmp_path):
     lock = tmp_path / "suite.lock"
     fd = hold(lock, "pid 4242, started then, in somewhere")
-    (proc,) = start(
-        tmp_path, [*SUITE, "-p", "no:capture"], PIPELINEKIT_TEST_LOCK_WAIT="30"
-    )
+    (proc,) = start(tmp_path, [*SUITE, "-p", "no:capture"])
     # Free the lock only once the run says it waits, however slow its start.
     out = ""
     while "Another full test run" not in out and (line := proc.stdout.readline()):
@@ -186,6 +190,7 @@ def test_a_wait_gives_up_at_its_limit_and_names_the_lock(tmp_path):
         os.close(fd)
     assert code not in (0, 5), out
     assert time.monotonic() - began < 20
+    assert f"Another full test run holds {lock}; this one starts when it ends" in out
     assert f"waiting for the test lock {lock}" in out
     assert "or set PIPELINEKIT_TEST_LOCK_WAIT to wait longer" in out
 

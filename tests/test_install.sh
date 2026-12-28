@@ -644,7 +644,11 @@ rules_name() {
 # Another CLAUDE_HOME: the judge-loop and ship skills name the helper by that
 # home's path, and the self-check sees the rewritten files as the installed ones.
 KH="$HOME/kit-home"
+# Exercise a 60-character path even with a short TMPDIR. Some are longer already.
+while (( ${#KH} < 60 )); do KH+=x; done
 CLAUDE_HOME="$KH" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-home.out" 2>&1
+grep -qxF 'Result: healthy' "$T/kit-home.out" ||
+  { echo "test_install: unhealthy install in $KH" >&2; cat "$T/kit-home.out" >&2; exit 1; }
 grep -qxF "allowed-tools: Bash(python3 $KH/skills/judge-loop/loop.py *), Bash(python3 $KH/skills/ship/ship_stack.py update *)" "$KH/skills/judge-loop/SKILL.md"
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/judge-loop/SKILL.md"; then
   echo "test_install: the skill still names the default home" >&2; exit 1
@@ -656,7 +660,9 @@ grep -qF "python3 $KH/skills/judge-loop/loop.py <command>" "$KH/skills/ship/SKIL
 if grep -qF '.claude/skills/judge-loop' "$KH/skills/ship/SKILL.md"; then
   echo "test_install: the ship skill still names the default home" >&2; exit 1
 fi
-report="$(CLAUDE_HOME="$KH" python3 "$KH/skills/kit/check.py" --no-remote --verbose || true)"
+report="$(CLAUDE_HOME="$KH" python3 "$KH/skills/kit/check.py" --no-remote --verbose)"
+grep -qF '[pass] kit files within the file size limit' <<<"$report" ||
+  { echo "test_install: file size check failed in $KH" >&2; echo "$report" >&2; exit 1; }
 grep -qF 'unchanged since install' <<<"$report" ||
   { echo "test_install: no drift report for the other home" >&2; exit 1; }
 if grep -qF 'changed since install:' <<<"$report"; then
@@ -664,7 +670,7 @@ if grep -qF 'changed since install:' <<<"$report"; then
 fi
 [ "$(git config --global core.hooksPath)" = "$CLAUDE_HOME/git-hooks" ]
 # Its path rules name it by its place below HOME.
-rules_name "$KH" \~/kit-home
+rules_name "$KH" \~/"${KH##*/}"
 
 # The kit and ship skills pre-approve their helper by the folder Claude Code
 # loads the skill from (${CLAUDE_SKILL_DIR}), so no home needs a rewrite: in

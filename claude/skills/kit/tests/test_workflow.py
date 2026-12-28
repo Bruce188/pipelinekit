@@ -82,6 +82,25 @@ def test_the_lint_job_the_agents_point_at_exists():
     assert re.search(r"^  lint:\n(    .*\n)*?    name: lint$", text, re.M)
 
 
+def test_ci_pins_ruff_and_checks_and_formats_the_whole_repo():
+    guide = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    pin = re.search(r"\bruff==\d+\.\d+\.\d+\b", guide)
+    assert pin, "CONTRIBUTING.md must name the Ruff version"
+    text = WORKFLOW.read_text(encoding="utf-8")
+    lint = re.search(r"^  lint:\n((?:    .*\n|\n)*)", text, re.M)
+    assert lint, "ci.yml has no lint job"
+    runs = {}
+    step = None
+    for line in lint.group(1).splitlines():
+        line = re.sub(r"\s+#.*", "", line).rstrip()
+        if line.startswith("      - "):
+            step = line.removeprefix("      - name: ")
+        elif line.startswith("        run: "):
+            runs[step] = line.removeprefix("        run: ")
+    assert runs["Install ruff"] == f"pip install --user {pin.group()}"
+    assert runs["Run ruff"] == "ruff check . && ruff format --check ."
+
+
 def test_every_skill_tests_folder_runs_in_ci():
     folders = sorted((REPO / "claude" / "skills").glob("*/tests"))
     assert folders, "no claude/skills/*/tests folder found"

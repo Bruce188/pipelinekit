@@ -143,7 +143,11 @@ def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
     for judge, data in combined(9, x="I2", blocking=True).items():
         assert sb.save(judge, data).code == 0
     assert sb.run("round").code == 1
-    assert sb.state()["final"] is False
+    st = sb.state()
+    assert st["rounds"][3]["final"] is True
+    assert st["final"] is False
+    card = (sb.loopdir() / "scorecard.md").read_text().splitlines()
+    assert card[3].startswith("r4 (combined panel, final): "), card
     sb.change("app.py", 7, tag="r5")
     rows(sb, 4, "I2")
     run = sb.run("brief")

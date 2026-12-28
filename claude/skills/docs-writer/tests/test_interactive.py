@@ -551,14 +551,13 @@ def check_linter(page):
     assert "Start with feat:" in lt.locator("[data-ll-rows]").inner_text()
     # Same verdict on every keystroke, even with a /g rule (stateful lastIndex)
     for text in ["fix: a.", "fix: ab.", "fix: abc."]:
+        # The input changes before the debounced render. Each render replaces
+        # the rows even when the grade stays the same.
+        previous = lt.locator("[data-ll-rows] > :first-child").element_handle()
         ta.fill(text)
-        page.wait_for_function(
-            f"document.querySelector('[data-ll-input]').value === {text!r}"
-        )
-        page.wait_for_timeout(200)
-        assert grade.text_content() == "warnings only", (
-            f"{text!r}: {grade.text_content()}"
-        )
+        page.wait_for_function("row => !row.isConnected", arg=previous)
+        verdict = grade.text_content()
+        assert verdict == "warnings only", f"{text!r}: {verdict}"
     lt.locator('[data-act="example"]').click()
     assert grade.text_content() == "all clear"
     lt.locator('[data-act="clear"]').click()

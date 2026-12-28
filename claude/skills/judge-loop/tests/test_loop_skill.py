@@ -491,6 +491,8 @@ def test_one_runner_runs_the_full_suite_and_watches_ci_per_wave():
         "`kit-builder` on that branch to fix it.",
         "A final `not finished: <branch>, <check>`: start one new runner for "
         "those branches; the wave is done only on `all passed`.",
+        "If the second runner reports `not finished` for the same check, stop "
+        "and ask the user.",
         "A `no CI run: <branch>`: that branch's CI is watched once its pull "
         "request is open, by the `ship` skill.",
     ):
