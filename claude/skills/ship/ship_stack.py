@@ -65,6 +65,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import ship_rest  # noqa: E402
 from ship_base import (  # noqa: E402
     DEPLOY_WORDS,
     MAINLINES,
@@ -74,6 +75,7 @@ from ship_base import (  # noqa: E402
     TOPIC_PREFIXES,
     WORK_BASES,
     WORK_PREFIXES,
+    gh_run,
     git_said,
     run,
     short,
@@ -543,7 +545,7 @@ class Repo:
 
 
 def gh_json(repo, args, what):
-    rc, out, err = run(["gh", *args], cwd=repo.cwd, timeout=GH_TIMEOUT)
+    rc, out, err = ship_rest.call(args, repo.cwd, GH_TIMEOUT, gh_run)
     if rc:
         raise Stop(f"gh could not read {what}: {why(err or out, rc)}", 2)
     try:

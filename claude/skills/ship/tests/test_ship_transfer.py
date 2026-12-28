@@ -1,0 +1,452 @@
+"""`ship.py export` on one machine and `ship.py import` on another: the merge
+gates accept the records, `status` shows the same loop, nothing private leaves."""
+
+import getpass
+import json
+
+import pytest
+import ship_private
+from records_fixtures import NAME, URL, Two, item
+from ship_fixtures import BRANCH, gates, last_line
+
+
+@pytest.fixture
+def two(tmp_path):
+    found = Two(tmp_path)
+    found.cloud.commit()
+    found.home.git("pull", "-q")
+    return found
+
+
+def test_the_merge_command_accepts_an_imported_loop_and_test(two):
+    two.cloud.ready()
+    out = two.export()
+    assert "Exported: judge loop, test record of feat/1-thing" in out.stdout
+    before = two.home.ship("merge", "--grace", "0", "--timeout", "1")
+    assert before.returncode == 1
+    assert "no judge record" in before.stdout
+    two.bring()
+    done = two.home.ship("merge", "--grace", "0", "--stay")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert last_line(done).startswith("Merged #7 into main")
+    assert "imported from me, a cloud session, " in done.stdout
+
+
+def answer(score):
+    gap = {
+        "id": "I1", "problem": "a gap", "evidence": "app.py:1", "fix": "close it",
+        "check": "run it", "label": "should", "about": "correctness",
+    }  # fmt: skip
+    return {
+        "overall": score,
+        "dimensions": {"fit": score},
+        "blocking": [],
+        "improvements": [] if score == 10 else [gap],
+        "win": "H",
+        "risk": "L",
+        "answers": {"win": "w", "risk": "r", "complexity": "c"},
+        "verdict": "APPROVE" if score == 10 else "CHANGES",
+        "read": "full",
+    }
+
+
+def test_a_loop_and_a_test_made_by_the_real_commands_merge_elsewhere(two):
+    """loop.py and ship.py record on one machine, import and merge on the other."""
+    cloud = two.cloud
+    folder = cloud.state_file.parent
+
+    def loop(*args, code=0):
+        done = cloud.loop(*args)
+        assert done.returncode == code, done.stdout + done.stderr
+
+    loop("start", "build", "--no-sweep")
+    (folder / "criteria.md").write_text("- it works\n")
+    for n, score in ((1, 9), (2, 10)):
+        if n == 2:
+            cloud.commit(text="x = 2\n")
+        loop("brief")
+        path = folder / "judge/in" / f"r{n}_general.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(answer(score)))
+        loop("save", "general", "--tokens", str(n * 1000))
+        loop("round", code=0 if score == 10 else 1)
+    done = cloud.ship("record", "--result", "pass", "--release", "no")
+    assert done.returncode == 0, done.stderr
+    two.export()
+    two.home.git("pull", "-q")
+    two.bring()
+    mine, theirs = (m.loop("status").stdout for m in (cloud, two.home))
+    kept = [x for x in theirs.splitlines() if not x.startswith("Imported: ")]
+    assert kept == mine.splitlines()
+    assert "done" in mine
+    done = two.home.ship("merge", "--grace", "0", "--stay")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert last_line(done).startswith("Merged #7 into main")
+
+
+def test_status_shows_the_same_loop_and_where_it_came_from(two):
+    two.cloud.judged(7, 9, outcome="budget", items={"general:I1": item(issue=5)})
+    two.export()
+    two.bring()
+    mine, theirs = (
+        json.loads(m.loop("status", "--json").stdout) for m in (two.cloud, two.home)
+    )
+    stamp = theirs.pop("imported")
+    assert mine.pop("imported") == {}
+    assert mine == theirs
+    assert [r["tokens"] for r in theirs["scores"]] == [
+        {"general": 1000},
+        {"general": 2000},
+    ]
+    assert theirs["scores"][0]["models"]["general"]["model"] == "opus"
+    assert stamp["account"] == "me"
+    assert stamp["commit"] == two.home.head()
+    text = two.home.loop("status").stdout
+    assert "Imported: made in a cloud session, exported by me at 20" in text
+    assert "Imported:" not in two.cloud.loop("status").stdout
+
+
+def test_the_notes_the_gate_reads_come_along(two):
+    two.cloud.judged(9, outcome="budget", items={"general:I1": item()})
+    folder = two.cloud.state_file.parent
+    (folder / "leftovers").mkdir()
+    (folder / "leftovers/all.md").write_text("- general I1 (#12)\n")
+    (folder / "judge").mkdir()
+    (folder / "judge/r1_general.json").write_text("{}")
+    two.export()
+    assert set(two.files()) == {"manifest.json", "state.json", "leftovers.md"}
+    two.bring()
+    assert gates(two.home.ship("status", "--json"))["judged"]["state"] == "pass"
+
+
+def test_a_loop_that_waits_for_the_user_waits_after_the_import_too(two):
+    held = {"general:I1": item(about="security")}
+    two.cloud.judged(8, outcome="blocked", items=held)
+    two.cloud.tested()
+    two.export()
+    two.bring()
+    done = two.home.ship("merge", "--grace", "0", "--timeout", "1", "--dry-run")
+    assert done.returncode == 3
+    assert "is waiting for the user" in done.stdout
+
+
+def test_the_user_answers_an_imported_loop_here(two):
+    held = {"general:I1": item(about="security")}
+    two.cloud.judged(8, outcome="blocked", items=held)
+    two.cloud.tested()
+    two.export()
+    two.bring()
+    note = ("--note", "it can wait")
+    assert two.home.loop("accept", *note).returncode == 3  # needs the user's yes
+    done = two.home.loop("accept", "--user-ok", *note)
+    assert done.returncode == 0, done.stdout
+    assert two.home.state()["imported"]["account"] == "me"
+    # the item it left still needs an issue, as with a loop made here
+    found = gates(two.home.ship("status", "--json"))["judged"]
+    assert "that has no issue ([general I1])" in found["detail"]
+    settle = ("settle", "general", "I1", "--issue", "5", "--user-ok", *note)
+    assert two.home.loop(*settle).returncode == 0
+    assert gates(two.home.ship("status", "--json"))["judged"]["state"] == "pass"
+    # what was answered here is newer than the record it came from
+    before = two.home.records()
+    assert two.home.ship("import").returncode == 1
+    assert two.home.records() == before
+
+
+def test_a_failed_test_fails_after_the_import_too(two):
+    two.cloud.judged()
+    two.cloud.tested("fail")
+    two.export()
+    two.bring()
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert found["state"] == "fail"
+    assert "still open: F1" in found["detail"]
+
+
+def test_a_session_test_does_not_count_after_the_import_either(two):
+    two.cloud.judged()
+    two.cloud.tested(tester="session")
+    two.export()
+    two.bring()
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert found["state"] == "fail"
+    assert "was a session test" in found["detail"]
+
+
+def test_the_branch_and_its_diff_hold_no_record(two):
+    two.cloud.ready()
+    head = two.cloud.head()
+    two.export()
+    two.bring()
+    for machine in (two.cloud, two.home):
+        assert machine.head() == head
+        assert machine.git("status", "--porcelain") == ""
+        assert "docs/" not in machine.git("diff", "--name-only", "origin/main...HEAD")
+    ref, sha = two.ref()
+    assert ref.startswith(f"refs/pipelinekit/records/{NAME}-")
+    # no history in common: no pull request can be made from it
+    assert two.cloud.git("merge-base", sha, head, check=False) == ""
+
+
+def test_a_second_export_goes_on_from_the_first(two):
+    two.cloud.ready()
+    two.export()
+    _, first = two.ref()
+    two.bring()
+    two.cloud.commit(text="x = 2\n")
+    two.cloud.judged(9, 10)
+    two.cloud.tested()
+    two.export()
+    _, second = two.ref()
+    assert two.cloud.git("rev-parse", f"{second}^") == first
+    two.home.git("pull", "-q")
+    two.bring()
+    assert two.home.state()["commit"] == two.cloud.head()
+    assert len(two.home.tests()["rounds"]) == 2
+
+
+def test_follow_ups_filed_after_the_export_are_sent_again(two):
+    """They add no round, and the first record holds the merge without them."""
+    two.cloud.judged(9, outcome="budget", items={"general:I1": item()})
+    two.export()
+    two.bring()
+    found = gates(two.home.ship("status", "--json"))["judged"]
+    assert "that has no issue" in found["detail"]
+    state = two.cloud.state()
+    state["items"]["general:I1"]["issue"] = 5
+    two.cloud.state_file.write_text(json.dumps(state))
+    two.export()
+    two.bring()
+    assert two.home.state()["items"]["general:I1"]["issue"] == 5
+    assert gates(two.home.ship("status", "--json"))["judged"]["state"] == "pass"
+
+
+def test_an_imported_loop_answered_here_is_not_replaced_by_a_later_export(two):
+    two.cloud.judged(9, outcome="budget", items={"general:I1": item()})
+    two.export()
+    two.bring()
+    settle = ("settle", "general", "I1", "--issue", "5", "--note", "later")
+    assert two.home.loop(*settle).returncode == 0
+    state = two.cloud.state()
+    state["items"]["general:I1"]["issue"] = 6
+    two.cloud.state_file.write_text(json.dumps(state))
+    two.export()
+    done = two.bring(code=1)
+    assert "newer or not the same work" in done.stdout
+    assert two.home.state()["items"]["general:I1"]["issue"] == 5
+
+
+def test_a_skip_travels_and_counts_for_its_own_commit(two):
+    skip = {"reason": "docs only", "files": 1, "lines": 2, "user_ok": False}
+    two.cloud.judged(outcome="skip", rounds=[], skip=skip)
+    two.export()
+    two.bring()
+    found = gates(two.home.ship("status", "--json"))["judged"]
+    assert found["state"] == "pass"
+    assert "skipped on" in found["detail"]
+
+
+def test_a_branch_named_like_a_home_folder_can_be_exported(two):
+    name = "feat/3-home-page"
+    two.cloud.git("checkout", "-q", "-b", name)
+    two.cloud.git("push", "-q", "-u", "origin", name)
+    pr = two.sb.pr(headRefName=name, headRefOid=two.cloud.head())
+    two.refresh(two.cloud, pr=pr)
+    state = two.cloud.judged(branch=name, name="feat-3-home-page")
+    path = two.cloud.root / "docs/loops/feat-3-home-page/build/state.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(state))
+    two.export()
+    assert json.loads(two.files()["state.json"])["branch"] == name
+
+
+def not_sent(two, *words, **env):
+    before = two.sb.git("ls-remote", str(two.origin))
+    done = two.export(code=1, **env)
+    line = last_line(done)
+    assert line.startswith("Not exported: "), done.stdout
+    for word in words:
+        assert word in line, line
+    assert two.sb.git("ls-remote", str(two.origin)) == before
+
+
+def test_an_export_never_replaces_a_newer_record_on_the_remote(two):
+    two.cloud.judged(8, 9, 10)
+    two.cloud.tested()
+    two.export()
+    two.cloud.judged(8, 10)
+    not_sent(two, "on the remote, the judge record there is newer", "import it here")
+    two.cloud.judged(8, 9, 10)
+    two.cloud.test_file.unlink()
+    not_sent(two, "the record on the remote holds more than this one")
+
+
+def test_an_export_needs_the_pushed_commit_a_record_and_write_access(two):
+    not_sent(two, "no judge loop and no test record")
+    two.cloud.ready()
+    two.cloud.commit(text="x = 3\n", push=False)
+    not_sent(two, "push the branch first")
+    two.cloud.git("push", "-q", "origin", "HEAD")
+    not_sent(two, "its judge loop is for", "is not a merge")
+    two.cloud.ready()
+    path = "repos/o/r/collaborators/me/permission"
+    two.rest[path] = {"permission": "read", "user": {"login": "me"}}
+    two.refresh(two.cloud)
+    not_sent(two, "me has no write access")
+
+
+def test_an_export_of_a_loop_that_goes_on_is_refused(two):
+    two.cloud.judged(8, outcome="open")
+    not_sent(two, "has not ended (open)")
+
+
+def test_a_refused_push_names_the_other_way(two):
+    hook = two.origin / "hooks" / "update"
+    hook.write_text('#!/bin/sh\ncase "$1" in refs/heads/*) ;; *) exit 1 ;; esac\n')
+    hook.chmod(0o755)
+    two.cloud.ready()
+    not_sent(two, "the push was refused", "ship.py export --as-branch")
+    two.export("--as-branch")
+
+
+# ---------------------------------------------------------------- CI
+
+
+def test_merge_says_that_ci_ran_the_full_suite(two):
+    two.sb.git("config", "user.name", "x")
+    folder = two.cloud.root / ".github/workflows"
+    folder.mkdir(parents=True)
+    two.cloud.git("checkout", "-q", "main")
+    two.cloud.commit(".github/workflows/ci.yml", "on: [push, pull_request]\n")
+    two.cloud.git("checkout", "-q", BRANCH)
+    two.cloud.git("merge", "-q", "--no-edit", "main")
+    two.cloud.git("push", "-q", "origin", "HEAD")
+    two.refresh(two.cloud)
+    two.cloud.ready()
+    two.export()
+    two.home.git("pull", "-q")
+    two.bring()
+    done = two.home.ship("merge", "--dry-run")
+    assert done.returncode == 0, done.stdout
+    head = two.home.head()[:7]
+    assert "Full test run: CI passed on main at " in done.stdout
+    assert f"{BRANCH} at {head}; nothing to run on this machine." in done.stdout
+
+
+def test_merge_says_that_there_is_no_ci_to_read(two):
+    two.home.ready()
+    done = two.home.ship("merge", "--dry-run")
+    assert done.returncode == 0, done.stdout
+    assert "Full test run: CI has none to read (no CI workflow)" in done.stdout
+    assert "on this machine, as before" in done.stdout
+
+
+# ---------------------------------------------------------------- private text
+
+SECRET = "ghp_" + "a1" * 18
+DIRTY = (
+    "see /home/alice/proj/a.py, /Users/bob/x, /root/.ssh/id, C:\\Users\\carol\\y, "
+    "\\\\wsl$\\Ubuntu\\home\\dave\\z, /mnt/c/Users/erin/q, file:///home/frank/r, "
+    "HOME=/home/grace, -I/home/heidi/inc, /tmp/run-1/-home-ivan-proj/log, "
+    "/private/var/folders/ab/cd/T, vscode-remote://wsl+ubuntu/home/judy/p, "
+    f"mail mallory@example.com or {SECRET}"
+)
+GONE = [
+    "alice",
+    "bob",
+    "carol",
+    "dave",
+    "erin",
+    "frank",
+    "grace",
+    "heidi",
+    "ivan",
+    "judy",
+    "mallory",
+    "example.com",
+    "/root",
+    "/tmp",
+    "folders",
+]
+
+
+def test_an_export_holds_no_places_names_or_addresses(two):
+    here = f"{two.cloud.root}/app.py:3 on {two.cloud.env['HOME']}/x"
+    two.cloud.judged(
+        9,
+        outcome="budget",
+        items={"general:I1": item(f"{DIRTY} {here}", issue=4)},
+        notes=[{"round": 1, "action": "accept", "text": DIRTY}],
+    )
+    (two.cloud.state_file.parent / "changes.md").write_text(f"- x {DIRTY} {here}\n")
+    two.cloud.tested(notes=DIRTY)
+    two.export()
+    text = "\n".join(two.files().values())
+    assert "app.py:3" in text  # a path in the project stays
+    for word in (*GONE, SECRET, str(two.sb.tmp)):
+        assert word not in text, word
+    _, sha = two.ref()
+    who = two.cloud.git("log", "-1", "--format=%an %ae %cn %ce %B", sha)
+    assert "Test" not in who and "test@example.com" not in who
+    two.bring()
+
+
+def test_a_criterion_with_a_path_still_counts_after_the_import(two):
+    text = "a run writes to /home/alice/out"
+    two.cloud.judged()
+    two.cloud.tested(criteria=[f"#1 {text}"])
+    two.refresh(two.cloud, bodies={"1": f"- [ ] {text}"})
+    two.export()
+    assert "alice" not in two.files()["uat.json"]
+    two.bring()
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert found["state"] == "pass", found
+    two.refresh(two.cloud, bodies={"1": f"- [ ] {text}\n- [ ] and more"})
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert "no passing acceptance result for: #1 and more" in found["detail"]
+
+
+def test_the_machine_is_not_named(monkeypatch):
+    monkeypatch.setattr(getpass, "getuser", lambda: "zoe")
+    monkeypatch.setattr(ship_private.socket, "gethostname", lambda: "zoes-pc.lan")
+    monkeypatch.setenv("HOME", "/home/zoe2")
+    hider = ship_private.Hider()
+    assert hider.hide("Zoe ran it as zoe2 on zoes-pc") == "*** ran it as *** on ***"
+    assert ship_private.Hider(keep=("zoe",)).hide("zoe") == "zoe"
+    monkeypatch.setattr(getpass, "getuser", lambda: "root")
+    assert "root" not in ship_private.machine_names()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "uses actions/checkout@v7.0.1",
+        "https://github.com/o/r/pull/7",
+        "the docs/loops/x/build folder",
+        "a score of 9/10 in 2/3 rounds",
+    ],
+)
+def test_ordinary_text_stays(text):
+    assert ship_private.Hider(names=()).hide(text) == text
+
+
+def test_no_mark_is_longer_than_what_it_hides():
+    """A text at the judge loop's length limit must not grow past it."""
+    hider = ship_private.Hider(names=("abc",))
+    for text in ("/home/a", "/Users/b", "/root/", "a@b.co", "/tmp/abc", "-home-a-",
+                 "abc"):  # fmt: skip
+        assert len(hider.hide(text)) <= len(text), text
+
+
+def test_a_judges_text_is_never_part_of_a_command(two):
+    text = "$(touch pwned) `touch pwned`; touch pwned #"
+    two.cloud.judged(9, outcome="budget", items={"general:I1": item(text, issue=4)})
+    two.cloud.tested(notes=text)
+    out = two.export().stdout + two.bring().stdout
+    assert "pwned" not in out
+    assert not list(two.sb.tmp.rglob("pwned"))
+    assert two.home.state()["items"]["general:I1"]["problem"] == text
+
+
+def test_the_url_of_the_tests_is_the_one_a_clone_shows(two):
+    assert two.home.git("config", "--get", "remote.origin.url") == URL

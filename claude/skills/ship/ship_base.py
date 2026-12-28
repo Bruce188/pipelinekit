@@ -10,6 +10,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ship_rest
 from ship_ci import runs_for, runs_on_prs, starts_when_ready
 
 SCHEMA = 1
@@ -459,6 +460,10 @@ def progress(line):
     print(line, file=sys.stderr, flush=True)
 
 
+def gh_run(args, cwd, timeout):
+    return run(["gh", *args], cwd=cwd, timeout=timeout)
+
+
 class Repo:
     """The checkout ship.py runs in, with its git and gh calls."""
 
@@ -487,7 +492,7 @@ class Repo:
         return out
 
     def gh(self, *args, timeout=30):
-        return run(["gh", *args], cwd=self.root, timeout=timeout)
+        return ship_rest.call(args, self.root, timeout, gh_run)
 
     def gh_json(self, *args):
         rc, out, err = self.gh(*args)
@@ -609,12 +614,12 @@ def load_record(path):
     return data
 
 
-def ensure_ignored(repo):
+def ensure_ignored(repo, folder="docs/uat/"):
     """Test records and reports are local working notes: keep them out of git.
 
     Returns why the exclude line could not be added, or an empty string.
     """
-    if repo.try_git("check-ignore", "-q", "docs/uat/")[0] == 0:
+    if repo.try_git("check-ignore", "-q", folder)[0] == 0:
         return ""
     rc, out, err = repo.try_git("rev-parse", "--git-path", "info/exclude")
     if rc:
@@ -625,10 +630,10 @@ def ensure_ignored(repo):
         exclude.parent.mkdir(parents=True, exist_ok=True)
         old = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
         gap = "" if not old or old.endswith("\n") else "\n"
-        exclude.write_text(f"{old}{gap}docs/uat/\n", encoding="utf-8")
+        exclude.write_text(f"{old}{gap}{folder}\n", encoding="utf-8")
     except (OSError, ValueError) as exc:
         why = getattr(exc, "strerror", None) or str(exc)
-        return f"could not add docs/uat/ to {out}: {why}"
+        return f"could not add {folder} to {out}: {why}"
     return ""
 
 

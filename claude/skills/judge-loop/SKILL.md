@@ -224,12 +224,12 @@ Work of several issues is built and judged as stacks of pull requests by default
 
 - `start` prints "fallback: the judge and the sweeper are not limited to reading by their tools" for a loop with `--agents fallback`, and `brief` when it switches a loop to fallback: the judge's read-only rule then rests on its role text alone.
 - The diff files of a round (`judge/r<N>.diff`, `hunks.patch`, `stack/pr<N>.patch`) are not filtered for secrets: a path that looks like one (`.env`, a key) stays in. Such a file stays off the branch.
-- What the record proves: the record says results were saved, not that a judge ran or judged well. It is a local file the session can write or remove.
+- What it proves: the record says results were saved, not that a judge ran or judged well. It is a local file the session can write or remove. Cloud sessions and imported loops: `references/cloud.md`.
 - `accept`, `settle`, `skip` and `--user-ok` rest on the session's word, like `record --tester session` of the ship skill.
 - Coverage: a build needs no plan loop, and commits after the judged one are covered by the acceptance test.
-- The panel and the size are taken once, at `start`: a change that grows afterwards is not measured again.
-- The user-level `Judge loop: off` is a local file the session can edit, and no permission rule of the kit guards it.
-- The installed agent files, the role files and `loop.py` are local files as well: a session can edit them without a prompt, and only `/kit` shows it, under "Changes since install".
+- The panel and the size are taken once, at `start`: a change that grows later is not measured again.
+- The user-level `Judge loop: off` is a local file the session can edit; no permission rule of the kit guards it.
+- Agent files, role files and `loop.py` are local files too: a session can edit them without a prompt; only `/kit` shows it.
 - A full read cannot be proven: the judge states it, and a 10 without the statement does not count.
 - Token numbers are what the session passes, the plan usage too; the helper measures nothing. The estimate and the round cap rest on the input's size and a fixed cost per judge run, not on a measurement.
 - Leaving out a judge is only as right as `map.md`: a wrong map can hide a change from a judge until its next full read; a loop that ends early may have none.

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ship_base import *
-from ship_checks import off_checks
+from ship_checks import branch_green, ci_workflow, off_checks
 from ship_judged import MAX_TEXT_FILE, base_blob
 
 CHECKS_LINE = re.compile(r"^[*_]*checks[*_]*\s*:[*_]*\s*(.+)$", re.I)
@@ -296,6 +296,41 @@ def run_checks(work, commands, kit, tmp, timeout):
     return None
 
 
+def ci_covers(repo, work, release, release_sha, order):
+    """({branch, sha} of the green CI run on exactly this merged tree, '') or
+    (None, why the checks run here).
+
+    CI tested the work of a stack when one of its tips holds the same files as
+    the merge of all of it, as the top of a linear, up to date stack does. The
+    workflow has to be the release branch's own: a run of one the stack changed
+    could have tested less.
+    """
+    if off_checks(repo, release).get("green base"):
+        return None, "Green base: off"
+    found = ci_workflow(repo, release)
+    if not found:
+        return None, "no CI workflow"
+    name, text = found
+    rc, tree = call(["git", "rev-parse", "HEAD^{tree}"], work, 30)
+    path = f".github/workflows/{name}"
+    want = base_blob(repo, f"{release_sha}:{path}")
+    why = "no branch of the stack holds the same files as the merge of all of it"
+    tips = [(release, release_sha)]
+    tips += [(p.get("headRefName"), p.get("headRefOid")) for p in order]
+    for branch, sha in reversed(tips):
+        same = repo.try_git("rev-parse", f"{sha}^{{tree}}")
+        if rc or same[0] or same[1] != tree.strip():
+            continue
+        if want is None or base_blob(repo, f"{sha}:{path}") != want:
+            why = f"{path} is not the release branch's own on {short(sha)}"
+            continue
+        problem = branch_green(repo, branch, sha, name, text)
+        if not problem:
+            return {"branch": branch, "sha": sha}, ""
+        why = problem["detail"]
+    return None, why
+
+
 def is_kit(work):
     return (work / "scripts/install.sh").is_file() and (
         work / "claude/skills/kit/check.py"
@@ -449,13 +484,20 @@ def combine(repo, args, tmp):
         kit = is_kit(work)
         if not commands and not kit:
             raise Refused(EXIT_FAIL, NO_CHECKS)
-        result = "fail"
+        result, ci = "fail", None
         try:
             for pr in order:
                 merge_one(work, repo.remote, pr)
                 print(f"merged #{pr.get('number')} ({pr.get('headRefName')})")
             kit = kit or is_kit(work)
-            failed = run_checks(work, commands, kit, tmp, args.timeout)
+            ci, why = ci_covers(repo, work, release, release_sha, order)
+            if ci:
+                at = f"{ci['branch']} at {short(ci['sha'])}"
+                print(f"CI passed on {at}, the same files: not run here again")
+            else:
+                print(f"no CI run to use ({why}): the checks run on this machine")
+            here = [] if ci else commands
+            failed = run_checks(work, here, kit, tmp, args.timeout)
             if failed:
                 command, out = failed
                 for line in out.rstrip().splitlines()[-TAIL:]:
@@ -463,7 +505,7 @@ def combine(repo, args, tmp):
                 pr = None
                 if order:  # without one the release is what failed
                     pr = culprit(
-                        work, repo.remote, release_sha, order, commands, kit, tmp,
+                        work, repo.remote, release_sha, order, here, kit, tmp,
                         args.timeout,
                     )  # fmt: skip
                 where = (
@@ -475,6 +517,8 @@ def combine(repo, args, tmp):
             result = "pass"
         finally:
             shown = [*commands, *([KIT_CHECK] if kit else [])]
+            if ci and commands:
+                shown.insert(0, f"by CI on {short(ci['sha'])}")
             write_record(repo, release, release_sha, order, shown, result)
     finally:
         shutil.rmtree(work, ignore_errors=True)

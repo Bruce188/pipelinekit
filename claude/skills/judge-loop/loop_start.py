@@ -14,6 +14,7 @@ from pathlib import Path
 
 import loop_state
 from loop_budget import *
+from loop_import import over_rest
 from loop_state import *
 
 # Switch lines -----------------------------------------------------------------
@@ -307,9 +308,10 @@ def gh_base(ctx):
     gh = shutil.which("gh")
     if not gh:
         return None
+    cmd = ["pr", "view", "--json", "baseRefName"]
     try:
         proc = subprocess.run(
-            [gh, "pr", "view", "--json", "baseRefName"],
+            [gh, *cmd],
             cwd=ctx.root,
             capture_output=True,
             timeout=GH_TIMEOUT,
@@ -319,13 +321,17 @@ def gh_base(ctx):
         return gh_note(f"gave no answer in {GH_TIMEOUT} seconds")
     except (OSError, subprocess.SubprocessError):
         return gh_note("did not run")
-    if proc.returncode:
-        said = proc.stderr.decode("utf-8", "replace")
-        if proc.returncode == 4 or not any(s in said for s in GH_NO_PULL_REQUEST):
-            return gh_note(f"failed (code {proc.returncode})")
+    said, out = (x.decode("utf-8", "replace") for x in (proc.stderr, proc.stdout))
+    code = proc.returncode
+    again = over_rest(cmd, ctx.root, GH_TIMEOUT, code, said)
+    if again:
+        code, out, said = again
+    if code:
+        if code == 4 or not any(s in said for s in GH_NO_PULL_REQUEST):
+            return gh_note(f"failed (code {code})")
         return None  # no pull request for this branch, or no GitHub remote
     try:
-        data = json.loads(proc.stdout.decode("utf-8"))
+        data = json.loads(out)
     except ValueError:
         return gh_note("gave no JSON")
     name = data.get("baseRefName") if isinstance(data, dict) else None

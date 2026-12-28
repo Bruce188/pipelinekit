@@ -32,6 +32,7 @@ from ship_combined import combined_gate
 from ship_judged import (
     READ_FIX,
     base_texts,
+    came_from,
     cannot_read,
     judged_gate,
     read_policy,
@@ -39,6 +40,7 @@ from ship_judged import (
 )
 from ship_links import linked_gate
 from ship_open_work import criteria_gate, owner_hold
+from ship_records import same_items
 
 # ---------------------------------------------------------------- gates
 
@@ -945,14 +947,16 @@ def tested_gate(repo, head, pr=None, base=""):
     criteria, error = current_criteria(repo, pr)
     if error:
         return gate("tested", "fail", error)
-    missing = missing_criteria(last.get("criteria"), criteria)
+    record = load_record(repo.record_file)
+    wanted = same_items(record, criteria)
+    missing = missing_criteria(last.get("criteria"), wanted)
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
     word = "criterion" if len(criteria) == 1 else "criteria"
-    return gate(
-        "tested", "pass", f"round {n} passed on {short(head)} ({len(criteria)} {word})"
-    )
+    source = f"; {came_from(record)}" if came_from(record) else ""
+    detail = f"round {n} passed on {short(head)} ({len(criteria)} {word}){source}"
+    return gate("tested", "pass", detail)
 
 
 def record_problem(repo, head):
@@ -963,6 +967,12 @@ def record_problem(repo, head):
     except RecordError as exc:
         return gate("tested", "fail", str(exc)), {}, 0
     where = repo.record_file.relative_to(repo.root).as_posix()
+    if repo.try_git("ls-files", "--", f":(icase){where}")[1]:
+        why = (
+            f"the test record {where} is tracked by git, so it came with the branch "
+            f"and not from a test: git rm --cached {where}, then test again"
+        )
+        return gate("tested", "fail", why), {}, 0
     if not rounds:
         return (
             gate(

@@ -11,6 +11,9 @@
                                            request, open an issue for the owner
   ship.py green [--base B]                 did the latest CI run on base and head pass
   ship.py combined [--release B]           merge the open stack locally and check it
+  ship.py export                           send this branch's judge loop and test
+                                           record to the machine that merges
+  ship.py import                           check and store what another one sent
 
 Exit codes: 0 ok; 1 a gate or a check failed; 2 usage or tool error; 3 stop and
 ask the user (a review, a release, someone else's pull request, a project that
@@ -59,6 +62,8 @@ try:
         parked_refusal,
         waiting,
     )
+    from ship_rest import rest_only
+    from ship_transfer import add_commands, cmd_export, cmd_import
 except ImportError as e:  # a module missing or broken in the install
     print(
         f"ship.py: cannot load its modules ({e}); install the kit again",
@@ -523,6 +528,19 @@ def finish(args, repo, pr, head_due=False):
     return 0
 
 
+def full_run(gates):
+    """Where the full test run of this commit stands, for whoever merges."""
+    green = next(g for g in gates if g["gate"] == "green")
+    if green["detail"].startswith("CI passed on "):
+        return f"Full test run: {green['detail']}; nothing to run on this machine."
+    if gates[-1].get("coming"):
+        return "Full test run: CI starts once the draft is ready; it is read there."
+    return (
+        f"Full test run: CI has none to read ({green['detail']}): run the project's "
+        "tests on this machine, as before."
+    )
+
+
 def cmd_merge(args, repo):
     pr = repo.pr()
     gates = evaluate(repo, pr, args.allow_no_checks)
@@ -552,12 +570,20 @@ def cmd_merge(args, repo):
         gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
     code = verdict(gates)
+    if rest_only() and not args.dry_run and code != EXIT_STOP:
+        print(
+            "Not merged: GitHub answers this session over its REST API only, and "
+            "not every gate can be read there. Run ship.py export, then on the "
+            "machine that merges ship.py import and ship.py merge."
+        )
+        return EXIT_FAIL
     if code:
         if code == EXIT_STOP and not args.dry_run:
             for line in park_judge_stop(repo, pr, gates):
                 print(line)
         print(refusal(gates))
         return code
+    print(full_run(gates))
     return finish(args, repo, pr, bool(gates[-1].get("coming")))
 
 
@@ -645,6 +671,7 @@ def build_parser():
         help="also merge other people's pull requests (left out by "
         "default: their code runs on this machine)",
     )
+    add_commands(sub, branch_name)
     for cmd in (status, record, green):
         cmd.add_argument(
             "--base",
@@ -804,6 +831,8 @@ COMMANDS = {
     "park": cmd_park,
     "green": cmd_green,
     "combined": cmd_combined,
+    "export": cmd_export,
+    "import": cmd_import,
 }
 
 

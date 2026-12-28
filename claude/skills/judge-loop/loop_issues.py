@@ -19,6 +19,7 @@ import subprocess
 from types import SimpleNamespace
 
 from loop_closed import *
+from loop_import import over_rest
 
 QUESTIONS = "questions.md"
 PLAN_SETTLED = "plan-settled.md"
@@ -676,12 +677,20 @@ def run_gh(ctx, args, timeout=GH_TIMEOUT):
         return None, f"gh gave no answer in {timeout} seconds"
     except (OSError, subprocess.SubprocessError):
         return None, "gh did not run"
+    again = over_rest(args, ctx.root, timeout, proc.returncode, text_of(proc.stderr))
+    if again:
+        code, out, err = again
+        return (None, f"gh api: {clean(err, 160)}") if code else (out, "")
     if proc.returncode:
         said = clean(proc.stderr.decode("utf-8", "replace"), 160)
         return None, f"gh failed with code {proc.returncode}" + (
             f": {said}" if said else ""
         )
     return proc.stdout.decode("utf-8", "replace"), ""
+
+
+def text_of(data):
+    return data.decode("utf-8", "replace")
 
 
 def gh_json(ctx, args):
