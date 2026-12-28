@@ -419,6 +419,24 @@ def test_a_secret_refusal_names_the_next_step(repo):
     )
 
 
+def test_a_secret_refusal_in_a_subfolder_names_a_step_that_unstages(repo):
+    # gitleaks prints src/f.txt, which git reset would not find from src.
+    repo.write("f.txt", "x\n")
+    assert repo.commit().returncode == 0
+    sub = repo.root / "src"
+    sub.mkdir()
+    repo.write("src/f.txt", "x\n")
+    env = dict(repo.env, STUB_EXIT="3")
+    ends_with_next(
+        git(sub, "commit", "-q", "-m", "feat: change", env=env).stderr,
+        "pre-commit.secret",
+        "git reset -q -- :/<file> for each file gitleaks names above, take "
+        "the secret out, then commit again.",
+    )
+    assert git(sub, "reset", "-q", "--", ":/src/f.txt", env=env).returncode == 0
+    assert repo.git("diff", "--cached", "--name-only").stdout == ""
+
+
 def test_a_gitleaks_failure_names_the_next_step(repo):
     repo.write("f.txt", "x\n")
     ends_with_next(
