@@ -13,15 +13,16 @@ OLD_LOOP = True
 
 FOLDER = "docs/loops/feat-1-x/build"
 FIVE = "correctness, security, operations, tests, scope"
+SAME_JUDGE = (
+    "Next: send the text above to that same judge as the whole message; write its "
+    "answer to {folder}/judge/in/r{n}_general.txt, loop.py save general (when that "
+    "judge is gone: loop.py brief --fresh general)."
+)
 TEN_NOT_FULL_STOP = (
-    "STOP: not a score from general (overall: a 10 without a full read). Next: have "
-    'that judge read the whole work, then answer again with "read": "full"; write it '
-    "to {folder}/judge/in/r{n}_general.txt, loop.py save general."
+    "STOP: not a score from general (overall: a 10 without a full read). " + SAME_JUDGE
 )
 NO_ITEM_STOP = (
-    "STOP: not a score from general (overall: below 10 without an item). Next: have "
-    "that judge name the item behind the score, or do the full read for a 10; write "
-    "it to {folder}/judge/in/r{n}_general.txt, loop.py save general."
+    "STOP: not a score from general (overall: below 10 without an item). " + SAME_JUDGE
 )
 TOKENS_REFUSED = (
     "Refused: {flag} takes a whole number from 0 to 1000000000. "

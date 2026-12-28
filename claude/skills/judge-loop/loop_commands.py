@@ -32,6 +32,20 @@ def next_text(loop):
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
     if st["pending"]:
+        steps = waiting_steps(loop)
+        if steps:
+            asked = [role for role, step in steps.items() if step == "ask"]
+            ask = (
+                f"ask the user about {', '.join(asked)} (the skill's options for a "
+                "last miss); "
+                if asked
+                else ""
+            )
+            return (
+                f"{ask}loop.py brief prints what goes to {', '.join(steps)} next, "
+                "after a refused answer; write each answer to its answer file, "
+                "loop.py save <role>."
+            )
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             until = waits_for_usage(st)
             rest = (
@@ -117,6 +131,8 @@ def status_data(loop):
         ],
         "next": qualify_next(next_text(loop)),
         "cost": cost_data(st),
+        "refused": refused_data(st),
+        "retries": waiting_steps(loop),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
@@ -139,6 +155,7 @@ def cmd_status(args):
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
+    gather(loop)  # shown here; round keeps them
     data = status_data(loop)
     if args.json:
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
@@ -160,6 +177,8 @@ def cmd_status(args):
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
             say(cost_line(st))
+        for line in refused_lines(st):
+            say(line)
         if st.get("sweep"):
             say(sweep_text(st))
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
@@ -347,6 +366,7 @@ def cmd_accept(args):
             "Next: judge a round, or loop.py abandon.",
         )
     note = given(args.note, "--note")
+    gather_now(loop)
     held = serious_open(st) if new_loop(st) else []
     if accept_asks(st) and not args.user_ok:
         for key in held:
@@ -374,6 +394,7 @@ def cmd_abandon(args):
     if st["outcome"] not in UNFINISHED and not unbuilt:
         raise not_apply(loop, "abandon")
     note = given(args.note, "--note")
+    gather_now(loop)
     # An unbuilt plan goes through the same follow-up check: its open work
     # gets an issue before the plan is dropped.
     entries = follow_ups(loop)

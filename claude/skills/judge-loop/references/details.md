@@ -16,3 +16,8 @@
 - `base moved` (every judge reads the whole work) means the merge-base with
   the base branch moved: a commit on the base branch that is not merged into
   the work branch does not bring a full read.
+- A combined judge reads for two roles in one run: a round after the first
+  costs three runs instead of six, and only `--full-final` or
+  `Final round: full` has the six roles read everything once more (from 3
+  rounds on).
+- With `--agents fallback` the sweep agent has write tools: `SWEEP.md`, Limits.

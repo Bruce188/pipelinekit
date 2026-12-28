@@ -598,6 +598,44 @@ def stack_fields_ok(st):
     )
 
 
+def held_ok(held):
+    """One serious item that a refused answer named."""
+    return (
+        isinstance(held, dict)
+        and held.get("role") in ALL_ROLES
+        and is_type(held.get("id"), str)
+        and bool(ITEM_ID.fullmatch(held["id"]))
+        and held.get("kind") in ("blocking", "improvement")
+        and held.get("label") in LABELS
+        and held.get("about", "other") in ABOUTS
+        and all(is_type(held.get(key), str) for key in LATER_TEXT)
+        and is_type(held.get("pr", 0), int)
+        and is_type(held.get("key", ""), str)
+    )
+
+
+def refused_entry_ok(entry):
+    """One answer save refused, in a .meta file or in the state."""
+    return (
+        isinstance(entry, dict)
+        and is_type(entry.get("round"), int)
+        and entry["round"] >= 1
+        and entry.get("judge") in ALL_ROLES + COMBINED
+        and is_type(entry.get("answer"), int)
+        and entry["answer"] >= 1
+        and all(is_type(entry.get(k), str) for k in ("briefed", "reason", "missing"))
+        and tokens_ok(entry.get("tokens"))
+        and isinstance(entry.get("items"), list)
+        and all(held_ok(held) for held in entry["items"])
+    )
+
+
+def refused_ok(st):
+    """The answers save refused in this loop; optional."""
+    listed = st.get("refused", [])
+    return isinstance(listed, list) and all(refused_entry_ok(e) for e in listed)
+
+
 def budget_fields_ok(st):
     """The token budget: optional, but a loop stopped at it has one."""
     budget = st.get("token_budget")
@@ -867,6 +905,7 @@ def state_ok(st, kind, name, git):
         closed_fields_ok(st)
         and stack_fields_ok(st)
         and budget_fields_ok(st)
+        and refused_ok(st)
         and sweep_fields_ok(st)
         and stop_fields_ok(st)
         and issue_fields_ok(st)

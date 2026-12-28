@@ -226,7 +226,8 @@ def decide_modes(loop, n, moved, work, areas, judges):
     skipped. Once the list is closed, a judge at 10 is skipped in every round,
     the last one too, unless the change touched its area or a new blocking item
     was raised; in a loop of schema 2 also a new item about correctness, security
-    or money."""
+    or money. A judge with a serious item open, held from a refused answer next to
+    its 10, reads again."""
     st = loop.st
     if n == 1 or moved:
         return {judge: "full" for judge in judges}
@@ -237,6 +238,7 @@ def decide_modes(loop, n, moved, work, areas, judges):
         st["items"][key]["first"] == prev for key in serious_open(st)
     )
     changed = {}
+    waits = {key.partition(":")[0] for key in serious_open(st)}
     modes = {}
     for judge in judges:
         m = last_seen(st, judge)
@@ -247,6 +249,7 @@ def decide_modes(loop, n, moved, work, areas, judges):
         seen = seen_by(rnd, judge)
         own = judge in seen
         ten = all(rnd["scores"][other] == 10 for other in seen)
+        ten = ten and not waits & set(covers(judge))
         full = all(rnd.get("read", {}).get(other, "full") == "full" for other in seen)
         if any(rnd.get("read", {}).get(other) == "part" for other in seen):
             modes[judge] = "full"

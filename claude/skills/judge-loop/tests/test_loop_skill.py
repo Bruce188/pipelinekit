@@ -171,7 +171,7 @@ ROWS = {
         ("accept --note <summary>`",),
         ("abandon --note <summary>`",),
     ],
-    "a second miss of a judge": [
+    "the last retry of a judge misses": [
         ("brief`", "save <role>`"),
         ("accept --note <summary>`",),
         ("abandon --note <summary>`",),
@@ -402,15 +402,22 @@ def test_the_session_fills_the_round_and_the_fixer_the_row():
     ) in text
 
 
-def test_a_miss_asks_for_what_the_refusal_names():
+def test_a_miss_goes_back_twice_before_the_user_is_asked():
     text = flat(skill())
-    assert (
-        "**A miss** (`save` exits 3): ask that same judge once for what the "
-        "`Next:` of the `STOP:` line says (when it names nothing else, the JSON "
-        "object alone); continue the agent, and where that is not possible, start "
-        "one fresh judge with the same brief. Write and save again."
-    ) in text
-    assert "ask that same judge once for the JSON object alone" not in text
+    for words in (
+        "**A miss** (`save` exits 3): not yet a question for the user.",
+        "first a retry text for that same judge (continue the agent), then a brief "
+        "for one fresh judge",
+        "the same prompt never runs twice",
+        "Only when the last retry misses, ask the user",
+        "A blocking, correctness, security or money item of a refused answer stays "
+        "open and goes into the fix list.",
+        "At the first miss, read `references/refused-answers.md`.",
+        "`--fresh <role>` when the judge of a refused answer is gone",
+    ):
+        assert words in text, words
+    assert "prints the same brief again" not in text
+    assert "ask that same judge once" not in text
 
 
 def test_the_closing_report_lists_each_follow_up_issue():

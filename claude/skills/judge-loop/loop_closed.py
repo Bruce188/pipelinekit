@@ -126,6 +126,20 @@ def own_open(st, judge):
     return sorted(out, key=lambda pair: pair[1]["kind"] != "blocking")
 
 
+def open_lines(pairs, about):
+    """The open items of a judge, word for word."""
+    lines = []
+    for shown, item in pairs:
+        what = f", about {item['about']}" if about else ""
+        lines.append(f"- [{shown}] {item['kind']}{what}")
+        lines += [
+            f"  {field}: {clean(item[field], MAX_FIELD)}"
+            for field in ITEM_FIELDS
+            if item.get(field)
+        ]
+    return lines
+
+
 def closed_prompt(loop, judge):
     """The lines of a brief that hold the closed list of one judge."""
     st = loop.st
@@ -134,15 +148,7 @@ def closed_prompt(loop, judge):
     lines = [head.format(k=st["closed"])]
     mine = own_open(st, judge)
     if mine:
-        lines.append(OPEN_LIST)
-        for shown, item in mine:
-            what = f", about {item['about']}" if about else ""
-            lines.append(f"- [{shown}] {item['kind']}{what}")
-            lines += [
-                f"  {field}: {clean(item[field], MAX_FIELD)}"
-                for field in ITEM_FIELDS
-                if item.get(field)
-            ]
+        lines += [OPEN_LIST, *open_lines(mine, about)]
     else:
         lines.append(EMPTY_LIST_ABOUT if about else EMPTY_LIST)
     return lines + closed_asks(f"{loop.rel}/{FOLLOWUPS}", about)

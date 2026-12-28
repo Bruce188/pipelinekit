@@ -467,6 +467,8 @@ def item_line(key, item, accepted=False):
     on = f" on #{item['pr']}" if "pr" in item else ""
     if item.get("about") in SERIOUS:
         on += f", {item['about']}"
+    if item.get("refused"):
+        on += ", from a refused answer"
     if accepted:
         on += ", accepted"
     line = (
@@ -516,7 +518,8 @@ def print_items(loop, questions_since=None):
     files = []
     for key, it in items:
         judge = it.get("judge") or key.partition(":")[0]
-        path = f"{loop.rel}/judge/r{it['last']}_{judge}.json"
+        end = f"refused{it['refused']}.txt" if it.get("refused") else "json"
+        path = f"{loop.rel}/judge/r{it['last']}_{judge}.{end}"
         if is_cut(it) and path not in files:
             files.append(path)
     for path in files:

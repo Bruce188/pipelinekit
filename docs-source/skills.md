@@ -108,6 +108,8 @@ The two scope lines count only in the project's file on the base branch and name
 
 Weighted tokens are 5 x output + fresh input + 0.1 x cache read. `loop.py start` estimates the judges' cost from the input's size, the panel and the rounds, and cuts the rounds to fit the token budget; `status` shows the cost so far. When the next round would pass the budget, the loop stops as `spent` and the skill asks whether to spend more (`loop.py resume --tokens N`), take the work or end it. A `start` on work already judged asks first what decision a new result would change (`--rejudge`). Given the plan usage, `brief` starts no wave that, at the last round of its panel plus a quarter, does not fit; the loop waits until a `brief` whose usage fits, or `resume --note`.
 
+An answer `loop.py save` refuses for its form (a 10 without the read its brief asks for, an item without a place, no JSON) goes back before you are asked: first to the same judge, for only what was missing, then once to a fresh judge. The prompt says what was missing, never which score is wanted. A blocking, correctness, security or money item in a refused answer stays open, whatever a later answer says. `status` lists these answers and their tokens, which count towards the token budget.
+
 Before round 1 the read-only `kit-sweeper`, on the builder's model, lists slips in `sweep.md` (contradictions, stale pointers, gaps, bugs) for the builder to fix first; again before the final round when the fixes changed over 30%. `start --no-sweep` skips it.
 
 Plans live in `docs/loops/<name>/plan/`, builds in `docs/loops/<branch>/build/` (replace `/` with `-`). The build records its plan. Copy the plan folder before building in another worktree. Never stage `docs/loops/`. Delete old folders after merge.

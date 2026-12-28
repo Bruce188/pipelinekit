@@ -153,6 +153,13 @@ def test_status_lists_judges_in_panel_order(sb):
         assert [j.split()[0] for j in judges] == list(panel), line
 
 
+SAME_JUDGE = (
+    "Next: send the text above to that same judge as the whole message; write its "
+    "answer to docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save "
+    "general (when that judge is gone: loop.py brief --fresh general)."
+)
+
+
 # What status counts -------------------------------------------------------------
 
 
@@ -164,8 +171,8 @@ def test_an_answer_that_failed_save_is_not_counted_as_saved(sb):
     assert sb.save("tests", b"not json").code == 3
     run = sb.run("status")
     assert run.last.startswith(
-        "Open: round 1 of 4, 1 of 2 results saved (missing: tests). Next: write the "
-        "answer of each missing judge to its answer file, loop.py save <role>; "
+        "Open: round 1 of 4, 1 of 2 results saved (missing: tests). Next: "
+        "loop.py brief prints what goes to tests next, after a refused answer; "
     ), run
     data = json.loads(sb.run("status", "--json").out)
     assert (data["saved"], data["missing"]) == (["general"], ["tests"])
@@ -262,10 +269,7 @@ def test_a_ten_with_an_unmarked_improvement_is_no_score(sb):
     run = sb.save("general", result(10, improvements=[item("I1")]))
     assert (run.code, run.last) == (
         3,
-        "STOP: not a score from general (overall: a 10 with open items). Next: have "
-        "that judge mark each improvement it does not need for the 10 as "
-        '"needed_for_10": false, or score below 10; write it to '
-        "docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save general.",
+        "STOP: not a score from general (overall: a 10 with open items). " + SAME_JUDGE,
     ), run
     marked = result(10, improvements=[item("I1", needed_for_10=False)])
     run = sb.save("general", marked)
@@ -281,10 +285,8 @@ def test_a_ten_with_a_blocking_item_has_its_own_hint(sb):
     run = sb.save("general", result(10, blocking=["B1"]))
     assert (run.code, run.last) == (
         3,
-        "STOP: not a score from general (overall: a 10 with a blocking item). Next: "
-        "have that judge score below 10, since a blocking item rules out a 10; write "
-        "it to docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save "
-        "general.",
+        "STOP: not a score from general (overall: a 10 with a blocking item). "
+        + SAME_JUDGE,
     ), run
 
 
@@ -296,12 +298,13 @@ def test_evidence_without_a_place_says_the_form(sb):
     assert (run.code, run.last) == (
         3,
         "STOP: not a score from general (improvements[1].evidence: names no "
-        "file:line, plan section or criterion). Next: have that judge give each "
-        "item evidence "
-        "that names a place: a file:line such as app.py:42, a plan section such as "
-        "plan.md ## Steps, or a criterion such as criterion 2; write it to "
-        "docs/loops/feat-1-x/build/judge/in/r1_general.txt, loop.py save general.",
+        "file:line, plan section or criterion). " + SAME_JUDGE,
     ), run
+    assert (
+        "What was missing: a place in the evidence of each item: a file:line such as "
+        "app.py:42, a plan section such as plan.md ## Steps, or a criterion such as "
+        "criterion 2."
+    ) in run.out
     assert sb.save("general", result(9)).code == 0
 
 

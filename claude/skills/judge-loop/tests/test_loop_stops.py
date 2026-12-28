@@ -96,7 +96,7 @@ def test_every_label_rule_has_its_advice():
         loop.APPROVE_WITH_CATCH,
     ):
         assert why in loop.WHY_PHRASES
-        assert why in loop.FIRST_MISS
+        assert why in loop.MISSED
 
 
 # Save and round ---------------------------------------------------------------
