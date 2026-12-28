@@ -122,6 +122,15 @@ def test_the_strong_judge_follows_the_same_rules_as_the_judge():
     assert "only when the judges disagree" in head["description"]
 
 
+def test_the_judge_knows_which_read_a_ten_needs():
+    text = flat(parts("kit-judge.md")[1])
+    assert (
+        'A 10 needs `"read": "full"`; only for a `changes` brief of a closed list '
+        'does a 10 with `"read": "changes"` count too.'
+    ) in text
+    assert "a 10 on the changes counts too" not in text
+
+
 def test_the_sweeper_only_reads_on_the_builders_model():
     head, body = parts("kit-sweeper.md")
     tools = {t.strip() for t in head["tools"].split(",")}

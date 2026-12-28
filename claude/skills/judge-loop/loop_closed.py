@@ -45,13 +45,22 @@ CLOSED_CHANGES = (
 )
 # A loop that ends as soon as no serious item is left has no such round.
 CLOSED_CHANGES_CAP = CLOSED_CHANGES.partition(": the full read")[0] + "."
+# Which read a 10 of a closed round needs, by the read of the brief: check_result
+# holds the same rule.
+TEN_FROM_CHANGES = (
+    'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
+    "not."
+)
+TEN_FROM_FULL = (
+    'this brief asks for the whole work, so a 10 counts only with "read": "full", '
+    "with the list closed too; a score that only later items lower counts as a 10."
+)
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
     "improvement, labelled should or nit, counted in the 50 items. An improvement "
     "whose id is not one of "
     "your open items is a later item too. A later item never lowers your score; "
-    'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
-    "not."
+    f"{TEN_FROM_CHANGES}"
 )
 LATER_SCHEMA_ABOUT = LATER_SCHEMA.replace(
     "your open items is a later item too.",
@@ -76,6 +85,12 @@ ONE_MORE = {
     "t3": "One more round: T3 was first called in the last round; round {n} is the "
     "last one.",
 }
+
+
+def later_schema(mode, about=False):
+    """The rule for "later" in a closed brief, with the read its 10 needs."""
+    text = LATER_SCHEMA_ABOUT if about else LATER_SCHEMA
+    return text.replace(TEN_FROM_CHANGES, TEN_FROM_FULL) if mode == "full" else text
 
 
 def closed_asks(path, about=False):
