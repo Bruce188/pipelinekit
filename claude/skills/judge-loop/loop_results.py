@@ -539,7 +539,8 @@ def in_order(st, scores):
 
 def progress_line(st):
     r = st["rounds"][-1]
-    text = f"Round {r['n']} of {st['budget']}: average {average_text(r['average'])}"
+    number = round_number_text(st, r["n"])
+    text = f"Round {number}: average {average_text(r['average'])}"
     if len(st["rounds"]) > 1 and panel_of(st, st["rounds"][-2]) == panel_of(st, r):
         text += f" (round before: {average_text(st['rounds'][-2]['average'])})"
     scores = ", ".join(
@@ -644,8 +645,9 @@ def budget_line(st):
 
 def accepted_line(st):
     k, b = open_counts(st)
+    number = round_number_text(st, len(st["rounds"]))
     return (
-        f"Accepted: by the user in round {len(st['rounds'])} of {st['budget']} with "
+        f"Accepted: by the user in round {number} with "
         f"{count(k, 'item')} left ({b} blocking). Next: {leftovers_next(st)}"
     )
 

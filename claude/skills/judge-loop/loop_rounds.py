@@ -498,8 +498,10 @@ def cmd_brief(args):
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
     if combines(st):
-        marker = ", final round" if st.get("final") else ""
-        say(f"Panel of round {n}: {kind}{marker} ({', '.join(judges)})")
+        final = st.get("final")
+        marker = ", final round" if final else ""
+        panel = briefed if final else judges
+        say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
     if usage:
         say(usage)
     for role in briefed:
@@ -536,16 +538,17 @@ def cmd_brief(args):
         say(prompt)
         say("----- end -----")
     j = len(briefed)
+    number = round_number_text(st, n)
     if not kept:
         raise Exit(
             0,
-            f"Open: round {n} of {st['budget']} briefed for {count(j, 'judge')}. "
+            f"Open: round {number} briefed for {count(j, 'judge')}. "
             "Next: start each judge, write its answer to its answer file, "
             "loop.py save <role>.",
         )
     missing = [role for role in briefed if role not in saved]
     head = (
-        f"Open: round {n} of {st['budget']} is briefed already, {len(saved)} of {j} "
+        f"Open: round {number} is briefed already, {len(saved)} of {j} "
         f"results kept (missing: {', '.join(missing) or 'none'})."
     )
     if not missing:
