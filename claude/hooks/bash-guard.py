@@ -103,16 +103,19 @@ from shellwords import (  # noqa: E402
     UI_MARK,
     UNCLOSED,
     Command,
+    Filled,
     Glob,
     ParseError,
     bulk_spec,
     expand,
     globbed_option,
+    joined,
     name_of,
     names_set,
     pick,
     pipelines,
     reads_stdin_code,
+    rejoin,
     runtime,
     runtime_arg,
     skips_hooks,
@@ -437,7 +440,7 @@ def check_setting(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
     key, _, value = setting.partition("=")
-    if "$" in key or "`" in key:
+    if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
         raise Block(
             "a git config setting named at run time cannot be checked",
             "parse.unparsable",
@@ -516,8 +519,7 @@ def check_alias(
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = value.lstrip()[1:]
-            text = f"{text} {shlex.join(args)}" if args else text
+            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
             walk(pipelines(text), cwd, ctx, text)
             return
         try:
@@ -534,7 +536,7 @@ def check_git(
     sub, args, gcwd = split_git(argv, cwd, ctx, defs)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if "$" in sub or "`" in sub or isinstance(sub, Glob):
+    if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
         raise Block(
             "a git subcommand built at run time cannot be checked",
             "parse.unparsable",
@@ -546,13 +548,23 @@ def check_git(
             "parse.unparsable",
             step="write it without *, ? or [, or quote it.",
         )
-    if sub in RUNTIME_VALUES and runtime_arg(sub, args) is not None:
+    arg = runtime_arg(sub, args) if sub in RUNTIME_VALUES else None
+    if arg is not None:
+        if isinstance(arg, Filled):  # name what the written words break first
+            known = [a for a in args if not isinstance(a, Filled)]
+            check_subcommand(sub, known, gcwd, ctx, defs)
         raise Block(
             f"a git {sub} argument known only at run time cannot be checked",
             "parse.unparsable",
             step="write the argument out literally; only an option's value, "
             "such as that of -m, may be built at run time.",
         )
+    check_subcommand(sub, args, gcwd, ctx, defs)
+
+
+def check_subcommand(
+    sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict[str, str]
+) -> None:
     if sub == "config":
         check_git_config(args, gcwd, ctx)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):

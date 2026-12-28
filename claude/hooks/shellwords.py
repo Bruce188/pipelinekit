@@ -99,9 +99,38 @@ class Expands(str):
     at = 0
 
 
+class Filled(Expands):
+    """A word or a command text in which xargs, find -exec or parallel puts an
+    argument at run time: `repl` is the pattern of the placeholder."""
+
+    repl = ""
+
+
 def runtime(word: str) -> int:
     """Where in `word` the first run-time expansion starts, or -1."""
     return getattr(word, "at", -1)
+
+
+def fill(text: str, repl: str) -> str:
+    """`text`, as a Filled when it holds a placeholder that `repl` matches."""
+    hit = re.search(repl, text) if repl else None
+    if not hit:
+        return text
+    word = Filled(text)
+    word.repl = repl
+    at = runtime(text)
+    word.at = hit.start() if at < 0 else min(at, hit.start())
+    return word
+
+
+def joined(words: list[str], sep: str = " ") -> str:
+    """The words as one text, a Filled when one of them is."""
+    found = [w.repl for w in words if isinstance(w, Filled)]
+    return fill(sep.join(words), "|".join(dict.fromkeys(found)))
+
+
+BRACES = r"\{\}"
+ADDED = fill("{}", BRACES)  # stands for an argument added at run time
 
 
 def word_of(w: str) -> str:
@@ -113,10 +142,14 @@ def word_of(w: str) -> str:
     return word
 
 
-def rejoin(words: list[str]) -> str:
+def rejoin(words: list[str], quoted: bool = False) -> str:
     """Command text that the shell reads back as `words`; a word expanded at
-    run time is left as written, so that it still is."""
-    return " ".join(w if runtime(w) >= 0 else shlex.quote(w) for w in words)
+    run time is left as written, so that it still is, unless `quoted`."""
+    out = []
+    for w in words:
+        plain = quoted or runtime(w) < 0 or not re.search("[$`<>]", w)
+        out.append(fill(shlex.quote(w), getattr(w, "repl", "")) if plain else w)
+    return joined(out)
 
 
 class Match(str):
@@ -367,6 +400,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
         toks = tokenize(text)
     except ValueError as exc:
         raise ParseError(f"could not parse the command ({exc})") from None
+    repl = getattr(cmd, "repl", "")
     out: list[list[list[str]]] = []
     pipe: list[list[str]] = []
     seg: list[str] = []
@@ -392,18 +426,18 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
             else:
                 for w in braces(t, budget):
                     if w:  # an unquoted word a brace list leaves empty is dropped
-                        seg.append(word_of(w))
+                        seg.append(fill(word_of(w), repl))
     if seg:
         pipe.append(seg)
     if pipe:
         out.append(pipe)
-    return out + [p for sub in subs for p in pipelines(sub)]
+    return out + [p for sub in subs for p in pipelines(fill(sub, repl))]
 
 
 def split_words(text: str) -> list[str]:
     """The words of a git alias or `env -S` string, split as they are."""
     try:
-        return shlex.split(text)
+        return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
     except ValueError as exc:
         raise ParseError(f"could not parse the command ({exc})") from None
 
@@ -453,8 +487,8 @@ WRAPPER_ARGS = {
     "timeout": ("sk", "signal kill-after"),
     "stdbuf": ("ioe", "input output error"),
     "xargs": (
-        "aEdILnPs",
-        "arg-file delimiter max-args max-procs max-chars process-slot-var",
+        "aEdIJLnPRsS",
+        "arg-file delimiter max-args max-procs max-chars process-slot-var replace",
     ),
     "exec": ("a", ""),
     "time": ("fo", "format output"),
@@ -504,6 +538,8 @@ class Command:
         self.cleared = False
         self.chdir = ""
         self.direct = False  # watch -x: the words are run as they are
+        self.repl = ""  # xargs -I: the pattern of the word it replaces
+        self.added = 2  # how many words xargs adds: one (-n 1), or two for more
         words, i = list(seg), 0
         while i < len(words):
             w = words[i]
@@ -550,7 +586,7 @@ class Command:
                 if name == "watch" and len(key) > 1 and "exec".startswith(key):
                     self.direct = True
                 key = pick(key, long)
-                if key and key != "ignore-environment" and not eq:
+                if key and key not in ("ignore-environment", "replace") and not eq:
                     val = words[i + 1] if i + 1 < len(words) else ""
                     i += 1
                 self.effect(name, key, val, words, i + 1)
@@ -559,6 +595,9 @@ class Command:
                     if name == "env" and ch == "i":
                         self.cleared = True
                     self.direct = self.direct or (name, ch) == ("watch", "x")
+                    if name == "xargs" and ch in "iel":  # -i[R]: the rest is its value
+                        self.effect(name, ch, w[k:], words, i + 1)
+                        break
                     if ch in short:
                         val = w[k:]
                         if not val:
@@ -571,9 +610,14 @@ class Command:
 
     def command(self, name: str, words: list[str], i: int) -> int:
         """Index of the command the wrapper runs. watch, unless -x, joins the
-        words and runs them with sh -c."""
+        words and runs them with sh -c. xargs adds words, or puts them in
+        place of the one -I names."""
         if name == "watch" and not self.direct and i < len(words):
-            words[i:] = ["sh", "-c", " ".join(words[i:])]
+            words[i:] = ["sh", "-c", joined(words[i:])]
+        elif name == "xargs" and self.repl:
+            words[i:] = [fill(w, self.repl) for w in words[i:]]
+        elif name == "xargs" and i < len(words):
+            words += [ADDED] * self.added
         return i
 
     def effect(self, name: str, key: str, val: str, words: list[str], at: int) -> None:
@@ -592,6 +636,10 @@ class Command:
             words[at:at] = split_words(val)
         elif name == "strace" and key in ("E", "env"):
             (self.prefix if "=" in val else self.unset).append(val)
+        elif name == "xargs" and key in ("I", "i", "J", "replace"):
+            self.repl = re.escape(val or "{}")
+        elif name == "xargs" and key in ("n", "max-args"):
+            self.added = 1 if val == "1" else 2
 
 
 def strip_wrappers(seg: list[str]) -> list[str]:

@@ -1,24 +1,33 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, and what
 git runs itself for `git rebase --exec`, `git bisect run` and `git submodule
-foreach`. shellwords.py, in the same directory, does the reading. Stdlib only.
+foreach`.
+
+Text in which a runner puts arguments at run time comes back as a Filled, so
+that the words it makes count as run-time arguments. shellwords.py, in the
+same directory, does the reading. Stdlib only.
 """
 
 from __future__ import annotations
 
 import itertools
 import os
+import re
 import shlex
 import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
+    ADDED,
+    BRACES,
     SHELLS,
     SU,
     Command,
     ParseError,
     expand,
+    fill,
+    joined,
     name_of,
     pick,
     pipelines,
@@ -106,17 +115,18 @@ def script_command(args: list[str]) -> str | None:
 
 
 def find_commands(args: list[str]) -> list[list[str]]:
-    """The commands of find's -exec, -execdir, -ok and -okdir."""
+    """The commands of find's -exec, -execdir, -ok and -okdir. A {} is known
+    only at run time, and one before a + stands for more than one name."""
     out: list[list[str]] = []
     cur: list[str] | None = None
     for w in args:
         if cur is None:
             cur = [] if w in FIND_EXEC else None
         elif w in (";", "+"):
-            out.append(cur)
+            out.append(cur + [ADDED] * (w == "+" and cur[-1:] == ["{}"]))
             cur = None
         else:
-            cur.append(w)
+            cur.append(fill(w, BRACES))
     return [c for c in out + [cur or []] if c]
 
 
@@ -130,6 +140,8 @@ PARALLEL_LONG = (
     "sshdelay sshlogin sshloginfile slf tagstring tempdir timeout tmpdir "
     "transferfile trc trim wd workdir"
 )
+# What it replaces with an argument: {}, {.}, {/}, {//}, {/.}, {#}, {%}, {1}...
+PARALLEL_FILL = r"\{(?:\d*(?:\.|/\.|//?)?|[#%]|=.*?=)\}"
 
 
 def parallel_commands(args: list[str]) -> list[str]:
@@ -138,7 +150,7 @@ def parallel_commands(args: list[str]) -> list[str]:
     possible start of the command. Without a command, the arguments after :::
     are the commands."""
     end = next((k for k, w in enumerate(args) if w.startswith(":::")), len(args))
-    start = 0
+    start, sure, adds, repl = 0, True, True, PARALLEL_FILL
     while start < end and args[start][:1] == "-":
         w = args[start]
         start += 1
@@ -146,9 +158,15 @@ def parallel_commands(args: list[str]) -> list[str]:
             break
         if w.startswith("--"):
             takes = w[2:] in PARALLEL_LONG.split()
+            sure = sure and (takes or "=" in w)
+            adds = adds and w not in ("--pipe", "--spreadstdin", "--pipe-part")
         else:
             at = next((k for k, ch in enumerate(w) if ch in PARALLEL_SHORT), 0)
             takes = 0 < at == len(w) - 1
+            val = args[start] if takes and start < end else w[at + 1 :]
+            if at and w[at] == "I" and val:
+                repl += "|" + re.escape(val)
+            adds = adds and not (at and w[at] in "nN" and val == "0")
         start += takes
     if start >= end:
         sources: list[list[str]] = []
@@ -159,26 +177,20 @@ def parallel_commands(args: list[str]) -> list[str]:
             elif not names:
                 sources[-1].append(w)
         every = itertools.product(*sources) if sources else ()
-        return [" ".join(words) for words in itertools.islice(every, 256)]
-    return [" ".join(args[k:end]) for k in range(end) if not args[k].startswith("-")]
+        return [joined(words) for words in itertools.islice(every, 256)]
+    words = [fill(w, repl) for w in args[:end]]
+    adds = adds and not any(re.search(repl, a) for a in args[start:end])
+    out = []
+    for k in range(end):
+        if k != start and (words[k][:1] == "-" or re.match(repl, words[k])):
+            continue
+        more = [ADDED] if adds and (k == start or not sure) else []
+        out.append(joined(words[k:] + more))
+    return out
 
 
-def inner_command(argv: list[str]) -> str | None:
-    """The command text that eval, su, script -c, find -exec, parallel or a
-    shell's -c runs, or None."""
-    name = name_of(argv)
-    if name == "eval":
-        return " ".join(argv[2:] if argv[1:2] == ["--"] else argv[1:])
-    if name in SU:
-        return su_command(argv)
-    if name == "script":
-        return script_command(argv[1:])
-    if name == "find":
-        return "\n".join(rejoin(c) for c in find_commands(argv[1:])) or None
-    if name == "parallel":
-        return "\n".join(parallel_commands(argv[1:])) or None
-    if name not in SHELLS:
-        return None
+def shell_code(argv: list[str]) -> str | None:
+    """The text a shell's -c runs, or None."""
     run = keyword = False
     word = None
     i = 1
@@ -190,7 +202,7 @@ def inner_command(argv: list[str]) -> str | None:
             break
         if w.startswith("--"):
             key, eq, val = w.partition("=")
-            if key == "--command" and name == "fish":
+            if key == "--command" and name_of(argv) == "fish":
                 return val if eq else (argv[i] if i < len(argv) else None)
             i += key in ("--rcfile", "--init-file") and not eq
         elif w[:1] in "-+" and len(w) > 1:
@@ -203,7 +215,26 @@ def inner_command(argv: list[str]) -> str | None:
         else:
             word = w
             break
-    return ("set -k\n" if keyword else "") + word if run and word else None
+    if not run:
+        return None
+    return joined(["set -k", word], "\n") if word and keyword else word
+
+
+def inner_command(argv: list[str]) -> str | None:
+    """The command text that eval, su, script -c, find -exec, parallel or a
+    shell's -c runs, or None."""
+    name = name_of(argv)
+    if name == "eval":
+        return joined(argv[2:] if argv[1:2] == ["--"] else argv[1:])
+    if name in SU:
+        return su_command(argv)
+    if name == "script":
+        return script_command(argv[1:])
+    if name == "find":
+        return joined([rejoin(c) for c in find_commands(argv[1:])], "\n") or None
+    if name == "parallel":
+        return joined(parallel_commands(argv[1:]), "\n") or None
+    return shell_code(argv) if name in SHELLS else None
 
 
 def runs(argv: list[str], names: set[str], cwd: str, depth: int = 0) -> bool:
@@ -270,4 +301,4 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
     while args and args[0][:1] == "-":
         args = args[1:]
     # The first word is shell text; the others are its arguments.
-    return [f"{args[0]} {rejoin(args[1:])}"] if args else []
+    return [joined([args[0], rejoin(args[1:])])] if args else []
