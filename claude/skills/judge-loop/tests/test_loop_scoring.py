@@ -4,6 +4,7 @@ scorecard and the token numbers."""
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 
 import pytest
 from loop_fixtures import brief_of, item, loop, nine, one_round, result, scored
@@ -197,21 +198,21 @@ def test_the_way_back_clears_final_and_streak(sb, command, outcome):
 
 
 GAINS = [
-    # sum times 2 before, now, judges, counts for the streak, gain
-    (94, 96, 5, False, "+0.20"),
-    (94, 97, 5, False, "+0.30"),
-    (57, 58, 3, True, "+0.16"),
-    (57, 58, 6, True, "+0.08"),
-    (58, 57, 3, True, "-0.16"),
-    (40, 39, 2, True, "-0.25"),
-    (40, 40, 2, True, "+0.00"),
+    # doubled means before and now, counts for the streak, gain
+    (Fraction(94, 5), Fraction(96, 5), False, "+0.20"),
+    (Fraction(94, 5), Fraction(97, 5), False, "+0.30"),
+    (19, Fraction(58, 3), True, "+0.16"),
+    (Fraction(57, 6), Fraction(58, 6), True, "+0.08"),
+    (Fraction(58, 3), 19, True, "-0.16"),
+    (20, Fraction(39, 2), True, "-0.25"),
+    (20, 20, True, "+0.00"),
 ]
 
 
-@pytest.mark.parametrize("before, now, judges, low, text", GAINS)
-def test_the_gain_in_whole_numbers(before, now, judges, low, text):
-    assert loop.low_gain(now, before, judges) is low
-    assert loop.gain_text(now, before, judges) == text
+@pytest.mark.parametrize("before, now, low, text", GAINS)
+def test_the_gain_between_doubled_means(before, now, low, text):
+    assert loop.low_gain(now, before) is low
+    assert loop.gain_text(now, before) == text
 
 
 def round_of(n, scores):
@@ -224,20 +225,20 @@ def test_a_round_that_adds_a_judge_is_held_against_the_best_mean():
     six = round_of(1, [10] * 5 + [9.5])
     seven = round_of(2, [10] * 6 + [9.5])
     base = loop.stall_base({"rounds": [six]}, "full", True)
-    assert loop.low_gain(loop.doubled_mean(seven), base, 1)
-    assert loop.gain_text(loop.doubled_mean(seven), base, 1) == "+0.01"
+    assert loop.low_gain(loop.doubled_mean(seven), base)
+    assert loop.gain_text(loop.doubled_mean(seven), base) == "+0.01"
     # a plan loop holds a round against the one before, by the mean as well
     assert loop.stall_base({"rounds": [six]}, "full", False) == base
     # a higher sum with a lower mean is a fall
     ten = loop.stall_base({"rounds": [round_of(1, [10] * 6)]}, "full", True)
-    assert loop.low_gain(loop.doubled_mean(seven), ten, 1)
-    assert loop.gain_text(loop.doubled_mean(seven), ten, 1) == "-0.07"
+    assert loop.low_gain(loop.doubled_mean(seven), ten)
+    assert loop.gain_text(loop.doubled_mean(seven), ten) == "-0.07"
     # a mean that rose by exactly 0.2 does not count: 9.5 over six judges, then
     # 9.7 over five (48.5), which a float sum would put just under 0.2
     low = loop.stall_base({"rounds": [round_of(1, [9.5] * 6)]}, "full", True)
     five = round_of(2, [10, 10, 10, 9.5, 9])
-    assert not loop.low_gain(loop.doubled_mean(five), low, 1)
-    assert loop.gain_text(loop.doubled_mean(five), low, 1) == "+0.20"
+    assert not loop.low_gain(loop.doubled_mean(five), low)
+    assert loop.gain_text(loop.doubled_mean(five), low) == "+0.20"
 
 
 def test_a_rise_of_a_sixth_counts_for_the_streak(sb):
@@ -454,6 +455,19 @@ def test_a_token_flag_out_of_bounds(sb, argv, flag, value):
     run = sb.run(*argv, value)
     assert (run.code, run.last) == (2, TOKENS_REFUSED.format(flag=flag))
     assert not sb.state()["pending"]
+
+
+def test_status_refuses_a_round_without_scores(sb):
+    one_round(sb)
+    st = sb.state()
+    st["rounds"][0]["scores"] = {}
+    sb.put_state(st)
+    run = sb.run("status")
+    assert (run.code, run.last) == (
+        2,
+        f"Error: {FOLDER}/state.json is not a readable loop state. "
+        f"Next: move the folder {FOLDER} away, then loop.py start again.",
+    )
 
 
 def test_status_shows_the_scorecard_and_the_pending_round(sb):
