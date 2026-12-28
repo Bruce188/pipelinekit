@@ -50,25 +50,25 @@ def round_cost(judges, tokens_in, first) -> int:
     return sum(run_cost(tokens_in, is_combined(j), first) for j in judges)
 
 
-def plan_rounds(panel, n, full_final=False):
-    """[(judges, first read)] of a loop of n rounds: a full panel runs the
-    combined judges after round 1, and with full_final a final round of all
-    six after them."""
+def plan_rounds(panel, n, full_final=True):
+    """Budget for n rounds and a full final read after the combined rounds.
+    False keeps the combined judges at the end. None keeps a fixed panel."""
     panel = list(panel)
     if n < 1:
         return []
-    if set(panel) == set(FULL_PANEL) and n > 1:
+    if n > 1 and full_final is not None and panel_kind(panel) == "full":
+        middle = judges_of({"panel": panel}, "combined")
         last = [(panel, True)] if full_final else []
-        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + last
+        return [(panel, True)] + [(middle, False)] * (n - 1) + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 
-def estimate(panel, n, tokens_in, full_final=False) -> int:
+def estimate(panel, n, tokens_in, full_final=True) -> int:
     rounds = plan_rounds(panel, n, full_final)
     return sum(round_cost(j, tokens_in, first) for j, first in rounds)
 
 
-def round_cap(panel, rounds, tokens_in, limit, full_final=False) -> int:
+def round_cap(panel, rounds, tokens_in, limit, full_final=True) -> int:
     """The most rounds, up to `rounds`, whose estimate fits in `limit`; 0: none."""
     cap = 0
     for n in range(1, rounds + 1):
@@ -178,7 +178,7 @@ def start_budget(switches):
     return UNCAPPED_BUDGET if "round-cap" in rules_off(switches) else DEFAULT_BUDGET
 
 
-def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):
+def fit_rounds(panel, rounds, nbytes, switches, given, full_final=True):
     """The round cap and the token budget of a new loop: the most rounds, up to
     `rounds`, whose estimate fits. A budget that holds no round is a question
     for the user, or refused when it is the user's own --tokens."""
@@ -206,7 +206,7 @@ def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):
     return {"limit": limit, "input": tokens_in, "cap": cap, "source": source}
 
 
-def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
+def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=True):
     """The lines of start about the round cap, the budget and the estimate."""
     cap = fit["cap"]
     lines = []

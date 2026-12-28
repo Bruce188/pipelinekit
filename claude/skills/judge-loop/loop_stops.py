@@ -68,6 +68,7 @@ def judge_tokens(rnd):
 def round_record(rnd):
     return {
         "round": rnd["n"],
+        "panel": rnd.get("panel"),
         "labels": rnd["labels"],
         "judge_tokens": judge_tokens(rnd),
         "fix_tokens": rnd.get("fix_tokens", "unknown"),

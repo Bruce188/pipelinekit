@@ -1041,14 +1041,14 @@ def cmd_start(args):
     check_roles(panel)
     check_codex(switches, base, "the same command.")
     budget = start_budget(switches)
-    # a Final round: line says it outright; else Judge rules off: combined-final
     line = switches.get("Final round")
-    off = "combined-final" in rules_off(switches)
-    full_final = args.full_final or (line["value"] == "full" if line else off)
+    full_final = args.full_final or line is None or line["value"] == "full"
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
+    # A Judges: line keeps the same judges even when it names all six roles.
+    final_read = None if reason == JUDGES_LINE else full_final
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, final_read)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
@@ -1123,7 +1123,7 @@ def cmd_start(args):
             "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
             "line in CLAUDE.md on the base branch sets it for loops started after that"
         )
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed, final_read):
         say(line)
     say(loop_closed.scope_line(scope))
     if stack:
@@ -1260,7 +1260,7 @@ def configure_start(sub):
         "--full-final",
         dest="full_final",
         action="store_true",
-        help="a final round of the full panel after the combined judges reach 10",
+        help="use the default full final panel even with a Final round: combined line",
     )
     sub.add_argument(
         "--no-sweep",

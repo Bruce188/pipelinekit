@@ -1,7 +1,4 @@
-"""Tests of the final round of a full-panel loop: the three combined judges by
-default, where a judge whose 10 rests on less than a full read of this work
-reads every touched file whole; the six roles with a Final round: full line, as
-with start --full-final."""
+"""The six-role final round by default and the Final round: combined override."""
 
 from __future__ import annotations
 
@@ -14,6 +11,7 @@ COMBINED = list(loop.COMBINED)
 FULL = ", ".join(loop.FULL_PANEL)
 PAIRS = ", ".join(COMBINED)
 FINAL_FULL = "Final round: full\n"
+FINAL_COMBINED = "Final round: combined\n"
 COST_TAIL = (
     "; a combined final round may follow when a 10 rests on earlier work: at most "
 )
@@ -80,7 +78,8 @@ def block(out, role, n):
 # The combined final round -----------------------------------------------------
 
 
-def test_combined_tens_on_a_full_read_end_the_loop_without_the_six_roles(sb):
+def test_combined_tens_on_a_full_read_end_the_loop_with_the_combined_override(sb):
+    sb.on_base("CLAUDE.md", FINAL_COMBINED)
     run = two_rounds(sb, second=10)
     assert run.code == 0 and run.last.startswith("Done: 10 from every judge"), run
     st = sb.state()
@@ -90,7 +89,7 @@ def test_combined_tens_on_a_full_read_end_the_loop_without_the_six_roles(sb):
 
 def test_a_combined_final_round_reads_every_touched_file_whole(sb):
     # the final round is round 4: it may run past the budget
-    sb.on_base("CLAUDE.md", "Judge rounds: 3\n")
+    sb.on_base("CLAUDE.md", FINAL_COMBINED + "Judge rounds: 3\n")
     run = to_final(sb)
     assert run.last == (
         f"Final round: every judge is at 10, 3 of them on earlier work. "
@@ -123,6 +122,7 @@ def test_a_combined_final_round_reads_every_touched_file_whole(sb):
 
 
 def test_a_combined_judge_at_ten_on_a_full_read_of_this_work_is_skipped(sb):
+    sb.on_base("CLAUDE.md", FINAL_COMBINED)
     run = to_final(sb, more={"correctness+tests": result(10)})
     assert run.last.startswith("Final round: every judge is at 10, 2 of them "), run
     run = sb.run("brief")
@@ -137,7 +137,7 @@ def test_a_combined_judge_at_ten_on_a_full_read_of_this_work_is_skipped(sb):
 
 
 def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
-    sb.on_base("CLAUDE.md", "Judge rounds: 5\n")
+    sb.on_base("CLAUDE.md", FINAL_COMBINED + "Judge rounds: 5\n")
     to_final(sb)
     assert sb.run("brief").code == 0
     for judge, data in combined(9, x="I2", blocking=True).items():
@@ -153,7 +153,7 @@ def test_a_combined_final_round_below_ten_starts_another_combined_round(sb):
 
 
 def test_codex_keeps_its_own_skip_rule_in_the_combined_final_round(sb):
-    sb.on_base("CLAUDE.md", "Second family: codex\n")
+    sb.on_base("CLAUDE.md", FINAL_COMBINED + "Second family: codex\n")
     sb.fake_codex()
     sb.start_build("--panel", "full")
     assert sb.judge({**full(), "codex": scored(9)}).code == 1
@@ -174,7 +174,10 @@ def test_codex_keeps_its_own_skip_rule_in_the_combined_final_round(sb):
     assert sb.state()["outcome"] == "done"
 
 
-def test_a_plan_loop_reads_in_full_in_its_combined_final_round(sb):
+@pytest.mark.parametrize("line", ["", FINAL_COMBINED])
+def test_a_plan_loop_reads_in_full_in_its_final_round(sb, line):
+    if line:
+        sb.on_base("CLAUDE.md", line)
     sb.start_plan("p1", "--panel", "full")
     assert sb.judge(full(), "plan", "p1").code == 1
     plan = sb.loopdir("plan", "p1") / "plan.md"
@@ -185,19 +188,25 @@ def test_a_plan_loop_reads_in_full_in_its_combined_final_round(sb):
         "".join(f"- r2 [{j.split('+')[1]} I1] fixed: done\n" for j in COMBINED)
     )
     run = sb.judge(combined(10, read="changes"), "plan", "p1")
-    assert run.last.startswith("Final round: every judge"), run
+    if line:
+        assert run.last.startswith("Final round: every judge"), run
+    else:
+        assert run.last == loop.COMBINED_FINAL, run
     assert sb.run("brief").code == 0
     modes = sb.state("plan", "p1")["pending"]["modes"]
-    assert modes == dict.fromkeys(COMBINED, "full")
+    assert modes == dict.fromkeys(COMBINED if line else loop.FULL_PANEL, "full")
 
 
 # Final round: full ------------------------------------------------------------
 
 
-def test_a_final_round_full_line_brings_back_the_six_roles(sb):
-    sb.on_base("CLAUDE.md", FINAL_FULL)
+@pytest.mark.parametrize("line", ["", FINAL_FULL])
+def test_the_final_round_runs_the_six_roles_by_default_and_with_a_full_line(sb, line):
+    if line:
+        sb.on_base("CLAUDE.md", line)
     run = sb.start_build("--panel", "full")
-    assert f"switch used: Final round: full {ON_MAIN}" in run.lines, run
+    if line:
+        assert f"switch used: Final round: full {ON_MAIN}" in run.lines, run
     assert sb.state()["full_final"] is True
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
@@ -259,13 +268,14 @@ def test_a_final_round_line_of_another_value_is_not_used(sb):
         "combined): not used" in run.lines
     ), run
     st = sb.state()
-    assert st["switches"] == [] and st["full_final"] is False
+    assert st["switches"] == [] and st["full_final"] is True
 
 
 # The start lines --------------------------------------------------------------
 
 
-def test_the_start_names_the_panel_of_each_round(sb):
+def test_the_start_names_the_panel_of_each_round_with_the_combined_override(sb):
+    sb.on_base("CLAUDE.md", FINAL_COMBINED)
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
@@ -279,8 +289,8 @@ def test_the_start_names_the_panel_of_each_round(sb):
     assert len([line for line in run.lines if line.startswith("Panel: ")]) == 1
 
 
-def test_the_start_names_codex_in_each_panel(sb):
-    sb.on_base("CLAUDE.md", "Second family: codex\n")
+def test_the_start_names_codex_in_each_panel_with_the_combined_override(sb):
+    sb.on_base("CLAUDE.md", FINAL_COMBINED + "Second family: codex\n")
     sb.fake_codex()
     run = sb.start_build("--panel", "full")
     assert (
@@ -295,7 +305,7 @@ def test_the_start_names_codex_in_each_panel(sb):
 
 
 def test_the_start_names_codex_in_each_panel_of_a_full_final_round(sb):
-    sb.on_base("CLAUDE.md", "Final round: full\nSecond family: codex\n")
+    sb.on_base("CLAUDE.md", "Second family: codex\n")
     sb.fake_codex()
     run = sb.start_build("--panel", "full")
     assert (
@@ -343,6 +353,7 @@ def test_a_loop_of_chosen_judges_keeps_them_in_its_final_round():
 
 
 def test_the_strongest_judge_runs_on_fable_in_the_combined_final_round(sb):
+    sb.on_base("CLAUDE.md", FINAL_COMBINED)
     sb.start_build("--panel", "full")
     scores = full(10)
     scores["tests"] = result(9, blocking=["T1"])

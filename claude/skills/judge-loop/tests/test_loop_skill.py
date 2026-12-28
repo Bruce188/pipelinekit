@@ -881,24 +881,28 @@ NAMES = (
 )
 
 
-def test_the_skill_and_the_install_page_name_the_final_round_switch():
+def test_the_skill_and_docs_describe_the_default_panel_and_the_override():
+    assert "round 1 and the final round" in stacks()
     for rel in (
         "claude/skills/judge-loop/SKILL.md",
         "claude/skills/judge-loop/references/stopping.md",
+        "README.md",
+        "docs-source/skills.md",
+        "documentation/skills.html",
         "docs-source/installation.md",
     ):
-        assert "Final round: full" in repo_text(rel), rel
-    assert "a final round included" in repo_text("claude/skills/judge-loop/SKILL.md")
+        text = plain(rel)
+        assert "Final round: full" in text and "Final round: combined" in text, rel
+        assert "round 1 and the final round" in text, rel
+        if rel != "docs-source/installation.md":
+            for pair in loop.COMBINED:
+                assert pair in text, (rel, pair)
 
 
-def test_a_running_loop_is_told_how_to_keep_the_six_role_final_round():
-    keep = (
-        "to keep the six-role final round for a loop already running, abandon it "
-        "and start it again with the `Final round: full` line on its base branch"
-    )
-    assert keep in repo_text("claude/skills/judge-loop/references/stopping.md")
-    log = repo_text("CHANGELOG.md").split("## Unreleased", 1)[1].split("\n## ", 1)[0]
-    assert keep in " ".join(line.strip() for line in log.splitlines())
+def test_a_running_loop_keeps_its_saved_final_panel():
+    text = repo_text("claude/skills/judge-loop/references/stopping.md")
+    assert "Existing loops keep their saved final panel" in text
+    assert "restart it with `start --full-final`" in text
 
 
 @pytest.mark.parametrize(

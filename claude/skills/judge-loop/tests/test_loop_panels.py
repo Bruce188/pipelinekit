@@ -1,6 +1,5 @@
-"""Tests of the panels per round: the full panel in round 1, three combined
-judges in every round after it (the six roles in a final round with
---full-final), one judge for a small change."""
+"""Tests of the full first and final rounds, the three combined judges between
+them and the one judge for a small change."""
 
 from __future__ import annotations
 
@@ -35,7 +34,7 @@ def two_rounds(sb, second=9):
     """Round 1 by the full panel at 9, round 2 by the combined judges; five
     rounds and a final round of the full panel."""
     sb.on_base("CLAUDE.md", "Judge rounds: 5\n")
-    sb.start_build("--panel", "full", "--full-final")
+    sb.start_build("--panel", "full")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
     return sb.judge(combined(second))
@@ -56,6 +55,11 @@ def test_round_one_runs_the_full_panel(sb):
 
 
 def test_the_rounds_between_run_three_combined_judges_at_high_effort(sb):
+    assert COMBINED == [
+        "correctness+tests",
+        "security+operations",
+        "user-experience+scope",
+    ]
     sb.start_build("--panel", "full")
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
@@ -176,6 +180,8 @@ def test_all_combined_tens_lead_to_a_full_final_round(sb):
     assert run.code == 0, run
     assert sb.state()["outcome"] == "done"
     assert sb.state()["rounds"][-1]["panel"] == "full"
+    log = (sb.loopdir() / "rounds.jsonl").read_text().splitlines()
+    assert [json.loads(row)["panel"] for row in log] == ["full", "combined", "full"]
 
 
 def test_a_final_round_below_ten_starts_another_combined_round(sb):
@@ -239,6 +245,7 @@ def test_six_roles_a_judges_line_chose_keep_their_judges_every_round(sb):
     st = sb.state()
     assert (st["panel"], st["panel_reason"]) == (list(loop.FULL_PANEL), "Judges line")
     assert "Expected cost: 6 judge runs per round" in run.out, run
+    assert "for at most 4 rounds, from" in run.out
     assert sb.judge(full()).code == 1
     sb.change("app.py", 5, tag="r2")
     run = sb.run("brief")
@@ -341,7 +348,8 @@ def test_a_loop_that_swings_between_a_combined_ten_and_a_full_round_stalls(sb):
     assert (run.code, st["outcome"]) == (3, "stalled"), run
 
 
-def test_the_start_names_the_cost_of_the_panels(sb):
+def test_the_start_names_the_cost_of_an_explicit_combined_final_round(sb):
+    sb.on_base("CLAUDE.md", "Final round: combined\n")
     run = sb.start_build("--panel", "full")
     assert (
         "Expected cost: 6 judge runs in round 1, 3 in each round after it; at most "
@@ -352,7 +360,7 @@ def test_the_start_names_the_cost_of_the_panels(sb):
 
 
 def test_the_start_names_the_cost_of_a_full_final_round(sb):
-    run = sb.start_build("--panel", "full", "--full-final")
+    run = sb.start_build(rel="auth.py")
     assert (
         "Expected cost: 6 judge runs in round 1 and in the final round, 3 in each "
         "round between; at most 4 rounds and one final round after them, one fix "

@@ -216,6 +216,18 @@ def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     assert any(line.startswith("  [tests I2 on #22] ") for line in run.lines), run
 
 
+def test_a_stack_returns_to_the_full_panel_after_combined_tens(sb):
+    start_stack(sb)
+    assert sb.judge(tens(**{ROLE: nine_on(22)})).code == 1
+    sb.change("b.py", 5, tag="fixed")
+    run = sb.judge(dict.fromkeys(loop.COMBINED, 10))
+    assert (run.code, run.last) == (1, loop.COMBINED_FINAL), run
+    assert sb.judge(tens()).code == 0
+    rounds = sb.state()["rounds"]
+    assert [r["panel"] for r in rounds] == ["full", "combined", "full"]
+    assert rounds[-1]["final"] is True
+
+
 def test_a_stack_starts_on_its_top_branch(sb):
     path = build_stack(sb)
     sb.git("checkout", "-q", "feat/11-a")

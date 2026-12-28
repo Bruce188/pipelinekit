@@ -45,8 +45,18 @@ def test_a_full_panel_estimate_has_combined_rounds_and_a_final_round():
     first = 6 * loop.run_cost(1_000)
     middle = 3 * loop.run_cost(1_000, combined=True, first=False)
     assert loop.estimate(full, 1, 1_000) == first
-    assert loop.estimate(full, 3, 1_000) == first + 2 * middle
-    assert loop.estimate(full, 3, 1_000, full_final=True) == first + 2 * middle + first
+    assert loop.estimate(full, 3, 1_000) == first + 2 * middle + first
+    assert loop.estimate(full, 3, 1_000, full_final=False) == first + 2 * middle
+    assert loop.round_cap(full, 3, 1_000, first + middle + first) == 2
+
+
+def test_the_estimate_keeps_extra_judges_on_each_panel():
+    full = [*loop.FULL_PANEL, "codex"]
+    assert loop.plan_rounds(full, 2) == [
+        (full, True),
+        ([*loop.COMBINED, "codex"], False),
+        (full, True),
+    ]
 
 
 def test_the_round_cap_fits_the_estimate_in_the_budget():

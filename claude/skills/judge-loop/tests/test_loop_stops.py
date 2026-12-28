@@ -155,6 +155,7 @@ def test_each_round_logs_its_labels_and_cost(sb):
     assert [json.loads(x) for x in log] == [
         {
             "round": 1,
+            "panel": "single",
             "labels": {"blocker": 1, "should": 1, "nit": 1},
             "judge_tokens": "unknown",
             "fix_tokens": "unknown",
@@ -626,21 +627,26 @@ def test_an_open_loop_keeps_its_number_of_rounds(sb, budget):
 # The final round --------------------------------------------------------------
 
 
-def full_then_combined(sb, *flags):
-    sb.start_build("--panel", "full", *flags)
+def full_then_combined(sb):
+    sb.start_build("--panel", "full")
     run = sb.judge({role: result(9) for role in loop.FULL_PANEL})
     assert run.code == 1, run
     sb.change("app.py", 4, tag="fixed")
     return sb.judge({judge: result(10) for judge in loop.COMBINED})
 
 
-def test_combined_judges_at_10_end_the_loop(sb):
-    run = full_then_combined(sb)
+def test_a_loop_started_with_the_old_combined_default_keeps_it(sb):
+    sb.start_build("--panel", "full")
+    sb.set_state(full_final=False)
+    assert sb.judge({role: result(9) for role in loop.FULL_PANEL}).code == 1
+    sb.change("app.py", 4, tag="fixed")
+    run = sb.judge({judge: result(10) for judge in loop.COMBINED})
     assert run.code == 0 and run.last.startswith("Done: 10 from every judge"), run
 
 
-def test_the_full_panel_final_round_is_a_choice(sb):
-    run = full_then_combined(sb, "--full-final")
+def test_the_full_panel_final_round_is_the_default_even_at_the_round_cap(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 2\n")
+    run = full_then_combined(sb)
     assert run.code == 1 and run.last == loop.COMBINED_FINAL, run
     data = json.loads(sb.run("status", "--json").out)
     assert data["next_panel"] == "full"
@@ -658,7 +664,7 @@ def test_a_loop_started_before_the_choice_keeps_its_full_final_round(sb):
 
 
 def test_a_final_round_never_stops_early(sb):
-    full_then_combined(sb, "--full-final")
+    full_then_combined(sb)
     assert sb.state()["final"] is True
     sb.change("NOTES.md", 2, tag="note")
     run = sb.run("brief")

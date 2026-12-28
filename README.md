@@ -98,21 +98,29 @@ The installer renders it to `~/.claude/CLAUDE.md`.
 
 The template's "Plan, build, judge" section makes the judge loop the rule for
 every change that is more than a small fix (no sensitive path, and one file
-with at most ten changed lines, documentation only, or a question). A project
-sets its own terms with one of these lines, on a line of its own, in its `CLAUDE.md`:
+with at most ten changed lines, documentation only, or a question).
+
+By default, full-panel loops and stacks use six judges in round 1 and the final round.
+Three judges cover two roles each at high effort in the middle rounds, pairing
+`correctness+tests`, `security+operations` and `user-experience+scope`.
+Once all three give 10, the six judges read the work in full. A lower score
+sends the fixes back to the three pairs. Small changes that need review keep
+one general judge throughout.
+
+A project sets its own terms with one of these lines, on a line of its own, in its `CLAUDE.md`:
 
 | Line | Effect |
 |------|--------|
 | `Judge loop: off` | No loop for this project |
 | `Judge rounds: N` | The round budget of a plan, a build or a stack (4 by default; a stack at most 5) |
-| `Judge rules off: all-nits, two-dry` | Turns stop rules off; `all` turns off every rule, which also gives 5 rounds and a full final round (a `Final round:` line wins) |
+| `Judge rules off: all-nits, two-dry` | Turns off the named stop rules. `all` turns off every rule and sets the default round budget to 5 |
 | `Judge growth: N` | Stops a build whose fixes after a round add more than N lines (400 by default) |
 | `Judge budget: N` | The token budget of a loop in weighted tokens (2.5M by default) |
 | `Judges: correctness, tests` | The judges of the panel |
 | `High risk: claude/hooks/, *.lock` | Paths or globs whose change calls the Fable judge |
 | `Second family: codex` | Adds a Codex judge to every panel; the loop stops when Codex is not installed |
 | `Stacks: off` | One loop per pull request instead of stacks of pull requests |
-| `Final round: full` | A full-panel loop ends with a final round of the six roles, as with `start --full-final`; `combined` keeps the combined judges |
+| `Final round: full` | The default for full-panel loops. `Final round: combined` keeps the three paired judges for the final round. `start --full-final` restores the default for one loop |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
 | `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
@@ -150,7 +158,7 @@ skill starts them:
 |-------|-------|--------------|
 | `kit-planner` | Opus | Writes the plan of a change and fixes the judges' items in it; it reads and writes files and runs nothing |
 | `kit-builder` | Opus | Builds the judged plan on the work branch, failing test first, runs the checks, commits, and fixes the judges' items |
-| `kit-judge` | Opus | Scores a plan or a build from one angle, with win and risk; its tools are `Read`, `Grep` and `Glob` only |
+| `kit-judge` | Opus | Scores a plan or a build from one or two angles, with win and risk; its tools are `Read`, `Grep` and `Glob` only |
 | `kit-strong-judge` | Fable | The same judge on the strongest model, started only on disagreement, medium or high risk, a high-risk path or a release PR |
 | `kit-sweeper` | Opus | Lists the slips in the work for the builder to fix before the first judge round; its tools are `Read`, `Grep` and `Glob` only |
 
