@@ -12,10 +12,11 @@ checkout the session starts in for:
 - items that wait for the owner's answer, in loops not yet finished: an open
   item whose latest row in changes.md, from the last round that read for its
   role up to the last counted round (judge-loop's counting_rows), is an
-  `owner:` row (judge-loop's owner_keys), and a `Q:`
-  entry in questions.md with no reply: no `A:` line that is a real answer, no
-  `Later:` and no `Issue: #N` line (judge-loop's question_entries). A question
-  repeated in both files counts once;
+  `owner:` row (judge-loop's owner_keys), and a question in questions.md (a
+  `Q:` line, or a heading or bold line that ends in a question mark) with no
+  reply: no `A:` line that is a real answer, no `Later:` and no `Issue: #N`
+  line (judge-loop's question_entries). A question repeated in both files
+  counts once;
 - branches whose last ship round failed: a test record,
   docs/uat/<branch-slug>.json (the branch name with / as -), whose last round
   has result fail, for a branch that still exists here (every such record when
@@ -51,13 +52,15 @@ ROW = re.compile(
     r"(fixed|answered|owner): (\S.*)"
 )
 # questions.md, as judge-loop's loop_issues.py reads it; a test holds the copies
-# of NAME, ROW, UNFINISHED, MARK, Q_LINE, A_LINE, COMMENT and PENDING_ANSWER
-# equal; SETTLED_LINE is checked by behaviour only (PARITY_QUESTIONS).
-MARK = r"(?:[-*]\s+)?"
-Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
-A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+# of NAME, ROW, UNFINISHED, LIST_MARK, HEADING, Q_LINE, A_LINE, COMMENT and
+# PENDING_ANSWER equal; SETTLED_LINE and question_line are checked by behaviour
+# only (PARITY_QUESTIONS).
+LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
+HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
+Q_LINE = re.compile(r"Q[0-9]{0,3}:\s*(\S.*)")
+A_LINE = re.compile(r"A[0-9]{0,3}:\s*(\S.*)")
 SETTLED_LINE = re.compile(
-    MARK + r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]).*"
+    r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]{1,9}\b).*"
 )
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # A status left while waiting for the question tool is not the owner's reply.
@@ -252,25 +255,44 @@ def owner_items(folder, st):
     }
 
 
+def question_line(raw):
+    """(text, is a heading, is bold) of a line of questions.md, without its list
+    mark, heading marks and emphasis, as the judge loop's question_entries reads
+    it."""
+    line = re.sub("^" + LIST_MARK, "", raw.strip())
+    heading = HEADING.fullmatch(line)
+    if heading:
+        line = heading[2].strip().rstrip("#").rstrip()
+    bold = line.startswith(("**", "__"))
+    return line.replace("**", "").replace("__", "").strip(), bool(heading), bold
+
+
 def waiting_items(folder, st):
     """Count each owner item and any extra unanswered questions in this loop."""
     owners = owner_items(folder, st)
-    unmatched = Counter(owners.values())
+    # Questions lose their emphasis below, so the owner rows do here too.
+    unmatched = Counter(
+        text.replace("**", "").replace("__", "").strip() for text in owners.values()
+    )
     open_questions = []  # [question text, settled, answered]
     lines = read_text(os.path.join(folder, "questions.md")).split("\n")
     for i, raw in enumerate(lines):
         if i % CHECK_EVERY == 0:
             in_time()
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        if not raw.strip():
             continue
+        line, heading, bold = question_line(raw)
+        a, settles = A_LINE.fullmatch(line), SETTLED_LINE.fullmatch(line)
+        asks = (heading or bold) and line.endswith("?") and not (a or settles)
         if q := Q_LINE.fullmatch(line):
             open_questions.append([q[1].strip(), False, False])
+        elif asks:
+            open_questions.append([line, False, False])
         elif not open_questions:
-            continue  # text before the first Q: is no question of its own here
-        elif SETTLED_LINE.fullmatch(line):
+            continue  # text before the first question is none of its own here
+        elif settles:
             open_questions[-1][1] = True  # a Later: or Issue: line settles it
-        elif a := A_LINE.fullmatch(line):
+        elif a:
             value = " ".join(COMMENT.sub("", a[1]).split())
             replied = value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
             open_questions[-1][2] = bool(replied)  # the last A: line counts
