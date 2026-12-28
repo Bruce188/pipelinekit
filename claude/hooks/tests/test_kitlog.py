@@ -138,7 +138,9 @@ def test_a_log_that_cannot_be_moved_still_records_up_to_a_limit(
         pytest.skip("root writes into a read-only directory")
     monkeypatch.setattr(kitlog, "MAX_BYTES", 400)
     monkeypatch.setattr(kitlog, "MAX_UNROTATED", 1600)
-    assert kitlog.log("bash-guard", "block", "git.no-verify", "first")
+    # The size of a line must not depend on where the checkout is.
+    data = {"cwd": "/work"}
+    assert kitlog.log("bash-guard", "block", "git.no-verify", "first", data)
     if how == "directory in the way":
         (state / "events.jsonl.1").mkdir()
     else:
@@ -146,7 +148,7 @@ def test_a_log_that_cannot_be_moved_still_records_up_to_a_limit(
     cur = state / "events.jsonl"
     try:
         written = [
-            kitlog.log("bash-guard", "block", "git.no-verify", f"event {i}")
+            kitlog.log("bash-guard", "block", "git.no-verify", f"event {i}", data)
             for i in range(40)
         ]
     finally:
