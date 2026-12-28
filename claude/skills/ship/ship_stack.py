@@ -1008,6 +1008,14 @@ def github_of(repo, remote, guard):
 
 
 def update(args):
+    # bash-guard allows a typed push to `origin` only; this push runs where it
+    # cannot see it, so the same rule holds here.
+    if args.push and args.remote != "origin":
+        raise Stop(
+            f"--push pushes to origin only, not to {name(args.remote)}: run this "
+            "without --push, which prints the push commands; nothing was changed",
+            2,
+        )
     cwd = os.getcwd()
     rc, _, err = git("rev-parse", "--show-toplevel", cwd=cwd)
     if rc:
@@ -1075,7 +1083,7 @@ def parser():
     up.add_argument(
         "--push",
         action="store_true",
-        help="push the updated branches, never forced, after checking them",
+        help="push the updated branches to origin, never forced, after checking them",
     )
     up.add_argument(
         "--remote", default="origin", type=branch_name, help="default: origin"
