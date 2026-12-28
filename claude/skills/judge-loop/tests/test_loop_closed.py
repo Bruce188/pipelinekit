@@ -130,12 +130,26 @@ def test_a_later_item_does_not_lower_the_score(sb):
     ends(
         run,
         0,
-        "Done: 10 from every judge in 3 rounds. Next: loop.py leftovers --file, push "
-        "the branch, open its pull request, loop.py finish, then "
-        "the acceptance test.",
+        "Done: 10 from every judge in 3 rounds. Next: loop.py leftovers --file "
+        f"(later items in {REL}/followups.md), push the branch, open its pull "
+        "request, loop.py finish, then the acceptance test.",
     )
     status = json.loads(sb.run("status", "--json").out)
     assert status["later"] == 3
+
+
+def test_a_plan_at_its_budget_names_the_later_items_file(sb):
+    sb.start_plan("p1")
+    sb.set_state("plan", "p1", budget=2)
+    assert sb.judge({"general": nine("I1")}, "plan", "p1").code == 1
+    folder = sb.loopdir("plan", "p1")
+    (folder / "plan.md").write_text("# Plan\n\nstep two\n")
+    data = answer(9, improvements=["I1"], later=["L1"])
+    run = sb.judge({"general": data}, "plan", "p1")
+    ends(run, 0, "Budget used: 2 rounds")
+    assert "docs/loops/p1/plan/followups.md" in run.last
+    assert "loop.py leftovers --file" in run.last
+    assert "problem L1" in (folder / "followups.md").read_text()
 
 
 def test_a_ten_from_a_part_read_is_still_refused_in_a_closed_round(sb):

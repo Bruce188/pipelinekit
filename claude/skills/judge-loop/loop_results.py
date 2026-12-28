@@ -605,7 +605,10 @@ def after_next(st):
 
 def finish_step(st, left):
     """The steps that end a finished loop: file what is left, push, finish."""
-    step = "loop.py leftovers --file, " if left else ""
+    later = ""
+    if st.get("later"):
+        later = f" (later items in docs/loops/{st['name']}/{st['kind']}/followups.md)"
+    step = f"loop.py leftovers --file{later}, " if left else ""
     if st["kind"] == "plan":
         return f"{step}loop.py finish, then "
     return f"{step}push the branch, open its pull request, loop.py finish, then "

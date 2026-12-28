@@ -1090,6 +1090,8 @@ def report_section(loop, entries):
         lines.append(averages_line(st))
     settled = settled_text(st).strip().replace("<!--", "&lt;!--")
     lines.extend(["", settled, "", "### Follow-up issues", ""])
+    if st.get("later"):
+        lines.extend([f"See `{loop.rel}/{FOLLOWUPS}` for the later items.", ""])
     refs = [f"- #{e['issue']} {e['what']}" for e in entries if e["issue"]]
     lines.extend(refs or ["None."])
     lines.append(REPORT_END)
@@ -1273,6 +1275,8 @@ def cmd_finish(args):
             f"above {verb} for the owner, as the project's Owner decides: line asks."
         )
         owner = OWNER_AFTER
+    if st.get("later"):
+        say(f"Later items: {loop.rel}/{FOLLOWUPS}")
     say(f"Closing report: {loop.rel}/{STOP_REPORT}")
     if not issues:
         raise Exit(

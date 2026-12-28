@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from loop_closed import hide_local
-from loop_fixtures import BRANCH, nine, plan_stage
+from loop_fixtures import BRANCH, nine, plan_stage, result
 from loop_issues import LOOP_ISSUE
 
 FAKE_GH = """#!PYTHON
@@ -294,6 +294,8 @@ def test_finish_fails_on_an_approved_but_unbuilt_decision_until_it_has_an_issue(
     assert run.code == 0, run
     assert "Follow-up: #21 decision for later: question 1" in run.out
     assert sb.state()["finished"]["issues"] == [21]
+    assert "followups.md" not in run.out
+    assert "followups.md" not in (sb.loopdir() / "stop-report.md").read_text()
 
 
 def test_finish_names_a_branch_that_is_not_pushed_or_has_no_pull_request(sb):
@@ -331,6 +333,7 @@ def test_finish_refuses_an_unfinished_loop(sb):
 def test_the_closing_line_names_finish(sb):
     run = done_build(sb)
     assert "loop.py finish" in run.last, run
+    assert "followups.md" not in run.last
 
 
 # leftovers --file ----------------------------------------------------------------
@@ -627,10 +630,16 @@ def test_owner_row_filing_assigns_the_owner(sb):
 
 def test_finish_checks_the_pr_and_writes_all_five_follow_ups(sb):
     sb.start_build()
-    sb.judge({"general": nine("I1", "I2")})
-    sb.set_state(later=[later_entry()], outcome="accepted")
+    assert sb.judge({"general": nine("I1", "I2")}).code == 1
+    sb.change("app.py", 4, tag="r2")
+    data = result(9, improvements=["I1", "I2"], later=["L1"])
+    assert sb.judge({"general": data}).code == 1
+    run = sb.run("accept", "--note", "good enough")
+    later = "docs/loops/feat-1-x/build/followups.md"
+    assert run.code == 0 and later in run.last, run
+    assert "loop.py leftovers --file" in run.last
     folder = sb.loopdir()
-    (folder / "changes.md").write_text("- r1 [general I2] owner: ask the user\n")
+    (folder / "changes.md").write_text("- r2 [general I2] owner: ask the user\n")
     (folder / "questions.md").write_text("Q: where?\nQ: export?\nLater: approved\n")
     pushed_with_pr(sb, "Closes #1. See #5010")
     report = folder / "stop-report.md"
@@ -656,6 +665,7 @@ def test_finish_checks_the_pr_and_writes_all_five_follow_ups(sb):
     assert run.code == 0, run
     text = report.read_text()
     assert text.startswith("Owner's notes\n")
+    assert later in run.out and later in text
     assert all(ref in text for ref in refs)
     assert sb.state()["finished"]["issues"] == [501, 502, 503, 504, 505]
     assert sb.run("finish").code == 0

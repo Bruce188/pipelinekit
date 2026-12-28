@@ -112,9 +112,8 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers "
-        "--file, "
-        "push the branch, open its pull request, loop.py finish, then the acceptance "
-        "test."
+        f"--file (later items in docs/loops/{NAME}/build/followups.md), push the "
+        "branch, open its pull request, loop.py finish, then the acceptance test."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
