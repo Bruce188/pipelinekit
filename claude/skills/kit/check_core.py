@@ -20,6 +20,10 @@ try:  # which file a hook command runs; the installer reads commands with it too
     import hook_command
 except ImportError:
     hook_command = None
+try:  # whether an edited hook entry still runs the kit's script
+    import check_runs
+except ImportError:
+    check_runs = None
 try:  # the installer options of the repair command; update.py runs them too
     import installer_options
 except ImportError:
@@ -442,6 +446,52 @@ def drift_files(c: Check, files: dict) -> None:
         c.add("drift", "pass", f"{plural(same, 'file')} unchanged since install")
 
 
+# Why an entry that kept its "args" does not run, though its command would in a
+# shell: Claude Code looks for a program of that whole name.
+KEPT_ARGS_FIX = (
+    'an entry with "args" is started without a shell, so its command can only be '
+    'one program: remove "args", or run the repair command at the end of the report'
+)
+
+
+def edited_entry(c: Check, e: dict) -> str:
+    """How an entry the user edited still runs the kit entry e: `runs`, or
+    `around` with more around the script. Else `args` when only the "args" it
+    kept are in the way, or nothing."""
+    if not check_runs:
+        return ""
+    script, args = e.get("command") or "", as_list(e.get("args"))
+    found = set()
+    for g in as_list(as_dict(c.settings.get("hooks")).get(e.get("event"))):
+        g = as_dict(g)
+        if check_runs.same_matcher(g.get("matcher", ""), e.get("matcher") or ""):
+            for h in as_list(g.get("hooks")):
+                found.add(check_runs.runs(h, script, args))
+                if check_runs.kept_args(h, script):
+                    found.add("args")
+    return next((how for how in ("runs", "around", "args") if how in found), "")
+
+
+def drift_edited(c: Check, how: str, label: str, n: int) -> None:
+    """One line for the entries of a script that are edited and still run it."""
+    text = (
+        "a kit hook entry was edited" if n == 1 else f"{n} kit hook entries were edited"
+    )
+    many = n != 1
+    if how == "runs":
+        said = f"{text} and still {'run' if many else 'runs'} the kit's script"
+        c.add("drift", "info", f"settings.json: {said}: {label}")
+        return
+    c.add(
+        "drift",
+        "warn",
+        f"settings.json: {text}: {'they run' if many else 'it runs'} the kit's "
+        "script with more around it, which can change its input or drop its "
+        f"answer: {label}",
+        fix=REPAIR_FIX,
+    )
+
+
 def drift_settings(c: Check, kit: dict) -> None:
     if c.settings is None:
         return  # reported by the install section
@@ -457,6 +507,7 @@ def drift_settings(c: Check, kit: dict) -> None:
     # A hooks block of the wrong type is named by the install section.
     entries = [as_dict(e) for e in as_list(kit.get("hooks"))] if c.hooks_block else []
     lost = odd = 0
+    edited: dict[tuple[str, str], int] = {}
     for e in entries:
         key = (e.get("event"), e.get("matcher"), e.get("command"))
         if wiring(*key, e.get("args", [])) in wired:
@@ -474,12 +525,21 @@ def drift_settings(c: Check, kit: dict) -> None:
         ):
             odd += 1
             continue
+        how = edited_entry(c, e)
+        if how in ("runs", "around"):
+            lost -= 1
+            key = (how, f"{event} {matcher} -> {name}")
+            edited[key] = edited.get(key, 0) + 1
+            continue
         c.add(
             "drift",
             "fail",
             f"settings.json: kit hook no longer wired: "
             f"{event} {matcher} -> {' '.join([name, *args])}",
+            fix=KEPT_ARGS_FIX if how == "args" else "",
         )
+    for (how, label), n in edited.items():
+        drift_edited(c, how, label, n)
     if odd:
         c.add(
             "drift",

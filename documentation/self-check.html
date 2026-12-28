@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#what-is-checked">What is checked</a></li>
+      <li class="lvl-3"><a href="#an-edited-hook-entry">An edited hook entry</a></li>
       <li class="lvl-2"><a href="#when-a-session-starts">When a session starts</a></li>
       <li class="lvl-2"><a href="#running-it-from-a-shell">Running it from a shell</a></li>
       <li class="lvl-2"><a href="#updates">Updates</a></li>
@@ -649,7 +650,7 @@ footer {
 </tr>
 <tr>
 <td>Changes since install</td>
-<td>Each installed file, the agent files included, against the hash recorded at install time; a kit script that lost its executable bit (a <code>[warn]</code> with the <code>chmod +x</code>); the kit's hook entries and deny/ask rules in <code>settings.json</code>. <code>--quick</code> compares only the hooks and git hooks, so a skill script that changed or lost its executable bit shows in the full run only</td>
+<td>Each installed file, the agent files included, against the hash recorded at install time; a kit script that lost its executable bit (a <code>[warn]</code> with the <code>chmod +x</code>); the kit's hook entries and deny/ask rules in <code>settings.json</code> (an entry you edited that still runs the kit's script is no problem, see <a href="#an-edited-hook-entry">below</a>). <code>--quick</code> compares only the hooks and git hooks, so a skill script that changed or lost its executable bit shows in the full run only</td>
 </tr>
 <tr>
 <td>Live probe</td>
@@ -671,6 +672,33 @@ footer {
 </table>
 <p>A line is <code>[fail]</code> when a guard is missing or does the wrong thing, <code>[warn]</code> when something changed but still works (for example a skill file you edited) or a hook failed while it ran, and <code>[info]</code> for context. The report's <code>Result:</code> line says <code>healthy</code>, <code>working</code> with the number of warnings, or the number of problems. A <code>Repair:</code> line with the command that repairs the install follows it when there is a problem, or a <code>[warn]</code> or <code>[info]</code> line the installer repairs (such as a checkout ahead of the install); such a line says <code>fix: run the repair command at the end of the report</code>, so the command and the checkout path in it appear once. When there is a problem, <code>Next: run the Repair command above, then /kit again.</code> ends the report. That command repeats the choices the install was made with: <code>--git-hooks</code> or <code>--no-git-hooks</code>, as the install manifest recorded the global <code>core.hooksPath</code>, and <code>--no-serena</code> for an install without serena (a manifest that does not say goes by whether serena is installed). So it does the same with or without a terminal, and <code>/kit update</code> runs the installer with the same options. The check itself changes nothing in <code>~/.claude</code>.</p>
 <p>The report repeats a name from <code>settings.json</code> or the install manifest only when it reads as a plain name: a hook's file name, an event, a rule, a version, a branch. A path from <code>settings.json</code>, the git config or the install manifest (a hook command's file, <code>core.hooksPath</code>, the checkout) is shown the same way, once and without quotes, when it is made of letters, digits, <code>._@+=,~-</code>, <code>/</code> and single spaces, at most 120 characters; the file of a hook command is read the way a shell reads it, so quotes and what follows <code>;</code>, <code>&amp;&amp;</code> or <code>|</code> are not part of it. Anything else is counted or named as a path that cannot be shown, and not quoted, so a line that sits in one of those files cannot show up as a line of the report. Characters that draw as nothing or change how a line reads are removed. A plain name can still spell a word, so read the report as a list of names, not as advice.</p>
+<h3 id="an-edited-hook-entry">An edited hook entry</h3>
+<p>An entry in <code>settings.json</code> may start a kit hook in another way than the installer wrote it. Under the same event and matcher (<code>Write|Edit</code> is <code>Edit|Write</code>) and with the same arguments, it gives one <code>[info]</code> line that says it was edited, for example:</p>
+<table>
+<thead>
+<tr>
+<th>Entry</th>
+<th>What the report says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>python3 ~/.claude/hooks/session-check.py</code>, <code>python3 $HOME/.claude/hooks/session-check.py</code>, <code>/usr/bin/env python3 "&lt;path&gt;"</code></td>
+<td><code>[info]</code>: edited, still runs the kit's script</td>
+</tr>
+<tr>
+<td><code>python3 &lt;path&gt;; true</code>, <code>&lt;path&gt; 2&gt;/dev/null</code>, <code>&lt;path&gt; &amp;</code></td>
+<td><code>[warn]</code>: what is around the script can change its input or drop its answer, so a guard may not block</td>
+</tr>
+<tr>
+<td><code>echo &lt;path&gt;</code>, <code>false &amp;&amp; &lt;path&gt;</code>, <code>python3 -m py_compile &lt;path&gt;</code>, a comment, another script or other arguments, no entry</td>
+<td><code>[fail]</code>: <code>kit hook no longer wired</code></td>
+</tr>
+</tbody>
+</table>
+<p>The check reads the command and starts nothing. It follows <code>python3</code>, <code>env</code>, <code>exec</code>, <code>command</code>, <code>nohup</code> and <code>bash -c</code> (also <code>sh -c</code>), <code>NAME=value</code> in front, and a <code>cd</code> to a full path before the script. A command it cannot follow, such as a condition or another wrapper, counts as not running the script.</p>
+<p>An entry with <code>"args"</code> is started without a shell, so <code>~</code>, <code>$HOME</code> and a space in its <code>command</code> stay as they are: <code>"command": "python3 ~/.claude/hooks/session-check.py", "args": []</code> starts nothing. It is a <code>[fail]</code> whose fix says to remove <code>"args"</code>.</p>
+<p>Running the installer again replaces an edited entry that starts the script directly or through an interpreter in its <code>command</code>. One that starts with <code>exec</code>, <code>command</code>, <code>nohup</code>, <code>NAME=value</code> or <code>cd</code>, or names the script in <code>"args"</code>, it keeps as yours and adds its own next to it, so the hook runs twice: remove yours first.</p>
 <h2 id="when-a-session-starts">When a session starts</h2>
 <p>The <code>session-check.py</code> hook runs <code>check.py --quick</code> only on <code>startup</code>. It takes well under a second, about a second on a slow machine. On <code>resume</code> it only sends Claude a <a href="sessions.html">side session</a> note; after <code>/clear</code> or a compaction it does nothing. The hook itself looks at the <code>source</code> Claude Code sends, so an entry wired without a matcher behaves the same. A healthy install, warnings included, gives no output. With a <code>[fail]</code> you get one line with the number of problems the quick check found and no text from the report, and Claude is told the same, and that the full <code>/kit</code> report, with the live probes, can list more:</p>
 <div class="codehilite"><pre><span></span><code>pipelinekit: the quick check found 2 problems in this install. Run /kit for the report.

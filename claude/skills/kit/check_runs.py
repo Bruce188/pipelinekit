@@ -1,0 +1,238 @@
+"""Whether an edited settings.json entry still runs the kit's hook script.
+
+Part of the self-check (check.py). An entry that differs from the one the
+installer wrote is read the way Claude Code starts it: with "args" as one
+program and its arguments, without as a line `sh` reads. It counts only when
+that surely starts the kit's script with the kit's arguments: directly or
+through python3, env, exec, command, nohup or `bash -c`, after NAME=value or a
+`cd` to a full path. Anything this cannot read (a condition, another program, a
+variable set on the way) counts as not running it, so a guard that may be off
+stays a problem. Nothing is started. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import shutil
+from typing import NamedTuple
+
+PYTHON = re.compile(r"python(3(\.\d+)?)?")
+# NAME=value before a program. Not HOME and PATH: a command after it would find
+# another ~ and other programs than the ones looked up here.
+ASSIGN = re.compile(r"(?!(?:HOME|PATH)=)[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
+VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+OPERATOR = re.compile(r"&&|\|\||;;|>>|>&|>\||<&|<>|<<|[;&|<>()\n]")
+# Options of python3 that still run the script after them. Not -I and -P: the
+# hooks load modules from their own folder, which both leave out.
+PYTHON_FLAGS = re.compile(r"-[bBdEOqsSuv]+|-[WX].+")
+SHELL_COMMAND = re.compile(r"-[elux]*c")
+MAX_COMMAND = 4096  # characters; a longer command is not read
+MAX_DEPTH = 5  # programs that start another: env, exec, bash -c
+# Stands for what only the shell can fill in; no path and no argument holds it.
+UNKNOWN = "\0"
+
+
+def lookup(match: re.Match, quoted: bool) -> str:
+    """A variable's value; UNKNOWN when the shell would split or match it."""
+    name = match[1] or match[2]
+    value = os.path.expanduser("~") if name == "HOME" else os.environ.get(name, "")
+    return value if quoted or not re.search(r"[\s*?\[]", value) else UNKNOWN
+
+
+def tokens(line: str) -> list[tuple[str, str]] | None:
+    """(kind, text) of each word and operator, filled in as `sh` does it.
+
+    None for a line with an open quote.
+    """
+    out: list[tuple[str, str]] = []
+    word: str | None = None
+    quote, i = "", 0
+    while i < len(line):
+        ch, rest = line[i], line[i:]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            else:
+                word = (word or "") + ch
+        elif ch == "\\" and (not quote or rest[1:2] in ("$", "`", '"', "\\", "\n")):
+            if rest[1:2] != "\n":
+                word = (word or "") + rest[1:2]
+            i += 1
+        elif ch in ("$", "`"):
+            found = VARIABLE.match(rest)
+            word = (word or "") + (lookup(found, bool(quote)) if found else UNKNOWN)
+            i += len(found[0]) - 1 if found else 0
+        elif ch == '"' or (ch == "'" and not quote):
+            quote = "" if quote else ch
+            word = word or ""
+        elif quote:
+            word = (word or "") + ch
+        elif ch in " \t" or OPERATOR.match(rest):
+            found = OPERATOR.match(rest)
+            # the 2 of 2>file belongs to the operator
+            number = found and ch in "<>" and (word or "").isdigit()
+            if word is not None and not number:
+                out.append(("word", word))
+            word = None
+            if found:
+                out.append(("op", found[0]))
+                i += len(found[0]) - 1
+        elif ch == "#" and word is None:  # a comment ends with the line
+            i += len(rest.split("\n", 1)[0]) - 1
+        elif ch == "~" and word is None:
+            home = re.match(r"~(?=[/\s;&|<>()]|$)", rest)
+            word = os.path.expanduser("~") if home else UNKNOWN
+        else:
+            word = (word or "") + (UNKNOWN if ch in "*?[" else ch)
+        i += 1
+    if quote:
+        return None
+    return out + ([("word", word)] if word is not None else [])
+
+
+def commands(line: str) -> list[tuple[list[str], bool, str]]:
+    """(words, has a redirection, the operator after it) of each command."""
+    out: list[tuple[list[str], bool, str]] = []
+    words: list[str] = []
+    moved = target = False
+    for kind, text in [*(tokens(line) or []), ("op", "")]:
+        if kind == "word":
+            if not target:
+                words.append(text)
+            target = False
+        elif text[:1] in ("<", ">") and text:
+            moved = target = True
+        else:
+            if words or moved or text not in ("", "\n"):
+                out.append((words, moved, text))
+            words, moved, target = [], False, False
+    return out
+
+
+class Started(NamedTuple):
+    """What a command starts."""
+
+    script: str
+    args: list[str]
+    folder: str = ""  # the one a `cd` or `env -C` went to
+    around: bool = False  # a redirection or another command around it
+
+
+def of_line(line: str, depth: int) -> Started | None:
+    """What a line for `sh` starts; None when this cannot tell."""
+    if len(line) > MAX_COMMAND:
+        return None
+    parts, folder = commands(line), ""
+    for i, (words, moved, after) in enumerate(parts):
+        go = words[:1] == ["cd"] and len(words) == 2 and not moved
+        if go and after in ("&&", ";", "\n") and os.path.isabs(words[1]):
+            folder = words[1]
+            continue
+        found = of_words(words, depth, in_shell=True)
+        if found is None:
+            return None
+        more = moved or after not in ("", ";", "\n") or i + 1 < len(parts)
+        return found._replace(
+            folder=found.folder or folder, around=found.around or more
+        )
+    return None
+
+
+def of_words(words: list[str], depth: int, in_shell: bool) -> Started | None:
+    """What a program and its arguments start; None when this cannot tell."""
+    words = list(words)
+    while in_shell and words and ASSIGN.fullmatch(words[0]):
+        words.pop(0)
+    if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
+        return None
+    first, rest = words[0], words[1:]
+    name = os.path.basename(first)
+    if name == "nohup" or (in_shell and first in ("exec", "command")):
+        if not rest or rest[0].startswith("-"):
+            return None
+        return of_words(rest, depth + 1, in_shell=False)
+    if name not in ("env", "bash", "sh") and not PYTHON.fullmatch(name):
+        # A name without a slash is looked up on PATH, where no kit hook is.
+        return Started(first, rest) if "/" in first else None
+    if not shutil.which(first):
+        return None
+    if name == "env":
+        return of_env(rest, depth)
+    if name in ("bash", "sh"):
+        if len(rest) > 1 and SHELL_COMMAND.fullmatch(rest[0]):
+            return of_line(rest[1], depth + 1)
+        return None  # a kit hook is a Python file
+    while rest and rest[0].startswith("-"):
+        if rest[0] in ("-W", "-X"):
+            rest = rest[2:]
+        elif PYTHON_FLAGS.fullmatch(rest[0]):
+            rest = rest[1:]
+        else:
+            return None  # -c, -m, -V, -: not the script
+    return Started(rest[0], rest[1:]) if rest else None
+
+
+def of_env(rest: list[str], depth: int) -> Started | None:
+    """What `env` with these arguments starts."""
+    folder = ""
+    while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
+        if rest[0] == "-C" and len(rest) > 1:
+            folder, rest = rest[1], rest[2:]
+        elif rest[0] == "-u" and rest[1:2] not in (["HOME"], ["PATH"]):
+            rest = rest[2:]
+        elif rest[0] == "-S" and len(rest) > 1:
+            try:
+                rest = shlex.split(rest[1]) + rest[2:]
+            except ValueError:
+                return None
+        elif ASSIGN.fullmatch(rest[0]):
+            rest = rest[1:]
+        else:
+            return None
+    found = of_words(rest, depth + 1, in_shell=False)
+    return found and found._replace(folder=found.folder or folder)
+
+
+def runs(hook: object, script: str, args: list[str]) -> str:
+    """`runs` when the entry starts the script with these arguments, `around`
+    when a redirection or another command around it can change what the script
+    reads or what its answer does, else nothing: it does not surely start it."""
+    if not isinstance(hook, dict) or hook.get("type") != "command":
+        return ""
+    command, given = hook.get("command"), hook.get("args")
+    if not isinstance(command, str):
+        return ""
+    if "args" in hook:
+        if not isinstance(given, list) or not all(isinstance(a, str) for a in given):
+            return ""
+        found = of_words([command, *given], 0, in_shell=False)
+    elif hook.get("shell", "bash") == "bash":
+        found = of_line(command, 0)
+    else:
+        return ""
+    if found is None:
+        return ""
+    path = os.path.join(found.folder, found.script)
+    if UNKNOWN in path or not os.path.isabs(path) or found.args != args:
+        return ""
+    if os.path.realpath(path) != os.path.realpath(script):
+        return ""
+    return "around" if found.around else "runs"
+
+
+def same_matcher(one: object, other: object) -> bool:
+    """True for the same names, in any order: `Edit|Write` is `Write|Edit`."""
+    if not isinstance(one, str) or not isinstance(other, str):
+        return one == other
+    return set(one.split("|")) == set(other.split("|"))
+
+
+def kept_args(hook: object, script: str) -> bool:
+    """True for an entry whose command would run the script in a shell, but
+    that has "args", so Claude Code looks for a program of that whole name."""
+    if not isinstance(hook, dict) or "args" not in hook:
+        return False
+    line = {k: v for k, v in hook.items() if k != "args"}
+    return runs(line, script, []) != ""
