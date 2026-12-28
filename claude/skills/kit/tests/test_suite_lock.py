@@ -231,7 +231,8 @@ def test_the_suite_is_the_folders_ci_runs():
         for ln in ci.splitlines()
         if "-m pytest -q" in ln
     ]
-    assert runs == [SUITE]
+    # In parts, each folder in one of them.
+    assert sorted(folder for run in runs for folder in run) == sorted(SUITE)
 
 
 def test_the_full_run_with_workers_takes_the_lock_once(tmp_path):
@@ -240,13 +241,13 @@ def test_the_full_run_with_workers_takes_the_lock_once(tmp_path):
     fd = hold(lock)
     try:
         ((code, out),) = finish(
-            start(tmp_path, [*SUITE, "-n2"], PIPELINEKIT_TEST_LOCK_WAIT="1"), timeout=30
+            start(tmp_path, [*SUITE, "-n2"], PIPELINEKIT_TEST_LOCK_WAIT="1")
         )
     finally:
         os.close(fd)
     assert code not in (0, 5) and "waiting for the test lock" in out, out
     # Free again: the run takes it, and its own workers do not wait for it.
-    ((code, out),) = finish(start(tmp_path, [*SUITE, "-n2"]), timeout=30)
+    ((code, out),) = finish(start(tmp_path, [*SUITE, "-n2"]))
     assert code in (0, 5) and "Another full test run" not in out, out
     assert lock.read_text().startswith("pid ")
 
