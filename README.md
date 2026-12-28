@@ -80,7 +80,7 @@ asked about or failed on in the last 7 days; `check.py --days N` looks back 1 to
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 123 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 129 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a new session from a handoff
@@ -90,7 +90,7 @@ design system and the host's rules for the output come first; skip it for
 small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
-stay yours), one side session per issue, in the cloud when it can be, followed up and archived by the session
+stay yours), independent work at the same time, one side session per issue, in the cloud when it can be, followed up and archived by the session
 that started it, gardening (friction gets a fix,
 a pattern is fixed at its cause, `/garden` reports first), and the deploy CLIs.
 The installer renders it to `~/.claude/CLAUDE.md`.
@@ -349,6 +349,8 @@ python3 claude/skills/docs-writer/render.py   # renders every docs-source/*.md; 
 ```
 
 ## Tests
+
+These do not depend on each other, so run them side by side. With `pip install pytest-xdist`, `python3 -m pytest -n auto` uses every core.
 
 ```bash
 for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks

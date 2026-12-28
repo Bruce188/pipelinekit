@@ -1,4 +1,4 @@
-"""Stacks: issues that touch the same files are built as pull requests, each on
+"""Stacks: issues that name the same files are built as pull requests, each on
 the branch of the one below, and judged together in one loop."""
 
 # ruff: noqa: F403, F405
@@ -58,10 +58,11 @@ STACK_ITEMS = (
 )
 FIX_RULE = (
     "Every item names its pull request. A fix pass starts one fixer per pull "
-    "request, bottom-up and one after another: each fixes only its own pull "
-    "request's items, on that branch, and the branch is merged into the next pull "
-    "request up with ship_stack.py update <the branch above> before the next fixer "
-    "starts; never rebased or force pushed. A fix "
+    "request: each fixes only its own pull request's items, on that branch. "
+    "Fixers whose items touch different files run at the same time, each in a "
+    "worktree of its own; fixers of the same file run bottom-up and one after "
+    "another. The branches are merged up in order afterwards with ship_stack.py "
+    "update <top branch>; never rebased or force pushed. A fix "
     "that changes more than 200 lines of one file gets its own fresh fixer."
 )
 
@@ -170,7 +171,7 @@ def overlap(paths, others):
 
 
 def groups(issues):
-    """The issues that touch the same files or wait on each other, together;
+    """The issues that name the same files or wait on each other, together;
     in the order of their first issue."""
     parent = list(range(len(issues)))
 
@@ -230,7 +231,7 @@ def split(issues):
 
 def form_stacks(issues, base, stacked=True):
     """[{"base", "issues", "lines", "part"}]: one stack per group of issues that
-    touch the same files, split at the cap. Without stacks: one per issue."""
+    name the same files, split at the cap. Without stacks: one per issue."""
     if not stacked:
         return [
             {"base": base, "issues": [it], "lines": it["lines"], "part": 0}

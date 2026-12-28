@@ -251,7 +251,9 @@ FOREGROUND_RULE = (
 def test_the_builder_runs_long_commands_in_the_foreground():
     text = flat(parts("kit-builder.md")[1])
     assert (
-        "Run long commands (the test suite, a build, watching CI) " + FOREGROUND_RULE
+        "Run long commands (the test suite, a build, watching CI) "
+        + FOREGROUND_RULE
+        + " Independent ones run side by side in one call."
     ) in text
     # In a judge loop one runner runs the full suite for the wave.
     assert (

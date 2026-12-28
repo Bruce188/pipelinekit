@@ -72,7 +72,7 @@ Two switch lines, read like the others (CLAUDE.md on the base branch, the first 
 
 ## The last build round
 
-The checks of a pull request run in this order: green base, then acceptance, then review. The judge loop is the review, so a build round that would end the loop (`done`, or `budget` when the last round of the budget closes it, and T3 does not keep it open) first asks `ship.py green` whether the latest CI run on the base branch and on the head passed. When it did not, `round` exits 2 with `Refused: CI is not green: <reason>` and saves nothing: the judges' answers stay where they are. Run what its `Next:` names (`gh workflow run ci.yml --ref <branch>`, or wait for the run), then `loop.py round` again; no judge runs again. When gh could not answer, it says `Refused: CI could not be checked: <reason>` and names `gh auth status`. Without a remote, or without a CI workflow, there is no CI to ask and the round closes. `Green base: off` on the base branch switches this off with the rest of the green base check. Plan loops and the other rounds are not checked.
+The checks of a pull request count in this order: green base, then acceptance, then review. The judge loop is the review, so a build round that would end the loop (`done`, or `budget` when the last round of the budget closes it, and T3 does not keep it open) first asks `ship.py green` whether the latest CI run on the base branch and on the head passed. When it did not, `round` exits 2 with `Refused: CI is not green: <reason>` and saves nothing: the judges' answers stay where they are. Run what its `Next:` names (`gh workflow run ci.yml --ref <branch>`, or wait for the run), then `loop.py round` again; no judge runs again. When gh could not answer, it says `Refused: CI could not be checked: <reason>` and names `gh auth status`. Without a remote, or without a CI workflow, there is no CI to ask and the round closes. `Green base: off` on the base branch switches this off with the rest of the green base check. Plan loops and the other rounds are not checked.
 
 ## Prompts
 
@@ -124,7 +124,7 @@ Plan, when there is one: <loop>/plan.md. Criteria: <loop>/criteria.md. Settled, 
 
 Start: general-purpose, model opus, effort low
 Repository: <absolute root>
-You are the runner of this wave: <its branches>. Run the project's full test suite once and watch CI with one blocking command (`gh pr checks <number> --watch`, or `gh run watch <id> --exit-status`), each in the foreground with a timeout of at most 10 minutes; never sleep, poll or end your turn to wait. Change and commit nothing.
+You are the runner of this wave: <its branches>. Start both in one message: the project's full test suite, once and in parallel, and the watch of CI with one blocking command (`gh pr checks <number> --watch`, or `gh run watch <id> --exit-status`), each in the foreground with a timeout of at most 10 minutes; never sleep, poll or end your turn to wait. Change and commit nothing.
 A command that reaches the limit while the suite or CI still runs: run it once more. Still running after that: report `not finished: <branch>, <check>`.
 A branch with no pull request or CI run: report `no CI run: <branch>` and do not wait for one.
 Report each failure in one line: its branch, the test or check, the error. Nothing failed: report `all passed`.
@@ -214,7 +214,7 @@ Before round 1 `brief` prints the sweep's brief instead of the judges' (`Start: 
 
 ## Stacks
 
-Work of several issues is built and judged as stacks of pull requests by default. `Stacks: off` in the project's CLAUDE.md on its base branch, or in the user-level CLAUDE.md, gives one loop per pull request instead, each on the base branch. Before any work on a stack, read `STACKS.md` in this skill's folder whole: forming (`loop.py stacks --issues <file>`), building bottom-up, judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
+Work of several issues is built and judged as stacks of pull requests by default; a `Stacks: off` line gives one loop per pull request instead. Before any work on a stack, read `STACKS.md` in this skill's folder whole: forming (`loop.py stacks --issues <file>`), building bottom-up, judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
 
 ## Limits
 

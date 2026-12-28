@@ -1,5 +1,5 @@
 """The Sessions part of check.py: the lines of a CLAUDE.md that say where the
-issues of the repository in the current directory are built."""
+issues of the repository in the current directory are built, and how many at once."""
 
 from __future__ import annotations
 
@@ -24,12 +24,26 @@ def cloud_value(value: str) -> str | None:
     return f"not {m.group(1)}" if m else None
 
 
+def number(value: str) -> str | None:
+    return str(int(value)) if re.fullmatch(r"0?[1-9]|[1-9][0-9]", value) else None
+
+
 # Line -> (its reading, the values it takes, what holds without it).
 SETTINGS = {
     "Cloud": (
         cloud_value,
         "neither off nor not <paths>",
         "issues are built in the cloud when they can be",
+    ),
+    "Side sessions": (
+        number,
+        "not a number from 1 to 99",
+        "at most 3 at once on this computer",
+    ),
+    "Cloud sessions": (
+        number,
+        "not a number from 1 to 99",
+        "at most 8 at once in the cloud",
     ),
 }
 LINE = re.compile(rf"({'|'.join(SETTINGS)}):[ \t]*(.*?)[ \t]*", re.I)

@@ -744,7 +744,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <li><strong>Agents load at session start.</strong> After an install, start a new session so <code>kit-planner</code>, <code>kit-builder</code>, <code>kit-judge</code>, <code>kit-strong-judge</code> and <code>kit-sweeper</code> show in the agent list. Where they do not show, the skill starts general-purpose agents with the same models and the installed agent text (<code>--agents fallback</code>), and <code>loop.py start</code> says so: "fallback: the judge and the sweeper are not limited to reading by their tools".</li>
 </ul>
 <h2 id="standard-checks">Standard checks</h2>
-<p>Every pull request the <code>ship</code> skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs <code>ship.py combined</code> (see <a href="shipping.html">Shipping a pull request</a>). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its <code>CLAUDE.md</code> (or <code>.claude/CLAUDE.md</code>) on the base branch:</p>
+<p>Every pull request the <code>ship</code> skill finishes goes through three checks, which count in this order: green base, then acceptance, then review. A release also needs <code>ship.py combined</code> (see <a href="shipping.html">Shipping a pull request</a>). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its <code>CLAUDE.md</code> (or <code>.claude/CLAUDE.md</code>) on the base branch:</p>
 <ul>
 <li><code>Green base: off</code></li>
 <li><code>Acceptance test: off</code></li>

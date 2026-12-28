@@ -1117,7 +1117,7 @@ def test_the_shipping_page_says_where_an_off_line_counts():
 
 def test_the_ship_skill_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/skills/ship/SKILL.md")
-    judge = text.index("\n10. **Judge.** After the passed test, the build is judged")
+    judge = text.index("\n10. **Judge.** The build is judged")
     assert text.index("\n4. **Test.**") < text.index("\n9. **Record.**") < judge
     assert "`python3 ~/.claude/skills/judge-loop/loop.py <command>`" in text
     assert "\n- The branch's judge loop is waiting for the user." in text
@@ -1137,7 +1137,7 @@ def test_the_gate_names_start_and_abandon_with_the_judge_loop_skill():
 def test_the_template_judges_the_build_after_the_acceptance_test():
     text = repo_text("claude/CLAUDE.md.template")
     assert (
-        "- A PR you opened is yours to finish. Its checks run in this order: green"
+        "- A PR you opened is yours to finish. Its checks count in this order: green"
         " base, then acceptance, then review (the judge loop). Use the `ship` skill:"
     ) in text
     assert "user says so. Record them with `loop.py skip --reason`.\n" in text

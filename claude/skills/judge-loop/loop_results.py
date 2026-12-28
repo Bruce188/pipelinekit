@@ -483,10 +483,11 @@ def fix_next(st):
 def stack_fix_next(who, work):
     """The Next words of a stack fix pass: one fixer per pull request."""
     return (
-        f"one fixer per pull request, bottom first: check out its branch, have "
-        f"{who} {work}, then merge that branch into the next pull request up "
-        f"(python3 ~/.claude/skills/ship/ship_stack.py update <the branch above>; "
-        f"never rebase) before the next fixer starts; then {BRIEF_WAVE}."
+        "one fixer per pull request, at the same time where their items touch "
+        "different files (each in a worktree of its own), else bottom first: check "
+        f"out its branch, have {who} {work}; then merge up in order (python3 "
+        "~/.claude/skills/ship/ship_stack.py update <top branch>; never rebase); "
+        f"then {BRIEF_WAVE}."
     )
 
 

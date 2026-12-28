@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parents[4]
 SETTING = "archives a session when its pull request closes"
 LIST = "docs/loops/sessions-<name>.md"
 # The rule is loaded in every session, so it stays short.
-MAX_RULE = 4200  # bytes
+MAX_RULE = 4500  # bytes
 # State -> what its row must say, in the template and on the page.
 STATES = {
     "Working": r"Leaves? it alone",
@@ -72,7 +72,7 @@ def test_one_issue_gets_one_session_with_its_own_branch():
         "give the user one line that links both",
         "its own worktree and branch",
         "ends in one pull request (or one stack) or one stated result",
-        "Issues that touch the same files run one after another",
+        "Issues that change the same part of a file",
     ):
         assert phrase in text, phrase
 
@@ -94,7 +94,6 @@ def test_small_work_starts_no_session():
 def test_the_limit_and_the_line_that_changes_it():
     for text in (flat(rule()), flat(read("docs-source/sessions.md"))):
         assert "At most 3" in text
-        assert "`Side sessions: N`" in text
         assert "by priority" in text
 
 

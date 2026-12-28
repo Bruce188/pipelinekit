@@ -87,7 +87,7 @@ The `judge-loop` skill plans and builds a change on Opus and has fresh Opus judg
 
 ## Standard checks
 
-Every pull request the `ship` skill finishes goes through three checks, in this order: green base, then acceptance, then review. A release also needs `ship.py combined` (see [Shipping a pull request](shipping.html)). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its `CLAUDE.md` (or `.claude/CLAUDE.md`) on the base branch:
+Every pull request the `ship` skill finishes goes through three checks, which count in this order: green base, then acceptance, then review. A release also needs `ship.py combined` (see [Shipping a pull request](shipping.html)). They come with the install and stay on after a reinstall; there is no setting for them. A project switches one off with a line of its own in its `CLAUDE.md` (or `.claude/CLAUDE.md`) on the base branch:
 
 - `Green base: off`
 - `Acceptance test: off`

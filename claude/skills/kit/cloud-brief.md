@@ -17,7 +17,7 @@ Issue: <number, title and link>
 Start from: `git fetch origin <branch>`, then the commit <full commit id> of `<branch>`
 New branch: `<type>/<issue#>-<slug>`
 Files: <where the change belongs, and what to read first>
-Checks: <each command to run before the last push, and the failures that were there before>
+Checks: <each command to run before the last push, and the failures that were there before>; run independent ones side by side and a test suite on every core
 Commits: <the commit rules of the project and the user: form, language, sign-offs, what never to commit>
 
 Done when:

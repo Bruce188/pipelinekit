@@ -14,20 +14,23 @@ When you ask for a piece of work, Claude finds or creates the issue, starts one 
 
 - The session has its own branch, and on your computer its own worktree. It ends in one pull request, one stack of pull requests or one stated result.
 - A quick question is answered where you asked it. The main session does a small fix itself, and any work you ask it to do there.
-- Issues that touch the same files run one after another, or as one stack in one session.
+- Issues that change the same part of a file, or the same generated file, run one after another, or as one stack in one session, and one line says why. All others are built at the same time, also when they touch the same file, and merged in order.
 - A side session builds its own issue and starts no sessions.
 
 You can also keep a session for ongoing discussion. It writes issues and records decisions in the project's files, and builds nothing.
 
 ### How many run at once
 
-At most 3 side sessions run at once. Each one counts until it is archived. The other issues wait in the list, by priority, and the next one starts when a place is free. To set another number, put this on a line of its own in the project's `CLAUDE.md`:
+At most 3 sessions on your computer and 8 in the cloud run at once. The first limit keeps your computer usable; the second keeps an eye on the usage allowance all sessions share. With under a quarter of that allowance left, Claude starts no new cloud session until it resets.
+
+Each session counts until it is archived. The other issues wait in the list, by priority, and the next one starts when a place is free. To set other numbers, use `Side sessions: N` for your computer and `Cloud sessions: N` for the cloud, from 1 to 99, each on a line of its own in the project's `CLAUDE.md`:
 
 ```text
-Side sessions: 5
+Side sessions: 2
+Cloud sessions: 12
 ```
 
-The line has the form `Side sessions: N`.
+`/kit` shows both numbers.
 
 ## Where an issue is built
 
