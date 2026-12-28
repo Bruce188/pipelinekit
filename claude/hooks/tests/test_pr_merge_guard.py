@@ -270,10 +270,10 @@ def test_gh_failing_lets_the_push_through_and_says_so(
     rc, out = push(capsys, [ref(b, repo.top) for b in branches])
     assert rc == 0
     assert said in out
-    # gh fails the same way for every branch: asked once, one line names all
+    # Ask for every branch and group identical failures on one line.
     assert out.count("check skipped") == 1
     assert "(feat/base, feat/other, feat/third not checked)" in out
-    assert len(repo.calls()) == 1
+    assert len(repo.calls()) == len(branches)
     assert [(e["kind"], e["rule"]) for e in repo.events()] == [
         ("error", "pre-push.pr-check-skipped")
     ]
@@ -292,6 +292,15 @@ def test_control_characters_from_gh_are_not_printed_or_logged(repo, capsys):
         assert bad not in out
         assert bad not in "".join(e["reason"] for e in repo.events())
     assert "\\u001b" not in logged
+
+
+def test_a_failed_lookup_does_not_hide_a_later_hit(repo, capsys):
+    repo.mode("fail:feat/other")
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/other", repo.top), ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    assert "(feat/other not checked)" in out and "the push goes on" not in out
+    assert "#7" in out and "[pre-push.pr-merged-by-push]" in out
 
 
 def test_a_hit_still_refuses_when_a_later_branch_cannot_be_checked(repo, capsys):
