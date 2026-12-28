@@ -19,6 +19,9 @@ import pytest
 SHIP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SHIP_DIR))
 import ship_stack  # noqa: E402
+import ship_stack_merge  # noqa: E402
+import ship_stack_push  # noqa: E402
+import ship_stack_read  # noqa: E402
 
 COMMIT_MSG = SHIP_DIR.parents[1] / "git-hooks" / "commit-msg"
 URL = "git@github.com:acme/widgets.git"
@@ -299,7 +302,7 @@ def test_the_walk_stops_at_the_head_of_a_release_pull_request(st, capsys):
     ],
 )
 def test_long_lived_branches_end_the_walk(branch, default, want):
-    assert ship_stack.long_lived(branch, default) is want
+    assert ship_stack_read.long_lived(branch, default) is want
 
 
 def test_a_long_lived_top_is_refused(st, capsys):
@@ -396,13 +399,13 @@ def test_a_pull_request_whose_head_is_not_the_branch_asked_for_is_refused(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.find_pr
+    real = ship_stack_read.find_pr
 
     def other(branch, repo):
         found = real(branch, repo)
         return dict(found, head="feat/x") if branch == "feat/b" else found
 
-    monkeypatch.setattr(ship_stack, "find_pr", other)
+    monkeypatch.setattr(ship_stack_read, "find_pr", other)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -414,13 +417,13 @@ def test_a_base_changed_on_github_since_the_order_was_read_stops(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.pr_by_number
+    real = ship_stack_merge.pr_by_number
 
     def moved(number, repo):
         found = real(number, repo)
         return dict(found, base="feat/z") if number == 1 else found
 
-    monkeypatch.setattr(ship_stack, "pr_by_number", moved)
+    monkeypatch.setattr(ship_stack_merge, "pr_by_number", moved)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -528,14 +531,14 @@ def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monke
     wt = st.tmp / "wt-b"
     git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
     b_before = st.sha("feat/b")
-    real = ship_stack.pr_by_number
+    real = ship_stack_merge.pr_by_number
 
     def switch(number, repo):
         if number == 2:
             git(wt, "switch", "-q", "--detach")
         return real(number, repo)
 
-    monkeypatch.setattr(ship_stack, "pr_by_number", switch)
+    monkeypatch.setattr(ship_stack_merge, "pr_by_number", switch)
     rc, out = update(capsys, "feat/c")
     assert rc == 1
     assert "no longer has feat/b checked out" in out
@@ -588,7 +591,7 @@ def test_a_branch_behind_its_remote_branch_is_refused(st, capsys):
 def test_push_is_plain_never_forced(st, capsys, monkeypatch):
     st.fix_on_main()
     calls = []
-    real = ship_stack.run
+    real = ship_stack_push.run
 
     def spy(cmd, *a, **kw):
         if cmd[:2] == ["git", "push"] and not calls:
@@ -598,7 +601,7 @@ def test_push_is_plain_never_forced(st, capsys, monkeypatch):
         return real(cmd, *a, **kw)
 
     gh_before = []
-    monkeypatch.setattr(ship_stack, "run", spy)
+    monkeypatch.setattr(ship_stack_push, "run", spy)
     rc, out = update(capsys, "feat/c", "--push")
     assert rc == 0, out
     assert calls == [["git", "push", "origin", b] for b in STACK]
@@ -614,14 +617,14 @@ def test_push_goes_to_origin_only(st, capsys, monkeypatch):
     git(st.work, "remote", "rename", "origin", "upstream")
     refs, before = st.refs(), st.pushed()
     pushes = []
-    real = ship_stack.run
+    real = ship_stack_push.run
 
     def spy(cmd, *a, **kw):
         if cmd[:2] == ["git", "push"]:
             pushes.append(list(cmd))
         return real(cmd, *a, **kw)
 
-    monkeypatch.setattr(ship_stack, "run", spy)
+    monkeypatch.setattr(ship_stack_push, "run", spy)
     rc, out = update(capsys, "feat/c", "--push", "--remote", "upstream")
     assert rc == 2
     assert "pushes to origin only" in out
@@ -806,7 +809,7 @@ def test_a_chain_that_cannot_be_a_stack_is_refused(st, capsys, first, said):
 
 
 def test_a_stack_deeper_than_the_limit_is_refused(st, capsys, monkeypatch):
-    monkeypatch.setattr(ship_stack, "DEPTH", 1)
+    monkeypatch.setattr(ship_stack_read, "DEPTH", 1)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
