@@ -58,7 +58,8 @@ def next_text(loop):
 
 def status_data(loop):
     st = loop.st
-    saved = saved_roles(loop)
+    meta = saved_meta(loop)
+    saved = list(meta)
     pending = st["pending"]
     return {
         "kind": loop.kind,
@@ -103,7 +104,7 @@ def status_data(loop):
             if it["settled"] and not it["settled"]["raised_again"]
         ],
         "next": qualify_next(next_text(loop)),
-        "cost": cost_data(st),
+        "cost": cost_data(st, meta),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
@@ -147,7 +148,7 @@ def cmd_status(args):
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
-            say(cost_line(st))
+            say(cost_line(st, cost=data["cost"]))
         if st.get("sweep"):
             say(sweep_text(st))
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
@@ -280,7 +281,11 @@ def cmd_resume(args):
             "--tokens N, the weighted tokens the user adds.",
         )
     left = st["budget"] - len(st["rounds"])
-    if st["outcome"] != "spent" and left <= 0 and args.rounds is None:
+    if (
+        left <= 0
+        and args.rounds is None
+        and not (st["outcome"] == "spent" and st.get("final"))
+    ):
         raise Exit(
             2,
             "Refused: no round is left. Next: the same command with --rounds N (1 to "
@@ -725,7 +730,7 @@ CAUSE_HELP = "the cause you found, in a few words"
 OK_HELP = "only after the user said yes"
 BASE_HELP = "the branch the work is compared with"
 TOP_HELP = (
-    "The judge loop helper: keeps the state of a plan or build loop and says what "
+    "The judge loop helper: keeps the state of a plan, build or job and says what "
     'comes next. Every run ends on one line, "<Word>: <what happened>. Next: '
     '<command, or who acts>.". Exit codes: 0 done or go on; 1 another round is '
     "needed: fix first when the line says Fix; 2 refused or could not run; 3 stop, "
@@ -733,7 +738,7 @@ TOP_HELP = (
 )
 
 DESCRIPTIONS = {
-    "start": "Start a judge loop for a plan or a build.",
+    "start": "Start judging a plan, a build or a standalone job.",
     "brief": "Brief the judges of the next round.",
     "save": "Check and store one judge's answer.",
     "round": "Count the saved results of the round.",

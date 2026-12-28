@@ -599,10 +599,10 @@ def stack_fields_ok(st):
 
 
 def budget_fields_ok(st):
-    """The token budget: optional, but a loop stopped at it has one."""
+    """Only older plan and build loops can lack a token budget."""
     budget = st.get("token_budget")
     if budget is None:
-        return st.get("outcome") != "spent"
+        return st.get("outcome") != "spent" and st.get("kind") != "job"
     return (
         isinstance(budget, dict)
         and set(budget) == {"limit", "input"}
@@ -852,6 +852,11 @@ class Loop:
         # too big to save can put it back: ("mkdir", path, None), ("write",
         # path, old bytes or None) and ("move", from, to)
         self.undo = []
+
+    def work_file(self, n=None):
+        """A plan or standalone input, live or as briefed for round n."""
+        stem = "input" if self.kind == "job" else "plan"
+        return f"{stem}.r{n}.md" if n else f"{stem}.md"
 
     def path(self, sub=""):
         rel = f"{self.rel}/{sub}" if sub else self.rel
@@ -1135,7 +1140,7 @@ def pick(ctx, args, command):
         if ctx.branch and lp.kind == "build" and seen[lp]["branch"] == ctx.branch
     ]
     if own:
-        found = [lp for lp in found if lp.kind == "plan" or lp in own]
+        found = [lp for lp in found if lp.kind != "build" or lp in own]
     unfinished = [lp for lp in found if seen[lp]["outcome"] in UNFINISHED]
     loop = None
     if len(unfinished) == 1:

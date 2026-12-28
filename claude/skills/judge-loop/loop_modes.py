@@ -59,12 +59,17 @@ def briefed_roles(st):
 
 def saved_roles(loop):
     """The roles whose result for the pending round is saved."""
+    return list(saved_meta(loop))
+
+
+def saved_meta(loop):
+    """Metadata of the results saved for the pending work, in panel order."""
     st = loop.st
     pending = st["pending"]
     if not pending:
-        return []
+        return {}
     n, briefed = pending["round"], work_id(pending)
-    out = []
+    out = {}
     for role in briefed_roles(st):
         meta = read_meta(loop, n, role)
         ok = (
@@ -74,7 +79,7 @@ def saved_roles(loop):
             and meta.get("read") in READS
         )
         if ok and os.path.lexists(loop.path(f"judge/r{n}_{role}.json")):
-            out.append(role)
+            out[role] = meta
     return out
 
 
@@ -91,7 +96,7 @@ def last_counted(st, role):
 
 def same_work(kind, rnd, work):
     """True when a counted round judged this work."""
-    if kind == "plan":
+    if kind != "build":
         return rnd["plan_sha256"] == work.get("sha256")
     return rnd["commit"] == work.get("commit") and rnd["base_sha"] == work.get(
         "base_sha"

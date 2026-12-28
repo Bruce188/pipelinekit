@@ -318,12 +318,11 @@ def write_delta(loop, role, n, base=None):
         kinds = cut_kinds(hunks, bool(st.get("final")), DELTA_WHERE)
         data = kinds.get(hunks_kind(role), kinds["code"])
     else:
-        old = loop.text(f"plan.r{m}.md").splitlines(keepends=True)
-        new = loop.text("plan.md").splitlines(keepends=True)
+        before, after = loop.work_file(m), loop.work_file()
+        old = loop.text(before).splitlines(keepends=True)
+        new = loop.text(after).splitlines(keepends=True)
         data = cut_diff(
-            "".join(difflib.unified_diff(old, new, f"plan.r{m}.md", "plan.md")).encode(
-                "utf-8"
-            )
+            "".join(difflib.unified_diff(old, new, before, after)).encode("utf-8")
         )
     loop.write(f"judge/r{n}_{role}.delta.diff", data)
 

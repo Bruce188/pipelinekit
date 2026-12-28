@@ -233,6 +233,9 @@ def test_the_brief_stops_at_the_budget(sb):
     assert run.code == 3, run
     assert sb.state()["outcome"] == "spent"
     assert "Cost so far: 100k of 120k weighted tokens (1 judge run)" in run.lines
+    assert "Averages: round 1 9.0" in run.lines
+    assert "Judges below 10: general 9" in run.lines
+    assert "[general I1] problem I1" in run.out
     assert run.last.startswith("STOP: the token budget is reached: 100k of 120k")
 
 
@@ -430,6 +433,8 @@ def repo_text(rel):
 def test_the_skill_describes_the_budget():
     text = repo_text("claude/skills/judge-loop/SKILL.md")
     for words in (
+        "start job --name",
+        "--input",
         "Judge budget:",
         "2.5M weighted tokens",
         "5 x output + fresh input + 0.1 x cache read",
@@ -450,4 +455,6 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
+    for path in ("docs-source/skills.md", "documentation/skills.html"):
+        assert "start job --name" in repo_text(path)
     assert "Judge budget" in repo_text("CHANGELOG.md")

@@ -50,29 +50,31 @@ def round_cost(judges, tokens_in, first) -> int:
     return sum(run_cost(tokens_in, is_combined(j), first) for j in judges)
 
 
-def plan_rounds(panel, n, full_final=False):
+def plan_rounds(panel, n, full_final=False, reason=""):
     """[(judges, first read)] of a loop of n rounds: a full panel runs the
     combined judges after round 1, and with full_final a final round of all
     six after them."""
     panel = list(panel)
     if n < 1:
         return []
-    if set(panel) == set(FULL_PANEL) and n > 1:
+    st = {"panel": panel, "panel_reason": reason}
+    if combines(st) and n > 1:
         last = [(panel, True)] if full_final else []
-        return [(panel, True)] + [(list(COMBINED), False)] * (n - 1) + last
+        later = list(COMBINED) + extras(st)
+        return [(panel, True)] + [(later, False)] * (n - 1) + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 
-def estimate(panel, n, tokens_in, full_final=False) -> int:
-    rounds = plan_rounds(panel, n, full_final)
+def estimate(panel, n, tokens_in, full_final=False, reason="") -> int:
+    rounds = plan_rounds(panel, n, full_final, reason)
     return sum(round_cost(j, tokens_in, first) for j, first in rounds)
 
 
-def round_cap(panel, rounds, tokens_in, limit, full_final=False) -> int:
+def round_cap(panel, rounds, tokens_in, limit, full_final=False, reason="") -> int:
     """The most rounds, up to `rounds`, whose estimate fits in `limit`; 0: none."""
     cap = 0
     for n in range(1, rounds + 1):
-        if estimate(panel, n, tokens_in, full_final) > limit:
+        if estimate(panel, n, tokens_in, full_final, reason) > limit:
             break
         cap = n
     return cap
@@ -178,13 +180,13 @@ def start_budget(switches):
     return UNCAPPED_BUDGET if "round-cap" in rules_off(switches) else DEFAULT_BUDGET
 
 
-def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):
+def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False, reason=""):
     """The round cap and the token budget of a new loop: the most rounds, up to
     `rounds`, whose estimate fits. A budget that holds no round is a question
     for the user, or refused when it is the user's own --tokens."""
     tokens_in = nbytes // BYTES_PER_TOKEN
     limit, source = token_limit(switches, given)
-    cap = round_cap(panel, rounds, tokens_in, limit, full_final)
+    cap = round_cap(panel, rounds, tokens_in, limit, full_final, reason)
     if not cap:
         one = estimate(panel, 1, tokens_in, full_final)
         need = limit_text(-(-one // (100 * KB)) * 100 * KB)
@@ -203,10 +205,17 @@ def fit_rounds(panel, rounds, nbytes, switches, given, full_final=False):
             "token budget); with their yes, the same command with --tokens N, at "
             f"least {need}.",
         )
-    return {"limit": limit, "input": tokens_in, "cap": cap, "source": source}
+    return {
+        "limit": limit,
+        "input": tokens_in,
+        "cap": cap,
+        "source": source,
+        "cost": estimate(panel, cap, tokens_in, full_final, reason),
+        "final": len(plan_rounds(panel, cap, full_final, reason)) > cap,
+    }
 
 
-def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
+def fit_lines(fit, rounds, nbytes, assumed):
     """The lines of start about the round cap, the budget and the estimate."""
     cap = fit["cap"]
     lines = []
@@ -218,13 +227,10 @@ def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=False):
     lines.append(
         f"Token budget: {limit_text(fit['limit'])} weighted tokens ({fit['source']})"
     )
-    final = ""
-    if len(plan_rounds(panel, cap, full_final)) > cap:
-        final = " and the final round"
+    final = " and the final round" if fit["final"] else ""
     note = " (a plan not written yet, assumed)" if assumed else ""
-    cost = estimate(panel, cap, fit["input"], full_final)
     lines.append(
-        f"Estimate: about {amount_text(cost)} weighted "
+        f"Estimate: about {amount_text(fit['cost'])} weighted "
         f"tokens ({FORMULA}) for at most {count(cap, 'round')}{final}, from "
         f"{bytes_text(nbytes)} of input{note}"
     )
@@ -295,28 +301,37 @@ def round_first(st, rnd):
     return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
 
 
-def spent(st):
+def spent(st, saved=None):
     """(weighted tokens so far, judge runs, runs estimated): what each judge's
     save --tokens gave, the estimate where none was given."""
     tokens_in = st["token_budget"]["input"]
-    total = runs = guessed = 0
+    runs = []
     for rnd in st["rounds"]:
         given = rnd.get("tokens") or {}
         first = round_first(st, rnd)
-        for judge in readers(rnd):
-            runs += 1
-            if judge in given:
-                total += given[judge]
-            else:
-                guessed += 1
-                total += run_cost(tokens_in, is_combined(judge), first)
-    return total, runs, guessed
+        runs.extend((judge, given.get(judge), first) for judge in readers(rnd))
+    # Status also counts saved answers until round moves them into history.
+    if saved:
+        first = not st["rounds"] or bool(st.get("final"))
+        runs.extend((j, meta.get("tokens"), first) for j, meta in saved.items())
+    total = guessed = 0
+    for judge, tokens, first in runs:
+        if tokens_ok(tokens, False):
+            total += tokens
+        else:
+            guessed += 1
+            total += run_cost(tokens_in, is_combined(judge), first)
+    return total, len(runs), guessed
 
 
-def next_cost(st):
-    """The estimate of the next round, or of the one briefed."""
+def next_cost(st, saved=()):
+    """The estimate of the next round, or the runs left in the one briefed."""
     first = not st["rounds"] or bool(st.get("final"))
-    return round_cost(round_judges(st), st["token_budget"]["input"], first)
+    modes = st["pending"].get("modes", {})
+    judges = [
+        j for j in round_judges(st) if j not in saved and modes.get(j) != "skipped"
+    ]
+    return round_cost(judges, st["token_budget"]["input"], first)
 
 
 def over_budget(st):
@@ -327,16 +342,18 @@ def over_budget(st):
     return spent(st)[0] + next_cost(st) > budget["limit"]
 
 
-def cost_line(st, ahead=True):
-    total, runs, guessed = spent(st)
-    limit = limit_text(st["token_budget"]["limit"])
+def cost_line(st, ahead=True, cost=None):
+    cost = cost or cost_data(st)
+    total, runs, guessed = cost["spent"], cost["runs"], cost["estimated"]
+    limit = limit_text(cost["budget"])
     text = (
         f"Cost so far: {amount_text(total)} of {limit} weighted tokens "
         f"({count(runs, 'judge run')}"
     )
     text += f", {guessed} estimated)" if guessed else ")"
-    if ahead and st["outcome"] in ("open", "spent"):
-        text += f"; the next round about {amount_text(next_cost(st))}"
+    if ahead and cost["next_round"]:
+        what = "the rest of this round" if st["pending"] else "the next round"
+        text += f"; {what} about {amount_text(cost['next_round'])}"
     steps = (st.get("sweep") or {}).get("steps", [])
     swept = sum(step.get("tokens") or 0 for step in steps)
     if swept:
@@ -344,36 +361,43 @@ def cost_line(st, ahead=True):
     return text
 
 
-def cost_data(st):
+def cost_data(st, saved=None):
     """The cost of status --json; None for a loop without a token budget."""
     if not st.get("token_budget"):
         return None
-    total, runs, guessed = spent(st)
+    total, runs, guessed = spent(st, saved)
     ahead = st["outcome"] in ("open", "spent")
     return {
         "spent": total,
         "budget": st["token_budget"]["limit"],
         "runs": runs,
         "estimated": guessed,
-        "next_round": next_cost(st) if ahead else None,
+        "next_round": next_cost(st, saved or ()) if ahead else None,
     }
 
 
 def spent_line(st):
     total = spent(st)[0]
+    rounds = (
+        " --rounds N"
+        if len(st["rounds"]) >= st["budget"] and not st.get("final")
+        else ""
+    )
     return (
         f"STOP: the token budget is reached: {amount_text(total)} of "
         f"{limit_text(st['token_budget']['limit'])} weighted tokens used, and the next "
         f"round (about {amount_text(next_cost(st))}) would pass it. Next: ask the user "
         "whether to spend more (the skill's options for the token budget); then "
-        "loop.py resume --tokens N, accept or abandon."
+        f"loop.py resume --tokens N{rounds}, accept or abandon."
     )
 
 
 def stop_at_budget(loop):
-    """Stop an open loop whose next round would pass its token budget."""
+    """Ask before spending more, even when the fitted round cap also ran out."""
     st = loop.st
-    if st["outcome"] != "open" or not over_budget(st):
+    if st["outcome"] not in ("open", "budget", "blocked", "ask") or stop_now(st):
+        return False
+    if not over_budget(st):
         return False
     st["outcome"] = "spent"
     return True
