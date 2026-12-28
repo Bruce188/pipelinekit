@@ -11,7 +11,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from itertools import pairwise
 
 from check_base import *
 from check_events import *
@@ -196,7 +195,7 @@ def check_serena(c: Check) -> None:
     args = as_dict(servers.get("serena")).get("args")
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         return
-    if ("--agent-interface", "tools") in pairwise(args):
+    if any(args[i:i + 2] == ["--agent-interface", "tools"] for i in range(len(args))):
         return
     c.add(
         "install",
