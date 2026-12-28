@@ -242,6 +242,7 @@ def check_install(c: Check) -> None:
                 "install",
                 "fail",
                 f"hook helper missing: {h} ({HELPER_LOSS[h]})",
+                fix=REPAIR_FIX,
             )
     for g in GIT_HOOKS:
         check_script(c, "git hook", f"git-hooks/{g}")
@@ -905,6 +906,13 @@ def probe(c: Check) -> None:
                     f.write(text)
                 rc, _, err = run(["git", "add", "-f", name], env=env, cwd=repo)
                 step = "add"
+            # Git supplies GITHEAD_<id> before MERGE_HEAD exists. The size
+            # check reads its tree, so the staged tree can stand in for it.
+            if rc == 0 and name == PROBE_BIG and "pre-merge-commit" in staged:
+                step = "write-tree"
+                rc, tree, err = run(["git", step], env=env, cwd=repo)
+                if rc == 0:
+                    env[f"GITHEAD_{tree.strip()}"] = "incoming"
             if rc != 0:
                 why = (err.strip().splitlines() or ["no message"])[0]
                 c.add(
