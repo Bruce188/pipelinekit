@@ -122,8 +122,13 @@ def own_commits(repo, head, base_tip):
     args = ["rev-list", "--count", "--no-merges", local, f"^{base_tip}"]
     if tracking:
         args.append(f"^{tracking}")
-    rc, out, _ = git(*args, cwd=repo.cwd)
-    return int(out) if rc == 0 and out.isdigit() else 1
+    rc, out, err = git(*args, cwd=repo.cwd)
+    if rc or not out.isdigit():
+        raise Stop(
+            f"git could not count the commits of {name(head)}: {why(err, rc)}; "
+            "nothing was changed"
+        )
+    return int(out)
 
 
 def preflight(repo, pairs, trees):
