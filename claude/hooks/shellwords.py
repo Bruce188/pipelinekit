@@ -33,6 +33,8 @@ PRIVATE = re.compile("[\ue000-\ue0ff]")
 PUNCT = set("();<>|&\n")
 SEPS = set(";&|\n()")
 WORD_END = set(" \t\r\n;&|()<>")
+# A file descriptor touches its redirect. <(...) and >(...) are substitutions.
+IO_NUMBER = re.compile(r"[0-9]+(?=[<>](?!\())")
 # A word the shell may still replace with file names: an unquoted wildcard,
 # bracket expression or extglob. `$*`, `$?` and a lone `[` are not.
 GLOBBED = re.compile(r"(?<!\$)[*?]|\[.*\]|(?<!\$)[@!+]" + MASK["("])
@@ -263,6 +265,13 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
         elif not dq and c == "#" and (not out or out[-1][-1:] in WORD_END):
             end = cmd.find("\n", i)
             i = n if end < 0 else end
+        elif (
+            not dq
+            and (not out or out[-1][-1:] in WORD_END)
+            and (fd := IO_NUMBER.match(cmd, i))
+        ):
+            out.append(" ")  # keep adjacent operators separate for shlex
+            i = fd.end()
         elif not dq and c == "(" and out and out[-1] in ("@", "!", "+", "*", "?"):
             end = closing(cmd, i + 1)  # an extglob such as @(...)
             subs.append(cmd[i + 1 : end])
@@ -356,10 +365,10 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 pipe = []
             if t == "((":
                 seg = [t]  # an arithmetic command
-        elif skip:
-            skip = False
         elif ops:  # a redirection: drop it and its target
             skip = True
+        elif skip:
+            skip = False
         else:
             for w in braces(t, budget):
                 if w:  # an unquoted word a brace list leaves empty is dropped
