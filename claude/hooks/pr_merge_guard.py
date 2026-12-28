@@ -250,6 +250,23 @@ def skipped(why: str, logged: bool = True, goes_on: bool = True) -> int:
     return 0
 
 
+def rewritten(remote: str, url: str) -> bool:
+    """Git passes the expanded URL to pre-push. Compare it with the raw setting."""
+    for key in ("pushurl", "url"):
+        p = subprocess.run(
+            ["git", "config", "--get-all", f"remote.{remote}.{key}"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SSH_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if p.returncode == 0:
+            return url not in p.stdout.splitlines()
+    return False
+
+
 def check(argv: list[str], stdin: str) -> int:
     url = argv[1] if len(argv) > 1 else ""
     remote = argv[0] if argv and argv[0] != url else ""
@@ -257,6 +274,8 @@ def check(argv: list[str], stdin: str) -> int:
     if not refs:
         return 0
     repo, note = resolve(url, os.environ.get("GH_HOST", ""))
+    if not repo and remote and rewritten(remote, url):
+        note = f"remote {plain(remote)} was rewritten outside GitHub (url.*.insteadOf)"
     if note:
         return skipped(note, logged=False)
     if not repo:
