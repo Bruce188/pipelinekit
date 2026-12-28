@@ -582,6 +582,11 @@ ABANDONED = (
 
 
 def blocked_line(st):
+    if stack_at_limit(st):
+        return (
+            f"STOP: the stack has used all {STACK_BUDGET} rounds. Next: ask the user, "
+            "then loop.py accept or abandon."
+        )
     stop = stop_now(st)
     if not stop:
         return BLOCKED

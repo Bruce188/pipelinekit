@@ -15,8 +15,6 @@ from loop_inputs import *
 # a judge's input stays bounded. Past it the stack splits: the part above is
 # based on the top branch of the part below.
 STACK_MAX_LINES = 2500
-# A stack loop runs at most this many rounds, whatever Judge rounds says.
-STACK_BUDGET = 5
 MAX_STACK_FILE = 256 * KB
 MAX_PATHS = 200
 TYPES = (
@@ -289,8 +287,9 @@ def cmd_stacks(args):
     raise Exit(
         0,
         f"{planned} Next: build each stack bottom-up, one draft pull request per "
-        "issue against the branch below it; once a stack is built, loop.py start "
-        "build --stack <stack file> on its top branch.",
+        "issue against the branch below it. Once every pull request is built and "
+        "self-reviewed, run loop.py start build --stack <stack file> on its top "
+        "branch.",
     )
 
 

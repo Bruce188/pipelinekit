@@ -50,29 +50,33 @@ def round_cost(judges, tokens_in, first) -> int:
     return sum(run_cost(tokens_in, is_combined(j), first) for j in judges)
 
 
-def plan_rounds(panel, n, full_final=True):
+def plan_rounds(panel, n, full_final=True, stack=False):
     """Budget for n rounds and a full final read after the combined rounds.
-    False keeps the combined judges at the end. None keeps a fixed panel."""
+    False keeps the combined judges at the end. None keeps a fixed panel.
+    In a stack the final read uses the last of the n rounds."""
     panel = list(panel)
     if n < 1:
         return []
     if n > 1 and full_final is not None and panel_kind(panel) == "full":
         middle = judges_of({"panel": panel}, "combined")
+        if stack:
+            last = (panel if full_final else middle, True)
+            return [(panel, True)] + [(middle, False)] * (n - 2) + [last]
         last = [(panel, True)] if full_final else []
         return [(panel, True)] + [(middle, False)] * (n - 1) + last
     return [(panel, True)] + [(panel, False)] * (n - 1)
 
 
-def estimate(panel, n, tokens_in, full_final=True) -> int:
-    rounds = plan_rounds(panel, n, full_final)
+def estimate(panel, n, tokens_in, full_final=True, stack=False) -> int:
+    rounds = plan_rounds(panel, n, full_final, stack)
     return sum(round_cost(j, tokens_in, first) for j, first in rounds)
 
 
-def round_cap(panel, rounds, tokens_in, limit, full_final=True) -> int:
+def round_cap(panel, rounds, tokens_in, limit, full_final=True, stack=False) -> int:
     """The most rounds, up to `rounds`, whose estimate fits in `limit`; 0: none."""
     cap = 0
     for n in range(1, rounds + 1):
-        if estimate(panel, n, tokens_in, full_final) > limit:
+        if estimate(panel, n, tokens_in, full_final, stack) > limit:
             break
         cap = n
     return cap
@@ -178,13 +182,13 @@ def start_budget(switches):
     return UNCAPPED_BUDGET if "round-cap" in rules_off(switches) else DEFAULT_BUDGET
 
 
-def fit_rounds(panel, rounds, nbytes, switches, given, full_final=True):
+def fit_rounds(panel, rounds, nbytes, switches, given, full_final=True, stack=False):
     """The round cap and the token budget of a new loop: the most rounds, up to
     `rounds`, whose estimate fits. A budget that holds no round is a question
     for the user, or refused when it is the user's own --tokens."""
     tokens_in = nbytes // BYTES_PER_TOKEN
     limit, source = token_limit(switches, given)
-    cap = round_cap(panel, rounds, tokens_in, limit, full_final)
+    cap = round_cap(panel, rounds, tokens_in, limit, full_final, stack)
     if not cap:
         one = estimate(panel, 1, tokens_in, full_final)
         need = limit_text(-(-one // (100 * KB)) * 100 * KB)
@@ -206,7 +210,7 @@ def fit_rounds(panel, rounds, nbytes, switches, given, full_final=True):
     return {"limit": limit, "input": tokens_in, "cap": cap, "source": source}
 
 
-def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=True):
+def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=True, stack=False):
     """The lines of start about the round cap, the budget and the estimate."""
     cap = fit["cap"]
     lines = []
@@ -219,10 +223,10 @@ def fit_lines(fit, panel, rounds, nbytes, assumed, full_final=True):
         f"Token budget: {limit_text(fit['limit'])} weighted tokens ({fit['source']})"
     )
     final = ""
-    if len(plan_rounds(panel, cap, full_final)) > cap:
+    if len(plan_rounds(panel, cap, full_final, stack)) > cap:
         final = " and the final round"
     note = " (a plan not written yet, assumed)" if assumed else ""
-    cost = estimate(panel, cap, fit["input"], full_final)
+    cost = estimate(panel, cap, fit["input"], full_final, stack)
     lines.append(
         f"Estimate: about {amount_text(cost)} weighted "
         f"tokens ({FORMULA}) for at most {count(cap, 'round')}{final}, from "
@@ -315,7 +319,7 @@ def spent(st):
 
 def next_cost(st):
     """The estimate of the next round, or of the one briefed."""
-    first = not st["rounds"] or bool(st.get("final"))
+    first = not st["rounds"] or final_round(st)
     return round_cost(round_judges(st), st["token_budget"]["input"], first)
 
 

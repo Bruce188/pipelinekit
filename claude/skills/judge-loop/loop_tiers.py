@@ -148,6 +148,9 @@ def tier3_step(loop, results):
         if loop.kind == "build":
             cases += ", no high-risk path, not a release PR"
         return f"T3: no case ({cases}); the loop ends without T3.", False
+    if stack_at_limit(st):
+        why = "; ".join(reasons)
+        return f"T3: no round left at the stack limit of {STACK_BUDGET} ({why}).", False
     st["tier3"] = {"round": n, "reasons": reasons}
     st["panel"].append("strongest")
     why = "; ".join(reasons)

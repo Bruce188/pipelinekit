@@ -239,6 +239,75 @@ def above(number, login="me", cross=False):
     }
 
 
+def judged_pair(sb, outcome="open", branch=BRANCH, pr=8):
+    """Only the top branch has a loop. A finding belongs to one of the PRs."""
+    top = "feat/8-above"
+    prs = [
+        {"pr": 7, "issue": 1, "branch": branch},
+        {"pr": 8, "issue": 8, "branch": top},
+    ]
+    bottom = sb.head()
+    sb.git("checkout", "-q", "-b", top)
+    sb.commit("feat: second change")
+    head = sb.head()
+    path = sb.judged(
+        outcome,
+        stack={"base": "main", "prs": prs},
+        rounds=[{"n": 1, "commit": head, "heads": {"7": bottom, "8": head}}],
+        items={"tests:I1": {**item(pr), "kind": "improvement"}},
+    )
+    sb.git("checkout", "-q", BRANCH)
+    return path
+
+
+def test_a_clear_lower_pr_merges_on_the_stack_review_alone(sb):
+    judged_pair(sb)
+    sb.state(stacked=[above(8)])
+    passed = sb.ship("record", "--result", "pass", "--release", "no")
+    assert passed.returncode == 0, passed.stderr
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sb.calls("pr edit") == [["pr", "edit", "8", "--base", "main"]]
+    assert sb.calls("pr update-branch") == [["pr", "update-branch", "8"]]
+
+
+def test_an_owner_row_above_does_not_hold_a_lower_pr_in_another_worktree(sb):
+    path = judged_pair(sb)
+    other = sb.work.parent / "upper"
+    sb.git("worktree", "add", "-q", str(other), "feat/8-above")
+    target = other / path.relative_to(sb.work)
+    target.parent.mkdir(parents=True)
+    path.rename(target)
+    target.with_name("changes.md").write_text("- r1 [tests I1] owner: choose a name\n")
+    report = gates(sb.ship("status", "--json"))
+    assert report["stack"]["state"] == "pass"
+    assert report["judged"]["state"] == "pass", report["judged"]
+
+
+def test_a_stack_review_does_not_cover_a_new_lower_commit(sb):
+    judged_pair(sb)
+    sb.commit("fix: change after the stack review")
+    sb.git("push", "-q")
+    sb.state()
+    assert stack_gate(sb)["state"] == "fail"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"outcome": "abandoned"},
+        {"branch": "feat/1-other"},
+        {"pr": 99},
+        {"pr": 7},
+        {"pr": 7, "outcome": "budget"},  # its follow-up has no issue
+    ],
+)
+def test_a_lower_pr_still_needs_a_matching_review_and_clear_items(sb, fields):
+    judged_pair(sb, **fields)
+    report = gates(sb.ship("status", "--json"))
+    assert "fail" in (report["judged"]["state"], report["stack"]["state"])
+
+
 def test_after_a_merge_own_pull_requests_above_move_to_the_base(sb):
     stack_state(sb)
     sb.passed()

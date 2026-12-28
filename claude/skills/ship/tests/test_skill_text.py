@@ -141,6 +141,16 @@ def flat(path):
     return " ".join(path.read_text(encoding="utf-8").split())
 
 
+def test_both_skills_and_the_template_reference_explain_the_stack_defaults():
+    for path in (SKILL, JUDGE_LOOP, TEMPLATE, INSTALLATION.with_name("components.md")):
+        text = flat(path)
+        assert "five pull requests" in text, path
+        assert "2,500 changed lines" in text, path
+        assert "`Stacks: off`" in text, path
+        assert "one loop per pull request" in text, path
+        assert "bottom-up" in text, path
+
+
 def test_fix_passes_after_the_first_judge_round_merge():
     assert FIX_PASSES in flat(BUILDER)
     hand_over = JUDGE_LOOP.read_text(encoding="utf-8").split("**Hand-over.**", 1)[1]

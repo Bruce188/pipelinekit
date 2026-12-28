@@ -50,6 +50,7 @@ def test_issues_that_touch_the_same_files_form_one_stack(sb):
     assert "  2. #5 fix/5-i5 on feat/4-i4" in run.lines
     assert "Cap: 5 pull requests and 2500 changed lines per stack" in run.lines
     ends(run, 0, "Planned: 3 stacks for 5 issues. Next: build each stack bottom-up")
+    assert "every pull request is built and self-reviewed" in run.last
 
 
 def test_an_issue_comes_after_the_issues_it_waits_on(sb):
@@ -226,6 +227,72 @@ def test_a_stack_returns_to_the_full_panel_after_combined_tens(sb):
     rounds = sb.state()["rounds"]
     assert [r["panel"] for r in rounds] == ["full", "combined", "full"]
     assert rounds[-1]["final"] is True
+    assert rounds[-1]["modes"] == dict.fromkeys(loop.FULL_PANEL, "full")
+
+
+def test_a_two_round_stack_budgets_two_full_reads_and_still_requires_a_fix(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 2\nJudge budget: 800k\n")
+    start = start_stack(sb)
+    assert sb.state()["budget"] == 2, start
+    assert sb.judge(tens(**{ROLE: nine_on(22)})).code == 1
+    status = json.loads(sb.run("status", "--json").out)
+    assert status["next_panel"] == "full"
+    assert status["cost"]["next_round"] == status["cost"]["spent"]
+    ends(sb.run("brief"), 2, "Refused: nothing changed since round 1")
+    sb.change("b.py", 5, tag="fixed")
+    assert sb.judge(tens()).code == 0
+    assert loop.READ_TOUCHED in sb.briefs[-1]
+    assert sb.rounds() == 2
+
+
+@pytest.mark.parametrize("to_ten", [False, True])
+def test_the_fifth_stack_round_is_a_full_read_even_with_an_open_item(sb, to_ten):
+    scope = "Judge to 10: `b.py`\n" if to_ten else ""
+    sb.on_base("CLAUDE.md", "Judge rounds: 8\n" + scope)
+    start = start_stack(sb)
+    assert sb.judge(tens(**{ROLE: nine_on(22)})).code == 1
+    for n in range(2, 5):
+        sb.change("b.py", n, tag=f"round {n}")
+        scores = dict.fromkeys(loop.COMBINED, 10)
+        scores[loop.COMBINED[0]] = result(
+            n + 5, improvements=[item(f"{ROLE}:I1", pr=22)]
+        )
+        run = sb.judge(scores)
+        assert run.code == 1, run
+    sb.change("b.py", 5, tag="last fix")
+    run = sb.run("brief")
+    assert run.code == 0, run
+    pending = sb.state()["pending"]
+    assert pending["panel"] == "full"
+    assert pending["modes"] == dict.fromkeys(loop.FULL_PANEL, "full")
+    assert "at most 5 rounds, including the final round" in start.out
+    remaining = result(9, improvements=[item("I1", pr=22)], risk="M")
+    run = sb.judge(tens(**{ROLE: remaining}))
+    st = sb.state()
+    assert st["rounds"][-1]["final"] is True
+    assert len(st["rounds"]) == st["budget"] == 5
+    assert st["items"][f"{ROLE}:I1"]["open"]
+    if to_ten:
+        assert (run.code, st["outcome"]) == (3, "blocked"), run
+        assert "accept or abandon" in run.last
+        assert sb.run("resume", "--rounds", "1", "--note", "keep going").code == 2
+    else:
+        assert (run.code, st["outcome"]) == (0, "budget"), run
+        assert "leftovers" in run.last
+
+
+def test_resume_cannot_add_a_sixth_stack_round(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 1\n")
+    start_stack(sb)
+    blocked = result(9, blocking=[item("B1", pr=22)])
+    run = sb.judge(tens(**{ROLE: blocked}))
+    assert run.code == 3, run
+    run = sb.run("resume", "--rounds", "5", "--note", "keep going")
+    assert run.code == 2, run
+    assert "5 rounds" in run.last
+    assert sb.state()["outcome"] == "blocked"
+    assert sb.run("resume", "--rounds", "4", "--note", "keep going").code == 0
+    assert sb.state()["budget"] == 5
 
 
 def test_a_stack_starts_on_its_top_branch(sb):

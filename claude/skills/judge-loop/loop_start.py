@@ -1044,11 +1044,13 @@ def cmd_start(args):
     line = switches.get("Final round")
     full_final = args.full_final or line is None or line["value"] == "full"
     if stack:
-        budget = min(budget, loop_stack.STACK_BUDGET)
+        budget = min(budget, STACK_BUDGET)
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
     # A Judges: line keeps the same judges even when it names all six roles.
     final_read = None if reason == JUDGES_LINE else full_final
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, final_read)
+    fit = fit_rounds(
+        panel, budget, nbytes, switches, args.tokens, final_read, bool(stack)
+    )
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
@@ -1123,7 +1125,7 @@ def cmd_start(args):
             "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
             "line in CLAUDE.md on the base branch sets it for loops started after that"
         )
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed, final_read):
+    for line in fit_lines(fit, panel, rounds, nbytes, assumed, final_read, bool(stack)):
         say(line)
     say(loop_closed.scope_line(scope))
     if stack:
@@ -1148,7 +1150,12 @@ def cmd_start(args):
     if combines(loop.st) and full_final:
         runs = f"{j} judge runs in round 1 and in the final round, "
         runs += f"{len(later)} in each round between; "
-        runs += f"at most {count(budget, 'round')} and one final round after them"
+        runs += f"at most {count(budget, 'round')}"
+        runs += (
+            ", including the final round"
+            if stack
+            else " and one final round after them"
+        )
         by_round = (
             f"round 1 and the final round full ({', '.join(panel)}); "
             f"the rounds between combined ({', '.join(later)})"
@@ -1167,7 +1174,7 @@ def cmd_start(args):
         same = "the same judge" if j == 1 else "the same judges"
         by_round = f"{same} every round ({', '.join(panel)})"
     tail = ""
-    if combines(loop.st) and not full_final:
+    if combines(loop.st) and not full_final and not stack:
         # ponytail: it runs only when a 10 rests on earlier work, so it is bounded,
         # not estimated
         tail = (

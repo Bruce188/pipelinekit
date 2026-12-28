@@ -85,7 +85,7 @@ def status_data(loop):
             for r in st["rounds"]
         ],
         "scorecard": [scorecard_line(st, r) for r in st["rounds"]],
-        "final": bool(st.get("final")),
+        "final": final_round(st) if st["outcome"] == "open" else bool(st.get("final")),
         "closed": st.get("closed", 0),
         "later": len(st.get("later") or []),
         "scope": (st.get("scope") or {}).get("to", "cap"),
@@ -265,6 +265,14 @@ def cmd_resume(args):
     stopped = stop_now(st)
     if st["outcome"] not in ("ask", "blocked", "spent") and not stopped:
         raise not_apply(loop, "resume")
+    if stack_at_limit(st):
+        raise Exit(2, blocked_line(st))
+    if st.get("stack") and st["budget"] + (args.rounds or 0) > STACK_BUDGET:
+        raise Exit(
+            2,
+            f"Refused: a stack has at most {STACK_BUDGET} rounds. Next: add at most "
+            f"{count(STACK_BUDGET - st['budget'], 'round')}.",
+        )
     more = token_amount(args.tokens) if args.tokens is not None else 0
     if more and not st.get("token_budget"):
         raise Exit(
@@ -445,6 +453,8 @@ def cmd_settle(args):
     if st["outcome"] == "open" and st["rounds"] and not st["pending"]:
         raise Exit(0, f"{head} Next: {open_next(loop)}")
     if st["outcome"] in ("ask", "blocked"):
+        if stack_at_limit(st):
+            raise Exit(0, f"{head} Next: ask the user, then accept or abandon.")
         raise Exit(
             0,
             f"{head} Next: settle what else the decision closes, then loop.py resume "

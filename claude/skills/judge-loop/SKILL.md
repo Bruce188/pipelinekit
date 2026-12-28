@@ -214,7 +214,7 @@ Before round 1 `brief` prints the sweep's brief instead of the judges' (`Start: 
 
 ## Stacks
 
-Work of several issues is built and judged as stacks of pull requests by default. `Stacks: off` in the project's CLAUDE.md on its base branch, or in the user-level CLAUDE.md, gives one loop per pull request instead, each on the base branch. Before any work on a stack, read `STACKS.md` in this skill's folder whole: forming (`loop.py stacks --issues <file>`), building bottom-up, judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
+By default, group related issues into stacks of at most five pull requests and 2,500 changed lines. Build and merge bottom-up. Judge each stack in one loop of at most five rounds, including the final read. `Stacks: off` in the project's CLAUDE.md on its base branch or in the user-level CLAUDE.md gives one loop per pull request, each on the base branch. Before any work on a stack, read `STACKS.md` in this skill's folder whole for planning (`loop.py stacks --issues <file>`), judging (`start build --stack <file>`), fixing (one fixer per pull request), waiting (`loop.py wait`) and merging.
 
 ## Limits
 

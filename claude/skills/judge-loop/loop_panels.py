@@ -17,6 +17,8 @@ JUDGES = ROLES + COMBINED
 # What judged a round: the six roles, the combined judges, the one general judge,
 # or the judges a Judges: line chose.
 PANELS = ("full", "combined", "single", "chosen")
+# A stack's final read and any extra rounds fit inside this limit.
+STACK_BUDGET = 5
 
 
 def covers(judge):
@@ -71,10 +73,21 @@ def wants_full_final(st):
     return st.get("full_final", True)
 
 
+def stack_at_limit(st):
+    return bool(st.get("stack")) and len(st["rounds"]) >= STACK_BUDGET
+
+
+def final_round(st):
+    """Reserve the last budgeted round of a stack even before combined tens."""
+    return bool(st.get("final")) or (
+        bool(st.get("stack")) and len(st["rounds"]) + 1 == st["budget"]
+    )
+
+
 def next_judges(st):
     """Use the full panel again in the final round unless the loop keeps the
     combined judges. Codex and the T3 judge stay on both panels."""
-    final = st.get("final") and wants_full_final(st)
+    final = final_round(st) and wants_full_final(st)
     if combines(st) and st["rounds"] and not final:
         return list(COMBINED) + extras(st)
     return list(st["panel"])

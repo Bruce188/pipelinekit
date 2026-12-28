@@ -480,6 +480,11 @@ def load_state(data):
         st = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Unreadable from exc
+    return checked_state(st)
+
+
+def checked_state(st):
+    """Apply the same record checks to branch and stack loops."""
     if not isinstance(st, dict) or not is_int(st.get("schema")):
         raise Unreadable
     if st["schema"] != JUDGE_SCHEMA:
@@ -788,7 +793,7 @@ def unfiled_laters(lines):
     return [(n, q) for n, (later, issue, q) in enumerate(entries, 1) if later > issue]
 
 
-def unfiled(root, folder, st, skip=()):
+def unfiled(root, folder, st, skip=(), above=()):
     """([names], problem): what a finished loop leaves open without an issue.
 
     These are the follow-ups the judge loop's `leftovers` lists, as far as ship
@@ -825,6 +830,8 @@ def unfiled(root, folder, st, skip=()):
         role, _, item_id = key.rpartition(":")
         wanted[(role, item_id)] = it.get("issue", 0)
     for (role, item_id), (_, kind) in last.items():
+        if f"{role}:{item_id}" in above:
+            continue
         it = st["items"].get(f"{role}:{item_id}")
         if kind != "owner" or (role, item_id) in wanted:
             continue
@@ -880,14 +887,81 @@ PATHSPEC_VARS = (
 )
 
 
-def tracked_loops(repo):
+def tracked_loops(repo, root=None):
     """`git ls-files` for docs/loops in any case, with the pathspec variables
     of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+        where = ("-C", str(root)) if root and root != repo.root else ()
+        return repo.try_git(*where, "ls-files", "-z", "--", ":(icase)docs/loops")
     finally:
         os.environ.update(saved)
+
+
+def stack_review(repo, number, base):
+    """The top branch's review of a lower PR, at its own last judged head.
+    The stack gate separately checks the merge order and commits since then."""
+    from ship_stack import JUDGED, find_stack, open_at_or_below, stack_states
+
+    states, damaged = stack_states(repo)
+    found = find_stack(states, number)
+    if damaged or not found:
+        return None
+    path, st = found
+    try:
+        if not checked_state(st):
+            return None
+    except Unreadable:
+        return None
+    stack = st["stack"]
+    prs = stack["prs"]
+    root = path.parents[4]
+    name = slug(st["branch"])
+    if (
+        st["kind"] != "build"
+        or st["outcome"] not in (*JUDGED, "open", "stalled")
+        or not COMMIT.fullmatch(st["commit"])
+        or st["base"] != base
+        or stack.get("base") != base
+        or st["branch"] != prs[-1].get("branch")
+        or path.parents[1].name != name
+        or linked(root, name)
+        or not st["rounds"]
+    ):
+        return None
+    if root != repo.root:
+        rc, tracked, _ = tracked_loops(repo, root)
+        if rc or tracked:
+            return None
+    numbers = [entry.get("pr") for entry in prs]
+    if not all(map(is_issue, numbers)) or len(set(numbers)) != len(numbers):
+        return None
+    index = numbers.index(number)
+    if prs[index].get("branch") != repo.branch:
+        return None
+    last = st["rounds"][-1]
+    heads = last.get("heads") if isinstance(last, dict) else None
+    if (
+        not isinstance(heads, dict)
+        or heads.get(str(numbers[-1])) != st["commit"]
+        or last.get("commit") != st["commit"]
+    ):
+        return None
+    sha = heads.get(str(number))
+    if not isinstance(sha, str) or not COMMIT.fullmatch(sha):
+        return None
+    if repo.try_git("merge-base", "--is-ancestor", sha, st["commit"])[0]:
+        return None
+    later = st.get("later", [])
+    if not isinstance(later, list) or not all(
+        isinstance(it, dict) and is_issue(it.get("pr")) and it["pr"] in numbers
+        for it in [*st["items"].values(), *later]
+    ):
+        return None
+    below = numbers[: index + 1]
+    if st["outcome"] not in JUDGED and open_at_or_below(st, below):
+        return None
+    return path.parent, dict(st, commit=sha), numbers[index + 1 :]
 
 
 def judged_gate(repo, head, base, pr_number=None):
@@ -929,7 +1003,12 @@ def judged_gate(repo, head, base, pr_number=None):
             "local file: git rm -r --cached docs/loops, then judge again",
         )
     data = read_plain(repo.root / record, MAX_STATE)
-    if data is None:
+    shared = (
+        stack_review(repo, pr_number, base)
+        if data is None and is_issue(pr_number)
+        else None
+    )
+    if data is None and not shared:
         return judged(
             "fail",
             f"no judge record ({record}, in this checkout): run "
@@ -937,10 +1016,14 @@ def judged_gate(repo, head, base, pr_number=None):
             "change with nothing to judge",
         )
     unreadable = f"not a readable judge record ({record}): {move}"
+    above = ()
     try:
         if data is False:
             raise Unreadable
-        st = load_state(data)
+        if shared:
+            folder, st, above = shared
+        else:
+            st = load_state(data)
     except Unreadable:
         return judged("fail", unreadable)
     if st is None:
@@ -951,7 +1034,7 @@ def judged_gate(repo, head, base, pr_number=None):
         )
     if st["kind"] != "build":
         return judged("fail", f"the record {record} is for a plan loop: {move}")
-    if st["branch"] != repo.branch:
+    if not shared and st["branch"] != repo.branch:
         return judged(
             "fail",
             f"the record {record} is for {show_branch(clean(st['branch']))}: {move}",
@@ -963,12 +1046,18 @@ def judged_gate(repo, head, base, pr_number=None):
     m = BRANCH_ISSUE.match(repo.branch)
     if m:
         skip.add(int(m.group(1)))
-    return outcome_gate(repo, st, head, base, unreadable, folder, skip)
+    return outcome_gate(repo, st, head, base, unreadable, folder, skip, above)
 
 
-def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
+def outcome_gate(repo, st, head, base, unreadable, folder, skip=(), above=()):
     outcome, rounds = st["outcome"], len(st["rounds"])
-    if outcome in ("open", "stalled"):
+    # The upper PRs keep their own owner decisions and follow-up checks.
+    upper_items = set()
+    if above:
+        upper_items = {k for k, v in st["items"].items() if v["pr"] in above}
+        st["items"] = {k: v for k, v in st["items"].items() if k not in upper_items}
+        st["later"] = [v for v in st.get("later", []) if v["pr"] not in above]
+    if not above and outcome in ("open", "stalled"):
         n = rounds + 1 if outcome == "open" else rounds
         result = judged(
             "fail",
@@ -996,12 +1085,11 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
         return judged("fail", unreadable)
     if outcome in ("done", "budget") and open_counts(st)[1]:
         return judged("fail", unreadable)  # the loop ends as blocked then
-    kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
+    review = outcome in ("done", "budget", "open", "stalled")
+    kinds = loop_owner_kinds(st) if review else []
     if kinds is None:
         return judged("fail", unreadable)
-    stale = outcome in ("done", "budget") and any(
-        k not in kinds for k in base_owner_kinds(repo, base)
-    )
+    stale = review and any(k not in kinds for k in base_owner_kinds(repo, base))
     waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
     if waits:
         why = " and this loop started before it" if stale else ""
@@ -1024,7 +1112,7 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
                 "start build), or skip again if there is still nothing to judge",
             )
         return judged("pass", pass_reason(st, sha, 0))
-    left, problem = unfiled(repo.root, folder, st, skip)
+    left, problem = unfiled(repo.root, folder, st, skip, upper_items)
     if problem or left:
         return judged("fail", problem or unfiled_detail(folder, left))
     gone = (
@@ -1071,7 +1159,12 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
             )
         before = int(out)
         extra.append(size)
-    reason = "; ".join([pass_reason(st, sha, before), *extra])
+    reason = (
+        f"judged in round {rounds} of the stack on {short(sha)}"
+        if above
+        else pass_reason(st, sha, before)
+    )
+    reason = "; ".join([reason, *extra])
     result = judged("pass", reason)
     if outcome == "budget" and kinds:
         result["followups"] = follow_up_issues(st)

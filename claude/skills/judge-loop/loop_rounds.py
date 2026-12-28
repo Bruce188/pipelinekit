@@ -332,9 +332,10 @@ def holding_items(st, rows):
 def unchanged_check(loop, work, agents, rows):
     """Refuse a new round on the work of the last counted round while an item
     that keeps a judge below 10 has no answered: or owner: row; each such item
-    is listed with the row to write. The final full read goes on."""
+    is listed with the row to write. A stack can reach its final read with
+    fixes still due, so it still needs this check."""
     st = loop.st
-    if not st["rounds"] or st.get("final"):
+    if not st["rounds"] or (st.get("final") and not st.get("stack")):
         return
     holding = holding_items(st, rows)
     if not holding:
@@ -378,6 +379,12 @@ def cmd_brief(args):
     check_branch(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
+    if stack_at_limit(st):
+        raise Exit(
+            2,
+            f"Refused: a stack has at most {STACK_BUDGET} rounds. Next: "
+            "loop.py leftovers, then accept or abandon.",
+        )
     if not st["pending"] and st.get("held"):
         held_check(loop, briefing=True)
     if not st["pending"] and stop_at_budget(loop):
@@ -405,6 +412,7 @@ def cmd_brief(args):
         loop.save()
         raise stopped_exit(loop)
     if not st["pending"]:
+        st["final"] = final_round(st)
         sweep_gate(loop, work, agents, args)
     areas = read_areas(loop)
     rows = change_rows(loop)
@@ -436,7 +444,10 @@ def cmd_brief(args):
         kind = pending.get("panel") or panel_kind(judges)
     else:
         judges = next_judges(st)
-        modes = decide_modes(loop, n, moved, work, areas, judges)
+        if st.get("stack") and st.get("final"):
+            modes = dict.fromkeys(judges, "full")
+        else:
+            modes = decide_modes(loop, n, moved, work, areas, judges)
         starting = [j for j in judges if modes[j] != "skipped"]
         kind = panel_kind(judges)
     agents_changed = bool(args.agents) and args.agents != st["agents"]
@@ -980,9 +991,12 @@ def count_round(loop, results):
     if not st.get("closed") and not open_blocking:
         st["closed"] = n
     ten = scope_ten(st)
-    last = n >= st["budget"] and not ten
+    last = stack_at_limit(st) or (n >= st["budget"] and not ten)
     full_final = wants_full_final(st)
     if not below and not open_blocking and kind == "combined" and full_final:
+        if stack_at_limit(st):
+            st["outcome"] = "budget"
+            return ""
         st["outcome"] = "open"
         st["final"] = True
         return COMBINED_FINAL
@@ -992,7 +1006,9 @@ def count_round(loop, results):
     elif st["streak"] >= 2 and (loop.kind == "plan" or not last):
         st["outcome"] = "ask" if loop.kind == "plan" else "stalled"
     elif last:
-        st["outcome"] = "blocked" if open_blocking else "budget"
+        # A stack at its hard limit still needs the user's decision if the
+        # project requires a 10. A budget outcome would let it ship.
+        st["outcome"] = "blocked" if open_blocking or ten else "budget"
     else:
         st["outcome"] = "open"
     if ten and n >= st["budget"] and st["outcome"] == "open" and not st.get("final"):
