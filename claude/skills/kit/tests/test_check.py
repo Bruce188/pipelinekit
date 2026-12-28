@@ -381,14 +381,35 @@ def check_core():
     return sys.modules["check_core"]
 
 
+def test_size_probes_do_not_wait_for_gitleaks(kit, tmp_path):
+    # Record every call instead of making the test wait for a slow scan.
+    gitleaks = tmp_path / "gitleaks"
+    gitleaks.write_text(
+        "#!/bin/sh\n"
+        'echo "$1" >> "$0.calls"\n'
+        '[ "$1" = version ] || exit 1\n'
+        "echo 8.30.1\n"
+    )
+    gitleaks.chmod(0o755)
+    path = f"{tmp_path}{os.pathsep}{kit['env']['PATH']}"
+    rc, out = check(kit, "--verbose", env={"PATH": path})
+    assert rc == 0, out
+    for n in ("pre-commit", "pre-merge-commit"):
+        assert f"[pass] {n}: 3 probes as expected" in out, out
+    assert "[pass] event log: 8 refusals recorded" in out, out
+    assert "[pass] gitleaks: 8.30.1" in out, out
+    assert (tmp_path / "gitleaks.calls").read_text().splitlines() == ["version"]
+
+
 def test_a_size_probe_that_hangs_is_told_apart(kit, monkeypatch):
-    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", 0.01)
+    monkeypatch.setattr(check_core(), "SIZE_PROBE_TIMEOUT", 0)
     out = probe_in_process(kit, monkeypatch)
     for n in ("pre-commit", "pre-merge-commit"):
         assert (
-            f"[fail] {n}: a file over the size limit gave 'timed out', "
-            "expected 'reject'"
+            f"[fail] {n} timed out after 0 seconds "
+            "with a file over the size limit staged"
         ) in out, out
+    assert not any("gave 'timed out'" in line for line in out)
 
 
 def test_a_size_probe_that_cannot_start_says_so(kit, monkeypatch):

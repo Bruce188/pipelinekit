@@ -682,6 +682,14 @@ def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> b
         return False
     wrong = [(label, want, got) for label, want, got in results if want != got]
     for label, want, got in wrong:
+        if got == "timed out":
+            c.add(
+                "probe",
+                "fail",
+                f"{name} timed out after {SIZE_PROBE_TIMEOUT} seconds "
+                f"with {label} staged",
+            )
+            continue
         c.add("probe", "fail", f"{name}: {label} gave '{got}', expected '{want}'")
     if not wrong:
         c.add("probe", "pass", f"{name}: {plural(len(results), 'probe')} as expected")
@@ -862,6 +870,12 @@ def probe(c: Check) -> None:
             rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
+        # Only the staged fixtures use this PATH. A slow secret scan must not
+        # spend the hook's timeout before the file size check runs.
+        os.symlink("/usr/bin/true", os.path.join(tmp, "gitleaks"))
+        staged_env = dict(env, PYTHONIOENCODING="utf-8")
+        staged_env["PATH"] = tmp + os.pathsep + env.get("PATH", os.defpath)
+
         def refusing_hook(rel: str, rule: str) -> str:
             """git_hook() for a check that refuses a staged file: a refusal
             counts only when it names its rule, and a hook that hangs is told
@@ -875,7 +889,7 @@ def probe(c: Check) -> None:
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=dict(env, PYTHONIOENCODING="utf-8"),
+                    env=staged_env,
                     cwd=repo,
                     timeout=SIZE_PROBE_TIMEOUT,
                 )
