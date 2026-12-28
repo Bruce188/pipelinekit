@@ -931,7 +931,7 @@ def check_push(args: list[str], cwd: str) -> None:
             dst = out.strip()
         if dst.startswith(("refs/heads/", "heads/")):
             dst = dst.split("heads/", 1)[1]
-        if dst in PROTECTED_BRANCHES and not spec.startswith(":"):
+        if dst in PROTECTED_BRANCHES:
             raise Block(
                 f"direct push to {dst} is not allowed",
                 "git.push-protected",

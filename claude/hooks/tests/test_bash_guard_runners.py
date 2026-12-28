@@ -37,10 +37,20 @@ WILDCARD = [
     ("git log -- *", "allow"),
 ]
 
+# An empty source deletes the branch.
+DELETED = [
+    ("git push origin :main", PROTECTED),
+    ("git push origin feat :main", PROTECTED),
+    ("git push origin :refs/heads/master", PROTECTED),
+    ("git push origin --delete main", PROTECTED),
+    ("git push origin :feat", "allow"),
+    ("git push origin :refs/tags/main", "allow"),
+]
+
 
 @pytest.mark.parametrize(
     "cmd,want",
-    CLUSTERED + WILDCARD,
+    CLUSTERED + WILDCARD + DELETED,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want
