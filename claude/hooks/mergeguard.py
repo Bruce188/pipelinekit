@@ -19,15 +19,16 @@ refused:
 - curl or wget sent to those endpoints or naming those mutations.
 
 bash-guard.py finds the command inside `bash -c`, `eval` and `$(...)`, and
-after `&&`, `;` or `|`. settings.json runs it with group `merge` for every
-Bash command, as a merge can hide its words from any `if` pattern; a command
-with no word of a merge and nothing filled in at run time passes at once
-(checked at the top of bash-guard.py).
+after `&&`, `;` or `|`. settings.json runs it for every Bash command, as a
+merge can hide its words from any `if` pattern; a command with no word of any
+group and nothing filled in at run time passes at once (checked at the top of
+bash-guard.py). name_shown() reads a command name for all groups.
 Stdlib only.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -35,7 +36,7 @@ import shlex
 from urllib.parse import unquote
 
 import ghguard  # beside this file; reads gh api's flags the same way
-from shellwords import Glob, runtime
+from shellwords import SHELLS, SU, WRAPPERS, Glob, runtime
 
 REASON = (
     "a pull request merges only through ship.py merge, which runs the merge "
@@ -420,6 +421,46 @@ def name_checked(argv: list[str]) -> bool:
     return len(argv) > 1 and bool(alias(str(argv[1])))
 
 
+# What bash-guard.py checks by its name, and what runs a command given to it.
+GUARDED = {"git", "gh", "docker", "podman", "curl", "wget", "psql", "mysql"}
+GUARDED |= {"mariadb", "sqlite3"}
+RUNNERS = SHELLS | SU | WRAPPERS
+RUNNERS |= {"eval", "source", ".", "find", "parallel", "script"}
+MENTION = re.compile(rf"(?i)\b({'|'.join(GUARDED)})\b|merge|graphql|enqueue")
+AT_PLACE = re.compile(r"(\$HOME|\$\{HOME\}|\$PWD|\$\{PWD\}|\$\(pwd\))/[\w./+-]+")
+VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})(/[\w./+-]+)?")
+
+
+def name_shown(name: str, raw: str, variables: dict) -> bool:
+    """Does the line `raw` itself show what a command name known only at run
+    time is? Yes for $HOME/bin/tool, whose last part is checked as any name;
+    for a wildcard that cannot become a program the guard knows (./*.sh); and
+    for $X where `raw` sets X once, to a plain word that is no such program.
+    The last two only in a line that names no guarded program."""
+    if AT_PLACE.fullmatch(name):
+        return not {"HOME", "PWD"} & set(variables) and not re.search(
+            r"(?<!\$)(?<!\$\{)\b(HOME|PWD)\b", raw
+        )
+    if MENTION.search(re.sub(r"['\"\\]", "", raw)):
+        return False
+    known = GUARDED | RUNNERS
+    if isinstance(name, Glob) and runtime(name) < 0:
+        last = os.path.basename(name)
+        return not any(fnmatch.fnmatchcase(k, last) for k in known)
+    var = VARIABLE.fullmatch(name)
+    if not var:
+        return False
+    x = var.group(1) or var.group(2)
+    named = re.findall(rf"(?<!\$)(?<!\$\{{)\b{x}\b", raw)
+    given = re.search(
+        rf"(?:^|[;&\n]|\bexport)\s*{x}=((?:\$HOME/|~/)?[\w./+-]+)\s*(?:[;\n]|&&)", raw
+    )
+    if len(named) != 1 or not given:
+        return False
+    # In $X/bin/tool the last part shows and is checked as any name.
+    return bool(var.group(3)) or not known & set(re.split(r"[/-]", given.group(1)))
+
+
 def alias_merges(expansion: str) -> bool:
     """Does a gh alias expansion merge?"""
     plain = re.sub(r"['\"\\]|\$\{?(\d+|[@*])\}?", "", unquote(expansion))
@@ -483,7 +524,7 @@ def check(  # noqa: N803
         pull_merge = PULL_MERGE.search(path)
         branch_merge = BRANCH_MERGE.search(path)
         write = bool(method) and method not in ghguard.READS
-        # As ghguard.py, which runs only when settings.json's `if` matches.
+        # As ghguard.py, which group merge alone does not run.
         unknown = (
             xargs and (write or not endpoint or graphql or pull_merge or branch_merge)
         ) or (

@@ -375,22 +375,6 @@ def test_the_merge_group_alone_passes_look_alikes(cmd, tmp_path):
     assert verdict(cmd, ["merge"], tmp_path) == "allow"
 
 
-def test_settings_run_the_merge_group_on_every_bash_command():
-    settings = json.loads(
-        (HOOKS.parent / "config" / "settings.template.json").read_text()
-    )
-    entries = [
-        h
-        for m in settings["hooks"]["PreToolUse"]
-        if m.get("matcher") == "Bash"
-        for h in m["hooks"]
-        if h.get("args") == ["merge"]
-    ]
-    assert len(entries) == 1 and "if" not in entries[0], entries
-    assert entries[0]["command"].endswith("/bash-guard.py")
-    assert entries[0]["onFailure"] == "block"
-
-
 def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
     (tmp_path / "config.yml").write_text(
         "aliases:\n    p: pr\n    x: pr $1 7\n    a: api\n    co: pr checkout\n"

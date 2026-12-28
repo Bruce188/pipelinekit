@@ -16,7 +16,13 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from shellwords import SHELLS, name_of, reads_stdin_code, strip_wrappers  # noqa: E402
+from shellwords import (  # noqa: E402
+    SHELLS,
+    inner_command,
+    name_of,
+    reads_stdin_code,
+    strip_wrappers,
+)
 
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "\n", "(", ")", ";;"}
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
@@ -176,10 +182,9 @@ def poll_loop(cmd: str, depth: int = 0, outer: tuple = ()) -> str:
         name = name_of(argv)
         if name and frames:
             frames[-1][2][frames[-1][1]].append(name)
-        if name == "eval":
-            inner.append(" ".join(argv[1:]))
-        elif name in SHELLS and "-c" in argv[1:-1]:
-            inner.append(argv[argv.index("-c") + 1])
+        given = inner_command(argv)  # eval, sh -c, find -exec, ...
+        if given:
+            inner.append(given)
         elif name in SHELLS and reads_stdin_code(argv):
             inner += fed
         if not found and any(

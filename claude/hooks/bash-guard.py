@@ -5,9 +5,9 @@ Usage: bash-guard.py [git|docker|fetch|sql|gh|merge|wait]   (no argument = all g
        bash-guard.py pre-commit        (run by the global pre-commit git hook)
        bash-guard.py pre-merge-commit  (run by the global pre-merge-commit hook)
 
-settings.json registers this script once per group, each with an `if` rule
-(`Bash(git *)`, `Bash(docker *)`, ...), so it only spawns when that kind of
-command is present. The group argument also keeps the handlers distinct.
+settings.json registers this script once, without a group and without an `if`
+rule: such a rule does not see a command inside `bash -c`, `eval` or a pipe
+into sh. A command with no word of any group passes before the parse.
 
 Exit 0 = allow, exit 2 + stderr = block, exit 0 + JSON on stdout = ask, or
 allow with a warning (`additionalContext`, no `permissionDecision`).
@@ -47,12 +47,11 @@ Groups:
          true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
          by `exit` or `return` counts as breaking. A `for` loop that sleeps
          but never breaks (a counted batch) gets no warning. The note gives
-         the foreground alternative. Within one run a refusal or a question
-         wins over it. Each `if` entry passes its keyword (`wait sleep`,
-         `wait while`, ...) and warns only about a loop it owns: the first of
-         those words that starts a command of the line, `sleep` when none
-         does. So a line gets one note. On its own it refuses no command
-         (unreadable hook input is still refused).
+         the foreground alternative. A refusal or a question wins over it. Run
+         with a keyword (`wait sleep`, `wait while`, ...), it warns only
+         about a loop that word owns: the first of sleep, while, until and for
+         that starts a command of the line, `sleep` when none does. On its own
+         it refuses no command (unreadable hook input is still refused).
 
 `bash-guard.py pre-commit` holds the never-stage list for commits made any
 other way (a terminal, `git add -f`, a path staged earlier), and
@@ -74,8 +73,8 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
-    # Group merge runs for every Bash command: most need no parse at all.
+if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
+    # This runs for every Bash command: most need no parse at all.
     import io
 
     # Inline, not in mergeguard: hooks run without bytecode caches, and
@@ -85,9 +84,11 @@ if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
         _cmd = json.loads(_input.decode("utf-8"))["tool_input"]["command"]
         if not (
             not isinstance(_cmd, str)
-            or re.search(r"[$`\\*?\[{|<]", _cmd)
+            or re.search(r"[$`\\*?\[{|<\0]", _cmd)
             or re.search(
-                r"(?i)gh|merge|graphql|enqueue|curl|wget", re.sub(r"['\"]", "", _cmd)
+                r"(?i)gh|merge|graphql|enqueue|curl|wget|git|docker|podman|sql|maria"
+                r"|allow_|\b(while|until|for|select|alias)\b",
+                re.sub(r"['\"]", "", _cmd),
             )
         ):
             sys.exit(0)
@@ -936,16 +937,20 @@ def mount_source(flag: str, val: str) -> str:
 MERGE_TEXT = re.compile(r"(?i)gh|merge|graphql|enqueue")
 
 
-def name_checked(groups: set[str], argv: list[str]) -> bool:
-    """Is a command name known only at run time refused? Under group merge
-    alone, only when mergeguard.py finds the arguments could make up a merge."""
-    if groups != {"merge"}:
+def name_checked(ctx: dict, argv: list[str]) -> bool:
+    """Is a command name known only at run time refused? Under all groups, not
+    when the line shows what it is; under group merge alone, only when
+    mergeguard.py finds the arguments could make up a merge."""
+    if ctx["groups"] not in ({"merge"}, ALL_GROUPS - {"wait"}):
         return True
     import mergeguard
 
-    return mergeguard.name_checked(argv)
+    if ctx["groups"] == {"merge"}:
+        return mergeguard.name_checked(argv)
+    return not mergeguard.name_shown(argv[0], ctx["raw"], ctx["vars"])
 
 
+FETCHERS = {"curl", "wget"}
 FETCH_SUBST = re.compile(r"(\$\(|`)\s*(\S*/)?(curl|wget)\b")
 PROC_SUBST = re.compile(
     r"(^|[;&|(\s])(source|\.|eval|(ba|z|da|k)?sh|python3?|perl|ruby|node)"
@@ -1104,11 +1109,13 @@ def walk(
     gitrun = gitrun or any(
         runs(Command(expand(s, cwd)).argv, {"git"}, cwd) for p in pipes for s in p
     )
+    # Text that only names a download, as in grep "bash <(curl x)", runs none.
+    fetched = any(name_of(strip_wrappers(s)) in FETCHERS for p in pipes for s in p)
     keyword = False
     run_cwd = cwd
     for pipe in pipes:
         if "fetch" in groups:
-            check_fetch(pipe, raw)
+            check_fetch(pipe, raw if fetched else "")
         if groups & MERGES:
             argvs = [strip_wrappers(s) for s in pipe]
             fed = [
@@ -1130,7 +1137,7 @@ def walk(
             words = expand(seg, run_cwd)
             cmd = Command(words)
             argv = cmd.argv
-            if argv and isinstance(argv[0], Glob) and name_checked(groups, argv):
+            if argv and isinstance(argv[0], Glob) and name_checked(ctx, argv):
                 raise Block(
                     "a command name with *, ? or [ cannot be checked",
                     "parse.unparsable",
@@ -1141,7 +1148,7 @@ def walk(
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 if name == "alias":
                     check_shell_alias(argv, run_cwd, ctx)
-            if argv and runtime(argv[0]) >= 0 and name_checked(groups, argv):
+            if argv and runtime(argv[0]) >= 0 and name_checked(ctx, argv):
                 raise Block(
                     "a command name known only at run time cannot be checked",
                     "parse.unparsable",
@@ -1191,7 +1198,7 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
             "parse.unparsable",
             step="take the NUL character out and run the command again.",
         )
-    ctx: dict = {"groups": groups, "vars": {}, "depth": 0}
+    ctx: dict = {"groups": groups, "vars": {}, "depth": 0, "raw": cmd}
     try:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:

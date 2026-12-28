@@ -657,7 +657,7 @@ footer {
 </tr>
 <tr>
 <td><code>bash-guard.py</code></td>
-<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, gh, sleep, while, until, for; with group <code>merge</code>, every Bash command)</td>
+<td>PreToolUse <code>Bash</code>, one entry for every command</td>
 <td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>bash-guard.py</code> loads for a <code>gh</code> command), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
 </tr>
 <tr>
@@ -677,6 +677,8 @@ footer {
 </tr>
 </tbody>
 </table>
+<p><code>bash-guard.py</code> has a single entry without an <code>if</code> pattern. Claude Code matches a pattern such as <code>Bash(git *)</code> only against the commands it can read itself, so it misses one inside <code>bash -c</code>, <code>sh -c</code>, <code>eval</code> or <code>find -exec</code>, or a program named by its path. The hook reads the whole command and runs every group of rules on it, so a command gets one answer and at most one line in the event log. A command that names nothing the rules are about, such as <code>ls</code>, passes before it is parsed. An installation from before this change had 15 entries; the next run of the installer replaces them with this one.</p>
+<p>A command name known only at run time, such as <code>$X</code>, is refused, unless the line itself shows what it is: <code>$HOME/bin/tool</code>, or a variable the line sets once to a plain word (<code>PY=.venv/bin/python; $PY x.py</code>), when the line names no program the rules are about.</p>
 <details>
 <summary>How deny and ask behave in bypassPermissions mode</summary>
 <ul>
@@ -749,7 +751,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of <code>-m</code>) that is only known at run time, or a <code>gh api</code> call the <code>gh</code> group cannot read in full (a flag before <code>api</code>, an endpoint, method or GraphQL query known only at run time, words <code>xargs</code> adds); for group <code>merge</code>, code fed to a shell that is made at run time (a printf format, <code>$(...)</code>, <code>base64 -d</code>, an unquoted heredoc with <code>$</code>), a gh command word with a glob or one <code>xargs</code> fills in, <code>gh alias import</code>, a write to gh's <code>config.yml</code> other than through <code>gh alias set</code>, and a curl or wget call to GitHub's API whose URL or body is known only at run time</td>
+<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of <code>-m</code>) that is only known at run time, or a <code>gh api</code> call the <code>gh</code> group cannot read in full (a flag before <code>api</code>, an endpoint, method or GraphQL query known only at run time, words <code>xargs</code> adds); for the merge rule, code fed to a shell that is made at run time (a printf format, <code>$(...)</code>, <code>base64 -d</code>, an unquoted heredoc with <code>$</code>), a gh command word with a glob or one <code>xargs</code> fills in, <code>gh alias import</code>, a write to gh's <code>config.yml</code> other than through <code>gh alias set</code>, and a curl or wget call to GitHub's API whose URL or body is known only at run time</td>
 </tr>
 <tr>
 <td><code>git.no-verify</code></td>
@@ -935,7 +937,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>wait.poll-loop</code></td>
 <td><code>bash-guard</code></td>
 <td>warn</td>
-<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. The command runs; <code>bash-guard.py</code> says which entry notes it</td>
+<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. The command runs</td>
 </tr>
 <tr>
 <td><code>bare-repo.marker</code></td>

@@ -22,7 +22,7 @@ from check_fixtures import (
     snapshot,
 )
 
-KIT_HOOK_ENTRIES = 18
+KIT_HOOK_ENTRIES = 4
 
 # ---------------------------------------------------------------- healthy
 
@@ -40,7 +40,7 @@ def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     for line in (
-        "[pass] bash-guard.py: 8 probes as expected",
+        "[pass] bash-guard.py: 9 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.py: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
@@ -803,7 +803,7 @@ def test_hook_entry_removed_from_settings(kit):
                 h
                 for h in g["hooks"]
                 if not h["command"].endswith("block-bare-repo-markers.py")
-                and h.get("args") != ["fetch", "curl"]
+                and not h["command"].endswith("bash-guard.py")
             ]
 
     edit_json(kit, "settings.json", drop)
@@ -811,7 +811,7 @@ def test_hook_entry_removed_from_settings(kit):
     assert rc == 1
     wired = "kit hook no longer wired: PreToolUse"
     assert f"{wired} Edit|Write -> block-bare-repo-markers.py" in out
-    assert f"{wired} Bash -> bash-guard.py fetch curl" in out
+    assert f"{wired} Bash -> bash-guard.py" in out
 
 
 @pytest.mark.parametrize("rule", ["Read(.env.*)", "mcp__serena__serena_repl"])

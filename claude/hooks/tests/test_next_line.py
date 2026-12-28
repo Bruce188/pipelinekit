@@ -78,7 +78,7 @@ GH_RULES = (
 )
 GUARD_CASES = [
     (
-        "echo 'open",
+        "git log 'open",
         "parse.unparsable",
         "simplify the quoting and run the command again.",
     ),
