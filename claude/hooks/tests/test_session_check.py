@@ -1,5 +1,8 @@
 """session-check.py: check on startup, a note for Claude on resume, else nothing."""
 
+import ctypes
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -8,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -191,6 +195,95 @@ def test_startup_reports_install_and_open_work_from_stdin(home, pipe_platform):
     ]
     assert "/kit" in context and "loop.py status" in context
     assert logged(home) == []
+
+
+def test_install_warning_survives_a_stuck_count(home):
+    # A filesystem call can block even between two deadline checks.
+    hook = home / "hooks" / "session-check.py"
+    hook.write_text(hook.read_text().replace("WORK_UNTIL = 4.0", "WORK_UNTIL = 1.0"))
+    (home / "skills" / "kit" / "check.py").write_text(checker(("fail", "broken")))
+    (home / "hooks" / "openwork.py").write_text(
+        "import threading\n"
+        "def summary(start, deadline):\n"
+        "    threading.Event().wait()\n"
+    )
+    p = subprocess.run(
+        [sys.executable, str(hook)],
+        input=START,
+        capture_output=True,
+        text=True,
+        env=hook_env(home, PIPELINEKIT_OPEN_WORK="1"),
+        cwd=home.parent,
+        timeout=3,
+    )
+    assert p.returncode == 0 and not p.stderr
+    message, context = said(p.stdout)
+    assert "quick check found 1 problem" in message and "/kit" in context
+    assert [event["rule"] for event in logged(home)] == ["session-check.late"]
+
+
+@pytest.fixture
+def hook(home):
+    spec = importlib.util.spec_from_file_location(
+        "session_check", home / "hooks" / "session-check.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_checker_exception_still_allows_the_garden_reminder(hook, monkeypatch, capsys):
+    def broken(out, data):
+        raise RuntimeError
+
+    monkeypatch.delenv("PIPELINEKIT_SESSION_CHECK", raising=False)
+    monkeypatch.setattr(hook, "STOP_SIGNALS", ())
+    monkeypatch.setattr(hook, "utf8_io", lambda: None)
+    monkeypatch.setattr(hook, "hook_input", dict)
+    monkeypatch.setattr(hook, "adopt_orphans", lambda: None)
+    monkeypatch.setattr(hook, "kit_check", broken)
+    monkeypatch.setattr(hook, "garden", lambda out, data: out.say("/garden", "audit"))
+    with pytest.raises(RuntimeError):
+        hook.main()
+    assert said(capsys.readouterr().out) == ("/garden", "audit")
+
+
+def test_linux_budget_includes_python_startup(hook, monkeypatch):
+    # Field 22 is the start in ticks since boot. The name can contain a ')'.
+    stat = b"1 (a ) b) R " + b"0 " * 18 + b"1000 0"
+    monkeypatch.setattr(hook, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(hook, "os", SimpleNamespace(sysconf=lambda key: 100))
+    monkeypatch.setattr(hook, "open", lambda *args: io.BytesIO(stat), raising=False)
+    monkeypatch.setattr(
+        hook,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: 20, CLOCK_BOOTTIME=7, clock_gettime=lambda clock: 11.5
+        ),
+    )
+    assert hook.work_deadline() == 22.5
+
+
+def test_windows_budget_includes_python_startup(hook, monkeypatch):
+    def process_times(handle, created, exited, kernel, user):
+        # FILETIME counts 100 ns units since 1601. Start 10 s after the Unix epoch.
+        ctypes.cast(created, ctypes.POINTER(ctypes.c_uint64))[0] = 116444736100000000
+        return 1
+
+    win = SimpleNamespace(GetProcessTimes=process_times)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=win), raising=False)
+    monkeypatch.setattr(hook, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        hook, "time", SimpleNamespace(monotonic=lambda: 20, time=lambda: 11.5)
+    )
+    assert hook.work_deadline() == 22.5
+
+
+def test_no_process_clock_still_leaves_room_for_startup(hook, monkeypatch):
+    monkeypatch.setattr(hook, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(hook, "open", lambda *args: io.BytesIO(b""), raising=False)
+    monkeypatch.setattr(hook, "time", SimpleNamespace(monotonic=lambda: 20))
+    assert 20 < hook.work_deadline() < 24
 
 
 def test_no_text_from_the_report_reaches_the_session(home):

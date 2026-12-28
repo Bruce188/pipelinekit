@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -338,6 +339,22 @@ def test_a_past_deadline_stops_the_count(repo):
         module.summary(str(repo), time.monotonic() - 1)
 
 
+def test_the_deadline_can_pass_inside_one_round(monkeypatch):
+    module = openwork()
+
+    class Scores(dict):
+        def __iter__(self):
+            for i, judge in enumerate(super().__iter__()):
+                if i == module.CHECK_EVERY // 2:
+                    monkeypatch.setattr(module.Budget, "end", time.monotonic() - 1)
+                yield judge
+            pytest.fail("read the whole round after the deadline")
+
+    scores = Scores.fromkeys((role(i) for i in range(2 * module.CHECK_EVERY)), 8)
+    with pytest.raises(module.OutOfTime):
+        module.last_seen({"rounds": [{"n": 1, "scores": scores}]})
+
+
 def test_a_count_cut_short_still_says_what_it_found(repo, monkeypatch):
     loop(repo, "1-live", "build", "blocked", {}, "x" * 5000)
     ship(repo, "feat/1-live", "fail")
@@ -360,6 +377,31 @@ def test_a_failed_ship_alone_names_only_the_ship_tools(home, repo):
     assert message.endswith("failed on 1 branch (docs/uat/<branch-slug>.json).")
     assert "ship.py status" in context and "loop.py" not in context
     assert "switch to the branch first" in context
+
+
+@pytest.mark.parametrize("wait", [0, 0.125])
+def test_no_unverified_failures_when_git_runs_out_of_time(repo, monkeypatch, wait):
+    loop(repo, "1-live", "build", "blocked")
+    ship(repo, "feat/1-live", "fail")
+    ship(repo, "feat/9-gone", "fail")
+    module = openwork()
+
+    def timeout(args, **kwargs):
+        assert "for-each-ref" in args and kwargs["timeout"] == wait > 0
+        raise subprocess.TimeoutExpired(args, wait)
+
+    # The last slice of time can run out while finding git.
+    def find_git(root):
+        module.time.monotonic = lambda: 1 - wait
+        return "git"
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: 0))
+    monkeypatch.setattr(module, "git_program", find_git)
+    monkeypatch.setattr(subprocess, "run", timeout)
+    message, context = module.summary(str(repo), deadline=1)
+    assert module.Budget.late
+    assert "1 judge loop waits" in message and "more may wait" in message
+    assert "ship" not in message + context
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
@@ -405,6 +447,54 @@ def test_unreadable_and_linked_files_are_left_out(home, repo, tmp_path):
     (repo / "docs" / "loops" / "2-link").mkdir()
     (repo / "docs" / "loops" / "2-link" / "build").symlink_to(elsewhere)
     assert run(home, repo) == ""
+
+
+def test_a_linked_ship_record_is_left_out(repo, tmp_path):
+    ship(repo, "feat/1-live", "fail")
+    path = repo / "docs" / "uat" / "feat-1-live.json"
+    target = path.rename(tmp_path / "elsewhere.json")
+    path.symlink_to(target)
+    assert openwork().summary(str(repo)) is None
+
+
+def test_a_windows_junction_is_left_out(repo, monkeypatch):
+    folder = loop(repo, "1-live", "build", "blocked")
+    module = openwork()
+    lstat = os.lstat
+
+    def junction(path, *args, **kwargs):
+        info = lstat(path, *args, **kwargs)
+        if path == str(folder.parent):
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x410)
+        return info
+
+    monkeypatch.setattr(os, "lstat", junction)
+    assert module.summary(str(repo)) is None
+
+
+def test_oversized_files_are_left_out_even_when_the_prefix_is_valid(repo):
+    module = openwork()
+    large = loop(repo, "large", "build", "blocked")
+    other = loop(
+        repo,
+        "other",
+        "plan",
+        "ask",
+        {"judge:B1": item()},
+        "- r1 [judge B1] owner: which port?\n",
+        "Q: which name?\n",
+    )
+    ship(repo, "feat/1-live", "fail")
+    for path, limit in (
+        (large / "state.json", module.MAX_STATE),
+        (other / "changes.md", module.MAX_TEXT),
+        (other / "questions.md", module.MAX_TEXT),
+        (repo / "docs" / "uat" / "feat-1-live.json", module.MAX_RECORD),
+    ):
+        path.write_bytes(path.read_bytes().ljust(limit + 1))
+    message, _ = module.summary(str(repo))
+    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+    assert not module.Budget.late
 
 
 def test_outside_a_checkout_prints_nothing(home, tmp_path):
@@ -499,6 +589,29 @@ def test_the_copied_rules_match_judge_loop(tmp_path):
             e for e in entries if not (e["answered"] or e["laters"] or e["issues"])
         ]
         assert module.waiting_items(str(folder), {}) == len(open_), questions
+
+
+def test_last_seen_matches_judge_loop_on_odd_rounds():
+    _, modes, _ = judge_loop_modules()
+    module = openwork()
+    rounds = [
+        {"n": 7, "scores": {"tests": 8, "security": 7}},
+        {"n": 3, "scores": {"tests": 9}, "modes": {"tests": "skipped"}},
+        {"n": 4, "scores": {}},
+        {"n": 2, "scores": {"correctness+tests": 10}},
+    ]
+    for end in range(len(rounds) + 1):
+        state = {"rounds": rounds[:end]}
+        seen, top = module.last_seen(state)
+        assert top == (rounds[end - 1]["n"] if end else 0)
+        for name in ("tests", "correctness", "security", "missing"):
+            assert seen.get(name, 0) == modes.last_seen(state, name)
+            if end < len(rounds):  # before the combined judge
+                assert seen.get(name, 0) == modes.last_counted(state, name)
+    # Broken entries are ignored even though the helper requires valid rounds.
+    assert module.last_seen({"rounds": [None, rounds[0], {}, {"scores": []}]}) == (
+        module.last_seen({"rounds": rounds[:1]})
+    )
 
 
 @pytest.mark.parametrize(

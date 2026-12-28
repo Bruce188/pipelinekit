@@ -19,7 +19,7 @@ checkout the session starts in for:
 - branches whose last ship round failed: a test record,
   docs/uat/<branch-slug>.json (the branch name with / as -), whose last round
   has result fail, for a branch that still exists here (every such record when
-  git cannot list the branches).
+  git cannot list the branches, none if the listing runs out of time).
 
 What it returns holds counts and fixed text only, never text from those files.
 It reads at most MAX_LOOPS loop folders and MAX_RECORDS records, each file up to
@@ -338,7 +338,9 @@ def branches(root):
     """The local branch names; None when git cannot list them."""
     git = git_program(root)
     wait = min(GIT_WAIT, Budget.end - time.monotonic())
-    if git is None or wait <= 0:
+    if wait <= 0:
+        raise OutOfTime("no time to list branches")
+    if git is None:
         return None
     env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -354,6 +356,8 @@ def branches(root):
             capture_output=True,
             timeout=wait,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise OutOfTime("branch listing timed out") from exc
     except (OSError, subprocess.SubprocessError):
         return None
     if p.returncode != 0:

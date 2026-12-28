@@ -83,7 +83,7 @@ Start: kit-planner
 Repository: <absolute root>
 Write the plan for this request into <loop>/plan.md: <the user's request>
 Acceptance criteria: <loop>/criteria.md. Questions and answers: <loop>/questions.md.
-Append what you cannot decide to questions.md; do not guess.
+Don't guess. In questions.md append each Q: with a blank A: below.
 
 Start: kit-planner
 Repository: <absolute root>

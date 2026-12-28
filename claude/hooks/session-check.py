@@ -17,10 +17,11 @@ On startup, after the install check, openwork.py counts what waits in the
 checkout the session starts in: judge loops that stopped for the owner, loops
 on hold, items that wait for the owner's answer and branches whose last ship
 round failed. Those counts add one more line, after any install problem. The
-count ends 4 seconds after the hook started; a count that runs out of time
-gives what it counted so far and says more may wait (logged as a warning,
-`session-check.late`), a count that fails is dropped, never the install
-check's line. PIPELINEKIT_OPEN_WORK=0 switches that line off.
+count gets 4 seconds from process start. With an install warning ready, the
+main thread can print it even if the checkout stops responding. A count that
+runs out of time reports what it counted so far and says more may wait
+(logged as a warning, `session-check.late`). A failed count is dropped.
+PIPELINEKIT_OPEN_WORK=0 switches the count off.
 
 It never holds up a session: every path exits 0. A check that takes too long
 is dropped without a word, along with its process group on POSIX and even
@@ -51,6 +52,7 @@ import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -90,6 +92,34 @@ LINE_MARKS = " \t\r\f\v>*#-`"
 NOT_PROSE = re.compile(
     r"<!--.*?(?:-->|\Z)|^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)", re.S | re.M
 )
+
+
+def work_deadline():
+    """Include interpreter startup in the count's monotonic deadline."""
+    now = time.monotonic()
+    try:
+        if sys.platform == "linux":
+            with open("/proc/self/stat", "rb") as f:
+                # Field 22, after the pid and the parenthesized process name.
+                ticks = int(f.read().rsplit(b")", 1)[1].split()[19])
+            age = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf(
+                "SC_CLK_TCK"
+            )
+            return now + WORK_UNTIL - max(0, age)
+        if sys.platform == "win32":
+            import ctypes
+
+            # GetProcessTimes takes the current process handle (-1) and four
+            # FILETIMEs, each in 100 ns units since 1601.
+            times = [ctypes.c_uint64() for _ in range(4)]
+            if ctypes.windll.kernel32.GetProcessTimes(
+                ctypes.c_void_p(-1), *(ctypes.byref(t) for t in times)
+            ):
+                started = (times[0].value - 116444736000000000) / 10_000_000
+                return now + WORK_UNTIL - max(0, time.time() - started)
+    except (AttributeError, ImportError, IndexError, OSError, ValueError):
+        pass
+    return now + WORK_UNTIL - 0.5  # allow for startup without a process clock
 
 
 def record(rule, reason, data=None, kind="error"):
@@ -208,8 +238,6 @@ def read_bounded(fd, deadline, limit):
 
     # Windows select only accepts sockets. A blocked read must neither hold
     # up closing the original descriptor nor keep the hook alive at exit.
-    import threading
-
     why, error = "time", None
 
     def read_pipe():
@@ -249,25 +277,26 @@ class Out:
     """What the hook says: one JSON object, however many lines it holds."""
 
     def __init__(self):
-        self.messages, self.contexts = [], []
+        self.messages = []
 
     def say(self, message, context):
-        self.messages.append(message)
-        self.contexts.append(context)
+        self.messages.append((message, context))
 
     def flush(self):
-        if not self.contexts:
+        # Snapshot complete pairs even if the checkout worker is still running.
+        notes = self.messages.copy()
+        if not notes:
             return
         out = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": " ".join(self.contexts),
+                "additionalContext": " ".join(context for _, context in notes),
             },
         }
-        messages = [m for m in self.messages if m is not None]
+        messages = [m for m, _ in notes if m is not None]
         if messages:  # a note for Claude alone shows the user nothing
             out["systemMessage"] = "\n".join(messages)
-        print(json.dumps(out))
+        print(json.dumps(out), flush=True)
 
 
 def open_work(out, data, deadline):
@@ -491,9 +520,10 @@ def main():
     utf8_io()
     for sig in STOP_SIGNALS:
         signal.signal(sig, on_stop_signal)
-    started = time.monotonic()
+    deadline = work_deadline()
     data = {}
     out = Out()
+    stalled = False
     try:
         data = hook_input()
         source = data.get("source")
@@ -506,13 +536,31 @@ def main():
             adopt_orphans()
         try:
             kit_check(out, data)
-        finally:
+        except Exception:
             garden(out, data)
-        open_work(out, data, started + WORK_UNTIL)
+            raise
+
+        def checkout_notes():
+            garden(out, data)
+            open_work(out, data, deadline)
+
+        if not out.messages:
+            checkout_notes()
+            return
+        # Only the main thread writes stdout. Leave a little time for a count
+        # that noticed the deadline to return its partial result.
+        worker = threading.Thread(target=checkout_notes, daemon=True)
+        worker.start()
+        worker.join(max(0, deadline + 0.1 - time.monotonic()))
+        stalled = worker.is_alive()
     except Stopped as exc:
         record("session-check.stopped", f"ended from outside by {exc.name}", data)
     finally:
         out.flush()
+    if stalled:
+        record(
+            "session-check.late", "checkout did not respond in time", data, kind="warn"
+        )
 
 
 def garden(out, data):
