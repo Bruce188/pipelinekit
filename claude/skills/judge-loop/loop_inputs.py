@@ -271,8 +271,8 @@ def write_kinds(loop, name, kinds):
         sub = kind_name(name, kind)
         if kind in kinds:
             loop.write(sub, kinds[kind])
-        elif loop.exists(sub):
-            os.unlink(loop.path(sub))
+        else:
+            loop.remove(sub)
     return len(kinds) > 1
 
 
