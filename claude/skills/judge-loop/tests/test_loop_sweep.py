@@ -290,6 +290,33 @@ def test_no_final_sweep_when_the_fixes_changed_little(sb):
     ), run
 
 
+def test_the_items_of_the_final_sweep_go_to_the_fixer(sb):
+    to_final(sb, 3, 10)
+    assert MARK in sb.run("brief").lines
+    sweep_file(sb, ITEMS[:1])
+    run = sb.run("sweep", "save")
+    ends(run, 1, "Fix: 1 sweep item.")
+    assert "have kit-builder fix the items of " in run.last
+    assert sweep_line(sb).endswith("before the final round: saved, 1 item")
+    run = sb.run("brief")
+    ends(run, 2, "Refused: 1 sweep item has no line under ## Fixed")
+    assert sb.pending() == 0
+    sha = sb.change("app.py", 4)
+    sweep_file(sb, ITEMS[:1], [f"1. Fixed: {sha[:10]} made them agree"])
+    run = sb.run("brief")
+    assert "Sweep before the final round: fixed, 1 item" in run.lines, run
+    assert "----- brief general r3 -----" in run.lines and MARK not in run.lines
+
+
+def test_a_merge_of_the_base_does_not_count_as_a_fix(sb):
+    to_final(sb, 40, 1)
+    sb.on_base("elsewhere.py", "".join(f"theirs {i}\n" for i in range(200)))
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    run = sb.run("brief")
+    assert MARK not in run.lines, run
+    assert (steps(sb)[1]["state"], steps(sb)[1]["changed"]) == ("not needed", 2)
+
+
 def test_the_share_is_set_at_start(sb):
     to_final(sb, 3, 10, "--sweep-share", "90")
     run = sb.run("brief")
@@ -343,6 +370,16 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     assert f"----- brief {loop.FULL_PANEL[0]} r1 -----" in run.lines
 
 
+def test_a_stack_start_without_the_sweep(sb):
+    run = sb.run("start", "build", "--stack", build_stack(sb), "--no-sweep")
+    assert run.code == 0, run
+    assert "Sweep: skipped (--no-sweep)" in run.lines, run
+    sb.criteria(text=CRITERIA)
+    run = sb.run("brief")
+    assert run.code == 0 and MARK not in run.lines, run
+    assert f"----- brief {loop.FULL_PANEL[0]} r1 -----" in run.lines
+
+
 def test_a_plan_loop_sweeps_the_plan(sb):
     sb.sweep = True
     sb.start_plan("p1")
@@ -381,6 +418,13 @@ def test_the_docs_describe_the_sweep():
     ):
         assert words in skill, words
     page = (REPO / "docs-source" / "skills.md").read_text()
-    assert "sweep" in page and "--no-sweep" in page
+    for words in (
+        "No judge brief is printed until the list is saved",
+        "a word used two ways",
+        "`start --no-sweep`",
+        "`--sweep-share`",
+        "`status` shows the step",
+    ):
+        assert words in page, words
     log = (REPO / "CHANGELOG.md").read_text()
     assert "sweep.md" in log

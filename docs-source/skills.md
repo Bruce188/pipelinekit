@@ -122,7 +122,7 @@ Use the same name to re-judge finished work. The helper names the earlier result
 
 Given the plan usage, `brief` starts no wave that, at the last round of its panel plus a quarter, does not fit. The loop waits until a `brief` whose usage fits, or `resume --note`.
 
-Before round 1 the read-only `kit-sweeper`, on the builder's model, lists slips in `sweep.md` (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. `start --no-sweep` skips it.
+Before round 1 the read-only `kit-sweeper` reads the whole work on the builder's model, never the judge model, and lists the slips it finds: contradictions, stale pointers, a word used two ways, gaps against the criteria and bugs. No judge brief is printed until the list is saved as `sweep.md`; the builder then fixes the items and records under `## Fixed` the commit of each, or why it was not changed. A second sweep runs before the final round only when the fixes since round 1 changed over 30% of the changed lines (`--sweep-share` sets another share); the rounds between get none. `start --no-sweep` leaves both out, `loop.py sweep skip` the waiting one, and `status` shows the step: waiting, saved with its items, fixed or skipped.
 
 Plans live in `docs/loops/<name>/plan/`, builds in `docs/loops/<branch>/build/` (replace `/` with `-`). The build records its plan. Copy the plan folder before building in another worktree. Never stage `docs/loops/`. Delete old folders after merge.
 

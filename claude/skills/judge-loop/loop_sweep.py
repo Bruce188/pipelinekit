@@ -256,9 +256,14 @@ def changed_share(loop, work):
     """The percent of the change that the fixes since round 1 changed."""
     st = loop.st
     if loop.kind == "build":
-        ctx, head = loop.ctx, work["commit"]
-        since = rows_lines(changed_rows(ctx, st["rounds"][0]["commit"], head, "..")[0])
-        total = rows_lines(changed_rows(ctx, work["base_sha"], head, "..")[0])
+        ctx, head, first = loop.ctx, work["commit"], st["rounds"][0]
+        fixes = changed_rows(ctx, first["commit"], head, "..")[0]
+        change = changed_rows(ctx, work["base_sha"], head, "..")[0]
+        if work["base_sha"] != first["base_sha"]:
+            # the base was merged in: files only it changed are no fixes
+            mine = {path for path, _, _ in change}
+            fixes = [row for row in fixes if row[0] in mine]
+        since, total = rows_lines(fixes), rows_lines(change)
     else:
         old = loop.text("plan.r1.md").splitlines()
         new = loop.text("plan.md").splitlines()
