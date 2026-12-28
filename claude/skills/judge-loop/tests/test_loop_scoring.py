@@ -219,24 +219,34 @@ def round_of(n, scores):
     return {"n": n, "panel": "full", "scores": dict(enumerate(scores))}
 
 
-def test_a_round_that_adds_a_judge_is_held_against_the_best_mean():
-    # six judges at 9.92 (59.5), then seven at 9.93 (69.5): the sum rose by 10,
-    # the mean by 0.01, so the round counts for the streak
+def test_a_build_ignores_the_higher_mean_before_a_judge_joined():
+    six = round_of(1, [10] * 6)
+    seven = round_of(2, [9] * 7)
+    st = {"rounds": [six]}
+    assert loop.stall_base(st, seven, True) is None
+    st["rounds"].append(seven)
+    rising = round_of(3, [9.5] * 7)
+    base = loop.stall_base(st, rising, True)
+    assert base == loop.doubled_mean(seven)
+    assert not loop.low_gain(loop.doubled_mean(rising), base)
+
+
+def test_a_plan_still_compares_with_the_previous_round_when_a_judge_joins():
     six = round_of(1, [10] * 5 + [9.5])
     seven = round_of(2, [10] * 6 + [9.5])
-    base = loop.stall_base({"rounds": [six]}, "full", True)
+    base = loop.stall_base({"rounds": [six]}, seven, False)
     assert loop.low_gain(loop.doubled_mean(seven), base)
     assert loop.gain_text(loop.doubled_mean(seven), base) == "+0.01"
-    # a plan loop holds a round against the one before, by the mean as well
-    assert loop.stall_base({"rounds": [six]}, "full", False) == base
-    # a higher sum with a lower mean is a fall
-    ten = loop.stall_base({"rounds": [round_of(1, [10] * 6)]}, "full", True)
-    assert loop.low_gain(loop.doubled_mean(seven), ten)
+    # A higher sum with a lower mean is a fall.
+    ten = loop.doubled_mean(round_of(1, [10] * 6))
     assert loop.gain_text(loop.doubled_mean(seven), ten) == "-0.07"
-    # a mean that rose by exactly 0.2 does not count: 9.5 over six judges, then
-    # 9.7 over five (48.5), which a float sum would put just under 0.2
-    low = loop.stall_base({"rounds": [round_of(1, [9.5] * 6)]}, "full", True)
+
+
+def test_a_gain_of_two_tenths_is_exact_even_when_float_subtraction_rounds_down():
+    # A float subtraction would put 9.7 - 9.5 just under 0.2.
+    first = round_of(1, [9.5] * 5)
     five = round_of(2, [10, 10, 10, 9.5, 9])
+    low = loop.stall_base({"rounds": [first]}, five, True)
     assert not loop.low_gain(loop.doubled_mean(five), low)
     assert loop.gain_text(loop.doubled_mean(five), low) == "+0.20"
 

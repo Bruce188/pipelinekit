@@ -957,7 +957,7 @@ def count_round(loop, results):
     if pending.get("models"):
         rnd["models"] = pending["models"]
     below = any(s != 10 for s in scores.values())
-    base = stall_base(st, kind, loop.kind == "build")
+    base = stall_base(st, rnd, loop.kind == "build")
     rose = base is not None and not low_gain(doubled_mean(rnd), base)
     if loop.kind == "plan":
         flat = base is not None and not rose and not (st.get("final") and below)
@@ -966,8 +966,8 @@ def count_round(loop, results):
         st["streak"] = 0
     elif base is not None and below:
         st["streak"] += 1
-    # Else the count stays: the first round of a panel has nothing to compare
-    # with, and a round with every judge at 10 cannot rise above a best of 10.
+    # Keep the count on the first round of a given panel kind and size,
+    # or when all judges are at 10 without a qualifying gain.
     if "heads" in pending:
         rnd["heads"] = pending["heads"]
     st["rounds"].append(rnd)
