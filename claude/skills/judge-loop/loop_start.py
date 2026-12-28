@@ -754,7 +754,9 @@ def on_base(base, starting, stack, has_remote=True):
                 f"<commit the work began on> when work is committed on {name}; "
                 "then the same command"
             )
-        if starting:
+        if starting and has_remote:
+            then += ", or pass --name <issue>-<slug> to start the build here"
+        elif starting:
             then += "; for a plan loop, loop.py start plan --name <issue>-<slug>"
     return Exit(2, f"Refused: {show_branch(base)} is the base branch. Next: {then}.")
 
@@ -762,13 +764,8 @@ def on_base(base, starting, stack, has_remote=True):
 def prepare(args, stack=None, starting=False):
     """The checks `start` and `skip` share, in their fixed order."""
     kind = getattr(args, "loop_kind", "build")
-    if kind == "build" and getattr(args, "name", None) is not None:
-        raise Exit(
-            2,
-            "Refused: a build loop is named after its branch. "
-            "Next: loop.py start build without --name.",
-        )
-    if kind == "plan" and getattr(args, "name", None) is None:
+    name = getattr(args, "name", None)
+    if kind == "plan" and name is None:
         raise Exit(
             2,
             "Refused: a plan loop needs a name. "
@@ -781,11 +778,21 @@ def prepare(args, stack=None, starting=False):
             "it.",
         )
     ctx = Ctx()
+    base, source = find_base(ctx, args.base)
+    if (
+        kind == "build"
+        and name is not None
+        and (not ctx.branch or ctx.branch != base or stack)
+    ):
+        raise Exit(
+            2,
+            "Refused: a build loop is named after its branch. "
+            "Next: loop.py start build without --name.",
+        )
     if not ctx.branch and kind == "build":
         raise Exit(
             2, "Refused: no branch is checked out. Next: check out the work branch."
         )
-    base, source = find_base(ctx, args.base)
     base_ref = base_ref_of(ctx, base)
     switches, said = read_switches(ctx, base)
     if "Judge loop" in switches:
@@ -806,9 +813,9 @@ def prepare(args, stack=None, starting=False):
             "Refused: no base branch found. Next: the same command with --base "
             "<branch>.",
         )
-    if kind == "build" and ctx.branch == base:
-        raise on_base(base, starting, stack, ctx.has_remote)
-    if kind == "build":
+    if name is None:
+        if ctx.branch == base:
+            raise on_base(base, starting, stack, ctx.has_remote)
         name = slug(ctx.branch)
         if not NAME.fullmatch(name):
             raise Exit(
@@ -816,10 +823,8 @@ def prepare(args, stack=None, starting=False):
                 "Refused: the branch name cannot name a judge record. Next: rename the "
                 "branch.",
             )
-    else:
-        name = args.name
-        if not NAME.fullmatch(name):
-            raise bad_name(name, "the same command with another --name")
+    elif not NAME.fullmatch(name):
+        raise bad_name(name, "the same command with another --name")
     plan_loop = getattr(args, "plan_loop", None)
     if plan_loop is not None and not NAME.fullmatch(plan_loop):
         raise bad_name(
@@ -1196,8 +1201,8 @@ def configure_start(sub):
     )
     sub.add_argument(
         "--name",
-        help="the plan loop's name, <issue>-<slug>; start plan needs it, a build "
-        "loop is named after its branch",
+        help="loop name, <issue>-<slug>, required for plans and for builds on "
+        "the base branch only. Work branches supply their own build name",
     )
     sub.add_argument(
         "--panel",

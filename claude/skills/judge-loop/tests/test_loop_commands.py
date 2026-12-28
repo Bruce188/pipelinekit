@@ -290,8 +290,7 @@ HELPS = [
     (("start",), "the branch the work is compared with"),
     (
         ("start",),
-        "the plan loop's name, <issue>-<slug>; start plan needs it, a build loop "
-        "is named after its branch",
+        "required for plans and for builds on the base branch only",
     ),
     (("start",), "fallback: general-purpose agents"),
     (("brief",), "fallback: general-purpose agents"),

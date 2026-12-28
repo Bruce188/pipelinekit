@@ -61,7 +61,11 @@ The kit owns these five names in `~/.claude/agents/`, and leaves the rest of the
 
 The template's "Plan, build, judge" section makes this the rule for every change that is more than a small fix. Run `/judge-loop` (or let Claude start it): `kit-planner` writes the plan, fresh `kit-judge` agents score it, `kit-builder` builds the judged plan, and fresh judges score the build. `/judge-loop plan` and `/judge-loop build` start one loop only, and `/judge-loop status` shows where a loop stands. Each judge answers with a score from 0 to 10, its items, each labelled `blocker`, `should` or `nit`, and a verdict, `APPROVE` or `CHANGES`; the planner or the builder fixes the items between two rounds, until every judge gives 10 with nothing blocking, within a budget of four rounds each for the plan and the build, on a high-risk path too. What is left after the last round becomes follow-up issues, or a list in the closing report without a GitHub remote. With a blocking item left, or a plan whose score stops rising, Claude stops and asks you, with options. You can say at any time to take the work as it is or to end the loop. Open questions are asked in one batch, and the session says in one line what a loop is expected to cost.
 
-The helper `claude/skills/judge-loop/loop.py` keeps the state of a loop and says what comes next; the session runs it, never an agent. A plan loop takes its name from `--name`, and can start on the base branch; a build loop is named after its branch, so `start build` on the base branch is refused with the next step: switch to the work branch, or start a plan loop with `--name`. Without a remote the local base branch is the base, so the refusal also says to move it back to the commit the work began on when work was committed there. The size of the change decides the panel:
+Only the session runs `claude/skills/judge-loop/loop.py` to keep the state of the loop and show the next step. A plan always needs `--name`. On a work branch, `start build` uses the branch name and refuses `--name`.
+
+On the base branch, both `start plan` and `start build` require `--name`. If you omit it, the `Next:` line explains how to continue. For example, `loop.py start build --name 251-check` can judge local commits on `main` that differ from `origin/main`. A build still needs a nonempty diff. Without a remote, switch to a new work branch and move the local base back to the commit where the work began if you already committed there.
+
+The size of the change decides the panel.
 
 | Size | Test | Judges |
 |------|------|--------|
@@ -110,7 +114,7 @@ Weighted tokens are 5 x output + fresh input + 0.1 x cache read. `loop.py start`
 
 Before round 1 the read-only `kit-sweeper`, on the builder's model, lists slips in `sweep.md` (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. `start --no-sweep` skips it.
 
-Plans live in `docs/loops/<name>/plan/`, builds in `docs/loops/<branch>/build/` (replace `/` with `-`). The build records its plan. Copy the plan folder before building in another worktree. Never stage `docs/loops/`. Delete old folders after merge.
+Plans live in `docs/loops/<name>/plan/` and builds in `docs/loops/<name>/build/`. For a build on a work branch, replace `/` with `-` in the branch name. The build records its plan. Copy the plan folder before building in another worktree. Never stage `docs/loops/`. Delete old folders after merge.
 
 Each loop keeps `criteria.md`, `plan.md` and judged copies, `questions.md`, judge answers, `scorecard.md` (scores and tokens per round), `changes.md` (one row per item: fixed, answered or owner), `settled.md`, `followups.md`, `map.md` and `areas/<name>.md`.
 

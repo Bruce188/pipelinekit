@@ -322,9 +322,9 @@ def test_the_hand_over():
     for words in (
         "The builder never creates or changes a branch.",
         "A build in another worktree needs the plan loop's folder copied there first",
-        "a build loop is always named after its branch",
+        "On a work branch, a build loop takes its name from the branch",
         "records the plan loop in its state as `plan_loop`",
-        "`--name` is refused for a build loop.",
+        "On the base branch, both `start plan` and `start build` require `--name`",
         "git switch -c <type>/<plan loop name>",
         "git switch -c <type>/<issue>-<slug>",
     ):

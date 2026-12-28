@@ -516,7 +516,7 @@ IS_BASE = (
 )
 START_ON_BASE = (
     "Refused: main is the base branch. Next: git switch -c <work branch>, then the "
-    "same command; for a plan loop, loop.py start plan --name <issue>-<slug>."
+    "same command, or pass --name <issue>-<slug> to start the build here."
 )
 MOVE_BACK = (
     "Refused: main is the base branch. Next: git switch -c <work branch>; with no "
@@ -527,7 +527,7 @@ IS_BASE_NO_REMOTE = MOVE_BACK + "."
 START_ON_BASE_NO_REMOTE = (
     MOVE_BACK + "; for a plan loop, loop.py start plan --name <issue>-<slug>."
 )
-BAD_PLAN = (
+BAD_NAME = (
     "Refused: {v} cannot name a judge record "
     "(letters, digits, '.', '_', '-'; at most 80). Next: {t}."
 )
@@ -542,6 +542,13 @@ REFUSALS = [
     ("build --name", missing_plan, ("start", "build", "--name", "x"), 2, BUILD_NAME),
     ("build --name detached", detach, ("start", "build", "--name", "x"), 2, BUILD_NAME),
     ("start on main", on_main, ("start", "build"), 2, START_ON_BASE),
+    (
+        "build on main, bad name",
+        on_main,
+        ("start", "build", "--name", "../x"),
+        2,
+        BAD_NAME.format(v="../x", t=ANOTHER),
+    ),
     ("skip on main", on_main, ("skip", "--reason", "x"), 2, IS_BASE),
     (
         "start on main, no remote",
@@ -566,7 +573,7 @@ REFUSALS = [
         None,
         ("start", "plan", "--name", "../x"),
         2,
-        BAD_PLAN.format(v="../x", t=ANOTHER),
+        BAD_NAME.format(v="../x", t=ANOTHER),
     ),
     ("plan 81", None, ("start", "plan", "--name", "p" * 81), 2, ANOTHER + "."),
     (
@@ -686,9 +693,29 @@ def test_a_plan_with_a_name_starts_on_the_base_branch(sb, setup):
     assert not (sb.root / "docs" / "loops" / "main").exists()
 
 
-def test_a_plan_without_a_name_opens_no_loop(sb):
-    run = sb.run("start", "plan")
+def test_a_build_with_a_name_starts_on_the_base_branch(sb):
+    on_main(sb)
+    base = sb.head()
+    sb.change()
+    run = sb.run("start", "build", "--name", "251-check")
+    assert run.code == 0, run
+    assert "Loop: build 251-check in docs/loops/251-check/build/" in run.lines
+    st = sb.state(name="251-check")
+    assert (st["branch"], st["base"], st["base_sha"]) == ("main", "main", base)
+    assert not sb.loopdir().exists()
+    assert json.loads(sb.run("status", "--json").out)["name"] == "251-check"
+
+
+@pytest.mark.parametrize(
+    "setup, kind", [(None, "plan"), (on_main, "plan"), (on_main, "build")]
+)
+def test_a_start_that_requires_a_name_opens_no_loop_without_one(sb, setup, kind):
+    if setup:
+        setup(sb)
+        sb.change()
+    run = sb.run("start", kind)
     assert run.code == 2, run
+    assert "Next:" in run.last and "--name" in run.last
     assert not (sb.root / "docs" / "loops").exists()
     sb.start_plan("p1")
     run = sb.run("status")
