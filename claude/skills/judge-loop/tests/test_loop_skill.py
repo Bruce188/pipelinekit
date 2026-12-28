@@ -780,10 +780,15 @@ ROUNDS_ROW = (
     "The round budget of a plan, a build or a stack",
     f"({loop.DEFAULT_BUDGET} by default; a stack at most {loop.STACK_BUDGET})",
 )
-COMPONENTS_ROUNDS = (
-    f"within a budget of {FOUR} each for the plan and the build",
-    *ROUNDS_ROW[1:],
-)
+COMPONENTS_ROUNDS = {
+    "skills": (
+        f"within a budget of {FOUR} each for the plan and the build",
+        f"round-cap is the budget of {FOUR}",
+        f"with the full panel and {FOUR}",
+        *ROUNDS_ROW[1:],
+    ),
+    "components": (f"with {FOUR} by default and an early stop",),
+}
 UPGRADE_ROUNDS = (
     f"A new judge loop has a budget of {FOUR}",
     "on the base branch",
@@ -808,11 +813,16 @@ UPGRADE_ROUNDS = (
                 f"the round budget is {loop.DEFAULT_BUDGET} rounds",
                 f"A plan, a build and a stack get {loop.DEFAULT_BUDGET} rounds each",
                 "The token budget (2.5M by default, or a Judge budget: line)",
+                "The round budget of an open loop can grow",
+                "loop.py resume --rounds N --note <summary> adds "
+                f"1 to {loop.MAX_RESUME_ROUNDS} rounds",
             ),
         ),
         ("README.md", ROUNDS_ROW),
-        ("docs-source/skills.md", COMPONENTS_ROUNDS),
-        ("documentation/skills.html", COMPONENTS_ROUNDS),
+        ("docs-source/skills.md", COMPONENTS_ROUNDS["skills"]),
+        ("documentation/skills.html", COMPONENTS_ROUNDS["skills"]),
+        ("docs-source/components.md", COMPONENTS_ROUNDS["components"]),
+        ("documentation/components.html", COMPONENTS_ROUNDS["components"]),
         ("docs-source/upgrading.md", UPGRADE_ROUNDS),
         ("documentation/upgrading.html", UPGRADE_ROUNDS),
     ),

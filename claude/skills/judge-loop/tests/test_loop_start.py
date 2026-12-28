@@ -466,8 +466,8 @@ def test_the_start_output_of_a_build(sb):
     assert "switch used: Judges: correctness, tests (CLAUDE.md:1 on main)" in run.lines
     assert "switch used: Judge rounds: 3 (.claude/CLAUDE.md:1 on main)" in run.lines
     assert (
-        "switch line .claude/CLAUDE.md:2 on main (Judge rounds) is not valid: "
-        "not used" in run.lines
+        "switch line .claude/CLAUDE.md:2 on main (Judge rounds) is not valid "
+        f"(1 to {loop.MAX_SWITCH_ROUNDS}): not used" in run.lines
     )
     assert (
         "Expected cost: 2 judge runs per round, at most 3 rounds (6 judge runs), "

@@ -600,7 +600,8 @@ def test_a_high_risk_path_gets_the_same_rounds(sb, flags):
     run = sb.start_build(*flags, rel="auth.py")
     note = (
         "--high-risk no longer changes the number of rounds; a `Judge rounds: N` line "
-        "in CLAUDE.md on the base branch sets it for loops started after that"
+        "in CLAUDE.md on the base branch sets it for loops started after that "
+        "(the token budget can still cut them)"
     )
     assert (note in run.lines) is bool(flags), run
     assert "looks high-risk" not in run.out

@@ -354,6 +354,12 @@ def test_none_one_and_two_unfinished_loops(sb):
     assert run.last.startswith("Refused: more than one loop is open (")
     assert "build feat-1-x" in run.last and "plan p1" in run.last
     assert run.last.endswith("Next: the same command with --kind and --name.")
+    again = sb.run("start", "plan", "--name", "p1")
+    assert again.code == 2
+    assert again.last.endswith(
+        "Next: loop.py status --kind plan --name p1 shows how to continue."
+    )
+    assert sb.run("status", "--kind", "plan", "--name", "p1").code == 0
 
 
 @pytest.mark.parametrize("command", ["status", "leftovers"])
@@ -1030,12 +1036,18 @@ def test_a_damaged_chosen_loop_is_still_refused(sb, which):
 def test_a_second_start(sb):
     sb.start_build()
     sb.change("app.py", 5)
+    accept = sb.run("accept", "--note", "ok")
+    assert accept.code == 2 and "nothing is judged yet" in accept.last
+    abandon = sb.run("abandon", "--note", "stop")
+    assert abandon.code == 3 and "not pushed" in abandon.out
     run = sb.run("start", "build")
     assert (run.code, run.last) == (
         2,
         "Refused: this loop is not finished (open, round 1 of 4). "
-        "Next: loop.py status; loop.py accept or abandon ends it.",
+        f"Next: loop.py status --kind build --name {NAME} shows how to continue.",
     )
+    status = sb.run("status", "--kind", "build", "--name", NAME)
+    assert status.code == 0 and "Next: loop.py brief" in status.last
     assert sb.judge({"general": 10}).code == 0
     sb.change("app.py", 6)
     run = sb.run("start", "build", "--rejudge", "whether to merge")

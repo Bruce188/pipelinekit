@@ -176,7 +176,8 @@ def nine_on(pr, x="I1"):
 @pytest.mark.parametrize(
     ("lines", "budget"),
     (
-        ("Judge rounds: 8\n", loop.STACK_BUDGET),
+        ("Judge rounds: 7\n", loop.STACK_BUDGET),
+        ("Judge rounds: 5\n", 5),
         ("Judge rounds: 2\n", 2),
         ("Judge rules off: round-cap\n", 5),
     ),
@@ -188,6 +189,10 @@ def test_a_stack_loop_has_the_full_panel_and_at_most_five_rounds(sb, lines, budg
     assert st["panel"] == list(loop.FULL_PANEL)
     assert loop.STACK_BUDGET == 5
     assert st["budget"] == budget
+    switch = f"switch used: {lines.strip()} (CLAUDE.md:1 on main)"
+    if lines == "Judge rounds: 7\n":
+        switch += f": a stack has at most {loop.STACK_BUDGET} rounds"
+    assert switch in run.lines
     assert [e["pr"] for e in st["stack"]["prs"]] == [21, 22]
     assert "Stack: #21 feat/11-a, #22 feat/12-b, bottom first, on main" in run.lines
     assert run.last.endswith(

@@ -247,7 +247,10 @@ def read_switches(ctx, base):
                     f"{where}: {show_name(name, 'a name')} is not {what}: dropped"
                 )
             if value is None:
-                valid = " (full or combined)" if key == "Final round" else ""
+                valid = {
+                    "Final round": " (full or combined)",
+                    "Judge rounds": f" (1 to {MAX_SWITCH_ROUNDS})",
+                }.get(key, "")
                 said.append(
                     f"switch line {where} ({key}) is not valid{valid}: not used"
                 )
@@ -1022,7 +1025,7 @@ def cmd_start(args):
             2,
             f"Refused: this loop is not finished ({outcome_text(old)}, "
             f"round {current_round(old)} of {old['budget']}). "
-            "Next: loop.py status; loop.py accept or abandon ends it.",
+            f"Next: loop.py status --kind {kind} --name {name} shows how to continue.",
         )
     rejudge, earlier = rejudge_check(args, old, kind, ctx)
     if not 1 <= args.sweep_share <= 100:
@@ -1123,7 +1126,8 @@ def cmd_start(args):
     if args.high_risk:
         say(
             "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
-            "line in CLAUDE.md on the base branch sets it for loops started after that"
+            "line in CLAUDE.md on the base branch sets it for loops started after that "
+            "(the token budget can still cut them)"
         )
     for line in fit_lines(fit, panel, rounds, nbytes, assumed, final_read, bool(stack)):
         say(line)
@@ -1133,7 +1137,9 @@ def cmd_start(args):
     say(loop_sweep.start_line(loop.st))
     for entry in switches.values():
         line = f"switch used: {clean(switch_text(entry))} ({entry['where']})"
-        if entry["key"] == "Final round" and not combines(loop.st):
+        if entry["key"] == "Judge rounds" and stack and entry["value"] > STACK_BUDGET:
+            line += f": a stack has at most {STACK_BUDGET} rounds"
+        elif entry["key"] == "Final round" and not combines(loop.st):
             line += ": no effect, this loop keeps its judges every round"
         elif entry["key"] == "Final round" and args.full_final:
             line += ": --full-final wins" if entry["value"] != "full" else ""
