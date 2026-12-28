@@ -114,11 +114,11 @@ Plans live in `docs/loops/<name>/plan/`, builds in `docs/loops/<branch>/build/` 
 
 Each loop keeps `criteria.md`, `plan.md` and judged copies, `questions.md`, judge answers, `scorecard.md` (scores and tokens per round), `changes.md` (one row per item: fixed, answered or owner), `settled.md`, `followups.md`, `map.md` and `areas/<name>.md`.
 
-A plan loop does not end done while a `## Left out` line has no `(#N)`, nor a build loop while a `- followup:` row of its `changes.md` has none; once only the numbers were added to `plan.md`, `loop.py round` ends the plan done without a new wave, and each number becomes a follow-up of the report. `loop.py status` names each judged plan with no build (`plan <name>: judged, not built`) and how to build it, or to drop it with `loop.py abandon --kind plan --name <name> --note <why>`.
+A plan loop does not end done while a `## Left out` line has no `(#N)`, nor a build loop while a `- followup:` row of its `changes.md` has none: `round` exits 2 for both with the same words; once only the numbers were added to `plan.md`, `loop.py round` ends the plan done without a new wave, and each number becomes a follow-up of the report. `loop.py status` names each judged plan with no build (`plan <name>: judged, not built`) and how to build it, or to drop it with `loop.py abandon --kind plan --name <name> --note <why>`.
 
 After judging, `loop.py leftovers` lists the follow-ups, and `leftovers --file` files labelled issues linked to the parent. Use `--one` for one checklist issue or `--dir` to export item files and the `leftovers/all.md` checklist. Ask owner questions through the question tool or assign their issues to the repository owner's GitHub login. If issue creation returns no URL, check GitHub and record the issue number before retrying.
 
-Each build stop names branches with unpushed commits or missing pull requests. List every follow-up as `#N` in each build PR. `loop.py abandon` and `loop.py finish` check pushes and PR bodies even after a merge. `finish` checks the issue numbers and assignments before writing `stop-report.md`.
+Each build stop names branches with unpushed commits or missing pull requests. List every follow-up as `#N` in each build PR. `loop.py abandon` and `loop.py finish` check pushes and PR bodies even after a merge. `finish` and `accept` name each item that waits for the owner and its kind. `finish` checks the issue numbers and assignments before writing `stop-report.md`.
 
 #### Review tiers
 

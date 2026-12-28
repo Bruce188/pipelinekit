@@ -1,0 +1,282 @@
+"""Tests of what loop.py says: the owner's items, a wait, a refusal to end, a
+moved branch, copied files, an early stop, a dry round and followups.md."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from loop_fixtures import BRANCH, HERE, item, nine, result
+from test_loop_issues import fake_gh, later_entry, pr, pushed_with_pr
+from test_loop_owner import LINE, nit, stopped
+
+REL = "docs/loops/feat-1-x/build"
+WAITS = "Waits for the owner: [general I1] (money): problem I1"
+
+
+def nits(*ids):
+    return result(9, improvements=[nit(x) for x in ids])
+
+
+# The owner's items ------------------------------------------------------------
+
+
+def test_a_finish_that_stops_names_the_owners_item_and_its_kind(sb):
+    stopped(sb, "money")
+    pushed_with_pr(sb)
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "No issue yet: open item [general I1]" in run.lines
+    assert WAITS in run.lines, run
+
+
+def test_accept_names_the_owners_item_and_its_kind(sb):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_build()
+    data = result(8, improvements=[item("I1", owner_kind="money"), nit("I2", "none")])
+    assert sb.judge({"general": data}).code == 1
+    run = sb.run("accept", "--note", "good enough")
+    assert run.code == 0, run
+    assert WAITS in run.lines, run
+    assert not any("[general I2] (" in line for line in run.lines)
+    assert "The pull request stays open" not in run.out
+
+
+# A wait for the plan usage ----------------------------------------------------
+
+
+def test_status_says_the_loop_waits_on_the_usage_guard(sb):
+    sb.start_build()
+    flags = ("--usage-left", "10", "--usage-reset", "2099-01-01T00:00Z")
+    assert sb.run("brief", *flags).code == 3
+    run = sb.run("status")
+    assert run.code == 0, run
+    assert run.last.startswith(
+        "Open: round 1 of 4 waits on the usage guard until 2099-01-01 00:00 UTC; "
+        "no judge starts before (0 of 1 results saved). Next: go on with other work"
+    ), run
+    assert "missing" not in run.last
+
+
+# The two refusals to end a loop as done ---------------------------------------
+
+
+def test_work_without_an_issue_is_refused_the_same_way_in_both_loops(sb):
+    sb.start_plan("p1", plan="# Plan\n\n## Left out\n\n- the export\n")
+    which = ("--kind", "plan", "--name", "p1")
+    plan = sb.judge({"general": 10}, "plan", "p1", which)
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_text("- followup: the import\n")
+    build = sb.judge({"general": 10}, which=("--kind", "build"))
+    form = (
+        "Refused: 1 line of {file} has no issue, so the loop cannot end done. "
+        "Next: open an issue for each (gh issue create) and add (#N) to its line, "
+        "changing nothing else; then loop.py round"
+    )
+    assert (plan.code, build.code) == (2, 2), (plan, build)
+    assert plan.last.startswith(form.format(file="docs/loops/p1/plan/plan.md")), plan
+    assert build.last.startswith(form.format(file=f"{REL}/changes.md")), build
+
+
+# A branch that moved after the brief ------------------------------------------
+
+
+def test_save_warns_and_round_names_a_branch_that_moved(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    old, new = sb.head(), sb.change("app.py", 4, tag="later")
+    run = sb.save("general", nine("I1"))
+    assert run.code == 0, run
+    moved = f"moved since round 1 was briefed: {BRANCH} {old[:7]} -> {new[:7]}"
+    assert moved in run.lines, run
+    assert (
+        f"Warning: {BRANCH} moved after the judges were briefed, so loop.py round "
+        "refuses this round until loop.py brief and the judges ran again."
+    ) in run.lines, run
+    assert run.last.startswith("Saved: general scored 9 ")
+    run = sb.run("round")
+    assert run.code == 2 and moved in run.lines, run
+    assert run.last == (
+        f"Refused: {BRANCH} moved after the judges were briefed. "
+        "Next: loop.py brief, then judge again."
+    )
+
+
+def test_save_does_not_warn_when_nothing_moved(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    run = sb.save("general", nine("I1"))
+    assert "Warning" not in run.out and "moved" not in run.out
+
+
+# Every problem of a branch ----------------------------------------------------
+
+
+def test_finish_names_the_commits_not_pushed_and_the_missing_pull_request(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    fake_gh(sb, prs=[])
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert f"branch {BRANCH}: not pushed" in run.lines
+    assert f"branch {BRANCH}: no pull request" in run.lines
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    sb.change("app.py", 4)
+    run = sb.run("finish")
+    assert f"branch {BRANCH}: 1 commit not pushed" in run.lines, run
+    assert f"branch {BRANCH}: no pull request" in run.lines, run
+
+
+# The files a build copies from its plan ---------------------------------------
+
+
+def plan_done(sb, *flags):
+    sb.start_plan("p1")
+    which = ("--kind", "plan", "--name", "p1")
+    if flags:
+        assert sb.judge({"general": nits("I1")}, "plan", "p1", which).code == 0
+        note = ("--note", "not needed", "--done")
+        assert sb.run("settle", "general", "I1", *note, *which).code == 0
+        folder = sb.loopdir("plan", "p1")
+        (folder / "questions.md").write_text("Q: which?\nA: this\n")
+    else:
+        assert sb.judge({"general": 10}, "plan", "p1", which).code == 0
+    assert sb.run("finish", *which).code == 0
+    sb.change()
+    return sb.run("start", "build", "--plan-loop", "p1")
+
+
+def test_start_lists_every_file_it_copies_from_the_plan(sb):
+    run = plan_done(sb, "all")
+    assert run.code == 0, run
+    line = next(x for x in run.lines if "copied from plan loop p1" in x)
+    names = "plan.md, criteria.md, questions.md, plan-settled.md and settled.md"
+    assert line.startswith(f"{names} copied from plan loop p1; "), line
+    for name in names.replace(" and ", ", ").split(", "):
+        assert (sb.loopdir() / name).is_file(), name
+
+
+def test_start_lists_only_the_files_the_plan_has(sb):
+    run = plan_done(sb)
+    assert run.code == 0, run
+    assert any(
+        line.startswith(
+            "plan.md, criteria.md, plan-settled.md and settled.md copied from plan "
+            "loop p1; "
+        )
+        for line in run.lines
+    ), run
+    assert not (sb.loopdir() / "questions.md").exists()
+
+
+# An early stop ----------------------------------------------------------------
+
+
+def test_status_and_the_report_name_the_rule_that_stopped_the_loop(sb):
+    sb.start_build()
+    assert sb.judge({"general": nits("I1")}).code == 0
+    assert "Outcome: stopped early by all-nits, round 1 of 4" in sb.run("status").lines
+    assert json.loads(sb.run("status", "--json").out)["outcome"] == "budget"
+    assert sb.run("settle", "general", "I1", "--note", "x", "--issue", "9").code == 0
+    pushed_with_pr(sb, "#9")
+    run = sb.run("finish")
+    assert run.code == 0, run
+    report = (sb.loopdir() / "stop-report.md").read_text()
+    assert "Outcome: stopped early by all-nits after 1 round." in report
+    assert "budget" not in report
+
+
+def test_a_loop_at_its_budget_still_says_budget(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 1\n")
+    sb.start_build()
+    assert sb.judge({"general": nine("I1")}).code == 0
+    assert "Outcome: budget, round 1 of 1" in sb.run("status").lines
+
+
+# A dry round ------------------------------------------------------------------
+
+
+def test_round_and_status_mark_a_dry_round(sb):
+    sb.on_base("CLAUDE.md", "Judge rules off: all-nits\n")
+    sb.start_build()
+    run = sb.judge({"general": nits("I1")})
+    assert run.code == 1, run
+    dry = "Labels r1: 0 blocker, 0 should, 1 nit (dry round); cost: "
+    assert any(line.startswith(dry) for line in run.lines), run
+    assert any(line.startswith(dry) for line in sb.run("status").lines)
+
+
+def test_a_round_with_a_real_catch_is_not_dry(sb):
+    sb.start_build()
+    run = sb.judge({"general": nine("I1")})
+    assert "Labels r1: 0 blocker, 1 should, 0 nit; " in run.out
+    assert "dry" not in run.out
+
+
+# followups.md after filing ----------------------------------------------------
+
+
+@pytest.mark.parametrize("flags", [(), ("--one",)])
+def test_followups_md_shows_the_numbers_after_filing(sb, flags):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.set_state(closed=1, later=[later_entry(), later_entry(item_id="L2")])
+    fake_gh(sb)
+    run = sb.run("leftovers", "--file", *flags)
+    assert run.code == 0, run
+    text = (sb.loopdir() / "followups.md").read_text()
+    second = 100 if flags else 101
+    assert "- [x] `general L1` (round 1): #100" in text
+    assert f"- [x] `general L2` (round 1): #{second}" in text
+    assert "open each" not in text and "each has its issue" in text
+
+
+def test_followups_md_shows_the_number_settle_records(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.set_state(closed=1, later=[later_entry(), later_entry(item_id="L2")])
+    run = sb.run("settle", "general", "L1", "--note", "x", "--issue", "7")
+    assert run.code == 0, run
+    text = (sb.loopdir() / "followups.md").read_text()
+    assert "- [x] `general L1` (round 1): #7" in text
+    assert "- [ ] `general L2` (round 1)\n" in text
+    assert "open each one without a number as an issue" in text
+    run = sb.run("settle", "general", "L2", "--note", "x", "--done")
+    text = (sb.loopdir() / "followups.md").read_text()
+    assert "- [x] `general L2` (round 1): done" in text
+
+
+# Docs -------------------------------------------------------------------------
+
+
+def test_the_docs_agree_with_the_split_and_the_branch_checks():
+    skill = (HERE.parent / "SKILL.md").read_text()
+    assert "Past 240 kB outside the final round" not in skill
+    assert "Past 240 kB, unless it is a final full read, " in skill
+    text = (HERE.parent / "references" / "follow-ups.md").read_text()
+    flat = " ".join(text.split())
+    assert "A local path as remote counts as GitHub" in flat
+    assert "Refused" in flat and "exits 1. Open the issues" not in flat
+
+
+def test_a_build_with_one_round_splits_the_test_hunks(sb):
+    sb.on_base("CLAUDE.md", "Judge rounds: 1\n")
+    sb.write("big.py", "".join(f"code_{i} = {i}  # {'x' * 60}\n" for i in range(2500)))
+    sb.write(
+        "tests/test_big.py",
+        "".join(f"check_{i} = {i}  # {'x' * 60}\n" for i in range(2500)),
+    )
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    assert (sb.loopdir() / "hunks-with-tests.patch").is_file()
+
+
+def test_a_remote_at_a_local_path_still_needs_a_pull_request(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    fake_gh(sb, prs=[])
+    run = sb.run("finish")
+    assert run.code == 3 and f"branch {BRANCH}: no pull request" in run.lines, run
+    fake_gh(sb, prs=[pr(4)])
+    assert sb.run("finish").code == 0

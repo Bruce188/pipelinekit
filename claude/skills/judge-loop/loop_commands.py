@@ -142,7 +142,7 @@ def cmd_status(args):
         say("Outcome: skip")
         say(f"Reason: {clean(skip.get('reason', ''))} (user asked: {asked})")
     else:
-        say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
+        say(f"Outcome: {outcome_name(st)}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
@@ -181,6 +181,14 @@ def cmd_status(args):
     judges = round_judges(st)
     j = len(briefed_roles(st)) if st["pending"] else len(judges)
     missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(judges)
+    until = waits_for_usage(st)
+    if until:
+        raise Exit(
+            0,
+            f"Open: round {data['round']} of {st['budget']} waits on the usage guard "
+            f"until {until}; no judge starts before ({len(data['saved'])} of {j} "
+            f"results saved). Next: {next_text(loop)}",
+        )
     raise Exit(
         0,
         f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
@@ -337,6 +345,7 @@ def cmd_accept(args):
     st["outcome"], st["pending"] = "accepted", {}
     add_note(st, "accept", note)
     loop.save()
+    say_owner_waits(st)
     raise Exit(0, closing_line(loop))
 
 

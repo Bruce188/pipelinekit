@@ -706,6 +706,12 @@ def cmd_save(args):
     if tokens is not None:
         meta["tokens"] = tokens
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
+    moved = say_moved(loop)
+    if moved:
+        say(
+            f"Warning: {moved} moved after the judges were briefed, so loop.py round "
+            "refuses this round until loop.py brief and the judges ran again."
+        )
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
     after = save_next(loop, st)
@@ -745,21 +751,28 @@ def no_score(role, why):
     return Exit(3, f"STOP: no score from {role} ({why}). Next: {tail}")
 
 
+def say_moved(loop):
+    """Say which branches of a build moved after the judges were briefed; their
+    names, '' when none did."""
+    st, pending = loop.st, loop.st["pending"]
+    if loop.kind != "build":
+        return ""
+    now = heads_now(loop.ctx, st)
+    for line in moved_lines(st, pending, now):
+        say(line)
+    return ", ".join(show_branch(b) for b, _, _ in moved_branches(st, pending, now))
+
+
 def check_work(loop):
     st = loop.st
     pending = st["pending"]
-    if loop.kind == "build" and st.get("stack"):
-        now = heads_now(loop.ctx, st)
-        shifted = moved_branches(st, pending, now)
-        if shifted:
-            for line in moved_lines(st, pending, now):
-                say(line)
-            names = ", ".join(show_branch(branch) for branch, _, _ in shifted)
-            raise Exit(
-                2,
-                f"Refused: {names} moved after the judges were briefed. "
-                "Next: loop.py brief, then judge again.",
-            )
+    names = say_moved(loop)
+    if names:
+        raise Exit(
+            2,
+            f"Refused: {names} moved after the judges were briefed. "
+            "Next: loop.py brief, then judge again.",
+        )
     if loop.kind == "build":
         changed = loop.ctx.head() != pending["commit"] or loop.ctx.dirty()
     else:
@@ -1057,7 +1070,7 @@ def cmd_round(args):
     if stop_now(st):
         say(stop_line(st))
     if unfiled:
-        raise left_out_hold(loop, unfiled)
+        raise unfiled_hold(loop, unfiled)
     if outcome in ("done", "budget"):
         if outcome == "budget":
             say_unfiled(loop, unfiled_work(loop))

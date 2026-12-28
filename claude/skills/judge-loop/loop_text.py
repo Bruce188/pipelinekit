@@ -488,6 +488,16 @@ def stop_now(st):
     return None
 
 
+def outcome_name(st) -> str:
+    """The outcome as status and the report print it; an early stop names its
+    rule."""
+    stop = stop_now(st)
+    if not stop:
+        return st["outcome"]
+    blocked = "blocked, " if st["outcome"] == "blocked" else ""
+    return f"{blocked}stopped early by {stop['rule']}"
+
+
 def outcome_text(st) -> str:
     """A loop's outcome as plain words; an early stop names its rule."""
     stop = stop_now(st)

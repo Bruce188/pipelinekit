@@ -95,9 +95,10 @@ def missing_refs(text, numbers):
     return [f"#{n}" for n in numbers if n not in present]
 
 
-def branch_problems(loop, numbers):
+def branch_problems(loop, numbers, every=True):
     """Each build branch with unpushed commits or no open or merged pull
-    request. A gh that cannot answer counts as a problem."""
+    request, both when both hold. A gh that cannot answer counts as a problem.
+    Without every, a branch that is not pushed is named for that alone."""
     ctx = loop.ctx
     if loop.kind != "build":
         return []
@@ -164,12 +165,14 @@ def branch_problems(loop, numbers):
                 continue
         if has_local and not has_up:
             out.append(f"branch {shown}: not pushed")
-            continue
-        if has_local:
+            if not every:
+                continue
+        elif has_local:
             ahead = int(ctx.git.out("rev-list", "--count", f"{upstream}..{local}"))
             if ahead:
                 out.append(f"branch {shown}: {count(ahead, 'commit')} not pushed")
-                continue
+                if not every:
+                    continue
         if not github:
             continue
         if why:

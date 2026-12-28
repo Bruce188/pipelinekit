@@ -169,15 +169,10 @@ FOLLOWUP_ROW = re.compile(
 )
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
-LEFT_OUT_HOLD = (
-    "Not done: {n} of the plan's left-out work {verb} no issue ({rel}/plan.md, "
-    "## Left out). Next: open an issue for each (gh issue create) and add (#N) "
-    "to its line in {rel}/plan.md, changing nothing else; then loop.py round."
-)
-FOLLOWUP_HOLD = (
-    "Refused: {n} in {rel}/changes.md {verb} no issue, so the loop cannot end "
-    "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
-    "then loop.py round."
+UNFILED_HOLD = (
+    "Refused: {n} of {rel}/{file} {verb} no issue, so the loop cannot end done. "
+    "Next: open an issue for each (gh issue create) and add (#N) to its line, "
+    "changing nothing else; then loop.py round."
 )
 UNFILED_FINISH = (
     "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
@@ -311,16 +306,19 @@ def hold_unfiled(loop, lines):
     """A build loop stops here, before its round is counted; a plan loop's
     round names the lines once it is saved."""
     if loop.kind == "build":
-        say_unfiled(loop, lines)
-        rows = count(len(lines), "followup: row")
-        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))
+        raise unfiled_hold(loop, lines)
 
 
-def left_out_hold(loop, lines):
-    """The Exit of a plan round held for left-out work without an issue."""
+def unfiled_hold(loop, lines):
+    """The Exit of a round that cannot end the loop done: a line of plan.md or a
+    followup: row of changes.md has no issue."""
     say_unfiled(loop, lines)
-    n = count(len(lines), "line")
-    return Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel, verb=verb(len(lines))))
+    n, file = count(len(lines), "line"), "plan.md"
+    if loop.kind == "build":
+        file = "changes.md"
+    return Exit(
+        2, UNFILED_HOLD.format(n=n, rel=loop.rel, file=file, verb=verb(len(lines)))
+    )
 
 
 def hold_plan(loop, rnd):
@@ -364,7 +362,7 @@ def held_check(loop, briefing):
             "no new wave is needed. Next: loop.py round.",
         )
     if lines:
-        raise left_out_hold(loop, lines)
+        raise unfiled_hold(loop, lines)
     st["outcome"], st["budget"] = "done", hold["budget"]
     del st["held"]
     loop.save()
@@ -866,6 +864,7 @@ def file_follow_ups(loop, todo, one=False):
                 entry = fresh_question(loop, entry)
             record_issue(loop, entry, number)
             say(f"Filed: #{number} {entry['what']}")
+        write_followups(loop)
         loop.save()
         return 1
     filed = 0
@@ -880,6 +879,7 @@ def file_follow_ups(loop, todo, one=False):
             loop, todo[i:], title, rel, names, owner if assign else ""
         )
         record_issue(loop, entry, number)
+        write_followups(loop)
         loop.save()
         filed += 1
         say(f"Filed: #{number} {entry['what']}")
@@ -981,7 +981,7 @@ def report_section(loop, entries):
         REPORT_BEGIN,
         f"## {loop.kind.title()} loop {loop.name}",
         "",
-        f"Outcome: {st['outcome']} after {count(len(st['rounds']), 'round')}.",
+        f"Outcome: {outcome_name(st)} after {count(len(st['rounds']), 'round')}.",
     ]
     if st["rounds"]:
         lines.append(averages_line(st))
@@ -1042,6 +1042,7 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
     try:
         if settling:
             write_settled(loop)
+            write_followups(loop)
         if entries is not None or previous:
             write_report(loop, entries)
         loop.save(after)
@@ -1142,6 +1143,8 @@ def cmd_finish(args):
     previous = st.pop(report_key(st), None)
     if previous:
         loop.save()
+    if not abandoned:
+        say_owner_waits(st)
     try:
         entries = follow_ups(loop)
         save_with_report(loop, entries)
@@ -1156,11 +1159,6 @@ def cmd_finish(args):
         if entry["issue"]:
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
     waits = owner_waits(st) if st["outcome"] in ("done", "budget") else []
-    for key, item in waits:
-        say(
-            f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
-            f"{field_text(item['problem'])}"
-        )
     held = owner = ""
     if waits:
         # Added to the snapshot save_with_report verified, not in place of it.

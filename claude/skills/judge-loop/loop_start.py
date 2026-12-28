@@ -1159,8 +1159,11 @@ def cmd_start(args):
         f"{count(budget, 'round')}."
     )
     if plan:
+        names = ["plan.md", "criteria.md"] + ["questions.md"] * bool(plan[3])
+        names += ["plan-settled.md", "settled.md"] * bool(plan[4])
         say(
-            f"plan.md and criteria.md copied from plan loop {args.plan_loop}; "
+            f"{', '.join(names[:-1])} and {names[-1]} copied from plan loop "
+            f"{args.plan_loop}; "
             f"add to {loop.rel}/criteria.md before the first brief if needed"
         )
         raise Exit(0, f"{head} Next: loop.py brief.")

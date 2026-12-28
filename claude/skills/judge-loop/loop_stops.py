@@ -84,8 +84,9 @@ def labels_line(rnd):
     if labels.get(UNLABELLED):
         parts.append(f"{labels[UNLABELLED]} {UNLABELLED}")
     rec = round_record(rnd)
+    dry = "" if real_catches(labels) else " (dry round)"
     return (
-        f"Labels r{rnd['n']}: {', '.join(parts)}; cost: judge tokens "
+        f"Labels r{rnd['n']}: {', '.join(parts)}{dry}; cost: judge tokens "
         f"{rec['judge_tokens']}, fix tokens {rec['fix_tokens']}"
     )
 

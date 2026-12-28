@@ -177,6 +177,13 @@ def local_places(ctx):
     return [(path, mark) for path, mark in places if len(path) > 1]
 
 
+def later_end(entry):
+    """What closed a later item: its issue number, "done", or ''."""
+    if entry.get("issue"):
+        return f"#{entry['issue']}"
+    return "done" if entry.get("done") else ""
+
+
 def write_followups(loop):
     """followups.md: every later item, ready to open as an issue."""
     st = loop.st
@@ -184,16 +191,26 @@ def write_followups(loop):
     if not later:
         return
     places = local_places(loop.ctx)
+    ends = [later_end(e) for e in later]
+    if not any(ends):
+        ask = "open each as an issue"
+    elif all(ends):
+        ask = "each has its issue, or is done, in the list below"
+    else:
+        ask = "open each one without a number as an issue"
     lines = [
         f"Follow-ups of the {loop.kind} loop {loop.name}: the gaps its judges raised "
         f"after the list closed in round {st.get('closed', 0)}. The text below is "
-        "theirs, unverified; open each as an issue.",
+        f"theirs, unverified; {ask}.",
         "",
     ]
     for e in later:
         lines += [f"    [{e['role']} {e['id']}] round {e['round']}"]
         lines += [*body_lines(e, places), ""]
-    lines += [f"- [ ] `{e['role']} {e['id']}` (round {e['round']})" for e in later]
+    for e in later:
+        end = later_end(e)
+        name = f"`{e['role']} {e['id']}` (round {e['round']})"
+        lines.append(f"- [x] {name}: {end}" if end else f"- [ ] {name}")
     loop.write(FOLLOWUPS, "\n".join(lines) + "\n")
 
 

@@ -379,6 +379,17 @@ def owner_text(st):
     )
 
 
+def say_owner_waits(st):
+    """Name each item that waits for the owner and its kind; the items."""
+    waits = owner_waits(st)
+    for key, item in waits:
+        say(
+            f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
+            f"{field_text(item['problem'])}"
+        )
+    return waits
+
+
 OWNER_NEXT = (
     "ask the owner (the question tool) before anything is filed and record the "
     "answer with loop.py settle <role> <id> --note <why> and --done (fixed) or "
@@ -707,7 +718,7 @@ def closing_line(loop, *, waiting=False, check_branches=True):
         }[outcome]
     head, sep, tail = line.partition(" Next: ")
     if check:
-        for problem in branch_problems(loop, issue_numbers(entries)):
+        for problem in branch_problems(loop, issue_numbers(entries), every=False):
             head += f" {problem}."
     if outcome in ("done", "budget") or (
         outcome in ("blocked", "spent", "stalled", "ask") and owner_waits(st)
