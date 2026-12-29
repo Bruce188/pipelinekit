@@ -15,7 +15,7 @@ def require(condition):
 
 def scan(patch):
     """Count both sides until the next boundary, independent of declared sizes."""
-    sections, notes = [], []
+    sections, notes, context = [], [], []
     remaining = None
     rows = list(BytesIO(patch))
     for j, row in enumerate(rows):
@@ -28,6 +28,7 @@ def scan(patch):
             notes.append((len(sections), row))
         elif row.startswith((b"diff --git ", b"# diff --git ")):
             sections.append(({}, {}))
+            context.append([])
         elif row.startswith(b"@@"):
             hit = re.match(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
             require(hit)
@@ -35,6 +36,8 @@ def scan(patch):
             remaining = [int(hit[2] or 1), int(hit[4] or 1)]
         elif remaining is not None:
             require(row[:1] in (b" ", b"-", b"+"))
+            if row.startswith(b" "):
+                context[-1].append(tuple(numbers))
             for side, sign in enumerate((b"-", b"+")):
                 if row.startswith(sign):
                     changes = sections[-1][side]
@@ -47,12 +50,12 @@ def scan(patch):
                     remaining[side] -= 1
                     numbers[side] += 1
     require(remaining is None or remaining == [0, 0])
-    return sections, notes
+    return sections, notes, context
 
 
 def verify(raw, patch, moves, blobs):
-    expected, _ = scan(raw)
-    actual, notes = scan(patch)
+    expected, _, context = scan(raw)
+    actual, notes, _ = scan(patch)
     require(len(expected) == len(actual))
     if blobs is None:
         require(not moves)
@@ -87,6 +90,14 @@ def verify(raw, patch, moves, blobs):
             )
         )
     require(notes == sorted(labels, key=lambda label: label[0]))
+    # A context row that moved on one side only is a change on the other side.
+    for i, pairs in enumerate(context):
+        for pair in pairs:
+            moved = [(i, side, n) in seen for side, n in enumerate(pair)]
+            if moved[0] != moved[1]:
+                side = moved.index(False)
+                n = pair[side]
+                expected[i][side][n] = lines[i, side][n - 1]
     for before, after in zip(expected, actual, strict=True):
         for wanted, got in zip(before, after, strict=True):
-            require(list(wanted.values()) == list(got.values()))
+            require([wanted[n] for n in sorted(wanted)] == list(got.values()))

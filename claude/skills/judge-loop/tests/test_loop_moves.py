@@ -4,12 +4,13 @@ import ast
 import difflib
 import random
 import re
+import subprocess
 import textwrap
 import types
 
 import pytest
 from loop_fixtures import loop
-from test_loop_hunks import changed, synthetic, unmoved
+from test_loop_hunks import changed, commit_pairs, headers_hold, synthetic, unmoved
 
 LOAD = "def load(): return 1\n"
 METHOD = "    def load(self): return 1\n"
@@ -29,6 +30,51 @@ SAVE = "def save(): pass\n"
 PAIR = LOAD + SAVE
 CLASS = "class C:\n"
 CONTINUATION = "x = 1 \\\n"
+
+
+ERROR = "class Broken(ValueError): pass\n"
+SAFE_TAILS = [
+    "__all__ = ['load']\n",
+    "__version__ = __author__ = '1'\n",
+    "M: Missing = 5\n",
+    ERROR,
+    "class Broken(KeyError):\n    'doc'\n    code: int = 1\n    def f(self): pass\n",
+]
+UNSAFE_TAILS = [
+    "__name__ = 'x'\n",
+    "__all__ = names()\n",
+    "__all__ += ['load']\n",
+    "M: int = five()\n",
+    "M: int\n",
+    "__name__: str = 'x'\n",
+    "obj.M: int = 5\n",
+    "class Broken(Base): pass\n",
+    "class Broken(object): pass\n",
+    "class Broken(errors.ValueError): pass\n",
+    "class Broken(ValueError, KeyError): pass\n",
+    "class Broken(ValueError, code=1): pass\n",
+    "class Broken(metaclass=Meta): pass\n",
+    "class Broken(*[ValueError]): pass\n",
+    "class Broken(ValueError): x = next_id()\n",
+]
+REBOUND = [
+    "ValueError = Base\n",
+    "del ValueError\n",
+    "class ValueError: pass\n",
+    "def ValueError(): pass\n",
+    "def f(ValueError): pass\n",
+    "def f(): global ValueError\n",
+    "import ValueError\n",
+    "import ValueError.sub\n",
+    "from errors import ValueError\n",
+    "from errors import Base as ValueError\n",
+    "builtins.ValueError = Base\n",
+    "globals().update(ValueError=Base)\n",
+    "globals()['ValueError'] = Base\n",
+    "try: pass\nexcept Exception as ValueError: pass\n",
+    "match x:\n    case ValueError: pass\n",
+    "for ValueError in items: pass\n",
+]
 
 
 def above(a, b, suffix, prefix=""):
@@ -94,6 +140,10 @@ def above(a, b, suffix, prefix=""):
         swap(LOAD, "try: pass\nexcept Exception as load: pass\n"),
         swap(LOAD, "for load in items: pass\n"),
         swap(LOAD, "with ctx as load: pass\n"),
+        *(swap(LOAD, tail, FUTURE) for tail in UNSAFE_TAILS),
+        swap(METHOD, "    __all__ = ['load']\n", CLASS),
+        swap(LOAD, "M: int = 5\n", FUTURE + "__annotations__ = Watch()\n"),
+        *(swap(LOAD, ERROR, use) for use in REBOUND),
     ],
 )
 def test_order_sensitive_moves_stay(tmp_path, old, new):
@@ -116,6 +166,11 @@ def test_order_sensitive_moves_stay(tmp_path, old, new):
             CLASS + '    "doc"\n    class Inner:\n',
         ),
         swap("async def f(n=(1,2), *, k=None): pass\n", PAIR),
+        *(swap(LOAD, tail, FUTURE) for tail in SAFE_TAILS),
+        swap(METHOD, "    M: Missing = 5\n", FUTURE + CLASS),
+        swap(METHOD, "    " + SAVE, "class Broken(ValueError):\n"),
+        swap(LOAD, ERROR, "def f():\n    'ValueError is raised.'\n"),
+        swap(LOAD, ERROR, "try: run()\nexcept ValueError: raise ValueError(1)\n"),
     ],
 )
 def test_plain_moves(tmp_path, old, new):
@@ -391,6 +446,285 @@ def patch_case(rng):
             rng.choice(["load()\n", "q = 7\n", "@register\ndef added(): pass\n"]),
         )
     return prefix + "".join(old), prefix + "".join(new)
+
+
+def function(name, size, last=None, args=""):
+    last = last or f"return '{name}'"
+    if size == 1:
+        return f"def {name}({args}): {last}\n"
+    body = "".join(f"    {name}_{i} = {i}\n" for i in range(size - 2))
+    return f"def {name}({args}):\n{body}    {last}\n"
+
+
+def nested(source, method):
+    return CLASS + textwrap.indent(source, "    ") if method else source
+
+
+def check_shown(tmp_path, old, new):
+    """The rendered patch applies with Git and gives new, apart from the
+    place of the functions it lists."""
+    text, kept, total = unmoved(tmp_path, {"a.py": old}, {"a.py": new})
+    headers_hold(text)
+    listed = [int(n) for n in re.findall(r"^# Moved .*?a.py:(\d+)-", text, re.M)]
+    if changed(text):
+        for flags in (["--check"], []):
+            subprocess.run(
+                ["git", "apply", "-p2", *flags],
+                input=text.encode(),
+                cwd=tmp_path / "old",
+                check=True,
+            )
+    shown = (tmp_path / "old" / "a.py").read_text()
+    assert outline(shown) == outline(new)
+    names = {
+        re.search(r"def (\w+)", "".join(old.splitlines(True)[n - 1 :]))[1]
+        for n in listed
+    }
+    return names, changed(text), kept, total
+
+
+def outline(source):
+    """The program without its functions, and those functions in any order."""
+    tree = ast.parse(source)
+    found = []
+
+    def strip(node, scope):
+        rest = []
+        for child in node.body:
+            if isinstance(child, ast.FunctionDef):
+                found.append((scope, ast.dump(child)))
+                continue
+            if isinstance(child, ast.ClassDef):
+                strip(child, (*scope, child.name))
+            rest.append(child)
+        node.body = rest
+
+    strip(tree, ())
+    return ast.dump(tree), sorted(found)
+
+
+@pytest.mark.parametrize("method", [False, True])
+@pytest.mark.parametrize("gap", ["", "\n\n"])
+@pytest.mark.parametrize("size", [1, 6, 14])
+def test_edit_before_a_move(tmp_path, size, gap, method):
+    ann, edited = function("ann", size), function("ann", size, "return 0")
+    bob, cat = function("bob", size), function("cat", size + 1)
+    old = nested(gap.join([ann, bob, cat]), method)
+    new = nested(gap.join([edited, cat, bob]), method)
+    names, rows, kept, total = check_shown(tmp_path, old, new)
+    assert names == {"bob"} and kept == 2 < total
+    indent = "    " * method
+    assert rows == [
+        "-" + indent + ann.splitlines()[-1],
+        "+" + indent + edited.splitlines()[-1],
+    ]
+
+
+@pytest.mark.parametrize("method", [False, True])
+@pytest.mark.parametrize("size", [1, 6, 14])
+@pytest.mark.parametrize("last", [None, "return x"])
+@pytest.mark.parametrize("edit", ["ann", "cat", "def"])
+def test_edit_beside_a_move(tmp_path, size, method, last, edit):
+    def build(name, extra=0, **changes):
+        return function(name, size + extra, **{"last": last, **changes})
+
+    ann, bob, cat = build("ann"), build("bob"), build("cat", 4)
+    changes = {"args": "y"} if edit == "def" else {"last": "return 0"}
+    if edit == "ann":
+        old, new = ann + bob + cat, build("ann", **changes) + cat + bob
+    else:
+        old, new = bob + cat, build("cat", 4, **changes) + bob
+    names, rows, kept, total = check_shown(
+        tmp_path, nested(old, method), nested(new, method)
+    )
+    assert names == {"bob"} and kept < total
+    assert not any("bob" in row for row in rows)
+    row = "def cat(y)" if edit == "def" else "return 0"
+    assert sum(row in line for line in rows) == 1
+
+
+@pytest.mark.parametrize("size", [1, 6, 14])
+def test_edited_def_line_of_a_short_neighbour(tmp_path, size):
+    bob = function("bob", size + 3)
+    old, new = bob + function("cat", size), function("cat", size, args="y") + bob
+    names, rows, kept, total = check_shown(tmp_path, old, new)
+    assert names == set() and kept == total
+    assert not any("bob" in row for row in rows)
+
+
+@pytest.mark.parametrize("size", [1, 6, 14])
+@pytest.mark.parametrize("header", ["class C:\n", "class C(ValueError):\n"])
+def test_class_moved_beside_a_function(tmp_path, size, header):
+    anchor = "".join(f"k{i} = {i}\n" for i in range(size * 4))
+    methods = function("load", size) + function("save", size)
+    cls = header + textwrap.indent(methods, "    ")
+    bob = function("bob", size)
+    names, rows, kept, _ = check_shown(tmp_path, bob + cls + anchor, anchor + cls + bob)
+    assert names == {"bob"} and kept == 2 * cls.count("\n")
+    assert not any("bob" in row for row in rows)
+
+
+def test_split_that_shows_more_than_the_diff_stays(tmp_path):
+    body = "".join(f"    step({i})\n" for i in range(5))
+    bob, cat = "def bob():\n" + body, "def cat():\n" + body
+    names, rows, kept, total = check_shown(
+        tmp_path, bob + cat, cat.replace("()", "(y)", 1) + bob
+    )
+    assert names == set() and kept == total == len(rows) == 4
+
+
+SPLIT_OLD = "def bob():\n    b()\n    return x\ndef cat():\n    c()\n    return x\n"
+SPLIT_RAW = """\
+diff --git a/a.py b/a.py
+@@ -1,6 +1,6 @@
+-def bob():
+-    b()
++def cat():
++    d()
+     return x
+-def cat():
+-    c()
++def bob():
++    b()
+     return x
+"""
+SPLIT_NOTE = "# Moved unchanged, not shown: a.py:1-3 -> a.py:4-6\n"
+SPLIT_SHOWN = """\
+diff --git a/a.py b/a.py
+@@ -1,6 +1,6 @@
+ def bob():
+     b()
+     return x
+-def cat():
+-    c()
+-    return x
++def cat():
++    d()
++    return x
+"""
+
+
+@pytest.mark.parametrize(
+    "find,put",
+    [
+        ("", ""),
+        ("-    return x\n+def", "     return x\n+def"),
+        ("+    return x", "+    return y"),
+        ("     return x\n-", "-    return x\n-"),
+        ("+    d()\n+    return x\n", "+    return x\n+    d()\n"),
+        ("     b()\n", "-    b()\n+    b()\n"),
+    ],
+)
+def test_verify_takes_only_split_context(find, put):
+    old = SPLIT_OLD.encode()
+    new = b"def cat():\n    d()\n    return x\n" + old[: old.index(b"def cat")]
+    moves = [((0, 1, 3), (0, 4, 6))]
+    blobs = [(("a.py", old), ("a.py", new))]
+    patch = SPLIT_SHOWN.replace(find, put)
+    # Recount, so that only the rows themselves can be refused.
+    rows = patch.splitlines()[2:]
+    count = [sum(row[0] in " " + sign for row in rows) for sign in "-+"]
+    patch = patch.replace("-1,6 +1,6", "-1,{} +1,{}".format(*count))
+    data = (SPLIT_NOTE + patch).encode()
+    if not find:
+        loop.verify(SPLIT_RAW.encode(), data, moves, blobs)
+        return
+    assert patch != SPLIT_SHOWN
+    with pytest.raises(ValueError):
+        loop.verify(SPLIT_RAW.encode(), data, moves, blobs)
+
+
+def edited_case(rng):
+    """Functions, classes and tail statements in a new order, with one edit."""
+    shared = rng.choice([None, None, "return x"])
+    size = rng.choice([1, 2, 6, 14])
+
+    def build(name, **changes):
+        return function(name, sizes[name], **{"last": shared, **changes})
+
+    names = ["ann", "bob", "cat", "dan"][: rng.randint(2, 4)]
+    sizes = {name: max(1, size + rng.randint(-2, 4)) for name in names}
+    pieces = [(build(name), build(name)) for name in names]
+    for _ in range(rng.randrange(3)):
+        i = rng.randrange(len(names))
+        changes = rng.choice([{"last": "return 0"}, {"args": "y=1"}])
+        pieces[i] = pieces[i][0], build(names[i], **changes)
+    method = rng.randrange(4) == 0
+    prefix = rng.choice(["", FUTURE]) + PRELUDE
+    if method:
+        pieces += [(row, row) for row in rng.sample(CLASS_TAILS, rng.randrange(3))]
+    else:
+        prefix += rng.choice(["", "", "", *SPIES])
+        if rng.randrange(3) == 0:
+            base = rng.choice(["", "", "(ValueError)", "(Hook)"])
+            methods = function("load", size, shared) + function("save", size, shared)
+            cls = f"class C{base}:\n" + textwrap.indent(methods, "    ")
+            pieces.append((cls, cls))
+        tails = SAFE if rng.randrange(3) else SAFE + UNSAFE
+        pieces += [(row, row) for row in rng.sample(tails, rng.randrange(4))]
+    rng.shuffle(pieces)
+    after = pieces.copy()
+    for _ in range(rng.randint(1, 2)):
+        after.insert(rng.randrange(len(after)), after.pop(rng.randrange(len(after))))
+    gap = rng.choice(["", "\n", "\n\n"])
+    old = gap.join(piece[0] for piece in pieces)
+    new = gap.join(piece[1] for piece in after)
+    return prefix + nested(old, method), prefix + nested(new, method)
+
+
+PRELUDE = """\
+class Hook:
+    def __init_subclass__(cls, **options): log.append(tuple(globals()))
+class Spy(dict):
+    def __setitem__(self, key, value): log.append(tuple(globals()))
+"""
+SPIES = ["ValueError = Hook\n", "__annotations__ = Spy()\n"]
+SAFE = [
+    "__all__ = ['ann']\n",
+    "__version__ = '1'\n",
+    "M: int = 5\n",
+    "LIMIT = 3\n",
+    "class Broken(ValueError): pass\n",
+    "class Wrong(KeyError):\n    code: int = 1\n",
+]
+UNSAFE = [
+    "__name__ = 'other'\n",
+    "N: log.append(tuple(globals())) = 5\n",
+    "class Child(Hook): pass\n",
+    "class Child(Hook, code=1): pass\n",
+    "log.append(tuple(globals()))\n",
+]
+CLASS_TAILS = ["M: int = 5\n", "K = 1\n", "w = Watch()\n", "log.append(dir())\n"]
+
+
+def test_edited_moves_oracle(sb):
+    """Real Git diffs: what the patch shows is the program that was written."""
+    rng = random.Random(27311)
+    cases = [edited_case(rng) for _ in range(2500)]
+    cases = [(old, new) for old, new in cases if old != new]
+    commit_pairs(
+        [
+            tuple({"a.py": [(None, side.splitlines())]} for side in pair)
+            for pair in cases
+        ]
+    )
+    log = sb.git("log", "--reverse", "--format=%x00", "-p", "-U5", "cases")
+    # The commits alternate: the old file of a case, then its new file.
+    raws = [part.lstrip("\n") for part in log.split("\0")[1:]][1::2]
+    hidden = different = 0
+    for (old, new), raw in zip(cases, raws, strict=True):
+        blobs = [(("a.py", old.encode()), ("a.py", new.encode()))]
+        body, kept, total, moves = loop.unmoved(raw.encode(), blobs)
+        loop.verify(raw.encode(), body, moves, blobs)
+        assert total == len(changed(raw))
+        if not moves:
+            assert kept == total and changed(body.decode()) == changed(raw)
+            continue
+        assert kept < total
+        hidden += 1
+        shown = apply_shown(old, body.decode()).decode()
+        different += (outline(shown), execute(shown)) != (outline(new), execute(new))
+    assert hidden >= 550 and different == 0, (hidden, different)
 
 
 def test_judges_file_oracle():

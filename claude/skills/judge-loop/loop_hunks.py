@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from io import BytesIO
 
@@ -69,6 +71,12 @@ def parse(patch):
 
 FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFINITION = (*FUNCTION, ast.ClassDef)
+MODULE_NAMES = {"__all__", "__version__", "__author__"}
+EXCEPTIONS = {
+    name
+    for name, value in vars(builtins).items()
+    if isinstance(value, type) and issubclass(value, BaseException)
+}
 
 
 def literal(value):
@@ -81,12 +89,34 @@ def literal(value):
     return True
 
 
-def listed(node, postponed, in_class=False):
+def mentions(tree):
+    """Every name, keyword and string of the file, except plain reads."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            continue
+        for _, value in ast.iter_fields(node):
+            for text in value if isinstance(value, list) else [value]:
+                if isinstance(text, str):
+                    found.add(text)
+                    if isinstance(node, (ast.alias, ast.ImportFrom)):
+                        found.update(text.split("."))
+    return found
+
+
+def listed(node, postponed, used, in_class=False):
     if isinstance(node, ast.Pass):
         return True
-    if isinstance(node, ast.Assign):
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if isinstance(node, ast.AnnAssign) and (
+            not postponed or node.value is None or "__annotations__" in used
+        ):
+            return False
         return all(
-            isinstance(t, ast.Name) and not t.id.startswith("__") for t in node.targets
+            isinstance(t, ast.Name)
+            and (not t.id.startswith("__") or (not in_class and t.id in MODULE_NAMES))
+            for t in targets
         ) and literal(node.value)
     if (
         not isinstance(node, DEFINITION)
@@ -100,8 +130,15 @@ def listed(node, postponed, in_class=False):
         return False
     if isinstance(node, ast.ClassDef):
         start = int(ast.get_docstring(node, clean=False) is not None)
-        return not (node.bases or node.keywords) and all(
-            listed(child, postponed, True) for child in node.body[start:]
+        plain = not node.bases or (
+            len(node.bases) == 1
+            and isinstance(node.bases[0], ast.Name)
+            and node.bases[0].id in EXCEPTIONS - used
+        )
+        return (
+            plain
+            and not node.keywords
+            and all(listed(child, postponed, used, True) for child in node.body[start:])
         )
     args = node.args
     if not postponed and (
@@ -157,9 +194,10 @@ def python_definitions(tree):
             raise ValueError("star import")
         if isinstance(node, ast.Global):
             globals_.update(node.names)
+    used = mentions(tree)
     tail = len(tree.body)
     for statement in reversed(tree.body):
-        if not listed(statement, postponed):
+        if not listed(statement, postponed, used):
             break
         tail -= 1
 
@@ -184,13 +222,20 @@ def python_definitions(tree):
     yield from visit(tree.body, tail)
 
 
-def definitions(path, lines):
+def parsed(path, blob):
     if not path.endswith(".py"):
-        return ()
-    blob = b"".join(lines)
+        return ast.Module([], [])
     if re.search(rb"\r(?!\n)", blob):
         raise ValueError("unpaired carriage return")
-    return python_definitions(ast.parse(blob))
+    return ast.parse(blob)
+
+
+def class_scopes(body, scope=()):
+    """(qualified name, statement) of each class outside other blocks."""
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            yield (*scope, node.name), node
+            yield from class_scopes(node.body, (*scope, node.name))
 
 
 class Source:
@@ -208,7 +253,42 @@ class Source:
                 elif row.startswith(b" "):
                     number += 1
         self.used = set()
-        self.defs = list(definitions(path, self.lines))
+        tree = parsed(path, blob)
+        self.defs = list(python_definitions(tree))
+        self.plain = {
+            name: range(lo, hi + 1)
+            for name, lo, hi, signature in self.defs
+            if signature is not None
+        }
+        self.classes = dict(class_scopes(tree.body))
+        self.scopes = {(): self.free_lines(tree.body, len(self.lines))}
+        for name, node in self.classes.items():
+            self.scopes[name] = self.free_lines(node.body, node.end_lineno + 1)
+
+    @staticmethod
+    def free_lines(body, end):
+        """The statement ranges of a scope, and the line after its last one."""
+        starts = [
+            min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
+            for node in body
+        ]
+        return starts, [node.end_lineno for node in body], end
+
+    def next_start(self, scope, line):
+        """The first line from here on where a statement of the scope can start."""
+        starts, ends, end = self.scopes[scope]
+        if scope and starts and line < starts[0]:
+            line = starts[0]
+        # The last statement above the line may still hold it.
+        i = bisect_right(starts, line - 1) - 1
+        if i >= 0 and line <= ends[i]:
+            line = ends[i] + 1
+        return line if line <= end else None
+
+    def class_rows(self, scope):
+        """The lines that open the classes around a scope, where they changed."""
+        numbers = (self.classes[scope[:n]].lineno for n in range(1, len(scope) + 1))
+        return {self.lines[n] for n in numbers if n in self.changes}
 
     def mark(self, number):
         self.used.add(number)
@@ -233,6 +313,72 @@ def padding(a, b, x, y, step):
         x += step
         y += step
     return count
+
+
+def split_context(hunk, used, plain):
+    """Show a context row that is hidden on one side only as a change, or
+    return False unless its other side is a line of a function that is plain in
+    both files. A row hidden on both sides reads the same either way. used and
+    plain hold the hidden lines and the lines of such functions, by side."""
+    rows, a, b = [], hunk.old, hunk.new
+    for row, moved in zip(hunk.lines, hunk.moved, strict=True):
+        if row.startswith(b" ") and (a in used[0] or b in used[1]):
+            hidden = a in used[0], b in used[1]
+            if not all(hidden) and (a, b)[hidden[0]] not in plain[hidden[0]]:
+                return False
+            rows.append((b"-" + row[1:], hidden[0]))
+            rows.append((b"+" + row[1:], hidden[1]))
+        else:
+            rows.append((row, moved))
+        a += row.startswith((b" ", b"-"))
+        b += row.startswith((b" ", b"+"))
+    hunk.lines = [row for row, _ in rows]
+    hunk.moved = [moved for _, moved in rows]
+    return True
+
+
+def reorder(hunk, spans, new):
+    """Git puts the removed rows of a block before its added rows. Place each
+    hidden old function where a statement of its scope can start. spans is
+    {first old line: (number of lines, scope)}."""
+    order, a, b = [], hunk.old, hunk.new
+    start = 0
+    while start < len(hunk.lines):
+        end = start
+        while end < len(hunk.lines) and hunk.lines[end][:1] in (b"-", b"+"):
+            end += 1
+        rows = range(start, end)
+        removed = [j for j in rows if hunk.lines[j].startswith(b"-")]
+        added = [j for j in rows if hunk.lines[j].startswith(b"+")]
+        # Leave a block whose last line has a note on its line end.
+        noted = hunk.lines[end : end + 1] and hunk.lines[end].startswith(b"\\")
+        i = k = 0
+        for j in rows:
+            if hunk.lines[j].startswith(b"+"):
+                if k < len(added) and added[k] == j:
+                    order.append(j)
+                    k += 1
+                continue
+            if i == len(removed) or removed[i] != j:
+                continue
+            size, scope = spans.get(a + i, (1, None))
+            if scope is not None and not noted and i + size <= len(removed):
+                line = new.next_start(scope, b + k)
+                if line is not None and line <= b + len(added):
+                    order.extend(added[k : line - b])
+                    k = line - b
+            else:
+                size = 1
+            order.extend(removed[i : i + size])
+            i += size
+        a, b = a + len(removed), b + len(added)
+        if end < len(hunk.lines):
+            order.append(end)
+            context = hunk.lines[end].startswith(b" ")
+            a, b = a + context, b + context
+        start = end + 1
+    hunk.lines = [hunk.lines[j] for j in order]
+    hunk.moved = [hunk.moved[j] for j in order]
 
 
 def judge_file(hunks, old, new):
@@ -285,6 +431,11 @@ def same_program(shown, actual, hidden):
         return False
 
 
+def change_count(lines, moved=()):
+    """The changed rows, without those that only moved."""
+    return sum(row[:1] in (b"+", b"-") for row in lines) - sum(moved)
+
+
 def mark_moved(files, blobs):
     """Match unique qualified names, exact bytes, syntax and future imports."""
     sources = {}
@@ -302,6 +453,7 @@ def mark_moved(files, blobs):
 
     moves = []
     hidden = defaultdict(set)
+    placed = defaultdict(dict)
     for (_, name, _), (left, right) in groups.items():
         if len(left) != 1 or len(right) != 1:
             continue
@@ -317,24 +469,44 @@ def mark_moved(files, blobs):
             continue
         if not any(n in src.changes for src, span in spans for n in span):
             continue
+        # A class that moved is shown whole, with its methods.
+        if set.intersection(*(src.class_rows(name[:-1]) for src, _ in spans)):
+            continue
         for src, span in spans:
             for n in span:
                 src.mark(n)
-        hidden[old[0]].add(name)
+        i = old[0]
+        hidden[i].add(name)
         (a, old), (b, new) = spans
 
         before = padding(a, b, old.start - 1, new.start - 1, -1)
         after = padding(a, b, old.stop, new.stop, 1)
         moves.append(tuple((i, lo - before, hi + after) for i, lo, hi in move))
+        first, size = old.start - before, len(old) + before + after
+        placed[i][first] = size, name[:-1]
 
     rejected = set()
     for i, names in hidden.items():
         hunks = files[i][1]
-        shown = judge_file(hunks, sources[i, 0], sources[i, 1])
-        if not same_program(shown, blobs[i][1][1], names):
+        raw = [hunk.lines for hunk in hunks]
+        pair = sources[i, 0], sources[i, 1]
+        both = pair[0].plain.keys() & pair[1].plain.keys()
+        used = [src.used for src in pair]
+        plain = [{n for name in both for n in src.plain[name]} for src in pair]
+        clear = all([split_context(hunk, used, plain) for hunk in hunks])
+        for hunk in hunks:
+            reorder(hunk, placed[i], pair[1])
+        shown = judge_file(hunks, *pair)
+        # Rows split from context must not cost more than the hiding saves.
+        kept = sum(change_count(hunk.lines, hunk.moved) for hunk in hunks)
+        if (
+            not clear
+            or kept >= sum(map(change_count, raw))
+            or not same_program(shown, blobs[i][1][1], names)
+        ):
             rejected.add(i)
-            for hunk in hunks:
-                hunk.moved = [False] * len(hunk.lines)
+            for hunk, lines in zip(hunks, raw, strict=True):
+                hunk.lines, hunk.moved = lines, [False] * len(lines)
     return [move for move in moves if move[0][0] not in rejected]
 
 
@@ -428,6 +600,7 @@ def unmoved(patch, blobs=None):
     """Return the patch, kept and original counts, and pairs of inclusive
     ranges (file index, first line, last line) for independent verification."""
     files = parse(patch)
+    total = sum(change_count(hunk.lines) for _, hunks in files for hunk in hunks)
     moves = mark_moved(files, blobs) if blobs is not None else []
     notes = defaultdict(list)
     for old, new in moves:
@@ -437,7 +610,7 @@ def unmoved(patch, blobs=None):
                 f" -> {location(blobs, 1, new)}"
             ).encode()
         )
-    out, kept, total = [], 0, 0
+    out, kept = [], 0
     for i, (header, found) in enumerate(files):
         out.extend(notes[i])
         body = []
@@ -445,10 +618,7 @@ def unmoved(patch, blobs=None):
         offset = 0
         for hunk in found:
             moved |= any(hunk.moved)
-            for j, line in enumerate(hunk.lines):
-                if line[:1] in (b"+", b"-"):
-                    total += 1
-                    kept += not hunk.moved[j]
+            kept += change_count(hunk.lines, hunk.moved)
             if moved:
                 hunk, offset = projected(hunk, offset)
             body += chunks(hunk)

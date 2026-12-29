@@ -1115,8 +1115,10 @@ def commit_pairs(cases):
     ).splitlines()
 
 
-def expected_changes(pair, raw):
+def expected_changes(pair, raw, patches):
     """Remove only generator-owned lines of unique identical definitions."""
+    from test_loop_moves import apply_shown
+
     changed_files = [name for name in pair[0] if pair[0][name] != pair[1][name]]
     pieces = [
         [piece for path in changed_files for piece in files[path]] for files in pair
@@ -1137,12 +1139,13 @@ def expected_changes(pair, raw):
         and all(side.count((name, rows)) == 1 for side in pieces)
         and all(sum(n == name for n, _ in files[path]) == 1 for files in pair)
     }
-    result, edits = {}, {}
+    result, edits, split = {}, {}, {}
     for row in raw.splitlines():
         if row.startswith("diff --git "):
             path = row.split("/")[-1]
             result[path] = []
             edits[path] = []
+            split[path] = [], []
             owners = [
                 [name for name, rows in side[path] for _ in rows] for side in pair
             ]
@@ -1152,23 +1155,25 @@ def expected_changes(pair, raw):
                 for x in re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", row).groups()
             ]
         elif not row.startswith(("--- ", "+++ ", "index ")):
+            hidden = [
+                (path, side[n] if n < len(side) else None) in omit
+                for side, n in zip(owners, coords, strict=True)
+            ]
             for side, sign in enumerate("-+"):
+                # A line shared with a moved function is a change of its own.
+                if not hidden[side] and (
+                    row[0] == sign or (row[0] == " " and hidden[1 - side])
+                ):
+                    split[path][side].append(sign + row[1:])
                 if row[0] == sign:
                     result[path].append(row)
                     if (path, owners[side][coords[side]]) not in omit:
                         edits[path].append((coords[0], row))
                 coords[side] += row[0] in (" ", sign)
+
     # Git can align shared lines across functions. Replay visible edits and
     # require every generated piece to survive intact, in an allowed order.
-    for path in changed_files:
-        if len(edits[path]) == len(result[path]):
-            continue
-        shown = [line for _, rows in pair[0][path] for line in rows]
-        for pos, row in reversed(edits[path]):
-            if row.startswith("-"):
-                del shown[pos]
-            else:
-                shown.insert(pos, row[1:])
+    def intact(path, shown):
         expected = []
         for name, rows in pair[1][path]:
             if (path, name) in omit:
@@ -1177,11 +1182,30 @@ def expected_changes(pair, raw):
                     if shown[pos : pos + len(rows)] == rows:
                         del shown[pos : pos + len(rows)]
                         continue
-                break
+                return False
             expected.extend(rows)
-        else:
-            if shown == expected:
-                result[path] = [row for _, row in edits[path]]
+        return shown == expected
+
+    for path in changed_files:
+        if len(edits[path]) == len(result[path]):
+            continue
+        old = [line for _, rows in pair[0][path] for line in rows]
+        shown = old.copy()
+        for pos, row in reversed(edits[path]):
+            if row.startswith("-"):
+                del shown[pos]
+            else:
+                shown.insert(pos, row[1:])
+        if intact(path, shown):
+            result[path] = [row for _, row in edits[path]]
+            continue
+        # Otherwise the file is whole, or shows exactly the lines of the other
+        # pieces, in an order that gives the new file.
+        rows = changed(patches[path])
+        if split[path] == tuple([r for r in rows if r[0] == s] for s in "-+"):
+            text = "".join(line + "\n" for line in old)
+            if intact(path, apply_shown(text, patches[path]).decode().splitlines()):
+                result[path] = rows
     return result
 
 
@@ -1200,8 +1224,10 @@ def test_seeded_git_moves(sb):
         h = loop.Hunks(ctx, base, head, "full.diff")
         fallback += h.fallback
         raw = sb.git("diff", "-U5", base, head)
-        actual = {path: changed(data.decode()) for path, data in h.blocks}
-        assert actual == expected_changes(pair, raw), (trial, raw, h.whole())
+        patches = {path: data.decode() for path, data in h.blocks}
+        actual = {path: changed(patch) for path, patch in patches.items()}
+        expected = expected_changes(pair, raw, patches)
+        assert actual == expected, (trial, raw, h.whole())
     assert fallback == 0
 
 
