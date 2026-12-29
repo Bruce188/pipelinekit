@@ -13,6 +13,7 @@ off the disk, also when git ignores it (.claude/settings.local.json).
 from __future__ import annotations
 
 import contextlib
+import errno
 import fnmatch
 import hashlib
 import os
@@ -45,6 +46,7 @@ def git(cwd: str, *args: str, pin: dict | None = None, **kw):
         result.stderr = os.fsdecode(result.stderr)
         return result
     if kw.setdefault("text", True):
+        kw.setdefault("encoding", sys.getfilesystemencoding())
         kw.setdefault("errors", "surrogateescape")
     return subprocess.run(
         ["git", *flags, *args], cwd=cwd, capture_output=True, env=env, **kw
@@ -218,80 +220,250 @@ HOOK_NAMES = (
 
 
 def snapshot(roots: list[str]) -> dict:
-    """Every entry under the roots: a link's target, a file's mode and hash."""
+    """Every entry under the roots: a file's mode and hash, a link's text,
+    where it leads and what is there. A folder behind a link is walked too,
+    under the link's path and a slash, when Codex can write in it. A walk
+    without recursion: Codex chooses how deep the folders go."""
     if not roots:
         return {}
     # hook_roots always starts with this checkout's .git entry.
     wt = os.path.dirname(roots[0])
-    scratch = os.path.join(wt, ".astra", "tmp")
+    real_wt = os.path.realpath(wt)
+    tmp = os.path.join(wt, ".astra", "tmp")
+    scratch = (tmp, os.path.realpath(tmp))
     seen: dict = {}
+    # The kit also delegates to .githooks, even with a different hooksPath.
+    named = [*roots[1:], os.path.join(wt, ".githooks")]
+    hook_dirs = dict.fromkeys(r.rstrip("/") or "/" for r in named)
+    # (path, its folder without links, its root), the last one first
+    todo: list[tuple[str, str, str]] = []
+    followed = set()
 
-    def note(path: str) -> None:
+    def names(folder: str, real: str, root: str) -> None:
+        todo.extend((os.path.join(folder, n), real, root) for n in HOOK_NAMES)
+
+    def walk(folder: str, real: str, root: str) -> None:
+        """What is in a folder; one behind a link ends in a slash."""
         # A configured hooksPath may point at scratch or one of its parents.
-        if os.path.commonpath((os.path.abspath(path), scratch)) == scratch:
-            seen[path] = ("unreadable",)
+        where = (os.path.abspath(folder), real)
+        if any(under(w, t) for w in where for t in scratch):
+            seen[folder] = ("unreadable",)
+            return
+        seen[folder] = ("dir",)
+        try:
+            entries = sorted(os.listdir(folder))
+        except OSError:
+            seen[folder] = ("unreadable",)
+            # Search permission leaves hooks executable without a listing.
+            if folder.rstrip("/") in hook_dirs and os.access(folder, os.X_OK):
+                names(folder, real, root)
+            return
+        todo.extend((os.path.join(folder, n), real, root) for n in entries)
+
+    def link(path: str, root: str) -> None:
+        text, real = os.readlink(path), os.path.realpath(path)
+        inside = under(real, real_wt)  # Codex can write nowhere else
+        try:
+            st = os.stat(path)
+        except OSError as e:
+            gone = e.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+            seen[path] = ("link", text, real, "gone" if gone else "unreadable")
+            return
+        if stat.S_ISDIR(st.st_mode):
+            seen[path] = ("link", text, real, "dir")
+            if not inside or (root, real) in followed:
+                return
+            followed.add((root, real))
+            if under(os.path.realpath(os.path.dirname(path)), real):
+                if path in hook_dirs:  # the link is in its own target
+                    names(path + "/", real, root)
+            else:
+                walk(path + "/", real, root)
+        elif not inside or not stat.S_ISREG(st.st_mode):
+            seen[path] = ("link", text, real, "outside" if not inside else "other")
+        else:
+            try:
+                seen[path] = ("link", text, real, st.st_mode, file_hash(path))
+            except OSError:
+                seen[path] = ("link", text, real, "unreadable")
+
+    def note(path: str, parent: str, root: str) -> None:
+        if path in seen:
+            return
+        if any(under(os.path.abspath(path), t) for t in scratch):
+            seen[path] = ("unreadable",)  # there or not: Codex's to write
             return
         try:
-            inspect(path)
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                link(path, root)
+            elif stat.S_ISREG(st.st_mode):
+                seen[path] = (st.st_mode, file_hash(path))
+            elif stat.S_ISDIR(st.st_mode):
+                if path == roots[0]:  # a checkout's own .git dir
+                    seen[path] = ("dir",)
+                else:
+                    walk(path, os.path.join(parent, os.path.basename(path)), root)
+            else:
+                seen[path] = ("other", st.st_mode)
         except (FileNotFoundError, NotADirectoryError):
             return
         except OSError:
-            directory = seen.get(path) == ("dir",)
             seen[path] = ("unreadable",)
-            if directory and path in hook_dirs and os.access(path, os.X_OK):
-                # Search permission can leave hooks executable without a listing.
-                for name in HOOK_NAMES:
-                    note(os.path.join(path, name))
 
-    def inspect(path: str) -> None:
-        st = os.lstat(path)
-        if stat.S_ISLNK(st.st_mode):
-            seen[path] = ("link", os.readlink(path))
-        elif stat.S_ISREG(st.st_mode):
-            with open(path, "rb") as f:
-                seen[path] = (st.st_mode, hashlib.sha256(f.read()).hexdigest())
-        elif stat.S_ISDIR(st.st_mode):
-            seen[path] = ("dir",)
-            if path != roots[0]:  # a checkout's own .git dir
-                for name in os.listdir(path):
-                    note(os.path.join(path, name))
-        else:
-            seen[path] = ("other", st.st_mode)
-
-    # The kit also delegates to .githooks, even with a different hooksPath.
-    hook_dirs = dict.fromkeys([*roots[1:], os.path.join(wt, ".githooks")])
-    note(roots[0])
+    note(roots[0], real_wt, "")
     for root in hook_dirs:
-        note(root)
+        # A link on the way to the root moves the whole folder.
+        parent = os.path.dirname(root)
+        while under(parent, wt) and parent != wt:
+            if os.path.islink(parent):
+                real = os.path.realpath(parent)
+                seen[parent] = ("link", os.readlink(parent), real, "dir")
+            parent = os.path.dirname(parent)
+        todo.append((root, os.path.realpath(os.path.dirname(root)), root))
+        while todo:
+            note(*todo.pop())
     return seen
 
 
+def under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def file_hash(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def unsure(state: tuple) -> bool:
+    return state[0] == "unreadable" or (state[0] == "link" and state[3] == "unreadable")
+
+
 def unchecked(hooks: dict) -> str:
-    paths = [p for p, state in hooks.items() if state[0] == "unreadable"]
+    paths = [p for p, state in hooks.items() if unsure(state)]
     if paths:
         return "cannot check git hooks; held back for review: " + ", ".join(paths)
     return ""
 
 
-def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
+def moved(old: tuple | None, new: tuple | None) -> bool:
+    """A link that was not there before, or leads elsewhere now."""
+    if not new or new[0] != "link":
+        return False
+    # A marker of an older version holds only the link's text.
+    return not old or old[0] != "link" or old[1:3] != new[1 : min(len(old), 3)]
+
+
+def hooks_differ(before: dict, after: dict) -> list[str]:
+    # A marker of an older version did not look behind a link.
+    old_links = [p for p, v in before.items() if v[0] == "link" and len(v) == 2]
+
+    def same(path: str) -> bool:
+        old, new = before.get(path), after.get(path)
+        if old == new or any(path.startswith(q + "/") for q in old_links):
+            return True
+        if not (old and new and old[0] == new[0] == "link") or moved(old, new):
+            return False
+        if len(old) == 2:
+            return True
+        # Your own link to a file that is no hook: the file may change.
+        return not any(can_run(v) or unsure(v) for v in (old, new))
+
+    return sorted(p for p in {*before, *after} if not same(p))
+
+
+def can_run(state: tuple) -> bool:
+    mode = state[3] if state[0] == "link" else state[0]
+    return isinstance(mode, int) and bool(mode & 0o111)
+
+
+def disarm(
+    before: dict, roots: list[str], dotgit: bytes | None, skip: str = ""
+) -> tuple[list[str], list[str], dict]:
     """Make the hooks Codex added or changed harmless: links go, files lose
     their execute bits, and a .git file gets its old content back, also when
-    Codex made it a folder."""
-    for path in changed:
+    Codex made it a folder. Not under skip. (what changed, what was disarmed,
+    why a step failed); only active_hooks() says whether it worked."""
+    acted: list[str] = []
+    why: dict = {}
+
+    def differ() -> tuple[dict, list[str]]:
+        after = snapshot(roots)
+        paths = hooks_differ(before, after)
+        return after, [p for p in paths if not (skip and under(p, skip))]
+
+    def step(path: str, do) -> None:
         try:
-            if path == os.path.join(wt, ".git") and dotgit is not None:
-                if os.path.isdir(path) and not os.path.islink(path):
-                    shutil.rmtree(path)
-                elif os.path.lexists(path):
-                    os.unlink(path)
-                with open(path, "wb") as f:
-                    f.write(dotgit)
-            elif os.path.islink(path):
-                os.unlink(path)
-            elif os.path.isfile(path):
-                os.chmod(path, os.lstat(path).st_mode & ~0o111)
-        except OSError:
-            pass
+            do()
+            acted.append(path)
+        except (OSError, RecursionError) as e:
+            why[path] = getattr(e, "strerror", None) or str(e)
+
+    def restore() -> None:
+        if os.path.isdir(roots[0]) and not os.path.islink(roots[0]):
+            shutil.rmtree(roots[0])
+        elif os.path.lexists(roots[0]):
+            os.unlink(roots[0])
+        with open(roots[0], "wb") as f:
+            f.write(dotgit)
+
+    after, changed = differ()
+    if dotgit is not None and roots and roots[0] in changed:
+        step(roots[0], restore)
+    # Links first: what is behind one Codex laid is not Codex's to change.
+    laid: list[str] = []
+    for path in changed:
+        if path == roots[0] or any(under(path, q) for q in laid):
+            continue
+        if moved(before.get(path), after.get(path)):
+            laid.append(path)
+            step(path, lambda path=path: os.unlink(path))
+    after, now = differ()
+    for path in now:
+        state = after.get(path)
+        if path == roots[0] or not state or not can_run(state):
+            continue
+        if not any(under(path, q) for q in laid):
+            mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
+            step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
+    return changed, acted, why
+
+
+def active_hooks(before: dict, roots: list[str], why: dict) -> dict:
+    """The one check that no hook Codex left can run, now or once its folder
+    is opened: each path that is still active or cannot be checked, and why.
+    Harmless: a path that is gone, a folder that could be listed (what is in
+    it is judged by itself), a file without execute bits, and a link from
+    before that leads to one of these."""
+    after = snapshot(roots)
+    left: dict = {}
+    laid: list[str] = []
+    for path in hooks_differ(before, after):
+        old, new = before.get(path), after.get(path)
+        if path == roots[0]:
+            active = not old or not new or old[1:] != new[1:]
+        else:
+            active = bool(new) and (moved(old, new) or can_run(new))
+        behind = any(under(path, q) and moved(before.get(q), after[q]) for q in laid)
+        if active and not behind:
+            left[path] = why.get(path, "")
+            if new and new[0] == "link":
+                laid.append(path)
+    for path, state in after.items():
+        if unsure(state):
+            left[path] = why.get(path) or "cannot be checked"
+    return left
+
+
+def baseline(before: dict, now: dict, left) -> dict:
+    """What a later check compares with: now, but before for what is left and
+    all under it, so a change made since to another path is not undone."""
+
+    def open_(path: str) -> bool:
+        return any(under(path, q.rstrip("/")) for q in left)
+
+    kept = {p: v for p, v in now.items() if not open_(p)}
+    return {**kept, **{p: v for p, v in before.items() if open_(p)}}
 
 
 def on_disk(path: str, pin: dict):
@@ -345,6 +517,9 @@ def emit(message: str, *, file=None) -> None:
     print(display(message), file=file)
 
 
+NOTED: set[str] = set()  # file names a note was printed for
+
+
 def listed(result, pin: dict, prefix: int = 0) -> list[str]:
     """Git can warn about the same directory on every scan of a run."""
     warned = pin.setdefault("warnings", set())
@@ -359,7 +534,10 @@ def listed(result, pin: dict, prefix: int = 0) -> list[str]:
                 emit(f"astra: {line}", file=sys.stderr)
     paths = [p[prefix:] for p in result.stdout.split("\0") if p]
     for path in paths:
-        if not path.isascii() and re.search(r"[\udc80-\udcff]", path):
+        if path in NOTED or path.isascii():
+            continue
+        if re.search(r"[\udc80-\udcff]", path):
+            NOTED.add(path)
             emit(f"astra: invalid UTF-8 in file name: {path}", file=sys.stderr)
     return paths
 
@@ -402,6 +580,36 @@ def ignored_state(wt: str, pin: dict) -> dict:
     return seen
 
 
+KNOWN = {
+    ".claude": ("settings.json", "settings.local.json"),
+    ".codex": ("config.toml",),
+    ".githooks": HOOK_NAMES,
+}
+
+
+def unlisted(pin: dict, known=()) -> list[str]:
+    """The folders git could not list, but for the warnings in known."""
+    found = (
+        re.search(r"could not open directory '(.+?)/?': ", line)
+        for line in sorted(pin.get("incomplete", set()).difference(known))
+    )
+    return [m[1] for m in found if m]
+
+
+def linked_settings(wt: str) -> set[str]:
+    """The files in the worktree that a settings path leads to through a link:
+    with .claude a link to conf/, conf/settings.json is what is read."""
+    real = os.path.realpath(wt)
+    found = set()
+    for folder in (".claude", ".codex", ""):
+        for name in KNOWN.get(folder, (".mcp.json",)):
+            path = os.path.join(folder, name)
+            leads = os.path.realpath(os.path.join(wt, path))
+            if under(leads, real) and os.path.relpath(leads, real) != path:
+                found.add(os.path.relpath(leads, real))
+    return found
+
+
 def dirty(wt: str, pin: dict) -> dict:
     """Every path git status shows, untracked ones too, and the ignored files
     that steer an agent, with what is on disk: taken before Codex runs, so
@@ -417,11 +625,8 @@ def dirty(wt: str, pin: dict) -> dict:
     paths = listed(p, pin, prefix=3) + ignored(wt, pin)
     # Git omits untracked files under searchable but unlistable directories.
     # Check known settings directly, without following a directory link.
-    for folder, names in (
-        (".claude", ("settings.json", "settings.local.json")),
-        (".codex", ("config.toml",)),
-        (".githooks", HOOK_NAMES),
-    ):
+    for folder in dict.fromkeys((*KNOWN, *unlisted(pin))):
+        names = KNOWN.get(os.path.basename(folder), ())
         root = os.path.join(wt, folder)
         if os.path.islink(root) or not os.path.isdir(root) or os.access(root, os.R_OK):
             continue
@@ -435,6 +640,11 @@ def dirty(wt: str, pin: dict) -> dict:
                 paths.append(rel)
             if rel in paths:
                 pin.setdefault("direct", set()).add(rel)
+    for rel in linked_settings(wt).difference(paths):  # git may ignore them
+        if os.path.lexists(os.path.join(wt, rel)) and not git_out(
+            wt, "ls-files", "--", rel, pin=pin
+        ):
+            paths.append(rel)
     return {p: on_disk(os.path.join(wt, p), pin) for p in dict.fromkeys(paths)}
 
 
@@ -556,7 +766,10 @@ def fresh_astra(wt: str) -> None:
             if name == "tmp":
                 clean_scratch(path)
             else:
-                shutil.rmtree(path)
+                try:
+                    shutil.rmtree(path)
+                except RecursionError as e:  # Python before 3.13
+                    raise OSError(f"{path} is nested too deeply") from e
         else:
             os.unlink(path)
     if not os.path.isfile(os.path.join(top, OWNER)):
@@ -585,6 +798,37 @@ def write_astra(wt: str, name: str, data: bytes) -> str:
     return os.path.join(top, name)
 
 
+@contextlib.contextmanager
+def side_index(pin: dict):
+    """The pin with an index of its own, in the git dir: Codex cannot write
+    there, and TMPDIR may be gone by now. OSError when there is no room."""
+    tmp = tempfile.mkdtemp(prefix="astra-", dir=pin["env"]["GIT_DIR"])
+    try:
+        yield {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
+    finally:
+        try:
+            shutil.rmtree(tmp)
+        except OSError as e:
+            emit(f"astra: cannot remove {tmp}: {e.strerror}", file=sys.stderr)
+
+
+def keep_patch(wt: str, data: bytes) -> str:
+    """Write the held patch; one with the same content is not written twice
+    (status tries a hold that failed again and again)."""
+    top = os.path.join(wt, ".astra")
+    if not os.path.islink(top) and os.path.isdir(top):
+        for name in sorted(os.listdir(top)):
+            path = os.path.join(top, name)
+            if not fnmatch.fnmatchcase(name, "held-*.patch") or os.path.islink(path):
+                continue
+            if os.path.isfile(path) and os.path.getsize(path) == len(data):
+                with open(path, "rb") as f:
+                    if f.read() == data:
+                        return path
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    return write_astra(wt, f"held-{stamp}.patch", data)
+
+
 def hold_back(
     wt: str, pin: dict, paths: list[str], before: dict
 ) -> tuple[str, dict | None]:
@@ -604,43 +848,46 @@ def hold_back(
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
     # Renames as a delete and an add: each --raw record then names one path.
     flat = ("--no-renames", *PATCH_FLAGS)
-    with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
-        side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
-        steps = [git(wt, "read-tree", "HEAD", pin=side)]
-        direct = pin.get("direct", set()).intersection(files)
-        ordinary = [p for p in files if p not in direct]
-        if ordinary:
-            steps.append(
-                git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(ordinary))
-            )
-        if direct:
-            # git add enumerates the parent even for literal file names.
-            steps.append(
-                git(
-                    wt,
-                    "update-index",
-                    "--add",
-                    "--remove",
-                    "-z",
-                    "--stdin",
-                    pin=side,
-                    text=False,
-                    input=b"".join(os.fsencode(p) + b"\0" for p in direct),
+    try:
+        with side_index(pin) as side:
+            steps = [git(wt, "read-tree", "HEAD", pin=side)]
+            direct = pin.get("direct", set()).intersection(files)
+            ordinary = [p for p in files if p not in direct]
+            if ordinary:
+                steps.append(
+                    git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(ordinary))
                 )
+            if direct:
+                # git add enumerates the parent even for literal file names.
+                steps.append(
+                    git(
+                        wt,
+                        "update-index",
+                        "--add",
+                        "--remove",
+                        "-z",
+                        "--stdin",
+                        pin=side,
+                        text=False,
+                        input=b"".join(os.fsencode(p) + b"\0" for p in direct),
+                    )
+                )
+            diff = git(wt, "diff", "--cached", "--binary", *flat, pin=side, text=False)
+            raw = git(
+                wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side
             )
-        diff = git(wt, "diff", "--cached", "--binary", *flat, pin=side, text=False)
-        raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side)
+    except OSError as e:
+        return f"{failed} (no index of its own: {e.strerror})", None
     if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
         return failed, None
     cells = raw.stdout.split("\0")
     blobs = {
         p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
     }
-    name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
     try:
-        patch = write_astra(wt, name, diff.stdout)
+        patch = keep_patch(wt, diff.stdout)
     except OSError as e:
-        return f"{failed} (cannot write .astra/{name}: {e.strerror})", None
+        return f"{failed} (cannot write a patch in .astra/: {e.strerror})", None
     where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
         return failed + f" (the patch {where} does not match)", None
@@ -654,19 +901,23 @@ def hold_back(
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
             return failed, None
-    kept = []
+    kept, stuck = [], []
     for p in files:
         if p in tracked:
             continue
         if p in before and before[p] is not None:  # the user's own: left
             kept.append(p)
         elif os.path.lexists(os.path.join(wt, p)):
-            with contextlib.suppress(OSError):
+            try:
                 os.unlink(os.path.join(wt, p))
+            except OSError as e:  # active_settings() and active_hooks() refuse
+                pin.setdefault("stuck", {})[p] = e.strerror
+                stuck.append(p)
     left = f"; left on disk, they held edits from before: {', '.join(kept)}"
+    still = f"; could not be taken off the disk: {', '.join(stuck)}"
     return (
         f"astra: held back for review in {where}, not committed: {shown} "
         "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "
-        f"by hand once read){left if kept else ''}",
+        f"by hand once read){left if kept else ''}{still if stuck else ''}",
         {p: blobs.get(p, "") for p in files},
     )

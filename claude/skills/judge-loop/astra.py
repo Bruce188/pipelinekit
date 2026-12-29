@@ -34,7 +34,10 @@ holds back a changed dot path, CLAUDE*.md or AGENTS.md in a patch under
 .astra/ (git-ignored ones too), and refuses when a changed path is a secret,
 an added line says gitleaks:allow, Codex changed where git hooks come
 from or its config in Codex's home (put back, the changed copies kept), or
-a path to hold back could not be taken off the disk. A path git ignored
+a path to hold back could not be taken off the disk. After all that one
+check (secure()) looks whether each such hook and settings file is gone or
+inert, also once a closed folder is opened again; what is not is named as
+still active, and status and run refuse until it is dealt with. A path git ignored
 before the run is never committed, and a commit or staged change made by
 someone else while Codex ran stops the commit (exit 4). One run at a time
 holds a worktree's lock. A run that does not commit
@@ -42,7 +45,8 @@ leaves its files for the session to review; no later run commits them. A
 run whose only changes are held back exits 0 with nothing committed. A repo
 with submodules, or with a git config file inside the worktree, stays on
 Opus, and so does a machine where bwrap cannot set up the run's mounts. A
-run that was killed before its checks leaves a marker in ~/.claude/state;
+run that was killed before its checks, or left something active or a folder
+nobody can list, leaves a marker in ~/.claude/state;
 the next `status` or `run` in that worktree checks it first. A planner's
 plan.md is a workflow note: it is checked, not committed. Exit codes: 0
 committed (or planned); 3 unavailable, the work goes to Opus; 4 no change,
@@ -71,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True  # leave no __pycache__ beside the skill
@@ -79,19 +84,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import astra_mask  # noqa: E402
 from astra_commit import (  # noqa: E402
-    HOLD_REFUSED,
     NO_CHANGE,
+    RULE_HOLD,
+    active_settings,
     built_by,
     codex_configs,
     commit,
     configs_changed,
     kitlog,
+    reasons_of,
     replay_hooks,
     repo_id,
     settle,
 )
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
+    active_hooks,
+    baseline,
     dirty,
     disarm,
     display,
@@ -106,6 +115,7 @@ from astra_git import (  # noqa: E402
     snapshot,
     steering,
     unchecked,
+    under,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
@@ -122,7 +132,6 @@ from astra_status import (  # noqa: E402
     marker_path,
     markers,
     parse_events,
-    read_json,
     record_limit,
     rollout_limits,
     safe_path,
@@ -160,6 +169,7 @@ ENV_KEEP = {
     *("DOTNET_ROOT", "NVM_DIR", "PYENV_ROOT", "VIRTUAL_ENV", "CONDA_PREFIX"),
 }
 RULE_HOOK = "astra.git-hook"
+REFUSED = "astra: refused: "
 # The brief is the kit agent's; its role file is read here, since the outer
 # bwrap hides ~/.claude from Codex.
 FOLLOW = re.compile(r"^Read `[^`]*` and follow it as your instructions\.\s*$")
@@ -198,81 +208,130 @@ def sandbox_flags() -> list[str]:
     return [x for pair in SANDBOX for x in ("-c", pair)]
 
 
-def hooks_changed(
-    before: dict, roots: list[str], wt: str, dotgit: bytes | None, who: str
-) -> str | None:
-    """Disarm what changed where git hooks come from; the refusal line."""
-    after = snapshot(roots)
-    changed = sorted(
-        p for p in set(before) | set(after) if before.get(p) != after.get(p)
-    )
-    problem = unchecked(after) or unchecked(before)
-    # Readable .githooks changes go through the normal dot-file patch.
+def drop(path: str) -> None:
+    """Remove a file of the kit's state."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        emit(f"astra: cannot remove {path}: {e.strerror}", file=sys.stderr)
+
+
+def secure(
+    marker: str, m: dict, who: str, pin: dict
+) -> tuple[str, list[str], list[str], dict | None]:
+    """After a run (who left the files; m is what was there before it):
+    disarm the git hooks that changed, put Codex's config back, hold back the
+    dot paths, and then check in this one place that each of these files is
+    really gone or inert. The refusal line names what is not; the marker
+    stays, with only that left to check, until a later status finds it dealt
+    with. (the refusal or '', the paths to commit, the lines to print, the
+    files held with their blobs). With an empty pin (filled in here) no git
+    ran in the worktree yet, and none does while its .git file is not the old
+    one."""
+    wt, roots = m["worktree"], m.get("roots") or []
+    before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
+    dotgit = base64.b64decode(m["dotgit"]) if m.get("dotgit") else None
     local = os.path.join(wt, ".githooks")
-    if not problem and local not in roots:
-        changed = [p for p in changed if p != local and not p.startswith(local + "/")]
-    if not changed and not problem:
-        return None
-    disarm(changed, wt, dotgit)
-    if problem:
-        kitlog("cannot check git hooks", RULE_HOOK)
-        return f"astra: refused: {problem}; nothing committed [{RULE_HOOK}]"
-    shown = ", ".join(os.path.relpath(p, wt) for p in changed)
-    kitlog(f"{who} changed a git hook path", RULE_HOOK)
-    return (
-        f"astra: refused: {who} changed where git hooks or the secret scan's "
-        f"settings come from ({shown}); nothing committed, disarmed [{RULE_HOOK}]"
-    )
+    rest: list[str] = []
+    lines: list[str] = []
+    kept: dict | None = {}
+    refusals, config, settings, fresh = [], {}, {}, set()
 
+    # .githooks/ goes through the dot paths' patch first, unless it is where
+    # git itself looks.
+    skip = "" if local in roots else local
+    changed, acted, why = disarm(before, roots, dotgit, skip)
+    if isinstance(m.get("codex_cfg"), dict) and m.get("codex_home"):
+        line, config = configs_changed(m["codex_cfg"], m["codex_home"], who)
+        refusals += [line] if line else []
+    was = set(m.get("ignored") or ())
+    known = m.get("incomplete") or []
+    settled = bool(pin) or not (roots and roots[0] in why)
+    if settled and isinstance(m.get("files"), dict):
+        if not pin:
+            pin.update(pinned(wt))
+        mine = (m["files"], tuple(m.get("runners") or ()), was)
+        rest, lines, kept = settle(wt, pin, *mine)
+        settings = active_settings(wt, pin, *mine, known)
+        fresh = pin.get("incomplete", set()).difference(known)
+    _, also, why_not = disarm(before, roots, dotgit)
+    hooks = active_hooks(before, roots, {**why, **why_not})
 
-def retain(path: str, m: dict) -> None:
-    """Keep a marker whose held paths could not be taken off the disk, for
-    the next status to try again: without the hooks and the config, which
-    were checked and put back (put back again later, they would undo a
-    change made since)."""
-    keys = ("worktree", "pid", "started", "files", "runners", "ignored")
-    write_json(path, {k: m.get(k) for k in keys})
+    # A retry names only what it had to disarm: the rest was said before.
+    named = sorted({*(acted if m.get("retry") else changed), *also})
+    if hooks:
+        refusals.insert(
+            0,
+            f"astra: refused: cannot check git hooks or make them inert, so take "
+            f"them as still active: {reasons_of(hooks, wt)}; nothing committed; "
+            f"open the folder and read them, the next status checks again "
+            f"[{RULE_HOOK}]",
+        )
+    elif named:
+        shown = ", ".join(os.path.relpath(p, wt) for p in named)
+        refusals.insert(
+            0,
+            f"astra: refused: {who} changed where git hooks or the secret scan's "
+            f"settings come from ({shown}); nothing committed, disarmed [{RULE_HOOK}]",
+        )
+    if hooks or named:
+        kitlog(f"{who} changed a git hook path", RULE_HOOK)
+    if settings or kept is None:
+        kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
+        refusals.append(
+            "astra: refused: a path to hold back for review could not be taken "
+            "off the disk and is still active: "
+            f"{reasons_of(settings) or 'see the line above'}; nothing committed; "
+            f"read and remove it, the next status checks again [{RULE_HOLD}]"
+        )
+
+    left = {k: m.get(k) for k in ("worktree", "pid", "started")}
+    if hooks:
+        now = baseline(before, snapshot(roots), hooks)
+        left.update(roots=roots, hooks=now, dotgit=m.get("dotgit"))
+    if config:
+        now = baseline(m["codex_cfg"], codex_configs(m["codex_home"]), config)
+        left.update(codex_home=m["codex_home"], codex_cfg=now)
+    if settings or kept is None or fresh or not settled:
+        keys = ("files", "runners", "ignored", "incomplete")
+        left.update({k: m.get(k) for k in keys})
+    if len(left) > 3:
+        write_json(marker, {**left, "retry": True})
+    else:
+        drop(marker)
+    # One line, as every other diagnostic is.
+    more_too = [r.removeprefix(REFUSED) for r in refusals[1:]]
+    return "; also: ".join(refusals[:1] + more_too), rest, lines, kept
 
 
 def leftover(start: str) -> str | None:
-    """A run in this worktree that was killed before its checks: check the
-    hooks and Codex's config against what it saw before Codex ran. Runs
-    before any git command in the worktree; the refusal line, or None. What
-    changed since it started is someone's, maybe yours: dot paths are held in
-    a patch, the rest is named for review, and nothing is committed. A run
-    that is still going is not touched (markers() leaves it out). A marker
-    whose hold failed stays until a hold succeeds."""
+    """A run in this worktree that was killed before its checks, or whose
+    checks left something active: check it against what it saw before Codex
+    ran (secure()). Runs before any git command in the worktree; the refusal
+    line, or None. What changed since it started is someone's, maybe yours:
+    dot paths are held in a patch, the rest is named for review, and nothing
+    is committed. A run that is still going is not touched (markers() leaves
+    it out)."""
     refused = None
     for path, m in markers(start):
-        before = {p: tuple(v) for p, v in (m.get("hooks") or {}).items()}
-        dotgit = base64.b64decode(m["dotgit"]) if m.get("dotgit") else None
-        wt = m["worktree"]
-        line = hooks_changed(before, m.get("roots") or [], wt, dotgit, "a stopped run")
-        if isinstance(m.get("codex_cfg"), dict) and m.get("codex_home"):
-            cfg = configs_changed(m["codex_cfg"], m["codex_home"], "a stopped run")
-            line = line or cfg
-        kept: dict | None = {}
-        if isinstance(m.get("files"), dict):  # what changed, as after a run
-            runners = tuple(m.get("runners") or ())
-            was = set(m.get("ignored") or ())
-            pin = pinned(wt)
-            rest, lines, kept = settle(wt, pin, m["files"], runners, was)
-            if pin.get("incomplete"):
-                lines.extend(sorted(pin["incomplete"]))
-                line = line or "astra: incomplete worktree scan after a stopped run"
-            if rest:
-                lines.append(
-                    "astra: left uncommitted for review, changed since a stopped "
-                    f"run started (by it or by you): {', '.join(rest)}"
-                )
-            for ln in lines:  # stderr: status --json prints one object
-                emit(ln, file=sys.stderr)
-        if kept is None:
-            retain(path, m)
-            line = line or HOLD_REFUSED
-        else:
-            os.unlink(path)
-        refused = refused or line
+        pin: dict = {}
+        line, rest, lines, _ = secure(path, m, "a stopped run", pin)
+        if pin.get("incomplete"):
+            lines.extend(sorted(pin["incomplete"]))
+            line = line or (
+                "astra: incomplete worktree scan after a stopped run: "
+                + "; ".join(sorted(pin["incomplete"]))
+            )
+        if rest:
+            lines.append(
+                "astra: left uncommitted for review, changed since a stopped "
+                f"run started (by it or by you): {', '.join(rest)}"
+            )
+        for ln in lines:  # stderr: status --json prints one object
+            emit(ln, file=sys.stderr)
+        refused = refused or line or None
     return refused
 
 
@@ -322,8 +381,7 @@ def setup_fails(outer: list[str], wt: str) -> str:
         why = type(e).__name__
     path = setup_path(wt)
     if not why:
-        with contextlib.suppress(OSError):
-            os.unlink(path)
+        drop(path)
         return ""
     why = f"bwrap cannot set up the run's sandbox here ({why[:120]})"
     write_json(path, {"until": time.time() + 86400, "reason": why})
@@ -382,8 +440,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         code, line = mark_waiting(job, st)
         emit(line)
         return code
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(wait_path(job))
+    drop(wait_path(job))
     if not st["available"]:
         emit(f"fallback: Opus: {st['reason']}")
         return 3
@@ -405,12 +462,17 @@ def cmd_run(a: argparse.Namespace) -> int:
             emit(f"astra: {dst}: {word}")
     exclude(wt, ("AGENTS.md", ".astra/"))
     inherited = os.environ.get("TMPDIR")
-    if inherited and not (
+    why = ""
+    if inherited and under(os.path.realpath(inherited), os.path.realpath(wt)):
+        why = "inherited TMPDIR is in the worktree"  # Codex could remove it
+    elif inherited and not (
         os.path.isdir(inherited) and os.access(inherited, os.W_OK | os.X_OK)
     ):
-        emit(
-            "astra: cannot write to inherited TMPDIR; using a fallback", file=sys.stderr
-        )
+        why = "cannot write to inherited TMPDIR"
+    if why:
+        emit(f"astra: {why}; using a fallback", file=sys.stderr)
+        del os.environ["TMPDIR"]
+        tempfile.tempdir = None
     tmp = os.path.join(wt, ".astra", "tmp")
     try:
         fresh_astra(wt)
@@ -450,23 +512,23 @@ def cmd_run(a: argparse.Namespace) -> int:
         return 3
     marker = marker_path(wt)
     cfg_before = codex_configs(ch)
-    write_json(
-        marker,
-        {
-            "worktree": wt,
-            "pid": os.getpid(),
-            "started": started(os.getpid()),
-            "roots": roots,
-            "hooks": hooks_before,
-            "dotgit": base64.b64encode(dotgit).decode() if dotgit else None,
-            "files": files_before,
-            "codex_home": ch,
-            "codex_cfg": cfg_before,
-            "runners": list(gen),
-            # ponytail: every ignored path; megabytes with a big node_modules.
-            "ignored": sorted(ignored_before),
-        },
-    )
+    saw = {
+        "worktree": wt,
+        "pid": os.getpid(),
+        "started": started(os.getpid()),
+        "roots": roots,
+        "hooks": hooks_before,
+        "dotgit": base64.b64encode(dotgit).decode() if dotgit else None,
+        "files": files_before,
+        "codex_home": ch,
+        "codex_cfg": cfg_before,
+        "runners": list(gen),
+        # ponytail: every ignored path; megabytes with a big node_modules.
+        "ignored": sorted(ignored_before),
+        "incomplete": sorted(pin.get("incomplete", ())),
+    }
+    write_json(marker, saw)
+    repo = repo_id(wt)
     index_before = index_state(wt, pin)
     argv = [
         *outer,
@@ -490,7 +552,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             argv,
             input=prompt_for(a.role, prompt),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             errors="surrogateescape",
             timeout=a.timeout,
             cwd=wt,
@@ -525,15 +587,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         and not os.access(msg, os.R_OK)
     ):
         emit("astra: cannot read .astra/commit-msg", file=sys.stderr)
-    refused = hooks_changed(hooks_before, roots, wt, dotgit, "Codex")
-    refused = configs_changed(cfg_before, ch, "Codex") or refused
     others = index_state(wt, pin) != index_before
-    rest, lines, kept = settle(wt, pin, files_before, gen, ignored_before)
-    if kept is None:  # the next status tries the hold again
-        retain(marker, {**read_json(marker), "files": files_before})
-    else:
-        with contextlib.suppress(OSError):
-            os.unlink(marker)
+    refused, rest, lines, kept = secure(marker, saw, "Codex", pin)
     ignored_after = ignored_state(wt, pin)
     odd = sorted(
         p
@@ -551,8 +606,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         lines.append(f"astra: incomplete worktree scan: {warning}")
     for ln in lines:
         emit(ln)
-    if refused or kept is None:
-        code, line = 5, refused or HOLD_REFUSED
+    if refused:
+        code, line = 5, refused
     elif pin.get("incomplete"):
         code, line = 4, "astra: could not check the whole worktree; nothing committed"
     elif others:
@@ -603,7 +658,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "role": a.role,
         "worktree": wt,
-        "repo": repo_id(wt),
+        "repo": repo,
         "branch": branch,
         "model": MODEL_NAME if model == MODEL_ID else model,
         "effort": effort,
@@ -629,7 +684,8 @@ def probe(a: argparse.Namespace) -> tuple[dict, str | None]:
     fd = lock(top) if top else None
     try:
         refused = leftover(a.worktree or os.getcwd()) if fd is not None else None
-        return status(top, a.base), refused
+        # git does not run in a worktree whose .git file may be Codex's.
+        return status(None if refused else top, a.base), refused
     finally:
         if fd is not None:
             os.close(fd)
@@ -705,6 +761,9 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # a name the encoding cannot hold
+            stream.reconfigure(errors="backslashreplace")
     ap = Parser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="can Codex take the work")
@@ -734,6 +793,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--dir")
     g.add_argument("--global", dest="globally", action="store_true")
     a = ap.parse_args(argv)
+    where = getattr(a, "worktree", None) or getattr(a, "dir", None)
+    if where and not (os.path.isdir(where) and os.access(where, os.X_OK)):
+        emit(f"astra: no such folder, or it cannot be opened: {where}")
+        return 2
     # Before any git, bwrap or codex runs: nothing Codex planted on PATH.
     os.environ["PATH"] = safe_path(getattr(a, "worktree", None) or os.getcwd())
     cmds = {"status": cmd_status, "run": cmd_run, "built-by": cmd_built_by}
