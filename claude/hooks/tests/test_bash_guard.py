@@ -371,6 +371,23 @@ def test_heavy_gate_keeps_every_direct_block(env, gate, inner):
         (f"{GATE_PY} bash -o pipefail script.sh git", "block"),
         # The operands of an ordinary command are not commands.
         (f"{GATE_PY} make docker", "allow"),
+        (f"{GATE_PY} timeout 900 make docker", "allow"),
+        (f"{GATE_PY} nice pytest -k docker", "allow"),
+        (f"{GATE_PY} bash -c 'pytest tests/git'", "allow"),
+        (f"GIT_DIR=/x/git {GATE_PY} make", "allow"),
+        (f"{GATE_PY} env -i nice -n 5 make git", "allow"),
+        (f"{GATE_PY} ionice -c 3 make docker", "allow"),
+        (f"{GATE_PY} bash -lc 'echo git && make docker'", "allow"),
+        (f"{GATE_PY} bash -c 'true && /bin/git status'", "block"),
+        (f"{GATE_PY} bash -c 'if true; then git status; fi'", "block"),
+        (f"{GATE_PY} timeout -- 900 docker ps", "block"),
+        (f"{GATE_PY} nice 2>log git status", "block"),
+        (f"{GATE_PY} bash -c 'true &&>log git status'", "block"),
+        (f"{GATE_PY} nice 2>log make git", "allow"),
+        (f"{GATE_PY} flock lock -c 'git status'", "block"),
+        (f"""{GATE_PY} bash -c 'if true; then bash -c "git status"; fi'""", "block"),
+        (f"""{GATE_PY} bash -c 'echo "$(git status)"'""", "block"),
+        (f"{GATE_PY} nice $TOOL status", "block"),
         (f"{GATE_PY} pytest tests/git", "allow"),
         (f"{GATE_PY} npx playwright test e2e/gh", "allow"),
         (f"{GATE_PY} ionice -c 3 make test", "allow"),
@@ -581,6 +598,36 @@ def test_session_rules_come_from_the_nearest_claude_process(tree, want, monkeypa
     monkeypatch.setattr(guard, "process", process)
     monkeypatch.setattr(guard.os, "getppid", lambda: 10)
     assert guard.session_rules() == want
+
+
+@pytest.mark.parametrize(
+    "command,want",
+    [
+        ('echo "wip" now', "block"),
+        ('nice echo "wip" now', "block"),
+        ("echo wip", "allow"),
+        ('echo "a;b" > out && true', "ask"),
+        ("bash -c 'echo ok > out'", "ask"),
+        ('timeout 30 echo "two words" 2> "build log"', "block"),
+        ("echo ok; echo other > out", "allow"),
+        ('echo ok > out; heavy_gate.py -- echo "wip"', "block"),
+    ],
+)
+def test_gate_matches_original_command(rules, command, want):
+    permissions = {
+        "deny": ['Bash(echo "wip"*)', 'Bash(echo "two words" 2> "build log")'],
+        "ask": ["Bash(echo * > *)"],
+    }
+    (rules["home"] / "settings.json").write_text(
+        json.dumps({"permissions": permissions})
+    )
+    assert run(rules, f"true && {GATE_PY} {command}") == want
+
+
+@pytest.mark.parametrize("data", ["{", '{"permissions":{"deny":"Bash(make)"}}'])
+def test_gate_refuses_unreadable_settings(rules, data):
+    (rules["home"] / "settings.json").write_text(data)
+    assert run(rules, f"{GATE_PY} make") == "block"
 
 
 def test_a_rule_refusal_is_logged_without_the_command(rules, tmp_path):

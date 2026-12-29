@@ -41,6 +41,7 @@ AGENT_SLOTS = (1, 2, 4)  # per tier; PIPELINEKIT_AGENT_SLOTS overrides
 AGENT_LOAD = 0.6  # of the thread count: 12 on 20 threads
 AGENT_MEMORY = 3.0  # GB free; PIPELINEKIT_AGENT_MEMORY_GB overrides
 AGENT_WAIT = "agent-wait-"
+LOCK_TIMEOUT = 5  # seconds to wait for a possibly stopped pool owner
 POLL = 5  # seconds between a running heavy job's checks of the limit
 GRACE = 4 * 60  # a job over a lowered limit pauses after this
 KILL_AFTER = 10  # seconds a cancelled job's workers get before SIGKILL
@@ -77,6 +78,11 @@ def ghelper() -> dict:
 
 
 def capacity() -> int:
+    override = os.environ.get("PIPELINEKIT_HEAVY_SLOTS")
+    if override is not None:
+        if override not in ("0", "1", "2"):
+            raise ValueError("PIPELINEKIT_HEAVY_SLOTS must be 0, 1 or 2")
+        return int(override)
     try:
         data = ghelper()
     except (OSError, RuntimeError):
@@ -181,7 +187,12 @@ def pool(agent: bool = False):
     root = heavy_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock_file(root / "pool") as control, contextlib.ExitStack() as stack:
-        fcntl.flock(control, fcntl.LOCK_EX)
+        deadline = monotonic() + LOCK_TIMEOUT
+        while not try_lock(control):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for the pool lock")
+            sleep(min(remaining, 0.05))
         tier = capacity()
         if control.read(1) != str(tier).encode():
             control.seek(0)
@@ -235,6 +246,8 @@ def status() -> str:
                 queue(root, AGENT_WAIT),
             )
         return f"Heavy jobs: tier {TIERS[tier]}, {heavy}; {agents}"
+    except (TimeoutError, ValueError) as exc:
+        return f"Heavy jobs unavailable: {exc}"
     except OSError:
         return f"Heavy jobs: tier {TIERS[capacity()]}, slots and queue unavailable"
 
@@ -609,6 +622,10 @@ def main(argv: list[str]) -> int:
             env[ACTIVE] = os.path.basename(marker)
             if not agent and os.environ.get("PIPELINEKIT_HEAVY_PAUSE") != "0":
                 slot = index
+        except (TimeoutError, ValueError) as exc:
+            # Contention must never enter the sandbox fallback below.
+            say(str(exc))
+            return 1
         except OSError:
             record("gate.bypass", "lock directory unavailable")
             hold_back(agent)

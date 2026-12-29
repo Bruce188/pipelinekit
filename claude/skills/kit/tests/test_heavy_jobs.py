@@ -15,16 +15,22 @@ def test_installed_status_and_self_check(kit):
     assert "/kit status" in skill
     assert 'python3 "${CLAUDE_SKILL_DIR}/../../hooks/heavy_gate.py" status' in skill
     assert 'Bash(python3 *hooks/heavy_gate.py" status)' in skill.split("---")[1]
+    env = dict(kit["env"], PIPELINEKIT_GHELPER_CONFIG="/dev/null")
+    env.pop("PIPELINEKIT_HEAVY_SLOTS", None)
     result = subprocess.run(
         [str(gate), "status"],
         cwd=kit["root"],
-        env=dict(kit["env"], PIPELINEKIT_GHELPER_CONFIG="/dev/null"),
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
     assert "tier" in result.stdout and "slots in use 0/1" in result.stdout
     assert "queue 0" in result.stdout
+    env["PIPELINEKIT_HEAVY_SLOTS"] = "2"
+    assert "slots in use 0/2" in subprocess.check_output(
+        [str(gate), "status"], cwd=kit["root"], env=env, text=True
+    )
     gate.unlink()
     rc, out = check(kit, "--quick")
     assert rc == 1 and "hook helper missing: heavy_gate.py" in out

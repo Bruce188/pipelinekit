@@ -33,7 +33,6 @@ which are documented to prompt even in bypassPermissions mode.
 from __future__ import annotations
 
 import fnmatch
-import glob
 import itertools
 import json
 import os
@@ -68,6 +67,12 @@ WRAPPERS = {
     "timeout",
     "env",
     "xargs",
+    "ionice",
+    "taskset",
+    "chrt",
+    "flock",
+    "setsid",
+    "strace",
 }
 # Wrapper options whose value is the next word, not the command.
 WRAPPER_VALUES = {
@@ -78,8 +83,29 @@ WRAPPER_VALUES = {
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"}
     | {"--user", "--group", "--close-from", "--chdir", "--host", "--prompt"}
     | {"--role", "--type", "--other-user", "--command-timeout", "--chroot"},
-    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"}
+    | {"--max-args", "--max-procs", "--max-chars", "--arg-file", "--delimiter"},
+    "ionice": {"-c", "-n", "--class", "--classdata"},
+    "flock": {"-w", "-E", "--timeout", "--conflict-exit-code"},
+    "strace": {"-o", "-e", "-s", "-p"},
 }
+# Only skip options with known arity when resolving a gated command.
+WRAPPER_FLAGS = {
+    "env": {"-", "-i", "--ignore-environment", "-0", "-v"},
+    "timeout": {"--foreground", "--preserve-status", "-v", "--verbose"},
+    "sudo": {"-E", "-H", "-n", "-S", "-k", "--non-interactive"},
+    "xargs": {"-0", "-r", "-t", "-x", "--null", "--no-run-if-empty"},
+    "ionice": {"-t", "--ignore"},
+    "taskset": {"-c", "--cpu-list"},
+    "chrt": {"-i", "-b", "-f", "-o", "-r", "-d"},
+    "flock": {"-n", "-s", "-x", "-o", "-F", "--nonblock"},
+    "setsid": {"-f", "-w", "--fork", "--wait"},
+    "strace": {"-f", "-ff", "-q"},
+    "time": {"-p"},
+    "command": {"-p"},
+    "exec": {"-c", "-l"},
+}
+SHELL_PREFIXES = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node"}
 DB_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3"}
@@ -90,12 +116,11 @@ PROTECTED_BRANCHES = {"main", "master"}
 # (check_user_rules).
 GATE = "heavy_gate.py"
 GATE_HIDDEN = {"git", "gh", "docker", "podman", "curl", "wget"} | DB_CLIENTS
-# Commands that run another command after options of their own. Behind the
-# gate, every word of these is checked, and of any wrapper's command.
-LAUNCHERS = {"ionice", "taskset", "chrt", "flock", "setsid", "strace", "ltrace"}
+# Other launchers have their own command syntax that unwrap cannot check.
+LAUNCHERS = {"ltrace"}
 LAUNCHERS |= {"unbuffer", "watch", "chronic", "nsenter", "unshare", "firejail"}
 LAUNCHERS |= {"systemd-run", "xvfb-run", "parallel", "script", "doas", "runuser"}
-LAUNCHERS |= {"su", "chroot", "prlimit", "numactl", "cpulimit", "eval", "ssh"}
+LAUNCHERS |= {"su", "chroot", "prlimit", "numactl", "cpulimit", "ssh"}
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?$")
 OVERRIDE_VARS = re.compile(r"(ALLOW_MAIN_PUSH|PIPELINEKIT_ALLOW_SECRET)=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`")
@@ -121,74 +146,91 @@ class Ask(Verdict):
 # ---------------------------------------------------------------- parsing
 
 
-def tokenize(cmd: str) -> list[str]:
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    return list(lex)
+# Keep the original boundaries as well as shlex's decoded words. A quoted
+# operator is an argument, and a redirect belongs to the source, not argv.
+TOKEN = re.compile(
+    r"[ \t\r]+|#[^\n]*|(?P<redirect>&>>?|[0-9]*(?:<<<|<<-?|<>|>>|>\||[<>]&?))|"
+    r"&&|\|\||\|&|;;|[();|&\n]|"
+    r"""(?:[^ \t\r\n();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""",
+    re.S,
+)
 
 
-def pipelines(cmd: str) -> list[list[list[str]]]:
+class Segment(list):
+    def __init__(self, source: str):
+        super().__init__()
+        self.source = source
+        self.starts: list[int] = []
+        self.end = 0
+
+    def text(self, words: list[str]) -> str:
+        """Original spelling of the last words, including any redirections."""
+        return self.source[self.starts[-len(words)] : self.end]
+
+
+def pipelines(cmd: str, behind_gate: bool = False) -> list[list[Segment]]:
     """Split a command line into pipelines of segments (argv lists).
 
     Command substitutions and `sh -c` strings are parsed recursively and
     returned as extra pipelines. Raises Block if the text can't be parsed.
     """
     cmd = HEREDOC.sub("<<EOF\n", cmd)
-    try:
-        toks = tokenize(cmd)
-    except ValueError as exc:
-        raise Block(
-            f"could not parse the command ({exc}); simplify the quoting",
-            "parse.unparsable",
-        ) from None
-    out: list[list[list[str]]] = []
-    pipe: list[list[str]] = []
-    seg: list[str] = []
+    out: list[list[Segment]] = []
+    pipe: list[Segment] = []
+    seg = Segment(cmd)
     skip_next = False
-    for t in toks:
-        if skip_next:
-            skip_next = False
+    pos = 0
+    while pos < len(cmd):
+        token = TOKEN.match(cmd, pos)
+        if not token:
+            raise Block("cannot parse shell quoting or escape", "parse.unparsable")
+        raw, pos = token.group(), token.end()
+        if raw[0] in " \t\r#":
             continue
-        if t in SEPARATORS or (set(t) <= set(";&|\n()") and t):
+        if raw in SEPARATORS:
             if seg:
                 pipe.append(seg)
-                seg = []
-            if t not in ("|", "|&") and pipe:
+                seg = Segment(cmd)
+            if raw not in ("|", "|&") and pipe:
                 out.append(pipe)
                 pipe = []
+            skip_next = False
             continue
-        if set(t) <= set("<>&") and t:  # redirect operator: drop it and its target
+        seg.end = pos
+        if token.lastgroup == "redirect":
             skip_next = True
-            continue
-        seg.append(t)
+        elif skip_next:
+            skip_next = False
+        else:
+            seg.starts.append(token.start())
+            seg.append(shlex.split(raw)[0])
     if seg:
         pipe.append(seg)
     if pipe:
         out.append(pipe)
-    extra: list[list[list[str]]] = []
+    extra: list[list[Segment]] = []
     for p in out:
         for s in p:
+            if behind_gate:
+                s[:0] = [GATE, "--"]  # keep the inner source positions
+            argv, gated = unwrap(s)
             for tok in s:
                 for m in SUBST.finditer(tok):
-                    extra += pipelines(m.group(1) or m.group(2) or "")
-            argv, gated = unwrap(s)
-            inner: list[list[list[str]]] = []
-            if argv and os.path.basename(argv[0]) in SHELLS | {"eval"}:
-                if os.path.basename(argv[0]) == "eval":
-                    inner = pipelines(" ".join(argv[1:]))
+                    extra += pipelines(m.group(1) or m.group(2) or "", gated)
+            name = name_of(argv)
+            if name == "eval":
+                extra += pipelines(" ".join(argv[1:]), gated)
+            elif name in SHELLS:
+                # -c alone or in a cluster such as -lc or -ec
+                for i, flag in enumerate(argv[1:-1], 1):
+                    if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", flag):
+                        extra += pipelines(argv[i + 1], gated)
+                        break
                 else:
-                    # -c alone or in a cluster such as -lc or -ec
-                    flags = [
-                        i
-                        for i, a in enumerate(argv[1:-1], 1)
-                        if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)
-                    ]
-                    if flags:
-                        inner = pipelines(argv[flags[0] + 1])
-            if gated:  # a shell string run by the gate is run by the gate
-                inner = [[[GATE, "--", *x] for x in p] for p in inner]
-            extra += inner
+                    if gated:
+                        raise Block(
+                            "cannot inspect a gated shell without -c", "gate.form"
+                        )
     return out + extra
 
 
@@ -203,14 +245,39 @@ def unwrap(seg: list[str]) -> tuple[list[str], bool]:
             i += 1
             continue
         name = os.path.basename(t)
+        if gated and t in SHELL_PREFIXES:
+            i += 1
+            continue
         if name in WRAPPERS:
             i += 1
-            # wrapper options (and the duration argument of timeout)
-            while i < len(seg) and (
-                seg[i].startswith("-")
-                or (name == "timeout" and re.match(r"^\d", seg[i]))
-            ):
-                i += 2 if seg[i] in WRAPPER_VALUES.get(name, ()) else 1
+            values = WRAPPER_VALUES.get(name, set())
+            while i < len(seg) and seg[i].startswith("-"):
+                flag = seg[i]
+                i += 1
+                if flag == "--":
+                    break
+                if (
+                    gated
+                    and name == "env"
+                    and flag.startswith(("-S", "--split-string"))
+                ):
+                    raise Block("cannot inspect a split env command", "gate.form")
+                if flag in values:
+                    i += 1
+                elif (
+                    gated
+                    and flag not in WRAPPER_FLAGS.get(name, ())
+                    and not (
+                        flag[:2] in values
+                        or ("=" in flag and flag.partition("=")[0] in values)
+                    )
+                ):
+                    raise Block(
+                        "cannot identify the command after a wrapper option",
+                        "gate.form",
+                    )
+            if name in {"timeout", "taskset", "chrt", "flock"}:
+                i += 1  # duration, CPU mask, priority or lock file
             continue
         if name == GATE and seg[i + 1 : i + 2] == ["--"]:
             i, gated = i + 2, True
@@ -246,11 +313,16 @@ def strip_wrappers(seg: list[str]) -> list[str]:
 
 
 def add_rules(found: dict[str, list[str]], data: object) -> None:
-    perms = data.get("permissions") if isinstance(data, dict) else None
+    perms = data.get("permissions", {}) if isinstance(data, dict) else None
+    if not isinstance(perms, dict):
+        raise ValueError("invalid permissions")
     for kind, rules in found.items():
-        entries = perms.get(kind) if isinstance(perms, dict) else None
-        if isinstance(entries, list):
-            rules += [r for r in entries if isinstance(r, str)]
+        entries = perms.get(kind, [])
+        if not isinstance(entries, list) or not all(
+            isinstance(r, str) for r in entries
+        ):
+            raise ValueError("invalid permission rules")
+        rules.extend(entries)
 
 
 def process(pid: int) -> tuple[int, list[str], bool, str]:
@@ -323,17 +395,23 @@ def session_rules() -> dict[str, list[str]] | None:
 
 def user_rules(cwd: str) -> dict[str, list[str]] | None:
     """The Bash deny and ask rules of the session's command line and of the
-    managed, user, project and local settings; None when the command line's
-    cannot be read. A settings file Claude Code could not read either adds
-    none."""
+    managed, user, project and local settings. Refuse unreadable sources."""
     found = session_rules()
     if found is None:
         return None
     project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
     paths = [os.path.join(MANAGED, "managed-settings.json")]
-    paths += sorted(
-        glob.glob(os.path.join(glob.escape(MANAGED), "managed-settings.d", "*.json"))
-    )
+    directory = os.path.join(MANAGED, "managed-settings.d")
+    try:
+        paths.extend(
+            os.path.join(directory, n)
+            for n in os.listdir(directory)
+            if n.endswith(".json")
+        )
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
     paths.append(os.path.join(CLAUDE_HOME, "settings.json"))
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         paths.append(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"))
@@ -343,8 +421,11 @@ def user_rules(cwd: str) -> dict[str, list[str]] | None:
         try:
             with open(path, encoding="utf-8") as f:
                 add_rules(found, json.load(f))
+        except FileNotFoundError:
+            if os.path.islink(path):
+                return None
         except (OSError, ValueError, RecursionError):
-            continue
+            return None
     return found
 
 
@@ -364,7 +445,7 @@ def rule_matches(rule: str, command: str) -> bool:
     return re.fullmatch(regex, command, re.S) is not None
 
 
-def check_user_rules(seg: list[str], argv: list[str], cwd: str, ctx: dict) -> None:
+def check_user_rules(seg: Segment, argv: list[str], cwd: str, ctx: dict) -> None:
     """A command behind the gate meets the user's deny and ask rules as it
     would run bare: from the word after the gate's `--`, and without the
     wrappers Claude Code skips too."""
@@ -382,7 +463,7 @@ def check_user_rules(seg: list[str], argv: list[str], cwd: str, ctx: dict) -> No
         for i, t in enumerate(seg)
         if os.path.basename(t) == GATE and seg[i + 1 : i + 2] == ["--"]
     )
-    texts = {" ".join(after), " ".join(argv)}
+    texts = {" ".join(after), " ".join(argv), seg.text(after), seg.text(argv)}
     if any(rule_matches(r, t) for r in ctx["rules"]["deny"] for t in texts):
         raise Block(
             "a deny rule in your settings matches the command behind the heavy-job"
@@ -945,7 +1026,7 @@ PROC_SUBST = re.compile(
 )
 
 
-def check_fetch(pipeline: list[list[str]], raw: str) -> None:
+def check_fetch(pipeline: list[Segment], raw: str) -> None:
     seen_fetch = False
     for seg in pipeline:
         argv = strip_wrappers(seg)
@@ -979,7 +1060,7 @@ SQL_DESTRUCTIVE = re.compile(
 )
 
 
-def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
+def check_sql(pipes: list[list[Segment]], raw: str) -> None:
     if any(
         name_of(strip_wrappers(s)) in DB_CLIENTS for p in pipes for s in p
     ) and SQL_DESTRUCTIVE.search(raw):
@@ -1019,29 +1100,19 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         for seg in pipe:
             argv, gated = unwrap(seg)
             name = name_of(argv)
-            prefix = seg[: len(seg) - len(argv)]
-            # The command word, and the wrappers before it (an `env -S` string
-            # included). After a wrapper, or for a shell or launcher, every
-            # word: an option value the unwrapping does not know must not let a
-            # hidden command through. The operands of any other command are
-            # data, so `make docker` passes.
-            words = prefix + argv[:1]
-            if name in SHELLS | LAUNCHERS or any(
-                os.path.basename(t) in WRAPPERS for t in prefix
-            ):
-                words = prefix + argv
-            hidden = [
-                os.path.basename(w)
-                for t in words
-                for w in t.split()
-                if os.path.basename(w) in GATE_HIDDEN
-            ]
-            if gated and hidden:
+            if gated and name in GATE_HIDDEN:
                 raise Block(
-                    f"run {hidden[0]} without the heavy-job gate; the permission rules"
+                    f"run {name} without the heavy-job gate; the permission rules"
                     " cannot see it there",
                     "gate.wrapped-command",
                 )
+            if gated and (
+                not name
+                or name.startswith("-")
+                or name in LAUNCHERS
+                or re.search(r"[$`*?\[]", name)
+            ):
+                raise Block("cannot identify the gated command", "gate.form")
             if gated:
                 try:
                     check_user_rules(seg, argv, cwd, ctx)
