@@ -352,7 +352,7 @@ def moved_lines(st, before, now):
     return [
         MOVED_LINE.format(
             n=before["round"],
-            branch=show_branch(branch),
+            branch=show_branch(branch, "this branch"),
             old=short(old),
             new=short(new) if new else "gone",
         )
@@ -365,11 +365,15 @@ def heads_now(ctx, st):
     now = {"commit": ctx.head()}
     stack = st.get("stack")
     if stack:
-        now["heads"] = {
-            str(entry["pr"]): ctx.resolve(f"refs/heads/{entry['branch']}") or ""
-            for entry in stack["prs"]
-        }
+        now["heads"] = stack_tips(ctx, stack)
     return now
+
+
+def stack_tips(ctx, stack):
+    return {
+        str(entry["pr"]): ctx.resolve(f"refs/heads/{entry['branch']}") or ""
+        for entry in stack["prs"]
+    }
 
 
 def heads_text(st, heads):

@@ -50,7 +50,10 @@ answer.
   of the merged pull request. `finish` also
   exits 3 while gh cannot find a recorded issue number. If gh cannot check
   the pull request, both commands stop. Without a remote no branch is
-  checked. With a remote off GitHub only the push is checked.
+  checked. With a remote whose URL names another host only the push is
+  checked. A local path as remote counts as GitHub, because gh may know the
+  repository of the checkout: both commands still ask for a pull request.
+  A branch with unpushed commits and no pull request is named for both.
 - `start build --plan-loop` checks the current follow-ups against the plan's
   last successful `finish`. A failed recheck revokes that result.
 
@@ -80,7 +83,8 @@ the kinds and every judge tags each item `"owner_kind"`: one of them, or
   or `--done` (fixed) records the answer and lets it merge.
 
 Without the line nothing waits beyond the release rules and `Merges: ask
-first`. A loop the user accepted (`accept`) does not wait either.
+first`. A loop the user accepted does not hold its pull request either;
+`accept` and `finish` still name each such item and its kind.
 
 The kind is each judge's call: a money item a judge tags `none` merges like
 any other, so keep a path rule for the files that matter most as well
@@ -103,15 +107,16 @@ number on their own line:
   entry even when indented. Other indented lines continue the entry above.
   `None.` (or `Nothing is left out.`) passes; fenced code blocks are skipped.
   If all judges give 10 while an entry has no number, the plan stays open:
-  `round` names each such entry and exits 1. Open the issues, add `(#N)` to
+  `round` names each such entry and exits 2 (`Refused`), with its scores
+  kept. Open the issues, add `(#N)` to
   each line of `plan.md` and change nothing else, then run `round` again: it
   ends the plan done without a new wave (`brief` refuses, as nothing needs
   judging). A plan changed beyond the numbers is judged again with `brief`.
 - A builder's side finding (a check it could not run, an unrelated failing
   test, a bug next to the change): a row `- followup: <what> (#N)` in the build
   loop's `changes.md`. A round that would end the loop done while a row has no
-  number exits 2, names the row and counts nothing; add the number, then run
-  `round` again.
+  number exits 2 with the same words, names the row and counts nothing; add
+  the number, then run `round` again.
 
 The first builder works before `start build` makes the loop folder, so it
 lists its rows in its answer; add them to `changes.md` after `start build`.
@@ -146,7 +151,8 @@ ask the user once whether to file them as one checklist issue
 (`leftovers --file --one`). Each individual title includes a short summary
 of the problem. The title and body start
 with `Follow-up of #N`, where N comes from the plan name (`395-demo`) or
-branch (`feat/395-demo`). The helper copies the parent issue's labels and
+branch (`feat/395-demo`). `followups.md` then shows the number of each later
+item. The helper copies the parent issue's labels and
 assigns questions and owner rows to the repository owner's GitHub login.
 If an organization owns the repository, ask the question directly and
 record the answer. The helper lists unfiled entries and stops if it

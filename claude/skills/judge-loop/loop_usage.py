@@ -157,9 +157,9 @@ def waits_for_usage(st):
     return clean((st.get("waiting") or {}).get("until") or "", RESET_LIMIT)
 
 
-def usage_next(st) -> str:
+def usage_next(st, action=USAGE_AGAIN) -> str:
     """The text after "Next: " of a loop that waits for its plan usage."""
-    return f"go on with other work; after {waits_for_usage(st)}, {USAGE_AGAIN}."
+    return f"go on with other work; after {waits_for_usage(st)}, {action}."
 
 
 def usage_gate(loop, kind, judges, args, modes=None, held=None):

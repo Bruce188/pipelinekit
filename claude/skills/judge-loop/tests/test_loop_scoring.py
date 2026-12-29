@@ -473,7 +473,11 @@ def test_status_shows_the_scorecard_and_the_pending_round(sb):
 NOTHING_NEW = (
     "Refused: nothing changed since round 1 ({what}). Next: have {agent} fix the "
     "open items{commit}, or have {agent} write an answered: or owner: row to "
-    "{folder}/changes.md for each item listed above ({k}), then loop.py brief."
+    "{folder}/changes.md for each item listed above ({k})"
+    " (for each owner: row, ask the user and record their decision with "
+    "loop.py settle <role> <id> --note <answer> --user-ok --done "
+    "or with --issue N instead of --done)"
+    ", then loop.py brief."
 )
 HOLDS = (
     "note: [{key}] holds the round (a row reads: - r{n} [{key}] answered|owner: <text>)"

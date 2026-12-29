@@ -22,7 +22,7 @@ After each round `round` prints, and `status` repeats for every round:
 Labels r2: 0 blocker, 1 should, 4 nit; cost: judge tokens 182000, fix tokens 41000
 ```
 
-The counts are the items still open after that round; items without a label are counted as `unlabelled`. The cost comes from the `--tokens` of each `save` and the `--fix-tokens` of the `brief` before the round; a number the session did not pass is `unknown`, never 0. The state keeps the counts per round (`status --json`: `scores[].labels`), and `round` appends one JSON line per round to `<loop>/rounds.jsonl`: `{"round", "labels", "judge_tokens", "fix_tokens"}`.
+The counts are the items still open after that round, followed by `(dry round)` when no blocker and no should is among them; items without a label are counted as `unlabelled`. The cost comes from the `--tokens` of each `save` and the `--fix-tokens` of the `brief` before the round; a number the session did not pass is `unknown`, never 0. The state keeps the counts per round (`status --json`: `scores[].labels`), and `round` appends one JSON line per round to `<loop>/rounds.jsonl`: `{"round", "labels", "judge_tokens", "fix_tokens"}`.
 
 ## Stop rules
 
@@ -35,7 +35,7 @@ The counts are the items still open after that round; items without a label are 
 
 All four are on by default. Turning one off means that rule never ends a loop; the others and the round budget still do.
 
-An early stop prints one line, in `round`, `brief` and `status`:
+An early stop prints one line, in `round`, `brief` and `status` (whose `Outcome:` line, like that of `stop-report.md`, names the rule; `status --json` keeps the outcome `budget` or `blocked`, with the rule under `stop`):
 
 ```
 Stopped early (<rule>): <why>. Turn it off with 'Judge rules off: <rule>' (references/stopping.md).

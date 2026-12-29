@@ -16,13 +16,14 @@ from loop_rounds import *
 # status -----------------------------------------------------------------------
 
 
-def next_text(loop):
+def next_text(loop, step=None, *, refusal=False):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop, check_branches=False).split(" Next: ", 1)[1]
     if st["pending"]:
-        if len(saved_roles(loop)) < len(briefed_roles(st)):
+        step = step or pending_advice(loop)
+        if step.missing:
             until = waits_for_usage(st)
             rest = (
                 f"after {until}, {USAGE_AGAIN} for"
@@ -34,32 +35,57 @@ def next_text(loop):
                 "save <role>; resume a judge that died by its agent id; "
                 f"{rest} the judges that never started."
             )
-        return "loop.py round."
-    if st.get("held"):
+        return f"{step.command}."
+    if st.get("held") and plan_source(loop)[0] == "plan.md":
+        if not unfiled_work(loop):
+            return "loop.py round."
         return (
             f"open an issue for each left-out line named above (gh issue create) "
             f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
             "then loop.py round."
         )
-    if waits_for_usage(st):
-        return usage_next(st)
-    if st.get("waiting"):
-        return "go on with other work; loop.py brief once the judges can run again."
-    if sweep_next(loop):
-        return sweep_next(loop)
+    waiting = st.get("waiting")
+    problem = checkout_problem(loop)
+    if problem and not waiting:
+        return f"{problem[1]}, then loop.py status."
+    if waiting:
+        usage = waits_for_usage(st)
+        brief = USAGE_AGAIN if usage else "loop.py brief once the judges can run again"
+        if problem:
+            brief = f"{problem[1]}, then {brief}"
+        elif repair := work_repairs(loop, brief=brief):
+            brief = repair.command
+        return usage_next(st, brief) if usage else f"go on with other work; {brief}."
+    sweep = sweep_next(loop)
+    fixing = not (sweep or st.get("final")) and open_counts(st)[0]
+    if fixing and refusal:
+        return "loop.py status."
+    step = fix_next(st) if fixing else sweep
+    repair = work_repairs(
+        loop, brief=step.rstrip(".") or "loop.py brief", fixing=fixing
+    )
+    if repair:
+        return f"{repair.command}."
+    if step:
+        return step
     if st.get("final"):
         if wants_full_final(st) and panel_of(st, st["rounds"][-1]) == "combined":
             return FULL_PANEL_NEXT
         return FINAL_NEXT
-    if st["rounds"] and open_counts(st)[0]:
-        return fix_next(loop.st)
-    return f"{BRIEF_WAVE}."
+    return "loop.py brief." if refusal else f"{BRIEF_WAVE}."
 
 
 def status_data(loop):
     st = loop.st
     saved = saved_roles(loop)
     pending = st["pending"]
+    missing = missing_roles(loop, saved) if pending else ()
+    step = (
+        pending_advice(loop, missing) if pending and st["outcome"] == "open" else None
+    )
+    warnings = missing_area_notes(loop)
+    if step:
+        warnings.extend(step.warnings)
     return {
         "kind": loop.kind,
         "name": loop.name,
@@ -95,18 +121,18 @@ def status_data(loop):
         "pending_modes": pending.get("modes", {}) if pending else {},
         "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
-        "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
+        "missing": list(missing),
         "open": [k for k, _ in ordered_open(st)],
         "settled": [
             k
             for k, it in st["items"].items()
             if it["settled"] and not it["settled"]["raised_again"]
         ],
-        "next": qualify_next(next_text(loop)),
+        "next": next_text(loop, step),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
-        "warnings": missing_area_notes(loop),
+        "warnings": warnings,
         "unfiled": unfiled_work(loop),
         "unbuilt_plans": unbuilt_plans(loop.ctx),
     }
@@ -128,12 +154,15 @@ def cmd_status(args):
     st = loop.st
     data = status_data(loop)
     if args.json:
+        data["next"] = qualify_next(data["next"])
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
         say(json.dumps(data, sort_keys=True))
         return 0
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
     if loop.kind == "build":
-        say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
+        branch = show_relative_branch(st["branch"], ctx.branch)
+        base = show_relative_branch(st["base"], ctx.branch)
+        say(f"Branch: {branch}, base {base}")
     if st.get("stack"):
         say(f"Stack: {stack_list(st['stack'])}")
     if st["outcome"] == "skip":
@@ -142,7 +171,7 @@ def cmd_status(args):
         say("Outcome: skip")
         say(f"Reason: {clean(skip.get('reason', ''))} (user asked: {asked})")
     else:
-        say(f"Outcome: {st['outcome']}, round {data['round']} of {st['budget']}")
+        say(f"Outcome: {outcome_name(st)}, round {data['round']} of {st['budget']}")
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
@@ -181,10 +210,18 @@ def cmd_status(args):
     judges = round_judges(st)
     j = len(briefed_roles(st)) if st["pending"] else len(judges)
     missing = ", ".join(data["missing"]) if st["pending"] else ", ".join(judges)
+    until = waits_for_usage(st)
+    if until:
+        raise Exit(
+            0,
+            f"Open: round {data['round']} of {st['budget']} waits on the usage guard "
+            f"until {until}; no judge starts before ({len(data['saved'])} of {j} "
+            f"results saved). Next: {data['next']}",
+        )
     raise Exit(
         0,
         f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
-        f"results saved (missing: {missing or 'none'}). Next: {next_text(loop)}",
+        f"results saved (missing: {missing or 'none'}). Next: {data['next']}",
     )
 
 
@@ -227,10 +264,8 @@ def add_note(st, action, text):
 
 
 def open_next(loop):
-    k, _ = print_items(loop)
-    if loop.st.get("final") and not loop.st["pending"]:
-        return FINAL_NEXT
-    return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
+    print_items(loop)
+    return next_text(loop)
 
 
 def cmd_diagnosed(args):
@@ -337,6 +372,7 @@ def cmd_accept(args):
     st["outcome"], st["pending"] = "accepted", {}
     add_note(st, "accept", note)
     loop.save()
+    say_owner_waits(st)
     raise Exit(0, closing_line(loop))
 
 
@@ -500,9 +536,15 @@ def cmd_leftovers(args):
     # Recovery on an open loop needs only the items in state.json.
     entries = [] if export and unfinished else follow_ups(loop)
     todo = missing(entries)
+
+    def following(step):
+        return on_branch(loop, step + ".")
+
     if args.one and not args.file:
         raise Exit(
-            2, "Refused: --one goes with --file. Next: loop.py leftovers --file --one."
+            2,
+            "Refused: --one goes with --file. Next: "
+            + following(owner_next(st) + "loop.py leftovers --file --one"),
         )
     if args.file:
         check_branch(loop)
@@ -512,18 +554,24 @@ def cmd_leftovers(args):
         filed = file_follow_ups(loop, todo, one=args.one)
         if filed and st["outcome"] == "abandoned":
             save_with_report(loop, follow_ups(loop))
-        then = "loop.py abandon" if unfinished else end_step(st)
+        then = following("loop.py abandon" if unfinished else end_step(st))
         if not filed:
-            raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}.")
-        raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
+            raise Exit(0, f"Filed: every follow-up has an issue already. Next: {then}")
+        raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}")
     if unfinished:
         if todo and not args.dir:
             for entry in todo:
                 say(f"No issue yet: {entry['what']}")
+        # An item report can be read on any branch. Waits and stops have
+        # their own instructions, including any checkout needed to resume.
+        if st["outcome"] != "open" or st.get("waiting"):
+            step = next_text(loop)
+        else:
+            step = "loop.py status." if items else following("loop.py status")
         raise Exit(
             3 if todo and not args.dir else 0,
             f"Open: {count(k, 'item')} open ({b} blocking), the loop is not finished. "
-            "Next: loop.py status.",
+            f"Next: {step}",
         )
     if items and not args.dir:
         say("Items left, blocking first:")
@@ -539,7 +587,7 @@ def cmd_leftovers(args):
             say(f"No issue yet: {entry['what']}")
     if not items and all(e["done"] and not e["issue"] for e in entries):
         last = "the closing report" if st["outcome"] == "abandoned" else end_step(st)
-        raise Exit(0, f"Open: nothing left. Next: {last}.")
+        raise Exit(0, f"Open: nothing left. Next: {following(last)}")
     head = (
         f"Open: {count(k, 'item')} left ({b} blocking)"
         if items
@@ -548,10 +596,15 @@ def cmd_leftovers(args):
     if todo:
         raise Exit(
             0 if args.dir else 3,
-            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: loop.py "
-            f"leftovers --file opens an issue for each, then {end_step(st)}.",
+            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: "
+            + following(
+                f"{owner_next(st)}loop.py leftovers --file opens an issue for each, "
+                f"then {end_step(st)}"
+            ),
         )
-    raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")
+    raise Exit(
+        0, f"{head}, every follow-up has an issue. Next: {following(end_step(st))}"
+    )
 
 
 def end_step(st):

@@ -169,18 +169,13 @@ FOLLOWUP_ROW = re.compile(
 )
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
-LEFT_OUT_HOLD = (
-    "Not done: {n} of the plan's left-out work {verb} no issue ({rel}/plan.md, "
-    "## Left out). Next: open an issue for each (gh issue create) and add (#N) "
-    "to its line in {rel}/plan.md, changing nothing else; then loop.py round."
-)
-FOLLOWUP_HOLD = (
-    "Refused: {n} in {rel}/changes.md {verb} no issue, so the loop cannot end "
-    "done. Next: open an issue for each (gh issue create), add (#N) to the row, "
-    "then loop.py round."
+UNFILED_HOLD = (
+    "Refused: {n} of {rel}/{file} {verb} no issue, so the loop cannot end done. "
+    "Next: open an issue for each (gh issue create) and add (#N) to its line, "
+    "changing nothing else; then loop.py round."
 )
 UNFILED_FINISH = (
-    "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
+    "STOP: {n} {verb} no issue. Next: {owner}loop.py leftovers --file opens one for "
     "each and adds (#N) to its line; or open each by hand (gh issue create) and "
     "add (#N) to its line in {rel}/{file}{rest}; then loop.py finish."
 )
@@ -311,16 +306,19 @@ def hold_unfiled(loop, lines):
     """A build loop stops here, before its round is counted; a plan loop's
     round names the lines once it is saved."""
     if loop.kind == "build":
-        say_unfiled(loop, lines)
-        rows = count(len(lines), "followup: row")
-        raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))
+        raise unfiled_hold(loop, lines)
 
 
-def left_out_hold(loop, lines):
-    """The Exit of a plan round held for left-out work without an issue."""
+def unfiled_hold(loop, lines):
+    """The Exit of a round that cannot end the loop done: a line of plan.md or a
+    followup: row of changes.md has no issue."""
     say_unfiled(loop, lines)
-    n = count(len(lines), "line")
-    return Exit(1, LEFT_OUT_HOLD.format(n=n, rel=loop.rel, verb=verb(len(lines))))
+    n, file = count(len(lines), "line"), "plan.md"
+    if loop.kind == "build":
+        file = "changes.md"
+    return Exit(
+        2, UNFILED_HOLD.format(n=n, rel=loop.rel, file=file, verb=verb(len(lines)))
+    )
 
 
 def hold_plan(loop, rnd):
@@ -342,10 +340,13 @@ def held_check(loop, briefing):
         if briefing:
             del st["held"]
             return
+        from loop_commands import next_text
+
         raise Exit(
             2,
             f"Refused: {loop.rel}/plan.md changed beyond issue numbers since round "
-            f"{hold['round']}, so it is judged again. Next: loop.py brief.",
+            f"{hold['round']}, so it is judged again. "
+            f"Next: {next_text(loop, refusal=True)}",
         )
     lines = unfiled_work(loop)
     if lines and briefing:
@@ -364,7 +365,7 @@ def held_check(loop, briefing):
             "no new wave is needed. Next: loop.py round.",
         )
     if lines:
-        raise left_out_hold(loop, lines)
+        raise unfiled_hold(loop, lines)
     st["outcome"], st["budget"] = "done", hold["budget"]
     del st["held"]
     loop.save()
@@ -543,7 +544,8 @@ def gaps_exit(loop, gaps, command):
         say(f"No issue yet: {entry['what']}")
     return Exit(
         3,
-        f"STOP: {count(len(gaps), 'follow-up')} without an issue. Next: loop.py "
+        f"STOP: {count(len(gaps), 'follow-up')} without an issue. Next: "
+        f"{owner_next(loop.st)}loop.py "
         "leftovers --file opens an issue for each (loop.py settle <role> <id> "
         "--issue N --note <why> records one filed by hand; Issue: #N under a "
         "question in questions.md), then the same command.",
@@ -866,6 +868,7 @@ def file_follow_ups(loop, todo, one=False):
                 entry = fresh_question(loop, entry)
             record_issue(loop, entry, number)
             say(f"Filed: #{number} {entry['what']}")
+        write_followups(loop)
         loop.save()
         return 1
     filed = 0
@@ -880,6 +883,7 @@ def file_follow_ups(loop, todo, one=False):
             loop, todo[i:], title, rel, names, owner if assign else ""
         )
         record_issue(loop, entry, number)
+        write_followups(loop)
         loop.save()
         filed += 1
         say(f"Filed: #{number} {entry['what']}")
@@ -981,7 +985,7 @@ def report_section(loop, entries):
         REPORT_BEGIN,
         f"## {loop.kind.title()} loop {loop.name}",
         "",
-        f"Outcome: {st['outcome']} after {count(len(st['rounds']), 'round')}.",
+        f"Outcome: {outcome_name(st)} after {count(len(st['rounds']), 'round')}.",
     ]
     if st["rounds"]:
         lines.append(averages_line(st))
@@ -1042,6 +1046,7 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
     try:
         if settling:
             write_settled(loop)
+            write_followups(loop)
         if entries is not None or previous:
             write_report(loop, entries)
         loop.save(after)
@@ -1050,22 +1055,35 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
         raise
 
 
+def branch_steps(branches, unchecked=False):
+    """Suggest repairs in order, independently of any text returned by gh."""
+    actions = []
+    if "push" in branches.repairs:
+        actions.append("push each branch")
+    if "pr" in branches.repairs:
+        actions.append("open its pull request or reopen it")
+    if "references" in branches.repairs:
+        actions.append("list the missing issue numbers in the pull request body")
+    steps = [", ".join(actions)] if actions else []
+    steps.extend(branches.fetches)
+    if unchecked or "gh" in branches.repairs:
+        steps.append("fix gh (gh auth status)")
+    return steps
+
+
 def check_abandon(loop, entries):
     branches = branch_problems(loop, issue_numbers(entries))
-    for line in branches:
+    for line in branches.lines:
         say(line)
     gaps = missing(entries)
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
-    if branches:
-        fix_gh = any("cannot check its pull request" in line for line in branches)
+    if branches.lines:
         raise Exit(
             3,
-            f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
-            "Next: push each branch, open its pull request or reopen it, and list "
-            "the missing issue numbers in its body"
-            f"{'; fix gh (gh auth status)' if fix_gh else ''}; then the same command.",
+            f"STOP: the loop cannot end with {count(len(branches.lines), 'problem')}. "
+            f"Next: {'; '.join(branch_steps(branches))}; then the same command.",
         )
 
 
@@ -1073,10 +1091,23 @@ def check_finish(loop, entries):
     unfiled = unfiled_work(loop)
     if unfiled:
         say_unfiled(loop, unfiled)
+    gaps = [e for e in missing(entries) if e["kind"] not in WORK_KINDS]
+    issues = issue_numbers(entries)
+    branches = branch_problems(loop, issues)
+    numbers, unassigned = issue_problems(loop, entries)
+    unchecked = [line for line in numbers if GH_CANNOT in line]
+    wrong = [line for line in numbers if GH_CANNOT not in line]
+    problems = branches.lines + numbers + unassigned
+    for entry in gaps:
+        say(f"No issue yet: {entry['what']}")
+    for line in problems:
+        say(line)
+    if unfiled and not (gaps or problems):
         k, plan = len(unfiled), loop.kind == "plan"
         raise Exit(
             3,
             UNFILED_FINISH.format(
+                owner=owner_next(loop.st),
                 n=count(k, "left-out line" if plan else "followup: row"),
                 verb=verb(k),
                 rel=loop.rel,
@@ -1084,32 +1115,19 @@ def check_finish(loop, entries):
                 rest=", changing nothing else" if plan else "",
             ),
         )
-    gaps = missing(entries)
-    issues = issue_numbers(entries)
-    branches = branch_problems(loop, issues)
-    numbers, unassigned = issue_problems(loop, entries)
-    unchecked = [line for line in numbers if GH_CANNOT in line]
-    wrong = [line for line in numbers if GH_CANNOT not in line]
-    problems = branches + numbers + unassigned
-    for entry in gaps:
-        say(f"No issue yet: {entry['what']}")
-    for line in problems:
-        say(line)
-    if gaps or problems:
+    if unfiled or gaps or problems:
         parts, steps = [], []
-        if gaps:
-            parts.append(f"{count(len(gaps), 'follow-up')} without an issue")
+        if unfiled or gaps:
+            parts.append(
+                f"{count(len(gaps) + len(unfiled), 'follow-up')} without an issue"
+            )
             steps.append(
                 "loop.py leftovers --file (loop.py settle <role> <id> --issue N "
                 "--note <why> records one filed by hand)"
             )
         if problems:
             parts.append(count(len(problems), "problem"))
-        if branches:
-            steps.append(
-                "push each branch, open its pull request or reopen it, and list "
-                "the missing issue numbers in its body"
-            )
+        steps.extend(branch_steps(branches, unchecked))
         if unassigned:
             steps.append("assign each owner question to the repository owner")
         if wrong:
@@ -1117,12 +1135,10 @@ def check_finish(loop, entries):
                 "correct each issue number named above (loop.py settle <role> <id> "
                 "--issue N --note <why>, or the Issue: line of a question)"
             )
-        if unchecked:
-            steps.append("fix gh (gh auth status)")
         raise Exit(
             3,
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "
-            f"{'; '.join(steps)}; then loop.py finish.",
+            f"{owner_next(loop.st)}{'; '.join(steps)}; then loop.py finish.",
         )
 
 
@@ -1142,6 +1158,8 @@ def cmd_finish(args):
     previous = st.pop(report_key(st), None)
     if previous:
         loop.save()
+    if not abandoned:
+        say_owner_waits(st)
     try:
         entries = follow_ups(loop)
         save_with_report(loop, entries)
@@ -1156,11 +1174,6 @@ def cmd_finish(args):
         if entry["issue"]:
             say(f"Follow-up: #{entry['issue']} {entry['what']}")
     waits = owner_waits(st) if st["outcome"] in ("done", "budget") else []
-    for key, item in waits:
-        say(
-            f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
-            f"{field_text(item['problem'])}"
-        )
     held = owner = ""
     if waits:
         # Added to the snapshot save_with_report verified, not in place of it.

@@ -149,10 +149,9 @@ class Ctx:
         return self.git.code("merge-base", "--is-ancestor", older, newer) == 0
 
 
-DIRTY = (
-    "Refused: tracked files have uncommitted changes. "
-    "Next: commit, then the same command."
-)
+DIRTY_REASON = "tracked files have uncommitted changes"
+DIRTY_STEP = "commit"
+DIRTY = f"Refused: {DIRTY_REASON}. Next: {DIRTY_STEP}, then the same command."
 
 
 def link_error(rel, folder):
@@ -1202,13 +1201,71 @@ def qualify(line):
     return f"{head} Next: {qualify_next(tail)}"
 
 
-def check_branch(loop):
+def checkout_steps(loop, target):
+    """Use only local refs and commits. Never carry another branch's edits."""
+    ctx, st = loop.ctx, loop.st
+    branch = st["branch"]
+    steps = []
+    try:
+        if ctx.dirty():
+            steps.append("git stash")
+        if not ctx.resolve(f"refs/heads/{branch}"):
+            remote = f"refs/remotes/{ctx.remote}/{branch}"
+            if ctx.resolve(remote):
+                steps.append(
+                    f"git branch {target} {remote}"
+                    if target == branch
+                    else f"restore {target} from its remote-tracking branch"
+                )
+            elif st.get("stack"):
+                number = st["stack"]["prs"][-1]["pr"]
+                steps.append(f"restore {target} from pull request #{number}")
+            else:
+                records = [st["pending"], st, *reversed(st["rounds"])]
+                for record in records:
+                    sha = record.get("commit")
+                    if sha and ctx.resolve(sha):
+                        steps.append(
+                            f"git branch {target} {sha}"
+                            if target == branch
+                            else f"restore {target} at {sha}"
+                        )
+                        break
+                else:
+                    steps.append(f"restore {target}")
+    except (GitFailed, OSError, Exit):
+        steps.append(f"put aside any edits and make sure {target} exists locally")
+    return ", then ".join([*steps, f"check out {target}"])
+
+
+def checkout_problem(loop):
     st = loop.st
     if loop.kind == "build" and loop.ctx.branch != st["branch"]:
         mine = show_branch(st["branch"])
-        other = show_branch(loop.ctx.branch) if loop.ctx.branch else "no branch"
-        raise Exit(
-            2,
-            f"Refused: this loop is for {mine}, {other} is checked out. "
-            f"Next: check out {mine}, or loop.py start build here.",
+        other = (
+            show_branch(loop.ctx.branch, "this branch")
+            if loop.ctx.branch
+            else "no branch"
         )
+        target = show_branch(
+            st["branch"],
+            f"the branch named in the branch field of {loop.rel}/state.json",
+        )
+        return (
+            f"this loop is for {mine}, {other} is checked out",
+            checkout_steps(loop, target),
+        )
+    return None
+
+
+def check_branch(loop):
+    problem = checkout_problem(loop)
+    if problem:
+        why, fix = problem
+        from loop_start import can_start_build
+
+        if loop.st["outcome"] in ("skip", "abandoned") or loop.st.get("finished"):
+            fix = "loop.py status"
+        elif can_start_build():
+            fix += ", or loop.py start build here"
+        raise Exit(2, f"Refused: {why}. Next: {fix}.")

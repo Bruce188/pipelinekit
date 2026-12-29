@@ -48,8 +48,17 @@ STACK_READ = (
     "branch and its hunks file; for a pull request judged before, that file holds "
     "only its own changes since then. A full brief reads the whole change all "
     "the same, from the hunks file it names, against the base of the stack. "
-    "Past 240 kB a hunks file is cut, and the test files' hunks stand apart in "
-    "the files its first lines name."
+    "The diff or log for each file is limited to 2 MB. {limits}"
+)
+STACK_LIMITS = (
+    "For hunks.patch and new or rewritten stack/pr<N>.patch files, the cap is "
+    "240 kB. Past it, test hunks stand apart in the files the header names. "
+    "Logs of changes since the last round have only the 2 MB limit."
+)
+STACK_FINAL = (
+    "In this final full read, hunks.patch and new or rewritten stack/pr<N>.patch "
+    "files have no 240 kB cap or test split. Logs of changes since the last "
+    "round also have only the 2 MB limit."
 )
 STACK_ITEMS = (
     'Every item names the pull request it belongs to: "pr", its number as a '
@@ -347,25 +356,52 @@ def load_stack(path):
 
 def chain_heads(ctx, stack, then):
     """{pr: head} of every branch of the stack; each must hold the one below."""
-    heads, below = {}, None
+    heads = stack_tips(ctx, stack)
+    problem = chain_problem(ctx, stack, heads)
+    if problem:
+        why, fix, known = problem
+        if not known and then == "loop.py brief":
+            then = "loop.py status"
+        raise refuse(why, f"{fix}, then {then}")
+    return heads
+
+
+def chain_problem(ctx, stack, heads):
+    """Restore missing branches before checking the links they will form."""
+    top = show_branch(stack["prs"][-1]["branch"])
+    heads = heads.copy()
+    missing, repairs = [], []
+    for entry in stack["prs"]:
+        key = str(entry["pr"])
+        if not heads[key]:
+            branch = show_branch(entry["branch"])
+            missing.append(f"{branch} (#{key})")
+            heads[key] = ctx.resolve(f"refs/remotes/{ctx.remote}/{branch}")
+            if not heads[key]:
+                repairs.append(f"restore {branch} from pull request #{key}")
+            repairs.append(f"git switch {branch}")
+    if missing:
+        repairs.append(f"git switch {top}")
+        why = f"no branch here for {', '.join(missing)}"
+        if not all(heads.values()):
+            return why, ", then ".join(repairs), False
+
+    below = None
     for entry in stack["prs"]:
         branch = show_branch(entry["branch"])
-        sha = ctx.resolve(f"refs/heads/{entry['branch']}")
-        if not sha:
-            raise refuse(
-                f"no branch {branch} here (#{entry['pr']})",
-                f"check out each branch of the stack once, then {then}",
-            )
+        sha = heads[str(entry["pr"])]
         if below and not ctx.is_ancestor(below[1], sha):
             lower = show_branch(below[0])
-            raise refuse(
-                f"{branch} does not hold {lower}, the branch below it",
+            if not missing:
+                why = f"{branch} does not hold {lower}, the branch below it"
+            repairs.append(
                 f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
-                f"ship_stack.py update {branch} (never rebase), then {then}",
+                f"ship_stack.py update {top} (never rebase)"
             )
-        heads[str(entry["pr"])] = sha
+            break
         below = (entry["branch"], sha)
-    return heads
+    if repairs:
+        return why, ", then ".join(repairs), True
 
 
 def check_stack(ctx, stack, size):
@@ -374,7 +410,7 @@ def check_stack(ctx, stack, size):
     if ctx.branch != top:
         raise refuse(
             f"the top of the stack is {show_branch(top)}, the checkout is on "
-            f"{show_branch(ctx.branch)}",
+            f"{show_branch(ctx.branch, 'this branch')}",
             f"git switch {show_branch(top)}, then the same command",
         )
     chain_heads(ctx, stack, "the same command")
@@ -401,7 +437,7 @@ def stack_heads(loop):
     return chain_heads(loop.ctx, loop.st["stack"], "loop.py brief")
 
 
-def check_criteria(loop):
+def criteria_problem(loop):
     """criteria.md holds the criteria of each issue, under its number."""
     text = loop_file(loop, "criteria.md")
     missing = [
@@ -410,10 +446,10 @@ def check_criteria(loop):
         if not re.search(rf"#{entry['issue']}(?![0-9])", text)
     ]
     if missing:
-        raise refuse(
+        return (
             f"criteria.md names no criteria for {', '.join(missing)}",
-            f"add a section per issue to {loop.rel}/criteria.md (## #N, then its "
-            "criteria), then loop.py brief",
+            f"add a section per issue to {loop.rel}/criteria.md (## #N followed by its "
+            "criteria)",
         )
 
 
@@ -536,7 +572,8 @@ def write_stack(loop, n, work):
 def stack_prompt(loop):
     """The lines a judge of a stack loop reads before the usual ones."""
     prs = ", ".join(str(pr) for pr in stack_prs(loop.st))
-    return [STACK_READ.format(rel=loop.rel), STACK_ITEMS.format(prs=prs)]
+    limits = STACK_FINAL if loop.st.get("final") else STACK_LIMITS
+    return [STACK_READ.format(rel=loop.rel, limits=limits), STACK_ITEMS.format(prs=prs)]
 
 
 # Waiting for the judges ----------------------------------------------------------
@@ -551,6 +588,8 @@ def waiting_line(st):
 
 
 def cmd_wait(args):
+    from loop_commands import next_text
+
     ctx = Ctx()
     loop = pick(ctx, args, "wait")
     st = loop.st
@@ -565,8 +604,8 @@ def cmd_wait(args):
     what = "stack" if st.get("stack") else f"{loop.kind} loop"
     raise Exit(
         0,
-        f"Waiting: the {what} {loop.name} waits for its judges ({note}). Next: go on "
-        "with other work; loop.py brief once the judges can run again.",
+        f"Waiting: the {what} {loop.name} waits for its judges ({note}). "
+        f"Next: {next_text(loop)}",
     )
 
 

@@ -307,6 +307,40 @@ class Sandbox:
         self.git("push", "-q", "origin", base)
         self.git("checkout", "-q", here)
 
+    def update_stack(self, top):
+        """Run ship's update against the local origin and the loop's stack."""
+        url = "git@github.com:example/project.git"
+        self.git("config", f"url.{self.origin}.insteadOf", url)
+        self.git("remote", "set-url", "origin", url)
+        assert self.git("remote", "get-url", "origin") == str(self.origin)
+        stack = self.state()["stack"]
+        base = stack["base"]
+        pulls = {}
+        for entry in stack["prs"]:
+            name = entry["branch"]
+            pulls[name] = [
+                dict(
+                    number=entry["pr"], state="OPEN", headRefName=name, baseRefName=base
+                )
+            ]
+            base = name
+        (self.bin / "gh").write_text(
+            f"#!{sys.executable}\nimport json, sys\n"
+            f"pulls = {pulls!r}\n"
+            f"default = {{'defaultBranchRef': {{'name': {stack['base']!r}}}}}\n"
+            "args = sys.argv\n"
+            "if args[1:3] == ['pr', 'view']:\n"
+            "    n = int(args[3])\n"
+            "    default = next(p for p, in pulls.values() if p['number'] == n)\n"
+            "print(json.dumps(pulls[args[args.index('--head') + 1]] "
+            "if '--head' in args else default))\n"
+        )
+        script = SHIP_PY.with_name("ship_stack.py")
+        run = subprocess.run(
+            [sys.executable, script, "update", top], capture_output=True, text=True
+        )
+        assert run.returncode == 0, (run.stdout, run.stderr)
+
     def fake_gh(self, out="", code=0, err=""):
         path = self.bin / "gh"
         path.write_text(

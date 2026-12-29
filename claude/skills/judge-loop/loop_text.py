@@ -432,8 +432,13 @@ def show_path(rel) -> str:
     return "a file"
 
 
-def show_branch(name) -> str:
-    return name if PLAIN_BRANCH.fullmatch(name or "") else "another branch"
+def show_branch(name, other="another branch", *, prefix="") -> str:
+    return prefix + name if PLAIN_BRANCH.fullmatch(name or "") else other
+
+
+def show_relative_branch(name, checkout, *, prefix=""):
+    other = "this branch" if name == checkout else "another branch"
+    return show_branch(name, other, prefix=prefix)
 
 
 def show_name(name, other="a file") -> str:
@@ -486,6 +491,16 @@ def stop_now(st):
     ):
         return stop
     return None
+
+
+def outcome_name(st) -> str:
+    """The outcome as status and the report print it; an early stop names its
+    rule."""
+    stop = stop_now(st)
+    if not stop:
+        return st["outcome"]
+    blocked = "blocked, " if st["outcome"] == "blocked" else ""
+    return f"{blocked}stopped early by {stop['rule']}"
 
 
 def outcome_text(st) -> str:

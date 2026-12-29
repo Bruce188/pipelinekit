@@ -33,14 +33,15 @@ def test_brief_refusals_of_a_plan_in_order(sb):
     assert (run.code, run.last) == (
         2,
         "Refused: docs/loops/p1/plan/criteria.md is missing or empty. "
-        "Next: write it, then loop.py brief.",
+        "Next: write criteria.md, then have kit-planner write plan.md, "
+        "then loop.py brief.",
     )
     sb.criteria("plan", "p1")
     run = sb.run("brief")
     assert (run.code, run.last) == (
         2,
         "Refused: docs/loops/p1/plan/plan.md is missing or empty. "
-        "Next: have kit-planner write it, then loop.py brief.",
+        "Next: have kit-planner write plan.md, then loop.py brief.",
     )
 
 
@@ -503,8 +504,8 @@ def test_the_start_output_with_a_plan_loop(sb):
     assert run.code == 0, run
     rel = "docs/loops/feat-1-x/build"
     assert run.lines[-2] == (
-        f"plan.md and criteria.md copied from plan loop p1; add to {rel}/criteria.md "
-        "before the first brief if needed"
+        "plan.md, criteria.md, plan-settled.md and settled.md copied from plan loop "
+        f"p1; add to {rel}/criteria.md before the first brief if needed"
     )
     assert run.last == (
         "Started: build loop feat-1-x, 1 judge, at most 4 rounds. "

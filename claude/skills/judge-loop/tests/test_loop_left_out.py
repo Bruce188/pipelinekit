@@ -28,20 +28,19 @@ step one
 def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
     sb.start_plan("p1", plan=PLAN)
     run = sb.judge({"general": 10}, "plan", "p1")
-    assert run.code == 1, run
+    assert run.code == 2, run
     assert "Left out without an issue: - the export page, which the" in run.out
     assert "importer (#12)" not in run.out
     assert run.last == (
-        "Not done: 1 line of the plan's left-out work has no issue "
-        "(docs/loops/p1/plan/plan.md, ## Left out). Next: open an issue for each "
-        "(gh issue create) and add (#N) to its line in docs/loops/p1/plan/plan.md, "
-        "changing nothing else; then loop.py round."
+        "Refused: 1 line of docs/loops/p1/plan/plan.md has no issue, so the loop "
+        "cannot end done. Next: open an issue for each (gh issue create) and add "
+        "(#N) to its line, changing nothing else; then loop.py round."
     )
     st = sb.state("plan", "p1")
     assert st["outcome"] == "open" and not st.get("final")
     plan = sb.loopdir("plan", "p1") / "plan.md"
     run = sb.run("round", "--kind", "plan", "--name", "p1")
-    assert run.code == 1, run
+    assert run.code == 2, run
     assert "Left out without an issue: - the export page" in run.out
     run = sb.run("brief", "--kind", "plan", "--name", "p1")
     assert run.code == 2, run
@@ -60,7 +59,7 @@ def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
 
 def test_a_held_plan_changed_beyond_issue_numbers_is_judged_again(sb):
     sb.start_plan("p1", plan=PLAN)
-    assert sb.judge({"general": 10}, "plan", "p1").code == 1
+    assert sb.judge({"general": 10}, "plan", "p1").code == 2
     plan = sb.loopdir("plan", "p1") / "plan.md"
     plan.write_text(PLAN.replace("needs first\n", "needs first, later (#13)\n"))
     run = sb.run("round", "--kind", "plan", "--name", "p1")
@@ -74,7 +73,7 @@ def test_indented_bullets_each_need_their_own_issue(sb):
     plan = "# Plan\n\n## Left out\n\n  - the importer (#12)\n  - the export page\n"
     sb.start_plan("p1", plan=plan)
     run = sb.judge({"general": 10}, "plan", "p1")
-    assert run.code == 1, run
+    assert run.code == 2, run
     assert "Left out without an issue: - the export page" in run.out
     assert sb.state("plan", "p1")["outcome"] == "open"
 
@@ -99,9 +98,9 @@ def test_a_build_with_a_followup_row_without_an_issue_does_not_end_done(sb, pref
     assert run.code == 2, run
     assert f"Follow-up without an issue: {row}" in run.out
     assert run.last == (
-        "Refused: 1 followup: row in docs/loops/feat-1-x/build/changes.md has no "
-        "issue, so the loop cannot end done. Next: open an issue for each "
-        "(gh issue create), add (#N) to the row, then loop.py round."
+        "Refused: 1 line of docs/loops/feat-1-x/build/changes.md has no issue, so "
+        "the loop cannot end done. Next: open an issue for each (gh issue create) "
+        "and add (#N) to its line, changing nothing else; then loop.py round."
     )
     assert sb.state()["outcome"] == "open"
     changes.write_text(f"{row} (#21)\n")
@@ -173,7 +172,7 @@ def test_a_heading_with_more_words_still_counts(sb):
     )
     sb.start_plan("p1", plan=plan)
     run = sb.judge({"general": 10}, "plan", "p1")
-    assert run.code == 1, run
+    assert run.code == 2, run
     assert run.out.count("Left out without an issue: - the export page") == 1
     assert "### Notes" not in run.out
 
@@ -237,7 +236,7 @@ def test_a_plan_held_at_its_last_round_gets_one_more(sb):
     st["budget"] = 1
     path.write_text(json.dumps(st))
     run = sb.judge({"general": 10}, "plan", "p1")
-    assert run.code == 1, run
+    assert run.code == 2, run
     assert "Past the budget" not in run.out
     assert sb.state("plan", "p1")["budget"] == 2
 
@@ -256,14 +255,15 @@ def test_two_unfiled_rows_are_counted(sb):
     (sb.loopdir() / "changes.md").write_text(rows)
     run = sb.judge({"general": 10})
     assert run.code == 2, run
-    assert run.last.startswith("Refused: 2 followup: rows in ")
+    assert run.last.startswith("Refused: 2 lines of docs/loops/feat-1-x/build/")
     assert " have no issue" in run.last
 
 
 def test_two_unfiled_left_out_lines_are_counted(sb):
     sb.start_plan("p1", plan="# Plan\n\n## Left out\n\n- one\n- two\n")
     run = sb.judge({"general": 10}, "plan", "p1")
-    assert run.last.startswith("Not done: 2 lines of the plan's left-out work have")
+    assert run.code == 2, run
+    assert run.last.startswith("Refused: 2 lines of docs/loops/p1/plan/plan.md have")
 
 
 def test_the_parsers_read_only_real_entries():

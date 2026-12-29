@@ -1000,8 +1000,9 @@ def checkout_other(sb):
 
 
 BRIEF = "Refused: the work changed after the judges were briefed."
+MOVED = "Refused: feat/1-x moved after the judges were briefed."
 PRE_CHECKS = [
-    ("commit after brief", lambda sb: sb.change("app.py", 9), 2, BRIEF),
+    ("commit after brief", lambda sb: sb.change("app.py", 9), 2, MOVED),
     ("dirty tracked file", lambda sb: sb.write("app.py", "dirty\n"), 2, BRIEF),
     ("stalled", set_outcome("stalled"), 3, "STOP: the loop is stalled."),
     ("ask", set_outcome("ask"), 3, "STOP: waiting for the user's answer."),

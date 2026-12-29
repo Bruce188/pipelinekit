@@ -7,8 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass, field
 
-from loop_text import GH_TIMEOUT, SHA, clean, count, say, show_branch
+from loop_text import GH_TIMEOUT, SHA, clean, count, say, show_relative_branch
 
 ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
@@ -95,21 +96,33 @@ def missing_refs(text, numbers):
     return [f"#{n}" for n in numbers if n not in present]
 
 
-def branch_problems(loop, numbers):
+@dataclass
+class BranchChecks:
+    lines: list[str] = field(default_factory=list)
+    repairs: set[str] = field(default_factory=set)
+    fetches: list[str] = field(default_factory=list)
+
+    def report(self, repair, line):
+        self.lines.append(line)
+        self.repairs.add(repair)
+
+
+def branch_problems(loop, numbers, every=True):
     """Each build branch with unpushed commits or no open or merged pull
-    request. A gh that cannot answer counts as a problem."""
+    request, both when both hold. A gh that cannot answer counts as a problem.
+    Without every, a branch that is not pushed is named for that alone."""
     ctx = loop.ctx
+    out = BranchChecks()
     if loop.kind != "build":
-        return []
+        return out
     if not ctx.has_remote:
         say("note: no remote, so no branch is checked for a push or a pull request")
-        return []
+        return out
     github = on_github(ctx)
     if not github:
         say("note: the remote is not on GitHub, so no pull request is checked")
-    out = []
     for name, designated in loop_branches(loop.st).items():
-        shown = show_branch(name)
+        shown = show_relative_branch(name, ctx.branch, prefix="branch ")
         prs, why = None, ""
         if github:
             prs, why = gh_json(
@@ -141,9 +154,10 @@ def branch_problems(loop, numbers):
             body = pr.get("body")
             absent = missing_refs(body if isinstance(body, str) else "", numbers)
             if absent:
-                out.append(
-                    f"branch {shown}: pull request #{pr.get('number')} is missing "
-                    f"follow-ups {', '.join(absent)}"
+                out.report(
+                    "references",
+                    f"{shown}: pull request #{pr.get('number')} is missing "
+                    f"follow-ups {', '.join(absent)}",
                 )
         local = f"refs/heads/{name}"
         upstream = f"refs/remotes/{ctx.remote}/{name}"
@@ -157,35 +171,51 @@ def branch_problems(loop, numbers):
                 upstream = ctx.resolve(head)
                 has_up = bool(upstream)
             if not has_up:
-                out.append(
-                    f"branch {shown}: cannot verify the push against the merged "
-                    f"pull request #{pr.get('number')}"
+                number = pr.get("number")
+                repair = "gh"
+                if (
+                    type(number) is int
+                    and number > 0
+                    and isinstance(head, str)
+                    and SHA.fullmatch(head)
+                ):
+                    out.fetches.append(
+                        f"git fetch {ctx.remote} refs/pull/{number}/head"
+                    )
+                    repair = "fetch"
+                out.report(
+                    repair,
+                    f"{shown}: cannot verify the push against the merged "
+                    f"pull request #{pr.get('number')}",
                 )
                 continue
         if has_local and not has_up:
-            out.append(f"branch {shown}: not pushed")
-            continue
-        if has_local:
+            out.report("push", f"{shown}: not pushed")
+            if not every:
+                continue
+        elif has_local:
             ahead = int(ctx.git.out("rev-list", "--count", f"{upstream}..{local}"))
             if ahead:
-                out.append(f"branch {shown}: {count(ahead, 'commit')} not pushed")
-                continue
+                out.report("push", f"{shown}: {count(ahead, 'commit')} not pushed")
+                if not every:
+                    continue
         if not github:
             continue
         if why:
-            out.append(f"branch {shown}: cannot check its pull request ({why})")
+            out.report("gh", f"{shown}: cannot check its pull request ({why})")
         elif not pr:
             closed = next(
                 (p.get("number") for p in pulls if p.get("state") == "CLOSED"), None
             )
             if type(closed) is int and closed > 0:
-                out.append(
-                    f"branch {shown}: pull request #{closed} is closed. "
-                    f"Run gh pr reopen {closed}"
+                out.report(
+                    "pr",
+                    f"{shown}: pull request #{closed} is closed. "
+                    f"Run gh pr reopen {closed}",
                 )
                 continue
             which = f" #{designated}" if designated else ""
-            out.append(f"branch {shown}: no pull request{which}")
+            out.report("pr", f"{shown}: no pull request{which}")
     return out
 
 

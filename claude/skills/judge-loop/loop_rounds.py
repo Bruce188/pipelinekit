@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from dataclasses import dataclass
 
 import loop_green
 import loop_state
@@ -224,63 +225,72 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     return "\n".join(lines)
 
 
-def brief_inputs(loop, agents):
-    """criteria.md, the plan (plan loop) and the copied plan (build); or a refusal."""
-    rel = loop.rel
+def empty_criteria(loop):
     criteria = loop.read("criteria.md")
     if not criteria or not criteria.strip():
-        raise Exit(
-            2,
-            f"Refused: {rel}/criteria.md is missing or empty. "
-            "Next: write it, then loop.py brief.",
-        )
-    plan = None
+        return f"{loop.rel}/criteria.md is missing or empty", "write criteria.md"
+
+
+def copy_problem(loop):
+    source = loop.st["plan_loop"]
+    if loop.kind == "build" and source:
+        copy = loop.read("plan.md")
+        if not copy or sha256(copy) != source["sha256"]:
+            return f"{loop.rel}/plan.md is not the plan of plan loop {source['name']}"
+
+
+def restore_copy(loop):
+    """Only point to a source whose bytes still match the judged plan."""
+    source = loop.st["plan_loop"]
+    plan = Loop(loop.ctx, "plan", source["name"])
+    try:
+        n = plan.load()["rounds"][-1]["n"]
+        path = f"plan.r{n}.md"
+        data = plan.read(path)
+        if data and sha256(data) == source["sha256"]:
+            return f"restore {loop.rel}/plan.md from {plan.rel}/{path}"
+    except (Exit, GitFailed, OSError, IndexError):
+        pass
+    return f"recover the judged {loop.rel}/plan.md with SHA-256 {source['sha256']}"
+
+
+def brief_inputs(loop, agents):
+    problem = empty_criteria(loop)
+    if problem:
+        raise input_refusal(loop, problem[0], agents)
     if loop.kind == "plan":
         plan = loop.read("plan.md")
         if not plan or not plan.strip():
-            raise Exit(
-                2,
-                f"Refused: {rel}/plan.md is missing or empty. "
-                f"Next: have {agent_word(agents, 'kit-planner')} write it, then "
-                "loop.py brief.",
-            )
-    plan_copy_ok(loop)
-    return plan
+            raise input_refusal(loop, f"{loop.rel}/plan.md is missing or empty", agents)
+        return plan
+    if why := copy_problem(loop):
+        raise input_refusal(loop, why)
 
 
-def save_next(loop, st, skipped=None):
-    """The Next words after a save: one loop.py save per judge still to save."""
-    saved = saved_roles(loop)
-    missing = [r for r in briefed_roles(st) if r not in saved and r != skipped]
-    return "".join(f"loop.py save {r}, then " for r in missing) + "loop.py round"
+def input_refusal(loop, why, agents=None):
+    """The check has already refused. Further reads can only improve its advice."""
+    step = work_repairs(loop, agents=agents)
+    if step:
+        for line in step.warnings:
+            if not line.startswith("Warning:"):
+                say(line)
+    return refuse(why, step.command if step else "loop.py status")
 
 
-def plan_copy_ok(loop):
-    """A build started from a plan loop still holds that plan."""
-    st = loop.st
-    if loop.kind != "build" or not st["plan_loop"]:
-        return
-    copy = loop.read("plan.md")
-    if not copy or sha256(copy) != st["plan_loop"]["sha256"]:
-        name = st["plan_loop"]["name"]
-        raise Exit(
-            2,
-            f"Refused: {loop.rel}/plan.md is not the plan of plan loop {name}. "
-            f"Next: tell the user; loop.py abandon, then loop.py start build "
-            f"--plan-loop {name}.",
-        )
+def build_base(ctx, st):
+    sha = ctx.resolve(st["base_ref"])
+    return (ctx.merge_base(sha), True) if sha else (round_base(st), False)
 
 
 def build_work(loop, n):
     """The work of a build round and whether its base moved."""
     ctx, st = loop.ctx, loop.st
     if ctx.dirty():
-        raise Exit(2, DIRTY)
+        raise input_refusal(loop, DIRTY_REASON)
     head = ctx.head()
     before = round_base(st)
-    sha = ctx.resolve(st["base_ref"])
-    if sha:
-        base = ctx.merge_base(sha)
+    base, resolved = build_base(ctx, st)
+    if resolved:
         if not base:
             raise no_history(
                 st["branch"],
@@ -289,7 +299,6 @@ def build_work(loop, n):
                 "right base branch",
             )
     else:
-        base = before
         say(
             f"{show_path(st['base_ref'])} does not resolve: the base of the round "
             "before is kept"
@@ -329,10 +338,9 @@ def holding_items(st, rows):
     return out
 
 
-def unchanged_check(loop, work, agents, rows):
-    """Refuse a new round on the work of the last counted round while an item
-    that keeps a judge below 10 has no answered: or owner: row; each such item
-    is listed with the row to write. The final full read goes on."""
+def unchanged_problem(loop, work, agents, rows):
+    """List the items that hold a repeated round and the rows that allow it.
+    The final full read goes on."""
     st = loop.st
     if not st["rounds"] or st.get("final"):
         return
@@ -352,22 +360,41 @@ def unchanged_check(loop, work, agents, rows):
         what = "plan.md is the same"
         author = agent_word(agents, "kit-planner")
         fix = f"have {author} fix the open items in plan.md"
-    for key in holding:
-        role, _, item_id = key.partition(":")
-        say(HOLD_NOTE.format(key=f"{role} {item_id}", n=last["n"]))
-    raise Exit(
-        2,
-        f"Refused: nothing changed since round {last['n']} ({what}). Next: {fix}, "
-        f"or have {author} write an answered: or owner: row to {loop.rel}/changes.md "
-        f"for each item listed above ({count(len(holding), 'item')}), then loop.py "
-        "brief.",
+    notes = tuple(
+        HOLD_NOTE.format(key=key.replace(":", " ", 1), n=last["n"]) for key in holding
     )
+    fix = (
+        f"{fix}, or have {author} write an answered: or owner: row to "
+        f"{loop.rel}/changes.md for each item listed above "
+        f"({count(len(holding), 'item')})"
+        " (for each owner: row, ask the user and record their decision with "
+        "loop.py settle <role> <id> --note <answer> --user-ok --done "
+        "or with --issue N instead of --done)"
+    )
+    return f"nothing changed since round {last['n']} ({what})", fix, notes
+
+
+def unchanged_check(loop, work, agents, rows):
+    problem = unchanged_problem(loop, work, agents, rows)
+    if problem:
+        why, fix, notes = problem
+        for line in notes:
+            say(line)
+        raise refuse(why, f"{fix}, then loop.py brief")
 
 
 def agents_note(agents):
     say(f"Agents: {agents}")
     if agents == "fallback":
         say(FALLBACK_SENTENCE)
+
+
+def plan_matches(loop, work):
+    pending = loop.st["pending"]
+    if work["sha256"] != pending["sha256"]:
+        return False
+    copy = loop.read(f"plan.r{pending['round']}.md")
+    return bool(copy) and sha256(copy) == pending["sha256"]
 
 
 def cmd_brief(args):
@@ -395,7 +422,8 @@ def cmd_brief(args):
     if loop.kind == "build":
         work, moved = build_work(loop, n)
         if st.get("stack"):
-            check_criteria(loop)
+            if problem := criteria_problem(loop):
+                raise input_refusal(loop, problem[0])
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
@@ -413,8 +441,7 @@ def cmd_brief(args):
     if pending:
         same = all(pending.get(key) == value for key, value in work.items())
         if same and loop.kind == "plan":
-            copy = loop.read(f"plan.r{n}.md")
-            same = bool(copy) and sha256(copy) == pending["sha256"]
+            same = plan_matches(loop, work)
     if not same and not moved:
         unchanged_check(loop, work, agents, rows)
     stale = bool(pending) and not same
@@ -629,6 +656,20 @@ def miss_exit(role, reason, why, misses, answer):
     )
 
 
+def say_pending_advice(loop):
+    step = pending_advice(loop)
+    for line in step.warnings:
+        say(line)
+    return step
+
+
+def no_brief(loop):
+    from loop_commands import next_text
+
+    step = next_text(loop, refusal=True)
+    return Exit(2, f"Refused: no round is briefed. Next: {step}")
+
+
 def cmd_save(args):
     tokens = whole(args.tokens, "--tokens")
     ctx = Ctx()
@@ -645,13 +686,13 @@ def cmd_save(args):
         )
     pending = st["pending"]
     if not pending or st["outcome"] != "open":
-        raise Exit(2, "Refused: no round is briefed. Next: loop.py brief.")
+        raise no_brief(loop)
     mode = pending.get("modes", {}).get(role, "full")
     if mode == "skipped":
+        step = say_pending_advice(loop)
         raise Exit(
             2,
-            f"Refused: {role} is skipped in this round. "
-            f"Next: {save_next(loop, st, role)}.",
+            f"Refused: {role} is skipped in this round. Next: {step.command}.",
         )
     n = pending["round"]
     answer = f"{loop.rel}/judge/in/r{n}_{role}.txt"
@@ -706,9 +747,10 @@ def cmd_save(args):
     if tokens is not None:
         meta["tokens"] = tokens
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
+    step = say_pending_advice(loop)
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
-    after = save_next(loop, st)
+    after = step.command
     given = later = ""
     if result.get("given", result["overall"]) != result["overall"]:
         given = f"given {score_text(result['given'])}; "
@@ -745,34 +787,161 @@ def no_score(role, why):
     return Exit(3, f"STOP: no score from {role} ({why}). Next: {tail}")
 
 
-def check_work(loop):
-    st = loop.st
+@dataclass(frozen=True)
+class WorkCheck:
+    reason: str = ""
+    notes: tuple = ()
+    repair: PendingStep | None = None
+
+
+@dataclass(frozen=True)
+class PendingStep:
+    command: str
+    warnings: tuple = ()
+    missing: tuple = ()
+
+
+def missing_roles(loop, saved=None):
+    if saved is None:
+        saved = saved_roles(loop)
+    return tuple(role for role in briefed_roles(loop.st) if role not in saved)
+
+
+def inspect_work(loop):
+    """Check the briefed inputs. Only the original work checks can block round."""
+    st, ctx = loop.st, loop.ctx
     pending = st["pending"]
-    if loop.kind == "build" and st.get("stack"):
-        now = heads_now(loop.ctx, st)
-        shifted = moved_branches(st, pending, now)
-        if shifted:
-            for line in moved_lines(st, pending, now):
-                say(line)
-            names = ", ".join(show_branch(branch) for branch, _, _ in shifted)
-            raise Exit(
-                2,
-                f"Refused: {names} moved after the judges were briefed. "
-                "Next: loop.py brief, then judge again.",
-            )
+    copy = copy_problem(loop)
+    notes, dirty, empty = (), False, False
     if loop.kind == "build":
-        changed = loop.ctx.head() != pending["commit"] or loop.ctx.dirty()
+        now = heads_now(ctx, st)
+        notes = tuple(moved_lines(st, pending, now))
+        names = ", ".join(
+            show_branch(b, "this branch")
+            for b, _, _ in moved_branches(st, pending, now)
+        )
+        dirty = ctx.dirty()
+        changed = bool(names) or dirty or now["commit"] != pending["commit"]
+        reason = f"{names} moved" if names else "the work changed"
     else:
         plan = loop.read("plan.md")
-        copy = loop.read(f"plan.r{pending['round']}.md")
-        changed = not plan or sha256(plan) != pending["sha256"]
-        changed = changed or not copy or sha256(copy) != pending["sha256"]
-    if changed:
-        raise Exit(
-            2,
-            "Refused: the work changed after the judges were briefed. "
-            "Next: loop.py brief, then judge again.",
+        empty = not plan or not plan.strip()
+        now = {"sha256": sha256(plan) if plan else ""}
+        changed = not plan_matches(loop, now)
+        reason = "the work changed"
+    if not changed and not copy:
+        return WorkCheck()
+    reason += " after the judges were briefed"
+    return WorkCheck(copy or reason, notes, work_repairs(loop, now, dirty, empty))
+
+
+def work_repairs(
+    loop,
+    now=None,
+    dirty=False,
+    empty=False,
+    agents=None,
+    *,
+    brief="loop.py brief",
+    fixing=False,
+):
+    """Collect repairs in brief order. Advice alone must never block saving."""
+    ctx, st = loop.ctx, loop.st
+    fixes, warnings = [], []
+
+    def finish(command):
+        return PendingStep(", then ".join([*fixes, command]), tuple(warnings))
+
+    def add(why, fix, notes=()):
+        fixes.append(fix)
+        warnings.extend(notes)
+        warnings.append(f"Warning: {why}.")
+
+    try:
+        if now is None:
+            if loop.kind == "build":
+                dirty = ctx.dirty()
+                now = heads_now(ctx, st)
+            else:
+                plan = loop.read("plan.md")
+                empty = not plan or not plan.strip()
+                now = {"sha256": sha256(plan) if plan else ""}
+        if (problem := empty_criteria(loop)) and not st.get("stack"):
+            add(*problem)
+        if empty:
+            author = agent_word(agents or st["agents"], "kit-planner")
+            add("plan.md is missing or empty", f"have {author} write plan.md")
+        if why := copy_problem(loop):
+            add(why, restore_copy(loop))
+        if dirty:
+            add(DIRTY_REASON, DIRTY_STEP)
+        chain = None
+        if st.get("stack"):
+            if problem := criteria_problem(loop):
+                add(*problem)
+            chain = chain_problem(ctx, st["stack"], now["heads"])
+            if chain:
+                why, fix, known = chain
+                add(why, fix)
+                if not known:
+                    return finish("loop.py status")
+        # Committing or merging already changes the judged commit.
+        if (
+            not (dirty or chain or empty or fixing)
+            and st["rounds"]
+            and (loop.kind != "build" or build_base(ctx, st)[0] == round_base(st))
+        ):
+            unchanged = unchanged_problem(
+                loop, now, agents or st["agents"], change_rows(loop)
+            )
+            if unchanged:
+                add(*unchanged)
+    except (Exit, GitFailed, OSError):
+        fixes.append("check the briefed files and repository")
+        return finish("loop.py status")
+    if fixes:
+        return finish(brief)
+
+
+def pending_step(work, missing):
+    if not work.reason:
+        commands = [f"loop.py save {role}" for role in missing]
+        return PendingStep(
+            ", then ".join([*commands, "loop.py round"]), missing=missing
         )
+    if work.repair:
+        return PendingStep(work.repair.command, work.notes + work.repair.warnings)
+    warning = (
+        f"Warning: {work.reason}, so loop.py round "
+        "refuses this round until loop.py brief and the judges ran again."
+    )
+    return PendingStep("loop.py brief", (*work.notes, warning))
+
+
+def pending_advice(loop, missing=None):
+    """Extra reads for status and save must not turn a warning into a refusal."""
+    problem = checkout_problem(loop)
+    if problem:
+        why, fix = problem
+        return PendingStep(f"{fix}, then loop.py status", (f"Warning: {why}.",))
+    try:
+        work = inspect_work(loop)
+    except (Exit, GitFailed, OSError):
+        return PendingStep(
+            "check the briefed files and repository, then loop.py status",
+            ("Warning: could not compare the work with the brief.",),
+        )
+    return pending_step(work, missing if missing is not None else missing_roles(loop))
+
+
+def check_work(loop):
+    work = inspect_work(loop)
+    if work.reason:
+        step = pending_step(work, ())
+        for line in step.warnings[:-1]:
+            say(line)
+        again = ", then judge again" if step.command == "loop.py brief" else ""
+        raise refuse(work.reason, step.command + again)
 
 
 def stored_results(loop, n):
@@ -782,10 +951,12 @@ def stored_results(loop, n):
     names = sorted(os.listdir(folder)) if folder.is_dir() else []
     saved = [x for x in names if x.startswith(f"r{n}_") and x.endswith(".json")]
     if not saved:
+        step = pending_step(WorkCheck(), briefed_roles(st))
         raise Exit(
             3,
             f"STOP: round {n} has no results yet. "
-            "Next: start the judges (loop.py brief); do not fix.",
+            "Next: write the judges' answers to their answer files, then "
+            f"{step.command}; do not fix.",
         )
     briefed = work_id(st["pending"])
     modes = st["pending"].get("modes", {})
@@ -1016,9 +1187,7 @@ def cmd_round(args):
         held_check(loop, briefing=False)
         raise Exit(0, closing_line(loop))
     if not st["pending"]:
-        after = "status" if st["rounds"] and open_counts(st)[0] else "brief"
-        raise Exit(2, f"Refused: no round is briefed. Next: loop.py {after}.")
-    plan_copy_ok(loop)
+        raise no_brief(loop)
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]
@@ -1057,7 +1226,7 @@ def cmd_round(args):
     if stop_now(st):
         say(stop_line(st))
     if unfiled:
-        raise left_out_hold(loop, unfiled)
+        raise unfiled_hold(loop, unfiled)
     if outcome in ("done", "budget"):
         if outcome == "budget":
             say_unfiled(loop, unfiled_work(loop))

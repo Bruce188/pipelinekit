@@ -379,6 +379,17 @@ def owner_text(st):
     )
 
 
+def say_owner_waits(st):
+    """Name each item that waits for the owner and its kind; the items."""
+    waits = owner_waits(st)
+    for key, item in waits:
+        say(
+            f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
+            f"{field_text(item['problem'])}"
+        )
+    return waits
+
+
 OWNER_NEXT = (
     "ask the owner (the question tool) before anything is filed and record the "
     "answer with loop.py settle <role> <id> --note <why> and --done (fixed) or "
@@ -671,6 +682,20 @@ def state_exit(loop):
     )
 
 
+def on_branch(loop, step):
+    """Put the checkout before the first step that requires it."""
+    from loop_issues import finish_current
+
+    st = loop.st
+    if st["outcome"] == "abandoned":
+        return step
+    if st["outcome"] == "skip" or (st.get("finished") and finish_current(loop)):
+        return after_next(st)
+    if problem := checkout_problem(loop):
+        return f"{problem[1]}, then {step}"
+    return step
+
+
 def closing_line(loop, *, waiting=False, check_branches=True):
     """Include live branch problems on a build stop, without changing its outcome.
     Callers that only need the next step (including status --json) skip gh."""
@@ -706,11 +731,14 @@ def closing_line(loop, *, waiting=False, check_branches=True):
             "ask": ASK,
         }[outcome]
     head, sep, tail = line.partition(" Next: ")
+    if outcome in ("ask", "blocked") and len(st["rounds"]) >= st["budget"]:
+        tail = tail.replace("loop.py resume,", "loop.py resume --rounds N,")
     if check:
-        for problem in branch_problems(loop, issue_numbers(entries)):
+        branches = branch_problems(loop, issue_numbers(entries), every=False)
+        for problem in branches.lines:
             head += f" {problem}."
     if outcome in ("done", "budget") or (
         outcome in ("blocked", "spent", "stalled", "ask") and owner_waits(st)
     ):
         head += owner_text(st)
-    return head + sep + tail
+    return head + sep + on_branch(loop, tail)

@@ -738,8 +738,8 @@ def no_history(
 ):
     return Exit(
         2,
-        f"Refused: {show_branch(branch) if branch else 'HEAD'} and {show_branch(base)} "
-        f"share no history. Next: {tail}.",
+        f"Refused: {show_branch(branch, 'this branch') if branch else 'HEAD'} and "
+        f"{show_branch(base)} share no history. Next: {tail}.",
     )
 
 
@@ -753,7 +753,7 @@ def on_base(base, starting, stack, has_remote=True):
         if not has_remote:
             # Without a remote the local base branch is the base: work already
             # committed on it would leave the work branch with an empty diff.
-            name = show_branch(base)
+            name = show_branch(base, "<base branch>")
             then = (
                 f"git switch -c <work branch>; with no remote, git branch -f {name} "
                 f"<commit the work began on> when work is committed on {name}; "
@@ -761,7 +761,11 @@ def on_base(base, starting, stack, has_remote=True):
             )
         if starting:
             then += "; for a plan loop, loop.py start plan --name <issue>-<slug>"
-    return Exit(2, f"Refused: {show_branch(base)} is the base branch. Next: {then}.")
+    return Exit(
+        2,
+        f"Refused: {show_branch(base, 'this branch')} is the base branch. "
+        f"Next: {then}.",
+    )
 
 
 def prepare(args, stack=None, starting=False):
@@ -962,7 +966,22 @@ def input_size(ctx, kind, base_sha, plan):
     return size, False
 
 
-def cmd_start(args):
+def can_start_build():
+    """Run the default start checks silently, stopping before any writes."""
+    import argparse
+    from contextlib import redirect_stderr, redirect_stdout
+
+    parser = argparse.ArgumentParser()
+    configure_start(parser)
+    try:
+        with redirect_stdout(None), redirect_stderr(None):
+            cmd_start(parser.parse_args(["build"]), check_only=True)
+    except (Exit, GitFailed, OSError):
+        return False
+    return True
+
+
+def cmd_start(args, *, check_only=False):
     import loop_closed
 
     stack = None
@@ -1028,6 +1047,8 @@ def cmd_start(args):
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
+    if check_only:
+        return
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(
@@ -1159,8 +1180,11 @@ def cmd_start(args):
         f"{count(budget, 'round')}."
     )
     if plan:
+        names = ["plan.md", "criteria.md"] + ["questions.md"] * bool(plan[3])
+        names += ["plan-settled.md", "settled.md"] * bool(plan[4])
         say(
-            f"plan.md and criteria.md copied from plan loop {args.plan_loop}; "
+            f"{', '.join(names[:-1])} and {names[-1]} copied from plan loop "
+            f"{args.plan_loop}; "
             f"add to {loop.rel}/criteria.md before the first brief if needed"
         )
         raise Exit(0, f"{head} Next: loop.py brief.")
