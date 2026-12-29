@@ -643,27 +643,31 @@ def check_linter(page, settle):
     grade = lt.locator("[data-ll-grade]")
     rows = lt.locator("[data-ll-rows]")
 
-    def result(text, expected, previous=None):
+    clock = ReactionClock(page)
+
+    def result(action, text, expected, *, budget=0, previous=None):
         # A repeated grade only counts once the old rows have been replaced.
+        condition = """({text, expected, previous}) =>
+            (!previous || !previous.isConnected)
+            && document.querySelector('[data-ll-input]').value === text
+            && document.querySelector('[data-ll-grade]').textContent === expected
+        """
+        args = {"text": text, "expected": expected, "previous": previous}
         try:
-            settle(
-                """({text, expected, previous}) =>
-                    (!previous || !previous.isConnected)
-                    && document.querySelector('[data-ll-input]').value === text
-                    && document.querySelector('[data-ll-grade]').textContent
-                        === expected
-                """,
-                {"text": text, "expected": expected, "previous": previous},
-            )
-        except PlaywrightTimeoutError as exc:
+            with clock:
+                action()
+                clock.expect(condition, args, budget=budget, step=120)
+            settle(condition, args)
+        except (AssertionError, PlaywrightTimeoutError) as exc:
             raise AssertionError(
                 f"For {ta.input_value()!r}, expected {expected}, "
                 f"saw grade {grade.text_content()!r} and results {rows.inner_text()!r}"
             ) from exc
 
     assert grade.text_content() == "no input"
-    ta.fill("Updated stuff.")
-    result("Updated stuff.", "1 failing")
+    result(
+        lambda: ta.fill("Updated stuff."), "Updated stuff.", "1 failing", budget=5000
+    )
     assert (
         lt.locator(".badge.fail").count() == 1
         and lt.locator(".badge.warn").count() == 1
@@ -672,12 +676,11 @@ def check_linter(page, settle):
     # Same verdict on every keystroke, even with a /g rule (stateful lastIndex)
     for text in ["fix: a.", "fix: ab.", "fix: abc."]:
         previous = lt.locator(".pkit-ll-row").first.element_handle()
-        ta.fill(text)
-        result(text, "warnings only", previous)
-    lt.locator('[data-act="example"]').click()
-    result(LINTER["example"], "all clear")
-    lt.locator('[data-act="clear"]').click()
-    result("", "no input")
+        result(
+            partial(ta.fill, text), text, "warnings only", budget=200, previous=previous
+        )
+    result(lt.locator('[data-act="example"]').click, LINTER["example"], "all clear")
+    result(lt.locator('[data-act="clear"]').click, "", "no input")
 
 
 def check_playground(page, settle):
