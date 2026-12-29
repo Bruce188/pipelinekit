@@ -25,6 +25,7 @@ KIT_DIR="$HOME/.local/share/pipelinekit"
 LOG="$HOME/.local/state/pipelinekit/cloud-setup.log"
 STEP="start"
 SAID=""
+STAGING=""
 
 say() {
   SAID=1
@@ -41,6 +42,7 @@ fail() {
 
 # Whatever ends the script, the session starts and one line was printed.
 finish() {
+  if [ -n "$STAGING" ]; then rm -rf -- "$STAGING" 2>>"$LOG"; fi
   [ -n "$SAID" ] || say "step \"$STEP\" failed: it was stopped. The session still starts, without the kit or with only a part of it. Log: $LOG"
   exit 0
 }
@@ -50,16 +52,20 @@ limited() {
   local seconds=$1
   shift
   if command -v timeout >/dev/null 2>&1; then
-    timeout -k 5 "$seconds" "$@" </dev/null >>"$LOG" 2>&1
+    timeout -k 5 "$seconds" "$@"
   else
-    "$@" </dev/null >>"$LOG" 2>&1
-  fi
+    "$@"
+  fi </dev/null >>"$LOG" 2>&1
 }
 
 # why <exit code> <seconds>: the reason of a failed command, from the log.
 why() {
   local line
-  if [ "$1" = 124 ] || [ "$1" = 137 ]; then
+  if [ "$1" = 137 ]; then
+    echo "the command was killed"
+    return
+  fi
+  if [ "$1" = 124 ]; then
     echo "it took longer than $2 seconds"
     return
   fi
@@ -71,14 +77,28 @@ why() {
 kit_git() { git -C "$KIT_DIR" "$@" 2>>"$LOG"; }
 
 get_kit() {
-  local rc=0
+  local rc=0 backup changes target="$KIT_DIR"
   if [ -e "$KIT_DIR" ]; then
     if [ ! -d "$KIT_DIR/.git" ] || [ "$(kit_git config --local --get remote.origin.url)" != "$REPO" ]; then
       fail "$KIT_DIR is there and is not a clone of $REPO"
     fi
-    [ -z "$(kit_git status --porcelain)" ] || fail "$KIT_DIR has local changes"
+    # Older setups cloned in place. Git writes the index last. Keep the
+    # incomplete tree intact in case somebody has since saved files in it.
+    if [ ! -f "$KIT_DIR/.git/index" ]; then
+      backup="$(mktemp -d "$KIT_DIR.partial.XXXXXXXX" 2>>"$LOG")" ||
+        fail "cannot save the incomplete checkout"
+      mv -- "$KIT_DIR" "$backup/" 2>>"$LOG" || fail "cannot move the incomplete checkout"
+      echo "Saved incomplete checkout in $backup" >>"$LOG"
+    fi
+  fi
+  if [ -e "$KIT_DIR" ]; then
+    changes="$(kit_git status --porcelain)" || fail "cannot check for local changes"
+    [ -z "$changes" ] || fail "$KIT_DIR has local changes"
     limited "$GET_LIMIT" git -C "$KIT_DIR" fetch --quiet --prune --tags --force origin || rc=$?
   else
+    STAGING="$(mktemp -d "$KIT_DIR.clone.XXXXXXXX" 2>>"$LOG")" ||
+      fail "cannot create a temporary checkout"
+    KIT_DIR="$STAGING"
     limited "$GET_LIMIT" git clone --quiet "$REPO" "$KIT_DIR" || rc=$?
   fi
   [ "$rc" = 0 ] || fail "$(why "$rc" "$GET_LIMIT")"
@@ -94,6 +114,11 @@ get_kit() {
     fail "$REPO has no branch, tag or full commit id named $REF"
   fi
   [ "$rc" = 0 ] || fail "$(why "$rc" 0)"
+  if [ -n "$STAGING" ]; then
+    mv -T -- "$STAGING" "$target" 2>>"$LOG" || fail "cannot publish the checkout"
+    STAGING=""
+    KIT_DIR="$target"
+  fi
 }
 
 main() {

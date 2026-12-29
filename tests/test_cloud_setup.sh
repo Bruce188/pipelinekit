@@ -49,6 +49,44 @@ failed() {
 }
 fresh() { rm -rf "$HOME"; mkdir "$HOME"; }
 
+# Clone can fail after Git has written HEAD but before it writes the index.
+dest="$HOME/.local/share/pipelinekit"
+mkdir "$T/fault"
+export REAL_GIT
+REAL_GIT="$(command -v git)"
+cat >"$T/fault/git" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" != clone ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" clone --no-checkout "${@:2}" || exit 1
+if [ "$FAULT" = killed ]; then kill -KILL "$$"; fi
+echo 'fatal: No space left on device' >&2
+exit 128
+SH
+chmod +x "$T/fault/git"
+for fault in full killed leftover; do
+  fresh
+  if [ "$fault" = leftover ]; then
+    git clone -q --no-checkout "$K" "$dest"
+    echo partial >"$dest/README.md"
+  else
+    FAULT="$fault" PATH="$T/fault:$PATH" run main
+    if [ "$fault" = full ]; then
+      failed "get the kit" 'No space left'
+    else
+      failed "get the kit" 'killed'
+    fi
+    [ ! -e "$dest" ] || fail "$fault left a checkout"
+    [ -z "$(ls -A "${dest%/*}")" ] || fail "$fault left temporary files"
+  fi
+  run main
+  case "$OUT" in *" installed"*) ;; *) fail "retry after $fault: $OUT" ;; esac
+done
+echo mine >"$dest/README.md"
+run main
+failed "get the kit" 'has local changes'
+[ "$(cat "$dest/README.md")" = mine ] || fail "lost a local edit"
+fresh
+
 # ---------- failed steps ----------
 run nope
 failed "get the kit" 'no branch, tag or full commit id named nope'
