@@ -1049,6 +1049,13 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
+    from astra_hold import candidates
+
+    try:
+        files, head = candidates(wt, pin, files)
+    except OSError as e:
+        pin["hold_paths"] = files
+        return f"astra: cannot prepare patch ({e})", None
     pin["hold_paths"] = files
     pin["unpatched"] = [p for p in paths if p.endswith("/")]
     if not files:
@@ -1111,12 +1118,7 @@ def hold_back(
     where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
         return failed + f" (the patch {where} does not match)", None
-    tracked = [
-        p
-        for p in files
-        if p not in before
-        and git(wt, "cat-file", "-e", f"HEAD:{p}", pin=pin).returncode == 0
-    ]
+    tracked = [p for p in files if p not in before and p in head]
     if tracked:
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
