@@ -5,7 +5,9 @@ fixes since round 1 changed much of it."""
 from __future__ import annotations
 
 import json
+import random
 
+import pytest
 from loop_fixtures import HERE, ends, loop, result
 from test_loop_stack import CRITERIA, build_stack
 
@@ -428,3 +430,31 @@ def test_the_docs_describe_the_sweep():
         assert words in page, words
     log = (REPO / "CHANGELOG.md").read_text()
     assert "sweep.md" in log
+
+
+@pytest.mark.parametrize("prefix", ["1)", "-"])
+def test_refuse_unread_item(sb, prefix):
+    start_swept(sb)
+    row = f"{prefix} app.py:1 | bug"
+    (sb.loopdir("build") / "sweep.md").write_text(f"## Items\n{row}\n")
+    run = sb.run("sweep", "save")
+    assert run.code == 2 and row in run.last, run
+    assert steps(sb)[0]["state"] == "waiting"
+
+
+def test_random_sweep_rows(sb):
+    start_swept(sb)
+    rng = random.Random(334)
+    for _ in range(60):
+        rows = ["1. first"]
+        for i in range(2, rng.randrange(3, 10)):
+            prefix = rng.choice([f"{i}.", f"{i})", "-", "*", "", f"{i}."])
+            rows.append(f"{prefix} file.py:{i} | bug")
+        path = sb.loopdir("build") / "sweep.md"
+        path.write_text("## Items\n\n" + "\n".join(rows))
+        run = sb.run("sweep", "save")
+        if run.code == 2:
+            assert any(row in run.last for row in rows), run
+        else:
+            assert run.code == 1 and steps(sb)[0]["items"] == len(rows), run
+            assert all(f"  {row}" in run.lines for row in rows), run

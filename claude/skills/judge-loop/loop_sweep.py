@@ -146,12 +146,12 @@ def sweep_fix_next(loop):
 def sections(text):
     """{heading: lines} of the ## sections of a markdown text."""
     out, name = {}, None
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
             name = line[3:].strip()
             out.setdefault(name, [])
         elif name is not None:
-            out[name].append(line)
+            out[name].append((number, line))
     return out
 
 
@@ -174,20 +174,27 @@ def read_list(loop):
             "loop.py sweep save.",
         )
     items = {}
-    for line in parts["Items"]:
+    for number, line in parts["Items"]:
+        if not line.strip():
+            continue
         found = ITEM_LINE.fullmatch(line.rstrip())
         if not found:
-            continue
+            raise Exit(
+                2,
+                f"Refused: {rel} line {number}: {clean(line)}. "
+                "Next: number each item as N. file:line | kind | problem | fix.",
+            )
         k = int(found.group(1))
         if k in items:
             raise Exit(
                 2,
-                f"Refused: {rel} numbers item {k} twice. Next: number the items "
+                f"Refused: {rel} line {number} numbers item {k} twice. "
+                "Next: number the items "
                 "1, 2, 3 and so on, then loop.py sweep save.",
             )
         items[k] = found.group(2)
     fixed = {}
-    for line in parts.get("Fixed", []):
+    for _, line in parts.get("Fixed", []):
         found = FIXED_LINE.fullmatch(line.rstrip())
         if found:
             fixed[int(found.group(1))] = (found.group(2), found.group(3))
