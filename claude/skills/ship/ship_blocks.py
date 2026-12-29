@@ -66,6 +66,28 @@ def interrupts_paragraph(text):
 
 
 def block_lines(lines):
+    """Require both readings of a dedented complete tag to allow prose.
+
+    cmark can start type 7 HTML outside an unmatched container where
+    markdown-it continues the paragraph. The two leaves may then hide
+    different block openers, even across a blank line.
+    """
+    # Deep indentation can also end a lazy paragraph in markdown-it.
+    readings = (
+        parse_blocks(lines, lazy_tags=True, lazy_indent=True),
+        parse_blocks(lines, lazy_tags=True, lazy_indent=False),
+        parse_blocks(lines, lazy_tags=False, lazy_indent=True),
+    )
+    for rows in zip(*readings, strict=True):
+        for row in rows:
+            if row[3] not in ("", "lazy continuation"):
+                yield row
+                break
+        else:
+            yield rows[0]
+
+
+def parse_blocks(lines, *, lazy_tags, lazy_indent):
     """Match existing containers before opening new containers and leaves.
 
     Each list item requires a relative indentation. A quote (None) requires
@@ -76,6 +98,7 @@ def block_lines(lines):
     block = ""
     paragraph = empty_item = ambiguous_comment = False
     separated = True
+    disputed_quote = False
     for number, raw in enumerate(lines, 1):
         line = raw.expandtabs(4)
         edge = 0
@@ -86,9 +109,15 @@ def block_lines(lines):
                 if not marker:
                     break
                 edge += marker.end()
+            elif (
+                empty_item
+                and depth == len(containers) - 1
+                and not line[edge:].strip(" ")
+            ):
+                break
             elif line.startswith(" " * width, edge):
                 edge += width
-            elif line[edge:].strip(" ") or empty_item:
+            elif line[edge:].strip(" "):
                 break
         else:
             depth = len(containers)
@@ -96,15 +125,29 @@ def block_lines(lines):
         content = line[edge:]
         label = content.lstrip(" ")
         indent = len(content) - len(label)
+        if (
+            lazy_tags
+            and depth < len(containers)
+            and None in containers[depth:]
+            and indent >= 4
+        ):
+            # An indented line without the quote prefix can still be
+            # absorbed by a quoted list in markdown-it.
+            disputed_quote = True
         if depth < len(containers):
             # Only a paragraph can survive missing container prefixes.
             if (
                 paragraph
                 and label
                 and (
-                    indent >= 4
-                    or not (
-                        interrupts_paragraph(label) or LIST_MARKER.match(label + " ")
+                    (indent >= 4 and lazy_indent)
+                    or (
+                        indent < 4
+                        and not (
+                            interrupts_paragraph(label)
+                            or LIST_MARKER.match(label + " ")
+                            or (not lazy_tags and COMPLETE_TAG.fullmatch(label))
+                        )
                     )
                 )
             ):
@@ -123,6 +166,7 @@ def block_lines(lines):
                 end = None
             paragraph = False
             separated = True
+            disputed_quote = False
             yield number, raw, "", ""
             continue
 
@@ -174,7 +218,7 @@ def block_lines(lines):
             )
             if continuing and UNDERLINE.fullmatch(content):
                 paragraph = False
-        if None in containers:
+        if None in containers or disputed_quote:
             reason = "quote"
         separated = False
         if ambiguous_comment or reason == "HTML comment":
