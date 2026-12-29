@@ -150,10 +150,10 @@ def check_playwright(c, version: str) -> None:
 def node_project(cwd: str, top: str) -> str:
     """The nearest folder from cwd up to top that has a package.json, or "".
 
-    Without a top (not in a git repository) only cwd itself counts.
+    Without a top (not in a git repository) look up to the filesystem root.
     """
     here = os.path.abspath(cwd)
-    top = os.path.abspath(top) if top else here
+    top = os.path.abspath(top) if top else os.path.abspath(os.sep)
     if os.path.commonpath([here, top]) != top:
         top = here
     while True:

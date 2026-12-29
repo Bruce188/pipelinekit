@@ -26,6 +26,11 @@ KIT_HOOKS = ("bash-guard.py", "session-check.py")
         ("bash -c '/h/hooks/x.sh arg'", "/h/hooks/x.sh"),
         ("sh -lc '/h/hooks/x.sh || true'", "/h/hooks/x.sh"),
         ("env -S 'python3 -u /h/hooks/x.py'", "/h/hooks/x.py"),
+        ("env -S'python3 /h/hooks/x.py'", "/h/hooks/x.py"),
+        ("env --split-string='python3 /h/hooks/x.py'", "/h/hooks/x.py"),
+        ("bash -c -- '/h/hooks/x.py'", "/h/hooks/x.py"),
+        ("bash -eo pipefail -c '/h/hooks/x.py'", "/h/hooks/x.py"),
+        ("bash -c 'FOO=1 /h/hooks/x.py'", "/h/hooks/x.py"),
         # an option that takes the next word as its value
         ("env -u FOO /h/hooks/x.py", "/h/hooks/x.py"),
         ("python3 -W ignore /h/hooks/x.py", "/h/hooks/x.py"),
@@ -48,6 +53,14 @@ KIT_HOOKS = ("bash-guard.py", "session-check.py")
 )
 def test_the_script_a_command_runs(command, script):
     assert hook_command.program(command) == script
+
+
+def test_only_a_comment_starts_at_a_hash():
+    assert hook_command.words("/a#b '#quoted' arg#1 # ignored") == [
+        "/a#b",
+        "#quoted",
+        "arg#1",
+    ]
 
 
 def group(command, **extra):

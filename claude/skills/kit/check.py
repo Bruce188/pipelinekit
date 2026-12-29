@@ -210,7 +210,11 @@ def check_environment(c: Check) -> None:
         if not shutil.which(prog):
             c.add("environment", "info", missing)
             continue
-        rc, out, err = run([prog, *args])
+        if prog == "gh":
+            rc, out = run_group([prog, *args], dict(os.environ), 10)
+            err = ""
+        else:
+            rc, out, err = run([prog, *args])
         if rc != 0:
             # What a crashing program prints is not a version: do not echo it.
             command = " ".join([prog, *args])
@@ -322,17 +326,20 @@ def store_answer(checkout: str, branch: str, answer: dict) -> None:
         os.replace(path + ".tmp", path)
 
 
-def checkout_problem(checkout: str, installer: bool = False) -> str:
-    """Why the checkout an install was made from cannot be used, or ''."""
+def checkout_problem(checkout: str, installer: bool = False) -> tuple[str, str] | None:
+    """Reason code and explanation when the checkout cannot be used."""
     # A path that is not absolute would mean the directory this runs in.
     if not os.path.isabs(checkout) or not os.path.isdir(checkout):
-        return "the checkout this install was made from is not there"
+        return "no-checkout", "the checkout this install was made from is not there"
     if not os.path.exists(os.path.join(checkout, ".git")):
-        return "the folder this install was made from is not a git checkout"
+        return "not-git", "the folder this install was made from is not a git checkout"
     script = os.path.join(checkout, "scripts", "install.sh")
     if installer and not os.path.isfile(script):
-        return "the checkout this install was made from has no scripts/install.sh"
-    return ""
+        return (
+            "no-installer",
+            "the checkout this install was made from has no scripts/install.sh",
+        )
+    return None
 
 
 HAND_FIX = "git pull --ff-only in the checkout, then the installer"
@@ -411,10 +418,9 @@ def check_update(c: Check) -> None:
         )
         return
     checkout, branch, installed = update_source(c)
-    if checkout_problem(checkout, installer=True):
-        # A checkout without its installer gets it back from origin.
-        fix = "" if checkout_problem(checkout) else HAND_FIX
-        return skip("no-checkout", checkout_problem(checkout, installer=True), fix)
+    if problem := checkout_problem(checkout, installer=True):
+        reason, why = problem
+        return skip(reason, why, HAND_FIX if reason == "no-installer" else "")
     if not COMMIT.fullmatch(installed):
         return skip("no-commit", "the install manifest names no commit")
     head = git_value("-C", checkout, "rev-parse", "HEAD")

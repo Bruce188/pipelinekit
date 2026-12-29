@@ -59,6 +59,8 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 | [Self-check](self-check.html) | How `/kit` reports edits and extra files in kit skill folders, what runs at session start, and how `/kit update` works |
 | [Shipping a pull request](shipping.html) | How Claude tests and merges its own pull requests, the gates of `ship.py merge`, and updating a stack |
 
+During an update, a self-check that could not finish can report an exit code (`exit N`) or say it was killed by a signal.
+
 ## CLAUDE.md template
 
 `claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:
