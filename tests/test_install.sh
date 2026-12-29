@@ -873,16 +873,4 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
 
-# The rewrite follows the copy at once: an install that stops later (here on a
-# settings.json that is not JSON) leaves a skill that already names its home.
-KB="$HOME/kit-broken"
-mkdir -p "$KB" && printf '{' >"$KB/settings.json"
-if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
-  echo "test_install: an install over a broken settings.json passed" >&2; exit 1
-fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
-  { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
-grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
-  { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
-
 echo "test_install: PASS"

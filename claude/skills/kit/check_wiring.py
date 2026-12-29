@@ -6,17 +6,17 @@ reads as a plain path: no shell quoting, no punctuation, nothing that draws
 as something else. The program a hook command runs comes from hook_command,
 which reads it the way a shell does.
 
-Two settings switch kit hooks off without removing them: a SessionStart entry
-of session-check.py whose type or timeout is no longer the one the installer
-wrote, and `disableAllHooks`. Both are a `[warn]`. Stdlib only.
+Compare hook fields with the installer and report disableAllHooks. Stdlib only.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
 import check_runs
+import hook_command
 
 # A test keeps these equal to the entry in settings.template.json.
 SESSION_EVENT = "SessionStart"
@@ -63,6 +63,8 @@ def short_timeout(h: dict, wrapper: float) -> float | None:
 def check_timeout(
     c, h: dict, call: check_runs.Invocation, event: str, fix: str
 ) -> None:
+    if c.manifest and c.manifest.get("settings", {}).get("hooks"):
+        return  # differences reports the effective timeout with the other fields
     name = os.path.basename(call.script)
     if event == SESSION_EVENT and name == SESSION_HOOK:
         return  # entry_problems checks the session timeout
@@ -94,7 +96,7 @@ def entry_problems(h: dict) -> list[str]:
         limit = short_timeout(h, call.limit) or limit
     if "timeout" not in h:
         out.append(f"has no timeout, where the kit sets {SESSION_TIMEOUT} seconds")
-    elif limit != SESSION_TIMEOUT or isinstance(limit, bool):
+    elif type(limit) not in (int, float) or not SESSION_TIMEOUT <= limit < float("inf"):
         number = (
             isinstance(limit, (int, float))
             and not isinstance(limit, bool)
@@ -118,6 +120,8 @@ def check(c, repair_fix: str) -> None:
             "not the kit's guards and not the session-start check",
             fix="remove disableAllHooks from settings.json; the installer leaves it",
         )
+    if c.manifest and c.manifest.get("settings", {}).get("hooks"):
+        return  # drift_settings compares all entries against the manifest
     for h in session_entries(settings, c.path("hooks")):
         for why in entry_problems(h):
             c.add(
@@ -127,3 +131,89 @@ def check(c, repair_fix: str) -> None:
                 f"{SESSION_HOOK} {why}",
                 fix=repair_fix,
             )
+
+
+def baseline(e: dict) -> dict:
+    """Full template entry, or the defaults from before fields were recorded."""
+    if isinstance(e.get("entry"), dict):
+        return e["entry"]
+    name = os.path.basename(e["command"])
+    args = e.get("args", [])
+    default = {"type": "command", "timeout": 15}
+    if name == SESSION_HOOK:
+        default["timeout"] = SESSION_TIMEOUT
+    elif name == "block-bare-repo-markers.py":
+        default.update(timeout=10, onFailure="block")
+    elif name == "bash-guard.py":
+        if args[:1] != ["wait"]:
+            default["onFailure"] = "block"
+        if len(args) == 2:
+            default["if"] = f"Bash({args[1]} *)"
+    return default
+
+
+def shown(value: object) -> str:
+    """Bound settings text to one short, printable value."""
+    if value is MISSING:
+        return "missing"
+    if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.*|():= -]{1,80}", value):
+        return value
+    try:
+        text = json.dumps(value, ensure_ascii=True)
+    except (ValueError, RecursionError):
+        return "unreadable"
+    return text[:80] if re.fullmatch(r'[\w" .,:{}\[\]-]+', text) else "redacted"
+
+
+MISSING = object()
+
+
+def covers(actual: object, expected: str) -> bool:
+    if not isinstance(actual, str):
+        return False
+    if actual in hook_command.EVERY:
+        return True
+    return set(expected.split("|")) <= set(actual.split("|")) and bool(
+        re.fullmatch(r"\w+(?:\|\w+)*", actual)
+    )
+
+
+def differences(e: dict, group: dict, h: dict) -> list[str]:
+    """Compare every field except the invocation, checked by check_runs."""
+    expected = baseline(e)
+    issues = []
+    call = check_runs.invocation(h)
+    limit = short_timeout(h, call.limit) if call else None
+    for key in sorted((expected.keys() | h.keys()) - {"command", "args"}):
+        want = expected.get(key, MISSING)
+        got = h.get(key, MISSING)
+        if key == "timeout" and limit is not None and type(got) in (float, int):
+            issues.append(f"timeout={limit:g}")
+            continue
+        if type(got) is type(want) and got == want:
+            continue
+        if (
+            key == "timeout"
+            and type(got) in (float, int)
+            and type(want) in (float, int)
+            and want <= got < float("inf")
+        ):
+            continue
+        if want is MISSING and (
+            (key == "async" and got is False)
+            or (key == "shell" and got == "bash")
+            or (key == "onFailure" and got == "block")
+        ):
+            continue
+        if key == "if" and got is MISSING:
+            continue  # no condition restricts the calls
+        issues.append(f"{shown(key)}={shown(got)}")
+    expected_group = e.get("group", {})
+    if not isinstance(expected_group, dict):
+        expected_group = {}
+    for key in sorted((group.keys() | expected_group.keys()) - {"hooks", "matcher"}):
+        got = group.get(key, MISSING)
+        want = expected_group.get(key, MISSING)
+        if type(got) is not type(want) or got != want:
+            issues.append(f"group {shown(key)}={shown(got)}")
+    return issues

@@ -10,6 +10,7 @@ Install pipelinekit into `~/.claude`, or another `CLAUDE_HOME`, by running one s
 
 - Linux, macOS or WSL 2. Native Windows shells are not supported; see [Claude Code Desktop](#claude-code-desktop)
 - `bash`, `git` and `python3`
+- Claude Code 2.1.295 or newer: it brought the hook field `onFailure`, without which a guard hook that fails or takes too long lets the command through. `/kit` warns about an older one
 - `gitleaks`, optional, for the pre-commit secret scan
 - `uv`, only if you want serena (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
 

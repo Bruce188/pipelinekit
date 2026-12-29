@@ -82,7 +82,7 @@ def test_the_kit_values_are_the_template_entry():
         ({"type": "prompt", "timeout": 5}, ["has the type prompt"]),
         ({"type": "x;y", "timeout": 5}, ["has another type"]),
         ({"timeout": 5}, ["has no type"]),
-        ({"type": "command", "timeout": 60}, ["has a timeout of 60 seconds"]),
+        ({"type": "command", "timeout": 60}, []),
         ({"type": "command"}, ["has no timeout"]),
         ({"type": "command", "timeout": "5"}, ["a timeout that is not a number"]),
         ({"type": "command", "timeout": True}, ["a timeout that is not a number"]),
@@ -113,7 +113,7 @@ def test_session_entry_with_another_type_is_a_warning(kit):
     change_session_entry(kit, lambda h: h.update(type="prompt"))
     rc, out = check(kit, "--quick")
     assert rc == 0, out
-    assert f"{SESSION} has the type prompt, where the kit sets command" in out
+    assert f"{SESSION} has type=prompt" in out
     assert "fix: run the repair command at the end of the report" in out
     assert "Result: working, 1 warning" in out
     assert out.rstrip().splitlines()[-1].startswith("Repair: bash "), out
@@ -122,17 +122,16 @@ def test_session_entry_with_another_type_is_a_warning(kit):
 @pytest.mark.parametrize(
     "change, said",
     [
-        (lambda h: h.update(timeout=60), "has a timeout of 60 seconds"),
-        (lambda h: h.pop("timeout"), "has no timeout"),
-        (lambda h: h.update(timeout="5"), "has a timeout of a timeout that"),
+        (lambda h: h.update(timeout=0.001), "timeout=0.001"),
+        (lambda h: h.pop("timeout"), "no timeout"),
+        (lambda h: h.update(timeout="5"), "timeout=5"),
     ],
 )
 def test_session_entry_with_another_timeout_is_a_warning(kit, change, said):
     change_session_entry(kit, change)
     rc, out = check(kit)
     assert rc == 0, out
-    assert f"{SESSION} {said}" in out
-    assert "where the kit sets 5 seconds" in out
+    assert f"{SESSION} has {said}" in out
     assert "Result: working, 1 warning" in out
 
 
@@ -210,6 +209,26 @@ def test_the_checkout_is_named_once(kit):
     assert "checkout" not in d["kit"]
     assert json.dumps(d).count(str(REPO)) == 1, out
     assert d["repair"].startswith(f"bash {REPO}/scripts/install.sh")
+
+
+def test_installed_guard_fields_in_both_modes(kit):
+    def edit(data):
+        guard = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        guard.update(type="prompt", timeout=0.001)
+        guard["if"] = "Never"
+        guard["futureField"] = {"nested": [1]}
+
+    edit_json(kit, "settings.json", edit)
+    for mode in ("--quick", "--no-remote"):
+        _, report = check(kit, mode)
+        for text in ("type=prompt", "if=Never", "timeout=0.001", "futureField="):
+            assert any("[warn]" in s and text in s for s in report.splitlines())
+
+
+def test_more_time_keeps_the_session_hook_wired(kit):
+    change_session_entry(kit, lambda h: h.update(timeout=60))
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "Result: healthy" in out, out
 
 
 def guard_group(data):

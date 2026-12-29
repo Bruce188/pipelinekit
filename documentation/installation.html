@@ -647,6 +647,7 @@ footer {
 <ul>
 <li>Linux, macOS or WSL 2. Native Windows shells are not supported; see <a href="#claude-code-desktop">Claude Code Desktop</a></li>
 <li><code>bash</code>, <code>git</code> and <code>python3</code></li>
+<li>Claude Code 2.1.295 or newer: it brought the hook field <code>onFailure</code>, without which a guard hook that fails or takes too long lets the command through. <code>/kit</code> warns about an older one</li>
 <li><code>gitleaks</code>, optional, for the pre-commit secret scan</li>
 <li><code>uv</code>, only if you want serena (<code>curl -LsSf https://astral.sh/uv/install.sh | sh</code>)</li>
 </ul>

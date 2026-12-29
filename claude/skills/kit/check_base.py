@@ -157,6 +157,10 @@ EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
 SESSION = re.compile(r"[A-Za-z0-9_-]{1,80}")
 MAX_LOG_BYTES = 4_000_000  # read at most this much of a log file
 ACTIVITY_LINES = 20
+# The oldest Claude Code that knows every field of the kit's hook entries: it
+# brought "onFailure", without which a guard that fails lets the command through.
+CLAUDE_OLDEST = (2, 1, 295)
+CLAUDE_VERSION = re.compile(r"(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?!\d)")
 # The update check: how long an answer of the remote is reused, in seconds.
 UPDATE_TTL = {"ok": 24 * 3600, "gone": 24 * 3600, "unreachable": 3600}
 UPDATE_TIMEOUT = 5  # seconds the remote gets to answer
@@ -508,6 +512,8 @@ def kit_settings(repo: str, home: str) -> dict:
             "matcher": g.get("matcher", ""),
             "command": h.get("command", ""),
             "args": h.get("args", []),
+            "entry": h,
+            "group": {k: v for k, v in g.items() if k != "hooks"},
         }
         for event, groups in tmpl.get("hooks", {}).items()
         for g in groups

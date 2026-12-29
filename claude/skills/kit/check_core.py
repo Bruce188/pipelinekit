@@ -502,22 +502,63 @@ KEPT_ARGS_FIX = (
 )
 
 
-def edited_entry(c: Check, e: dict) -> str:
-    """How an entry the user edited still runs the kit entry e: `runs`, or
-    `around` with more around the script. Else `args` when only the "args" it
-    kept are in the way, or nothing."""
-    if not check_runs:
-        return ""
-    script, args = e.get("command") or "", as_list(e.get("args"))
-    found = set()
-    for g in as_list(as_dict(c.settings.get("hooks")).get(e.get("event"))):
-        g = as_dict(g)
-        if check_runs.same_matcher(g.get("matcher", ""), e.get("matcher") or ""):
-            for h in as_list(g.get("hooks")):
-                found.add(check_runs.runs(h, script, args))
-                if check_runs.kept_args(h, script, args):
-                    found.add("args")
-    return next((how for how in ("runs", "around", "args") if how in found), "")
+def edited_entry(c: Check, e: dict) -> tuple[str, str]:
+    """Prefer a complete invocation over any weaker or unrelated sibling."""
+    script, args = e["command"], as_list(e.get("args"))
+    matcher = e.get("matcher", "")
+    candidates = []
+    hint = detail = ""
+    for group in as_list(as_dict(c.settings.get("hooks")).get(e["event"])):
+        g = as_dict(group)
+        actual = g.get("matcher", "")
+        for h in as_list(g.get("hooks")):
+            if not isinstance(h, dict):
+                continue
+            exact = h.get("command") == script and h.get("args") == args
+            how = "same" if exact and matcher == actual else "runs"
+            if not exact:
+                if not check_runs:
+                    continue
+                # Check execution fields separately, even on a rewritten line.
+                invocation = dict(h, type="command", shell="bash")
+                how = check_runs.runs(invocation, script, args)
+                if not how:
+                    if matcher == actual and check_runs.kept_args(h, script, args):
+                        hint = "args"
+                    if (
+                        check_wiring
+                        and h.get("if") == check_wiring.baseline(e).get("if")
+                        and actual == matcher
+                    ):
+                        if h.get("command") == script:
+                            detail = "args=" + check_wiring.shown(h.get("args"))
+                        elif h.get("args") == args or len(as_list(g.get("hooks"))) == 1:
+                            detail = "command=" + check_wiring.shown(h.get("command"))
+                    continue
+            if check_wiring:
+                if not check_wiring.covers(actual, matcher):
+                    detail = "matcher=" + check_wiring.shown(actual)
+                    continue
+                issues = check_wiring.differences(e, g, h)
+            elif matcher != actual:
+                continue
+            else:
+                issues = []
+            label = " ".join([os.path.basename(script), *args])
+            for issue in issues:
+                description = "no timeout" if issue == "timeout=missing" else issue
+                c.add(
+                    "drift",
+                    "warn",
+                    f"settings.json: the kit's {e['event']} entry for {label} "
+                    f"has {description}",
+                    fix=REPAIR_FIX,
+                )
+            candidates.append((bool(issues), how == "around", how != "same", how))
+    if candidates:
+        weaker, _, _, best = min(candidates)
+        return ("weak" if weaker and best != "around" else best), ""
+    return hint, detail
 
 
 def drift_edited(c: Check, how: str, label: str, n: int) -> None:
@@ -543,23 +584,11 @@ def drift_edited(c: Check, how: str, label: str, n: int) -> None:
 def drift_settings(c: Check, kit: dict) -> None:
     if c.settings is None:
         return  # reported by the install section
-    wired = set()
-    for event, groups in as_dict(c.settings.get("hooks")).items():
-        for g in as_list(groups):
-            for h in as_list(as_dict(g).get("hooks")):
-                h = as_dict(h)
-                matcher = as_dict(g).get("matcher", "")
-                wired.add(
-                    wiring(event, matcher, h.get("command", ""), h.get("args", []))
-                )
     # A hooks block of the wrong type is named by the install section.
     entries = [as_dict(e) for e in as_list(kit.get("hooks"))] if c.hooks_block else []
     lost = odd = 0
     edited: dict[tuple[str, str], int] = {}
     for e in entries:
-        key = (e.get("event"), e.get("matcher"), e.get("command"))
-        if wiring(*key, e.get("args", [])) in wired:
-            continue
         lost += 1
         event = plain(e.get("event"), PLAIN_EVENT)
         matcher = e.get("matcher") or ""
@@ -573,7 +602,12 @@ def drift_settings(c: Check, kit: dict) -> None:
         ):
             odd += 1
             continue
-        how = edited_entry(c, e)
+        how, detail = edited_entry(c, e)
+        if how == "weak":
+            continue
+        if how == "same":
+            lost -= 1
+            continue
         if how in ("runs", "around"):
             lost -= 1
             key = (how, f"{event} {matcher} -> {name}")
@@ -583,7 +617,8 @@ def drift_settings(c: Check, kit: dict) -> None:
             "drift",
             "fail",
             f"settings.json: kit hook no longer wired: "
-            f"{event} {matcher} -> {' '.join([name, *args])}",
+            f"{event} {matcher} -> {' '.join([name, *args])}"
+            + (f" ({detail})" if detail else ""),
             fix=KEPT_ARGS_FIX if how == "args" else REPAIR_FIX,
         )
     for (how, label), n in edited.items():
@@ -819,6 +854,53 @@ def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> b
     return not wrong
 
 
+# What the format probe's project has for prettier: it marks the file it is given.
+PROBE_PRETTIER = '#!/bin/sh\n[ "$1 $2" = "--write --" ] && echo formatted >"$3"\n'
+# The folders post-edit-format.py leaves alone; a test keeps them equal.
+FORMAT_SKIPS = {"node_modules", ".git", "dist", "build"}
+
+
+def format_results(project: str, hook) -> list[tuple[str, str, str]]:
+    """What post-edit-format.py does with a file it formats and one it leaves.
+
+    It never blocks, so a project with a prettier of its own shows whether it
+    acts. Empty where that cannot show: a temp folder the hook leaves alone, or
+    one in which no script can run (a noexec mount).
+    """
+    real = os.path.realpath(os.path.dirname(project))
+    if FORMAT_SKIPS.intersection((project + os.sep + real).split(os.sep)):
+        return []
+    modules = os.path.join(project, "node_modules")
+    prettier = os.path.join(modules, ".bin", "prettier")
+    os.makedirs(os.path.dirname(prettier))
+    ours, first = (os.path.join(project, n) for n in ("probe.json", "first.json"))
+    theirs = os.path.join(modules, "probe.json")
+    for path, text in (
+        (os.path.join(project, "package.json"), "{}\n"),
+        (prettier, PROBE_PRETTIER),
+        *((f, "{}\n") for f in (ours, theirs, first)),
+    ):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    os.chmod(prettier, 0o755)
+
+    def state(path: str) -> str:
+        with open(path, encoding="utf-8") as f:
+            return "formatted" if f.read() == "formatted\n" else "left alone"
+
+    run([prettier, "--write", "--", first])
+    if state(first) != "formatted":
+        return []
+    results = []
+    for path, want, label in (
+        (ours, "formatted", "a file in a project with its own prettier"),
+        (theirs, "left alone", "a file under node_modules"),
+    ):
+        got = hook(path)
+        results.append((label, want, state(path) if got == "allow" else got))
+    return results
+
+
 def probe(c: Check) -> None:
     with tempfile.TemporaryDirectory(prefix="kit-probe-") as tmp:
         env = dict(
@@ -918,11 +1000,12 @@ def probe(c: Check) -> None:
 
         rel = "hooks/post-edit-format.py"
         if rel not in c.broken:
-            probe_results(
-                c,
-                "post-edit-format.py",
-                [("empty input", "allow", hook(rel, [], "{}", plain))],
+            results = [("empty input", "allow", hook(rel, [], "{}", plain))]
+            results += format_results(
+                os.path.join(tmp, "project"),
+                lambda f: hook(rel, [], payload("Edit", {"file_path": f}, tmp), tmp),
             )
+            probe_results(c, "post-edit-format.py", results)
 
         # The session-start check runs the installed check.py in quick mode.
         rel = "hooks/session-check.py"
