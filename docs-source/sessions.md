@@ -37,13 +37,13 @@ Cloud sessions: 12
 An issue is built in a cloud session by default. Your computer stays free, and the work goes on when it sleeps or restarts. That needs all of these:
 
 - the project is on GitHub, and so is the branch the work starts from;
-- the main session has a tool that starts cloud sessions;
+- the main session has a tool that starts cloud sessions, or can hand the brief to a session that has one;
 - the issue needs no secret, key, live data, running service or device of your computer;
 - the project does not [keep it local](#keep-work-on-your-computer).
 
 Anything else is built on your computer, and the same line says why. Code that handles money, credentials or production access stays there too, unless the project's `CLAUDE.md` says such code may be built in the cloud.
 
-The cloud session does everything that needs computing, so none of it runs on your computer: building, full test suites and fix passes. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.
+The cloud session does everything that needs computing, so none of it runs on your computer: building, tests and fix passes. It runs the tests of the files it changes; CI runs the whole suite, once. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.
 
 The acceptance test and the judges run where the main session runs. They start from the pushed branch and follow the [normal rules](shipping.html).
 
@@ -51,7 +51,7 @@ The acceptance test and the judges run where the main session runs. They start f
 
 A cloud session works on a fresh clone from GitHub. It sees what is pushed, the project's own `CLAUDE.md` included, and the brief the main session sends it. It does not see your `~/.claude`, the conversation in the main session, work that has not been pushed, files git ignores, or the servers and logins of your computer.
 
-The brief therefore carries the issue, the branch to start from, the name of the new branch, the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch, no force push, no pull request, no merge, no settings, no secrets. The text is in `~/.claude/skills/kit/cloud-brief.md`.
+The brief therefore carries the issue, the branch to start from, the name of the new branch (for a stack, of each branch), the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch (or the name the app gave it), no force push, no pull request, no merge, no settings, no secrets. The text is in `~/.claude/skills/kit/cloud-brief.md`.
 
 A cloud session uses the same usage allowance as your other sessions. Several at once use it up faster.
 
@@ -68,7 +68,7 @@ Cloud: off
 Cloud: not src/payments/, *.sql
 ```
 
-`Cloud: off` keeps every issue on your computer. `Cloud: not <paths>` keeps issues that change those paths there. The line counts as it stands in your checkout; in `~/.claude/CLAUDE.md` it counts for every project without a line of its own. The first line wins. `/kit` shows the line in use, or that there is none.
+`Cloud: off` keeps every issue on your computer. `Cloud: not <paths>` keeps issues that change those paths there. The line counts as it stands in your checkout; in `~/.claude/CLAUDE.md` it counts for every project without a line of its own. The first line wins. `/kit` shows the line in use, or that there is none or no valid one.
 
 ## How the main session follows them up
 

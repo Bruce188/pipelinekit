@@ -79,7 +79,7 @@ def check_sessions(c) -> None:
     if lines_of is None:
         return
     names = {name.lower(): name for name in SETTINGS}
-    used = {}
+    used, invalid = {}, set()
     sources = [(rel, os.path.join(top, rel)) for rel in FILES]
     sources.append(("~/.claude/CLAUDE.md", os.path.join(c.home, "CLAUDE.md")))
     for shown, path in sources:
@@ -91,6 +91,7 @@ def check_sessions(c) -> None:
             reading, valid, _ = SETTINGS[name]
             value = reading(m.group(2))
             if value is None:
+                invalid.add(name)
                 c.add(
                     "sessions",
                     "info",
@@ -99,4 +100,5 @@ def check_sessions(c) -> None:
             else:
                 used.setdefault(name, f"{clean(value)} ({shown}:{number})")
     for name, (_, _, default) in SETTINGS.items():
-        c.add("sessions", "info", f"{name}: {used.get(name) or f'no line, {default}'}")
+        none = "no valid line" if name in invalid else "no line"
+        c.add("sessions", "info", f"{name}: {used.get(name) or f'{none}, {default}'}")

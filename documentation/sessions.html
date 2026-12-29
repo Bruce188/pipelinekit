@@ -663,16 +663,16 @@ Cloud sessions: 12
 <p>An issue is built in a cloud session by default. Your computer stays free, and the work goes on when it sleeps or restarts. That needs all of these:</p>
 <ul>
 <li>the project is on GitHub, and so is the branch the work starts from;</li>
-<li>the main session has a tool that starts cloud sessions;</li>
+<li>the main session has a tool that starts cloud sessions, or can hand the brief to a session that has one;</li>
 <li>the issue needs no secret, key, live data, running service or device of your computer;</li>
 <li>the project does not <a href="#keep-work-on-your-computer">keep it local</a>.</li>
 </ul>
 <p>Anything else is built on your computer, and the same line says why. Code that handles money, credentials or production access stays there too, unless the project's <code>CLAUDE.md</code> says such code may be built in the cloud.</p>
-<p>The cloud session does everything that needs computing, so none of it runs on your computer: building, full test suites and fix passes. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.</p>
+<p>The cloud session does everything that needs computing, so none of it runs on your computer: building, tests and fix passes. It runs the tests of the files it changes; CI runs the whole suite, once. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.</p>
 <p>The acceptance test and the judges run where the main session runs. They start from the pushed branch and follow the <a href="shipping.html">normal rules</a>.</p>
 <h3 id="what-a-cloud-session-can-see">What a cloud session can see</h3>
 <p>A cloud session works on a fresh clone from GitHub. It sees what is pushed, the project's own <code>CLAUDE.md</code> included, and the brief the main session sends it. It does not see your <code>~/.claude</code>, the conversation in the main session, work that has not been pushed, files git ignores, or the servers and logins of your computer.</p>
-<p>The brief therefore carries the issue, the branch to start from, the name of the new branch, the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch, no force push, no pull request, no merge, no settings, no secrets. The text is in <code>~/.claude/skills/kit/cloud-brief.md</code>.</p>
+<p>The brief therefore carries the issue, the branch to start from, the name of the new branch (for a stack, of each branch), the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch (or the name the app gave it), no force push, no pull request, no merge, no settings, no secrets. The text is in <code>~/.claude/skills/kit/cloud-brief.md</code>.</p>
 <p>A cloud session uses the same usage allowance as your other sessions. Several at once use it up faster.</p>
 <h3 id="when-a-cloud-session-does-not-start">When a cloud session does not start</h3>
 <p>Claude says a session runs only once it has really started. When the app refuses or the session does not appear, you read why and what you can do about it, and the issue is built on your computer. A session without the tools to start cloud sessions passes the brief to one that has them, or builds locally and says so.</p>
@@ -682,7 +682,7 @@ Cloud sessions: 12
 Cloud: not src/payments/, *.sql
 </code></pre></div>
 
-<p><code>Cloud: off</code> keeps every issue on your computer. <code>Cloud: not &lt;paths&gt;</code> keeps issues that change those paths there. The line counts as it stands in your checkout; in <code>~/.claude/CLAUDE.md</code> it counts for every project without a line of its own. The first line wins. <code>/kit</code> shows the line in use, or that there is none.</p>
+<p><code>Cloud: off</code> keeps every issue on your computer. <code>Cloud: not &lt;paths&gt;</code> keeps issues that change those paths there. The line counts as it stands in your checkout; in <code>~/.claude/CLAUDE.md</code> it counts for every project without a line of its own. The first line wins. <code>/kit</code> shows the line in use, or that there is none or no valid one.</p>
 <h2 id="how-the-main-session-follows-them-up">How the main session follows them up</h2>
 <p>The main session keeps a list in <code>docs/loops/sessions-&lt;name&gt;.md</code> in its checkout, where <code>&lt;name&gt;</code> stands for its work. The list names each issue, its session, its state and the next step. The file is local and on the never-stage list. You can open it at any time to see why a session is waiting.</p>
 <p>Claude goes through the list when a session reports, before it starts another one, before it ends its turn and when you open the main session again. It looks up the real state of each session, so one that went quiet without a report is noticed too. A cloud session can finish without a message, so Claude also looks at its branch. Every session is in one of these states:</p>

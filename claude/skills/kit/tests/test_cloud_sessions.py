@@ -49,7 +49,7 @@ def test_the_switch_is_named_in_the_rule_and_on_the_page():
 
 def test_the_computing_stays_off_this_computer():
     text = flat(rule())
-    assert "its builds, full test suites and fix passes run there, never here" in text
+    assert "its builds, tests and fix passes run there, never here" in text
     assert "whatever a rule above or a skill says" in text
     assert "read the CI result of the pushed commit" in text
     assert "the merge with its gates" in text
@@ -98,7 +98,7 @@ def test_the_brief_has_every_part():
 def test_the_brief_carries_the_limits():
     limits = flat(template().split("Limits:", 1)[1])
     for limit in (
-        "Push only the new branch named above",
+        "Push only the new branch or branches named above",
         "never the base branch or another existing branch",
         "No force push",
         "no pull request",
@@ -107,6 +107,35 @@ def test_the_brief_carries_the_limits():
         "no secrets",
     ):
         assert limit in limits, limit
+
+
+def test_the_session_gets_the_rule_for_a_branch_name_of_the_app():
+    text = flat(template())
+    assert (
+        "If the app gave this session a branch name of its own, that one takes the "
+        "place of the new branch: push it, and name it in your last message"
+    ) in text
+    assert "or the one the app gave you" in flat(template().split("Limits:", 1)[1])
+
+
+def test_the_brief_can_carry_a_stack():
+    text = flat(template())
+    for phrase in (
+        "<for a stack, each issue in full, bottom first>",
+        "<for a stack, one branch per issue, bottom first, each made from the one "
+        "before it>",
+        "In a stack, a change to a lower branch is merged up, never rebased",
+        "no merge but that",
+        "each branch with its last commit",
+    ):
+        assert phrase in text, phrase
+    assert "as one stack in one session, whose brief names its branches" in flat(rule())
+    assert "one pull request per branch, bottom-up" in flat(read(BRIEF))
+
+
+def test_the_rule_hands_the_brief_to_a_session_that_can_start_one():
+    text = flat(rule())
+    assert "or can hand its brief to a session that has one" in text
 
 
 def test_the_brief_names_its_session_and_starts_no_other():
@@ -133,7 +162,7 @@ def test_the_page_covers_cloud_sessions():
     for phrase in (
         "What a cloud session can see",
         "same usage allowance",
-        "building, full test suites and fix passes",
+        "building, tests and fix passes",
         "`~/.claude`",
         "has not been pushed",
         "without the tools to start cloud sessions",
@@ -186,6 +215,10 @@ def test_kit_names_a_cloud_line_it_cannot_read(kit, tmp_path, value):
     assert (
         "[info] Cloud: CLAUDE.md:1 is not used, its value is neither off nor "
         "not <paths>" in session_lines(out)
+    )
+    assert (
+        "[info] Cloud: no valid line, issues are built in the cloud when they can be"
+        in session_lines(out)
     )
 
 
