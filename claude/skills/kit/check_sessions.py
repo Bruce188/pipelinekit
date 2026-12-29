@@ -67,6 +67,20 @@ def near_name(key: str, name: str) -> bool:
 ORDINARY_WORDS = {"aloud", "clod", "clouds", "cloudy", "clout", "loud"}
 
 
+def looks_like_value(name: str, value: str) -> bool:
+    """Without a colon, require clear evidence of a setting."""
+    value = value.removesuffix(".").lower()
+    if name != "Cloud":
+        return number(value) is not None
+    if value in ("off", "on"):
+        return True
+    # "not" also starts ordinary prose. Require each path to look like one.
+    if not re.match(r"not[ \t]+", value):
+        return False
+    paths = value[3:].replace(",", " ").split()
+    return bool(paths) and all(re.search(r"[/.*]", path) for path in paths)
+
+
 def setting_error(content: str) -> tuple[str, str] | None:
     """Suggest a correction without ever reading the line as a setting."""
     key, colon, value = content.partition(":")
@@ -75,7 +89,7 @@ def setting_error(content: str) -> tuple[str, str] | None:
         if (
             content[:size].lower() == name.lower()
             and content[size : size + 1] in (" ", "\t")
-            and read(content[size:].strip()) is not None
+            and looks_like_value(name, content[size:].strip())
         ):
             return name, f"missing colon after {name}"
         if not colon or not key[:1].isalpha() or read(value.strip()) is None:

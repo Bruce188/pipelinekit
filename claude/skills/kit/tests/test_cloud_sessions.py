@@ -287,6 +287,52 @@ def test_misplaced_colon_is_reported_but_not_read(kit, tmp_path):
     assert "[info] Cloud: not src/ (CLAUDE.md:2)" in lines
 
 
+def test_session_sentences_give_the_same_report_as_an_empty_file(kit, tmp_path):
+    repo = repo_with(kit, tmp_path, "")
+    _, empty = check(kit, "--quick", cwd=repo)
+    sentences = [
+        f"{name} {rest}"
+        for name in ("Cloud", "Side sessions", "Cloud sessions")
+        for rest in (
+            "not needed here.",
+            "not available?",
+            "not available yet",
+            "not enabled by default.",
+            "not recommended for v1.2.",
+            "not used in CI/CD.",
+            "off by default.",
+            "on request only.",
+            "2 or more at once.",
+            "3. That was the old limit.",
+            "can wait until tomorrow.",
+            "work well here.",
+        )
+    ]
+    (repo / "CLAUDE.md").write_text("\n".join(sentences))
+    _, out = check(kit, "--quick", cwd=repo)
+    assert session_lines(out) == session_lines(empty)
+
+
+def test_missing_colon_with_case_and_optional_period(kit, tmp_path):
+    settings = [
+        ("Cloud", ["off", "on", "not src/ test/", "not *.sql", "not file.txt"]),
+        ("Side sessions", ["1", "09", "99"]),
+        ("Cloud sessions", ["1", "09", "99"]),
+    ]
+    text, expected = [], []
+    for name, values in settings:
+        for value in values:
+            for ending in ("", "."):
+                text.append(f"{name.swapcase()}\t{value.swapcase()}{ending}")
+                expected.append(
+                    f"[info] CLAUDE.md:{len(text)} missing colon after {name}"
+                )
+    _, out = check(kit, "--quick", cwd=repo_with(kit, tmp_path, "\n".join(text)))
+    lines = session_lines(out)
+    assert [line for line in lines if "missing colon" in line] == expected
+    assert sum("no valid line" in line for line in lines) == 3
+
+
 def test_missing_colon_needs_a_whole_valid_value(kit, tmp_path):
     text = """Cloud off
 Side sessions 2
