@@ -13,7 +13,7 @@ clear it.
 | open item | `state.json` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
 | settled item | `settled.md` | `--done` or `--issue N` when it was settled; `settle` again with `--issue N` later |
 | later item (a closed list's late catch) | `followups.md` | an issue (`leftovers --file`, or `settle <role> <id> --note <why> --issue N`) |
-| question for the owner | `questions.md` | an `A:` line after asking with the question tool, or `Issue: #N` assigned to the owner |
+| question for the owner | `questions.md` | `A: user: <reply>` after asking with the question tool, or `Issue: #N` assigned to the owner |
 | approved but unbuilt decision | `questions.md`, a `Later:` line | `Issue: #N` |
 
 A later item whose judge reuses an ID for a new problem is kept as `<id>-2`,
@@ -24,12 +24,12 @@ an approved decision for later on a `Later:` line and its issue on an
 `Issue: #N` line (each may be numbered, `Q2:`, and start with `- `). Text before
 the first `Q:` line counts as one question without an answer.
 Each `Later:` line needs its own `Issue: #N` line (matched in order), and every
-`Issue:` line of a question is a follow-up the report and pull request list. An
-`A:` line that only says the question waits (`Not asked yet`, `Pending`) is no
-answer. A default taken without asking is an answer too:
-`A: default: <choice>, because <reason>`. `brief` and `status` list these for the
-user; one the user changes gets their answer on that `A:` line. A default that
-names no choice is no answer: `brief` refuses it and names its line.
+`Issue:` line of a question is a follow-up the report and pull request list.
+Leave an open `Q:` alone. Record the user's answer as `A: user: <reply>` or a
+default as `A: default: <choice>, because <reason>`. In new loops `brief`
+names the line of any other answer or missing choice, reason or reply.
+Older loops accept plain answers. Builds inherit their plan loop's form.
+`brief` and `status` list defaults. Replace one the user changes with their reply.
 
 ## Where the loop stops
 

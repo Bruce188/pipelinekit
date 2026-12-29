@@ -112,7 +112,7 @@ def test_a_default_lets_the_loop_go_on_and_is_listed(sb):
 
 def test_only_a_default_is_listed(sb):
     sb.start_build()
-    ask(sb, "Q: which way?\nA: left\n")
+    ask(sb, "Q: which way?\nA: user: left\n")
     for command in ("brief", "status"):
         assert "Defaults taken" not in sb.run(command).out
     assert json.loads(sb.run("status", "--json").out)["defaults"] == []
@@ -122,7 +122,7 @@ def test_only_a_default_is_listed(sb):
     ("text", "want"),
     [
         ("Q: a?\nA: default: b, because c\n", ["a? b, because c"]),
-        ("- Q2: a?\n- A2: Default: b\n", ["a? b (no reason given)"]),
+        ("- Q2: a?\n- A2: Default: b\n", []),
         ("Q: a?\nmore words\nA: default: b, because c\n", ["a? b, because c"]),
         ("Q: a?\nA: default: b, because c\nA: d\n", []),
         ("Q: a?\nA: default:\n", []),
@@ -132,7 +132,7 @@ def test_only_a_default_is_listed(sb):
     ],
 )
 def test_what_counts_as_a_default(text, want):
-    assert loop.defaults_of(text) == want
+    assert loop.defaults_of(text, forms=True) == want
 
 
 def test_the_list_is_shown_again_only_when_it_changed(sb):
@@ -250,13 +250,13 @@ def test_empty_choice_stops_brief(sb, answer):
 @pytest.mark.parametrize(
     ("answer", "shown"),
     [
-        ("**default:** x", "x (no reason given)"),
-        ("**default**: ٢", "٢ (no reason given)"),
-        ("default : 待機, because usual", "待機, because usual"),
-        ("default: हिन्दी ไทย ที่", "हिन्दी ไทย ที่ (no reason given)"),
-        ("default: a\u034f\ufe0f\u200bb\x1bc", "a b c (no reason given)"),
-        ("default: because.py", "because.py (no reason given)"),
-        ("default: /", "/ (no reason given)"),
+        ("default: x, because cheap", "x, because cheap"),
+        ("default: ٢, because cheap", "٢, because cheap"),
+        ("default: 待機, because usual", "待機, because usual"),
+        ("default: हिन्दी ไทย ที่, because cheap", "हिन्दी ไทย ที่, because cheap"),
+        ("default: a\u034f\ufe0f\u200bb\x1bc, because cheap", "a b c, because cheap"),
+        ("default: because.py, because cheap", "because.py, because cheap"),
+        ("default: /, because cheap", "/, because cheap"),
         *[
             (f"default: {choice}, because cheap", f"{choice}, because cheap")
             for choice in (
@@ -268,7 +268,7 @@ def test_empty_choice_stops_brief(sb, answer):
                 "none of the two, keep the old one",
             )
         ],
-        ("default: 0", "0 (no reason given)"),
+        ("default: 0, because cheap", "0, because cheap"),
         ("default: **on**, because cheap", "**on**, because cheap"),
     ],
 )
@@ -692,6 +692,13 @@ def test_shared_answer_table(prefix, choices, answered):
         ):
             wrong.append(choice)
     assert not wrong, wrong
+    if not answered:
+        for choice in choices:
+            answer = (
+                f"default: {choice}, because cheap" if prefix else f"user: {choice}"
+            )
+            text = f"Q: Which?\nA: {answer}"
+            assert not loop.question_entries(text, forms=True)[0]["answered"], answer
 
 
 @pytest.mark.parametrize("prefix", ["", "default: "])
@@ -738,3 +745,6 @@ def test_explicit_choices_with_reasons(prefix):
         ]
     ]
     assert not wrong, wrong
+    for choice in choices:
+        text = f"Q: Which?\nA: {prefix or 'user: '}{choice}, because cheap"
+        assert loop.question_entries(text, forms=True)[0]["answered"], choice

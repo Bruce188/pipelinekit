@@ -11,7 +11,10 @@ For an install outside `~/.claude`, use the path to `loop.py` from the Commands 
 
 ## Questions before a read
 
-In `questions.md`, both `A:` and `A: default:` leave the question open when the
+In `questions.md`, leave an open `Q:` alone. In new loops only
+`A: user: <reply>` and `A: default: <choice>, because <reason>` answer it.
+A build uses its plan loop's form. Older loops still accept plain answers.
+Both forms leave the question open when the
 answer means the decision is still pending. For example, `T.B.A.`, `not sure`
 and `undecided for now` stop the brief. The whole choice matters. `I am not sure`,
 `to be discussed` and `unknown at this time` leave the question open.

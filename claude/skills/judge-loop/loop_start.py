@@ -912,6 +912,7 @@ def judged_plan(ctx, name):
         plan.read("questions.md"),
         plan.read("settled.md"),
         inherited,
+        st.get("answer_forms", False),
     )
 
 
@@ -1049,6 +1050,7 @@ def cmd_start(args):
         token_budget={"limit": fit["limit"], "input": fit["input"]},
         switches=list(switches.values()),
         agents=args.agents,
+        answer_forms=plan[6] if plan else True,
         plan_loop={"name": args.plan_loop, "sha256": plan[2]} if plan else {},
         notes=[{"round": 0, "action": "rejudge", "text": rejudge}] if rejudge else [],
         sweep=loop_sweep.new_sweep(args.no_sweep, args.sweep_share),

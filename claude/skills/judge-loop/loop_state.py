@@ -787,6 +787,7 @@ def state_ok(st, kind, name, git):
         sha_or_empty(st["commit"]) and sha_or_empty(st["base_sha"], not build),
         not build or st["branch"],
         is_type(st.get("final", False), bool),
+        is_type(st.get("answer_forms", False), bool),
         skip_ok(st),
         tier3_ok(st.get("tier3", {})),
     ]
