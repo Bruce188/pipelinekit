@@ -80,6 +80,10 @@ Edit the copy in `~/.claude/config/` to change it for your machine. The installe
 | `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts, which skips `pre-commit`: the same never-stage list (through `bash-guard.py pre-merge-commit`), the same `gitleaks` scan of what the merge brings in, with the same `PIPELINEKIT_ALLOW_SECRET=1` override for one merge, and the same [file size limit](#file-size-limit) on the merged files. A refused merge is left unfinished. `git merge --no-verify` skips it, as `git commit --no-verify` skips `pre-commit` |
 | `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
 
+On a merge, including one finished with `git commit`, gitleaks checks both the staged changes and incoming commits on no remote-tracking branch. If Git cannot name the commits, the hook warns and checks the staged changes. Remove any secret from the branch's history before merging again.
+
+Both hooks use `HEAD`'s `.gitleaks.toml` and `.gitleaksignore` for merges, except for files merged unchanged from an [origin base](file-size.html#how-merges-count-existing-files). An ordinary commit uses the working tree. A user-set `GITLEAKS_CONFIG` still takes precedence.
+
 Both secret scans request a plain staged diff with standard prefixes and Git's default large-file threshold. Other command-line settings stay in effect. On Git 2.43 and later the scans use an empty tree for attributes, so a repository's `.gitattributes` cannot hide text by marking a file binary or selecting a text converter. Git still skips binary content and honors local attributes in `.git/info/attributes`.
 
 A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
@@ -151,6 +155,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `commit-msg.check-failed` | `commit-msg` | error | The message could not be checked, because `python3` is missing or failed; the commit is refused. Nothing is logged without `python3` |
 | `pre-commit.never-stage` | `pre-commit`, `pre-merge-commit` | block | The commit, or a merge without conflicts, adds or changes a path on the never-stage list, however it was staged |
 | `pre-commit.never-stage-failed` | `pre-commit`, `pre-merge-commit` | error | The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked |
+| `pre-commit.missing` | `pre-merge-commit` | error | The kit's shared `pre-commit` hook is missing or unreadable, so the merge is refused |
 | `pre-commit.secret` | `pre-commit`, `pre-merge-commit` | block | gitleaks found a secret in the staged changes or in what a merge brings in |
 | `pre-commit.gitleaks-failed` | `pre-commit`, `pre-merge-commit` | error | gitleaks itself failed |
 | `pre-commit.allow-secret` | `pre-commit`, `pre-merge-commit` | override | `PIPELINEKIT_ALLOW_SECRET=1` let a finding or a failed scan through. A clean scan logs nothing |

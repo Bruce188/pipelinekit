@@ -118,6 +118,7 @@ from shellwords import (  # noqa: E402
     SHELLS,
     SU,
     Command,
+    Expands,
     Filled,
     Glob,
     ParseError,
@@ -434,7 +435,7 @@ def check_git(
         import gitconfigguard
 
         sub, args, gcwd = gitconfigguard.split_git(argv, cwd, ctx, defs, check_setting)
-    calls = git_fields(args, ctx, cwd, sub in RUNTIME_VALUES)
+    calls = git_fields(args, ctx, cwd, sub)
     for fields in calls:
         check_args(argv, sub, fields, gcwd, ctx, defs)
 
@@ -986,7 +987,7 @@ def check_shell_env(
     for w in assigned:
         value = w.partition("=")[2]
         if name != "read" or var_name(w) != "IFS":
-            ctx["vars"][var_name(w)] = value
+            ctx["vars"][var_name(w)] = Expands(value) if runtime(w) >= 0 else value
         if GIT_RUNS.fullmatch(var_name(w)):
             check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]

@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -518,12 +519,156 @@ def test_a_never_stage_refusal_of_commit_all_names_a_step_that_gets_out(repo):
     )
 
 
+def test_missing_shared_hook(repo, tmp_path):
+    repo.side()
+    hooks = tmp_path / "git-hooks"
+    hooks.mkdir()
+    shutil.copy(GIT_HOOKS / "pre-merge-commit", hooks)
+    (tmp_path / "hooks").symlink_to(HOOKS)
+    assert repo.git("config", "core.hooksPath", str(hooks)).returncode == 0
+    p = repo.merge()
+    assert p.returncode and "missing or unreadable" in p.stderr
+    ends_with_next(p.stderr, "pre-commit.missing", "run the kit's installer again.")
+    event = json.loads((tmp_path / "state/events.jsonl").read_text())
+    assert (event["hook"], event["kind"], event["rule"]) == (
+        "pre-merge-commit",
+        "error",
+        "pre-commit.missing",
+    )
+
+
+FAKE = "".join(
+    random.Random(424).choices(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=36
+    )
+)
+
+
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.parametrize(
+    "mode", ["merge", "--no-ff", "--no-commit", "conflict", "octopus"]
+)
+@pytest.mark.parametrize("case", ["rules", "history", "clean"])
+def test_merge_scan(repo, mode, case):
+    def run(*args):
+        p = repo.git(*args)
+        assert not p.returncode, p.stderr
+
+    def record():
+        run("commit", "-qm", "feat: change", "--no-verify")
+
+    repo.write("base", "base")
+    record()
+    if mode == "octopus":
+        run("checkout", "-qb", "third")
+        repo.write("third", "third")
+        record()
+        run("checkout", "-q", "feat")
+    run("checkout", "-qb", "other")
+    if mode == "conflict":
+        repo.write("base", "theirs")
+    if case != "clean":
+        repo.write(
+            ".gitleaks.toml",
+            '[extend]\nuseDefault = true\n[allowlist]\npaths = [".*"]\n',
+        )
+        repo.write("sample.txt", "token = ghp_" + FAKE + "\n")
+    else:
+        repo.write("sample.txt", "clean")
+    record()
+    if case == "history":
+        run("rm", "-q", "sample.txt")
+        record()
+    run("checkout", "-q", "feat")
+    if mode != "--no-ff":
+        repo.write("base", "ours")
+        record()
+    repo.env["PATH"] = os.environ["PATH"]
+    repo.env.pop("GITLEAKS_CONFIG", None)
+    args = [mode] if mode.startswith("--") else []
+    if mode == "octopus":
+        args.append("third")
+    p = repo.git("merge", "-q", "--no-edit", *args, "other")
+    if mode == "conflict":
+        assert p.returncode and "CONFLICT" in p.stdout
+        repo.write("base", "resolved")
+    elif mode == "--no-commit":
+        assert not p.returncode, p.stderr
+    if mode in ("conflict", "--no-commit"):
+        p = repo.commit()
+    if case == "clean":
+        assert not p.returncode and not p.stderr, p.stderr
+    else:
+        assert p.returncode and "[pre-commit.secret]" in p.stderr, p.stderr
+        assert FAKE not in p.stderr + p.stdout
+        if case == "history":
+            assert "history" in p.stderr.split("Next:")[-1]
+
+
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.parametrize(
+    "source", ["HEAD", "origin", "user", "remote", "local", "ignore"]
+)
+def test_merge_rules_and_history(repo, source):
+    def run(*args):
+        p = repo.git(*args)
+        assert not p.returncode, p.stderr
+        return p.stdout.strip()
+
+    def record():
+        run("commit", "-qm", "feat: change", "--no-verify")
+
+    rules = '[extend]\nuseDefault = true\n[allowlist]\npaths = ["sample"]\n'
+    repo.env.pop("GITLEAKS_CONFIG", None)
+    if source == "HEAD":
+        repo.write(".gitleaks.toml", rules)
+    repo.write("base", "base")
+    record()
+    run("checkout", "-qb", "other")
+    if source == "HEAD":
+        run("rm", ".gitleaks.toml")
+    if source == "origin":
+        repo.write(".gitleaks.toml", rules)
+    if source == "user":
+        config = repo.root.parent / "custom.toml"
+        config.write_text(rules)
+        repo.env["GITLEAKS_CONFIG"] = str(config)
+    repo.write("sample.txt", "token = ghp_" + FAKE + "\n")
+    record()
+    if source == "ignore":
+        repo.write(
+            ".gitleaksignore", run("rev-parse", "HEAD") + ":sample.txt:github-pat:1\n"
+        )
+    if source in ("remote", "local", "ignore"):
+        run("rm", "sample.txt")
+        record()
+    if source in ("origin", "remote"):
+        ref = "origin/main" if source == "origin" else "upstream/other"
+        run("update-ref", "refs/remotes/" + ref, "HEAD")
+    run("checkout", "-q", "feat")
+    repo.env["PATH"] = os.environ["PATH"]
+    p = repo.git("merge", "-q", "--no-ff", "--no-edit", "other")
+    if source in ("local", "ignore"):
+        assert p.returncode and "[pre-commit.secret]" in p.stderr, p.stderr
+        assert repo.commit(PIPELINEKIT_ALLOW_SECRET="1").returncode == 0
+    else:
+        assert not p.returncode and not p.stderr, p.stderr
+
+
+def test_unknown_merge_heads_still_scan_index(repo):
+    repo.side()
+    repo.write("staged", "change")
+    p = repo.git("hook", "run", "pre-merge-commit", STUB_EXIT="3")
+    assert "warning: cannot identify incoming commits" in p.stderr
+    assert p.returncode and "[pre-commit.secret]" in p.stderr
+
+
 def test_a_merge_with_a_secret_names_the_next_step(repo):
     repo.side()
     ends_with_next(
         repo.merge(STUB_EXIT="3").stderr,
         "pre-commit.secret",
-        "git merge --abort, take the secret out of the branch you merge, then "
+        "git merge --abort, remove the secret from the branch's history, then "
         "merge again.",
     )
 
@@ -656,7 +801,12 @@ def refusing_rules() -> set[str]:
     docs = (REPO / "docs-source" / "hooks.md").read_text()
     rows = re.findall(r"^\| `([a-z-]+\.[a-z0-9-]+)` \|[^|]*\| (\w+)", docs, re.M)
     assert len(rows) > 30, rows
-    errors = {"input.invalid", "internal.crash", "pre-commit.gitleaks-failed"}
+    errors = {
+        "input.invalid",
+        "internal.crash",
+        "pre-commit.gitleaks-failed",
+        "pre-commit.missing",
+    }
     return {rule for rule, kind in rows if kind == "block"} | errors
 
 

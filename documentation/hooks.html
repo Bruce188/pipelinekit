@@ -748,6 +748,8 @@ footer {
 </tr>
 </tbody>
 </table>
+<p>On a merge, including one finished with <code>git commit</code>, gitleaks checks both the staged changes and incoming commits on no remote-tracking branch. If Git cannot name the commits, the hook warns and checks the staged changes. Remove any secret from the branch's history before merging again.</p>
+<p>Both hooks use <code>HEAD</code>'s <code>.gitleaks.toml</code> and <code>.gitleaksignore</code> for merges, except for files merged unchanged from an <a href="file-size.html#how-merges-count-existing-files">origin base</a>. An ordinary commit uses the working tree. A user-set <code>GITLEAKS_CONFIG</code> still takes precedence.</p>
 <p>Both secret scans request a plain staged diff with standard prefixes and Git's default large-file threshold. Other command-line settings stay in effect. On Git 2.43 and later the scans use an empty tree for attributes, so a repository's <code>.gitattributes</code> cannot hide text by marking a file binary or selecting a text converter. Git still skips binary content and honors local attributes in <code>.git/info/attributes</code>.</p>
 <p>A repo with its own local <code>core.hooksPath</code> (husky, the pre-commit framework, or a manual setting) bypasses these. Run <code>git config --show-origin core.hooksPath</code> inside it to check.</p>
 <h3 id="file-size-limit">File size limit</h3>
@@ -1057,6 +1059,12 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
 <td>The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked</td>
+</tr>
+<tr>
+<td><code>pre-commit.missing</code></td>
+<td><code>pre-merge-commit</code></td>
+<td>error</td>
+<td>The kit's shared <code>pre-commit</code> hook is missing or unreadable, so the merge is refused</td>
 </tr>
 <tr>
 <td><code>pre-commit.secret</code></td>

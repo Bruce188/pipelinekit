@@ -10,15 +10,13 @@ import os
 import re
 from collections.abc import Callable
 
-from shellrun import config_args, resolve_path, split_words
+from shellrun import config_args, resolve_path, split_words, with_args
 from shellwords import (
     CONFIG_READS,
     CONFIG_WRITES,
     UNCLOSED,
     ParseError,
-    joined,
     pipelines,
-    rejoin,
     runtime,
     skips_hooks,
 )
@@ -256,8 +254,8 @@ def check_alias(
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
-            walk(pipelines(text), cwd, ctx, text)
+            text = value.lstrip()[1:]
+            walk(with_args(text, [sub, *args], {}), cwd, ctx, text)
             return
         try:
             words = split_words(value)
