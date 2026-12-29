@@ -657,7 +657,7 @@ def update_items(st, role, result, n):
 
     moves = {}
     origins = {}
-    seen = set(entries)
+    seen = set(entries) | keep
     # Reserve the judge's exact ids, even when two of them swap problems.
     for key, entry in entries.items():
         old = index.get(key)
@@ -699,8 +699,12 @@ def update_items(st, role, result, n):
         record_counted(st, role, key, entry, n)
         if key in index and ("refused" in index[key] or key in groups):
             strengthen(items[key], index[key])
+    # Every survivor can repeat a counted entry, including an omitted or
+    # displaced item on a partial read. Keep distinct ids in the answer apart.
     for key, old in index.items():
-        if key in entries or ("refused" not in old and key not in groups):
+        if key in entries:
+            continue
+        if key not in seen and key not in groups and "refused" not in old:
             continue
         owner = key.partition(":")[0]
         identities = {problem_identity(owner, old)}
@@ -731,7 +735,6 @@ def update_items(st, role, result, n):
             hold(st, refusal, held, key)
         seen.add(key)
     if result:
-        seen.update(keep)
         for key, item in items.items():
             if key.partition(":")[0] in covers(role) and key not in seen:
                 item["open"] = False
