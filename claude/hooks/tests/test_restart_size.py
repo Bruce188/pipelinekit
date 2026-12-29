@@ -7,6 +7,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_fresh_session import (
@@ -351,7 +352,7 @@ def test_the_template_says_what_a_summary_keeps():
 @pytest.mark.parametrize(
     "first", [compacted(160_000), compacted(40_000) + compacted(50_000)]
 )
-def test_roomier_restarts_do_not_hide_the_warning(home, tmp_path, first):
+def test_roomier_restarts_supersede_the_warning(home, tmp_path, first):
     path = transcript(
         tmp_path,
         prompt("p"),
@@ -359,7 +360,6 @@ def test_roomier_restarts_do_not_hide_the_warning(home, tmp_path, first):
         *compacted(30_000, at=None),
         *compacted(20_000, at=None),
     )
-    assert "more room" in run(home, path)["systemMessage"]
     assert run(home, path) is None
 
 
@@ -376,12 +376,11 @@ def test_lost_state_never_repeats_the_question(home, tmp_path, damage):
     assert "decision" not in run(home, path)
 
 
-def test_failed_write_still_shows_just_the_line(home, tmp_path):
+def test_failed_write_stays_quiet(home, tmp_path):
     path = transcript(tmp_path, *compacted(160_000))
     (tmp_path / "state/fresh-session/s1.json").mkdir(parents=True)
     for _ in range(2):
-        out = run(home, path)
-        assert "160k" in out["systemMessage"] and "decision" not in out
+        assert run(home, path) is None
 
 
 BAD = [None, "3", -1, True, 10**400, [{}], {"nested": 2}, 1.5]
@@ -552,3 +551,80 @@ def test_invalid_fields_never_invent_sizes(tmp_path):
                         assert one["restart"] in (0, 150_000)
                         assert all(0 < count <= 11 for count in one["parts"].values())
                 record[key] = original
+
+
+@pytest.mark.parametrize("damage", ["oversized", "cut", "invalid"])
+def test_unreadable_first_call_ends_the_search(home, tmp_path, damage):
+    path = transcript(tmp_path, boundary(), summary())
+    raw = json.dumps(call(80_000))
+    if damage == "oversized":
+        raw = json.dumps(dict(call(80_000), padding="x" * reader.LINE_CAP))
+    elif damage == "cut":
+        raw = raw[:40]
+    else:
+        raw = "{broken}"
+    with path.open("a") as fh:
+        fh.write(raw + "\n")
+    append(path, call(160_000))
+    assert read(path)[0]["restart"] == 0
+    assert "restarted" not in (run(home, path) or {}).get("systemMessage", "")
+
+
+def test_unfinished_restart_suppresses_older_warning(home, tmp_path):
+    path = transcript(tmp_path, *compacted(160_000), boundary(), summary())
+    assert run(home, path) is None
+
+
+def context_report(tmp_path, *rows):
+    kit = HOOKS.parent / "skills/kit"
+    sys.path.insert(0, str(kit))
+    try:
+        import check_context
+    finally:
+        sys.path.pop(0)
+    folder = tmp_path / "projects/project"
+    folder.mkdir(parents=True)
+    transcript(folder, boundary(), *rows, call(80_000))
+    lines = []
+    report = SimpleNamespace(
+        home=str(tmp_path),
+        path=lambda name: str(HOOKS.parent / name),
+        add=lambda section, level, text: lines.append(text),
+    )
+    check_context.check(report, ["project"])
+    return lines[-1]
+
+
+@pytest.mark.parametrize("field", ["input_schema", "inputSchema"])
+@pytest.mark.parametrize("snapshot", [True, False])
+def test_schema_counts_once_from_either_source(tmp_path, field, snapshot):
+    schema = {"type": "object", "description": "é" * 3000}
+    tool = {"name": "Read", "description": "x" * 1500}
+    full = {**tool, field: schema}
+    rows = [
+        attached("prompt_snapshot", tools=[full if snapshot else tool]),
+        attached("deferred_tools_delta", addedLines=[tool if snapshot else full]),
+    ]
+    total = 1500 + len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+    line = context_report(tmp_path, *rows)
+    assert f"tool definitions {total:,}" in line
+    assert "descriptions only" not in line and "é" not in line
+
+
+def test_descriptions_only_are_labelled(tmp_path):
+    tool = {"name": "Read", "description": "x" * 1500}
+    line = context_report(tmp_path, attached("prompt_snapshot", tools=[tool]))
+    assert "tool definitions 1,500 (descriptions only)" in line
+
+
+def test_docs_describe_tool_sources_and_failed_writes():
+    docs = HOOKS.parents[1] / "docs-source"
+    context = (docs / "self-check.md").read_text()
+    assert "prompt snapshots" in context and "input schemas" in context
+    assert "cannot save its state, it stays silent" in (docs / "hooks.md").read_text()
+
+
+def test_mixed_tool_coverage_distinguishes_bare_names(tmp_path):
+    tools = [{"name": "Read", "description": "abc"}, "Write"]
+    line = context_report(tmp_path, attached("prompt_snapshot", tools=tools))
+    assert "tool definitions 8 (descriptions and names only)" in line

@@ -75,7 +75,12 @@ def check(c, folders: list[str]) -> None:
     parts = found[-1]["parts"] if found else {}
     if parts:
         largest = sorted(parts.items(), key=lambda kv: (-kv[1], kv[0]))[:LARGEST]
-        shown = ", ".join(f"{name} {count:,}" for name, count in largest)
+        note = found[-1]["tool_note"]
+        shown = ", ".join(
+            f"{name} {count:,}"
+            + (f" ({note})" if name == "tool definitions" and note else "")
+            for name, count in largest
+        )
         c.add(
             "context",
             "info",
