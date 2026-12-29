@@ -123,6 +123,7 @@ from astra_git import (  # noqa: E402
     unchecked,
     under,
     unsure,
+    write_astra,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
@@ -249,7 +250,8 @@ def secure(
     # .githooks/ goes through the dot paths' patch first, unless it is where
     # git itself looks.
     skip = "" if local in roots else local
-    changed, acted, why = disarm(before, roots, dotgit, skip)
+    links: dict = {}
+    changed, acted, why = disarm(before, roots, dotgit, skip, links)
     if isinstance(m.get("codex_cfg"), dict) and m.get("codex_home"):
         line, config = configs_changed(m["codex_cfg"], m["codex_home"], who)
         refusals += [line] if line else []
@@ -272,7 +274,7 @@ def secure(
             },
         }
         fresh = pin.get("incomplete", set()).difference(known)
-    _, also, why_not = disarm(before, roots, dotgit)
+    _, also, why_not = disarm(before, roots, dotgit, links=links)
     after = snapshot(roots)
     hooks = active_hooks(before, after, roots, {**why, **why_not})
     # Git cannot put empty folders in the held patch. Name new subtrees
@@ -302,6 +304,18 @@ def secure(
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
+    if links:
+        targets = [f"{os.path.relpath(p, wt)} -> {t}" for p, t in links.items()]
+        note = "astra: disarmed hook links: " + show_paths(targets)
+        if len(links) > 5:
+            name = f"hook-links-{time.time_ns()}.txt"
+            try:
+                data = "".join(display(t) + "\n" for t in targets)
+                write_astra(wt, name, data.encode())
+                note += f"; full list in .astra/{name}"
+            except OSError as e:
+                note += f"; cannot save full list ({e.strerror})"
+        lines.append(note)
     if hooks:
         for path in hooks:
             if os.path.relpath(path, wt) in pin.get("blocked", {}):

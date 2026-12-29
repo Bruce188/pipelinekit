@@ -283,3 +283,25 @@ def test_mixed_replacements(box, seed):  # noqa: F811
         (box["tmp"] / name[-1]).rename(wt / name[-1])
     assert run(box, "status")[0] == 0
     private(box, out)
+
+
+@pytest.mark.parametrize("count", [1, 6, 1500])
+def test_hook_targets(box, count):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "scripts")
+    script = f"""
+os.mkdir("scripts")
+for i in range({count}):
+    os.symlink(f"target-{{i}}", f"scripts/h{{i}}")
+"""
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and "scripts/h0 -> target-0" in out, out
+    assert len(out.encode()) < 4096 and not list((wt / "scripts").iterdir())
+    if count > 5:
+        (record,) = (wt / ".astra").glob("hook-links-*.txt")
+        assert record.name in out
+        expected = {f"scripts/h{i} -> target-{i}" for i in range(count)}
+        assert set(record.read_text().splitlines()) == expected
+        assert run(box, "status")[0] == 0
+        assert build(box, FAKE_SCRIPT='write("next.txt", "next")')[0] == 0
+        assert set(record.read_text().splitlines()) == expected
