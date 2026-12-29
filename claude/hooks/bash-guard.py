@@ -813,13 +813,12 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
             step="use git config <key> <value> for the one setting instead of "
             "the editor.",
         )
-    if "rename-section" in opts and any(
-        runtime(p) >= 0
-        or p.lower().split(".")[0] in {"alias", "core", "include", "includeif"}
-        for p in positional
+    if "rename-section" in opts and not all(
+        p.lower().startswith("branch.") for p in positional
     ):
         raise Block(
-            "renaming this section can change hooks or aliases", "git.config-indirect"
+            "renaming this section can turn one setting into another",
+            "git.config-indirect",
         )
     if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
         return

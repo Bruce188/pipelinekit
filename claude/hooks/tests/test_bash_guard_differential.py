@@ -217,10 +217,13 @@ def test_environment_and_renames(verdict):
     for mode in ("rename-section", "--rename-section"):
         cmd = f"git config {mode}"
         assert verdict(f"{cmd} branch.a branch.b") == "allow"
-        for name in ("alias", "CORE", "include", "includeIf.gitdir:x", "$section"):
-            for pair in (f"{name} foo", f"foo {name}"):
+        for name in ("alias", "CORE", "include", "pager", "credential", "$section"):
+            for pair in (f"{name} branch.a", f"branch.a {name}"):
                 assert verdict(f"{cmd} {pair}") == "git.config-indirect"
-    assert verdict("git config --global --rename-section a b") == "git.config-global"
+    assert (
+        verdict("git config --global --rename-section branch.a branch.b")
+        == "git.config-global"
+    )
 
 
 def test_substitution_boundaries(verdict):
