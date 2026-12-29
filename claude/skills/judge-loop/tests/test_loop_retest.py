@@ -302,17 +302,21 @@ def test_required_answer_parts(sb):
     assert sb.run("brief").code == 0
 
 
-def test_reused_counted_ids_do_not_duplicate_a_hold():
-    """Reword either counted id while holds move between the same two files."""
+@pytest.mark.parametrize("moved", [False, True])
+def test_reused_counted_ids_do_not_duplicate_a_hold(moved):
+    """Reword either counted id while holds move between the same two files, and
+    when moved between two lines of one: then two ids may stay two items, and no
+    finding of the round is lost."""
     rng = random.Random(5506)
     for _ in range(500):
         st = state("general")
+        lines = [1, 2] if moved else [rng.choice([1, 2])]
 
-        def finding(name):
+        def finding(name, lines=lines):
             return item(
                 name,
                 problem=rng.choice(["one", "two"]),
-                evidence=rng.choice(["a.py:1", "b.py:2", "a.py:2"]),
+                evidence=rng.choice(["b.py:2", *(f"a.py:{i}" for i in lines)]),
                 kind="blocking",
                 label="blocker",
                 about="other",
@@ -340,6 +344,16 @@ def test_reused_counted_ids_do_not_duplicate_a_hold():
             loop.hold_items(st, n, before)
             st["rounds"].append(dict(n=n))
             active = [v for v in st["items"].values() if v["open"]]
+            if moved:
+                kept = {
+                    (t["problem"], t["evidence"].split(":")[0])
+                    for v in active
+                    for t in loop.item_texts(v)
+                }
+                held = [h for r in st["refused"] if r["round"] == n for h in r["items"]]
+                for v in raised + held:
+                    assert (v["problem"], v["evidence"].split(":")[0]) in kept
+                continue
             problems = [(v["problem"], v["evidence"].split(":")[0]) for v in active]
             for v, problem in zip(active, problems, strict=True):
                 if "refused" in v:

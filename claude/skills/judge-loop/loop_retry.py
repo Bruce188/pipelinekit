@@ -504,9 +504,20 @@ def match_of(role, entry, item, same_id, exact):
 
 
 def problem_key(
-    items, role, entry, shown, claimed, *, correcting=False, still=False, exact=False
+    items,
+    role,
+    entry,
+    shown,
+    claimed,
+    *,
+    given=(),
+    correcting=False,
+    still=False,
+    exact=False,
 ):
-    """Match one finding, using each destination at most once per answer."""
+    """Match one finding, using each destination at most once per answer.
+
+    given: (key, the id a refused answer gave it) of each held item."""
     if "key" in entry:
         return entry["key"]
     name = entry["id"].rpartition(":")[-1]
@@ -517,7 +528,7 @@ def problem_key(
         if key in claimed or key.partition(":")[0] != role:
             continue
         # A closed item that no brief named keeps its id only at its own line.
-        same_id = key == preferred and (
+        same_id = (key == preferred or (key, preferred) in given) and (
             key in shown or effective_open(item) or bool(item.get("settled"))
         )
         if rank := match_of(role, entry, item, same_id, exact):
@@ -738,7 +749,7 @@ def ambiguous_holds(items, groups, shown, n, entries):
     }
 
 
-def refusal_key(items, groups, held, shown, claimed):
+def refusal_key(items, groups, held, shown, claimed, given):
     """Follow this round's assigned keys, even when the original id was taken."""
     if "key" in held:
         return held["key"]
@@ -770,7 +781,7 @@ def refusal_key(items, groups, held, shown, claimed):
         if len(found) == 1:
             return next(iter(found))
     unavailable = claimed | conflicts | compatible
-    return problem_key(items, owner, held, shown, unavailable, exact=True)
+    return problem_key(items, owner, held, shown, unavailable, given=given, exact=True)
 
 
 def update_items(st, role, result, n):
@@ -794,13 +805,19 @@ def update_items(st, role, result, n):
     # Install each refusal before matching the next answer. Previously gathered
     # findings already have a key, possibly settled since their arrival.
     groups = {}
+    given = {
+        (held["key"], f"{held['role']}:{held['id']}")
+        for refusal in st.get("refused", [])
+        for held in refusal["items"]
+        if "key" in held
+    }
     for refusal in st.get("refused", []):
         if refusal["round"] != n or refusal["judge"] != role:
             continue
         claimed = set()
         for held in refusal["items"]:
             owner = held["role"]
-            key = refusal_key(items, groups, held, shown, claimed)
+            key = refusal_key(items, groups, held, shown, claimed, given)
             # New holds take suffixes in report order around counted ids.
             if key not in items and key in entries:
                 candidate = dict(held, open=True, settled={}, refused=refusal["answer"])
@@ -819,6 +836,7 @@ def update_items(st, role, result, n):
             claimed.add(key)
             groups.setdefault(key, []).append((refusal, held))
             hold(st, refusal, held, key)
+            given.add((key, f"{owner}:{held['id']}"))
     if not result:
         return {}
 
@@ -847,6 +865,7 @@ def update_items(st, role, result, n):
             entry,
             unambiguous,
             claimed,
+            given=given,
             correcting=True,
             still=entry["id"] in result.get("still_open", ()),
             exact=partial,
