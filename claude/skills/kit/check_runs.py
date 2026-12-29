@@ -241,10 +241,10 @@ def same_matcher(one: object, other: object) -> bool:
     return set(one.split("|")) == set(other.split("|"))
 
 
-def kept_args(hook: object, script: str) -> bool:
+def kept_args(hook: object, script: str, args: list[str]) -> bool:
     """True for an entry whose command would run the script in a shell, but
     that has "args", so Claude Code looks for a program of that whole name."""
     if not isinstance(hook, dict) or "args" not in hook:
         return False
     line = {k: v for k, v in hook.items() if k != "args"}
-    return runs(line, script, []) != ""
+    return runs(line, script, args) == "runs"

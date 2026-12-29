@@ -58,3 +58,22 @@ class Edits(unittest.TestCase):
                     (result.returncode, result.stdout), (23, "input:git git\n"), line
                 )
         self.assertGreater(healthy, 10)
+
+    def report(self, hooks, quick=True):
+        c = core.Check(str(self.root), quick)
+        group = {"matcher": "Bash", "hooks": hooks}
+        c.settings = {"hooks": {"PreToolUse": [group]}}
+        expected = {
+            "event": "PreToolUse",
+            "matcher": "Bash",
+            "command": str(self.script),
+            "args": ["git", "git"],
+        }
+        core.drift_settings(c, {"hooks": [expected]})
+        return c.items
+
+    def test_sibling_is_not_a_repair_target(self):
+        other = {"type": "command", "command": str(self.script), "args": ["merge"]}
+        self.assertEqual(self.report([other])[0]["fix"], core.REPAIR_FIX)
+        edited = dict(other, command=self.command, args=["git", "git"])
+        self.assertEqual(self.report([other, edited])[0]["fix"], core.KEPT_ARGS_FIX)

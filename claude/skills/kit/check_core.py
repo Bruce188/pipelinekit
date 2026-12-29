@@ -466,7 +466,7 @@ def edited_entry(c: Check, e: dict) -> str:
         if check_runs.same_matcher(g.get("matcher", ""), e.get("matcher") or ""):
             for h in as_list(g.get("hooks")):
                 found.add(check_runs.runs(h, script, args))
-                if check_runs.kept_args(h, script):
+                if check_runs.kept_args(h, script, args):
                     found.add("args")
     return next((how for how in ("runs", "around", "args") if how in found), "")
 
@@ -535,7 +535,7 @@ def drift_settings(c: Check, kit: dict) -> None:
             "fail",
             f"settings.json: kit hook no longer wired: "
             f"{event} {matcher} -> {' '.join([name, *args])}",
-            fix=KEPT_ARGS_FIX if how == "args" else "",
+            fix=KEPT_ARGS_FIX if how == "args" else REPAIR_FIX,
         )
     for (how, label), n in edited.items():
         drift_edited(c, how, label, n)
