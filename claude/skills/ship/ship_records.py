@@ -48,6 +48,7 @@ NOTES = {
 LIMITS = {MANIFEST: 64 * 1024, STATE: MAX_STATE, TESTED: MAX_TEXT_FILE}
 NAMES = (MANIFEST, STATE, TESTED, COMBINED, *NOTES)
 STAMP = "imported"
+ORIGIN = "refs/remotes/origin/"
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?")
 WHEN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 MADE_IN = ("a cloud session", "another machine")
@@ -230,16 +231,24 @@ def local_combined(repo, commit):
 
 def fixed_texts(repo, st, combined=None):
     """What a record names that is public on GitHub and must stay letter by letter."""
-    found = {repo.branch, slug(repo.branch)}
-    if st:
-        found |= {v for k in ("base", "base_ref", "name") for v in [st.get(k)] if v}
-        plan = st.get("plan_loop") or {}
-        found |= {plan["name"]} if isinstance(plan.get("name"), str) else set()
-        for entry in (st.get("stack") or {}).get("prs") or []:
-            found.add(entry.get("branch"))
+    found = {repo.branch, slug(repo.branch), *texts_kept(st or {})}
     if combined:
         found |= {combined["release"], *(p.get("head") for p in combined["prs"])}
     return found
+
+
+def outward(st, hider, fixed):
+    """A loop state as it may leave this computer. The name of a remote and that of
+    a plan loop are this computer's own. One that says something private is
+    replaced by a plain one, since loop.py refuses a name with marks in it."""
+    kept = {k: v for k, v in st.items() if k != STAMP}
+    ref, plan = st.get("base_ref"), st.get("plan_loop")
+    if isinstance(ref, str) and ref not in fixed and hider.hide(ref) != ref:
+        kept["base_ref"] = f"{ORIGIN}{st.get('base')}"
+    name = plan.get("name") if isinstance(plan, dict) else None
+    if isinstance(name, str) and name not in fixed and hider.hide(name) != name:
+        kept["plan_loop"] = {**plan, "name": "plan"}
+    return hider.walk(kept, fixed, path=STATE)
 
 
 def pack(repo, hider, identity, base, account, now, cloud):
@@ -252,10 +261,7 @@ def pack(repo, hider, identity, base, account, now, cloud):
     if st is not None:
         check_loop(st, repo.branch)
         fixed = fixed_texts(repo, st)
-        hidden = hider.walk(
-            {k: v for k, v in st.items() if k != STAMP}, fixed, path=STATE
-        )
-        files[STATE] = dump(hidden)
+        files[STATE] = dump(outward(st, hider, fixed))
         check_loop(parse(files[STATE], "the judge loop's record"), repo.branch)
         folder = loop_folder(repo)
         for name, rel in NOTES.items():
@@ -397,13 +403,15 @@ def unpack(files, identity, branch):
 
 def bare(st, hider):
     """A local state as its export would hold it, to compare the two."""
-    return hider.walk({k: v for k, v in st.items() if k != STAMP}, set(texts_kept(st)))
+    return outward(st, hider, set(texts_kept(st)))
 
 
 def texts_kept(st):
-    for key in ("branch", "name", "base", "base_ref"):
+    for key in ("branch", "name", "base"):
         if isinstance(st.get(key), str):
             yield st[key]
+    if isinstance(st.get("base"), str):
+        yield from (f"refs/heads/{st['base']}", f"{ORIGIN}{st['base']}")
     for entry in (st.get("stack") or {}).get("prs") or []:
         if isinstance(entry, dict) and isinstance(entry.get("branch"), str):
             yield entry["branch"]
