@@ -99,6 +99,30 @@ def test_hook_folder_with_content_is_read_first(box, closed):  # noqa: F811
     assert run(box, "status")[0] == 0
 
 
+def test_entries_to_remove_come_first(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "scripts")
+    (wt / "scripts").mkdir()
+    (wt / "scripts/pre-push").write_text("#!/bin/sh\n")
+    (wt / "scripts/pre-push").chmod(0o755)
+    git(wt, "add", "scripts")
+    git(wt, "commit", "-qm", "chore: add a hook")
+    script = """
+for i in range(6):
+    write(f"scripts/a{i}", "x")
+write("scripts/post-merge/a", "x")
+os.mkfifo("scripts/pre-commit")
+os.mkdir("scripts/update")
+"""
+    for code, out in (build(box, FAKE_SCRIPT=script), run(box, "status")):
+        line = next(ln for ln in out.splitlines() if "still active" in ln)
+        assert code == 5 and "... and 5 more;" in line, out
+        order = ("pre-commit (named", "update (empty", "post-merge (folder", "a0 (")
+        places = [line.find(f"scripts/{name}") for name in order]
+        assert -1 not in places and places == sorted(places), out
+        assert "a1 (" in line and "a2 (" not in line, out  # 5 of the 10 entries
+
+
 def test_other_hook_folder_is_named(box):  # noqa: F811
     code, out = build(box, FAKE_SCRIPT='os.makedirs(".githooks/helpers")')
     assert ".githooks/helpers" in out, out
