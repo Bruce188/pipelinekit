@@ -112,6 +112,7 @@ from astra_git import (  # noqa: E402
     ignored,
     ignored_state,
     pinned,
+    scan_notes,
     show_paths,
     snapshot,
     steering,
@@ -351,16 +352,18 @@ def leftover(start: str) -> str | None:
             continue
         pin: dict = {}
         line, rest, lines, _ = secure(path, m, "a stopped run", pin)
+        scan_notes(pin)
         if pin.get("incomplete"):
-            lines.extend(sorted(pin["incomplete"]))
+            warnings = show_paths(sorted(pin["incomplete"]), "; ")
+            lines.append(warnings)
             line = line or (
                 "astra: incomplete worktree scan after a stopped run: "
-                + "; ".join(sorted(pin["incomplete"]))
+                + warnings
             )
         if rest:
             lines.append(
                 "astra: left uncommitted for review, changed since a stopped "
-                f"run started (by it or by you): {', '.join(rest)}"
+                f"run started (by it or by you): {show_paths(rest)}"
             )
         for ln in lines:  # stderr: status --json prints one object
             emit(ln, file=sys.stderr)
@@ -528,6 +531,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     pin, roots = pinned(wt), hook_roots(wt)
     hooks_before, files_before = snapshot(roots), dirty(wt, pin)
     if problem := unchecked(hooks_before):
+        scan_notes(pin)
         emit(f"astra: refused: {problem}")
         return 5
     pair = os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md")
@@ -552,6 +556,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     keep = tuple(dict.fromkeys(os.path.join(wt, p) for p in ro))
     outer = [st["bwrap"], *astra_mask.outer_args(wt, st["codex"], ch, keep)]
     if why := setup_fails(outer, wt):
+        scan_notes(pin)
         emit(f"fallback: Opus: {why}")
         return 3
     marker = marker_path(wt)
@@ -628,6 +633,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         limit = record_limit(limits, reset)
     emit(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
     if line := closed(wt):
+        scan_notes(pin)
         emit(line)
         return 5
     msg = os.path.join(wt, ".astra", "commit-msg")
@@ -641,6 +647,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     others = index_state(wt, pin) != index_before
     refused, rest, lines, kept = secure(marker, saw, "Codex", pin)
     ignored_after = ignored_state(wt, pin)
+    scan_notes(pin)
     odd = sorted(
         p
         for p in {*ignored_before, *ignored_after}
@@ -651,9 +658,10 @@ def cmd_run(a: argparse.Namespace) -> int:
     if odd:
         lines.append(
             "astra: Codex changed git-ignored files that no commit or diff "
-            "shows; read them before the project's checks run them: " + ", ".join(odd)
+            "shows; read them before the project's checks run them: " + show_paths(odd)
         )
-    for warning in sorted(pin.get("incomplete", ())):
+    if pin.get("incomplete"):
+        warning = show_paths(sorted(pin["incomplete"]), "; ")
         lines.append(f"astra: incomplete worktree scan: {warning}")
     for ln in lines:
         emit(ln)
@@ -685,7 +693,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         wrote = [n for n, d in zip(notes, notes_before, strict=True) if digest(n) != d]
         code = 0 if wrote else 4
         line = (
-            f"astra planned: {', '.join(wrote)}"
+            f"astra planned: {show_paths(wrote)}"
             if wrote
             else f"astra: the plan was not written: {notes[0]}"
         )
@@ -703,7 +711,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if rest and (code != 0 or a.role == "planner"):  # no later run commits them
         emit(
             "astra: left uncommitted for review, commit or discard them before "
-            f"the next run: {', '.join(rest)}"
+            f"the next run: {show_paths(rest)}"
         )
     row = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

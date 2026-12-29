@@ -28,6 +28,7 @@ from astra_git import (
     literal,
     read_msg,
     repo_hooks,
+    show_paths,
     side_index,
     steering,
     under,
@@ -94,7 +95,7 @@ def settle(
     if mine:
         lines.append(
             "astra: left uncommitted, they held edits or were git-ignored before "
-            "the run: " + ", ".join(mine)
+            "the run: " + show_paths(mine)
         )
     return [p for p in rest if p not in mine], lines, kept
 
@@ -204,7 +205,7 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
         return 4, f"astra: the git hooks refused the commit: {why[:200]}"
     sha = git_out(wt, "rev-parse", "--short", "HEAD", pin=side)
     if mine := repo_hooks(wt, side):  # they would run what Codex wrote
-        shown = ", ".join(os.path.relpath(h, wt) for h in mine)
+        shown = show_paths(os.path.relpath(h, wt) for h in mine)
         emit(
             "astra: the repository's own commit hooks were not run "
             f"({shown}); read them and the files they load, then run "
@@ -333,14 +334,14 @@ def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict
     else:
         result = "put back as it was"
     return (
-        f"astra: refused: {who} changed Codex's config ({', '.join(changed)}); "
+        f"astra: refused: {who} changed Codex's config ({show_paths(changed)}); "
         f"{result}{'; ' + saved if saved else ''}; nothing committed [{RULE_CODEX}]"
     ), left
 
 
 def reasons_of(left: dict, top: str = "") -> str:
     """Paths with why each is left: 'a (Permission denied), b'."""
-    return ", ".join(
+    return show_paths(
         (os.path.relpath(p, top) if top else p) + (f" ({w})" if w else "")
         for p, w in left.items()
     )
