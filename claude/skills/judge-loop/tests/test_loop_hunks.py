@@ -46,7 +46,13 @@ def unmoved(tmp_path, old, new):
         check=False,
     )
     assert proc.returncode == 1, proc.stderr
-    body, kept, total = loop.unmoved(proc.stdout)
+    blobs = [
+        tuple((name, side.get(name, "").encode()) for side in (old, new))
+        for name in sorted(old.keys() | new.keys())
+        if old.get(name) != new.get(name)
+    ]
+    body, kept, total, moves = loop.unmoved(proc.stdout, blobs)
+    loop.verify(proc.stdout, body, moves, blobs)
     return body.decode(), kept, total
 
 
@@ -95,12 +101,9 @@ def test_a_changed_line_inside_a_moved_block_stays(tmp_path):
         {"a.py": HEAD + ALPHA + "\n\n" + BETA, "b.py": HEAD + GAMMA},
         {"a.py": HEAD + ALPHA, "b.py": HEAD + GAMMA + "\n\n" + moved},
     )
-    assert changed(text) == [
-        "-    message_text = 'names: ' + joined_names",
-        "+    message_text = 'all names: ' + joined_names",
-    ]
-    assert kept == 2
-    assert "def beta" not in text and "print_to_screen" not in text
+    assert kept == 14
+    assert "-def beta(names):" in changed(text)
+    assert "+    message_text = 'all names: ' + joined_names" in changed(text)
     headers_hold(text)
 
 
@@ -138,7 +141,7 @@ def test_a_file_without_hunks_stays():
         b"index 0000000..1111111\n"
         b"Binary files /dev/null and b/x.bin differ\n"
     )
-    body, kept, total = loop.unmoved(patch)
+    body, kept, total, _ = loop.unmoved(patch)
     assert body == patch and (kept, total) == (0, 0)
 
 
@@ -152,7 +155,7 @@ def test_a_removed_line_that_looks_like_a_header_is_a_line():
         b"+--- new rule of the notes\n"
         b" end\n"
     )
-    body, kept, total = loop.unmoved(patch)
+    body, kept, total, _ = loop.unmoved(patch)
     assert (kept, total) == (2, 2)
     assert b"---- old rule of the notes\n" in body
 
@@ -209,7 +212,7 @@ def test_a_long_run_is_filtered_in_linear_time():
         b"+++ b/y.py\n@@ -0,0 +1,%d @@\n" % count + b"\n".join(lines) + b"\n"
     )
     start = time.monotonic()
-    _, kept, total = loop.unmoved(patch)
+    _, kept, total, _ = loop.unmoved(patch)
     assert time.monotonic() - start < 10
     assert kept == total == count
 
@@ -491,8 +494,9 @@ def test_moved_return_inside_loop(tmp_path):
     )
     edited = original.replace("    return", "        return")
     patch, kept, total = unmoved(tmp_path, {"a.py": original}, {"b.py": edited})
-    assert (kept, total) == (2, 10)
-    assert changed(patch) == ["-    return subtotal", "+        return subtotal"]
+    assert (kept, total) == (10, 10)
+    assert "-    return subtotal" in changed(patch)
+    assert "+        return subtotal" in changed(patch)
 
 
 @pytest.mark.parametrize("suffix", [" ", "\t", "\r", "\n"])
@@ -559,7 +563,7 @@ def test_opposite_indent_edits(tmp_path):
 
     old = function("first", 4) + function("second", 8)
     new = function("first", 8) + function("second", 4)
-    patch, _, total = unmoved(tmp_path, {"a": old}, {"b": new})
+    patch, _, total = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
     assert total == 24
     assert [row for row in changed(patch) if "return" in row] == [
         "-    return c",
@@ -575,17 +579,31 @@ def test_neighbours_swap_in_one_hunk(tmp_path):
         .replace("names", "items")
         .replace("message_text", "other_text")
     )
-    _, kept, total = unmoved(tmp_path, {"a": BETA + other}, {"a": other + BETA})
+    _, kept, total = unmoved(tmp_path, {"a.py": BETA + other}, {"a.py": other + BETA})
     assert (kept, total) == (0, 10)
 
 
 def test_reorder_in_move(tmp_path):
     old = ALPHA.replace("    return", "    print(values)\n    return")
     new = ALPHA.replace("    total", "    print(values)\n    total")
-    patch, _, _ = unmoved(tmp_path, {"a": old}, {"b": new})
+    patch, _, _ = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
     for sign in "+-":
         for row in old.splitlines()[1:3]:
             assert sign + row in changed(patch)
+
+
+def synthetic(raw, old, new):
+    blobs = [
+        tuple(
+            (name + ".py", "".join(row + "\n" for row in side[name]).encode())
+            for side in (old, new)
+        )
+        for name in old
+        if old[name] != new[name]
+    ]
+    body, kept, _, moves = loop.unmoved(raw.encode(), blobs)
+    loop.verify(raw.encode(), body, moves, blobs)
+    return body.decode(), kept
 
 
 def test_random_function_moves():
@@ -640,8 +658,7 @@ def test_random_function_moves():
                         old[name], new[name], name, name, n=5, lineterm=""
                     )
                 )
-        body, kept, _ = loop.unmoved(("\n".join(raw) + "\n").encode())
-        patch = body.decode()
+        patch, kept = synthetic("\n".join(raw) + "\n", old, new)
         headers_hold(patch)
         seen = set()
         for row in patch.splitlines():
@@ -652,7 +669,7 @@ def test_random_function_moves():
                 a -= bool(ac)
                 b -= bool(bc)
                 assert 0 <= a <= len(old[name]) and 0 <= b <= len(new[name])
-            elif not row.startswith(("--- ", "+++ ")):
+            elif not row.startswith(("--- ", "+++ ", "#")):
                 if row[0] != "+":
                     assert old[name][a] == row[1:]
                     if row[0] == "-":
@@ -665,8 +682,10 @@ def test_random_function_moves():
                     b += 1
         for k in edits:
             assert {("-", "a", k), ("+", dest, start + k)} <= seen, (trial, patch)
-        if not edits:
-            assert kept == (size if operation == "duplicate" else 0), (trial, patch)
+        if edits:
+            assert kept == 2 * size
+        else:
+            assert kept == (3 * size if operation == "duplicate" else 0), (trial, patch)
 
 
 def test_edited_rename_applies_and_keeps_paths_aligned(sb):
@@ -681,11 +700,11 @@ def test_edited_rename_applies_and_keeps_paths_aligned(sb):
     subprocess.run(["git", "apply", "--check"], input=hunks.whole(), check=True)
     assert [name for name, _ in hunks.blocks] == ["after.py", "tests/test_after.py"]
     assert b"rename from before.py" in hunks.blocks[0][1]
-    assert hunks.kept == 2 + 1
+    assert hunks.kept == hunks.total == 3
 
 
 def test_partial_creation_and_deletion_are_labelled(tmp_path):
-    text, _, _ = unmoved(tmp_path, {"a": ALPHA + BETA}, {"b": ALPHA + GAMMA})
+    text, _, _ = unmoved(tmp_path, {"a.py": ALPHA + BETA}, {"b.py": ALPHA + GAMMA})
     assert text.count("# Moved lines were left out") == 2
     assert "deleted file mode" in text and "new file mode" in text
     assert "@@ -4,5 +0,0 @@" in text and "@@ -0,0 +4,3 @@" in text
@@ -706,7 +725,7 @@ def test_opposite_moves_with_shared_try(tmp_path):
 
     old = function("first", 0) + function("second", 4)
     new = function("first", 4) + function("second", 0)
-    _, kept, total = unmoved(tmp_path, {"a": old}, {"b": new})
+    _, kept, total = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
     assert kept == total == 28
 
 
@@ -723,7 +742,7 @@ def test_duplicate_name_swap_beyond_context(sb):
 
 def test_decorated_class_and_method_moves(tmp_path):
     cls = "@register\nclass Example:\n    @staticmethod\n    def run():\n        pass\n"
-    _, kept, total = unmoved(tmp_path, {"a": cls}, {"b": cls})
+    _, kept, total = unmoved(tmp_path, {"a.py": cls}, {"b.py": cls})
     assert kept == 0 and total == 10
 
 
@@ -742,8 +761,8 @@ def test_statement_swap(tmp_path, size, move):
     tail = "    return result\n"
     old = head + a + b + tail
     new = head + b + a + tail
-    _, kept, total = unmoved(tmp_path, {"a": old}, {"b" if move else "a": new})
-    assert kept == (4 * size if move else total)
+    _, kept, total = unmoved(tmp_path, {"a.py": old}, {"b.py" if move else "a.py": new})
+    assert kept == total
 
 
 def test_reorder_spans_equal_middle(tmp_path):
@@ -751,15 +770,15 @@ def test_reorder_spans_equal_middle(tmp_path):
     middle = "    checkpoint()\n"
     head = "def work():\n"
     _, kept, _ = unmoved(
-        tmp_path, {"a": head + a + middle + b}, {"b": head + b + middle + a}
+        tmp_path, {"a.py": head + a + middle + b}, {"b.py": head + b + middle + a}
     )
-    assert kept == 6
+    assert kept == 8
 
 
 def test_moved_insertion_keeps_only_the_edit(tmp_path):
     edited = BETA.replace("    message_text", "    prepare()\n    message_text", 1)
-    text, _, _ = unmoved(tmp_path, {"a": BETA}, {"b": edited})
-    assert changed(text) == ["+    prepare()"]
+    text, _, _ = unmoved(tmp_path, {"a.py": BETA}, {"b.py": edited})
+    assert len(changed(text)) == 11 and "+    prepare()" in changed(text)
 
 
 def test_block_between_distant_definitions(sb):
@@ -771,7 +790,7 @@ def test_block_between_distant_definitions(sb):
     sb.write("module.py", first + second + block)
     head = sb.commit()
     hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
-    assert hunks.total == 12 and hunks.kept == 0
+    assert hunks.total == hunks.kept == 12
 
 
 @pytest.mark.parametrize(
@@ -782,8 +801,8 @@ def test_unique_ordered_blocks(tmp_path, reverse, duplicate):
     b = a if duplicate else a.replace("first", "second")
     old = a + "gone()\n" + b
     new = (b if reverse else a) + "added()\n" + (a if reverse else b)
-    _, kept, total = unmoved(tmp_path, {"a": old}, {"b": new})
-    assert kept == (total if reverse or duplicate else 2)
+    _, kept, total = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
+    assert kept == total == 22
 
 
 def test_statement_swap_with_full_context(sb):
@@ -810,7 +829,7 @@ def test_move_between_kept_files_applies(sb, edit):
     sb.write("b.py", HEAD + GAMMA + moved)
     head = sb.commit()
     hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
-    assert hunks.kept == (4 if edit else 2)
+    assert hunks.kept == (12 if edit else 2)
     sb.git("checkout", "--detach", base)
     subprocess.run(["git", "apply", "--check"], input=hunks.whole(), check=True)
 
@@ -820,19 +839,24 @@ def test_random_definition_ownership():
     coordinates, so identical lines in two functions cannot trade places."""
     import difflib
 
-    def positions(patch):
+    def positions(patch, visible=None):
         seen = set()
         for row in patch.splitlines():
             if row.startswith("diff --git "):
                 file = row[-1]
+                offset = 0
             elif row.startswith("@@"):
                 match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", row)
                 old, new = (int(x) - 1 for x in match.groups())
-            elif not row.startswith(("--- ", "+++ ")):
-                if row[0] == "-":
-                    seen.add(("-", file, old))
-                if row[0] == "+":
-                    seen.add(("+", file, new))
+            elif not row.startswith(("--- ", "+++ ", "#")):
+                # Omitted removals stay in the base as context. Omitted
+                # additions never enter the projected file.
+                if row[0] in "+-":
+                    pos = (row[0], file, old if row[0] == "-" else new)
+                    if visible is not None and pos not in visible:
+                        offset += 1 if row[0] == "-" else -1
+                    else:
+                        seen.add(pos if row[0] == "-" else ("+", file, new + offset))
                 old += row[0] != "+"
                 new += row[0] != "-"
         return seen
@@ -870,8 +894,11 @@ def test_random_definition_ownership():
                 k = rng.randrange(1, len(old))
                 new[k] += " # edited"
                 edits = [k]
-            bodies[name] = (old, new, edits)
-            expected.update(("-", "a", len(before["a"]) + k) for k in edits)
+            # Invalid indentation prevents any filtering in either file.
+            visible = op == "indent" or edits or (op == "duplicate" and n)
+            shown = range(len(old)) if visible else ()
+            bodies[name] = (old, new, shown)
+            expected.update(("-", "a", len(before["a"]) + k) for k in shown)
             before["a"].extend(old)
             if not moving and not n:
                 before["a"].extend(anchor[:12])
@@ -899,16 +926,87 @@ def test_random_definition_ownership():
                     )
                 )
         raw = "\n".join(rows) + "\n"
-        if not moving:
-            # Git shows only one half of an in-place swap.
-            expected &= positions(raw)
-        body, _, _ = loop.unmoved(raw.encode())
-        assert positions(body.decode()) == expected, (trial, op, raw, body)
+        expected = positions(raw, expected)
+        body, _ = synthetic(raw, before, after)
+        assert positions(body) == expected, (trial, op, raw, body)
 
 
 def test_block_between_unpaired_definitions(tmp_path):
     block = "".join(f"    action_{i}()\n" for i in range(6))
     old = "def retired():\n" + block
     new = "def replacement():\n" + block
-    text, _, _ = unmoved(tmp_path, {"a": old}, {"b": new})
-    assert changed(text) == ["-def retired():", "+def replacement():"]
+    text, _, _ = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
+    assert len(changed(text)) == 14
+
+
+@pytest.mark.parametrize("opposite", [False, True])
+def test_shared_calls_stay(sb, opposite):
+    def function(name, deep):
+        prefix = f"def {name}():\n" + f"    {name}_start()\n" * 10
+        if deep is None:
+            return prefix
+        return (
+            prefix
+            + ("    if ready:\n" if deep else "")
+            + "".join(
+                ("        " if deep else "    ") + f"shared_{i}()\n" for i in range(5)
+            )
+        )
+
+    other = True if opposite else None
+    sb.write("calls.py", function("one", False) + function("two", other))
+    base = sb.commit()
+    sb.write("calls.py", function("one", other) + function("two", False))
+    h = loop.Hunks(loop.Ctx(), base, sb.commit(), "full.diff")
+    assert h.kept == h.total == (22 if opposite else 10)
+
+
+@pytest.mark.parametrize("ext", ["py"])
+def test_swapped_shared_context(sb, ext):
+    def function(name):
+        return f"@wrap\ndef {name}():\n    {name}()\n    return 1\n"
+
+    a, b = map(function, ("one", "two"))
+    sb.write("swap." + ext, a + b)
+    base = sb.commit()
+    sb.write("swap." + ext, b + a)
+    h = loop.Hunks(loop.Ctx(), base, sb.commit(), "full.diff")
+    assert h.kept == 0 < h.total
+    assert b"# Moved unchanged, not shown: swap." in h.whole()
+
+
+@pytest.mark.parametrize("failure", ["drop", "false", "raise", "read", "check", "cut"])
+def test_filter_failure_preserves_raw(sb, monkeypatch, failure):
+    import loop_inputs
+
+    sb.write("a.py", "old()\n")
+    base = sb.commit()
+    sb.write("a.py", "new()\nextra()\n")
+    head = sb.commit()
+    raw = subprocess.check_output(["git", "diff", "--full-index", "-U5", base, head])
+
+    def broken(patch, blobs):
+        if failure == "drop":
+            return patch.replace(b"+extra()\n", b"").replace(b"+1,2", b"+1,1"), 2, 3, []
+        if failure == "false":
+            return patch, 3, 3, [((0, 1, 1), (0, 1, 1))]
+        raise RuntimeError
+
+    if failure == "cut":
+        monkeypatch.setattr(loop_inputs, "MAX_DIFF", len(raw) - 1)
+        raw = raw[:-1] + loop.DIFF_CUT
+    elif failure in ("read", "check"):
+
+        def fail(*args):
+            raise RuntimeError
+
+        monkeypatch.setattr(
+            loop_inputs, "context_blob" if failure == "read" else "verify", fail
+        )
+    else:
+        monkeypatch.setattr(loop_inputs, "unmoved", broken)
+    h = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    assert (
+        h.whole()
+        == b"# The full diff: full.diff\n# No moved lines were left out.\n" + raw
+    )

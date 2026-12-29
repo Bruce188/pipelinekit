@@ -10,6 +10,7 @@ import os
 import re
 
 from loop_hunks import PARTIAL, unmoved
+from loop_hunks_check import verify
 from loop_modes import *
 
 # docs-writer renders documentation/ from docs-source/: a judge reads the source,
@@ -65,7 +66,10 @@ TEST_NAME = re.compile(
     rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
 FILE_START = re.compile(
-    rb"^(?:" + re.escape(PARTIAL) + rb"\n)?(?:# )?diff --git ", re.M
+    rb"^(?:# Moved unchanged, not shown: [^\n]*\n)*(?:"
+    + re.escape(PARTIAL)
+    + rb"\n)?(?:# )?diff --git ",
+    re.M,
 )
 NAMES_SHOWN = 20
 HUNKS_HEAD = (
@@ -175,21 +179,29 @@ def kept_specs(ctx, base, head, left=None):
     return (".", *(f":(exclude,literal){name}" for name in (*pages, *others)))
 
 
-def context_blob(ctx, header, sign):
-    """Read both sides by object ID, including across renames. A creation
-    or deletion already has all its lines in the patch."""
-    for row in header:
-        hit = re.fullmatch(rb"index ([0-9a-f]+)\.\.([0-9a-f]+)(?: [0-7]+)?", row)
-        if not hit or not all(oid.strip(b"0") for oid in hit.groups()):
-            continue
-        if b"160000" in row.split() or any(
-            b"160000" in line.split() for line in header
-        ):
-            return False
-        oid = hit[1 if sign == b"-" else 2].decode()
-        data = ctx.git.capped("cat-file", "blob", oid, limit=MAX_DIFF)
-        return data if len(data) <= MAX_DIFF else False
-    return None
+def context_blob(ctx, oid):
+    if not oid.strip(b"0"):
+        return b""
+    data = ctx.git.capped("cat-file", "blob", oid.decode(), limit=MAX_DIFF)
+    if len(data) > MAX_DIFF:
+        raise ValueError("incomplete blob")
+    return data
+
+
+def file_pairs(ctx, base, head, specs, flags):
+    """Git's raw records carry both paths and blob IDs, even for pure renames."""
+    fields = iter(
+        ctx.git.run(
+            "diff", "--raw", "--no-abbrev", "-z", *flags, base, head, "--", *specs
+        ).stdout.split(b"\0")
+    )
+    for record in fields:
+        if not record:
+            break
+        _, _, old, new, status = record.split()
+        path = os.fsdecode(next(fields))
+        dest = os.fsdecode(next(fields)) if status.startswith(b"R") else path
+        yield ((path, old), (dest, new))
 
 
 class Hunks:
@@ -215,10 +227,27 @@ class Hunks:
             limit=MAX_DIFF,
         )
         self.over = len(body) > MAX_DIFF
-        patch, self.kept, self.total = unmoved(
-            body[:MAX_DIFF], lambda header, sign: context_blob(ctx, header, sign)
-        )
-        names = diff_names(ctx, base, head, specs, flags)
+        raw = body[:MAX_DIFF]
+        pairs = list(file_pairs(ctx, base, head, specs, flags))
+        names = [new[0] for _, new in pairs]
+        self.fallback = self.over
+        if not self.over:
+            try:
+                blobs = [
+                    tuple((path, context_blob(ctx, oid)) for path, oid in pair)
+                    for pair in pairs
+                ]
+                patch, self.kept, self.total, moves = unmoved(raw, blobs)
+                verify(raw, patch, moves, blobs)
+            except Exception:
+                # A review must still see the original diff on any filter failure.
+                self.fallback = True
+        if self.fallback:
+            patch = raw
+            self.kept = self.total = sum(
+                row.startswith((b"+", b"-")) and not row.startswith((b"+++ ", b"--- "))
+                for row in raw.split(b"\n")
+            )
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
         ends = [*starts[1:], len(patch)]
         self.blocks = [
@@ -229,6 +258,8 @@ class Hunks:
 
     def head(self, *notes):
         lines = [HUNKS_HEAD.format(kept=self.kept, total=self.total, full=self.full)]
+        if self.fallback:
+            lines = [f"# The full diff: {self.full}", "# No moved lines were left out."]
         if self.pages:
             names = names_text(self.pages)
             lines.append(GENERATED_LINE.format(source=DOCS_SOURCE, names=names))
