@@ -501,3 +501,68 @@ def test_live_a_real_tiny_run_reaches_the_model(tmp_path):
     assert "astra planned:" in said
     assert "astra tokens: in 0," not in said
     assert LIVE
+
+
+@pytest.fixture
+def enforce_permissions(box, monkeypatch):
+    """Even as root, make mode 000 block the runner and its git commands."""
+    if os.geteuid() == 0:
+        wrapper = box["tmp"] / "python-without-read-override"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'exec setpriv --bounding-set=-dac_override,-dac_read_search python3 "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        monkeypatch.setattr(sys, "executable", str(wrapper))
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_files_under_astra_tmp_stay_out_of_review(box):
+    wt = box["wt"]
+    script = r"""
+write(".astra/tmp/CLAUDE.md", "private", 0)
+write(".astra/tmp/locked/AGENTS.md", "hidden")
+os.chmod(os.path.join(wt, ".astra/tmp/locked"), 0)
+write(os.fsdecode(b".astra/tmp/bad-\xff"), "x")
+write(".astra/tmp/.claude/settings.json", "{}")
+write("hello.txt", "hello")
+msg("feat: add hello")
+"""
+    try:
+        code, out = build(box, mode="none", FAKE_SCRIPT=script)
+        assert code == 0, out
+        assert files_in_head(wt) == ["hello.txt"]
+        assert ".astra/tmp" not in out
+        assert not list((wt / ".astra").glob("held-*.patch"))
+    finally:
+        (wt / ".astra/tmp/locked").chmod(0o700)
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+@pytest.mark.parametrize(
+    ("step", "name"),
+    [
+        ('write("cache/CLAUDE.md", "x", 0)', "cache/CLAUDE.md"),
+        (r'write(os.fsdecode(b"cache/bad-\xff"), "x")', r"cache/bad-\xff"),
+        ('write("private.txt", "x", 0)', "private.txt"),
+        ('os.mkdir(os.path.join(wt, "locked"), 0)', "locked"),
+        (r'write(os.fsdecode(b"bad-\xff"), "x")', r"bad-\xff"),
+    ],
+)
+def test_problem_outside_astra_tmp_names_path_and_accounts_for_work(box, step, name):
+    wt = box["wt"]
+    commit_ignore(wt, "cache/\n")
+    script = 'write("hello.txt", "hello")\nmsg("feat: add hello")\n' + step
+    try:
+        code, out = build(box, mode="none", FAKE_SCRIPT=script)
+        assert "Traceback" not in out
+        assert name in out
+        if name in ("private.txt", "cache/CLAUDE.md"):
+            assert "cannot read" in out
+        if code == 0:
+            assert "hello.txt" in files_in_head(wt)
+        else:
+            assert "left uncommitted" in out and "hello.txt" in out
+    finally:
+        if name == "locked":
+            (wt / name).chmod(0o700)

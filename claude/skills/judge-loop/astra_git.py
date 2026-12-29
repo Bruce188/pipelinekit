@@ -19,6 +19,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -33,7 +34,8 @@ OWNER = "made-by-pipelinekit"  # in .astra/: the runner made the folder
 def git(cwd: str, *args: str, pin: dict | None = None, **kw):
     """git in cwd; with pin, the way git runs once Codex has run (pinned())."""
     env, flags = (pin["env"], pin["flags"]) if pin else (None, [])
-    kw.setdefault("text", True)
+    if kw.setdefault("text", True):
+        kw.setdefault("errors", "surrogateescape")
     return subprocess.run(
         ["git", *flags, *args], cwd=cwd, capture_output=True, env=env, **kw
     )
@@ -218,14 +220,17 @@ def on_disk(path: str):
     """What is at path now: a link's target, a file's hash, None if nothing."""
     try:
         st = os.lstat(path)
-    except OSError:
+        if stat.S_ISLNK(st.st_mode):
+            return ["link", os.readlink(path)]
+        if not stat.S_ISREG(st.st_mode):
+            return ["other", st.st_mode]
+        with open(path, "rb") as f:
+            return [st.st_mode, hashlib.sha256(f.read()).hexdigest()]
+    except FileNotFoundError:
         return None
-    if stat.S_ISLNK(st.st_mode):
-        return ["link", os.readlink(path)]
-    if not stat.S_ISREG(st.st_mode):
-        return ["other", st.st_mode]
-    with open(path, "rb") as f:
-        return [st.st_mode, hashlib.sha256(f.read()).hexdigest()]
+    except OSError as e:
+        print(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
+        return ["unreadable"]
 
 
 def steering(path: str) -> bool:
@@ -239,11 +244,31 @@ def steering(path: str) -> bool:
     )
 
 
+SKIP_TMP = ":(exclude,top).astra/tmp"
+
+
+def display(text: str) -> str:
+    """Show invalid bytes as escapes without changing the path passed to git."""
+    return os.fsencode(text).decode("utf-8", "backslashreplace")
+
+
+def listed(result, prefix: int = 0) -> list[str]:
+    """Report directories git could not open and paths with invalid UTF-8."""
+    for line in result.stderr.splitlines():
+        if "'.astra/tmp/" not in line:
+            print("astra:", display(line), file=sys.stderr)
+    paths = [p[prefix:] for p in result.stdout.split("\0") if p]
+    for path in paths:
+        if not path.isascii() and display(path) != path:
+            print("astra: invalid UTF-8 in file name:", display(path), file=sys.stderr)
+    return paths
+
+
 def all_ignored(wt: str, pin: dict) -> list[str]:
     """Every git-ignored file. ponytail: node_modules too; fine at a few
     hundred thousand names."""
-    out = git(wt, "ls-files", "-z", "-o", "-i", "--exclude-standard", pin=pin)
-    return [p for p in out.stdout.split("\0") if p]
+    args = ("ls-files", "-z", "-o", "-i", "--exclude-standard")
+    return listed(git(wt, *args, "--", SKIP_TMP, pin=pin))
 
 
 def ignored(wt: str, pin: dict) -> list[str]:
@@ -272,9 +297,11 @@ def dirty(wt: str, pin: dict) -> dict:
         wt,
         *("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"),
         "--ignore-submodules=all",
+        "--",
+        SKIP_TMP,
         pin=pin,
     )
-    paths = [e[3:] for e in p.stdout.split("\0") if e] + ignored(wt, pin)
+    paths = listed(p, prefix=3) + ignored(wt, pin)
     return {p: on_disk(os.path.join(wt, p)) for p in paths}
 
 
