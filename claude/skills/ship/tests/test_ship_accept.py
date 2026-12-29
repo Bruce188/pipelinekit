@@ -15,7 +15,7 @@ def rounds(sb, name="feat-1-thing"):
     return json.loads((sb.work / f"docs/uat/{name}.json").read_text())["rounds"]
 
 
-def tested_now(sb):
+def acceptance_gate(sb):
     return gates(sb.ship("status", "--json", "--exit-zero"))["tested"]
 
 
@@ -87,7 +87,7 @@ def test_a_long_list_is_cut(sb):
     assert record_pass(sb).returncode == 0
     new = ["x" * 200] + [f"new {i}" for i in range(6)]
     sb.state(bodies={"1": "".join(f"- [ ] {c}\n" for c in ["one", *new])})
-    detail = tested_now(sb)["detail"]
+    detail = acceptance_gate(sb)["detail"]
     assert detail.endswith("; and 2 more")
     assert "#1 " + "x" * 70 in detail and "x" * 81 not in detail
     assert "..." in detail
@@ -96,7 +96,7 @@ def test_a_long_list_is_cut(sb):
 
 def test_a_session_test_does_not_count(sb):
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert "round 1 was a session test" in found["detail"]
 
@@ -115,14 +115,14 @@ def test_a_round_from_before_the_criteria_were_kept_is_refused(sb):
         "at": "2026-01-01T00:00:00Z",
     }
     path.write_text(json.dumps({"schema": 1, "branch": BRANCH, "rounds": [old]}))
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert found["detail"] == "no passing acceptance result for: #1 it works"
 
 
 def test_a_pass_covering_every_criterion_holds(sb):
     assert record_pass(sb).returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "pass", found
     assert "1 criterion" in found["detail"]
 
@@ -130,19 +130,19 @@ def test_a_pass_covering_every_criterion_holds(sb):
 def test_an_unreadable_issue_fails_the_gate(sb):
     assert record_pass(sb).returncode == 0
     sb.state(body_error="HTTP 502")
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert "cannot read issue #1" in found["detail"]
 
 
 def test_the_off_line_on_the_base_switches_the_check_off(sb):
     sb.on_main("CLAUDE.md", "Rules\n\nAcceptance test: off\n")
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "fail"
     assert found["detail"].startswith("no test record")
     other_branch(sb)
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_gate(sb)
     assert found["state"] == "pass", found
     assert found["detail"].endswith("; off: CLAUDE.md:3 on main")
 
@@ -161,17 +161,17 @@ def test_part_records_only_named_items(sb):
 def test_part_counts_remaining_and_rechecks_names(sb):
     part(sb, "Covers: one")
     assert record_pass(sb).returncode == 0
-    result = tested_now(sb)
+    result = acceptance_gate(sb)
     assert result["state"] == "pass"
     assert "2 left for later" in result["detail"]
     part(sb, "Covers: one\nCovers: two")
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_gate(sb)["state"] == "fail"
 
 
 def test_part_needs_names_even_after_a_pass(sb):
     assert record_pass(sb).returncode == 0
     part(sb, "```\nCovers: one\n```", "- [ ] it works")
-    result = tested_now(sb)
+    result = acceptance_gate(sb)
     assert result["state"] == "fail"
     assert "Covers:" in result["detail"]
     assert record_pass(sb).returncode == 1
@@ -190,7 +190,7 @@ def test_closing_after_a_part_requires_the_rest(sb):
     sb.state(
         pr=sb.pr(body="Closes #1\nCovers: one"), bodies={"1": "- [ ] one\n- [ ] two"}
     )
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_gate(sb)["state"] == "fail"
 
 
 def test_part_distinguishes_inline_code(sb):
@@ -213,9 +213,9 @@ def test_part_cannot_swap_issue_numbers(sb):
     part(sb, "Covers: check #12", body)
     assert record_pass(sb).returncode == 0
     part(sb, "Covers: check #13", body)
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_gate(sb)["state"] == "fail"
     sb.state(bodies={"1": body})
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_gate(sb)["state"] == "fail"
 
 
 @pytest.mark.parametrize(
@@ -229,7 +229,7 @@ def test_closing_overrides_part(sb, closing):
         closingIssuesReferences=[] if closing else [ref(1)],
     )
     sb.state(pr=pr, bodies={"1": "- [x] one\n- [x] two"})
-    assert "#1 two" in tested_now(sb)["detail"]
+    assert "#1 two" in acceptance_gate(sb)["detail"]
     assert record_pass(sb).returncode == 0
     assert rounds(sb)[-1]["criteria"] == ["#1 one", "#1 two"]
 
@@ -240,7 +240,7 @@ def test_sidebar_adds_another_issue(sb):
     assert "#2 it works" in rounds(sb)[-1]["criteria"]
 
 
-@pytest.mark.parametrize("refs", [None, "bad", [{}]])
+@pytest.mark.parametrize("refs", [None, "bad", [{}], [{"number": 1, "repository": {}}]])
 def test_unreadable_closing_list(sb, refs):
     sb.state(pr=sb.pr(closingIssuesReferences=refs))
     done = record_pass(sb)
@@ -259,7 +259,7 @@ def test_unnumbered_part(sb, line, hint):
     sb.state(pr=pr)
     assert record_pass(sb).returncode == 0
     sb.state(pr=dict(pr, body=f"Closes #2\nPart of #1\n{line}"))
-    assert hint in tested_now(sb)["detail"]
+    assert hint in acceptance_gate(sb)["detail"]
     assert hint in record_pass(sb).stderr
 
 
@@ -282,6 +282,8 @@ def test_merge_rereads_closing_issues(sb, when):
         hook = {"1" if when == "on_view" else "0": ["cp", str(later), str(state)]}
         sb.state(pr=pr, bodies=bodies, **{when: hook})
     done = sb.ship("merge", "--stay")
+    if when == "on_view":
+        assert not sb.calls("pr ready"), done.stdout
     assert not sb.calls("pr merge"), done.stdout
     assert done.returncode == 1 and "#1 two" in last_line(done), done.stdout
 
@@ -289,7 +291,7 @@ def test_merge_rereads_closing_issues(sb, when):
 def test_left_counts_only_unticked_uncovered(sb):
     part(sb, "Covers: three", "- [x] one\n- [X] two\n- [ ] three\n- [ ] four")
     sb.passed()
-    assert "1 left for later" in tested_now(sb)["detail"]
+    assert "1 left for later" in acceptance_gate(sb)["detail"]
 
 
 def test_formatted_covers(sb):
@@ -307,7 +309,7 @@ def test_ambiguous_follow_up(sb):
     sb.state(bodies={"1": "- [ ] check\n- [ ] check #12"})
     sb.passed()
     sb.state(bodies={"1": "- [ ] check #13\n- [ ] check #12"})
-    assert "#1 check #13" in tested_now(sb)["detail"]
+    assert "#1 check #13" in acceptance_gate(sb)["detail"]
 
 
 @pytest.mark.parametrize(
@@ -340,4 +342,11 @@ def test_foreign_closure_keeps_its_own_checklist(sb, closing):
 def test_malformed_closing_list_fails_status(sb):
     sb.passed()
     sb.state(pr=sb.pr(closingIssuesReferences=42))
-    assert "cannot read" in tested_now(sb)["detail"]
+    assert "cannot read" in acceptance_gate(sb)["detail"]
+
+
+def test_follow_up_must_be_unambiguous_in_the_record(sb):
+    sb.state(bodies={"1": "- [ ] check\n- [ ] check #12"})
+    sb.passed()
+    sb.state(bodies={"1": "- [ ] check #13"})
+    assert "#1 check #13" in acceptance_gate(sb)["detail"]
