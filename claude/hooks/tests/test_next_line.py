@@ -741,7 +741,11 @@ def test_a_push_that_closes_pull_requests_names_the_next_step(
     assert mod.main(["origin", "git@github.com:a/b.git"], stdin) == mod.REFUSE
     err = capsys.readouterr().err
     assert err.count("[pre-push.pr-merged-by-push]") == 2, err
-    ends_with_next(err, "pre-push.pr-merged-by-push", mod.STEP)
+    step = (
+        "merge the pull request on GitHub (/ship), not by a push; to update a "
+        "stack, run git merge <base> on the branch built on it."
+    )
+    ends_with_next(err, "pre-push.pr-merged-by-push", step)
 
 
 def test_a_loop_report_refusal_names_the_next_step(tmp_path):
