@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import html
 import json
 import os
 import re
@@ -31,7 +32,7 @@ HOME = re.compile(
     r"|[\\/]+(?:home|Users))[\\/]+"
     r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n,;]|,(?!\s))+?"
     r"(?<!\s)(?=/|\\+\w)"
-    r"|(?<=HOME=)/home/[\w.-]+"
+    r"|/(?:home|Users)/[\w.-]+"
     r"|[A-Za-z]:\\+Users\\+[^\\\r\n,;]+"
 )
 ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
@@ -109,45 +110,59 @@ def spelling(value):
     return "".join(parts)
 
 
-# Start only at the first backslash so a long unmatched run is scanned once.
+# Accept names even when a producer omitted the trailing semicolon.
+ENTITIES = {k.rstrip(";"): v for k, v in html.entities.html5.items()}
+ENTITY_NAMES = "|".join(sorted(ENTITIES, key=len, reverse=True))
 ESCAPE = re.compile(
-    r"(?:%[a-f0-9]{2})+|(?<!\\)\\+(?:u([a-f0-9]{4})|x([a-f0-9]{2}))", re.I
+    r"(?P<percent>(?:%[a-fA-F0-9]{2})+)"
+    r"|(?<!\\)\\+(?:u(?P<unicode>[a-fA-F0-9]{4})|x(?P<byte>[a-fA-F0-9]{2}))"
+    r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
+    rf"|&(?P<entity>{ENTITY_NAMES});?"
 )
-DECODE_LIMIT = 8
+DECODE_LIMIT = 12
+
+
+def expansion(hit):
+    """Yield decoded characters and the width of their source spelling."""
+    if hit["percent"]:
+        for char in unquote(hit[0], errors="surrogateescape"):
+            yield char, 3 * len(char.encode("utf8", "surrogateescape"))
+        return
+    if hit["entity"]:
+        word = ENTITIES[hit["entity"]]
+    elif hit[0].startswith("&"):
+        try:
+            word = html.unescape(hit[0])
+        except ValueError:
+            raise Refused("invalid numeric character reference") from None
+    else:
+        word = chr(int(hit["unicode"] or hit["byte"], 16))
+    yield word, len(hit[0])
 
 
 def decoded(text):
-    """Match escaped spellings without rewriting unrelated escapes."""
-    offsets = None
-    for _ in range(DECODE_LIMIT):
-        view, inner = decode_once(text)
-        if inner is None:
-            return text, offsets
-        # Compose each map so replacements still index the original text.
-        offsets = inner if offsets is None else [offsets[i] for i in inner]
-        text = view
-    raise Refused("too many layers of escaping to check for private text")
-
-
-def decode_once(text):
-    if not ESCAPE.search(text):
-        return text, None
-    parts, offsets, end = [], [], 0
-    for hit in ESCAPE.finditer(text):
-        parts.append(text[end : hit.start()])
-        offsets.extend(range(end, hit.start()))
-        pos, end = hit.span()
-        if hit[1] or hit[2]:
-            parts.append(chr(int(hit[1] or hit[2], 16)))
-            offsets.append(pos)
-        else:
-            word = unquote(hit[0], errors="surrogateescape")
-            parts.append(word)
-            for char in word:
-                offsets.append(pos)
-                pos += 3 * len(char.encode("utf8", "surrogateescape"))
-    offsets.extend(range(end, len(text) + 1))
-    return "".join(parts) + text[end:], offsets
+    """Every view, with spans in the original even for two-character entities."""
+    spans = None
+    for depth in range(DECODE_LIMIT + 1):
+        yield text, spans
+        if not ESCAPE.search(text):
+            return
+        if depth == DECODE_LIMIT:
+            raise Refused("too many layers of escaping to check for private text")
+        if spans is None:
+            spans = [(i, i + 1) for i in range(len(text))]
+        parts, inner, end = [], [], 0
+        for hit in ESCAPE.finditer(text):
+            pos = hit.start()
+            parts.append(text[end:pos])
+            inner.extend(spans[end:pos])
+            for word, width in expansion(hit):
+                parts.append(word)
+                inner.extend([(spans[pos][0], spans[pos + width - 1][1])] * len(word))
+                pos += width
+            end = hit.end()
+        inner.extend(spans[end:])
+        text, spans = "".join(parts) + text[end:], inner
 
 
 def dashed(name):
@@ -227,20 +242,14 @@ class Hider:
         for root in self.roots:
             # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        view, offsets = decoded(text)
-        # Work on the decoded view, copying unmatched spans verbatim.
         matches = []
-        for _, pattern, mark in CREDENTIALS:
-            matches.extend((m.start(), m.end(), mark) for m in pattern.finditer(view))
-        matches.extend((m.start(), m.end(), "~") for m in self.home.finditer(view))
-        matches.extend((m.start(), m.end(), "~") for m in other_homes(view))
-        if names:
-            for m in self.login.finditer(view):
-                matches.append((m.start(), m.end(), "***"[: len(m[0])]))
+        for view, spans in decoded(text):
+            for start, stop, mark in self.matches(view, names):
+                if spans:
+                    start, stop = spans[start][0], spans[stop - 1][1]
+                matches.append((start, stop, mark))
         out, end = [], 0
         for start, stop, mark in sorted(matches, key=lambda x: (x[0], -x[1])):
-            if offsets:
-                start, stop = offsets[start], offsets[stop]
             if start >= end:
                 out.extend((text[end:start], mark))
                 end = stop
@@ -248,6 +257,18 @@ class Hider:
         for _, pattern, mark in FOLDERS:
             text = pattern.sub(mark, text)
         return text
+
+    def matches(self, view, names):
+        for _, pattern, mark in CREDENTIALS:
+            for m in pattern.finditer(view):
+                yield m.start(), m.end(), mark
+        for m in self.home.finditer(view):
+            yield m.start(), m.end(), "~"
+        for m in other_homes(view):
+            yield m.start(), m.end(), "~"
+        if names:
+            for m in self.login.finditer(view):
+                yield m.start(), m.end(), "***"[: len(m[0])]
 
     def walk(self, value, fixed=(), names=True):
         """`value` with each text hidden. A text in `fixed` (a branch, a base) is
@@ -302,12 +323,12 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        view, _ = decoded(one)
-        if hider.home.search(view) or hider.login.search(view):
-            return f"a private name in {path}"
-        if any(other_homes(view)):
-            return f"a home folder in {path}"
-        for what, pattern, _ in CREDENTIALS + FOLDERS:
-            if pattern.search(view):
-                return f"{what} in {path}"
+        for view, _ in decoded(one):
+            if hider.home.search(view) or hider.login.search(view):
+                return f"a private name in {path}"
+            if any(other_homes(view)):
+                return f"a home folder in {path}"
+            for what, pattern, _ in CREDENTIALS + FOLDERS:
+                if pattern.search(view):
+                    return f"{what} in {path}"
     return ""

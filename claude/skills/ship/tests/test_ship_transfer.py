@@ -640,3 +640,18 @@ def test_too_many_escape_layers_stop_export(two):
     done = two.export(code=1)
     assert "too many layers of escaping" in done.stdout
     assert "quux" not in done.stdout
+
+
+def test_html_entities_in_export(two):
+    two.cloud.env["LOGNAME"] = "fix.ture"
+    notes = []
+    for slash in ("&#47;", "&#x2F;", "&sol;", "&sol", "&#47", "&#x2F"):
+        path = f"{slash}home{slash}quux{slash}x fix&#46;ture"
+        for _ in range(6):
+            notes.append(path)
+            path = path.replace("&", "&amp;")
+    two.cloud.tested(notes="\n".join(notes))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    for line in record["notes"].splitlines():
+        assert line.startswith("~") and "quux" not in line and line.endswith("x ***")
