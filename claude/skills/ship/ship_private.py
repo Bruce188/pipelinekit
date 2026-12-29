@@ -53,8 +53,13 @@ CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
 )
+# Only explicit route contexts exempt an inferred home. Known names and
+# home prefixes are checked across the entire text, including request targets.
 WEB = re.compile(
-    r"(?:\bhttps?://|(?:\b[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+/)\S*",
+    r"(?:\bhttps?://|(?:\b[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/"
+    r"|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+(?:\\*[\"'])?/"
+    r"|(?<![\w./-])/(?:api|v[0-9]+)/)"
+    r"[^\s\"'<>?#]*",
     re.I,
 )
 FOLDERS = (

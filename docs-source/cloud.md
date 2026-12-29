@@ -127,7 +127,9 @@ An imported record proves as much as a local one: for this commit, the judge loo
 
 The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.
 
-The export hides local home folders and machine names, including dashed project folders, percent encoding and Unicode escapes. It preserves ordinary words and API routes such as `GET /users/42`. Other people's home folders are hidden when the text identifies a file path. Temporary and mounted folders, e-mail addresses and tokens are hidden too. A final scan stops the export and names the file and field if private text remains.
+The export checks the original text and every layer of JSON and backslash escapes, percent encoding and HTML character references, even when mixed. It hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. If more than 12 layers need decoding, the export stops. A final scan stops the export and names the file and field if private text remains.
+
+Ordinary text and clear API routes such as `GET "/home/a/b"`, `/api/home/x/y` and `/v1/Users/42/home` stay unchanged. When a route could also be a home folder, privacy comes first. For example, the export hides the home prefix in a bare `/home/quux/report` and hides a known local login even inside a route.
 
 The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.
 

@@ -750,3 +750,17 @@ def test_exact_decode_limit():
     assert hide(f"fix%{layers}2Eture") == "***"
     with pytest.raises(ship_private.Refused):
         hide(f"fix%25{layers}2Eture")
+
+
+def test_api_routes_and_ambiguous_homes(two):
+    two.cloud.env["LOGNAME"] = "zorbel"
+    routes = (
+        '/api/home/x/y /v1/Users/42/home GET "/home/a/b" '
+        "POST '/Users/z/q' /users/x/home"
+    )
+    notes = routes + " /home/quux/y /api/home/zorbel/y"
+    two.cloud.tested(notes=notes)
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"] == routes + " ~/y /api~/y"
+    two.bring()
