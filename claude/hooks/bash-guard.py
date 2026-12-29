@@ -311,7 +311,8 @@ def pre_commit(hook: str = "pre-commit") -> int:
     which skips pre-commit; the index then holds the merge. Exit 0 = nothing
     listed is staged, 3 = refused; anything else means the paths were not
     checked, and the hook lets the commit or merge through with a warning."""
-    sys.stderr.reconfigure(errors="backslashreplace")
+    with contextlib.suppress(AttributeError):  # None: no stream
+        sys.stderr.reconfigure(errors="backslashreplace")
     merge = hook == "pre-merge-commit"
     try:
         patterns = load_patterns(HOOK_LIST)
@@ -320,21 +321,18 @@ def pre_commit(hook: str = "pre-commit") -> int:
             (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
-        print(f"{hook}: {str(exc).removesuffix(DENY)}", file=sys.stderr)
+        say(f"{hook}: {str(exc).removesuffix(DENY)}")
         return 2
     except Exception as exc:
         name = type(exc).__name__
-        print(f"{hook}: never-stage check failed ({name})", file=sys.stderr)
+        say(f"{hook}: never-stage check failed ({name})")
         return 2
     if not hits:
         return 0
     done = "merge not recorded, it brings in" if merge else "commit refused, staged"
-    print(
-        f"{hook}: {done} path(s) on the never-stage list ({HOOK_LIST}):",
-        file=sys.stderr,
-    )
+    say(f"{hook}: {done} path(s) on the never-stage list ({HOOK_LIST}):")
     for path, pat in hits:
-        print(f"  {shown(path)} (pattern '{pat}')", file=sys.stderr)
+        say(f"  {shown(path)} (pattern '{pat}')")
     paths = [path for path, _ in hits]
     top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
     what = (
@@ -343,17 +341,14 @@ def pre_commit(hook: str = "pre-commit") -> int:
         else "<path>..."
     )
     left = "the merge is left unfinished" if merge else "the files stay on disk"
-    print(
-        f"These must not be committed; {left}. [pre-commit.never-stage]",
-        file=sys.stderr,
-    )
+    say(f"These must not be committed; {left}. [pre-commit.never-stage]")
     step = (
         f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge
         else f"git reset -q -- {what}, then commit without -a or "
         f"{'that path' if len(paths) == 1 else 'those paths'}."
     )
-    print(f"Next: {step}", file=sys.stderr)
+    say(f"Next: {step}")
     how = "merged" if merge else "staged"
     reason = f"{how} '{paths[0]}' matches never-stage pattern '{hits[0][1]}'"
     if len(hits) > 1:
@@ -1266,6 +1261,16 @@ def record(
         pass
 
 
+def say(text: str) -> None:
+    """Print to stderr. A stream that is closed or full must not change the
+    exit code, also not when Python flushes it at the end."""
+    try:
+        if sys.stderr:
+            print(text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        sys.stderr = None
+
+
 def polls(cmd: str) -> str:
     """waitloop.polls(): the entry owning a waiting loop; "" without waitloop.py."""
     try:
@@ -1300,10 +1305,9 @@ def main() -> int:
         data = None
     if not isinstance(data, dict):
         record("error", "input.invalid", "invalid hook input")
-        print(
+        say(
             "BLOCKED: bash-guard got invalid hook input [input.invalid]\n"
-            f"Next: {CHECK_STEP}",
-            file=sys.stderr,
+            f"Next: {CHECK_STEP}"
         )
         return 2
     try:
@@ -1314,7 +1318,7 @@ def main() -> int:
             guard(cmd, str(data.get("cwd") or os.getcwd()), groups - {"wait"})
     except Block as exc:
         record("block", exc.rule, str(exc), data)
-        print(f"BLOCKED: {exc} [{exc.rule}]\nNext: {exc.step}", file=sys.stderr)
+        say(f"BLOCKED: {exc} [{exc.rule}]\nNext: {exc.step}")
         return 2
     except Ask as exc:
         record("ask", exc.rule, str(exc), data)
@@ -1334,10 +1338,9 @@ def main() -> int:
         # A bug in the guard refuses the command; it does not crash.
         name = type(exc).__name__
         record("error", "internal.crash", f"bash-guard failed ({name})", data)
-        print(
+        say(
             f"BLOCKED: bash-guard failed ({name}); the command was not checked"
-            f" [internal.crash]\nNext: {CHECK_STEP}",
-            file=sys.stderr,
+            f" [internal.crash]\nNext: {CHECK_STEP}"
         )
         return 2
     owner = polls(cmd) if "wait" in groups else ""

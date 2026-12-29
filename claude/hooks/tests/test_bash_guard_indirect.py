@@ -5,8 +5,13 @@ refused forms and the ordinary commands next to them."""
 
 from __future__ import annotations
 
+import json
+import shlex
+import subprocess
+import sys
+
 import pytest
-from test_bash_guard_routes import env, verdict
+from test_bash_guard_routes import GIT_ENV, GUARD, HOOKS, env, verdict
 
 __all__ = ["env"]  # the fixture
 
@@ -213,3 +218,36 @@ TRAPS = [
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want
+
+
+def run_with(env, redirect, script, args, text, cwd):
+    line = shlex.join([sys.executable, str(script), *args]) + " " + redirect
+    e = dict(GIT_ENV, CLAUDE_HOME=str(env["home"]), PIPELINEKIT_LOG="0")
+    return subprocess.run(
+        ["bash", "-c", line], input=text, text=True, env=e, cwd=cwd
+    ).returncode
+
+
+UNWRITABLE = ["2>&-", "2>&- >&-"]
+if sys.platform.startswith("linux"):
+    UNWRITABLE.append("2>/dev/full")
+
+
+@pytest.mark.parametrize("redirect", UNWRITABLE)
+@pytest.mark.parametrize("text", ["git push origin main", "git push 'x", None])
+def test_a_refusal_blocks_without_a_stderr(env, redirect, text):
+    data = "no json"
+    if text:
+        data = json.dumps({"tool_input": {"command": text}, "cwd": str(env["repo"])})
+    assert run_with(env, redirect, GUARD, [], data, env["repo"]) == 2
+
+
+@pytest.mark.parametrize("redirect", UNWRITABLE)
+def test_pre_commit_refuses_without_a_stderr(env, redirect, tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=GIT_ENV)
+    (tmp_path / ".env").write_text("x\n")
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "add", "-f", ".env"], check=True, env=GIT_ENV
+    )
+    guard = HOOKS / "bash-guard.py"
+    assert run_with(env, redirect, guard, ["pre-commit"], "", tmp_path) == 3
