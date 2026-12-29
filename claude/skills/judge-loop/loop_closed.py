@@ -133,9 +133,10 @@ def open_lines(pairs, about):
         what = f", about {item['about']}" if about else ""
         lines.append(f"- [{shown}] {item['kind']}{what}")
         lines += [
-            f"  {field}: {clean(item[field], MAX_FIELD)}"
+            f"  {field}: {clean(text[field], MAX_FIELD)}"
+            for text in item_texts(item)
             for field in ITEM_FIELDS
-            if item.get(field)
+            if text.get(field)
         ]
     return lines
 

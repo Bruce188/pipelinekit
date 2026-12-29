@@ -143,9 +143,10 @@ def settled_text(st):
         if not settled:
             continue
         role, _, item_id = key.partition(":")
+        problems = " | ".join(clean(t["problem"]) for t in item_texts(item))
         line = (
             f"- [{role} {item_id}] raised in round {item['first']}: "
-            f"{clean(item['problem'])} | note: {clean(settled['note'])}"
+            f"{problems} | note: {clean(settled['note'])}"
         )
         if settled["raised_again"]:
             line += f" | raised again in round {settled['raised_again']}"
@@ -911,7 +912,8 @@ def issue_body(loop, entry, parent, places):
         item = st["items"][entry["key"]]
         role = entry["key"].partition(":")[0]
         lines += [ITEM_HEAD.format(role=role, n=item["first"]), ""]
-        lines += body_lines(item, places)
+        for text in item_texts(item):
+            lines += body_lines(text, places)
         if entry.get("owner"):
             lines += ["", "The fixer left this item to the owner (an owner: row)."]
         if item["settled"]:
@@ -1296,7 +1298,7 @@ def cmd_finish(args):
     for key, item in waits:
         say(
             f"Waits for the owner: {item_tag(key)} ({item['owner_kind']}): "
-            f"{field_text(item['problem'])}"
+            + " | ".join(field_text(t["problem"]) for t in item_texts(item))
         )
     held = owner = ""
     if waits:

@@ -513,6 +513,10 @@ def item_pr(item, field, prs):
     return item["pr"]
 
 
+def item_texts(item):
+    return (item, *item.get("held_texts", {}).get("others", ()))
+
+
 def item_line(key, item, accepted=False):
     """The Fix line of an item; accepted: the user took the work with it."""
     role, _, item_id = key.partition(":")
@@ -529,6 +533,12 @@ def item_line(key, item, accepted=False):
     )
     if item.get("check"):
         line += f" | check: {field_text(item['check'])}"
+    for text in item.get("held_texts", {}).get("others", ()):
+        line += "\n    " + " | ".join(
+            f"{field}: {field_text(text[field])}"
+            for field in ("problem", "evidence", "fix", "check")
+            if text.get(field)
+        )
     if item["settled"] and item["settled"]["raised_again"]:
         line += (
             " (raised again after being settled: fix it only if the judge gives new "
@@ -568,13 +578,14 @@ def print_items(loop, questions_since=None):
         for line in lines:
             say(line)
     files = []
-    for key, it in items:
-        judge = it.get("judge") or key.partition(":")[0]
-        end = f"refused{it['refused']}.txt" if it.get("refused") else "json"
-        source = it.get("text_round", it["last"])
-        path = f"{loop.rel}/judge/r{source}_{judge}.{end}"
-        if is_cut(it) and path not in files:
-            files.append(path)
+    for key, item in items:
+        for it in item_texts(item):
+            judge = it.get("judge") or key.partition(":")[0]
+            end = f"refused{it['refused']}.txt" if it.get("refused") else "json"
+            source = it.get("text_round", item["last"])
+            path = f"{loop.rel}/judge/r{source}_{judge}.{end}"
+            if is_cut(it) and path not in files:
+                files.append(path)
     for path in files:
         say(f"  [cut] fields in full: {path}")
     return len(items), sum(1 for _, it in items if it["kind"] == "blocking")
