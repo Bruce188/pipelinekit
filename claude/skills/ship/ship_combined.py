@@ -68,6 +68,7 @@ def combined_gate(repo, pr, release, base):
             continue
         if not isinstance(data, dict) or data.get("result") != "pass":
             continue
+        # Combined runs identify the exact stack inputs, with no tested tree IDs.
         shas = {data.get("release_sha")}
         shas |= {p.get("sha") for p in data.get("prs") or [] if isinstance(p, dict)}
         if head and head in shas:

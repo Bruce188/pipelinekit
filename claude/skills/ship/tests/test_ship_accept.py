@@ -240,6 +240,9 @@ def test_same_tree_keeps_acceptance_but_needs_ci_on_head(sb):
 def test_tree_changes_need_a_new_pass(sb):
     path = sb.work / "tool"
     (sb.work / "dep").mkdir()
+    link = sb.work / "link"
+    link.symlink_to("tool")
+    sb.git("add", "link")
     path.write_text("before")
     sb.git("add", "tool")
     sb.git("update-index", "--add", "--cacheinfo", "160000", sb.head(), "dep")
@@ -248,12 +251,18 @@ def test_tree_changes_need_a_new_pass(sb):
     sb.state()
     assert record_pass(sb).returncode == 0
     original = sb.head()
-    for change in ("file", "mode", "submodule"):
+    for change in ("file", "mode", "submodule", "rename", "symlink"):
         if change == "file":
             path.write_text("after")
             sb.git("add", "tool")
         elif change == "mode":
             sb.git("update-index", "--chmod=+x", "tool")
+        elif change == "rename":
+            sb.git("mv", "tool", "renamed")
+        elif change == "symlink":
+            link.unlink()
+            link.symlink_to("other")
+            sb.git("add", "link")
         else:
             sb.git("update-index", "--cacheinfo", "160000", original, "dep")
         sb.commit("fix: change " + change)
@@ -288,3 +297,40 @@ def test_tree_must_belong_to_tested_commit(sb):
     data["rounds"][-1]["tree"] = sb.git("rev-parse", "HEAD^{tree}")
     path.write_text(json.dumps(data))
     assert acceptance_now(sb)["state"] == "fail"
+
+
+def test_same_content_message_only_for_accepted_different_commit(sb):
+    sb.passed()
+    old = sb.head()[:7]
+
+    def check_output(expected, detail):
+        for args in (("status",), ("merge", "--dry-run")):
+            out = sb.ship(*args).stdout
+            assert detail in out, out
+            lines = [line for line in out.splitlines() if "same content" in line]
+            if expected:
+                assert len(lines) == 1, out
+                head = sb.head()[:7]
+                assert f"passed on {old}, commit differs from head {head}" in lines[0]
+            else:
+                assert not lines, out
+
+    check_output(False, f"passed on {old}")
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    check_output(True, f"passed on {old}")
+    sb.state(bodies={"1": "- [ ] new item"})
+    check_output(False, "no passing acceptance result for: #1 new item")
+
+
+def test_same_content_keeps_latest_failure_and_open_ids(sb):
+    sb.passed()
+    assert sb.ship("record", "--result", "fail", "--open", "F1").returncode == 0
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    found = acceptance_now(sb)
+    assert found["state"] == "fail"
+    assert "still open: F1" in found["detail"]
+    assert "same content" not in found["detail"]
