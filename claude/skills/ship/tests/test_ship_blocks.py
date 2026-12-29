@@ -1,6 +1,7 @@
 """Block boundaries for coverage declarations."""
 
 import random
+from pathlib import Path
 
 import pytest
 import ship_checks
@@ -175,3 +176,21 @@ def test_lazy_quote_continuation():
 
 def test_heading():
     check(f"{LABEL}\n===", False, "heading")
+
+
+@pytest.mark.parametrize(
+    "doc", ["claude/skills/ship/SKILL.md", "docs-source/shipping.md"]
+)
+def test_merge_window(doc):
+    text = (Path(__file__).resolve().parents[4] / doc).read_text()
+    limits = next(line for line in text.splitlines() if "last read" in line)
+    for term in (
+        "closing list",
+        "CI",
+        "base",
+        "requested changes",
+        "test record",
+        "criterion",
+        "gh pr merge",
+    ):
+        assert term in limits
