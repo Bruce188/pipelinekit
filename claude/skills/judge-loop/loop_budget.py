@@ -18,9 +18,8 @@ RUN_CONTEXT = 15_000
 RUN_OUTPUT = 3_000
 # the turns of a run, each reading its context again from the cache;
 RUN_TURNS = 20
-# the input and about as much code around it, up to a cap.
-READ_FACTOR = 2
-MAX_READ = 150_000
+# Count the entire input and cap only the surrounding code a judge reads.
+MAX_SURROUNDING_TOKENS = 75_000
 # The size of a plan that is not written yet when its loop starts.
 PLAN_BYTES = 16 * KB
 FORMULA = "5 x output + fresh input + 0.1 x cache read"
@@ -38,7 +37,7 @@ def run_cost(tokens_in, combined=False, first=True) -> int:
     """The estimate of one judge run on `tokens_in` tokens of input. A later
     round reads half as much, the change being known from the round before; a
     combined judge covers two roles."""
-    read = min(MAX_READ, READ_FACTOR * tokens_in)
+    read = tokens_in + min(tokens_in, MAX_SURROUNDING_TOKENS)
     if not first:
         read //= 2
     turns = RUN_TURNS * 3 // 2 if combined else RUN_TURNS

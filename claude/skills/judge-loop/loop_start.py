@@ -974,7 +974,7 @@ def job_input(ctx, name):
     except Exit:
         raise refused from None
     data = read_plain(source, MAX_TEXT_FILE) if source.is_file() else None
-    if not data or not data.strip():
+    if not data or b"\x00" in data or not data.strip():
         raise refused
     return data
 
