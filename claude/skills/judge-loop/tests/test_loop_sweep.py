@@ -353,7 +353,9 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     assert f"{root}/stack.md" in text
     assert "between the pull requests of the stack" in text
     assert "against the top of the stack (feat/12-b)" in text
-    sweep_file(sb, ITEMS[:1])
+    assert "N. file:line | kind | pr N | problem | fix" in text
+    items = ["a.py:1 | bug | pr 21 | broken | repair"]
+    sweep_file(sb, items)
     run = sb.run("sweep", "save")
     ends(run, 1, "Fix: 1 sweep item.")
     assert run.last.endswith(
@@ -366,7 +368,7 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "above>; never rebase) before the next fixer starts; then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last
-    sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])
+    sweep_file(sb, items, ["1. Not changed: a.py says so"])
     run = sb.run("brief")
     assert run.code == 0, run
     assert f"----- brief {loop.FULL_PANEL[0]} r1 -----" in run.lines
@@ -477,3 +479,27 @@ def test_shared_file_base_growth(sb):
     run = sb.run("brief")
     assert MARK not in run.lines, run
     assert steps(sb)[1]["changed"] == 9
+
+
+@pytest.mark.parametrize("row", [ITEMS[0], "a.py:1 | bug | pr 99 | wrong | fix"])
+def test_stack_requires_member_pr(sb, row):
+    sb.sweep = True
+    assert sb.run("start", "build", "--stack", build_stack(sb)).code == 0
+    sweep_file(sb, [row])
+    run = sb.run("sweep", "save")
+    assert run.code == 2 and "pr N" in run.last, run
+    assert steps(sb)[0]["state"] == "waiting"
+
+
+def test_saved_stack_from_before_pr_validation(sb):
+    sb.sweep = True
+    assert sb.run("start", "build", "--stack", build_stack(sb)).code == 0
+    sb.criteria(text=CRITERIA)
+    sweep_file(sb, ITEMS[:1], ["1. Not changed: already fixed"])
+    state = sb.state()
+    state["sweep"]["steps"][0].update(
+        state="saved", items=1, sha256=loop.sha256(f"1. {ITEMS[0]}".encode())
+    )
+    sb.put_state(state)
+    run = sb.run("brief")
+    assert run.code == 0 and MARK not in run.lines, run
