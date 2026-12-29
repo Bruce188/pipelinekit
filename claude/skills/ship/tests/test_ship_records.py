@@ -469,3 +469,12 @@ def test_a_link_in_the_place_of_a_record_folder_is_refused(two, tmp_path):
 def test_the_default_branch_takes_no_record(two):
     two.home.git("checkout", "-q", "main")
     two.refused("main is checked out")
+
+
+def test_record_shallow_history(two):
+    machine = two.cloud
+    machine.git("fetch", "--depth=1", "origin", BRANCH)
+    assert machine.git("rev-parse", "--is-shallow-repository") == "true"
+    done = machine.ship("record", "--result", "pass", "--release", "no")
+    assert "git fetch --unshallow" in done.stderr
+    assert "git merge origin/main" not in done.stderr

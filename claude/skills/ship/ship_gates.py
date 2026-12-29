@@ -20,7 +20,7 @@ except ImportError:  # before Python 3.11
 
 import ship_stack
 from ship_base import *
-from ship_behind import base_gate, pick_base
+from ship_behind import SHALLOW_REPAIR, base_gate, pick_base
 from ship_checks import (
     current_criteria,
     green_gate,
@@ -590,9 +590,6 @@ def notes_rule(old, new, own=()):
         if versions and all(w in own or w in NOTE_WORDS | MONTHS for w in words):
             return True
     return False
-
-
-SHALLOW_REPAIR = "this clone is shallow. Run git fetch --unshallow"
 
 
 def changed_files(repo, base):
