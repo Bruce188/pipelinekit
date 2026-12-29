@@ -685,8 +685,7 @@ def cmd_save(args):
         step = say_pending_advice(loop)
         raise Exit(
             2,
-            f"Refused: {role} is skipped in this round. "
-            f"Next: {step.command}.",
+            f"Refused: {role} is skipped in this round. Next: {step.command}.",
         )
     n = pending["round"]
     answer = f"{loop.rel}/judge/in/r{n}_{role}.txt"

@@ -557,7 +557,7 @@ def follow_repairs(sb, step, where, original, state):
 
 
 @pytest.mark.parametrize("saved", ["none", "some", "all"])
-@pytest.mark.parametrize("kind,state", pending_cases())
+@pytest.mark.parametrize("kind,state", tuple(pending_cases()))
 def test_follow_pending_steps(sb, kind, state, saved):
     where, original = pending_setup(sb, kind, state)
     roles = json.loads(sb.run("status", "--json").out)["missing"]
