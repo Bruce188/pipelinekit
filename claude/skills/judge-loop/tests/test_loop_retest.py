@@ -206,3 +206,28 @@ def run_sequence(rng):
             expected = {p: expected[p] for p in reports}
         expected["known"] = (True, True)
         check_step()
+
+
+def test_still_open_does_not_replace_a_different_held_blocker():
+    st = state("general")
+    refuse(st, "general", 1, [item("B1")])
+    loop.hold_items(st, 1, set())
+    other = item("B1", problem="different", about="security")
+    raw = result(9, improvements=[other], still_open=["B1"])
+    loop.update_items(st, "general", checked(st, "general", raw), 2)
+    assert {v["problem"] for v in st["items"].values() if v["open"]} == {
+        "problem B1",
+        "different",
+    }
+
+
+@pytest.mark.parametrize("gather", [False, True])
+def test_retry_supplying_missing_evidence_before_or_after_gather(gather):
+    st = state("general")
+    refuse(st, "general", 1, [item("B1", evidence="somewhere")])
+    if gather:
+        loop.hold_items(st, 1, set())
+    raw = result(9, blocking=["B1"])
+    loop.update_items(st, "general", checked(st, "general", raw), 1)
+    loop.hold_items(st, 1, set())
+    assert list(st["items"]) == [KEY]

@@ -471,7 +471,7 @@ def problem_identity(role, item):
     return role, item.get("pr"), " ".join(item["problem"].casefold().split()), files
 
 
-def problem_key(st, role, entry, shown, claimed, *, correcting=False):
+def problem_key(st, role, entry, shown, claimed, *, correcting=False, still=False):
     """Match one finding, using each destination at most once per answer."""
     if "key" in entry:
         return entry["key"]
@@ -479,7 +479,7 @@ def problem_key(st, role, entry, shown, claimed, *, correcting=False):
     preferred = f"{role}:{name}"
     identity = problem_identity(role, entry)
     items = st["items"]
-    if preferred in shown and preferred not in claimed:
+    if preferred in items and preferred not in claimed:
         old = items[preferred]
         prior = problem_identity(role, old)
         improvement = old if old.get("kind") == "improvement" else entry
@@ -489,8 +489,20 @@ def problem_key(st, role, entry, shown, claimed, *, correcting=False):
             and improvement.get("about") in SERIOUS
             and prior[2] != identity[2]
         )
-        if not separate and not (
-            prior[3] and identity[3] and prior[3].isdisjoint(identity[3])
+        different = prior[3] and identity[3] and prior[3].isdisjoint(identity[3])
+        if not separate and (still or (preferred in shown and not different)):
+            return preferred
+        if prior == identity:
+            return preferred
+        # A retry may supply the missing place whether or not a command
+        # already gathered the refusal before the counted answer.
+        missing = prior if "refused" in old else identity
+        counted_retry = ("refused" in old) != ("role" in entry)
+        if (
+            correcting
+            and counted_retry
+            and not missing[3]
+            and prior[:3] == identity[:3]
         ):
             return preferred
     for key, item in items.items():
@@ -498,15 +510,6 @@ def problem_key(st, role, entry, shown, claimed, *, correcting=False):
             continue
         prior = problem_identity(key.partition(":")[0], item)
         if prior == identity:
-            return key
-        # A corrected answer can supply a place missing from the refusal.
-        if (
-            correcting
-            and key == preferred
-            and "refused" not in item
-            and not identity[3]
-            and prior[:3] == identity[:3]
-        ):
             return key
     return f"{role}:{free_id(st, role, name)}"
 
@@ -536,10 +539,16 @@ def reserve_counted_ids(st, entries, still_open, n):
         shown = (
             {key} if item["first"] < n and (item["open"] or item["settled"]) else set()
         )
-        if (
-            entry["id"] in still_open
-            or problem_key(st, role, entry, shown, set()) == key
-        ):
+        match = problem_key(
+            st,
+            role,
+            entry,
+            shown,
+            set(),
+            correcting=True,
+            still=entry["id"] in still_open,
+        )
+        if match == key:
             continue
         dest = f"{role}:{free_id(st, role, name, entries)}"
         move_hold(st, key, dest)
