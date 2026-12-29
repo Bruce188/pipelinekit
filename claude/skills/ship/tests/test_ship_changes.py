@@ -18,8 +18,10 @@ from ship_fixtures import check, ship
         {"isDraft": True},
         {"state": "CLOSED"},
         {"reviewDecision": "REVIEW_REQUIRED"},
+        {"title": "Release v1.2.3"},
+        {"labels": [{"name": "needs-owner"}]},
     ],
-    ids=["ci", "head", "base", "draft", "closed", "review"],
+    ids=["ci", "head", "base", "draft", "closed", "review", "title", "label"],
 )
 def test_change_after_each_call(sb, monkeypatch, draft, change):
     sb.passed()
@@ -100,3 +102,30 @@ def test_closed_after_ready(sb):
 def test_skill_explains_last_read():
     skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
     assert "after the last read" in skill and "deleted test record" in skill
+
+
+@pytest.mark.parametrize("change", ["untick", "delete judge"])
+def test_change_during_final_gates(sb, monkeypatch, change):
+    sb.passed()
+    path = sb.judged()
+    monkeypatch.chdir(sb.work)
+    for key in ("PATH", "FAKE_GH", "HOME", "SHIP_POLL_SECONDS"):
+        monkeypatch.setenv(key, sb.env[key])
+    original = ship.Repo.gh
+    ready = False
+
+    def gh(repo, *args, timeout=30):
+        nonlocal ready
+        result = original(repo, *args, timeout=timeout)
+        if args[:2] == ("pr", "ready"):
+            ready = True
+        if ready and args[:2] == ("issue", "view") and args[-1] == "body,state":
+            if change == "delete judge":
+                path.unlink(missing_ok=True)
+            return 0, json.dumps({"body": "- [x] it works", "state": "OPEN"}), ""
+        return result
+
+    monkeypatch.setattr(ship.Repo, "gh", gh)
+    assert ship.main(["merge", "--stay", "--settle", "0"]) == 1
+    assert not sb.calls("pr merge")
+    assert "--undo" in sb.calls("pr ready")[-1]

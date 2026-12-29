@@ -474,6 +474,8 @@ class Repo:
         remote = self.try_git("config", f"branch.{self.branch}.remote")[1]
         self.remote = remote if remote and remote != "." else "origin"
         self.issue_states = {}
+        self.criteria_bodies = {}
+        self.judge_record = None
         self.merge_pr = None
         self.pr_change = ""
         self._info = None

@@ -190,12 +190,25 @@ def issue_checklist(repo, name, n):
         body = None
     if not isinstance(body, str):
         return [], f"cannot read issue {name}#{n}: unreadable answer from gh issue view"
+    items = checklist_items(body)
+    # The tested gate reads the issue again after the criteria gate.
+    # An untick changes no criterion text, so a recorded pass cannot see it.
+    earlier = repo.criteria_bodies.get((name, n))
+    if earlier is not None and earlier != body:
+        before = Counter(text for text, open_ in checklist_items(earlier) if not open_)
+        after = Counter(text for text, open_ in items if not open_)
+        if any(open_ and before[text] > after[text] for text, open_ in items):
+            return [], f"criterion unticked in {name}#{n} during the merge"
+    return items, ""
+
+
+def checklist_items(body):
     found = []
     for line in prose(body, keep_inline=True).splitlines():
         m = CRITERION.match(line)
         if m:
             found.append((m[2], m[1] == " "))
-    return found, ""
+    return found
 
 
 COVERS = re.compile(
