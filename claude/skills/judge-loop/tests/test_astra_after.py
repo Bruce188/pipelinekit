@@ -612,12 +612,14 @@ sys.exit(1)
     assert r"oops\x07\u2066" in out
 
 
-def test_all_uncommitted_paths_are_named(box):
+def test_uncommitted_path_summary_leaves_all_files(box):
     script = 'for i in range(12): write(f"item{i}.txt", "x")\nsys.exit(1)'
     code, out = build(box, FAKE_SCRIPT=script)
     assert code == 4
-    for i in range(12):
-        assert f"item{i}.txt" in out
+    names = [f"item{i}.txt" for i in range(12)]
+    assert sum(name in out for name in names) == 5
+    assert "and 7 more" in out
+    assert all((box["wt"] / name).read_text() == "x" for name in names)
 
 
 @pytest.mark.usefixtures("enforce_permissions")

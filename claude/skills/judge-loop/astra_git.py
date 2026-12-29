@@ -555,7 +555,7 @@ def show_paths(paths: Iterable[str], separator: str = ", ") -> str:
     shown = list(islice(entries, 5))
     remaining = sum(1 for _ in entries)
     if remaining:
-        shown.append(f"and {remaining} more")
+        shown.append(f"... and {remaining} more")
     return separator.join(shown)
 
 
