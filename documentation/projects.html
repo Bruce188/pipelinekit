@@ -678,6 +678,7 @@ curl<span class="w"> </span>-fsSL<span class="w"> </span><span class="s2">"https
 <div class="codehilite"><pre><span></span><code>pipelinekit setup: step "get the kit" failed: &lt;reason&gt;. The session still starts, without the kit or with only a part of it. Log: ~/.local/state/pipelinekit/cloud-setup.log
 </code></pre></div>
 
+<p>Because setup exits successfully, the environment can save a failed install and reuse it for about two days. Run <code>/kit</code> to see which parts loaded. If the command is missing, read <code>~/.local/state/pipelinekit/cloud-setup.log</code>. After fixing the cause, change the environment's setup script (even adding a comment line works) and start a new session to run it again.</p>
 <p><strong>Your name.</strong> The kit's <code>CLAUDE.md</code> names you. The script runs before the environment's variables are set, so to give a name add <code>export USER_NAME="Your Name"</code> above the <code>curl</code> line. Without it the name comes from git, or is the login name of the machine.</p>
 <p><strong>The network.</strong> The script needs <code>raw.githubusercontent.com</code> and <code>github.com</code>. Both are on the default list of allowed hosts; an environment without network access cannot get the kit.</p>
 <p>Start a new session and type <code>/kit</code>. In a cloud session its report says which parts are active and, for each one that is not, what holds the rule instead: the git hooks, CI or branch protection. <a href="self-check.html#in-a-cloud-session">Self-check</a> explains the lines.</p>
@@ -715,9 +716,9 @@ curl<span class="w"> </span>-fsSL<span class="w"> </span><span class="s2">"https
 <td>Nothing</td>
 </tr>
 <tr>
-<td><code>.claude/skills/</code>, <code>agents/</code> and <code>commands/</code> of the repository</td>
-<td>Anthropic's pages disagree; the page on Projects says yes, with exceptions for older threads</td>
-<td>Ask the thread what it sees</td>
+<td><code>.claude/skills/</code> of the repository</td>
+<td>Both the <a href="https://code.claude.com/docs/en/claude-projects">Projects</a> and <a href="https://code.claude.com/docs/en/claude-code-on-the-web">Claude Code on the web</a> pages say repository skills load, with exceptions (2026-12-29)</td>
+<td>Check in one trial thread</td>
 </tr>
 <tr>
 <td><code>.claude/settings.json</code> of the repository: hooks, permission rules, <code>env</code></td>

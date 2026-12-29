@@ -125,3 +125,16 @@ def test_each_answer_on_loading_has_a_date_or_says_not_tried():
         for cell in row[1:]:
             assert re.search(r"\b20\d\d-\d\d-\d\d\b|[Nn]ot tried", cell), row
         assert row[3] == "Not tried", row  # a Projects thread
+
+
+def test_failed_setup_cache_and_retry():
+    text = PAGE.read_text().split("**When a step fails**")[1].split("**Your name")[0]
+    for term in ("failed install", "two days", "/kit", "setup script", "comment"):
+        assert term in text.lower()
+
+
+def test_repository_skills_in_projects():
+    lines = PAGE.read_text(encoding="utf-8").splitlines()
+    row = next(s for s in lines if s.startswith("| `.claude/skills/"))
+    assert "disagree" not in row
+    assert "exceptions" in row and "trial thread" in row

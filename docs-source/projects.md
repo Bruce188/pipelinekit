@@ -43,6 +43,8 @@ The script runs as root and so does the kit's installer, so name only a version 
 pipelinekit setup: step "get the kit" failed: <reason>. The session still starts, without the kit or with only a part of it. Log: ~/.local/state/pipelinekit/cloud-setup.log
 ```
 
+Because setup exits successfully, the environment can save a failed install and reuse it for about two days. Run `/kit` to see which parts loaded. If the command is missing, read `~/.local/state/pipelinekit/cloud-setup.log`. After fixing the cause, change the environment's setup script (even adding a comment line works) and start a new session to run it again.
+
 **Your name.** The kit's `CLAUDE.md` names you. The script runs before the environment's variables are set, so to give a name add `export USER_NAME="Your Name"` above the `curl` line. Without it the name comes from git, or is the login name of the machine.
 
 **The network.** The script needs `raw.githubusercontent.com` and `github.com`. Both are on the default list of allowed hosts; an environment without network access cannot get the kit.
@@ -70,7 +72,7 @@ New settings reach new threads, not threads that already run.
 |------|--------------------------|------------|
 | The code, its history and its branches | Yes, what is pushed | Push first |
 | `CLAUDE.md` and `.claude/rules/` of the repository | Yes | Nothing |
-| `.claude/skills/`, `agents/` and `commands/` of the repository | Anthropic's pages disagree; the page on Projects says yes, with exceptions for older threads | Ask the thread what it sees |
+| `.claude/skills/` of the repository | Both the [Projects](https://code.claude.com/docs/en/claude-projects) and [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web) pages say repository skills load, with exceptions (2026-12-29) | Check in one trial thread |
 | `.claude/settings.json` of the repository: hooks, permission rules, `env` | No | Git hooks, CI and branch protection instead; variables go in the environment |
 | `.mcp.json` of the repository | No | Connectors of your Claude account |
 | `~/.claude` of your computer, with the kit | No | The [setup script](#set-up-the-environment) |
