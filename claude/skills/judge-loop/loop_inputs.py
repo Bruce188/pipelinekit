@@ -352,7 +352,7 @@ def moved_lines(st, before, now):
     return [
         MOVED_LINE.format(
             n=before["round"],
-            branch=show_branch(branch),
+            branch=show_branch(branch, "this branch"),
             old=short(old),
             new=short(new) if new else "gone",
         )

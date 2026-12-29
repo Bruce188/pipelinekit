@@ -432,8 +432,8 @@ def show_path(rel) -> str:
     return "a file"
 
 
-def show_branch(name) -> str:
-    return name if PLAIN_BRANCH.fullmatch(name or "") else "another branch"
+def show_branch(name, other="another branch", *, prefix="") -> str:
+    return prefix + name if PLAIN_BRANCH.fullmatch(name or "") else other
 
 
 def show_name(name, other="a file") -> str:

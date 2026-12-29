@@ -760,7 +760,9 @@ def say_moved(loop):
     now = heads_now(loop.ctx, st)
     for line in moved_lines(st, pending, now):
         say(line)
-    return ", ".join(show_branch(b) for b, _, _ in moved_branches(st, pending, now))
+    return ", ".join(
+        show_branch(b, "this branch") for b, _, _ in moved_branches(st, pending, now)
+    )
 
 
 def check_work(loop):

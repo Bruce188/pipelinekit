@@ -144,6 +144,23 @@ def test_save_does_not_warn_when_nothing_moved(sb):
 # Every problem of a branch ----------------------------------------------------
 
 
+def test_save_and_finish_refer_to_the_current_unicode_branch(sb):
+    sb.git("checkout", "-qb", "fix/é-ß/x")
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    sb.change("app.py", 4, tag="later")
+    run = sb.save("general", 10)
+    assert run.code == 0, run
+    assert "Warning: this branch moved" in run.out
+    assert "another branch" not in run.out
+    assert sb.judge({"general": 10}).code == 0
+    fake_gh(sb, prs=[])
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "this branch: not pushed" in run.lines
+    assert "this branch: no pull request" in run.lines
+
+
 def test_finish_names_the_commits_not_pushed_and_the_missing_pull_request(sb):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
