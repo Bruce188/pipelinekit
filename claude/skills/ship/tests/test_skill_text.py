@@ -95,7 +95,7 @@ def test_the_skill_and_the_template_state_the_issue_link_rules():
         "A keyword in an HTML comment or in code, inline or fenced, does not count."
         in (issue_links)
     )
-    assert "says `Part of #N` (or `Refs #N`) instead of `Closes #N`" in issue_links
+    assert "says `Part of #N` instead of `Closes #N`" in issue_links
     assert (
         "the next pull request up the stack carries the `Closes` lines on, one hop "
         "per merge; only the last one, into the default branch, closes the issues"

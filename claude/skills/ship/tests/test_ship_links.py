@@ -424,7 +424,8 @@ def test_after_merge_never_raises():
 
 
 def test_after_merge_says_when_it_cannot_find_the_release_pull_request():
-    answers = iter([(0, json.dumps({"body": "Closes #1"}), ""), (1, "", "HTTP 502")])
+    data = {"body": "Closes #1", "closingIssuesReferences": []}
+    answers = iter([(0, json.dumps(data), ""), (1, "", "HTTP 502")])
     repo = fake_repo()
     repo.gh = lambda *args, **more: next(answers)
     pr = {"number": 7, "baseRefName": TEAM, "headRefName": BRANCH}
@@ -503,12 +504,12 @@ PART = "part of #1: this merge does not close it"
 def test_the_body_can_say_it_does_part_of_the_branch_issue():
     assert ship_links.wanted("feat/1-x", "Part of #1") == ([], {}, 1)
     assert ship_links.wanted("feat/1-x", "Refs: #1\nCloses #1")[::2] == ([1], None)
-    assert ship_links.wanted("feat/1-x", "Part of #2")[::2] == ([1], None)
+    assert ship_links.wanted("feat/1-x", "Part of #2")[::2] == ([1], 2)
     assert ship_links.wanted("feat/1-x", "`Part of #1`")[::2] == ([1], None)
 
 
 def test_linked_passes_for_part_of_the_branch_issue(sb):
-    for body in ("Part of #1", "Refs #1", "refs: #1\n`Closes #1`"):
+    for body in ("Part of #1", "Part of: #1\n`Closes #1`"):
         pr = {"body": body, "closingIssuesReferences": []}
         assert linked(sb, pr) == ("pass", PART), body
 
@@ -552,7 +553,8 @@ def test_linked_fails_when_github_names_no_default_branch():
 
 
 def test_linked_fails_on_an_unreadable_list_of_release_pull_requests():
-    answers = iter([(0, json.dumps({"body": "Closes #1"}), ""), (0, "{}", "")])
+    data = {"body": "Closes #1", "closingIssuesReferences": []}
+    answers = iter([(0, json.dumps(data), ""), (0, "{}", "")])
     repo = fake_repo()
     repo.gh = lambda *args, **more: next(answers)
     found = ship_links.linked_gate(repo, {"number": 7, "baseRefName": TEAM})
@@ -629,11 +631,10 @@ def listing(entries):
     return answering((0, json.dumps(entries), ""))
 
 
-def test_release_pr_passes_over_malformed_entries():
-    assert ship_links.release_pr(listing(MALFORMED), TEAM, "main") == (None, "")
+def test_release_pr_refuses_malformed_entries():
     for bad in MALFORMED:
         found = ship_links.release_pr(listing([bad, release()]), TEAM, "main")
-        assert found == (release(), ""), bad
+        assert found == (None, "unreadable answer from gh pr list"), bad
 
 
 def no_room(*args, **more):
@@ -652,7 +653,8 @@ def test_merge_prints_the_lines_when_it_cannot_write_the_new_body(
     pr = {"number": 7, "baseRefName": TEAM}
     for where, broken in ((tempfile, no_room), (os, full)):
         repo = answering(
-            (0, json.dumps({"body": "Closes #1"}), ""), (0, json.dumps([release()]), "")
+            (0, json.dumps({"body": "Closes #1", "closingIssuesReferences": []}), ""),
+            (0, json.dumps([release()]), ""),
         )
         name = "mkstemp" if where is tempfile else "fdopen"
         with monkeypatch.context() as patch:
@@ -688,7 +690,7 @@ def test_a_word_that_only_starts_like_a_keyword_is_not(word):
 # ---------------------------------------------------------------- odd answers from gh
 
 
-def test_merge_survives_odd_types_in_the_answer(sb):
+def test_merge_refuses_odd_types_even_with_acceptance_off(sb):
     odd = [{"number": 4, "repository": {"owner": "x"}}]
     pr = {"body": 5, "closingIssuesReferences": odd}
     sb.on_main("CLAUDE.md", "Acceptance test: off\n")  # the branch names no issue
@@ -699,13 +701,9 @@ def test_merge_survives_odd_types_in_the_answer(sb):
     )
     sb.passed()
     done = sb.ship("merge", "--stay")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "Traceback" not in done.stderr
-    assert last_line(done).startswith("Merged #7 ")
-    lines = done.stdout.strip().splitlines()
-    first = next(i for i, x in enumerate(lines) if x.startswith("Merged #7 "))
-    assert lines[first].endswith("; checking its issues...")
-    assert lines[first + 1 :] == ["Closed: #4.", last_line(done)]
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "cannot read the pull request body" in done.stdout
+    assert not sb.calls("pr merge")
 
 
 @pytest.mark.parametrize(

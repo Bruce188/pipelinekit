@@ -10,7 +10,7 @@ from collections import Counter
 
 from ship_base import *
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
-from ship_links import closing_issues, links, prose, wanted
+from ship_links import closing_issues, links, partial_problem, prose, wanted
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
 # line, after the same lead `Release files:` may have. A sentence that only
@@ -194,6 +194,8 @@ COVERS = re.compile(r"covers:\s*(.*)", re.I)
 
 def covered_names(body, found):
     for line in prose(body, keep_inline=True).splitlines():
+        if line.startswith(("    ", "\t")) or line.lstrip().startswith(">"):
+            continue
         match = COVERS.fullmatch(LINE_LEAD.sub("", line.strip(), count=1))
         if match:
             name = match[1].strip()
@@ -211,8 +213,9 @@ def current_criteria(repo, pr):
         if error:
             return [], f"cannot read the PR body and closing issues: {error}", None
         body = data.get("body")
-        if not isinstance(body, str):
-            return [], "cannot read the pull request body", None
+        problem = partial_problem(body)
+        if problem:
+            return [], problem, None
         closing = closing_issues(data, repo.info().get("nameWithOwner") or "")
         if closing is None:
             return [], "cannot read GitHub's closing issues list", None
@@ -237,12 +240,13 @@ def current_criteria(repo, pr):
             return [], f"issue {name}#{n} has no acceptance criteria checklist", None
         if not name and n == part:
             names = set(covered_names(body, found))
+            hint = f"add 'Covers: <criterion text>' for each tested item of #{n}"
             if not names or "" in names:
-                hint = f"add 'Covers: <criterion text>' for each tested item of #{n}"
                 return [], hint, None
             unknown = names.difference(found)
             if unknown:
-                return [], f"no matching criterion in #{n}: {min(unknown)}", None
+                why = f"no matching criterion in #{n}: {min(unknown)}"
+                return [], f"{why}; {hint}", None
             selected = [item for item in found if item in names]
             if len(selected) != len(names):
                 return [], f"give duplicate criteria in #{n} distinct names", None

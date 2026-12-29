@@ -20,7 +20,7 @@ def criteria(sb, body, **over):
 
 def criteria_reads(sb):
     """The issues the criteria gate read; the tested gate reads their bodies too."""
-    return [row[2] for row in sb.calls("issue view") if row[-2:] == ["--jq", ".body"]]
+    return [row[2] for row in sb.calls("issue view") if row[-1] == "body,state"]
 
 
 # ---------------------------------------------------------------- criteria
@@ -153,7 +153,7 @@ def test_a_pull_request_that_closes_no_issue_is_not_merged(sb, branch, body):
     assert not sb.calls("pr merge") and not sb.calls("pr ready")
 
 
-@pytest.mark.parametrize("body", ["Part of #1", "Refs #1"])
+@pytest.mark.parametrize("body", ["Part of #1", "Part of: #1"])
 def test_part_of_an_issue_into_the_default_branch_asks_for_its_own_issue(sb, body):
     """Closes #1 would close the issue that still holds the unbuilt work."""
     sb.passed()
