@@ -406,9 +406,10 @@ def export(args, repo):
         )
     hider = Hider(repo.root, keep=(login, *hub.identity["name"].split("/")))
     try:
-        files, manifest = pack(
-            repo, hider, hub.identity, base, login, now(), in_cloud()
-        )
+        with hider.reserve_verification():
+            files, manifest = pack(
+                repo, hider, hub.identity, base, login, now(), in_cloud()
+            )
         # The same reading the other machine does: what it would refuse stays here.
         m, st, tests, combined = unpack(files, hub.identity, repo.branch)
         fits(repo, m, st, tests, base)

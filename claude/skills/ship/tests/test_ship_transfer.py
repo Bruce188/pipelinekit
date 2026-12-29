@@ -829,7 +829,7 @@ def test_deep_line_export(two):
     two.bring()
 
 
-@pytest.mark.parametrize("limit", [1, 20000])
+@pytest.mark.parametrize("limit", [1, 20000, 130000])
 def test_export_budget(two, monkeypatch, limit):
     import records_fixtures
 

@@ -455,6 +455,7 @@ class Hider:
             paths.update(("/home/" + login, "/Users/" + login))
         self.plus = any(" " in p for p in paths)
         self.work = 0
+        self.reserved = None
         self.withheld = []
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
@@ -504,8 +505,13 @@ class Hider:
         """Mask until stable. Retry only after removing a complete odd line."""
         try:
             for _ in range(4):
+                start = self.work
                 before, text = text, self.once(text, names)
                 if text == before:
+                    if self.reserved is not None:
+                        cost = self.work - start
+                        self.require(cost)
+                        self.reserved += cost
                     return text
             return self.withhold(field, text, 1, "unstable masking")
         except Odd as exc:
@@ -549,9 +555,25 @@ class Hider:
             text = pattern.sub(mark, text)
         return text
 
+    @contextlib.contextmanager
+    def reserve_verification(self):
+        """Leave room for left() to repeat each final stable scan.
+        Withhold fields while packing, before their lengths and hashes
+        have been committed to the manifest.
+        """
+        self.reserved = 0
+        try:
+            yield
+        finally:
+            self.reserved = None
+
+    def require(self, size):
+        remaining = WORK_LIMIT - self.work - (self.reserved or 0)
+        if size > remaining:
+            raise Odd(remaining, "work limit reached")
+
     def charge(self, size):
-        if self.work + size > WORK_LIMIT:
-            raise Odd(WORK_LIMIT - self.work, "work limit reached")
+        self.require(size)
         self.work += size
 
     def reduced(self, text):
