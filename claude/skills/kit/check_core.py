@@ -672,6 +672,14 @@ def probe_results(c: Check, name: str, results: list[tuple[str, str, str]]) -> b
         return False
     wrong = [(label, want, got) for label, want, got in results if want != got]
     for label, want, got in wrong:
+        if got == "timed out":
+            c.add(
+                "probe",
+                "fail",
+                f"{name} timed out after {SIZE_PROBE_TIMEOUT} seconds "
+                f"with {label} staged",
+            )
+            continue
         c.add("probe", "fail", f"{name}: {label} gave '{got}', expected '{want}'")
     if not wrong:
         c.add("probe", "pass", f"{name}: {plural(len(results), 'probe')} as expected")
@@ -848,8 +856,15 @@ def probe(c: Check) -> None:
         with open(bad, "w", encoding="utf-8") as f:
             f.write("updated some stuff\n")
 
-        def git_hook(rel: str, args: list[str], stdin: str = "") -> str:
-            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
+        # Only the pre-commit and pre-merge-commit probes use this PATH. A slow
+        # gitleaks must not spend the hook's timeout before the file size check
+        # runs; pre-merge-commit asks its version with nothing staged, too.
+        os.symlink("/usr/bin/true", os.path.join(tmp, "gitleaks"))
+        staged_path = tmp + os.pathsep + env.get("PATH", os.defpath)
+
+        def git_hook(rel: str, args: list[str], stdin: str = "", path: str = "") -> str:
+            at = dict(env, PATH=path) if path else env
+            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=at, cwd=repo)
             return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
         def refusing_hook(rel: str, rule: str) -> str:
@@ -865,7 +880,7 @@ def probe(c: Check) -> None:
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
-                    env=dict(env, PYTHONIOENCODING="utf-8"),
+                    env=dict(env, PYTHONIOENCODING="utf-8", PATH=staged_path),
                     cwd=repo,
                     timeout=SIZE_PROBE_TIMEOUT,
                 )
@@ -892,9 +907,9 @@ def probe(c: Check) -> None:
         # through, then refuses a staged .env, and, with only that file staged,
         # a file over the limit.
         staged = {
-            n: [("nothing staged", "accept", git_hook(f"git-hooks/{n}", []))]
+            n: [("nothing staged", "accept", git_hook(rel, [], path=staged_path))]
             for n in ("pre-commit", "pre-merge-commit")
-            if f"git-hooks/{n}" not in c.broken
+            if (rel := f"git-hooks/{n}") not in c.broken
         }
         cases = []  # (file, content, label, what is probed, rule)
         if not {"hooks/bash-guard.py", "config/never-stage.txt"} & c.broken:
