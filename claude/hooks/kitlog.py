@@ -45,16 +45,27 @@ CONTROL = re.compile(
     r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
     r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]+"
 )
-# A password can hold a space or a quote, so only a slash ends it; after a
-# scheme's //, where user:password can only end at an @, not even a slash does.
-USER_PASSWORD = re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@")  # user:password@host
-URL_PASSWORD = re.compile(r"//[^\s/@:'\"]*:.{0,400}@")  # //user:pass/word@host
-URL_USER = re.compile(r"//[^/]{0,400}@")  # //token@host
-# ?token=... and #token, also written as %3F and %23
-URL_QUERY = re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[Ff]|%23)[^\s'\"]*")
-URL_PARAMS = re.compile(r"(/[^\s'\";]*);[^\s'\"]+")  # /path;token=...
+# Start only at the beginning of a candidate username. The colon and @
+# delimit searches so adjacent candidates cannot rescan a long suffix.
+LOGIN = r"""(?<![^\s/@:'"])[^\s/@:'"]+:"""
+SPACED_USER = re.compile(
+    LOGIN + r"(?!//|[0-9]+/)[^@:\s]*\s[^@:]*@"
+    r"|(//)[^/@:\s]*\s[^/@:]*@"
+)
+USER = re.compile(r"://?|//|" + LOGIN + r"(?!/)")
+# Quoted values can themselves contain spaces. Leave a surrounding quote
+# after an unquoted value in the reason.
+VALUE = r"""(?:=(?:'[^']*'|"[^"]*")?|[^\s'"=])+"""
+URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)?(?:3[BbFf]|23|26))""" + VALUE)
+URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*);""" + VALUE)
 # What the kit keeps in its state directory; only such a directory is made private.
-OWN_FILES = {"events.jsonl", "events.jsonl.1", "update.json", "update.json.tmp"}
+OWN_FILES = {
+    "events.jsonl",
+    "events.jsonl.1",
+    "update.json",
+    "update.json.tmp",
+    "garden-reminders.json",
+}
 
 
 def env_dir(name: str) -> str:
@@ -88,8 +99,21 @@ def without_credentials(text: str) -> str:
     """Without what a URL or remote can carry as a secret: user:password@,
     a user in front of the host, a query string, a fragment and path
     parameters."""
-    text = URL_PASSWORD.sub("//", USER_PASSWORD.sub("", text))
-    text = URL_USER.sub("//", text)
+
+    def clean_word(match: re.Match[str]) -> str:
+        # Even / and @ can occur in an unencoded password. Look for its
+        # beginning once per word, only if there is an @ to end it.
+        word = match[0]
+        end = word.rfind("@")
+        if end >= 0:
+            start = USER.search(word, 0, end)
+            if start:
+                keep = start.end() if start[0].endswith("/") else start.start()
+                return word[:keep] + word[end + 1 :]
+        return word
+
+    text = SPACED_USER.sub(r"\1", text)
+    text = re.sub(r"\S+", clean_word, text)
     return URL_PARAMS.sub(r"\1", URL_QUERY.sub("", text))
 
 
@@ -114,7 +138,7 @@ def event(
         "hook": hook,
         "kind": kind,
         "rule": rule,
-        "reason": without_credentials(tidy(reason, 4000))[:300],
+        "reason": tidy(without_credentials(as_text(reason)), 300),
     }
     optional = {
         "prog": tidy(prog, 40),
@@ -155,42 +179,75 @@ def private_dir(directory: str) -> None:
             st.st_mode & 0o077
             and st.st_uid == os.geteuid()
             and not st.st_mode & stat.S_ISVTX  # a shared directory such as /tmp
-            and set(os.listdir(directory)) <= OWN_FILES
+            and all(
+                name in OWN_FILES
+                or re.fullmatch(r"garden-reminders\.json\.[0-9]+\.tmp", name)
+                for name in os.listdir(directory)
+            )
         ):
             os.chmod(directory, 0o700)
     except OSError:
         pass  # the log itself is still private
 
 
+def private_log(fd: int) -> int:
+    """Check the opened file before touching its permissions or contents."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        raise OSError("the log is not a single regular file")
+    if st.st_uid != os.geteuid():
+        raise OSError("the log belongs to another user")
+    if stat.S_IMODE(st.st_mode) != 0o600:
+        os.fchmod(fd, 0o600)
+    return st.st_size
+
+
+def secure_existing(path: str, flags: int) -> None:
+    """Repair a log even if the old mode allows only reading or only writing."""
+    try:
+        fd = os.open(path, flags | os.O_RDONLY)
+    except PermissionError:
+        fd = os.open(path, flags | os.O_WRONLY)
+    try:
+        private_log(fd)
+    finally:
+        os.close(fd)
+
+
 def append(line: bytes) -> None:
     path = log_path()
     private_dir(os.path.dirname(path))
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    rotate = True
     try:
-        size = os.stat(path).st_size
+        secure_existing(path + ".1", flags)
     except FileNotFoundError:
-        size = 0
-    if size >= MAX_BYTES:
+        pass
+    except OSError:
+        rotate = False  # never replace a link or someone else's file
+    for first in (True, False):
+        write_flags = flags | os.O_WRONLY | os.O_APPEND | os.O_CREAT
         try:
-            os.replace(path, path + ".1")
-        except OSError:
-            # Events still count for more than a tidy log; /kit says it is
-            # not rotated.
-            if size >= MAX_UNROTATED:
-                raise
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-    # A named pipe at the path must not make a hook wait for a reader.
-    fd = os.open(path, flags | getattr(os, "O_NONBLOCK", 0), 0o600)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError("the log is not a regular file")
-        if st.st_uid != os.geteuid():
-            raise OSError("the log belongs to another user")
-        if st.st_mode & 0o077:
-            os.fchmod(fd, 0o600)  # a log made before with a wider mode
-        os.write(fd, line)
-    finally:
-        os.close(fd)
+            fd = os.open(path, write_flags, 0o600)
+        except PermissionError:
+            secure_existing(path, flags)
+            fd = os.open(path, write_flags, 0o600)
+        try:
+            size = private_log(fd)
+            if first and size >= MAX_BYTES:
+                try:
+                    if not rotate:
+                        raise OSError("cannot rotate the log")
+                    os.replace(path, path + ".1")
+                except OSError:
+                    if size >= MAX_UNROTATED:
+                        raise
+                else:
+                    continue
+            os.write(fd, line)
+            return
+        finally:
+            os.close(fd)
 
 
 def log(

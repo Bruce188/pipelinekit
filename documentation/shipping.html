@@ -645,7 +645,7 @@ footer {
 <li>A finding from a pattern rather than a slip also gets its root cause fixed (the rule, hook, check or test that would have stopped it): in the same pull request when small, else as a new issue.</li>
 <li><code>ship.py record</code> notes the result and the items covered for the tested commit, and with a pass whether it is a release. A pass is refused while the tester's report holds a finding of <code>note</code> severity, or one called out of scope, that is neither fixed nor filed: a line of its own in the report says <code>F3: fixed</code> or <code>F3: filed as #N</code>.</li>
 <li>The build is judged until it reaches 10 (<a href="skills.html#plan-build-judge">Plan, build, judge</a>), or a small fix is recorded with <code>loop.py skip --reason</code>; a judge fix that changes the head is tested again.</li>
-<li><code>ship.py merge</code> waits for CI and merges if every gate below holds.</li>
+<li><code>ship.py merge</code> waits for CI and merges if every gate below holds. A number (<code>ship.py merge 7</code>) must be the pull request of the checked-out branch; for another one it merges nothing.</li>
 </ol>
 <h2 id="the-merge-gates">The merge gates</h2>
 <p>The three standard checks run in this order: green base, then acceptance, then review. Each stays on unless <code>Green base: off</code>, <code>Acceptance test: off</code> or <code>Combined test: off</code> stands on its own line in the base branch's <code>CLAUDE.md</code>; <code>/kit</code> lists those lines.</p>

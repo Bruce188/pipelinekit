@@ -106,7 +106,10 @@ CASES = [
     ("git push -f origin feat; docker run --privileged x", FORCE),
     # a push refspec or mirror set with -c can push main too
     ("git -c remote.origin.mirror=true push", "block git.push-all"),
-    ("git -c remote.origin.push=+refs/heads/*:refs/heads/* push", "block git.push-all"),
+    (
+        "git -c 'remote.origin.push=+refs/heads/*:refs/heads/*' push",
+        "block git.push-all",
+    ),
     ("git -c push.default=matching push", "block git.push-all"),
     # and so can one written to the config
     (

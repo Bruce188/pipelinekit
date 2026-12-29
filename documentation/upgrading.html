@@ -853,7 +853,8 @@ aliases that merge. Before you reinstall, check each project's instructions,
 skills and scripts that Claude runs: one that merges with <code>gh pr merge</code> is
 blocked afterwards. Switch it to
 <code>python3 ~/.claude/skills/ship/ship.py merge &lt;pr&gt;</code>, which runs the merge checks
-and then merges. Merges made in a terminal or by CI are not affected. <code>ALLOW_PR_MERGE_PUSH=1</code>, which lets
+and then merges. The number must be the pull request of the checked-out branch;
+it can be left out. Merges made in a terminal or by CI are not affected. <code>ALLOW_PR_MERGE_PUSH=1</code>, which lets
 <code>pre-push</code> pass a push that merges a pull request, is now refused in a command
 Claude runs, like <code>ALLOW_MAIN_PUSH</code>.</p>
 <h2 id="new-merge-gates">New merge gates</h2>
