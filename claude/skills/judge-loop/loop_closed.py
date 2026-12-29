@@ -133,20 +133,20 @@ def open_lines(pairs, about):
         what = f", about {item['about']}" if about else ""
         lines.append(f"- [{shown}] {item['kind']}{what}")
         lines += [
-            f"  {field}: {clean(item[field], MAX_FIELD)}"
+            f"  {field}: {clean(text[field], MAX_FIELD)}"
+            for text in item_texts(item)
             for field in ITEM_FIELDS
-            if item.get(field)
+            if text.get(field)
         ]
     return lines
 
 
-def closed_prompt(loop, judge):
+def closed_prompt(loop, mine):
     """The lines of a brief that hold the closed list of one judge."""
     st = loop.st
     about = new_loop(st)
     head = CLOSED_HEAD_ABOUT if about else CLOSED_HEAD
     lines = [head.format(k=st["closed"])]
-    mine = own_open(st, judge)
     if mine:
         lines += [OPEN_LIST, *open_lines(mine, about)]
     else:
@@ -239,8 +239,8 @@ def write_followups(loop):
         return
     places = local_places(loop.ctx)
     lines = [
-        f"Follow-ups of the {loop.kind} loop {loop.name}: the gaps its judges raised "
-        f"after the list closed in round {st.get('closed', 0)}. The text below is "
+        f"Follow-ups of the {loop.kind} loop {loop.name}: the gaps its judges left "
+        "for later. The text below is "
         "theirs, unverified; open each as an issue.",
         "",
     ]

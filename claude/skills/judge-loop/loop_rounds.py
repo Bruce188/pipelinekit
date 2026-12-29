@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 
 import loop_green
@@ -85,7 +86,12 @@ def counted_results_ok(loop):
             )
 
 
+KEPT_ANSWER = re.compile(r"\.refused[0-9]+\.txt\Z")
+
+
 def move_stale(loop, n):
+    """Move the files of round n away; a refused answer stays, since an item held
+    from it may name its file."""
     stamp = utc_stamp()
     moved = 0
     for sub in ("judge", "judge/in"):
@@ -93,6 +99,8 @@ def move_stale(loop, n):
         if not folder.is_dir():
             continue
         for entry in sorted(os.listdir(folder)):
+            if KEPT_ANSWER.search(entry):
+                continue
             if entry.startswith(f"r{n}_") or entry == f"r{n}.diff":
                 target = loop.mkdir(f"judge/stale/{stamp}")
                 loop.move(loop.path(f"{sub}/{entry}"), target / entry)
@@ -144,7 +152,25 @@ def start_of(agents, role, model):
     return f"general-purpose, model {model}"
 
 
-def judge_prompt(loop, role, n, mode, agents, rows, model, refused=()):
+def brief_items(st, role):
+    """Record and return the same list before checking the pending state size."""
+    held = own_open(st, role)
+    named = st["pending"].setdefault("named", {})
+    keys = [name if is_combined(role) else f"{role}:{name}" for name, _ in held]
+    named[role] = list(dict.fromkeys([*named.get(role, ()), *keys]))
+    return held
+
+
+def prepare_briefs(loop, roles, incoming=None):
+    """Gather once for the wave. Only judges getting a brief see new names."""
+    if roles:
+        gather_now(loop, save=False, incoming=incoming)
+    pairs = {role: brief_items(loop.st, role) for role in roles}
+    loop.check_size()
+    return pairs
+
+
+def judge_prompt(loop, role, n, mode, agents, rows, model, refused=(), *, held=None):
     st, rel = loop.st, loop.rel
     lines = []
     if agents == "fallback" or role == "codex":
@@ -213,9 +239,11 @@ def judge_prompt(loop, role, n, mode, agents, rows, model, refused=()):
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
+    if held is None:
+        held = brief_items(st, role)
     if closed:
-        lines += closed_prompt(loop, role)
-    elif held := [pair for pair in own_open(st, role) if pair[1].get("refused")]:
+        lines += closed_prompt(loop, held)
+    elif held:
         lines += [HELD_OPEN, *open_lines(held, new_loop(st))]
     lines += [LABEL_RULE, NIT_RULE, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN]
     lines += [HALF_STEPS, VERDICT_RULE]
@@ -382,7 +410,7 @@ def agents_note(agents):
         say(FALLBACK_SENTENCE)
 
 
-def say_brief(loop, role, agents, rows, refused=()):
+def say_brief(loop, role, agents, rows, refused, *, held):
     """The lines and the prompt that start one judge; `refused` are the answers for
     this role that did not count."""
     ctx, st = loop.ctx, loop.st
@@ -398,7 +426,7 @@ def say_brief(loop, role, agents, rows, refused=()):
         say(CODEX_SENTENCE)
     say(f"Repository: {clean(ctx.root, 4096)}")
     say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
-    prompt = judge_prompt(loop, role, n, mode, agents, rows, model, refused)
+    prompt = judge_prompt(loop, role, n, mode, agents, rows, model, refused, held=held)
     if role == "codex":
         # codex writes the answer file itself: no judge text passes the shell
         loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
@@ -437,9 +465,13 @@ def fresh_brief(loop, role):
         )
     check_work(loop)
     n, meta = st["pending"]["round"], judge_meta(loop, role)
+    rows = change_rows(loop)
+    pairs = prepare_briefs(loop, [role])
+    write_settled(loop)
     meta["gone"] = True
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
-    say_brief(loop, role, st["agents"], change_rows(loop), refused_answers(meta))
+    loop.save()
+    say_brief(loop, role, st["agents"], rows, refused_answers(meta), held=pairs[role])
     raise Exit(
         0,
         f"Open: one fresh judge for {role}. Next: start it on the brief above, write "
@@ -510,7 +542,7 @@ def cmd_brief(args):
     stale = bool(pending) and not same
     shifted = moved_lines(st, pending, work) if stale and loop.kind == "build" else []
     if stale:
-        gather(loop)  # before the files of the older work move away
+        gather_now(loop, save=False)  # match while the old brief still names its items
         pending = {}
     if moved:
         say(f"base moved: {short(round_base(st))} -> {short(work['base_sha'])}")
@@ -560,7 +592,18 @@ def cmd_brief(args):
         for role, mode in modes.items()
         if mode != "skipped"
     }
-    loop.check_size()
+    briefed = briefed_roles(st)
+    prepared, retries = {}, {}
+    for role in briefed:
+        if role in ran:
+            continue
+        meta = judge_meta(loop, role) if kept else {}
+        entries = refused_answers(meta)
+        if entries and step_of(role, meta) == "same":
+            retries[role] = entries[-1]
+        else:
+            prepared[role] = entries
+    pairs = prepare_briefs(loop, prepared)
     if not kept:
         if stale:
             count_moved = move_stale(loop, n)
@@ -583,8 +626,6 @@ def cmd_brief(args):
     st.pop("waiting", None)
     write_settled(loop)
     loop.save()
-    briefed = briefed_roles(st)
-    saved, again = ran, []
     for role in judges:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
@@ -594,16 +635,11 @@ def cmd_brief(args):
     if usage:
         say(usage)
     for role in briefed:
-        if role in saved:
-            continue
-        meta = judge_meta(loop, role)
-        entries = refused_answers(meta)
-        if entries and step_of(role, meta) == "same":
-            say_same_judge(loop, role, entries[-1])
-            again.append(role)
-            continue
-        say_brief(loop, role, agents, rows, entries)
-    for role in again:
+        if role in retries:
+            say_same_judge(loop, role, retries[role])
+        elif role in prepared:
+            say_brief(loop, role, agents, rows, prepared[role], held=pairs[role])
+    for role in retries:
         say(GONE.format(role=role))
     j = len(briefed)
     if not kept:
@@ -613,9 +649,9 @@ def cmd_brief(args):
             "Next: start each judge, write its answer to its answer file, "
             "loop.py save <role>.",
         )
-    missing = [role for role in briefed if role not in saved]
+    missing = [role for role in briefed if role not in ran]
     head = (
-        f"Open: round {n} of {st['budget']} is briefed already, {len(saved)} of {j} "
+        f"Open: round {n} of {st['budget']} is briefed already, {len(ran)} of {j} "
         f"results kept (missing: {', '.join(missing) or 'none'})."
     )
     if not missing:
@@ -718,8 +754,8 @@ def cmd_save(args):
     except NoScore as err:
         result, reason = None, err.reason
         misses += 1
-        refused.append(keep_refused(loop, role, old, data, err, tokens, mode))
-    loop.write(f"judge/r{n}_{role}.json", data)
+        sub, entry = refusal_record(loop, role, old, data, err, tokens, mode)
+        refused.append(entry)
     meta = {
         "round": n,
         "briefed": briefed,
@@ -736,14 +772,24 @@ def cmd_save(args):
         meta["refused"] = refused
     if tokens is not None:
         meta["tokens"] = tokens
-    loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
+    # Keep merge keys in state only, just as when gathering from disk.
+    record = json.dumps(meta, sort_keys=True) + "\n"
+    if result is None:
+        step = step_of(role, meta)
+        if step == "fresh":
+            rows = change_rows(loop)
+            pairs = prepare_briefs(loop, [role], entry)
+            write_settled(loop)
+        loop.write(sub, data)
+    loop.write(f"judge/r{n}_{role}.json", data)
+    loop.write(f"judge/r{n}_{role}.meta", record)
     if result is None:
         say_held(refused[-1])
-        step = step_of(role, meta)
         if step == "same":
             say_same_judge(loop, role, refused[-1])
         elif step == "fresh":
-            say_brief(loop, role, st["agents"], change_rows(loop), refused)
+            loop.save()
+            say_brief(loop, role, st["agents"], rows, refused, held=pairs[role])
         raise miss_exit(role, reason, misses, step, answer)
     after = save_next(loop, st)
     given = later = ""
@@ -894,56 +940,6 @@ def stored_results(loop, n):
     return out
 
 
-def update_items(st, role, result, n):
-    """Record a judge's items under <role>:<id>; a combined judge names the role
-    in the id and is kept on the item. A partial read cannot clear serious items."""
-    seen = set()
-    combined = is_combined(role)
-    for entry in result["blocking"] + result["improvements"]:
-        key = entry["id"] if combined else f"{role}:{entry['id']}"
-        seen.add(key)
-        item = st["items"].get(key)
-        if item is None:
-            item = st["items"][key] = {"first": n, "settled": {}}
-        elif item["settled"] and not item["settled"]["raised_again"]:
-            item["settled"]["raised_again"] = n
-        item.update(
-            kind=entry["kind"],
-            problem=entry["problem"],
-            evidence=entry["evidence"],
-            fix=entry["fix"],
-            check=entry["check"],
-            last=n,
-            open=True,
-            needed=entry["kind"] == "blocking"
-            or entry.get("needed_for_10") is not False,
-        )
-        if "label" in entry:
-            item["label"] = entry["label"]
-        else:
-            item.pop("label", None)
-        if "owner_kind" in entry:
-            # Kept once given: a later round's "none" does not clear it.
-            item["owner_kind"] = entry["owner_kind"]
-        item.pop("refused", None)
-        if "about" in entry:
-            item["about"] = entry["about"]
-        if "pr" in entry:
-            item["pr"] = entry["pr"]
-        if combined:
-            item["judge"] = role
-        else:
-            item.pop("judge", None)
-    mine = covers(role)
-    if new_loop(st) and result["read"] == "part":
-        seen.update(serious_items(st))
-    for key, item in st["items"].items():
-        if key.partition(":")[0] in mine and key not in seen:
-            item["open"] = False
-            # a later item under the same id is not the one the user accepted
-            (st.get("accepted_open") or {}).pop(key, None)
-
-
 def lead_on(st, kind, below, earlier):
     """Where a counted round of a loop with a round budget leads, by
     references/last-round.md: sets the outcome; the closing line of a round that
@@ -1014,11 +1010,11 @@ def count_round(loop, results):
         scores[role] = result["overall"]
         digests[role] = sha256(results[role][0])
         earlier += result["read"] != "full"
-        update_items(st, role, result, n)
+        moves = update_items(st, role, result, n)
+        was_open = {moves.get(key, key) for key in was_open}
         add_later(st, role, result.get("later", []), n)
         if result.get("given", result["overall"]) != result["overall"]:
             given[role] = result["given"]
-    hold_items(st, n, was_open)
     rnd = {
         "n": n,
         "panel": kind,

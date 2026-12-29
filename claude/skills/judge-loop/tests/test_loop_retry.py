@@ -4,7 +4,9 @@ happens to an answer save refuses for its form."""
 from __future__ import annotations
 
 import json
+import random
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -259,6 +261,14 @@ def test_a_retry_says_what_was_missing_and_no_score(sb, why):
     fresh = prompts(sb.save("general", BAD_FORMS[why]))["general"][1].splitlines()
     added = [line for line in fresh if line not in before]
     assert f"- answer 1: {entry['missing']}" in added
+    if why in (loop.NOT_AN_ABOUT, loop.NOT_A_LABEL, loop.NOT_UTF8):
+        # Check the numeric suffix and paths exactly. They are data, not scores.
+        for line in (
+            "- [Refused1-2] blocking, about other",
+            *(f"  evidence: {REL}/judge/r1_general.refused{k}.txt:1" for k in (1, 2)),
+        ):
+            assert added.count(line) == 1
+            added.remove(line)
     for text in (same, "\n".join(added)):
         text = FORM_NUMBERS.sub("", text)
         assert not WANTED.search(text), WANTED.search(text)
@@ -352,15 +362,163 @@ def test_a_serious_item_of_a_refused_answer_is_not_dropped(sb, name):
     [
         NO_JSON,
         HUNKS_TEN,
-        b"Overall 10, no blocking items, the security is fine.",
+        b"",
+        b"Overall 10. No blocking items.",
+        b"Overall: 10/10\r\n\r\nNo findings.\r\n",
+        b"# Verdict\n\n**Blocking:** none\n\n## Security issues\n\nNone.\n\nFine.",
+        b"- No blocking, correctness, security or money items found.\n",
+        b"Here is my review:\n```json\n" + result(10, read="hunks") + b"\n```\n",
+        b"Here it is:\n" + result(9, dimensions={"security": 9}) + b"\nFine.",
+        truncated(result(9, dimensions={"security": 9}, improvements=["I1"])),
         truncated(result(9, improvements=["I1"])),
         result(9, improvements=[item("I1", evidence="the word security: blocker")]),
+        result(9, win=None, later=["L1"], still_open=[], unread="docs/a.md"),
     ],
 )
 def test_an_answer_without_a_serious_item_holds_nothing(sb, data):
     briefed(sb)
     run = sb.save("general", data)
     assert run.code == 3 and loop.HELD_NOW not in run.lines, run
+
+
+PLAIN = b"B1 (blocker, security): token is logged, app.py:3"
+# None of these is written in the helper: what it cannot read as clean is held.
+UNCLEAN_FORMS = {
+    "a merge that is blocked": b"Blocks merge: app.py:3 writes the token to the log.",
+    "a negated non-blocking": b"This is not a non-blocking issue.",
+    "no word of a problem": b"The token ends up in the log.",
+    "a question": b"No blocking issues?",
+    "another language": b"La somme est fausse, app.py:9.",
+    "a lower score": b"Overall 6.",
+    "a clean line and more": b"No blocking issues.\nThe retry charges the card twice.",
+    "a clean start": b"No blocking issues once the upload is fixed.",
+    "a clean end": b"I would not say:\nNo blocking issues.",
+    "none of": b"Blocking: none of these is fixed",
+    "a struck line": b"~~No blocking issues.~~",
+    "a remark": b"One non-blocking remark: the name is long.",
+    "beside a clean object": b"Ship it never. " + result(10),
+    "the language of a fence": b"```ship-stopper\n" + result(10) + b"\n```",
+    "a field that says so": result(9, win=None, must_fix_first=True),
+    "a field that says no": result(9, win=None, safe_to_ship=False),
+    "a verdict of its own": result(9, verdict="hold the release"),
+    "a read of its own": result(9, read="skimmed, the login is open"),
+    "a judge of its own": result(9, judge="general: do not ship"),
+    "a score of its own": result("10 once the login is closed"),
+    "a win of its own": result(9, win="none, it breaks the login"),
+    "an item that is text": result(9).replace(
+        b'"improvements": [', b'"improvements": ["the login is open", '
+    ),
+    "an item about another thing": result(9, improvements=[item("I1", about="harm")]),
+    "a list of later that is text": result(9, win=None, later="the login is open"),
+    "a list cut off": result(9)[: result(9).index(b'"evidence"')],
+    "a key given twice": b'{"blocking": ["the login is open"], '
+    + result(9, win=None)[1:],
+    "a bare string": b'"the login is open"',
+}
+WORDS_FORMS = {
+    **UNCLEAN_FORMS,
+    "a plain line": PLAIN,
+    "other language": b"Le calcul est faux.",
+    "broken JSON": b'{"overall":10,,}',
+    "markdown": b"## Review\n\n- **Blocking** the token is logged, `app.py:3`\n",
+    "capitals": b"SECURITY: THE TOKEN IS LOGGED",
+    "data loss": "The retry can cause data\u2011loss in app.py:9.".encode(),
+    "lost data": b"A second save loses the user data.",
+    "money": b"The money is counted twice.",
+    "correctness": b"One correctness gap: the sum is off by one.",
+    "UTF-16": PLAIN.decode().encode("utf-16"),
+    "text around an answer": b"```json\n" + result(10) + b"\n```\n" + PLAIN,
+    "a list of another shape": b'["blocker: the token is logged"]',
+    "an object of another shape": b'{"findings": [{"severity": "blocker"}]}',
+    "a field of its own": result(9, win=None, notes=PLAIN.decode()),
+    "an item with no kind": result(
+        9, improvements=[item("I1", about=None, problem="a security gap")]
+    ),
+    # a negation that may be none
+    "a missing check": b"There is no security check on the upload.",
+    "an exception": b"No blocking issues. Except one: the token is logged.",
+    "a wrapped line": b"I cannot say there are\nno blocking issues.",
+    "a negation and more": b"No blocking items. The security is weak.",
+    "two lines": b"Blocking: none\nSecurity: the token is logged",
+}
+
+
+@pytest.mark.parametrize("name", WORDS_FORMS)
+def test_a_refused_answer_that_is_not_clean_is_not_dropped(sb, name):
+    data = WORDS_FORMS[name]
+    briefed(sb)
+    run = sb.save("general", data)
+    assert run.code == 3, run
+    held = run.lines[run.lines.index(loop.HELD_NOW) + 1]
+    assert held.startswith("  [general Refused1"), run
+    assert "cannot be read as clean" in held, run
+    assert f"{REL}/judge/r1_general.refused1.txt" in held, run
+    assert sb.stored("general", ext="refused1.txt").read_bytes() == data
+    # a later clean 10 does not end the loop
+    assert sb.save("general", 10).code == 0
+    run = sb.run("round")
+    assert run.code == 1 and run.last.startswith("Fix: 1 item (1 serious"), run
+    assert any(line.startswith("  [general Refused1") for line in run.lines), run
+    assert loop.serious_open(sb.state()) == ["general:Refused1"]
+    # the user's decision closes it, as for any item held
+    settle = ("settle", "general", "Refused1", "--note", "x", "--done")
+    assert sb.run(*settle, "--user-ok").code == 0
+    assert loop.serious_open(sb.state()) == []
+
+
+def test_each_refused_text_is_held_on_its_own(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    assert sb.save("general", b"Money is counted twice.").code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    # and a text of the next round does not replace one that is still open
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", b"A blocker is left.").code == 3
+    assert sb.save("general", 10).code == 0
+    sb.run("round")
+    items = sb.state()["items"].values()
+    assert [it["evidence"].rpartition("/")[2] for it in items] == [
+        "r1_general.refused1.txt:1",
+        "r1_general.refused2.txt:1",
+        "r2_general.refused1.txt:1",
+    ]
+
+
+def test_changed_work_does_not_overwrite_a_kept_text(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    sb.change("app.py", 7, tag="new")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", b"Money is counted twice.").code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    held = sb.state()["items"].values()
+    names = [it["evidence"].rpartition("/")[2].partition(":")[0] for it in held]
+    texts = [(sb.loopdir() / "judge" / name).read_bytes() for name in names]
+    assert texts == [PLAIN, b"Money is counted twice."]
+
+
+def test_a_long_refused_text_is_read_quickly():
+    start = time.monotonic()
+    parts = (
+        "\n",
+        "#",
+        "- ",
+        "no ",
+        "blocking\n",
+        "money, ",
+        "none. ",
+        "`",
+        '"',
+        "{",
+        "[",
+    )
+    for part in parts:
+        raw = (part * (200_000 // len(part))).encode()
+        loop.serious_of(raw, "general", True, (), "x")
+    assert time.monotonic() - start < 10
 
 
 def test_a_held_item_takes_a_fix_and_a_judge_to_close(sb):
@@ -467,7 +625,8 @@ def test_an_open_item_of_an_earlier_round_keeps_its_id(sb):
     assert sb.run("round").code == 1
     st = sb.state()
     assert list(st["items"]) == ["general:B1"]
-    assert st["items"]["general:B1"]["problem"] == worded["problem"]
+    assert st["items"]["general:B1"]["problem"] == "problem B1"
+    assert st["items"]["general:B1"]["last"] == 2
     assert loop.serious_open(st) == ["general:B1"]
 
 
@@ -610,5 +769,508 @@ def test_the_page_on_refused_answers_says_what_the_helper_does():
         "It stays open whatever a later answer says",
         "`Refused answers:`",
         "towards the token budget",
+        "empty or whitespace-only",
+        "loop.py accept --note",
     ):
         assert words in text, words
+
+
+def test_brief_names_the_way_to_end_after_a_false_alarm(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert (
+        sb.run(
+            "settle", "general", "Refused1", "--note", "x", "--done", "--user-ok"
+        ).code
+        == 0
+    )
+    run = sb.run("brief")
+    assert "loop.py accept --note" in run.last.partition("Next: ")[2], run
+    assert sb.run("accept", "--note", "false alarm").code == 0
+    assert sb.state()["outcome"] == "accepted"
+    assert len(sb.state()["rounds"]) == 1
+
+
+@pytest.mark.parametrize("data", ["\u00a0\u3000".encode(), b"", b"   ", b" \n\t"])
+def test_empty_answer_needs_a_valid_retry_but_holds_no_item(sb, data):
+    briefed(sb)
+    assert sb.save("general", data).code == 3
+    assert sb.run("round").code == 3
+    assert sb.state()["rounds"] == []
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 0
+    assert sb.state()["outcome"] == "done"
+    assert sb.state()["items"] == {}
+
+
+@pytest.mark.parametrize("plan", [False, True])
+def test_pending_refusal(sb, plan):
+    which = ("plan", "p1") if plan else ("build", None)
+    if plan:
+        sb.start_plan()
+    else:
+        sb.start_build()
+    assert sb.run("brief").code == 0
+    assert sb.save("general", PLAIN, *which).code == 3
+    before = sb.state(*which)
+    assert "Open items: 1 (" in sb.run("status").out
+    assert json.loads(sb.run("status", "--json").out)["open"] == ["general:Refused1"]
+    assert "1 item open (1 blocking)" in sb.run("leftovers").out
+    args = ("settle", "general", "Refused1", "--done", "--note", "false alarm")
+    assert sb.run(*args).code == 3
+    assert sb.state(*which) == before
+    assert sb.run(*args, "--user-ok").code == 0
+    assert json.loads(sb.run("status", "--json").out)["open"] == []
+    assert sb.save("general", 10, *which).code == 0
+    assert sb.run("round").code == 0
+    assert not loop.serious_open(sb.state(*which))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        result(later=[item("L1", label="blocker")]),
+        *[
+            result(later=[item("L1", about=a)])
+            for a in ("security", "money", "correctness", "data loss")
+        ],
+        result(blocking=["B1"]).replace(
+            b'"improvements":', b'"blocking": [], "improvements":'
+        ),
+    ],
+    ids=["blocker", "security", "money", "correctness", "data loss", "duplicate"],
+)
+def test_hidden_serious_item(sb, data):
+    briefed(sb)
+    run = sb.save("general", data)
+    assert run.code == 3 and "Held open from this answer" in run.out, run
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state())
+
+
+@pytest.mark.parametrize("label", ["nit", "should"])
+def test_honest_later_item(sb, label):
+    briefed(sb)
+    assert sb.save("general", result(later=[item("L1", label=label)])).code == 0
+
+
+@pytest.mark.parametrize("plan", [False, True])
+def test_refusals_across_changed_work_and_rounds(sb, plan):
+    which = ("plan", "p1") if plan else ("build", None)
+    if plan:
+        sb.start_plan()
+    else:
+        sb.start_build()
+    assert sb.run("brief").code == 0
+    assert sb.save("general", PLAIN, *which).code == 3
+    assert sb.save("general", b"Another problem", *which).code == 3
+
+    def check_open():
+        assert "Open items: 2 (" in sb.run("status").out
+        assert "2 items open (2 blocking)" in sb.run("leftovers").out
+        assert set(json.loads(sb.run("status", "--json").out)["open"]) == {
+            "general:Refused1",
+            "general:Refused1-2",
+        }
+        for key in ("Refused1", "Refused1-2"):
+            assert sb.run("settle", "general", key, "--done", "--note", "x").code == 3
+
+    check_open()
+    if plan:
+        (sb.loopdir(*which) / "plan.md").write_text("# Plan\nChanged step")
+    else:
+        sb.git("push", "origin", "HEAD:main")
+        sb.change("app.py", 6)
+    run = sb.run("brief")
+    assert run.code == 0 and (plan or "base moved" in run.out), run
+    check_open()
+    assert sb.save("general", 10, *which).code == 0
+    assert sb.run("round").code == 1
+    check_open()
+    if plan:
+        (sb.loopdir(*which) / "plan.md").write_text("# Plan\nOne more step")
+    else:
+        sb.change("app.py", 9)
+    assert sb.run("brief").code == 0
+    assert sb.save("general", result(9, read="part", blocking=["B1"]), *which).code == 0
+    sb.run("round")
+    assert len(sb.state(*which)["rounds"]) == 2
+    assert "Open items: 3 (" in sb.run("status").out
+    assert "3 items open (3 blocking)" in sb.run("leftovers").out
+    assert len(json.loads(sb.run("status", "--json").out)["open"]) == 3
+    run = sb.run("accept", "--note", "x")
+    assert run.code == 3 and "3 items" in run.out, run
+
+
+@pytest.mark.parametrize("key", ["Blocking", "findings"])
+@pytest.mark.parametrize("single", [True, False])
+def test_misplaced_items(sb, key, single):
+    briefed(sb)
+    entry = (
+        item("X1", about="security", label="should")
+        if key == "findings"
+        else item("X1")
+    )
+    data = result(**{key: entry if single else [entry]})
+    run = sb.save("general", data)
+    assert run.code == 3, run
+    assert key in run.out and '"blocking"' in run.out and '"improvements"' in run.out
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == ["general:X1"]
+
+
+@pytest.mark.parametrize(
+    "where", ["top", "answers", "improvements", "later", "blocking"]
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "SQL injection at app.py:1",
+        item("X1", label="blocker", about="security"),
+        [item("X1", label="blocker", about="security")],
+        "",
+        [],
+        {},
+        None,
+        "  ",
+        0,
+        False,
+    ],
+)
+def test_unknown_content(where, value):
+    data = json.loads(result())
+    target = data
+    if where == "answers":
+        target = data[where]
+    elif where != "top":
+        target = item("I1", label="nit", about="other", needed_for_10=False)
+        if where == "blocking":
+            target["label"] = "blocker"
+            data.update(overall=9, verdict="CHANGES")
+        data.setdefault(where, []).append(target)
+    target["findings"] = value
+    raw = json.dumps(data).encode()
+    if value is None or value in ("", [], {}, "  "):
+        assert loop.check_result(raw, "general", about={})
+        return
+    with pytest.raises(loop.NoScore, match="findings"):
+        loop.check_result(raw, "general", about={})
+    held = loop.serious_of(raw, "general", True, (), "answer.json")
+    assert any(e["id"] != "I1" for e in held)
+    if isinstance(value, (list, dict)):
+        assert any(e["id"] == "X1" for e in held)
+    if isinstance(value, str):
+        assert any(e["evidence"] == "answer.json:1" for e in held)
+
+
+@pytest.mark.parametrize("key", ["Blocking", "findings", "answers"])
+def test_misplaced_blocker_stays_open(sb, key):
+    briefed(sb)
+    data = json.loads(result())
+    if key == "answers":
+        data[key]["blocking"] = [item("X1")]
+    else:
+        data[key] = "SQL injection at app.py:1"
+    raw = json.dumps(data).encode()
+    assert sb.save("general", raw).code == 3
+    assert sb.stored("general", ext="refused1.txt").read_bytes() == raw
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == [
+        "general:X1" if key == "answers" else "general:Refused1"
+    ]
+
+
+def test_all_documented_result_fields():
+    raw = result(
+        9,
+        judge="general",
+        dimensions={"custom dimension": 9},
+        blocking=[item("B1", pr=2, owner_kind="none", about="security")],
+        improvements=[item("I1", pr=2, owner_kind="none", needed_for_10=False)],
+        later=[item("L1", pr=2, owner_kind="none")],
+        still_open=["B1"],
+        read="part",
+        unread="docs",
+    )
+    checked = loop.check_result(
+        raw, "general", open_ids=["B1"], prs=[2], kinds=["scope"], about={}
+    )
+    assert checked["overall"] == 9
+
+
+def test_blocker_in_any_field():
+    rng = random.Random(506)
+    fields = [
+        "id",
+        "problem",
+        "fix",
+        "check",
+        "evidence",
+        "label",
+        "about",
+        "pr",
+        "needed_for_10",
+        "owner_kind",
+    ]
+    for name in ("blocking", "improvements", "later"):
+        for field in rng.sample(fields, len(fields)):
+            for depth in (0, rng.randint(2, 12)):
+                data = json.loads(result())
+                target = item("I1", label="nit", about="other", needed_for_10=False)
+                if name == "blocking":
+                    target["label"] = "blocker"
+                data[name] = [target]
+                value = item("X1", label="blocker", problem="orders lost")
+                for _ in range(depth):
+                    value = rng.choice([[value], {"details": value}])
+                target[field] = value
+                raw = json.dumps(data).encode()
+                with pytest.raises(loop.NoScore, match=field):
+                    loop.check_result(raw, "general", about={})
+                held = loop.serious_of(raw, "general", True, (), "answer.json")
+                assert any(
+                    e["problem"] == "orders lost" and e["id"].startswith("Refused")
+                    for e in held
+                ), (name, field, held)
+
+
+@pytest.mark.parametrize("field", ["pr", "owner_kind", "needed_for_10"])
+def test_nested_findings_survive_clean_retry(sb, field):
+    briefed(sb)
+    nit = item("I1", label="nit", about="other", needed_for_10=False)
+    nit[field] = {
+        "notes": [
+            item("X1", label="blocker", problem="orders lost"),
+            "the login is open",
+        ]
+    }
+    run = sb.save("general", result(improvements=[nit]))
+    assert run.code == 3 and "orders lost" in run.out and "the login is open" in run.out
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == ["general:Refused1", "general:Refused2"]
+
+
+def test_misplaced_findings_in_the_rest_of_the_form():
+    blocker = item("X1", label="blocker", problem="orders lost")
+    for scope in ("result", "answers"):
+        for key in loop.FIELD_TYPES[scope]:
+            data = json.loads(result())
+            target = data if scope == "result" else data["answers"]
+            target[key] = blocker
+            raw = json.dumps(data).encode()
+            with pytest.raises(loop.NoScore):
+                loop.check_result(raw, "general", about={})
+            held = loop.serious_of(raw, "general", True, (), "answer.json")
+            assert [(e["id"], e["problem"]) for e in held] == [
+                ("Refused1", "orders lost")
+            ], key
+
+
+def test_each_misplaced_text_is_held():
+    raw = result(
+        read="login bypass",
+        verdict="lost updates",
+        still_open=["orders lost", "duplicate charges"],
+    )
+    held = loop.serious_of(raw, "general", True, (), "answer.json")
+    assert len(held) == 4
+    for problem in ("login bypass", "lost updates", "orders lost", "duplicate charges"):
+        assert any(problem in e["problem"] for e in held)
+
+
+@pytest.mark.parametrize("fields", [{}, {"problem": "same"}])
+def test_distinct_refused_blockers_survive_a_clean_answer(sb, fields):
+    def refused(path):
+        blocker = dict(label="blocker", evidence=path, **fields)
+        return result(9, improvements=[item("I1", label="nit", pr=blocker)])
+
+    held_after(sb, refused("a.py:1"), refused("b.py:1"), final=result())
+    items = sb.state()["items"]
+    assert sorted(items[k]["evidence"] for k in loop.serious_open(sb.state())) == [
+        "a.py:1",
+        "b.py:1",
+    ]
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
+    rng = random.Random(506)
+    fields = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
+    for _ in range(40):
+        st = {"items": {}, "refused": []}
+        if earlier:
+            st["items"]["general:B1"] = dict(
+                first=1, last=1, open=True, settled={}, problem="old"
+            )
+        # None of these evidence strings names a file. An earlier shown
+        # id wins, otherwise only problem and PR distinguish these rows.
+        expected = {}
+        for n in range(20):
+            data = {
+                k: rng.choice([None, "same", "other"])
+                for k in fields[:4]
+                if rng.randrange(2)
+            }
+            data.update(
+                id="B1",
+                about=rng.choice(["other", "security"]),
+                pr=rng.choice([1, 2, None]),
+            )
+            held = loop.held_item("blocking", data, "general", 1, True, (1, 2))
+            identity = "shown" if earlier else (held["problem"], held.get("pr"))
+            first = expected.setdefault(identity, held.copy())
+            if held["about"] == "security":
+                first["about"] = "security"
+            st["refused"].append(
+                dict(round=2, judge="general", answer=str(n), items=[held])
+            )
+        loop.hold_items(st, 2, set(st["items"]))
+        actual = [
+            tuple(it.get(k) for k in fields)
+            for it in st["items"].values()
+            if it["open"]
+        ]
+        assert set(actual) == {
+            tuple(v.get(k) for k in fields) for v in expected.values()
+        }
+        assert len(actual) == len(expected)
+
+
+def test_counted_old_id_does_not_swallow_an_unrelated_refusal(sb):
+    sb.start_build()
+    old = result(9, blocking=[item("B1", evidence="old.py:1")])
+    assert sb.judge({"general": old}).code == 1
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    new = result(10, blocking=[item("B1", evidence="a.py:1")])
+    assert sb.save("general", new).code == 3
+    assert sb.save("general", old).code == 0
+    assert sb.run("round").code == 1
+    assert {k: v["evidence"] for k, v in sb.state()["items"].items() if v["open"]} == {
+        "general:B1": "old.py:1",
+        "general:B1-2": "a.py:1",
+    }
+
+
+def test_refused_problems_against_set_model():
+    rng = random.Random(508)
+
+    def finding(key, expected, source):
+        path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
+        name = rng.choice(["leak", "loss"])
+        kind = rng.choice(["blocking", "improvement"])
+        # Give each distinct problem in this set its own text and file.
+        # Repeated draws across refused answers still name the same problem.
+        path = f"{source}-{name}-{kind}-{path}"
+        expected.add((path, name, kind))
+        return item(
+            "B1",
+            id=key,
+            evidence=path,
+            problem=name,
+            kind=kind,
+            label="blocker" if kind == "blocking" else "should",
+            about="security" if kind == "improvement" else "other",
+        )
+
+    for sequence in range(1000):
+        st = dict(
+            schema=loop.SCHEMA, items={}, refused=[], rounds=[], panel=["general"]
+        )
+        expected = set()
+
+        for n in range(1, 6):
+            # Each later round follows a fix. Only a complete read can
+            # retire omitted problems from earlier rounds.
+            partial = rng.choice([True, False])
+            before = {k for k, v in st["items"].items() if v["open"]}
+            previous = {k: v.copy() for k, v in st["items"].items() if v["open"]}
+            expected.clear()
+            # Start each sequence with a refusal. Later rounds can have none.
+            for attempt in range(rng.randrange(int(n == 1), 4)):
+                problems = []
+                for slot in range(rng.randrange(1, 4)):
+                    data = finding(rng.choice(["B1", "B2"]), expected, f"r{n}-{slot}")
+                    if rng.randrange(2):
+                        data.update(pr=None, owner_kind=None)
+                    problems.append(
+                        loop.held_item(data["kind"], data, "general", 1, True, ())
+                    )
+                st["refused"].append(
+                    dict(round=n, judge="general", answer=attempt + 1, items=problems)
+                )
+                if rng.randrange(2):
+                    loop.hold_items(st, n, before)
+            answer = dict(
+                blocking=[], improvements=[], read="part" if partial else "full"
+            )
+            for key in ("B1", "B2"):
+                if rng.randrange(2):
+                    data = finding(key, expected, "counted")
+                    bucket = (
+                        "blocking" if data["kind"] == "blocking" else "improvements"
+                    )
+                    answer[bucket].append(data)
+            # Every generated item is serious. On a partial read another
+            # file under its id cannot retire it.
+            raised = {
+                "general:" + v["id"]: v
+                for v in answer["blocking"] + answer["improvements"]
+            }
+            for key, old in previous.items():
+                new = raised.get(key)
+                split = (
+                    new
+                    and ("refused" in old or partial)
+                    and (
+                        old["kind"] != new["kind"] or old["evidence"] != new["evidence"]
+                    )
+                )
+                if split or (partial and not new):
+                    expected.add((old["evidence"], old["problem"], old["kind"]))
+            loop.update_items(st, "general", answer, n)
+            loop.hold_items(st, n, before)
+            actual = [
+                (v["evidence"], v["problem"], v["kind"])
+                for v in st["items"].values()
+                if v["open"]
+            ]
+            assert set(actual) == expected, (sequence, n)
+            held = [
+                (v["evidence"], v["problem"], v["kind"])
+                for v in st["items"].values()
+                if v["open"] and "refused" in v
+            ]
+            assert all(actual.count(x) == 1 for x in held), (sequence, n)
+
+
+@pytest.mark.parametrize("settle", [True, False])
+def test_moved_line_after_a_refusal_keeps_the_counted_id(sb, settle):
+    briefed(sb)
+    assert sb.save("general", b"").code == 3
+    assert sb.save("general", result(9, blocking=["B1", "B2"])).code == 0
+    assert sb.run("round").code == 1
+    if settle:
+        assert (
+            sb.run(
+                "settle", "general", "B1", "--done", "--user-ok", "--note", "ok"
+            ).code
+            == 0
+        )
+    sb.change("app.py", 5, tag="r2")
+    moved = item("B1", evidence="evidence B1 at app.py:4")
+    assert sb.judge({"general": result(9, blocking=[moved])}).code == 1
+    if settle:
+        assert sb.state()["items"]["general:B1"]["settled"]["raised_again"] == 2
+    else:
+        sb.change("app.py", 8, tag="r3")
+        assert sb.run("brief").code == 0
+        answer = result(9, blocking=[moved], still_open=["B1"])
+        assert sb.save("general", answer).code == 0
+    assert "general:B1-2" not in sb.state()["items"]

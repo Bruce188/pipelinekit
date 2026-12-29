@@ -304,14 +304,23 @@ def test_the_guard_when_every_judge_is_skipped(sb):
     rnd["scores"]["tests"] = 10
     rnd["average"] = 10.0
     sb.put_state(st)
+    # An explanation allows another brief, but the improvement is still open.
+    (sb.loopdir() / "changes.md").write_text("- r1 [tests T1] answered: see app.py\n")
+    run = sb.run("brief")
+    assert (run.code, run.last) == (
+        2,
+        "Refused: no judge has anything to read. "
+        "Next: tell the user; loop.py abandon, then loop.py start again.",
+    )
     assert (
         sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
     )
     run = sb.run("brief")
     assert (run.code, run.last) == (
         2,
-        "Refused: no judge has anything to read. "
-        "Next: tell the user; loop.py abandon, then loop.py start again.",
+        "Refused: every judge is at 10 and no item is open. "
+        "Next: ask the user to accept the work, then with their yes, "
+        "loop.py accept --note <summary>.",
     )
 
 
@@ -589,3 +598,11 @@ def test_loop_py_finds_its_modules_from_another_folder(tmp_path, safe):
     assert "Traceback" not in proc.stderr, proc.stderr
     assert proc.returncode == 2, proc
     assert proc.stdout.splitlines()[-1] == loop.NOT_A_REPO, proc
+
+
+@pytest.mark.parametrize("field", ["pr", "owner_kind"])
+def test_save_accepts_null_for_an_unused_item_field(sb, field):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    data = result(9, blocking=[item("B1", **{field: None})])
+    assert sb.save("general", data).code == 0

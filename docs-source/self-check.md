@@ -35,7 +35,7 @@ After that check, when something waits in the checkout, one more line counts it.
 pipelinekit: 1 judge loop waits for you (loop.py status).
 ```
 
-Each count clears by its own step: a loop that stopped for you with `loop.py accept`, `abandon` or `resume`; a loop on hold once its judges or the usage reset let it go on; an item waiting for your answer with an `A:` reply, a `Later:` or an `Issue: #N` line under its `Q:` in `questions.md`, or an `answered:` row in `changes.md`; a failed ship round with a passing one, or by deleting the branch. `PIPELINEKIT_OPEN_WORK=0` turns this line off and leaves the install check on.
+Each count clears by its own step: a loop that stopped for you with `loop.py accept`, `abandon` or `resume`; a loop on hold once its judges or the usage reset let it go on; an item waiting for your answer with an `A: user: <reply>` or `A: default: <choice>, because <reason>`, a `Later:` or an `Issue: #N` line under its `Q:` in `questions.md`, or an `answered:` row in `changes.md`; a failed ship round with a passing one, or by deleting the branch. `PIPELINEKIT_OPEN_WORK=0` turns this line off and leaves the install check on.
 
 Two settings keep the hook from running at all, and `/kit` warns about both: a SessionStart entry of `session-check.py` whose type is no longer `command` or whose timeout is no longer 5 seconds (the installer writes the entry again), and `disableAllHooks`, which switches off every hook, the kit's guards included (the installer leaves it, so remove it from `settings.json` yourself).
 
