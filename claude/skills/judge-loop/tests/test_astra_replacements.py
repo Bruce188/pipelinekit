@@ -20,7 +20,7 @@ def track(wt, name):
 
 
 def replace(name, kind):
-    script = f'import subprocess\np = {name!r}\nos.unlink(p)\n'
+    script = f"import subprocess\np = {name!r}\nos.unlink(p)\n"
     if kind in ("repo", "unborn"):
         script += 'subprocess.run(["git", "init", "-q", p], check=True)\n'
         if kind == "repo":
@@ -120,4 +120,34 @@ def test_hook_access_first(box):  # noqa: F811
     code, out = run(box, "status")
     assert code == 3 and "chmod u+rw" in out and "scripts/p/x" in out, out
     item.chmod(0o600)
+    assert run(box, "status")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "kind", ["repo", "unborn", "folder", "ignored", "secret", "around"]
+)
+def test_ordinary_directory(box, kind):  # noqa: F811
+    wt = box["wt"]
+    around = kind == "around"
+    name = "conf/a" if around else "conf"
+    head = track(wt, name)
+    script = replace("conf", kind)
+    if around:
+        script = (
+            'import subprocess\nsubprocess.run(["git", "init", "-q", "conf"], check=True)\n'
+            'write("conf/a", "payload")'
+        )
+    code, out = build(box, FAKE_SCRIPT=script)
+    private(box, out)
+    assert (wt / ("conf/a" if around else "conf/work")).read_text() == "payload"
+    if kind == "secret":
+        assert code == 5 and "[astra.never-stage]" in out, out
+        assert git(wt, "rev-parse", "HEAD") == head
+    else:
+        assert code == 0 and git(wt, "show", "HEAD:hello.txt") == "hello", out
+        if kind in ("repo", "unborn", "around"):
+            assert "left uncommitted" in out and name in out and "conf/" in out, out
+            assert git(wt, "show", "HEAD:" + name) == "original"
+        else:
+            assert git(wt, "show", "HEAD:conf/work") == "payload"
     assert run(box, "status")[0] == 0
