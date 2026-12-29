@@ -11,8 +11,7 @@ keyword (`Closes`, `Fixes`, `Resolves` and their other forms) or after a word
 that looks like a misspelt one. GitHub's own list, `closingIssuesReferences`,
 decides whether a pull request into the default branch closes them. Keywords in
 HTML comments and in code do not count, as on GitHub. A body that says
-`Part of #N` or `Refs #N` of the branch's issue does only part of its work, and
-the merge does not close it.
+`Part of #N` does only part of that issue's work. Plain references add no work.
 """
 
 # ruff: noqa: F403, F405
@@ -56,8 +55,8 @@ CLOSING = re.compile(
 # Any word right before an issue, to find a keyword that is misspelt.
 WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" + ISSUE)
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
-# `Part of #4`, `Refs #4`: the pull request does part of the issue's work.
-PART = re.compile(r"(?<![\w-])(?:part[ \t]+of|refs?)(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
+# `Part of #4`: the pull request does part of the issue's work.
+PART = re.compile(r"(?<![\w-])part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
 # Text where GitHub acts on no keyword, whichever starts first: a fenced code
 # block (to its closing fence, or to the end when it has none), an HTML
 # comment, an inline code span (within one paragraph and one list item; an
@@ -146,20 +145,25 @@ def named(body):
     return found
 
 
+def partial_issues(body):
+    return list(dict.fromkeys(int(m["n"]) for m in PART.finditer(prose(body))))
+
+
+def partial_problem(body):
+    parts = partial_issues(body)
+    if len(parts) > 1:
+        return f"only one `Part of #N` issue is allowed, found {numbers(parts)}"
+    return ""
+
+
 def wanted(head, body):
     """(issues, how, part): the issues a pull request is for, how its body names
     them, and the issue this pull request does only part of."""
-    how, part, issues = named(body), None, []
+    how, issues = named(body), []
+    part = next((n for n in partial_issues(body) if n not in how), None)
     m = BRANCH_ISSUE.match(head or "")
-    parts = [int(p["n"]) for p in PART.finditer(prose(body))]
-    if m:
-        n = int(m.group(1))
-        if n not in how and n in parts:
-            part = n
-        else:
-            issues.append(n)
-    else:
-        part = next((n for n in parts if n not in how), None)
+    if m and int(m[1]) != part:
+        issues.append(int(m[1]))
     issues += [n for n in how if n not in issues]
     return issues, how, part
 
@@ -240,7 +244,7 @@ def clear_links_cache(repo):
 def links(repo, number):
     """(data, error): the body of a pull request and the issues GitHub links.
 
-    Read once for all the gates that need it; `after_merge` reads it afresh.
+    Share a read across gates until the next merge check or follow-up.
     """
     cache = repo.__dict__.setdefault("_links", {})
     if str(number) not in cache:
@@ -260,6 +264,10 @@ def read_links(repo, number):
         data = None
     if not isinstance(data, dict):
         return {}, "unreadable answer from gh pr view"
+    if not isinstance(data.get("body"), str):
+        return {}, "cannot read the pull request body"
+    if closing_issues(data, "") is None:
+        return {}, "cannot read GitHub's closing issues list"
     return data, ""
 
 
@@ -282,14 +290,15 @@ def release_pr(repo, base, default):
         found = None
     if not isinstance(found, list):
         return None, "unreadable answer from gh pr list"
-    found = [
-        p
+    if any(
+        not isinstance(p, dict)
+        or type(p.get("number")) is not int
+        or not isinstance(p.get("baseRefName"), str)
+        or not isinstance(p.get("body"), str)
         for p in found
-        if isinstance(p, dict)
-        and type(p.get("number")) is int
-        and isinstance(p.get("baseRefName"), str)
-        and not p.get("isCrossRepository")
-    ]
+    ):
+        return None, "unreadable answer from gh pr list"
+    found = [p for p in found if not p.get("isCrossRepository")]
     home = [p for p in found if p["baseRefName"] == default] or found
     return (min(home, key=lambda p: p["number"]) if home else None), ""
 
@@ -394,6 +403,9 @@ def linked_gate(repo, pr, followups=()):
             "linked", "fail", f"cannot read the issues #{number} closes: {error}"
         )
     body = data.get("body")
+    problem = partial_problem(body)
+    if problem:
+        return gate("linked", "fail", problem)
     if followups:
         here = repo.info().get("nameWithOwner") or ""
         listed = listed_issues(body, here)

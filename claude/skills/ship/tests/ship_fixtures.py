@@ -110,10 +110,14 @@ elif kind == ["pr", "list"] and "--head" in args:
     if state.get("release_error"):
         sys.exit(state["release_error"])
     print(json.dumps(state.get("release_prs", [])))
-elif kind == ["issue", "view"] and args[-2:] == ["--jq", ".body"]:  # criteria
+elif kind == ["issue", "view"] and args[-2:] == ["--json", "body,state"]:  # criteria
     if state.get("criteria_error"):
         sys.exit(state["criteria_error"])
-    print(state.get("criteria", {}).get(args[2], {}).get("body", ""))
+    project = args[args.index("--repo") + 1] + "#" if "--repo" in args else ""
+    key = project + args[2]
+    body = state.get("criteria", {}).get(key, {}).get("body", "")
+    status = state.get("issue_states", {}).get(key, "OPEN")
+    print(json.dumps({"body": body, "state": status}))
 elif kind == ["issue", "view"] and "body,comments" in args:  # an owner issue
     texts = state.get("owner_texts", {}).get(args[2]) or [""]
     print(json.dumps({"body": texts[0],
