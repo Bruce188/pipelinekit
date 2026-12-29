@@ -160,8 +160,13 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
         "Settled by the user, do not raise again without new evidence: "
         f"{rel}/settled.md"
     )
-    if loop.kind == "plan":
-        lines += [f"The work: {rel}/plan.r{n}.md", criteria, settled, last]
+    if loop.kind != "build":
+        lines += [f"The work: {rel}/{loop.work_file(n)}", criteria, settled, last]
+        if loop.kind == "job":
+            lines.append(
+                "Judge the input against the criteria. Assess the risk of relying "
+                "on it as it stands."
+            )
     else:
         areas = f"The areas of the change: {rel}/map.md"
         if not loop.exists("map.md"):
@@ -190,7 +195,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
             lines += [CLOSED_CHANGES, 'A 10 counts with any read except "part".']
         else:
             lines += [START_FROM_LAST, READ_CHANGES]
-    elif loop.kind == "plan" or final:
+    elif loop.kind != "build" or final:
         lines.append(READ_FULL)
     else:
         lines += [READ_HUNKS, TEN_READ_WHOLE]
@@ -221,7 +226,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
 
 
 def brief_inputs(loop, agents):
-    """criteria.md, the plan (plan loop) and the copied plan (build); or a refusal."""
+    """Check criteria and any copied plan. Return the plan or job input."""
     rel = loop.rel
     criteria = loop.read("criteria.md")
     if not criteria or not criteria.strip():
@@ -230,18 +235,22 @@ def brief_inputs(loop, agents):
             f"Refused: {rel}/criteria.md is missing or empty. "
             "Next: write it, then loop.py brief.",
         )
-    plan = None
-    if loop.kind == "plan":
-        plan = loop.read("plan.md")
-        if not plan or not plan.strip():
+    if loop.kind != "build":
+        file = loop.work_file()
+        data = loop.read(file)
+        if not data or not data.strip():
+            action = (
+                "restore it"
+                if loop.kind == "job"
+                else f"have {agent_word(agents, 'kit-planner')} write it"
+            )
             raise Exit(
                 2,
-                f"Refused: {rel}/plan.md is missing or empty. "
-                f"Next: have {agent_word(agents, 'kit-planner')} write it, then "
-                "loop.py brief.",
+                f"Refused: {rel}/{file} is missing or empty. "
+                f"Next: {action}, then loop.py brief.",
             )
+        return data
     plan_copy_ok(loop)
-    return plan
 
 
 def save_next(loop, st, skipped=None):
@@ -345,9 +354,13 @@ def unchanged_check(loop, work, agents, rows):
     else:
         if work["sha256"] != last["plan_sha256"]:
             return
-        what = "plan.md is the same"
-        author = agent_word(agents, "kit-planner")
-        fix = f"have {author} fix the open items in plan.md"
+        what = f"{loop.work_file()} is the same"
+        if loop.kind == "job":
+            author = "the author"
+            fix = f"update {loop.rel}/input.md"
+        else:
+            author = agent_word(agents, "kit-planner")
+            fix = f"have {author} fix the open items in plan.md"
     for key in holding:
         role, _, item_id = key.partition(":")
         say(HOLD_NOTE.format(key=f"{role} {item_id}", n=last["n"]))
@@ -372,21 +385,30 @@ def cmd_brief(args):
     loop = pick(ctx, args, "brief")
     st = loop.st
     check_branch(loop)
+    was_stopped = loop.kind == "job" and st["outcome"] == "spent"
+    if was_stopped and not job_needs_answer(st):
+        st["outcome"] = "open"
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
         held_check(loop, briefing=True)
-    if not st["pending"] and stop_at_budget(loop):
+    if loop.kind != "job" and not st["pending"] and stop_at_budget(loop):
         loop.save()
-        say(cost_line(st, ahead=False))
-        raise Exit(3, spent_line(st))
+        raise state_exit(loop)
     brief_check(loop)
     agents = args.agents or st["agents"]
     check_agents(ctx, agents, "brief", st["panel"])
     check_codex(st["switches"], st["base"], "loop.py abandon and loop.py start again.")
-    plan = brief_inputs(loop, agents)
+    document = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
+    new_job_round = loop.kind == "job" and not round_kept(loop, document)
+    # A stop leaves a briefed round and its files as they are. It is decided here
+    # with no round briefed and for a job stopped before, else after the usage.
+    early = new_job_round and (was_stopped or not st["pending"])
+    if early and stop_at_budget(loop, document):
+        loop.save()
+        raise state_exit(loop)
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
@@ -394,7 +416,7 @@ def cmd_brief(args):
             check_criteria(loop)
             work["heads"] = stack_heads(loop)
     else:
-        work = {"round": n, "sha256": sha256(plan)}
+        work = {"round": n, "sha256": sha256(document)}
     if loop.kind == "build" and stop_before_brief(loop, work, moved, fix_tokens):
         write_followups(loop)
         log_stop(loop)
@@ -408,8 +430,8 @@ def cmd_brief(args):
     same = False
     if pending:
         same = all(pending.get(key) == value for key, value in work.items())
-        if same and loop.kind == "plan":
-            copy = loop.read(f"plan.r{n}.md")
+        if same and loop.kind != "build":
+            copy = loop.read(loop.work_file(n))
             same = bool(copy) and sha256(copy) == pending["sha256"]
     if not same and not moved:
         unchanged_check(loop, work, agents, rows)
@@ -450,8 +472,15 @@ def cmd_brief(args):
         if agents_changed and stop.code == 3:
             agents_note(args.agents)
         raise
+    if new_job_round and over_budget(loop, document):
+        # the state as it was: a stop records nothing else this brief chose
+        loop.load()["outcome"] = "spent"
+        loop.save()
+        raise state_exit(loop)
     if not kept:
         st["pending"] = {**work, "modes": modes, "panel": kind}
+        if loop.kind == "job":
+            st["pending"]["input"] = round_input(st, document=document)
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
     # computed at every brief from the state; a judge that saved its result keeps
@@ -474,8 +503,8 @@ def cmd_brief(args):
                 "to judge/stale/"
             )
         loop.mkdir("judge/in")
-        if loop.kind == "plan":
-            loop.write(f"plan.r{n}.md", plan)
+        if loop.kind != "build":
+            loop.write(loop.work_file(n), document)
         for role, mode in modes.items():
             if mode == "changes":
                 write_delta(loop, role, n, work.get("base_sha"))
@@ -498,6 +527,8 @@ def cmd_brief(args):
         marker = ", final round" if final else ""
         panel = briefed if final else judges
         say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
+    if loop.kind == "job":
+        say(cost_line(loop, cost=cost_data(loop, saved_meta(loop))))
     if usage:
         say(usage)
     for role in briefed:
@@ -558,7 +589,7 @@ def cmd_brief(args):
 
 
 def add_which(sub):
-    sub.add_argument("--kind", choices=KINDS, help="plan or build")
+    sub.add_argument("--kind", choices=KINDS, help="plan, build or job")
     sub.add_argument("--name", help="the loop's name, see loop.py status")
 
 
@@ -643,6 +674,10 @@ def cmd_save(args):
             f"({', '.join(judges)}). Next: loop.py status.",
         )
     pending = st["pending"]
+    go_on(loop)
+    if pending and st["outcome"] == "spent":
+        after = closing_line(loop).split(" Next: ", 1)[1]
+        raise Exit(2, f"Refused: the loop is {outcome_text(st)}. Next: {after}")
     if not pending or st["outcome"] != "open":
         raise Exit(2, "Refused: no round is briefed. Next: loop.py brief.")
     mode = pending.get("modes", {}).get(role, "full")
@@ -762,9 +797,9 @@ def check_work(loop):
     if loop.kind == "build":
         changed = loop.ctx.head() != pending["commit"] or loop.ctx.dirty()
     else:
-        plan = loop.read("plan.md")
-        copy = loop.read(f"plan.r{pending['round']}.md")
-        changed = not plan or sha256(plan) != pending["sha256"]
+        document = loop.read(loop.work_file())
+        copy = loop.read(loop.work_file(pending["round"]))
+        changed = not document or sha256(document) != pending["sha256"]
         changed = changed or not copy or sha256(copy) != pending["sha256"]
     if changed:
         raise Exit(
@@ -947,6 +982,8 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if loop.kind == "job":
+        rnd["input"] = round_input(st, pending)
     if st.get("final"):
         rnd["final"] = True
     if "fix_tokens" in pending:
@@ -958,7 +995,7 @@ def count_round(loop, results):
     below = any(s != 10 for s in scores.values())
     base = stall_base(st, rnd, loop.kind == "build")
     rose = base is not None and not low_gain(doubled_mean(rnd), base)
-    if loop.kind == "plan":
+    if loop.kind != "build":
         flat = base is not None and not rose and not (st.get("final") and below)
         st["streak"] = st["streak"] + 1 if flat else 0
     elif rose:
@@ -988,8 +1025,8 @@ def count_round(loop, results):
     if not below and not open_blocking:
         st["outcome"] = "open" if earlier else "done"
         st["final"] = bool(earlier)
-    elif st["streak"] >= 2 and (loop.kind == "plan" or not last):
-        st["outcome"] = "ask" if loop.kind == "plan" else "stalled"
+    elif st["streak"] >= 2 and (loop.kind != "build" or not last):
+        st["outcome"] = "ask" if loop.kind != "build" else "stalled"
     elif last:
         st["outcome"] = "blocked" if open_blocking else "budget"
     else:
@@ -1009,6 +1046,7 @@ def cmd_round(args):
     loop = pick(ctx, args, "round")
     st = loop.st
     check_branch(loop)
+    go_on(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
@@ -1029,12 +1067,12 @@ def cmd_round(args):
         rescope(loop)
         stop_after_round(st)
     t3_line, escalated = tier3_step(loop, results)
+    if stop_at_budget(loop):
+        final_line = ""
     if loop.kind == "build" and st["outcome"] in ("done", "budget"):
         refused = loop_green.refusal(st["base"])
         if refused:
             raise Exit(2, refused)
-    if stop_at_budget(loop):
-        final_line = ""
     unfiled = unfiled_work(loop) if st["outcome"] == "done" else []
     if unfiled:
         hold_unfiled(loop, unfiled)
@@ -1063,11 +1101,7 @@ def cmd_round(args):
         say(t3_line)
         raise Exit(0, closing_line(loop))
     if outcome in ("ask", "blocked", "stalled", "spent"):
-        say(averages_line(st))
-        say(below_ten(st))
-        print_items(loop)
-        if outcome == "spent":
-            say(cost_line(st, ahead=False))
+        show_stop_details(loop)
         say(t3_line)
         raise Exit(3, closing_line(loop))
     if escalated:

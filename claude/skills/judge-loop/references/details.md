@@ -10,6 +10,31 @@
 - The agents choice is stored and shown by `status`; `brief --agents kit` or
   `brief --agents fallback` changes it on a running loop.
 
+## Standalone judging
+
+For a review, study check or pull request check outside a plan or build, use
+`python3 ~/.claude/skills/judge-loop/loop.py start job --name <name> --input <file>`.
+Use one stable name per piece of work, including when asking to judge it again.
+If a result already exists outside the helper, name it and ask what decision
+a fresh result would change before starting. Keep the old result unless the
+user names a decision.
+
+Give the path from the repository root to a plain text file of up to 1 MB
+containing the work, such as a study or an exported diff. Leave secrets out.
+The helper measures the file and copies it to `docs/loops/<name>/job/input.md`.
+It uses one general judge by default, or the project's panel or `--panel full`.
+Report the estimate and cap, write the checks in that folder's `criteria.md`,
+then follow step 5 of the skill. There is no planner, build or sweep.
+
+Use `--kind job --name <name>` to select this job alongside other loops.
+Report the findings. For another round on revised work, update the local
+`input.md` and record the changes in `changes.md`. A review alone gives no
+permission to change the original. Each brief keeps its own `input.r<N>.md`.
+Each brief measures the revised input for that round, keeping earlier costs and the original round cap.
+At a budget stop, show the cost, scores and open items before asking. On
+approval use `resume --tokens N --note <summary>`, adding `--rounds N` when
+the round cap also ran out. A finished job leaves the build record alone.
+
 ## Cost and reads
 
 - The cost so far counts a judge saved without `--tokens` at its estimate.

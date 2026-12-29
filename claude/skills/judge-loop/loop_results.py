@@ -475,6 +475,8 @@ def print_items(loop, questions_since=None):
 
 def fix_next(st):
     agents = st.get("agents", "kit")
+    if st["kind"] == "job":
+        return f"update input.md or answer the items in changes.md, then {BRIEF_WAVE}."
     if st["kind"] == "plan":
         who = agent_word(agents, "kit-planner")
         return f"have {who} fix these items, then {BRIEF_WAVE}."
@@ -605,13 +607,15 @@ def open_counts(st):
 
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
+    if st["kind"] == "job":
+        return "report the scores and open items."
     return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
 
 
 def finish_step(st, left):
     """The steps that end a finished loop: file what is left, push, finish."""
     step = "loop.py leftovers --file, " if left else ""
-    if st["kind"] == "plan":
+    if st["kind"] != "build":
         return f"{step}loop.py finish, then "
     return f"{step}push the branch, open its pull request, loop.py finish, then "
 
@@ -665,6 +669,18 @@ def skipped_line(st):
     )
 
 
+def show_stop_details(loop):
+    """The scores and open items to put to the user at a stop."""
+    st = loop.st
+    say(averages_line(st))
+    say(below_ten(st))
+    k, _ = print_items(loop)
+    if st["outcome"] == "spent":
+        if not k:
+            say("Open items: 0")
+        say(cost_line(loop, ahead=False))
+
+
 def state_exit(loop):
     """The line `round` gives for a loop that is not open."""
     outcome = loop.st["outcome"]
@@ -675,7 +691,11 @@ def state_exit(loop):
     if outcome in ("ask", "blocked"):
         return Exit(3, USER_WAIT)
     if outcome == "spent":
-        return Exit(3, spent_line(loop.st))
+        st = loop.st
+        if st["rounds"]:
+            say(progress_line(st))
+        show_stop_details(loop)
+        return Exit(3, closing_line(loop))
     return Exit(
         2,
         f"Refused: this loop ended ({outcome_text(loop.st)}). Next: loop.py status.",
@@ -689,10 +709,11 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
-        "spent": spent_line,
         "blocked": blocked_line,
     }
-    if st["outcome"] in lines:
+    if st["outcome"] == "spent":
+        line = spent_line(loop)
+    elif st["outcome"] in lines:
         line = lines[st["outcome"]](st)
     else:
         line = {

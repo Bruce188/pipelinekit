@@ -9,7 +9,7 @@ allowed-tools: Bash(python3 ~/.claude/skills/judge-loop/loop.py *), Bash(python3
 
 Arguments given with the command: `$ARGUMENTS`. `plan`: start at step 2 (Agents). `build`: step 2 (Agents), then start a build (step 9). `status`: run `python3 ~/.claude/skills/judge-loop/loop.py status`, explain what it shows and stop. Ignore anything else in them.
 
-The helper `loop.py` keeps the state of a loop in `docs/loops/<name>/<kind>/` (`<kind>` is `plan` or `build`; this folder is `<loop>` below; a build loop is always named after its branch, any character a file name cannot hold as `-`: `feat/1-x` builds in `docs/loops/feat-1-x/build/`) and says what comes next. Run it through Bash in the full form only, `python3 ~/.claude/skills/judge-loop/loop.py <command>`, literally, with nothing in front of the script. Never run a `loop.py` that lies in the project. Where a line the helper prints says `loop.py <command>`, run that full form.
+The helper `loop.py` keeps each plan, build or job in `docs/loops/<name>/<kind>/`, called `<loop>` below. While a job uses a stable name, a build loop is always named after its branch. Replace characters a file name cannot hold with `-`. For example, `feat/1-x` builds in `docs/loops/feat-1-x/build/`. Run it through Bash in the full form only, `python3 ~/.claude/skills/judge-loop/loop.py <command>`, literally, with nothing in front of the script. Never run a `loop.py` that lies in the project. Where a line the helper prints says `loop.py <command>`, run that full form.
 
 Every run ends on one line: `<Word>: <what happened>. Next: <command, or who acts>.` Exit codes: 0 done or go on; 1 another round is needed: fix first when the line says Fix; 2 refused or could not run; 3 stop, do not fix: the line says who acts next.
 
@@ -206,11 +206,12 @@ Before round 1 `brief` prints the sweep's brief instead of the judges' (`Start: 
 
 ## The token budget
 
-- **The budget.** Every loop has a token budget in weighted tokens: 5 x output + fresh input + 0.1 x cache read. It is 2.5M weighted tokens unless a `Judge budget: N` line (as `2.5M` or `800k`, from 10k) says otherwise.
-- **The estimate.** `start` estimates the judges' cost from the size of their hunks (a plan loop assumes a 16 kB plan), the panel and the rounds, and prints `Token budget:` and `Estimate:`. When the round budget does not fit, it sets the round cap so the estimate fits: `Round cap: N rounds, cut from M so the estimate fits the token budget`. When not even one round fits, `start` exits 3 and you ask the user (its row in "Asking the user").
-- **The cost so far.** Each `save <role> --tokens <n>` adds that judge's tokens; a judge saved without them counts at its estimate. `status` prints the `Cost so far:` line (`--json`: under `cost`).
-- **The stop.** When the next round would take the cost past the budget, `round` or the next `brief` stops the loop as `spent` (exit 3) with the scores, the open items and the cost so far; ask the user (its row). `resume --tokens N --note <summary>` adds N weighted tokens, at least enough for the next round; `accept` and `abandon` end the loop. A final round is no exception.
-- **A re-judge.** `start` on work whose last loop has a judge result (`done`, `budget` or `accepted`) exits 3 and names that result; ask the user what decision a new result would change (its row). With their answer, the same command with `--rejudge <decision>`: the earlier loop is moved aside and the decision is kept in the notes. An abandoned loop starts again without asking.
+- **Standalone judging.** For a review, study check or pull request check, use `python3 ~/.claude/skills/judge-loop/loop.py start job --name <name> --input <file>` before any judge runs. Keep the same name for a re-judge. Follow `references/details.md`.
+- **The budget.** Each job or loop gets 2.5M weighted tokens (5 x output + fresh input + 0.1 x cache read) unless `Judge budget: N` sets another amount (such as `800k`, minimum 10k).
+- **The estimate.** Report the `Token budget:` and `Estimate:` from `start` before judging. They use the input size (file, hunks or an assumed 16 kB plan), panel and rounds. `Round cap:` shows a cut to fit. If one round costs too much, `start` exits 3. Ask the user first.
+- **The cost so far.** Give `save <role> --tokens <n>` the weighted tokens used. Missing amounts count at their estimate. `status` prints `Cost so far:` against the budget (`cost` in JSON).
+- **The stop.** If the next round would exceed the budget, even a final round, `round` or `brief` stops as `spent` (exit 3). Ask whether to spend more with the cost, scores and open items. Only with approval, add enough for the next round with `resume --tokens N --note <summary>` (add `--rounds N` if required), else `accept` or `abandon`.
+- **A re-judge.** For `done`, `budget` or `accepted`, `start` exits 3. Name the earlier result and ask what decision a new result would change. Only with that answer, repeat with `--rejudge <decision>` to archive the earlier loop and record the decision. An abandoned loop starts again without asking.
 
 ## Stacks
 

@@ -31,7 +31,7 @@ LOW_RISK = (
     "Low risk means the exact diff can ship as it is; green CI alone is never a "
     "reason for low risk."
 )
-KINDS = ("plan", "build")
+KINDS = ("plan", "build", "job")
 UNFINISHED = ("open", "stalled", "ask", "blocked", "spent")
 FINISHED = ("done", "budget", "accepted", "abandoned", "skip")
 OUTCOMES = UNFINISHED + FINISHED

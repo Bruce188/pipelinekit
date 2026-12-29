@@ -108,7 +108,19 @@ A judge or stack setting counts in the project's `CLAUDE.md` or `.claude/CLAUDE.
 
 The two scope lines count only in the project's file on the base branch and name paths in backticks or kinds of work (`plans`, `builds`); `loop.py start` prints which one applies and why. Without a matching line a loop keeps to the budget, and going past it asks the user. A loop never takes another loop's line as its own.
 
-Weighted tokens are 5 x output + fresh input + 0.1 x cache read. `loop.py start` estimates the judges' cost from the input's size, the panel and the rounds, and cuts the rounds to fit the token budget; `status` shows the cost so far. When the next round would pass the budget, the loop stops as `spent` and the skill asks whether to spend more (`loop.py resume --tokens N`), take the work or end it. A `start` on work already judged asks first what decision a new result would change (`--rejudge`). Given the plan usage, `brief` starts no wave that, at the last round of its panel plus a quarter, does not fit; the loop waits until a `brief` whose usage fits, or `resume --note`.
+### Standalone judging and token budgets
+
+For a standalone review, study check or pull request check, run `loop.py start job --name study --input study.md`. Give the path from the repository root to a plain text file of up to 1 MB. The helper measures the file and copies it into `docs/loops/study/job/input.md`. Write the checks in that folder's `criteria.md`. Use `brief`, `save` and `round` as for a plan. The job starts with one general judge unless you choose a panel or the project sets one. It needs no build or sweep. For another round on revised work, update the copy. A job keeps its own results and leaves the branch's build record alone.
+
+Each job, plan or build gets **2.5M weighted tokens** by default. To change it, put a line such as `Judge budget: 800k` in the project's `CLAUDE.md` on the base branch. Weighted tokens are 5 x output + fresh input + 0.1 x cache read. Before judging, `start` prints the estimate from the input size, panel and number of rounds. The estimate counts the full input plus an equal amount of surrounding code up to 75,000 extra tokens on the first read, then half as much on later reads. `start` cuts the round cap to fit the budget and asks before starting if even one round costs too much.
+
+Use `save <role> --tokens <n>` for each judge's weighted cost. `loop.py status --kind job --name study` shows the cost so far against the budget. It counts saved answers even before the round closes and estimates missing amounts. If the next round would exceed the budget, `round` or `brief` stops as `spent`. The skill shows the cost, scores and open items and asks whether to spend more, accept the work or end the job. With your approval, `loop.py resume --tokens N --note <summary>` adds N weighted tokens. Include `--rounds N` if the round cap also ran out.
+
+Use the same name to re-judge finished work. The helper names the earlier result and asks what decision a new result would change. Repeat `start` with `--rejudge <decision>` only after answering. It keeps the earlier result in a numbered folder.
+
+### Usage and loop records
+
+Given the plan usage, `brief` starts no wave that, at the last round of its panel plus a quarter, does not fit. The loop waits until a `brief` whose usage fits, or `resume --note`.
 
 Before round 1 the read-only `kit-sweeper`, on the builder's model, lists slips in `sweep.md` (contradictions, stale pointers, gaps, bugs) for the builder to fix before any judge reads; again before the final round when the fixes changed over 30%. `start --no-sweep` skips it.
 

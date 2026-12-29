@@ -498,8 +498,8 @@ def base_panel(kind, forced, switches, size):
         return list(FULL_PANEL), "--panel full"
     if "Judges" in switches:
         return list(switches["Judges"]["value"]), JUDGES_LINE
-    if kind == "plan":
-        return ["general"], "auto: plan"
+    if kind != "build":
+        return ["general"], f"auto: {kind}"
     return (list(FULL_PANEL) if size.full else ["general"]), size.reason
 
 
@@ -768,17 +768,17 @@ def prepare(args, stack=None, starting=False):
             "Refused: a build loop is named after its branch. "
             "Next: loop.py start build without --name.",
         )
-    if kind == "plan" and getattr(args, "name", None) is None:
+    if kind != "build" and getattr(args, "name", None) is None:
         raise Exit(
             2,
-            "Refused: a plan loop needs a name. "
-            "Next: loop.py start plan --name <issue>-<slug>.",
+            f"Refused: a {kind} loop needs a name. "
+            f"Next: loop.py start {kind} --name <issue>-<slug>.",
         )
-    if kind == "plan" and getattr(args, "plan_loop", None) is not None:
+    if kind != "build" and getattr(args, "plan_loop", None) is not None:
         raise Exit(
             2,
-            "Refused: --plan-loop is for start build. Next: loop.py start plan without "
-            "it.",
+            f"Refused: --plan-loop is for start build. Next: loop.py start {kind} "
+            "without it.",
         )
     ctx = Ctx()
     if not ctx.branch and kind == "build":
@@ -958,12 +958,38 @@ def input_size(ctx, kind, base_sha, plan):
     return size, False
 
 
+def job_input(ctx, name):
+    """The file a standalone job will judge. Measure and copy the same bytes."""
+    path = Path(name or "")
+    refused = Exit(
+        2,
+        "Refused: a job needs a nonempty plain input file in the repository "
+        f"of at most {size_text(MAX_TEXT_FILE)}. Next: the same command with "
+        "--input <path from the repository root>.",
+    )
+    if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+        raise refused
+    try:
+        source = check_contained(ctx.root, path)
+    except Exit:
+        raise refused from None
+    data = read_plain(source, MAX_TEXT_FILE) if source.is_file() else None
+    if not data or b"\x00" in data or not data.strip():
+        raise refused
+    return data
+
+
 def cmd_start(args):
     import loop_closed
 
     stack = None
     import loop_sweep
 
+    if args.input is not None and args.loop_kind != "job":
+        raise Exit(
+            2,
+            "Refused: --input is for start job. Next: the same command without it.",
+        )
     if args.stack is not None:
         import loop_stack
 
@@ -1021,11 +1047,18 @@ def cmd_start(args):
     full_final = args.full_final or (line["value"] == "full" if line else off)
     if stack:
         budget = min(budget, loop_stack.STACK_BUDGET)
-    nbytes, assumed = input_size(ctx, kind, base_sha, plan)
-    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
+    job = job_input(ctx, args.input) if kind == "job" else None
+    nbytes, assumed = (
+        (len(job), False) if job else input_size(ctx, kind, base_sha, plan)
+    )
+    fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final, reason)
     rounds, budget = budget, fit["cap"]
     moved = move_aside(loop) if old else ""
-    scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
+    scope = (
+        {"to": "cap", "why": "standalone judging job"}
+        if job
+        else loop_closed.loop_scope(ctx, base, kind, base_sha)
+    )
     loop.st = new_state(
         scope=scope,
         kind=kind,
@@ -1046,11 +1079,13 @@ def cmd_start(args):
         agents=args.agents,
         plan_loop={"name": args.plan_loop, "sha256": plan[2]} if plan else {},
         notes=[{"round": 0, "action": "rejudge", "text": rejudge}] if rejudge else [],
-        sweep=loop_sweep.new_sweep(args.no_sweep, args.sweep_share),
+        sweep=loop_sweep.new_sweep(args.no_sweep or bool(job), args.sweep_share),
         **({"stack": stack} if stack else {}),
     )
     loop.mkdir()
     try:
+        if job:
+            loop.write(loop.work_file(), job)
         if plan:
             if plan[5]["issues"]:
                 loop.st["plan_loop"].update(plan[5])
@@ -1097,7 +1132,7 @@ def cmd_start(args):
             "--high-risk no longer changes the number of rounds; a `Judge rounds: N` "
             "line in CLAUDE.md on the base branch sets it for loops started after that"
         )
-    for line in fit_lines(fit, panel, rounds, nbytes, assumed, full_final):
+    for line in fit_lines(fit, rounds, nbytes, assumed):
         say(line)
     say(loop_closed.scope_line(scope))
     if stack:
@@ -1160,6 +1195,8 @@ def cmd_start(args):
             f"add to {loop.rel}/criteria.md before the first brief if needed"
         )
         raise Exit(0, f"{head} Next: loop.py brief.")
+    if job:
+        say(f"Input: {loop.rel}/{loop.work_file()}")
     say(f"Criteria: write the acceptance criteria to {loop.rel}/criteria.md")
     if kind == "plan":
         raise Exit(
@@ -1192,12 +1229,16 @@ def stack_args(args, loop_stack):
 
 def configure_start(sub):
     sub.add_argument(
-        "loop_kind", choices=KINDS, metavar="plan|build", help="the kind of loop"
+        "loop_kind", choices=KINDS, metavar="plan|build|job", help="the kind of loop"
     )
     sub.add_argument(
         "--name",
         help="the plan loop's name, <issue>-<slug>; start plan needs it, a build "
-        "loop is named after its branch",
+        "loop is named after its branch. For a job, use a stable name for the work.",
+    )
+    sub.add_argument(
+        "--input",
+        help="the file to judge for a standalone job, from the repository root",
     )
     sub.add_argument(
         "--panel",

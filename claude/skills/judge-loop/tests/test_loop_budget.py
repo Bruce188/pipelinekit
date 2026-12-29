@@ -27,8 +27,11 @@ def test_a_run_grows_with_its_input_and_its_roles():
     assert loop.run_cost(1_000, first=False) < small
 
 
-def test_the_read_of_a_run_is_capped():
-    assert loop.run_cost(10 * loop.MAX_READ) == loop.run_cost(loop.MAX_READ)
+def test_only_the_code_around_the_input_is_capped():
+    costs = [loop.estimate(GENERAL, 4, kb * 250) for kb in (4, 300, 310, 1000)]
+    assert costs == [250_000, 990_000, 1_002_500, 1_865_000]
+    assert loop.round_cap(GENERAL, 4, 75_000, costs[1]) == 4
+    assert loop.round_cap(GENERAL, 4, 250_000, costs[1]) == 1
 
 
 def test_the_estimate_counts_judges_and_rounds():
@@ -57,11 +60,20 @@ def test_the_round_cap_fits_the_estimate_in_the_budget():
     assert loop.round_cap(GENERAL, 5, 1_000, loop.run_cost(1_000) - 1) == 0
 
 
-def test_the_default_budget_holds_five_rounds_of_a_usual_change():
+def test_the_default_budget_holds_five_rounds_of_a_usual_change(sb):
     """A full panel on 20 kB of diff, and one judge on any diff up to 2 MB."""
     full = list(loop.FULL_PANEL)
     assert loop.estimate(full, 5, 20_000 // 4) <= loop.DEFAULT_TOKEN_BUDGET
-    assert loop.estimate(GENERAL, 5, loop.MAX_DIFF // 4) <= loop.DEFAULT_TOKEN_BUDGET
+    sb.on_base("CLAUDE.md", "Judges: general\nJudge rounds: 5\n")
+    sb.write("app.py", "x" * loop.MAX_DIFF)
+    sb.start_build(lines=0)
+    st = sb.state()
+    assert st["token_budget"]["input"] == 240_000 // 4
+    assert st["budget"] == 5
+    assert (
+        loop.estimate(GENERAL, 5, st["token_budget"]["input"])
+        <= loop.DEFAULT_TOKEN_BUDGET
+    )
 
 
 AMOUNTS = [
@@ -233,6 +245,9 @@ def test_the_brief_stops_at_the_budget(sb):
     assert run.code == 3, run
     assert sb.state()["outcome"] == "spent"
     assert "Cost so far: 100k of 120k weighted tokens (1 judge run)" in run.lines
+    assert "Averages: round 1 9.0" in run.lines
+    assert "Judges below 10: general 9" in run.lines
+    assert "[general I1] problem I1" in run.out
     assert run.last.startswith("STOP: the token budget is reached: 100k of 120k")
 
 
@@ -430,6 +445,8 @@ def repo_text(rel):
 def test_the_skill_describes_the_budget():
     text = repo_text("claude/skills/judge-loop/SKILL.md")
     for words in (
+        "start job --name",
+        "--input",
         "Judge budget:",
         "2.5M weighted tokens",
         "5 x output + fresh input + 0.1 x cache read",
@@ -450,4 +467,6 @@ def test_the_docs_describe_the_budget():
         assert "`Judge budget: N`" in text, rel
         assert "weighted tokens" in text, rel
     assert "Judge budget: N" in repo_text("documentation/skills.html")
+    for path in ("docs-source/skills.md", "documentation/skills.html"):
+        assert "start job --name" in repo_text(path)
     assert "Judge budget" in repo_text("CHANGELOG.md")

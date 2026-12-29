@@ -21,6 +21,8 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
+    if loop.kind == "job" and st["pending"] and not round_kept(loop):
+        return usage_next(st) if waits_for_usage(st) else f"{BRIEF_WAVE}."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             until = waits_for_usage(st)
@@ -58,7 +60,8 @@ def next_text(loop):
 
 def status_data(loop):
     st = loop.st
-    saved = saved_roles(loop)
+    meta = saved_meta(loop)
+    saved = list(meta)
     pending = st["pending"]
     return {
         "kind": loop.kind,
@@ -103,7 +106,7 @@ def status_data(loop):
             if it["settled"] and not it["settled"]["raised_again"]
         ],
         "next": qualify_next(next_text(loop)),
-        "cost": cost_data(st),
+        "cost": cost_data(loop, meta),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
@@ -147,7 +150,7 @@ def cmd_status(args):
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
-            say(cost_line(st))
+            say(cost_line(loop, cost=data["cost"]))
         if st.get("sweep"):
             say(sweep_text(st))
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
@@ -229,6 +232,8 @@ def add_note(st, action, text):
 
 def open_next(loop):
     k, _ = print_items(loop)
+    if loop.kind == "job" and loop.st["pending"]:
+        return next_text(loop)
     if loop.st.get("final") and not loop.st["pending"]:
         return FINAL_NEXT
     return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
@@ -273,14 +278,22 @@ def cmd_resume(args):
             "Refused: this loop has no token budget. Next: the same command without "
             "--tokens.",
         )
-    if st["outcome"] == "spent" and not more:
+    if (
+        st["outcome"] == "spent"
+        and not more
+        and (loop.kind != "job" or over_budget(loop))
+    ):
         raise Exit(
             2,
             "Refused: the token budget is reached. Next: the same command with "
             "--tokens N, the weighted tokens the user adds.",
         )
     left = st["budget"] - len(st["rounds"])
-    if st["outcome"] != "spent" and left <= 0 and args.rounds is None:
+    if (
+        left <= 0
+        and args.rounds is None
+        and not (st["outcome"] == "spent" and st.get("final"))
+    ):
         raise Exit(
             2,
             "Refused: no round is left. Next: the same command with --rounds N (1 to "
@@ -293,26 +306,29 @@ def cmd_resume(args):
         budget["limit"] = min(budget["limit"] + more, int(MAX_TOKENS))
     if st["outcome"] == "spent":
         st["outcome"] = "open"
+        if loop.kind == "job" and st["streak"] >= 2:
+            st["streak"] = 0
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
     if stopped:
         passed = st.setdefault("passed_stops", [])
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
-    if over_budget(st):
+    if over_budget(loop):
+        used, need = budget_numbers(loop)
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
             2,
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
-            f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
-            f"round about {amount_text(next_cost(st))}. Next: the same command with "
+            f"not cover the next round: {amount_text(used)} used, the next "
+            f"round about {amount_text(need)}. Next: the same command with "
             + (larger if more else larger + "the user adds")
             + ".",
         )
     add_note(st, "resume", note)
     save_with_report(loop)
     if more:
-        say(cost_line(st))
+        say(cost_line(loop, live=True))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,
@@ -725,7 +741,7 @@ CAUSE_HELP = "the cause you found, in a few words"
 OK_HELP = "only after the user said yes"
 BASE_HELP = "the branch the work is compared with"
 TOP_HELP = (
-    "The judge loop helper: keeps the state of a plan or build loop and says what "
+    "The judge loop helper: keeps the state of a plan, build or job and says what "
     'comes next. Every run ends on one line, "<Word>: <what happened>. Next: '
     '<command, or who acts>.". Exit codes: 0 done or go on; 1 another round is '
     "needed: fix first when the line says Fix; 2 refused or could not run; 3 stop, "
@@ -733,7 +749,7 @@ TOP_HELP = (
 )
 
 DESCRIPTIONS = {
-    "start": "Start a judge loop for a plan or a build.",
+    "start": "Start judging a plan, a build or a standalone job.",
     "brief": "Brief the judges of the next round.",
     "save": "Check and store one judge's answer.",
     "round": "Count the saved results of the round.",
