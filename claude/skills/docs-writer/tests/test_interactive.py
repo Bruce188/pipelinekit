@@ -572,6 +572,9 @@ def check_terminal(page, settle):
             }"""
         )
 
+    controls_stopped = """() =>
+        document.querySelector('.pkit-term [data-act="pause"]').disabled
+        && !document.querySelector('.pkit-term [data-act="play"]').disabled"""
     stopped = """({text, width}) => {
         const term = document.querySelector('.pkit-term');
         return !term.querySelector('[data-act="play"]').disabled
@@ -642,9 +645,7 @@ def check_terminal(page, settle):
         )
         start = cpu_ms()
         btn("pause").click()
-        clock.expect("""() =>
-            document.querySelector('.pkit-term [data-act="pause"]').disabled
-            && !document.querySelector('.pkit-term [data-act="play"]').disabled""")
+        clock.expect(controls_stopped)
         elapsed = cpu_ms() - start
         assert elapsed < 15, f"Pause consumed {elapsed:.1f} ms of script CPU"
         page.clock.run_for(10)
@@ -657,9 +658,11 @@ def check_terminal(page, settle):
         clock.expect(
             "document.querySelector('[data-tm-progress]').style.width === '100%'",
             budget=10000,
-            step=100,
+            step=10,
         )
-        clock.expect(stopped, finished, budget=5000, step=10)
+        clock.expect(controls_stopped, budget=5000, step=10)
+        # The controls' timeout must not extend the transcript deadline.
+        clock.expect(stopped, finished)
     settle(stopped, finished, ms=350, watch=watch_stopped)
 
 
