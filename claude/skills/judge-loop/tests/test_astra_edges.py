@@ -86,7 +86,9 @@ def test_hook_folder_with_content_is_read_first(box, closed):  # noqa: F811
     try:
         for code, out in (build(box, FAKE_SCRIPT=script), run(box, "status")):
             assert code == 5 and f"scripts/update ({kind})" in out, out
-            assert ("restore access" if closed else "move each folder with content") in out, out
+            assert (
+                "restore access" if closed else "move each folder with content"
+            ) in out, out
             assert "; remove" not in out, out
     finally:
         folder.chmod(0o755)

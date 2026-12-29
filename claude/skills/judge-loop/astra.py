@@ -100,7 +100,6 @@ from astra_commit import (  # noqa: E402
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
     action,
-    instructions,
     active_hooks,
     advise,
     baseline,
@@ -114,6 +113,7 @@ from astra_git import (  # noqa: E402
     hook_roots,
     ignored,
     ignored_state,
+    instructions,
     pinned,
     scan_notes,
     show_paths,
@@ -276,15 +276,16 @@ def secure(
         for path in sorted(folders)
         if path not in hooks and os.path.dirname(path) not in folders
     }
+    patch_access = pin.get("patch_access", "")
     if review:
-        shown, advice = advise(review, after, wt, kept)
+        shown, advice = advise(review, after, wt, kept, patch_access)
         details = reasons_of(shown, wt)
         lines.append(f"astra: hook folder left for review: {details}; {advice}")
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
     if hooks:
-        shown, advice = advise(hooks, after, wt, kept)
+        shown, advice = advise(hooks, after, wt, kept, patch_access)
         details = reasons_of(shown, wt)
         refusals.insert(
             0,
@@ -307,10 +308,12 @@ def secure(
         if kept is None:
             for path in pin.get("hold_paths", ()):
                 settings.setdefault(path, "")
-        shown, advice = instructions({
-            p: action(os.path.join(wt, p), why, kept, p)
-            for p, why in settings.items()
-        })
+        shown, advice = instructions(
+            {
+                p: action(os.path.join(wt, p), why, kept, p, patch_access=patch_access)
+                for p, why in settings.items()
+            }
+        )
         refusals.append(
             "astra: refused: a path to hold back for review could not be taken "
             "off the disk and is still active: "
@@ -371,8 +374,7 @@ def leftover(start: str) -> str | None:
             warnings = show_paths(sorted(pin["incomplete"]), "; ")
             lines.append(warnings)
             line = line or (
-                "astra: incomplete worktree scan after a stopped run: "
-                + warnings
+                "astra: incomplete worktree scan after a stopped run: " + warnings
             )
         if rest:
             lines.append(
@@ -716,9 +718,12 @@ def cmd_run(a: argparse.Namespace) -> int:
         if (
             code == 4
             and line == NO_CHANGE
-            and any(ln.startswith(("astra: held back", "astra: left on disk, in no patch")) for ln in lines)
+            and any(
+                ln.startswith(("astra: held back", "astra: left on disk, in no patch"))
+                for ln in lines
+            )
         ):
-            code, line = 0, "astra built: nothing to commit; all of it is held back for review"
+            code, line = 0, "astra built: nothing to commit; all of it is held back"
     if a.role == "planner" and code == 0:  # the plan notes were named above
         mine = {os.path.realpath(n) for n in notes}
         rest = [p for p in rest if os.path.realpath(os.path.join(wt, p)) not in mine]
