@@ -370,7 +370,7 @@ def history(batches, want, end, visit=None):
     damaged = False
     for offset, data in batches:
         if visit:
-            visit(data)
+            visit(offset, data)
         if active is None and not MARKER.search(data):
             continue
         lines = data.split(b"\n")
