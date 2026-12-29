@@ -1045,11 +1045,14 @@ def check_shell_env(
 def check_git_runs(value: str, cwd: str, ctx: dict, gitrun: bool) -> None:
     """The value of a variable such as GIT_EDITOR, which git runs, is checked
     as core.editor is. On a line without git, one it cannot read is left."""
+    unread = "unread" in ctx
     try:
         check_config_value("core.editor", value, cwd, ctx)
     except (Block, ParseError) as exc:
         if gitrun or getattr(exc, "rule", "parse.unparsable") != "parse.unparsable":
             raise
+    if not gitrun and not unread:
+        ctx.pop("unread", None)
 
 
 def check_shell_alias(alias: str, text: str, cwd: str, ctx: dict) -> None:
@@ -1091,8 +1094,15 @@ def walk(
             ):
                 import mergeguard  # beside this file, as ghguard.py
 
-                mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
-                mergeguard.check_text(raw, argvs, Block)
+                try:
+                    mergeguard.check_fed(raw, argvs, fed[0] if fed else -1, Block)
+                except Block as exc:
+                    if exc.rule != "parse.unparsable":
+                        raise
+                    # A refusal further on names the command, so it wins.
+                    ctx.setdefault("unread", exc)
+                else:
+                    mergeguard.check_text(raw, argvs, Block)
         for seg in pipe:
             words = expand(seg, run_cwd)
             cmd = Command(words)
@@ -1177,6 +1187,8 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None
+    if "unread" in ctx:
+        raise ctx["unread"]
     if "ask" in ctx:
         raise ctx["ask"]
 

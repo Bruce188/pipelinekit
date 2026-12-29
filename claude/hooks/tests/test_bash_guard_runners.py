@@ -167,7 +167,7 @@ CLUSTERED = [
     ('git commit -sm "$M"', "allow"),
     ('git commit -sm"$M"', "allow"),
     ('git commit -qF "$F"', "allow"),
-    ('git push -fo "$O" origin feat', "allow"),
+    ('git push -qo "$O" origin feat', "allow"),
     ('git merge -qm "$M" other', "allow"),
     ('git commit -am "$M"', "git.bulk-staging"),
     ('git commit -s "$M"', UNREADABLE),
