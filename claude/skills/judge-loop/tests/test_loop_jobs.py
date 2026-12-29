@@ -414,3 +414,148 @@ def test_only_the_brief_that_goes_out_records_its_input(sb):
     assert job_sizes(sb) == (1000, None, [2000])
     path.unlink()
     assert job_cost(sb)["next_round"] == loop.run_cost(2000, first=False)
+
+
+def stop_a_briefed_job(sb, *tokens, limit="200k", size=900_000):
+    """Brief a job, save a 9 of the general judge, then stop at the budget with
+    an input.md that changed. Returns what the judges were briefed on."""
+    start_job(sb, "--tokens", limit)
+    assert sb.run("brief").code == 0
+    sb.answer("general", scored(9), *JOB)
+    assert sb.run("save", "general", *tokens).code == 0
+    before = kept_round(sb)
+    (sb.loopdir(*JOB) / "input.md").write_bytes(b"x" * size)
+    run = sb.run("brief")
+    assert run.code == 3 and "Start: kit-judge" not in run.out, run
+    assert "whether to spend more" in run.last
+    assert sb.state(*JOB)["outcome"] == "spent"
+    return before
+
+
+def restore_input(sb):
+    (sb.loopdir(*JOB) / "input.md").write_text("data" * 1000)
+
+
+def kept_round(sb):
+    """The state but its outcome, and every file of the job but input.md."""
+    folder = sb.loopdir(*JOB)
+    skip = ("state.json", "input.md")
+    files = {
+        str(p.relative_to(folder)): p.read_bytes()
+        for p in folder.rglob("*")
+        if p.is_file() and p.name not in skip
+    }
+    return {**sb.state(*JOB), "outcome": ""}, files
+
+
+@pytest.mark.parametrize(
+    "tokens,spent,code", [((), 64_000, 1), (("--tokens", "150000"), 150_000, 3)]
+)
+def test_a_budget_stop_keeps_the_briefed_round(sb, tokens, spent, code):
+    before = stop_a_briefed_job(sb, *tokens)
+    assert kept_round(sb) == before
+    assert before[0]["pending"]["input"] == 1000
+    assert "judge/r1_general.json" in before[1]
+    ahead = loop.run_cost(225_000)
+    cost = job_cost(sb)
+    assert (cost["spent"], cost["next_round"]) == (spent, ahead)
+    shown = loop.amount_text(spent)
+    status = sb.run("status")
+    assert f"Cost so far: {shown} of 200k" in status.out
+    assert "; the next round about 660k" in status.out
+    for run in (status, sb.run("round"), sb.run("brief")):
+        assert f"{shown} of 200k weighted tokens used" in run.last
+        assert "next round (about 660k) would pass it" in run.last
+    assert sb.rounds(*JOB) == 0 and kept_round(sb) == before
+    restore_input(sb)
+    status = sb.run("status")
+    assert status.last.endswith("Next: loop.py round."), status
+    assert job_cost(sb)["next_round"] == 0
+    run = sb.run("round")
+    assert run.code == code and "Start:" not in run.out, run
+    rnd = sb.state(*JOB)["rounds"][0]
+    assert (rnd["input"], rnd["scores"]) == (1000, {"general": 9})
+    assert job_cost(sb)["spent"] == spent
+    assert sb.state(*JOB)["outcome"] == ("spent" if code == 3 else "open")
+
+
+@pytest.mark.parametrize(
+    "tokens,spent", [((), 64_000), (("--tokens", "90000"), 90_000)]
+)
+def test_resume_covers_the_saved_answers_and_the_grown_input(sb, tokens, spent):
+    before = stop_a_briefed_job(sb, *tokens)
+    ahead = loop.run_cost(225_000)
+    extra = spent + ahead - 200_000
+    more = ("resume", "--note", "more", "--tokens")
+    run = sb.run(*more, str(extra - 1))
+    assert run.code == 2 and f"{loop.amount_text(spent)} used" in run.last, run
+    assert f"about {loop.amount_text(ahead)}" in run.last
+    assert kept_round(sb) == before
+    run = sb.run(*more, str(extra))
+    assert run.code == 0 and "loop.py brief" in run.last, run
+    assert "; the next round about 660k" in run.out
+    assert "loop.py brief" in sb.run("status").last
+    run = sb.run("brief")
+    assert run.code == 0 and "Start: kit-judge" in run.out, run
+    assert sb.state(*JOB)["pending"]["input"] == 225_000
+    assert list(sb.loopdir(*JOB).glob("judge/stale/*/r1_general.json"))
+
+
+def test_the_saved_cost_counts_when_an_input_of_the_same_size_stops(sb):
+    before = stop_a_briefed_job(sb, "--tokens", "150000", size=4000)
+    assert kept_round(sb) == before
+    cost = job_cost(sb)
+    assert (cost["spent"], cost["next_round"]) == (150_000, 64_000)
+
+
+def test_a_restored_input_briefs_only_the_missing_judge(sb):
+    sb.two_judges()
+    before = stop_a_briefed_job(sb, limit="300k")
+    assert kept_round(sb) == before
+    assert job_cost(sb)["next_round"] == 2 * loop.run_cost(225_000)
+    # the answer of the second judge has to wait for the input it was briefed on
+    sb.answer("tests", scored(9), *JOB)
+    run = sb.run("save", "tests")
+    assert run.code == 2 and "stopped at its token budget" in run.last, run
+    restore_input(sb)
+    cost = job_cost(sb)
+    assert (cost["spent"], cost["next_round"]) == (64_000, 64_000)
+    status = sb.run("status")
+    assert "; the rest of this round about 64k" in status.out
+    assert status.last.endswith("Next: loop.py brief."), status
+    run = sb.run("round")
+    assert run.code == 3 and "loop.py save tests" in run.last, run
+    run = sb.run("brief")
+    assert run.code == 0 and "1 of 2 results kept (missing: tests)" in run.last, run
+    assert "brief tests r1" in run.out and "brief general r1" not in run.out
+    assert sb.state(*JOB)["outcome"] == "open"
+    assert sb.run("save", "tests").code == 0
+    assert sb.run("round").code == 1
+    assert job_cost(sb)["spent"] == 128_000
+
+
+def test_a_restored_input_takes_the_late_answer_without_a_new_brief(sb):
+    sb.two_judges()
+    stop_a_briefed_job(sb, limit="300k")
+    restore_input(sb)
+    sb.answer("tests", scored(9), *JOB)
+    run = sb.run("save", "tests")
+    assert run.code == 0 and run.last.endswith("Next: loop.py round."), run
+    assert sb.run("round").code == 1
+
+
+def test_a_budget_stop_records_no_other_choice_of_the_brief(sb):
+    before = stop_a_briefed_job(sb)
+    restore_input(sb)
+    assert sb.run("brief").code == 0
+    (sb.loopdir(*JOB) / "input.md").write_bytes(b"x" * 900_000)
+    run = sb.run("brief", "--agents", "fallback", "--fix-tokens", "5000")
+    assert run.code == 3 and sb.state(*JOB)["outcome"] == "spent", run
+    assert kept_round(sb) == before
+
+
+def test_a_wait_does_not_lift_the_budget_stop(sb):
+    before = stop_a_briefed_job(sb)
+    assert sb.run("brief", *WAIT).code == 3
+    assert sb.state(*JOB)["outcome"] == "spent"
+    assert kept_round(sb) == before
