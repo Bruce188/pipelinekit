@@ -18,10 +18,11 @@ ZERO = "0" * 40
 class Failed(Exception):
     """A step failed; the caller adds the branch, what is left and the rerun."""
 
-    def __init__(self, text, by_hand=False):
+    def __init__(self, text, by_hand=False, aborted=False):
         super().__init__(text)
         self.text = text
         self.by_hand = by_hand
+        self.aborted = aborted
 
 
 # ---------------------------------------------------------------- worktrees
@@ -184,7 +185,7 @@ def preflight(repo, pairs, trees):
 # ---------------------------------------------------------------- one merge
 
 
-def merge_in(path, message, commit):
+def merge_in(path, message, commit, *, temporary=False):
     """Merge `commit` into the branch or detached HEAD of `path`; the new commit."""
     rc, out, err = git("merge", "--no-ff", "--no-edit", "-m", message, commit, cwd=path)
     if rc == 0:
@@ -196,6 +197,8 @@ def merge_in(path, message, commit):
         reason = f"conflicts in {', '.join(listed[:10])}{more}"
     else:
         reason = f"git merge failed: {why(err or out, rc)}"
+    if temporary:
+        raise Failed(reason, by_hand=bool(files.strip()))
     try:
         abort_rc, _, abort_err = git("merge", "--abort", cwd=path)
         pending = sha("MERGE_HEAD", path)
@@ -209,7 +212,7 @@ def merge_in(path, message, commit):
         raise Failed(
             f"{reason}; git merge --abort failed in {path}: {why(abort_err, abort_rc)}"
         )
-    raise Failed(reason, by_hand=True)
+    raise Failed(reason, by_hand=True, aborted=True)
 
 
 def check_worktree(path, head, head_tip):
@@ -244,7 +247,7 @@ def merge_step(repo, pr, trees):
         )
         if rc:
             raise Failed(f"a temporary worktree could not be made: {why(err, rc)}")
-        new = merge_in(tmp, message, base_tip)
+        new = merge_in(tmp, message, base_tip, temporary=True)
         doing = busy(repo, head) or (
             f"{name(head)} was checked out in a worktree during the run"
             if head in checked_out(repo.cwd)

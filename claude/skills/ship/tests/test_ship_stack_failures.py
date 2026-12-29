@@ -258,3 +258,33 @@ def test_cleanup(st, capsys, monkeypatch, case):
             assert f"Delete the folder {paths[0]} first" in out
         else:
             assert "git unavailable" in out
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+def test_temporary_merge_failure(st, capsys, monkeypatch, conflict):
+    st.fix_on_main("b.txt" if conflict else "fix.txt", "different")
+    run = ship_stack_read.run
+    aborted = False
+
+    def inject(cmd, **kwargs):
+        nonlocal aborted
+        if cmd == ["git", "merge", "--abort"]:
+            aborted = True
+            return HARD
+        if not conflict and cmd[:3] == ["git", "merge", "--no-ff"]:
+            return HARD
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(ship_stack_read, "run", inject)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert "ship-stack-" not in out and "still in progress" not in out
+    assert not aborted and len(st.worktrees()) == 1
+    if conflict:
+        assert rc == 1 and out.count("Stopped at ") == 1
+        assert "Stopped at feat/b (#2)" in out and "conflicts in b.txt" in out
+        assert "feat/b is as it was. Resolve it by hand:" in out
+        assert "run git merge feat/a" in out
+    else:
+        check_stop(rc, out, 1)
+        assert HARD[2] in out and "Check that, then run" in out
+        assert "Resolve it by hand" not in out

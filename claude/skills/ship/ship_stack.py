@@ -373,7 +373,8 @@ def stopped(repo, args, top, pairs, i, failed):
         except (Stop, Failed, OSError):
             shown_ref = "its base"
         lines.append(
-            f"The merge was aborted and {head} is as it was. Resolve it by hand: "
+            ("The merge was aborted and " if failed.aborted else "")
+            + f"{head} is as it was. Resolve it by hand: "
             f"on {head} run git merge {shown_ref}, fix the conflicts, commit and "
             f"run the tests; then run {rerun(args, top)}"
         )
