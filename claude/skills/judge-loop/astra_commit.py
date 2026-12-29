@@ -17,6 +17,7 @@ from astra_git import (
     PATCH_FLAGS,
     SPEC,
     changed_since,
+    emit,
     git,
     git_out,
     held,
@@ -88,7 +89,7 @@ def settle(
     if mine:
         lines.append(
             "astra: left uncommitted, they held edits or were git-ignored before "
-            "the run: " + ", ".join(mine[:8])
+            "the run: " + ", ".join(mine)
         )
     return [p for p in rest if p not in mine], lines, kept
 
@@ -164,7 +165,7 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
     sha = git_out(wt, "rev-parse", "--short", "HEAD", pin=side)
     if mine := repo_hooks(wt, side):  # they would run what Codex wrote
         shown = ", ".join(os.path.relpath(h, wt) for h in mine)
-        print(
+        emit(
             "astra: the repository's own commit hooks were not run "
             f"({shown}); read them, then run astra.py hooks --commit {sha} "
             "before you push"
@@ -241,7 +242,7 @@ def configs_changed(before: dict, home: str, who: str) -> str | None:
                 with open(path, "wb") as f:
                     f.write(base64.b64decode(old))
     kitlog(f"{who} changed Codex's config", RULE_CODEX)
-    shown = ", ".join(changed[:8]) + (", ..." if len(changed) > 8 else "")
+    shown = ", ".join(changed)
     saved = f"; what was there is kept in {keep}" if os.path.isdir(keep) else ""
     return (
         f"astra: refused: {who} changed Codex's config ({shown}); put back as it "

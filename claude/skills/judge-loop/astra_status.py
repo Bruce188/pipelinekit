@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from astra_git import ineligible  # noqa: E402
+from astra_git import hook_roots, ineligible, snapshot, unchecked  # noqa: E402
 from astra_mask import claude_home, list_path, never_stage, patterns  # noqa: E402
 from loop_start import (  # noqa: E402
     AT_LIMIT,
@@ -405,7 +405,7 @@ def status(wt: str | None = None, base: str | None = None) -> dict:
         out.update(kind="login", reason="Codex is not signed in (codex login)")
     elif why := protection(out["bwrap"]):
         out.update(kind="protect", reason=why)
-    elif wt and (why := ineligible(wt)):
+    elif wt and (why := ineligible(wt) or unchecked(snapshot(hook_roots(wt)))):
         out.update(kind="project", reason=why)
     elif out.get("until", 0) > time.time():
         out.update(
