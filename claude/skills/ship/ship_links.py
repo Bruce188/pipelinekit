@@ -26,7 +26,7 @@ import tempfile
 import time
 
 from ship_base import *
-from ship_blocks import block_lines
+from ship_blocks import inline_text, paragraphs
 from ship_judged import clean
 
 KEYWORDS = (
@@ -58,13 +58,6 @@ WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" 
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
 # `Part of #4`: the pull request does part of the issue's work.
 PART = re.compile(r"(?<![\w-])part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
-# Inline comments and code spans within visible blocks.
-HIDDEN = re.compile(
-    r"<!--.*?(?:-->|\Z)"
-    r"|(?<!`)(?<!(?<!\\)\\)(?P<span>`+)(?!`)"
-    r"(?:(?!\n[ \t]*\n|\n[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]).)*?(?<!`)(?P=span)(?!`)",
-    re.M | re.S,
-)
 NONE_NAMED = (
     "no issue named: the branch name has no issue number "
     "(<type>/<issue#>-<slug>) and the body no `Closes #N` line"
@@ -102,16 +95,14 @@ def numbers(issues):
 
 def prose(body, *, keep_inline=False):
     """Drop code and HTML comments, keeping inline code for checklist text."""
-    text = body if isinstance(body, str) else ""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = "\n".join(
-        raw if not reason or (keep_inline and reason == "quote") else ""
-        for _, raw, _, reason in block_lines(text.split("\n"))
-    )
-    if keep_inline:
-        # A code span can cross lines without starting a new list item.
-        return HIDDEN.sub(lambda m: m[0].replace("\n", " ") if m["span"] else " ", text)
-    return HIDDEN.sub(" ", text)
+    groups = []
+    for rows in paragraphs(body if isinstance(body, str) else ""):
+        text = "\n".join(
+            raw if not reason or (keep_inline and reason == "quote") else ""
+            for _, raw, _, reason in rows
+        )
+        groups.append(inline_text(text, keep_inline))
+    return "\n".join(groups)
 
 
 def listed_issues(body, name_with_owner):
