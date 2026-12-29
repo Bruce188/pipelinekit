@@ -86,7 +86,6 @@ from shellrun import (  # noqa: E402
 )
 from shellwords import (  # noqa: E402
     ADD_SAFE,
-    ARITH,
     ASSIGN,
     COMMIT_LONG,
     COMMIT_VALUE,
@@ -97,7 +96,6 @@ from shellwords import (  # noqa: E402
     CONFIG_SHORT,
     CONFIG_VALUE,
     CONFIG_WRITES,
-    DEFAULT_SET,
     GIT_COMMON,
     PUSH_LONG,
     PUSH_VALUE,
@@ -115,7 +113,7 @@ from shellwords import (  # noqa: E402
     globbed_option,
     joined,
     name_of,
-    names_set,
+    names_changed,
     pick,
     pipelines,
     reads_stdin_code,
@@ -1091,22 +1089,17 @@ def check_shell_env(
     for w in assigned:
         ctx["vars"][var_name(w)] = w.partition("=")[2]
     named = [var_name(w) for w in cmd.prefix + extra]
-    setters = names_set(argv)
+    setters = names_changed(words, cmd)
     isgit = not argv or runs(argv, {"git"}, cwd)
-    if argv and isgit:
-        hit = next((n for n in named if OVERRIDE_NAME.fullmatch(n)), "")
-    elif gitrun:
-        hit = next((m.group() for w in words if (m := OVERRIDE_NAME.search(w))), "")
-        if hit:
-            raise Block(
-                f"{hit} is a human-only override",
-                "git.override-variable",
-                step=OWN_STEP,
-            )
-    else:
-        hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
+    hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
+    step = ""
+    if gitrun and not (argv and isgit):
+        found = (m.group() for w in words if (m := OVERRIDE_NAME.search(w)))
+        hit, step = hit or next(found, ""), OWN_STEP
     if hit:
-        raise Block(f"{hit} is a human-only override", "git.override-variable")
+        raise Block(
+            f"{hit} is a human-only override", "git.override-variable", step=step
+        )
     built = argv[:1] and "=" in argv[0] and re.search(r"[$`]", var_name(argv[0]))
     if built or (gitrun and any(re.search(r"[$`{]", n) for n in setters)):
         raise Block(
@@ -1124,18 +1117,15 @@ def check_shell_env(
         return keyword
     why = ""
     config = [n for n in named if CONFIG_NAME.fullmatch(n)]
+    changed = [n for n in setters if CONFIG_NAME.fullmatch(n)]
     if isgit and config:
         why = f"{config[0]} is set for git"
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
-        why = "env clears or unsets HOME for git"
+        why = "HOME is cleared or unset for git"
     elif isgit and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU):
         why = "git runs as another user"
-    elif any(CONFIG_NAME.fullmatch(n) for n in setters):
-        why = f"{name} changes HOME or GIT_CONFIG_* in a command that runs git"
-    elif name in ("((", "let", "[[") and ARITH.search(" ".join(argv[1:])):
-        why = "HOME or GIT_CONFIG_* is changed in a command that runs git"
-    elif any(DEFAULT_SET.search(w) for w in words):
-        why = "HOME or GIT_CONFIG_* is set in a command that runs git"
+    elif changed:
+        why = f"{changed[0]} is changed in a command that runs git"
     if why:
         raise Block(
             f"{why}: git then reads another config, without the git hooks",

@@ -18,6 +18,79 @@ OVERRIDE = "git.override-variable"
 EXPANSION = "git.add-expansion"
 CORE = "/usr/lib/git-core"
 
+# Whatever sets a variable by its name: {0} is the name.
+SETS = [
+    "exec {{{0}}}>f",
+    "{{{0}}}>f",
+    "{{ :; }} {{{0}}}<f",
+    "wait -n -p {0}",
+    "wait -np {0} $p",
+    "wait -p{0}",
+    "command wait -p {0}",
+    "coproc {0} {{ cat; }}",
+    "coproc {0} (cat)",
+    "coproc {0} while read x; do echo; done",
+    "printf -v {0} x",
+    "printf -v{0}[0] x",
+    "compgen -V {0} -c gi",
+    "read -r {0}",
+    "mapfile -t {0}",
+    "getopts ab {0}",
+    "getopts -- ab {0}",
+    "for {0} in a; do :; done",
+    "let {0}=1",
+    "let '{0} = 1'",
+    "(( {0}=1 ))",
+    "true\n(({0}=1))",
+    "(( {0} |= 1 ))",
+    "(( {0} <<= 1 ))",
+    "(({0}++))",
+    "for ((i=0;i<3;{0}++)); do :; done",
+    ": $(({0}=1))",
+    "[[ 1 -eq {0}=1 ]]",
+    ": ${{{0}:=1}}",
+    ': "${{{0}=1}}"',
+    "trap 'let {0}=1' DEBUG",
+]
+NAMED = [(f"{s.format('HOME')}; git commit -m x", CONFIG) for s in SETS]
+NAMED += [(f"set -a; {s.format('ALLOW_MAIN_PUSH')}; bash r.sh", OVERRIDE) for s in SETS]
+NAMED += [
+    ("exec {XDG_CONFIG_HOME}>f; git commit -m x", CONFIG),
+    ("wait -p GIT_CONFIG_GLOBAL; git commit -m x", CONFIG),
+    ("wait -p PIPELINEKIT_ALLOW_SECRET; bash release.sh", OVERRIDE),
+    ("exec -c git commit -m x", CONFIG),
+    ("exec -cl git commit -m x", CONFIG),
+    ("exec -a x -c git commit -m x", CONFIG),
+    ("exec {HOME[0]}>f; git commit -m x", CONFIG),
+    (": ${x:-${ALLOW_MAIN_PUSH:=1}}; bash r.sh", OVERRIDE),
+    ("exec -a x git commit -m x", "allow"),
+    ("exec {fd}>log; echo hi >&$fd; exec {fd}>&-; git status", "allow"),
+    ("exec {HOME}>f; ls", "allow"),
+    ("echo {HOME}; git status", "allow"),
+    ("npm test & wait -n -p done_pid $!; git status", "allow"),
+    ("coproc P { cat; }; git status", "allow"),
+    ("if [[ $HOME == /root ]]; then git status; fi", "allow"),
+    ("(( n < 5 )) && git log -1", "allow"),
+    ("echo $ALLOW_MAIN_PUSH", "allow"),
+    ('echo "${ALLOW_MAIN_PUSH:-unset}"', "allow"),
+    ("(( ALLOW_MAIN_PUSH == 1 )) && echo set", "allow"),
+    ("grep ALLOW_MAIN_PUSH file", "allow"),
+    ("rg 'ALLOW_MAIN_PUSH='", "allow"),
+    ("grep -F '${ALLOW_MAIN_PUSH:=1}' README.md", "allow"),
+]
+
+# `((` starts one arithmetic command, unless it opens two subshells.
+ARITHMETIC = [
+    ("(( x << 2 ))\ngit push origin main", PROTECTED),
+    ("for ((i=0;i<3;i++)); do git push origin main; done", PROTECTED),
+    ("for ((;;)) { git push origin main; }", PROTECTED),
+    ("(( $(git push origin main; echo 1) ))", PROTECTED),
+    ("((git commit -n -m x); true)", NO_VERIFY),
+    ("((echo a) | (git push origin main))", PROTECTED),
+    ("((a = 1 << 3)); echo $a; git status", "allow"),
+    ("echo $((1<<4)) $(( (2+3)*4 )); git status", "allow"),
+]
+
 INDEX = [
     ("F=.env; git update-index --add $F", EXPANSION),
     ('git update-index --ad -- "$F"', EXPANSION),
@@ -50,7 +123,7 @@ TRAPS = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    INDEX + TRAPS,
+    NAMED + ARITHMETIC + INDEX + TRAPS,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want
