@@ -378,7 +378,10 @@ def no_room(path, end, warned):
     rows = transcript.newest_first(path, end)
     now = next(rows, None)
     if now and now["offset"] > warned and now["pre"] and now["restart"]:
-        previous = next(rows, None)
+        try:
+            previous = next(rows, None)
+        except transcript.DamagedBoundary:
+            previous = None
         twice = (
             previous is not None
             and previous["at"] is not None
@@ -459,7 +462,10 @@ def main():
     previous = saved.get("prompt")
     if isinstance(previous, str) and SAFE_ID.fullmatch(previous):
         seen["prompt"] = previous
-    full = no_room(path, end, warned)
+    try:
+        full = no_room(path, end, warned)
+    except transcript.DamagedBoundary:
+        return
     if full:
         line, seen["full"] = full
         notify(state, seen, line, FULL_OFFER, path)
