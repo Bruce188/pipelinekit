@@ -38,13 +38,14 @@ class Odd(Exception):
 
 @lru_cache(maxsize=8192)
 def transition(s):
-    """Return a terminal value and whether the production can continue."""
+    """Return terminal readings and whether the production can continue."""
     if s in NUMBERS or s in ("&", "^"):
         return None, True
     if s == "^[":
         return "\x1b", False
     if s[0] == "\\" and len(s) == 2 and s[1] in SHORT:
-        return SHORT[s[1]], False
+        # Shell quoting can leave the letter itself in an identifier.
+        return (SHORT[s[1]], s[1]), False
     if s.startswith("&") and not s.startswith("&#"):
         return ENTITIES.get(s.removesuffix(";")), s in PREFIXES
     if 194 <= ord(s[0]) <= 244:
@@ -58,13 +59,11 @@ def transition(s):
         except UnicodeDecodeError:
             return None, False
     entity = s.startswith("&#")
-    prefix = (
-        s[:3]
-        if s.startswith(("&#x", "&#X"))
-        else s[:2]
-        if entity or s.startswith(("\\x", "\\X", "\\u", "\\U"))
-        else s[:1]
-    )
+    prefix = s[:3]
+    if prefix not in NUMBERS:
+        prefix = s[:2]
+    if prefix not in NUMBERS:
+        prefix = s[0]
     if prefix not in NUMBERS:
         return None, False
     alphabet, low, high = NUMBERS[prefix]
@@ -85,16 +84,19 @@ def transition(s):
 
 
 def readings(text, start, chart, charge):
+    furthest = start
     pending = [(text[start], start + 1, 0)]
     found = {}
     seen = set()
     steps = 0
     while pending:
         prefix, pos, depth = pending.pop()
+        furthest = max(pos, furthest)
         if pos == len(text):
             continue
         choices = chart.get(pos, ())
-        for char, end, level in ((text[pos], pos + 1, 0), *choices):
+        for char, width, level in ((text[pos], 1, 0), *choices):
+            end = pos + width
             steps += 1
             if len(char) != 1:
                 continue
@@ -103,8 +105,13 @@ def readings(text, start, chart, charge):
                 # consume the pair as a single introducer (see chart_for).
                 continue
             token = prefix + char
-            word, more = transition(token)
+            try:
+                word, more = transition(token)
+            except Odd:
+                charge(steps)
+                raise
             if word == "" and not (level or depth):
+                charge(steps)
                 raise Odd(start, "invalid character reference")
             if not word and not more:
                 continue
@@ -112,29 +119,47 @@ def readings(text, start, chart, charge):
             if more and (token, end) not in seen:
                 seen.add((token, end))
                 pending.append((token, end, height))
-            if word:
+            if not word:
+                continue
+            for symbol in word if isinstance(word, tuple) else (word,):
                 steps += 1
                 if height >= DECODE_LIMIT:
+                    charge(steps)
                     raise Odd(start, "escapes nested too deep")
-                if (word, end) in found:
+                if (symbol, end) in found:
                     continue
-                found[word, end] = height + 1
+                found[symbol, end] = height + 1
                 if len(found) > MAX_CHOICES:
+                    charge(steps)
                     raise Odd(start, "too many escape readings")
-                if MARKER.fullmatch(word):
-                    pending.append((word, end, height + 1))
+                if MARKER.fullmatch(symbol):
+                    pending.append((symbol, end, height + 1))
         if steps >= 128:
             charge(steps)
             steps = 0
     charge(steps + len(found))
-    return tuple((w, e, d) for (w, e), d in found.items())
+    return tuple((w, e - start, d) for (w, e), d in found.items()), furthest
 
 
-def chart_for(text, charge, odd):
+def chart_for(text, charge, odd, memoize=True):
+    """Cache only transitions whose complete input fits in the key.
+
+    Include the next marker and its edges. A lookup beyond that offset,
+    even an unsuccessful one, disqualifies this entry. Widths are relative.
+    """
+    memo = {}
+    pairs = {}
+    following = len(text)
+    # Learn the necessary lookahead per prefix from actual transitions.
+    # A longer dependency always falls back to the full grammar.
+    windows = {}
+    cached_steps = 0
+
     chart = {}
     positions = [m.start() for m in MARKER.finditer(text)]
     charge(len(positions))
     if not text.isascii():
+        charge(len(text))
         run = 0
         for i, c in enumerate(text):
             run = run + 1 if unicodedata.combining(c) else 0
@@ -142,27 +167,65 @@ def chart_for(text, charge, odd):
                 odd(i, "too many combining marks")
     skip = len(text)
     for i in reversed(positions):
+        next_pos, following = following, i
         if i >= skip:
             continue
         # A run of literal separators can contract to any positive length.
         # The last one already starts every possible non-separator suffix.
-        pair = text.startswith("\\\\", i)
+        if cached_steps >= 128:
+            charge(cached_steps)
+            cached_steps = 0
+        # A cached transition that read just one following symbol
+        # only depends on the pair, provided the second has no edges.
+        key2 = text[i : i + 2]
+        pair = key2 == "\\\\"
         if pair and i + 1 not in chart:
             continue
+        if key2 in pairs and i + 1 not in chart:
+            options = pairs[key2]
+            cached_steps += 1 + len(options)
+            if options:
+                chart[i] = options
+            continue
         try:
-            options = readings(text, i, chart, charge)
+            bound = min(i + windows.get(key2, 4), next_pos)
+            key = (text[i : bound + 1], chart.get(bound, ()))
+            options = memo.get(key) if bound < len(text) else None
+            if options is None:
+                options, furthest = readings(text, i, chart, charge)
+                if (
+                    memoize
+                    and furthest == i + 1
+                    and i + 1 not in chart
+                    and len(pairs) < 256
+                ):
+                    pairs[key2] = options
+                elif (
+                    memoize
+                    and furthest <= bound
+                    and bound < len(text)
+                    and len(memo) < 16384
+                ):
+                    memo[key] = options
+                elif bound < furthest and bound < next_pos and len(windows) < 256:
+                    windows[key2] = min(10, furthest - i)
+            else:
+                cached_steps += 1 + len(options)
         except Odd as exc:
             if exc.reason == "work limit reached":
                 raise
             skip = odd(i, exc.reason)
             continue
         if pair:
-            options = tuple(dict.fromkeys(chart[i + 1] + options))
+            charge(len(chart[i + 1]))
+            inherited = tuple((w, n + 1, d) for w, n, d in chart[i + 1])
+            options = tuple(dict.fromkeys(inherited + options))
             if len(options) > MAX_CHOICES:
                 skip = odd(i, "too many escape readings")
                 continue
         if options:
             chart[i] = options
+    charge(cached_steps)
     return chart
 
 
@@ -173,7 +236,7 @@ def projection(text, chart):
     for start in reversed(chart):
         if start < end:
             continue
-        word, stop, _ = max(chart[start], key=lambda edge: edge[1])
+        word, width, _ = max(chart[start], key=lambda edge: edge[1])
         parts.extend((text[end:start], word))
-        end = stop
+        end = start + width
     return "".join(parts) + text[end:]

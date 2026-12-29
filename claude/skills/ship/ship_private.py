@@ -17,10 +17,11 @@ import re
 import socket
 import unicodedata
 from array import array
+from functools import lru_cache
 
 from ship_records import Refused
 from ship_scan import DECODE_LIMIT as DECODE_LIMIT
-from ship_scan import Odd, chart_for, projection
+from ship_scan import MARKER, Odd, chart_for, projection
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
@@ -49,10 +50,22 @@ ROOT_HOME = re.compile(
     r"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.].)[\\/]*root(?=[\\/])"
 )
 # Folders that name a machine or a session, with all that is below them.
+LOCAL = (
+    "tmp",
+    "var/folders",
+    "mnt",
+    "media",
+    "Volumes",
+    "workspace",
+    "workspaces",
+    "run/user",
+)
+LOCAL_NAMES = "|".join(name.replace("/", r"[\\/]+") for name in LOCAL)
+LOCAL_START = re.compile(r"(?<![\\/][\\/])(?<![A-Za-z0-9_.~-])")
+LOCAL_TAIL = re.compile(PART + REST)
 PLACE = re.compile(
     rf"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.~-].)[\\/]*(?:private[\\/]+)?"
-    rf"(?:tmp|var[\\/]+folders|mnt|media|Volumes|workspaces?|run[\\/]+user)"
-    rf"[\\/]+{PART}{REST}"
+    rf"(?:{LOCAL_NAMES})[\\/]+{PART}{REST}"
 )
 EMAIL = re.compile(
     r"(?<![A-Za-z0-9_.+%-])[A-Za-z0-9_.+%-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
@@ -130,25 +143,33 @@ def spelling(value):
     return "".join(parts)
 
 
+# The escaped-boundary export took 37 steps per character to mask
+# including the retry. Allow 48 for hiding and another 48 for verification.
+STEPS_PER_CHAR = 96
 WORK_LIMIT = 128 * 1024 * 1024
 
 
 class Source:
     """Map offsets lazily, using the same edges that built the view."""
 
-    def __init__(self, text, outer, chart=None):
+    def __init__(self, text, outer, chart=None, charge=None):
+        self.charge = charge
         self.text, self.outer, self.chart = text, outer, chart
         self.starts, self.ends = array("I"), array("I")
 
     def __getitem__(self, index):
+        if self.charge:
+            self.charge(1)
         if not self.starts:
+            self.charge(2 * len(self.text) + len(self.chart))
             end = 0
             for pos in reversed(self.chart):
                 if pos < end:
                     continue
                 self.starts.extend(range(end, pos))
                 self.ends.extend(range(end + 1, pos + 1))
-                word, end, _ = max(self.chart[pos], key=lambda edge: edge[1])
+                word, width, _ = max(self.chart[pos], key=lambda edge: edge[1])
+                end = pos + width
                 self.starts.extend([pos] * len(word))
                 self.ends.extend([end] * len(word))
             self.starts.extend(range(end, len(self.text)))
@@ -173,11 +194,13 @@ SPACE = re.compile(r"\s+")
 NONSTANDARD = re.compile(r"  |[^\S ]")
 
 
-def rewrite(text, spans, edits):
+def rewrite(text, spans, edits, charge):
     """Apply ordered replacements. A composed letter covers its whole source."""
     parts, end = [], 0
-    source = Source(text, spans)
+    source = Source(text, spans, charge=charge)
     for start, stop, word in edits:
+        if not parts and charge:
+            charge(2 * len(text))
         parts.extend((text[end:start], word))
         source.starts.extend(range(end, start))
         source.ends.extend(range(end + 1, start + 1))
@@ -209,17 +232,20 @@ def compositions(text):
     yield start, len(text), unicodedata.normalize("NFC", text[start:])
 
 
-def visible(text, spans):
+def visible(text, spans, charge):
     if TERMINAL.search(text):
         text, spans = rewrite(
-            text, spans, ((m.start(), m.end(), "") for m in CONTROL.finditer(text))
+            text,
+            spans,
+            ((m.start(), m.end(), "") for m in CONTROL.finditer(text)),
+            charge,
         )
     return text, spans
 
 
-def comparable(text, spans=None, plus=False):
+def comparable(text, spans=None, plus=False, charge=None):
     """The same canonical spelling for machine identifiers and decoded views."""
-    text, spans = visible(text, spans)
+    text, spans = visible(text, spans, charge)
     if not text.isascii():
         text, spans = rewrite(
             text,
@@ -229,33 +255,76 @@ def comparable(text, spans=None, plus=False):
                 for i, c in enumerate(text)
                 if unicodedata.category(c) == "Cf"
             ),
+            charge,
         )
         if not unicodedata.is_normalized("NFC", text):
-            text, spans = rewrite(text, spans, compositions(text))
+            text, spans = rewrite(text, spans, compositions(text), charge)
     if plus:
         text = text.replace("+", " ")
     if NONSTANDARD.search(text):
         text, spans = rewrite(
-            text, spans, ((m.start(), m.end(), " ") for m in SPACE.finditer(text))
+            text,
+            spans,
+            ((m.start(), m.end(), " ") for m in SPACE.finditer(text)),
+            charge,
         )
     return text, spans
 
 
-def decoded(views, plus, possible):
+class CanonicalSource:
+    """Defer mapping control removals and NFC groups until a match."""
+
+    def __init__(self, text, outer, plus, charge):
+        self.text, self.outer, self.plus, self.charge = text, outer, plus, charge
+        self.mapping = None
+
+    def __getitem__(self, index):
+        if self.mapping is None:
+            if self.plus is None:
+                _, self.mapping = visible(self.text, self.outer, self.charge)
+            else:
+                _, self.mapping = comparable(
+                    self.text, self.outer, self.plus, self.charge
+                )
+        if self.mapping is None:
+            return index, index + 1
+        return self.mapping[index]
+
+
+def decoded(views, plus, possible, charge):
     """Keep literal checks as well as the visible, canonical reading."""
     for view, spans in views:
         yield view, spans, False
-
-        shown, mapping = visible(view, spans)
-        if shown != view:
-            yield shown, mapping, False
-        # Folding line breaks is safe for exact identifiers only. Inferred
-        # paths must still stop at the end of the line.
+        shown = view
+        if TERMINAL.search(view):
+            shown, n = CONTROL.subn("", view)
+            charge(n)
+            if n:
+                spans = CanonicalSource(view, spans, None, charge)
+                yield shown, spans, False
+        # Folding line breaks is safe for exact identifiers only.
         if not possible(shown):
             continue
-        clean, mapping = comparable(shown, mapping, plus)
+        clean = shown
+        if TERMINAL.search(clean):
+            clean, n = CONTROL.subn("", clean)
+            charge(n)
+        if not clean.isascii():
+            formats = {
+                ord(c): None for c in set(clean) if unicodedata.category(c) == "Cf"
+            }
+            if formats:
+                charge(len(clean))
+                clean = clean.translate(formats)
+            charge(len(clean))
+            clean = unicodedata.normalize("NFC", clean)
+        if plus:
+            clean = clean.replace("+", " ")
+        if NONSTANDARD.search(clean):
+            clean, n = SPACE.subn(" ", clean)
+            charge(n)
         if clean != shown:
-            yield clean, mapping, True
+            yield clean, CanonicalSource(shown, spans, plus, charge), True
 
 
 def dashed(name):
@@ -319,7 +388,9 @@ class Hider:
             paths.update(("/home/" + login, "/Users/" + login))
         self.plus = any(" " in p for p in paths)
         self.work = 0
+        self.limit = WORK_LIMIT
         self.reserved = None
+        self.verified = set()
         self.withheld = []
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
@@ -361,20 +432,31 @@ class Hider:
         }
 
     def possible(self, text):
-        if not text.isascii():
-            return True
         lower = text.lower()
+        if not text.isascii():
+            # NFD preserves required ASCII runs even across compositions.
+            # IGNORECASE also equates dotted/dotless i and the long s.
+            formats = {
+                ord(c): None for c in set(text) if unicodedata.category(c) == "Cf"
+            }
+            if formats:
+                text = text.translate(formats)
+            lower = unicodedata.normalize("NFD", text.replace("İ", "i").lower())
+            lower = lower.replace("ı", "i").replace("ſ", "s")
         return any(word in lower for word in self.required)
 
     def hide(self, text, names=True, field="text"):
-        """Mask until stable. Retry only after removing a complete odd line."""
+        """Only edits that can expose another match need a stability check."""
+        self.limit = self.work + len(text) * (STEPS_PER_CHAR // 2)
         try:
             for _ in range(4):
                 start = self.work
-                before, text = text, self.once(text, names, field)
-                if text == before:
+                before = text
+                text, retry = self.once(text, names, field)
+                if text == before or not retry:
                     if self.reserved is not None:
-                        cost = self.work - start
+                        cost = len(text) if text in self.verified else self.work - start
+                        self.limit = WORK_LIMIT
                         self.require(cost)
                         self.reserved += cost
                     return text
@@ -393,26 +475,32 @@ class Hider:
         return "[withheld]" if len(text) >= 10 else "***"[: len(text)]
 
     def once(self, text, names, field):
+        original = text
         text = FILE_URL.sub("", text)
         for root in self.roots:
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        matches = self.scan(text, names, field=field)
+        retry = text != original
+        text, chart = self.prepare(text, field)
+        matches = sorted(
+            self.scan(text, names, chart=chart), key=lambda x: (x[0], -x[1])
+        )
+        if not matches:
+            # The exact immutable string passed all of left's checks.
+            # Never cache partial scans, keys or a pre-edit spelling.
+            if names and self.reserved is not None:
+                self.verified.add(text)
+            return text, retry
         out, end = [], 0
-        for start, stop, mark, _ in sorted(matches, key=lambda x: (x[0], -x[1])):
+        for start, stop, mark, _ in matches:
             if start >= end:
                 out.extend((text[end:start], mark[: stop - start]))
-            end = max(end, stop)
-        text = "".join(out) + text[end:]
-        for _, pattern, mark in FOLDERS:
-            text = pattern.sub(mark, text)
-        return text
+            end = max(stop, end)
+        return "".join(out) + text[end:], True
 
     @contextlib.contextmanager
     def reserve_verification(self):
-        """Leave room for left() to repeat each final stable scan.
-        Withhold fields while packing, before their lengths and hashes
-        have been committed to the manifest.
-        """
+        """Reserve comparison or rescan costs before fixing manifest sizes."""
+        self.verified.clear()
         self.reserved = 0
         try:
             yield
@@ -420,7 +508,7 @@ class Hider:
             self.reserved = None
 
     def require(self, size):
-        remaining = WORK_LIMIT - self.work - (self.reserved or 0)
+        remaining = min(self.limit, WORK_LIMIT - (self.reserved or 0)) - self.work
         if size > remaining:
             raise Odd(remaining, "work limit reached")
 
@@ -428,30 +516,60 @@ class Hider:
         self.require(size)
         self.work += size
 
-    def scan(self, text, names=True, verify=False, field="text"):
+    def prepare(self, text, field):
+        """Drop unknown lines before matching. An unknown can spell a
+        whole identifier. Rebase surviving offsets without reparsing.
+        """
         bad = {}
 
         def odd(i, reason):
+            if field is None:
+                raise Odd(i, reason)
             start = text.rfind("\n", 0, i) + 1
             end = text.find("\n", i)
             bad[start] = (len(text) if end < 0 else end, reason)
             return start
 
+        self.charge(len(text))
+        chart = chart_for(text, self.charge, odd)
+        if not bad:
+            return text, chart
+        self.charge(len(chart) + len(bad))
+        line = 1
+        last = removed = 0
+        parts = []
+        kept = []
+        positions = iter(reversed(chart))
+        pos = next(positions, None)
+        for start, (end, reason) in sorted(bad.items()):
+            while pos is not None and pos < end:
+                if pos < start:
+                    kept.append((pos - removed, chart[pos]))
+                pos = next(positions, None)
+            line += text.count("\n", last, start)
+            mark = self.withhold(field, text[start:end], line, reason)
+            parts.extend((text[last:start], mark))
+            removed += end - start - len(mark)
+            last = end
+        while pos is not None:
+            kept.append((pos - removed, chart[pos]))
+            pos = next(positions, None)
+        return "".join(parts) + text[last:], dict(reversed(kept))
+
+    def scan(self, text, names=True, verify=False, chart=None):
         try:
-            self.charge(len(text))
-            chart = chart_for(text, self.charge, odd)
-            line = 1
-            last = 0
-            for i, (end, reason) in sorted(bad.items()):
-                if verify:
-                    yield i, end, "***", reason
+            if chart is None:
+                self.limit = self.work + len(text) * (STEPS_PER_CHAR // 2)
+                if verify and text in self.verified:
+                    self.charge(len(text))
                     return
-                line += text.count("\n", last, i)
-                last = i
-                yield i, end, self.withhold(field, text[i:end], line, reason), reason
+                text, chart = self.prepare(text, None)
             views = [(text, None)]
             if chart:
-                views.append((projection(text, chart), Source(text, None, chart)))
+                self.charge(len(chart) + sum(map(len, chart.values())))
+                views.append(
+                    (projection(text, chart), Source(text, None, chart, self.charge))
+                )
             yield from self.inspect(views, names, verify)
             if chart:
                 yield from self.local_names(text, chart, names)
@@ -463,111 +581,163 @@ class Hider:
     def local_names(self, text, chart, names):
         """Intersect the source graph with the identifier language.
 
-        Equal suffixes at the same offset need only the earliest start.
+        Equal states at the same offset need only the earliest start.
         A raw edge can always be taken, even inside another escape.
         """
+        self.charge(len(chart) + sum(map(len, chart.values())))
         letters = set(text.lower())
-        for edges in chart.values():
-            for word, _, _ in edges:
-                letters.update(word.lower())
-        if all(c.isascii() for c in letters) and not any(
-            letters.issuperset(word) for word in self.required
-        ):
-            return
+        symbols = {word for edges in chart.values() for word, _, _ in edges}
+        for word in symbols:
+            letters.update(word.lower())
+        letters.update(unicodedata.normalize("NFD", "".join(letters)))
 
         def fold(word):
             return unicodedata.normalize("NFD", word.lower()).replace("\\", "/")
 
+        # Intern shared prefixes, including the leading path separator.
+        # The node number is the matcher state, independent of how the
+        # prefix was spelled in the source.
         initial = {}
+        nodes = [initial]
+        final = {}
+
+        def include(name, mark):
+            value = fold(name)
+            if not letters.issuperset(c for c in value if c.isalnum()):
+                return
+            node = 0
+            for char in value:
+                if char not in nodes[node]:
+                    nodes[node][char] = len(nodes)
+                    nodes.append({})
+                node = nodes[node][char]
+            final[node] = mark
+
         for name in self.variants:
-            path = name in self.paths
-            if path or names:
-                value = fold(name)
-                initial.setdefault(value[0], []).append((value, path))
+            if name in self.paths:
+                include(name, "~")
+            elif names:
+                include(name, "***")
+        for root in self.roots:
+            include(root.rstrip("/\\") + "/", "./")
+        for name in LOCAL:
+            for prefix in ("/", "/private/"):
+                include(prefix + name + "/", "[path]")
         if not initial:
             return
+        first = {word for word in symbols if fold(word)[0] in initial}
         boundaries = {hit.end() for hit in COLOUR.finditer(text)}
         starts = set()
         for i, edges in chart.items():
-            for word, end, _ in edges:
+            for word, width, _ in edges:
+                end = i + width
                 if not word[-1].isalnum():
                     boundaries.add(end)
-                if fold(word)[0] in initial:
+                if word in first:
                     starts.add(i)
-        candidates = re.compile(
-            "[" + re.escape("".join(initial)) + r"\\\x80-\U0010ffff]", re.I
-        )
+        # For a raw separator the following edge must be able to
+        # start the next symbol. A marker can supply any such symbol.
+        heads = set(initial)
+        patterns = [r"[^\x00-\x7f]"] if not text.isascii() else []
+        if "/" in heads:
+            heads.remove("/")
+            tails = nodes[initial["/"]]
+            guard = ""
+            if initial["/"] not in final and all(t.isalnum() for t in tails):
+                second = re.escape("".join(tails))
+                guard = rf"(?=[{second}]|[^\x00-\x7f]|{MARKER.pattern})"
+            patterns.append(r"[\\/]" + guard)
+        if heads:
+            patterns.append("[" + re.escape("".join(heads)) + "]")
+        candidates = re.compile("|".join(patterns), re.I)
         starts.update(m.start() for m in candidates.finditer(text))
+        self.charge(len(starts) + len(boundaries))
         seen = set()
+        steps = 0
         for start in sorted(starts):
-            pending = [(start, None, False)]
+            boundary = not start or not text[start - 1].isalnum() or start in boundaries
+            pending = [(start, 0)]
             while pending:
-                i, part, path = pending.pop()
-                if i >= len(text) or (i, part, path) in seen:
+                i, node = pending.pop()
+                steps += 1
+                if steps >= 128:
+                    self.charge(steps)
+                    steps = 0
+                if i >= len(text) or (i, node, boundary) in seen:
                     continue
-                seen.add((i, part, path))
-                options = chart.get(i, ())
-                self.charge(1 + len(options))
-                for word, end, _ in ((text[i], i + 1, 0), *options):
+                seen.add((i, node, boundary))
+                for word, width, _ in ((text[i], 1, 0), *chart.get(i, ())):
+                    end = i + width
                     value = fold(word)
                     if word.isspace() or (word == "+" and self.plus):
                         value = " "
-                    if part and (
+                    if node and (
                         unicodedata.category(word[0]) == "Cf"
                         or (
                             value == " "
-                            and part[0] != " "
-                            and i
+                            and " " not in nodes[node]
                             and text[i - 1].isspace()
                         )
                     ):
-                        pending.append((end, part, path))
-                    for suffix, home in (
-                        initial.get(value[0], ()) if part is None else [(part, path)]
+                        pending.append((end, node))
+                    dest = node
+                    for char in value:
+                        steps += 1
+                        dest = nodes[dest].get(char)
+                        if dest is None:
+                            break
+                    if dest is None:
+                        continue
+                    if nodes[dest]:
+                        pending.append((end, dest))
+                    mark = final.get(dest)
+                    if mark is None or (mark == "***" and not boundary):
+                        continue
+                    # left() may stop at the very first yield.
+                    self.charge(steps)
+                    steps = 0
+                    if mark == "[path]":
+                        if LOCAL_START.match(text, start):
+                            tail = LOCAL_TAIL.match(text, end)
+                            if tail:
+                                self.charge(tail.end() - end)
+                                yield start, tail.end(), mark, "a local folder"
+                    elif mark == "./":
+                        yield start, end, mark, "a local folder"
+                    elif (
+                        end == len(text)
+                        or not text[end].isalnum()
+                        or any(not w[0].isalnum() for w, _, _ in chart.get(end, ()))
                     ):
+                        a = start
                         if (
-                            not part
-                            and not home
-                            and start
-                            and text[start - 1].isalnum()
-                            and start not in boundaries
+                            mark == "***"
+                            and a
+                            and text[a - 1] == "\\"
+                            and a - 1 in chart
                         ):
-                            continue
-                        if not suffix.startswith(value):
-                            continue
-                        rest = suffix[len(value) :]
-                        if rest:
-                            pending.append((end, rest, home))
-                        elif (
-                            end == len(text)
-                            or not text[end].isalnum()
-                            or any(not w[0].isalnum() for w, _, _ in chart.get(end, ()))
-                        ):
-                            a = start
-                            if (
-                                not home
-                                and a
-                                and text[a - 1] == "\\"
-                                and a - 1 in chart
-                            ):
-                                a -= 1
-                            yield a, end, "~" if home else "***", "a private name"
+                            a -= 1
+                        yield a, end, mark, "a private name"
+
+        self.charge(steps)
 
     def inspect(self, views, names, verify):
-        for view, spans, exact in decoded(views, self.plus, self.possible):
+        possible = lru_cache(maxsize=4)(self.possible)
+        for view, spans, exact in decoded(views, self.plus, possible, self.charge):
             self.charge(len(view))
             matches = (
-                self.identifiers(view, names)
+                self.identifiers(view, names, possible)
                 if exact
-                else self.matches(view, names, verify)
+                else self.matches(view, names, possible)
             )
             for start, stop, mark, what in matches:
+                self.charge(1)
                 if spans is not None and not verify:
                     start, stop = spans[start][0], spans[stop - 1][1]
                 yield start, stop, mark, what
 
-    def matches(self, view, names, verify):
-        for what, pattern, mark in CREDENTIALS + (FOLDERS if verify else ()):
+    def matches(self, view, names, possible):
+        for what, pattern, mark in CREDENTIALS + FOLDERS:
             if pattern is SECRET and not any(
                 p in view
                 for p in (
@@ -585,12 +755,12 @@ class Hider:
                 continue
             for m in pattern.finditer(view):
                 yield m.start(), m.end(), mark, what
-        yield from self.identifiers(view, names)
+        yield from self.identifiers(view, names, possible)
         for m in other_homes(view):
             yield m.start("path"), m.end(), "~", "a home folder"
 
-    def identifiers(self, view, names):
-        if not self.possible(view):
+    def identifiers(self, view, names, possible):
+        if not possible(view):
             return
         for m in self.home.finditer(view):
             yield m.start(), m.end(), "~", "a private name"

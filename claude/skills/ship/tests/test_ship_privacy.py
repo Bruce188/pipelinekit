@@ -276,6 +276,19 @@ def readings(text):
     while pending:
         view = pending.pop()
         yield view
+        for lead in re.finditer(r"[\xc2-\xf4]", view):
+            start = lead.start()
+            for width in (2, 3, 4):
+                try:
+                    decoded = (
+                        view[start : start + width].encode("latin1").decode("utf8")
+                    )
+                except UnicodeError:
+                    continue
+                step = view[:start] + decoded + view[start + width :]
+                if step not in seen:
+                    seen.add(step)
+                    pending.append(step)
         for marker in re.finditer(r"[%&\\^]", view):
             start = marker.start()
             for end in range(start + 2, len(view) + 1):
@@ -435,11 +448,12 @@ def test_recursive_grammar(seed):
             sub, piece = rng.choice(list(forms(value[i])))
             counts[sub] += 1
             value = value[:i] + piece + value[i + 1 :]
-        text = name[:at] + value + name[at + 1 :]
+        # Keep independent escapes around the mark for the oracle to exhaust.
+        text = "%20" + name[:at] + value + name[at + 1 :] + "%20"
         hider = hiders[name]
         assert ship_private.left("note", text.encode(), hider=hider), text
         hidden = hider.hide(text)
-        assert hidden in ("***", "[withheld]"), text
+        assert hidden in ("%20***%20", "[withheld]"), text
         assert not ship_private.left("note", hidden.encode(), hider=hider)
         assert all(name not in v for v in readings(hidden))
     print(seed, counts)
@@ -456,3 +470,25 @@ def test_small_reading_sets(text):
     hider = ship_private.Hider(names=["fexnor.zin"])
     assert hider.hide(text) == text
     assert not ship_private.left("note", text.encode(), hider=hider)
+
+
+def test_local_folder_across_readings():
+    for folder in ("tmp", "media", "run/user", "var/folders"):
+        for digit in "017":
+            check(rf"see \057{folder}\0%357{digit}/out", "see [path]")
+
+
+def test_too_many_readings_can_hide_an_entire_name(monkeypatch, capsys):
+    import ship_scan
+
+    monkeypatch.setattr(ship_scan, "MAX_CHOICES", 2)
+    hider = ship_private.Hider(names=["quen.tavrik"])
+    value = "before\n" + r"\0151" + " remaining\nafter"
+    assert ship_private.left("note", value.encode(), hider=hider)
+    assert hider.hide(value) == "before\n[withheld]\nafter"
+    assert capsys.readouterr().out == "text line 2: too many escape readings\n"
+
+
+def test_literal_short_escape_in_identifier():
+    for value in (r"que\n.tavrik", r"qu\en.tavrik", r"que\%6e.tavrik"):
+        check(value, "***", "quen.tavrik")
