@@ -1,6 +1,7 @@
 """Compare the git guard with argv actually received from local Bash."""
 
 import itertools
+import os
 import re
 import runpy
 import shlex
@@ -77,7 +78,11 @@ def wrap(context, line):
 
 
 def examples():
+    yield from RUNTIME_CALLS
     yield from SPLIT_CALLS
+    yield from LIST_CALLS
+    yield 'A=(a origin main); git push -o "${A[@]}"'
+    yield from [f"{p}'git push origin main'" for p in RUNNERS]
     yield from ALIAS_CALLS
     yield from CONFIG_CALLS
     yield from override_examples()
@@ -102,6 +107,7 @@ def examples():
 @pytest.fixture
 def verdict(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_HOME", str(Path(__file__).resolve().parents[2]))
     guard = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bash-guard.py"))
 
     def check(line):
@@ -119,6 +125,7 @@ def test_bash(tmp_path, verdict):
     tools.mkdir()
     for name in ("bash", "sh", "cat", "env"):
         (tools / name).symlink_to(shutil.which(name))
+    (tools / "rbash").symlink_to(shutil.which("bash"))
     report = tools / "report"
     report.write_text(
         "#!/bin/sh\n"
@@ -140,6 +147,11 @@ def test_bash(tmp_path, verdict):
 
     for message in (b"-m\0bad", b"-mbad", b"--message=bad"):
         expected.append(b"commit\0" + message + b"\0--no-verify\0")
+    expected += [b"commit\0-F\0bad\0--no-verify\0", b"push\0-o\0a\0origin\0main\0"]
+    for prefix in RUNNERS:
+        if prefix.startswith("git "):
+            args = shlex.split(prefix + "'git push origin main'")[1:]
+            expected.append(b"\0".join(a.encode() for a in args) + b"\0")
     expected.append(b"override\0")
     expected.append(b"config\0commit\0-m\0x\0")
 
@@ -368,6 +380,51 @@ def test_override_calls(verdict):
         assert verdict(line) == "allow", line
 
 
+RUNTIME_CALLS = [
+    "X=$(echo --no-verify); git commit $X -m x",
+    "B=$(git branch --show-current); git push origin $B",
+    "B=`git branch --show-current`; git push origin $B",
+    "S=$(git rev-parse HEAD); git cherry-pick $S",
+    "BASE=$(git merge-base HEAD main); git rebase $BASE",
+    "for B in $(echo main); do git push origin $B; done",
+    "f() { local B=$(echo main); git push origin $B; }; f",
+    "f() { git push origin $1; }; f $(echo main)",
+    "bash -c 'git push origin $1' _ $(echo main)",
+    "B=$(echo main); git -c alias.p=push p origin $B",
+    "git push origin ${B:-$(echo main)}",
+    *(
+        f"{setup}; git push origin {ref}"
+        for setup, ref in (
+            ("B=$(echo main)", "$B"),
+            ("export B=$(echo main)", "$B"),
+            ("declare B=$(echo main)", "$B"),
+            ("read B <<<$(echo main)", "$B"),
+            ("read -a a <<<$(echo main)", "${a[0]}"),
+            ("a=($(echo main))", "${a[0]}"),
+            ("a=($(echo main))", "${a[@]}"),
+            ("set -- $(echo main)", "$@"),
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize("line", RUNTIME_CALLS)
+def test_runtime_fields(line, verdict):
+    assert verdict(line) == "parse.unparsable"
+
+
+def test_runtime_data(verdict):
+    for line in (
+        "B=feat/x; git push origin $B",
+        'M=$(cat m); git commit -m "$M"',
+        "F=$(mktemp); git commit -F $F",
+        "X=$(date); echo $X; git status",
+        "B=$(git branch --show-current); echo $B; git log $B",
+        'FLAGS="-q -m x"; git commit $FLAGS',
+    ):
+        assert verdict(line) == "allow", line
+
+
 SPLIT_CALLS = [
     f"M='bad{sep}--no-verify'; git commit {opt}{ref}"
     for sep in (" ", "\t", "\n")
@@ -391,3 +448,171 @@ def test_brace_command(verdict):
 
 def test_surrogate(verdict):
     assert verdict("git \ud800 push") == "parse.unparsable"
+
+
+REPO_CALLS = [
+    "git --git-dir=R/.git",
+    "git --git-dir R/.git",
+    "GIT_DIR=R/.git git",
+    "export GIT_DIR=R/.git; git",
+    "pushd R && git",
+    "D=R; cd $D; git",
+    "CDPATH=parent; cd child; git",
+    "cd R; cd ..; cd -; git",
+    "env -C R git",
+    "env --chdir=R git",
+    "git -C R",
+    "pushd R; pushd ..; popd; git",
+]
+
+
+def test_repository_aliases(tmp_path, verdict, monkeypatch):
+    repo = tmp_path / "R"
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    for name, value in (("pm", "push origin main"), ("lg", "log --oneline")):
+        subprocess.run(
+            ["git", "-C", repo, "config", f"alias.{name}", value], check=True
+        )
+    (tmp_path / "parent").mkdir()
+    (tmp_path / "parent/child").symlink_to(repo)
+    for prefix in REPO_CALLS:
+        # BSD env need not support GNU chdir options.
+        if not prefix.startswith("env ") or not subprocess.call(
+            shlex.split(prefix)[:-1] + ["true"], cwd=tmp_path, stderr=subprocess.DEVNULL
+        ):
+            actual = subprocess.check_output(
+                ["bash", "-c", prefix + " config --get alias.pm"], cwd=tmp_path
+            )
+            assert actual.splitlines()[-1] == b"push origin main", prefix
+        assert verdict(prefix + " pm") == "git.push-protected", prefix
+        assert verdict(prefix + " lg") == "allow", prefix
+    for prefix in ("env -C R", "GIT_DIR=R/.git"):
+        assert verdict(prefix + " bash -c 'git pm'") == "git.push-protected"
+    subprocess.run(
+        ["git", "-C", repo, "config", "alias.publish", "!git push origin"], check=True
+    )
+    assert verdict("B=$(echo main); git -C R publish $B") == "parse.unparsable"
+    helper = tmp_path / "git-example"
+    helper.write_text("#!/bin/sh\nexit 0\n")
+    helper.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    for prefix in ('cd "$DIR" && git', 'git -C "$DIR"', "GIT_DIR=$D git"):
+        assert verdict(prefix + " pm") == "parse.unparsable"
+        for sub in (
+            "status",
+            "commit -m x",
+            "example",
+            "rev-list HEAD",
+            "-c alias.lg=log lg",
+        ):
+            assert verdict(prefix + " " + sub) == "allow", sub
+
+
+LIST_CALLS = [
+    f"{setup}; git commit {opt}{quote}{ref}{quote}"
+    for setup, ref in (
+        ("set -- bad --no-verify", "$@"),
+        ("A=(bad --no-verify)", "${A[@]}"),
+        ("set -- a bad --no-verify", "${@:2}"),
+        ("A=(a bad --no-verify)", "${A[@]:1}"),
+    )
+    for opt in ("-m ", "--message=", "-m", "-F ")
+    for quote in ('"', "")
+] + [
+    "for M in good 'bad --no-verify'; do git commit -m $M; done",
+    "read -r M <<<'bad --no-verify'; git commit -m $M",
+    "IFS=,; M=bad,--no-verify; git commit -m $M",
+]
+
+
+def test_lists(verdict):
+    for line in LIST_CALLS:
+        assert verdict(line) == "git.no-verify", line
+    assert verdict('A=(a origin main); git push -o "${A[@]}"') == "git.push-protected"
+    for ref in ("$@", "${A[@]}", "${@:2}", "${!P@}"):
+        for quote in ('"', ""):
+            assert verdict(f"git commit -m {quote}{ref}{quote}") == "parse.unparsable"
+    for line in (
+        'A=("fix: a thing"); git commit -m "${A[0]}"',
+        'A=("a b"); git commit -m "${A[@]}"',
+        'set -- good; git commit -m "$@"',
+        """bash -c 'git commit -m "$@"' _ good""",
+        'git commit -m "$*"',
+        'git commit -m "$1"',
+        'git commit -m "$MSG"',
+        "IFS=,; M='bad --no-verify'; git commit -m $M",
+    ):
+        assert verdict(line) == "allow", line
+
+
+RUNNERS = [
+    "rbash -c ",
+    "git grep -O",
+    "git grep --open-files-in-pager=",
+    *(
+        f"git filter-branch --{kind}-filter "
+        for kind in ("env", "tree", "index", "parent", "msg", "commit", "tag-name")
+    ),
+    *(
+        f"git {sub} {flag}"
+        for sub in ("clone", "fetch", "ls-remote", "pull")
+        for flag in ("-u ", "--upload-pack=")
+    ),
+    "git push origin topic --exec=",
+    "git push origin topic --receive-pack ",
+]
+
+
+def test_command_values(verdict):
+    for prefix in RUNNERS:
+        assert verdict(prefix + "'git push origin main'") == "git.push-protected", (
+            prefix
+        )
+        assert verdict(prefix + "'git status'") == "allow", prefix
+    assert verdict("git --config-env=core.pager=X log") == "parse.unparsable"
+    assert verdict("X=cat git --config-env=core.pager=X log") == "allow"
+    assert (
+        verdict("git -c core.ignorecase=true update-index --add .ENV")
+        == "git.never-stage"
+    )
+
+
+def test_literal_fields(verdict):
+    for line in (
+        'coproc { for a in x; do git commit -m "$a"; done; }; wait',
+        "for M in first second; do git commit -m $M; done",
+        'git push -o "--exec=git push origin main" origin topic',
+        'git grep -e "-Ogit push origin main" file',
+        'git commit -m "\\$@"',
+        "A=(note); git commit -m '${A[@]}'",
+        'A=(x --no-verify); git commit -m "${A[*]}"',
+    ):
+        assert verdict(line) == "allow", line
+    for line in (
+        "IFS=:; M=bad:--no-verify; git commit -m$M",
+        "IFS= read -r M <<<'bad --no-verify'; git commit -m $M",
+        "A=('bad --no-verify'); git commit -m ${A[0]}",
+        "A=(bad); A+=(--no-verify); git commit -m ${A[@]}",
+        'read -r first M <<<"one bad --no-verify"; git commit -m $M',
+        "A=(bad --no-verify); git commit -m ${A[*]}",
+        "set -- bad --no-verify; git commit -m $*",
+        'A=(bad --no-verify); git commit -m "${A[@]:0:2}"',
+        'set -- bad --no-verify; git commit --message="$@"',
+    ):
+        assert verdict(line) == "git.no-verify", line
+
+
+def test_runtime_next_step(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    guard = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bash-guard.py"))
+    for option in (
+        "push --repo",
+        "push --receive-pack",
+        "push --exec",
+        "pull --upload-pack",
+        "commit --pathspec-from-file",
+    ):
+        with pytest.raises(guard["Block"]) as exc:
+            guard["guard"](f"git {option}=$X", str(tmp_path), {"git"})
+        assert exc.value.rule == "parse.unparsable"
+        assert exc.value.step == "write the argument out literally."

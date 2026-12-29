@@ -1,10 +1,9 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`,
-the code the line writes to the stdin of a shell, what an alias stands for,
-and what git runs itself for `git rebase --exec`, `git bisect run`, `git
-submodule foreach`, `git difftool --extcmd` and the variables in GIT_RUNS. It
-also reads the arguments of `git add` and `git update-index`, and writes text
-and paths for the messages.
+code fed to a shell's stdin, what an alias stands for, and what git runs itself
+for `git rebase --exec`, `git bisect run`, `git submodule foreach`, `git
+difftool --extcmd` and the variables in GIT_RUNS. It also reads the arguments
+of `git add` and `git update-index`, and writes text and paths for messages.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -32,10 +31,12 @@ from shellwords import (  # noqa: E402
     CONFIG_VALUE,
     INTERP,
     NAME_OPTION,
+    RUNTIME_VALUES,
     SETTERS,
     SHELLS,
     SU,
     Command,
+    Expands,
     Filled,
     ParseError,
     Quoted,
@@ -335,7 +336,7 @@ def shell_code(argv: list[str], fed: str) -> str | None:
                 run = run or ch == "c"
                 stdin = stdin or ch == "s"
                 keyword = keyword or (ch == "k" and w[0] == "-")
-                if ch == "o" or (ch == "O" and name_of(argv) == "bash"):
+                if ch == "o" or (ch == "O" and name_of(argv) in ("bash", "rbash")):
                     if k < len(w) and name_of(argv) in ("zsh", "ksh"):
                         break
                     keyword = keyword or argv[i : i + 1] == ["keyword"]
@@ -477,6 +478,8 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
     if sub == "bisect":
         args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
         return [rejoin(args[1:])] if args[:1] == ["run"] else []
+    if sub != "submodule":
+        return option_commands(sub, args)
     words = [k for k, a in enumerate(args) if a[:1] != "-"]
     if not words or args[words[0]] != "foreach":
         return []
@@ -493,8 +496,7 @@ SHELL_ARGS = "<arguments>"
 def with_args(
     text: str, argv: list[str], aliases: dict[str, str]
 ) -> list[list[list[str]]]:
-    """The pipelines of the alias text `text`, called as `argv`: its arguments
-    go behind the last command."""
+    """The pipelines of alias text `text`, with `argv` behind the last command."""
     # A final blank makes the next argument eligible for alias expansion.
     i = 1
     while text.endswith((" ", "\t")) and i < len(argv) and argv[i] in aliases:
@@ -662,8 +664,7 @@ STDIN_PATH = re.compile(r"^/(dev/stdin|dev/fd/\d+|proc/self/fd/\d+)$")
 
 
 def info_only(argv: list[str]) -> bool:
-    """Does a shell or interpreter only print its version or help? Only
-    fed_code() reads it: the fetch group still counts `| bash --version`."""
+    """Version or help only? The fetch group still counts `| bash --version`."""
     name = name_of(argv)
     info = {"--version", "--help"}
     if INTERP.match(name):
@@ -691,7 +692,7 @@ def fed_code(argv: list[str]) -> bool:
 
 
 def via_xargs(seg: list[str], argv: list[str]) -> bool:
-    """Does xargs run the command, giving it file names, not code?"""
+    """Does xargs run it, giving it file names, not code?"""
     return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])
 
 
@@ -714,7 +715,7 @@ def written(words: list[str], git: list[str] | None) -> list[str]:
 
 def env_split(text: str) -> list[str]:
     """GNU env -S quoting, escapes and unsplit variable substitutions."""
-    from shellwords import ANSI_CHARS, Expands
+    from shellwords import ANSI_CHARS
 
     words = []
     word = quote = ""
@@ -862,7 +863,7 @@ def config_args(args: list[str]) -> tuple[str, set[str], list[str]]:
                     if j == len(a) - 2:
                         i += 1
                     break
-        else:  # git reads no option after the first word that is none
+        else:  # git reads no option after the first other word
             positional += args[i:]
             break
         i += 1
@@ -962,7 +963,7 @@ CONTINUATION = re.compile(r"(?:\\\n)+")
 
 
 def splice(cmd: str, i: int) -> str:
-    """Remove continuations before looking at a character and its lookahead.
+    """Remove continuations before reading a character and its lookahead.
     The caller consumes escapes, literal strings and comments in one step."""
     match = CONTINUATION.match(cmd, i)
     if match:
@@ -1148,24 +1149,254 @@ def dynamic_setter(names: list[str], gitrun: bool, ctx: dict) -> bool:
     )
 
 
-def git_fields(args: list[str], values: dict[str, str], cwd: str) -> list[str]:
-    """Split unquoted variable values before expanding their wildcards.
-    A quoted dollar is masked, so only bare references match."""
-    if not values:
-        return args
-    from shellwords import DYN, MASK, word_of
+def resolve_path(path: str, ctx: dict) -> str:
+    return re.sub(
+        r"\$(?:\{(\w+)\}|(\w+))", lambda m: ctx["vars"].get(m[1] or m[2], m[0]), path
+    )
 
-    def replace(m: re.Match[str]) -> str:
-        value = values.get(m[1] or m[2], "")
-        return value if re.search(r"[ \t\n*?\[]", value) else m[0]
 
-    ref = DYN + r"\$(?:(\w+)|" + MASK["{"] + r"(\w+)" + MASK["}"] + ")"
+def command_context(cmd: Command, cwd: str, ctx: dict, inner: str = ""):
+    """Apply wrapper directory and environment changes to this call only."""
+    argv = cmd.argv
+    shell = name_of(argv) in SHELLS
+    local = ctx.copy() if shell or not inner else ctx
+    if cmd.chdir:
+        cwd = os.path.join(cwd, resolve_path(cmd.chdir, ctx))
+    if "GIT_DIR" in cmd.unset:
+        local.pop("git_dir", None)
+    for w in cmd.prefix:
+        if w.startswith("GIT_DIR="):
+            local["git_dir"] = resolve_path(w[8:], ctx)
+    if shell:
+        local["vars"] = ctx["vars"].copy()
+        local["arrays"] = {}
+        local["loops"] = {}
+        # The word after the -c script is $0. Only later words form "$@".
+        if inner in argv[1:]:
+            start = argv.index(inner, 1) + 2
+            if start <= len(argv):
+                local["arrays"]["@"] = argv[start:]
+    return cwd, local
+
+
+def directories(argv: list[str], cwd: str, stack: list, ctx: dict) -> str:
+    """Follow Bash's logical directory, OLDPWD, and directory stack."""
+    values = ctx["vars"]
+    name = name_of(argv)
+    args = [a for a in argv[1:] if a not in ("--", "-L", "-P")]
+    if name == "popd" or (name == "pushd" and not args):
+        dest = stack.pop() if stack else "$DIRSTACK"
+    elif args == ["-"]:
+        dest = values.get("OLDPWD", os.environ.get("OLDPWD", "$OLDPWD"))
+    else:
+        path = resolve_path(args[0], ctx) if args else os.path.expanduser("~")
+        path = os.path.expanduser(path)
+        dest = os.path.join(cwd, path)
+        if path.split("/")[0] not in ("", ".", ".."):
+            for base in values.get("CDPATH", os.environ.get("CDPATH", "")).split(":"):
+                candidate = os.path.join(cwd, resolve_path(base, ctx), path)
+                if "$" in base or os.path.isdir(candidate):
+                    dest = candidate
+                    break
+    if name == "pushd":
+        stack.append(cwd)
+    values["OLDPWD"] = cwd
+    return os.path.normpath(dest)
+
+
+def shell_values(cmd: Command, assigned: list[str], cwd: str, ctx: dict) -> None:
+    """Remember literal lists and builtin input for later argument expansion."""
+    argv = cmd.argv
+    name = name_of(argv)
+    arrays = ctx.setdefault("arrays", {})
+    values = ctx["vars"]
+    for word in assigned:
+        key, _, val = word.partition("=")
+        if (
+            not isinstance(word, Quoted)
+            and val.startswith("(")
+            and val.endswith(")")
+            and key != "BASH_ALIASES"
+        ):
+            parts = pipelines(": " + val[1:-1])
+            items = expand(parts[0][0][1:], cwd)
+            if key.endswith("+"):
+                arrays.setdefault(key[:-1], []).extend(items)
+            else:
+                arrays[key] = items
+        if key == "GIT_DIR" and (not argv or name in SETTERS):
+            ctx["git_dir"] = resolve_path(val, ctx)
+        ctx.get("loops", {}).pop(key, None)
+    if name == "set" and argv[1:2] == ["--"]:
+        arrays["@"] = argv[2:]
+    if name == "for" and argv[2:3] == ["in"]:
+        ctx.setdefault("loops", {})[argv[1]] = argv[3:]
+    if name == "read" and argv.fed:
+        names = names_set(argv) or ["REPLY"]
+        line = argv.fed.partition("\n")[0]
+        if "-r" not in argv:
+            line = re.sub(r"\\(.)", r"\1", line)
+        ifs = values.get("IFS", " \t\n")
+        for w in cmd.prefix:
+            if w.startswith("IFS="):
+                ifs = w[4:]
+        limit = -1 if "-a" in argv else len(names) - 1
+        fields = (
+            [Expands(line)] if re.search(MADE, line) else split_fields(line, ifs, limit)
+        )
+        if limit < 0:
+            arrays[names[0]] = fields
+        else:
+            for i, key in enumerate(names):
+                values[key] = fields[i] if i < len(fields) else ""
+
+
+def split_fields(value: str, ifs: str, limit: int = -1) -> list[str]:
+    """IFS whitespace coalesces. Other separators can leave empty fields."""
+    if not ifs:
+        return [value] if value else []
+    white = "".join(c for c in " \t\n" if c in ifs)
+    other = "".join(c for c in ifs if c not in white)
+    blanks = "[" + re.escape(white) + "]" if white else ""
+    sep = "[" + re.escape(other) + "]" if other else ""
+    if blanks and sep:
+        sep = f"{blanks}*{sep}{blanks}*|{blanks}+"
+    elif blanks:
+        sep = blanks + "+"
+    value = value.strip(white) if white else value
+    if limit == 0:
+        return [value]
+    result = re.split(sep, value, maxsplit=max(limit, 0))
+    return result[:-1] if result[-1] == "" else result
+
+
+def git_fields(args: list[str], ctx: dict, cwd: str, sub: str):
+    """Check only loops used by this call."""
+    loops = ctx.get("loops", {})
+    keys = {
+        k
+        for a in args
+        if runtime(a) >= 0
+        for k in re.findall(r"\$\{?(\w+)", a)
+        if loops.get(k)
+    }
+    if not keys:
+        yield fields_for_call(args, ctx, cwd, sub)
+        return
+    for i, words in enumerate(itertools.product(*(loops[k] for k in keys))):
+        if i >= 256:
+            raise ParseError("too many loop values to check")
+        values = {**ctx["vars"], **{key: words[j] for j, key in enumerate(keys)}}
+        yield fields_for_call(args, dict(ctx, vars=values), cwd, sub)
+
+
+def fields_for_call(args: list[str], ctx: dict, cwd: str, sub: str) -> list[str]:
+    """Split and glob only known, unquoted values."""
+    from shellwords import DYN, MASK, QUOTE, UNMASK, masked, word_of
+
+    values, arrays = ctx["vars"], ctx.get("arrays", {})
+    ifs = values.get("IFS", " \t\n")
+    left, right = MASK["{"], MASK["}"]
+    ref = re.compile(
+        rf"{DYN}([${MASK['$']}])({left}[^{right}]*{right}|\w+|[@*{MASK['@']}{MASK['*']}])"
+    )
     out = []
     for arg in args:
         raw = getattr(arg, "raw", "")
-        if DYN + "$" in raw and (text := re.sub(ref, replace, raw)) != raw:
-            fields = [word_of(w) for w in re.split(r"[ \t\n]+", text) if w]
-            out.extend(expand(fields, cwd))
-        else:
+        fields = [""]
+        start = 0
+        for match in ref.finditer(raw):
+            quoted = match[1] != "$"
+            key = match[2].translate(UNMASK).removeprefix("{").removesuffix("}")
+            if not quoted and (key == "*" or key.endswith("[*]")):
+                key = key.replace("*", "@")
+            many = re.match(r"(@|\w+\[@\]|!\w+@)", key)
+            if many:
+                part = re.fullmatch(r"(@|\w+\[@\])(?::\s*(-?\d+)(?::(\d+))?)?", key)
+                words = arrays.get(part[1].removesuffix("[@]")) if part else None
+                if words is None and sub not in RUNTIME_VALUES:
+                    continue
+                if words is None:
+                    raise ParseError(
+                        "a git argument list known only at run time cannot be checked"
+                    )
+                if part[2]:
+                    offset = int(part[2])
+                    words = words[offset - (part[1] == "@" and offset > 0) :]
+                    if part[3]:
+                        words = words[: int(part[3])]
+            elif quoted:
+                continue
+            elif index := re.fullmatch(r"(\w+)\[(-?\d+)\]", key):
+                items = arrays.get(index[1], [])
+                n = int(index[2])
+                if not -len(items) <= n < len(items):
+                    continue
+                words = [items[n]]
+            elif key in values and (
+                any(c in values[key] for c in ifs + "*?[")
+                or (sub == "push" and "/" in values[key])
+            ):
+                words = [values[key]]
+            else:
+                continue
+            fields[-1] += raw[start : match.start()]
+            start = match.end()
+            parts = []
+            for w in words:
+                if quoted or runtime(w) >= 0:
+                    parts.append((DYN if runtime(w) >= 0 else QUOTE) + masked(w))
+                else:
+                    parts.extend(p or QUOTE for p in split_fields(w, ifs))
+            if parts:
+                fields[-1] += parts[0]
+                fields.extend(parts[1:])
+        if not start:
             out.append(arg)
+        else:
+            fields[-1] += raw[start:]
+            out.extend(expand([word_of(f) for f in fields if f], cwd))
+    return out
+
+
+def option_commands(sub: str, args: list[str]) -> list[str]:
+    """Command-valued options. The grep pager takes only an attached value."""
+    if sub == "grep":
+        names, short = ["open-files-in-pager"], "O"
+    elif sub == "filter-branch":
+        names = [
+            k + "-filter"
+            for k in ["env", "tree", "index", "parent", "msg", "commit", "tag-name"]
+        ] + ["setup"]
+        short = ""
+    elif sub in ("clone", "fetch", "ls-remote", "pull"):
+        names, short = ["upload-pack"], "u"
+    elif sub == "push":
+        names, short = ["receive-pack", "exec"], ""
+    else:
+        return []
+    out = []
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            break
+        if (sub == "push" and word in ("-o", "--push-option", "--repo")) or (
+            sub == "grep" and word in ("-e", "-f", "--file")
+        ):
+            next(words, None)
+            continue
+        if word.startswith("--"):
+            key, eq, value = word.partition("=")
+            if len(key) < 4 or not pick(key, names):
+                continue
+            if not eq and sub != "grep":
+                value = next(words, "")
+        elif short and (m := re.match(r"-[vqnils46]*" + short, word)):
+            value = word[m.end() :]
+            if not value and sub != "grep":
+                value = next(words, "")
+        else:
+            continue
+        if value:
+            out.append(value)
     return out
