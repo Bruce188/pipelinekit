@@ -73,6 +73,32 @@ path = ".githooks/pre-commit"
     assert run(box, "status")[0] == 0
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_hook_folder_with_content_is_read_first(box, closed):  # noqa: F811
+    """No patch holds a file of a plain hooksPath: do not advise deleting it."""
+    if closed and os.geteuid() == 0:
+        pytest.skip("mode 000 requires an ordinary user")
+    git(box["wt"], "config", "core.hooksPath", "scripts")
+    script = 'write("scripts/update/main.py", "work")\n'
+    script += 'os.chmod("scripts/update", 0)\n' if closed else ""
+    folder = box["wt"] / "scripts/update"
+    kind = "unreadable folder" if closed else "folder with content"
+    try:
+        for code, out in (build(box, FAKE_SCRIPT=script), run(box, "status")):
+            assert code == 5 and f"scripts/update ({kind})" in out, out
+            assert f"open and read each {kind} and keep what you need" in out, out
+            assert "; remove" not in out, out
+    finally:
+        folder.chmod(0o755)
+    assert (folder / "main.py").read_text() == "work"
+    (folder / "main.py").unlink()
+    code, out = run(box, "status")
+    assert code == 5 and "scripts/update (empty folder)" in out, out
+    assert "; remove each empty folder" in out and "read" not in out, out
+    folder.rmdir()
+    assert run(box, "status")[0] == 0
+
+
 def test_other_hook_folder_is_named(box):  # noqa: F811
     code, out = build(box, FAKE_SCRIPT='os.makedirs(".githooks/helpers")')
     assert ".githooks/helpers" in out, out

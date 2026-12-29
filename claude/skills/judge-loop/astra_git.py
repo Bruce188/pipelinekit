@@ -441,10 +441,16 @@ def disarm(
     return changed, acted, why
 
 
-def special_hook(state: tuple) -> str:
-    """Identify entries to remove without opening them, using the snapshot."""
+def entry_kind(path: str, after: dict, full: set[str], yours: set[str]) -> str:
+    """What an entry is, from the snapshot, without opening it; '' for a file,
+    a link, or a closed path that is or may be yours. A folder is empty when
+    nothing but folders is in it, and one that cannot be listed is not."""
+    state = after.get(path) or ("",)
     if state[0] == "dir":
-        return "folder"
+        return "folder with content" if path.rstrip("/") in full else "empty folder"
+    if state[0] == "unreadable":
+        folder = os.path.isdir(path) and not os.path.islink(path)
+        return "unreadable folder" if folder and path not in yours else ""
     if state[0] == "other":
         if stat.S_ISFIFO(state[1]):
             return "named pipe"
@@ -452,6 +458,35 @@ def special_hook(state: tuple) -> str:
             return "socket"
         return "special file"
     return ""
+
+
+def advise(left: dict, before: dict, after: dict, roots: list[str]) -> tuple[dict, str]:
+    """The one place that says what to do with entries left on the disk (left:
+    each path and why): (the same with what each entry is, the advice)."""
+    full: set[str] = set()
+    for path, state in after.items():
+        while state[0] != "dir" and (path := os.path.dirname(path)) not in full:
+            full.add(path)
+            if path == os.path.dirname(path):
+                break
+    # The hook folders themselves and what was there before may be yours.
+    yours = {*before, *roots}
+    kinds = {p: entry_kind(p, after, full, yours) for p in left if p != roots[0]}
+    read = ("folder with content", "unreadable folder")
+    found = sorted({k for k in kinds.values() if k})
+    steps = []
+    if remove := [k for k in found if k not in read]:
+        steps.append(f"remove each {' and '.join(remove)}")
+    if keep := [k for k in found if k in read]:
+        steps.append(
+            f"open and read each {' and '.join(keep)} and keep what you need "
+            "elsewhere before removing it"
+        )
+    if not steps:
+        steps.append("open the folder and read them")
+    elif not all(kinds.get(p) for p in left):
+        steps.append("read the regular files after restoring access")
+    return {p: kinds.get(p) or why for p, why in left.items()}, "; ".join(steps)
 
 
 def active_hooks(before: dict, after: dict, roots: list[str], why: dict) -> dict:

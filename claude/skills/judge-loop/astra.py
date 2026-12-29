@@ -100,6 +100,7 @@ from astra_commit import (  # noqa: E402
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
     active_hooks,
+    advise,
     baseline,
     dirty,
     disarm,
@@ -115,7 +116,6 @@ from astra_git import (  # noqa: E402
     scan_notes,
     show_paths,
     snapshot,
-    special_hook,
     steering,
     unchecked,
     under,
@@ -280,17 +280,8 @@ def secure(
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
     if hooks:
-        advice = "open the folder and read them"
-        special = {
-            path: kind
-            for path in hooks
-            if path != roots[0] and (kind := special_hook(after[path]))
-        }
-        if special:
-            advice = "remove the special entries"
-            if len(special) < len(hooks):
-                advice += " and read only regular files after restoring access"
-        details = reasons_of({**hooks, **special}, wt)
+        shown, advice = advise(hooks, before, after, [*roots, local])
+        details = reasons_of(shown, wt)
         refusals.insert(
             0,
             f"astra: refused: cannot check git hooks or make them inert, so take "
