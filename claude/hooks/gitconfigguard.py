@@ -8,37 +8,41 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from collections.abc import Callable
 
+from shellrun import config_args, split_words
 from shellwords import (
-    CONFIG_LONG,
-    CONFIG_MODES,
     CONFIG_READS,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
     CONFIG_WRITES,
     UNCLOSED,
     ParseError,
-    pick,
+    joined,
     pipelines,
+    rejoin,
+    runtime,
     skips_hooks,
-    split_words,
 )
 
-GIT_GLOBAL_WITH_ARG = set(
-    [
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--config-env",
-        "--exec-path",
-        "--super-prefix",
-        "--list-cmds",
-    ]
-)
+GIT_GLOBAL_WITH_ARG = {
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--attr-source",
+    "--shallow-file",
+}
+GIT_QUERY = {
+    "-v",
+    "-h",
+    "--version",
+    "--help",
+    "--html-path",
+    "--man-path",
+    "--info-path",
+    "--exec-path",
+}
 
 
 def split_git(
@@ -50,6 +54,8 @@ def split_git(
     i = 1
     while i < len(argv) and argv[i].startswith("-"):
         key, eq, val = argv[i].partition("=")
+        if argv[i] in GIT_QUERY or key == "--list-cmds":
+            return "", [], cwd
         if key in GIT_GLOBAL_WITH_ARG and not eq:
             val = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
@@ -89,12 +95,30 @@ def push_setting_is_risky(key: str, value: str, protected: set[str]) -> bool:
     return target.removeprefix("refs/heads/") in protected
 
 
+def check_push_settings(
+    settings: list, cwd: str, protected: set[str], check_push: Callable, Block: type
+) -> None:
+    """The `-c` settings of a `git push`: refuse one that makes it force,
+    mirror or reach main/master, or that sends it to another repository."""
+    for key, value in settings:
+        if key.endswith(".push") and value:
+            check_push(["origin", "--", str(value)], cwd)
+        if push_setting_is_risky(key, value, protected):
+            raise Block(f"git -c {key} may push main/master too", "git.push-all")
+        if not PUSH_ALL_KEY.fullmatch(key):
+            raise Block("git config overrides the push destination", "git.push-remote")
+
+
 def read_setting(
-    how: str, setting: str, variables: dict, protected: set[str], Block: type
+    how: str, setting: str, variables: dict, Block: type
 ) -> tuple[str, str]:
     """A `-c key=value` or `--config-env key=VAR` given to git."""
-    key, _, value = setting.partition("=")
-    if "$" in key or "`" in key:
+    key, _, value = (
+        setting.rpartition("=")
+        if how == "--config-env" and "=" in setting
+        else setting.partition("=")
+    )
+    if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
         raise Block(
             "a git config setting named at run time cannot be checked",
             "parse.unparsable",
@@ -111,8 +135,6 @@ def read_setting(
         )
     if by_name:
         value = variables.get(value, os.environ.get(value, ""))
-    if push_setting_is_risky(key, value, protected):
-        raise Block(f"git -c {key} may push main/master too", "git.push-all")
     return key, value
 
 
@@ -168,6 +190,30 @@ def check_alias_def(
         )
 
 
+def check_alias_options(value: str, Block: type) -> None:
+    """Refuse an alias being written that sets core.hooksPath in one of git's
+    own options, or takes git's programs from another directory."""
+    try:
+        words = split_words(value)
+    except ParseError:
+        return
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        key, eq, setting = words[i].partition("=")
+        if words[i][:2] == "-c" and len(words[i]) > 2:
+            setting = words[i][2:]
+        elif key in GIT_GLOBAL_WITH_ARG and not eq:
+            i += 1
+            setting = words[i] if i < len(words) else ""
+        if key == "--exec-path" or re.search(r"(?i)core\.hookspath", setting):
+            raise Block(
+                "a git alias that hides core.hooksPath or --exec-path in an "
+                "option bypasses the git hooks",
+                "git.config-indirect",
+            )
+        i += 1
+
+
 BUILTINS: set[str] = set()  # git's builtins, read once
 
 
@@ -195,8 +241,7 @@ def check_alias(
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = value.lstrip()[1:]
-            text = f"{text} {shlex.join(args)}" if args else text
+            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
             walk(pipelines(text), cwd, ctx, text)
             return
         try:
@@ -210,31 +255,7 @@ def read_config(
     args: list[str], protected: set[str], Block: type
 ) -> tuple[bool, tuple[str, str] | None]:
     """Whether a write is global or system-wide, and any key/value to check."""
-    mode = args[0] if args and args[0] in CONFIG_MODES else ""
-    opts: set[str] = {mode} if mode else set()
-    positional: list[str] = []
-    i = 1 if mode else 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            positional += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, CONFIG_LONG) or key[2:]
-            opts.add(name)
-            if name in CONFIG_VALUE and not eq:
-                i += 1
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:]):
-                opts.add(CONFIG_SHORT.get(ch, ch))
-                if ch == "f":
-                    if j == len(a) - 2:
-                        i += 1
-                    break
-        else:
-            positional.append(a)
-        i += 1
+    mode, opts, positional = config_args(args)
     if opts & CONFIG_READS:
         return False, None
     if "edit" in opts:
@@ -245,10 +266,11 @@ def read_config(
             step="use git config <key> <value> for the one setting instead of "
             "the editor.",
         )
-    if "rename-section" in opts:
+    if "rename-section" in opts and not all(
+        p.lower().startswith("branch.") for p in positional
+    ):
         raise Block(
-            "git config --rename-section can turn one setting into another, so "
-            "it cannot be checked",
+            "renaming this section can turn one setting into another",
             "git.config-indirect",
         )
     if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
@@ -265,11 +287,19 @@ def read_config(
         and push_setting_is_risky(positional[0], positional[1], protected)
     ):
         raise Block("this git config setting may push main/master too", "git.push-all")
+    if len(positional) >= 2 and not unset and positional[0].lower()[:6] == "alias.":
+        check_alias_options(positional[1], Block)
     if opts & {"global", "system"}:
         return True, None
     if len(positional) < 2 or unset:
         return False, None
     key, value = positional[0].lower(), positional[1]
+    if key.startswith("alias.") and re.search(r"[$`]", key):
+        raise Block(
+            "a git alias named at run time cannot be checked",
+            "parse.unparsable",
+            step="write the name of the alias out literally.",
+        )
     if key.startswith(("include.", "includeif.")):
         raise Block(
             "a git include, or an alias read from a variable, cannot be checked",
