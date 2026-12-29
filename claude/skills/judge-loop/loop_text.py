@@ -324,9 +324,8 @@ READ_HUNKS = (
     '"hunks".'
 )
 TEN_READ_WHOLE = (
-    "Before you give a 10, read every hand-written file the change touches "
-    "whole (not the generated files the hunks name) and answer "
-    '"read": "full".'
+    "For a full read, read every hand-written file the change touches "
+    "whole (not the generated files the hunks name)."
 )
 READ_CAP = (
     'Stop at about 30 tool calls: answer with what you found, "read": "part", and '
