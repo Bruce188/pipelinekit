@@ -1,0 +1,150 @@
+"""Compare the git guard with argv actually received from local Bash."""
+
+import itertools
+import re
+import runpy
+import shlex
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+COMMANDS = ("git push origin main", "git commit --no-verify -m x")
+CONTEXTS = [
+    "@",
+    *(
+        f"case y in{s}{p}y) @{e}{s}esac"
+        for s, p, e in itertools.product((" ", "\n"), ("", "("), (";;", ";&", ";;&"))
+    ),
+    "select a in x; do @; break; done <<<1",
+    "for a in x; do @; done",
+    "for ((i=0;i<1;i++)); do @; break; done",
+    "while :; do @; break; done",
+    "until false; do @; break; done",
+    "if :; then @; fi",
+    "if @; then :; fi",
+    "if false; then :; elif :; then @; else :; fi",
+    *(f"{decl} {{ @; }}; f" for decl in ("f()", "function f", "function f()")),
+    "{ @; }",
+    "( @ )",
+    "! @",
+    "time @",
+    "coproc { @; }; wait",
+    "coproc JOB { @; }; wait",
+    "echo $(@)",
+    'echo "$(@)"',
+    "echo `@`",
+    "cat <(@)",
+    "echo x > >(@)",
+    'echo "${x:-$(@)}"',
+    "echo $((1$(@)))",
+    "cat <<EF\n$(@)\nEF",
+    "cat <<-EF\n\t$(@)\n\tEF",
+    "cat <<A <<B\n$(@)\nA\n$(@)\nB",
+    "cat <<'git status'\ntext\ngit status\n@",
+    "cat <<EF\ntext\nEF\n@",
+    "bash <<'END'\n@\nEND",
+    'sh <<E"N"D\n@\nEND',
+    "bash <<END\n@\nEND",
+    "bash <<<@Q",
+    'cat <<<"$(@)"',
+    ": && @",
+    "false || @",
+    "env @",
+    "echo x | @",
+    "case y in n) :;; y) @;; esac",
+]
+
+
+def wrap(context, line):
+    if "@Q" in context:
+        return context.replace("@Q", shlex.quote(line))
+    if "`" in context:
+        line = re.sub(r"([\\`])", r"\\\1", line)
+    return context.replace("@", line)
+
+
+def examples():
+    for command in COMMANDS:
+        for context in CONTEXTS:
+            yield wrap(context, command)
+    for i, (outer, inner) in enumerate(itertools.product(CONTEXTS, repeat=2)):
+        yield wrap(outer, wrap(inner, COMMANDS[i % len(COMMANDS)]))
+    # Try every boundary, including the interiors of operators and quotes.
+    for line in [
+        *COMMANDS,
+        'g"i"t push origin main',
+        "{git,push,origin,main}",
+        *(wrap(c, COMMANDS[0]) for c in CONTEXTS),
+    ]:
+        for i in range(len(line) + 1):
+            yield line[:i] + "\\\n" + line[i:]
+            if not i or line[i - 1] in " \t\n;&|()<>":
+                yield line[:i] + "# ) ' \\\n" + line[i:]
+
+
+@pytest.fixture
+def verdict(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    guard = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bash-guard.py"))
+
+    def check(line):
+        try:
+            guard["guard"](line, str(tmp_path), {"git"})
+        except guard["Block"] as exc:
+            return exc.rule
+        return "allow"
+
+    return check
+
+
+def test_bash(tmp_path, verdict):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("bash", "sh", "cat", "env"):
+        (tools / name).symlink_to(shutil.which(name))
+    git = tools / "git"
+    git.write_text('#!/bin/sh\nprintf "%s\\0" "$@" >> "$LOG"\n')
+    git.chmod(0o755)
+    expected = [b"\0".join(c.encode().split()[1:]) + b"\0" for c in COMMANDS]
+
+    def run(item):
+        i, line = item
+        cwd = tmp_path / str(i)
+        cwd.mkdir()
+        log = tmp_path / f"{i}.log"
+        # Capture a separate descriptor so process substitutions finish before
+        # reading the log, even when the parent shell has already exited.
+        subprocess.run(
+            ["bash", "-c", "exec 9>&1 >/dev/null\n" + line],
+            cwd=cwd,
+            env={"HOME": str(tmp_path), "PATH": str(tools), "LOG": str(log)},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        return log.exists() and any(args in log.read_bytes() for args in expected)
+
+    lines = list(dict.fromkeys(examples()))
+    with ThreadPoolExecutor(4) as pool:
+        executed = [
+            line for line, ran in zip(lines, pool.map(run, enumerate(lines))) if ran
+        ]
+    assert set(COMMANDS) <= set(executed)
+    misses = [line for line in executed if verdict(line) == "allow"]
+    assert not misses, (len(misses), misses[:15])
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_data(command, verdict):
+    for line in (
+        f"case '{command}' in ('{command}') :;; esac",
+        "case y in git|push|main) :;; *) :;; esac",
+        f"git commit -m 'try $({command})'",
+        f'git commit -m "{command}"',
+        f"cat <<'EOF' >out\n$({command})\nEOF",
+    ):
+        assert verdict(line) == "allow", line
