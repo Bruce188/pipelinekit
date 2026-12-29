@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterable
+from enum import Enum
 from itertools import islice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -439,6 +440,71 @@ def disarm(
             mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
             step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
     return changed, acted, why
+
+
+class Action(Enum):
+    ACCESS = "restore access to each {} and run status to check again"
+    RETRY = "fix the patch error for each {} and run status to retry without deleting anything"
+    REMOVE = "remove each {} and run status"
+    MOVE = ("move each {} outside the worktree and its hook folders, run status, "
+            "then put back what you want to keep")
+
+
+def saved(path: str, blob: str, mode: int) -> bool:
+    """Compare Git's blob id with the actual bytes, without clean filters."""
+    if not blob or len(blob) not in (40, 64):
+        return False
+    if stat.S_ISLNK(mode):
+        data = os.fsencode(os.readlink(path))
+    elif stat.S_ISREG(mode):
+        with open(path, "rb") as stream:
+            data = stream.read()
+    else:
+        return False
+    digest = hashlib.sha1 if len(blob) == 40 else hashlib.sha256
+    return digest(f"blob {len(data)}\0".encode() + data).hexdigest() == blob
+
+
+def action(path: str, reason: str, kept: dict | None, rel: str, kind: str = ""):
+    """First matching recovery step and its label. Only a verified copy or
+    an entry without data makes removal safe."""
+    try:
+        mode = os.lstat(path.rstrip("/")).st_mode
+        if stat.S_ISDIR(mode) and not os.access(path, os.R_OK | os.X_OK):
+            return Action.ACCESS, "unreadable folder (chmod u+rwx)"
+        if stat.S_ISREG(mode) and not os.access(path, os.R_OK):
+            return Action.ACCESS, "unreadable file (chmod u+rw)"
+        parent = os.path.dirname(path.rstrip("/"))
+        if reason in (os.strerror(errno.EACCES), os.strerror(errno.EPERM)) or not os.access(
+            parent, os.W_OK | os.X_OK
+        ):
+            return Action.ACCESS, "blocked entry (grant write access to the parent)"
+        if kept is None:
+            return Action.RETRY, "unsaved entry"
+        if stat.S_ISDIR(mode):
+            if kind == "empty folder" or (not kind and not os.listdir(path)):
+                return Action.REMOVE, "empty folder"
+        elif not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+            return Action.REMOVE, kind or "special file"
+        elif saved(path, kept.get(rel, ""), mode):
+            return Action.REMOVE, "file or link saved in the patch"
+    except PermissionError:
+        return Action.ACCESS, "blocked entry (restore parent access)"
+    except OSError:
+        pass
+    return Action.MOVE, kind or "unsaved path"
+
+
+def instructions(entries: dict) -> tuple[dict, str]:
+    """Name the removable entries first and explain only the visible labels."""
+    order = sorted(entries, key=lambda p: entries[p][0] != Action.REMOVE)
+    shown = {p: entries[p][1] for p in order}
+    groups = {}
+    for p in order[:5]:
+        step, label = entries[p]
+        groups.setdefault(step, {})[label] = None
+    return shown, "; ".join(step.value.format(" and ".join(labels))
+                            for step, labels in groups.items())
 
 
 def entry_kind(path: str, after: dict, full: set[str], yours: set[str]) -> str:
@@ -969,6 +1035,7 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
+    pin["hold_paths"] = files
     shown = show_paths(paths)
     if not files:
         return f"astra: held back for review, not committed: {shown}", {}
