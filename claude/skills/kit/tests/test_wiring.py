@@ -113,7 +113,7 @@ def test_session_entry_with_another_type_is_a_warning(kit):
     "change, said",
     [
         (lambda h: h.update(timeout=0.001), "timeout=0.001"),
-        (lambda h: h.pop("timeout"), "timeout=missing"),
+        (lambda h: h.pop("timeout"), "no timeout"),
         (lambda h: h.update(timeout="5"), "timeout=5"),
     ],
 )

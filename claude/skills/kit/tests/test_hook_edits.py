@@ -129,3 +129,14 @@ class Edits(unittest.TestCase):
                 )
         for h in (entry, dict(entry, timeout=30), dict(entry, **{"async": False})):
             self.assertFalse([i for i in self.report([h]) if i["level"] != "pass"])
+
+    def test_strong_copy_does_not_hide_an_unknown_field(self):
+        guard = {
+            "type": "command",
+            "command": str(self.script),
+            "args": ["git", "git"],
+            "timeout": 15,
+            "onFailure": "block",
+        }
+        items = self.report([guard, dict(guard, future=True)])
+        self.assertTrue(any("future=true" in item["msg"] for item in items))

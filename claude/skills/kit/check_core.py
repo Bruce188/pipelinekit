@@ -516,11 +516,20 @@ def edited_entry(c: Check, e: dict) -> tuple[str, str]:
                 continue
             else:
                 issues = []
-            if how == "same" and not issues:
-                return how, ""
-            candidates.append((len(issues), how == "around", how, ", ".join(issues)))
+            label = " ".join([os.path.basename(script), *args])
+            for issue in issues:
+                description = "no timeout" if issue == "timeout=missing" else issue
+                c.add(
+                    "drift",
+                    "warn",
+                    f"settings.json: the kit's {e['event']} entry for {label} "
+                    f"has {description}",
+                    fix=REPAIR_FIX,
+                )
+            candidates.append((bool(issues), how == "around", how != "same", how))
     if candidates:
-        return min(candidates)[2:]
+        weaker, _, _, best = min(candidates)
+        return ("weak" if weaker and best != "around" else best), ""
     return hint, detail
 
 
@@ -566,16 +575,8 @@ def drift_settings(c: Check, kit: dict) -> None:
             odd += 1
             continue
         how, detail = edited_entry(c, e)
-        if how and how != "args" and detail:
-            label = " ".join([name, *args])
-            c.add(
-                "drift",
-                "warn",
-                f"settings.json: the kit's {event} entry for {label} has {detail}",
-                fix=REPAIR_FIX,
-            )
-            if how != "around":
-                continue
+        if how == "weak":
+            continue
         if how == "same":
             lost -= 1
             continue
