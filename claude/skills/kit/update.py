@@ -188,10 +188,17 @@ def protect_ignored(checkout: str, remote: str) -> None:
     ignored = paths("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
     if not ignored:
         return
-    files = {PurePosixPath(p) for p in paths("ls-tree", "-rz", "--name-only", remote)}
+    rc, ignore_case = git(checkout, "config", "--bool", "--get", "core.ignorecase")
+    if rc not in (0, 1):
+        raise Stop("cannot check the checkout's case sensitivity")
+
+    def key(name: str) -> PurePosixPath:
+        return PurePosixPath(name.casefold() if ignore_case == "true" else name)
+
+    files = {key(p) for p in paths("ls-tree", "-rz", "--name-only", remote)}
     folders = {parent for path in files for parent in path.parents}
     for local in ignored:
-        path = PurePosixPath(local)
+        path = key(local)
         if path in folders or path in files or files.intersection(path.parents):
             raise Stop(f"the update would overwrite ignored file {plain(local)}")
 

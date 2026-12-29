@@ -221,11 +221,15 @@ def test_plan_lists_the_new_commits_and_changes_nothing(kit):
 
 def test_apply_updates_checkout_and_install(kit):
     old = kit.head()
+    with (kit.work / ".git/info/exclude").open("a") as rules:
+        rules.write("\n/local.log\n")
+    local = kit.work / "local.log"
+    local.write_text("mine")
     new = kit.push("feat: version nine", bump_version)
     rc, out, last = kit.update("apply", "--to", new)
     assert rc == 0, out
     assert last == f"Updated {old[:7]} -> {new[:7]}. Self-check: healthy."
-    assert kit.head() == new
+    assert kit.head() == new and local.read_text() == "mine"
     m = kit.manifest()
     assert m["commit"] == new and m["version"] == "9.9.9"
     # What was chosen at install time stays: git hooks on, no serena.
@@ -954,6 +958,9 @@ def test_installer_options_keep_the_install_as_it_was(monkeypatch):
 @pytest.mark.parametrize(
     "local,incoming",
     [
+        ("Mine.log", "mine.log"),
+        ("Link.log", "link.log/new"),
+        ("Docs/mine.log", "docs"),
         ("mine.log", "mine.log"),
         ("docs/mine.log", "docs/mine.log"),
         ("mine.log", "mine.log/new"),
@@ -967,14 +974,23 @@ def test_refuses_ignored_collision(kit, local, incoming):
         path.write_text("new")
         kit.git(clone, "add", "-f", incoming)
 
+    if local != local.lower():
+        kit.git(kit.work, "config", "core.ignorecase", "true")
     with (kit.work / ".git/info/exclude").open("a") as rules:
-        rules.write("\n/mine.log\n/docs/\n")
+        rules.write("\n/mine.log\n/link.log\n/docs/\n")
     mine = kit.work / local
     mine.parent.mkdir(exist_ok=True)
-    mine.write_text("mine")
+    if local == "Link.log":
+        mine.symlink_to("missing")
+    else:
+        mine.write_text("mine")
     before, head = kit.installed(), kit.head()
     new = kit.push(change=add)
-    rc, out, last = kit.update("apply", "--to", new)
-    assert rc == 1 and local in last, out
-    assert mine.read_text() == "mine"
+    for args in (("plan",), ("apply", "--to", new)):
+        rc, out, last = kit.update(*args)
+        assert rc == 1 and local in last, out
+    if local == "Link.log":
+        assert os.readlink(mine) == "missing"
+    else:
+        assert mine.read_text() == "mine"
     assert kit.head() == head and kit.installed() == before
