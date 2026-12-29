@@ -761,10 +761,11 @@ for scenario in underline comment rows whitespace; do
   cp "$T/kit.md" "$md"
   case "$scenario" in
     underline)
-      prefix=$'- List\n---\n\n| Key |\n| --- |\n\n---\ntitle: Example\n---'
-      printf '\nLocal\n-----\n\n%s\n\nNotes\n=====\nBody\n' "$prefix" >>"$md"
+      prefix=$'- List\n---\n\n| Key |\n| --- |'
+      front=$'---\ntitle: Example\n---'
+      printf '\nLocal\n-----\n\n%s\n\n%s\n\nNotes\n=====\nBody\n' "$prefix" "$front" >>"$md"
       add '## Git' 'New rule'
-      printf '%s\n\nNew rule\n\nNotes\n=====\nBody\n' "$prefix" >"$T/local"
+      printf '%s\n\nNew rule\n\n%s\n\nNotes\n=====\nBody\n' "$prefix" "$front" >"$T/local"
       ;;
     comment)
       block=$'Text <!--\n# Hidden\nExample\n---\n-->'
