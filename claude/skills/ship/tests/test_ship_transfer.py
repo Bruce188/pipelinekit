@@ -620,3 +620,23 @@ def test_home_aliases_and_name_boundaries(monkeypatch):
 def test_keep_routes_with_more_segments(text):
     assert ship_private.Hider(names=[]).hide(text) == text
     assert not ship_private.left("changes.md", text.encode())
+
+
+def test_nested_escapes_hide_only_private_text():
+    hider = ship_private.Hider(names=["quux.nimbo"])
+    routes = "GET /home/a/b localhost:8000/home/a/b api.example:80/home/a%25252Fb"
+    text = routes + " quux%25252Enimbo%252520end"
+    assert hider.hide(text) == routes + " ***%252520end"
+
+
+def test_final_scan_sees_nested_escapes():
+    hider = ship_private.Hider(names=["quux.nimbo"])
+    assert ship_private.left("note", b"quux%2525252Enimbo", hider=hider)
+
+
+def test_too_many_escape_layers_stop_export(two):
+    two.cloud.judged()
+    two.cloud.tested(notes="quux%" + "25" * 20 + "2Enimbo")
+    done = two.export(code=1)
+    assert "too many layers of escaping" in done.stdout
+    assert "quux" not in done.stdout

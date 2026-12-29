@@ -17,6 +17,8 @@ import re
 import socket
 from urllib.parse import unquote
 
+from ship_records import Refused
+
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # file:///x is the path /x.
@@ -107,19 +109,24 @@ def spelling(value):
     return "".join(parts)
 
 
-ESCAPE = re.compile(r"(?:%[a-f0-9]{2})+|\\+(?:u([a-f0-9]{4})|x([a-f0-9]{2}))", re.I)
+# Start only at the first backslash so a long unmatched run is scanned once.
+ESCAPE = re.compile(
+    r"(?:%[a-f0-9]{2})+|(?<!\\)\\+(?:u([a-f0-9]{4})|x([a-f0-9]{2}))", re.I
+)
+DECODE_LIMIT = 8
 
 
 def decoded(text):
     """Match escaped spellings without rewriting unrelated escapes."""
-    view, offsets = decode_once(text)
-    if offsets is None:
-        return text, None
-    # Compose both maps so replacements still index the original text.
-    view, inner = decode_once(view)
-    if inner is not None:
-        offsets = [offsets[i] for i in inner]
-    return view, offsets
+    offsets = None
+    for _ in range(DECODE_LIMIT):
+        view, inner = decode_once(text)
+        if inner is None:
+            return text, offsets
+        # Compose each map so replacements still index the original text.
+        offsets = inner if offsets is None else [offsets[i] for i in inner]
+        text = view
+    raise Refused("too many layers of escaping to check for private text")
 
 
 def decode_once(text):
