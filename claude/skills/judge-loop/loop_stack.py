@@ -374,7 +374,7 @@ def check_stack(ctx, stack, size):
     if ctx.branch != top:
         raise refuse(
             f"the top of the stack is {show_branch(top)}, the checkout is on "
-            f"{show_branch(ctx.branch)}",
+            f"{show_branch(ctx.branch, 'this branch')}",
             f"git switch {show_branch(top)}, then the same command",
         )
     chain_heads(ctx, stack, "the same command")

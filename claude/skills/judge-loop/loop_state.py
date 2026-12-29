@@ -1206,9 +1206,17 @@ def check_branch(loop):
     st = loop.st
     if loop.kind == "build" and loop.ctx.branch != st["branch"]:
         mine = show_branch(st["branch"])
-        other = show_branch(loop.ctx.branch) if loop.ctx.branch else "no branch"
+        other = (
+            show_branch(loop.ctx.branch, "this branch")
+            if loop.ctx.branch
+            else "no branch"
+        )
+        target = show_branch(
+            st["branch"],
+            f"the branch named in the branch field of {loop.rel}/state.json",
+        )
         raise Exit(
             2,
             f"Refused: this loop is for {mine}, {other} is checked out. "
-            f"Next: check out {mine}, or loop.py start build here.",
+            f"Next: check out {target}, or loop.py start build here.",
         )

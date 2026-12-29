@@ -133,7 +133,11 @@ def cmd_status(args):
         return 0
     say(f"Loop: {loop.kind} {loop.name} in {loop.rel}/")
     if loop.kind == "build":
-        say(f"Branch: {show_branch(st['branch'])}, base {show_branch(st['base'])}")
+        branch = show_branch(
+            st["branch"],
+            "this branch" if st["branch"] == ctx.branch else "another branch",
+        )
+        say(f"Branch: {branch}, base {show_branch(st['base'])}")
     if st.get("stack"):
         say(f"Stack: {stack_list(st['stack'])}")
     if st["outcome"] == "skip":

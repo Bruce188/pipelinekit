@@ -738,7 +738,7 @@ def no_history(
 ):
     return Exit(
         2,
-        f"Refused: {show_branch(branch) if branch else 'HEAD'} and {show_branch(base)} "
+        f"Refused: {show_branch(branch, 'this branch') if branch else 'HEAD'} and {show_branch(base)} "
         f"share no history. Next: {tail}.",
     )
 
@@ -753,7 +753,7 @@ def on_base(base, starting, stack, has_remote=True):
         if not has_remote:
             # Without a remote the local base branch is the base: work already
             # committed on it would leave the work branch with an empty diff.
-            name = show_branch(base)
+            name = show_branch(base, "<base branch>")
             then = (
                 f"git switch -c <work branch>; with no remote, git branch -f {name} "
                 f"<commit the work began on> when work is committed on {name}; "
@@ -761,7 +761,10 @@ def on_base(base, starting, stack, has_remote=True):
             )
         if starting:
             then += "; for a plan loop, loop.py start plan --name <issue>-<slug>"
-    return Exit(2, f"Refused: {show_branch(base)} is the base branch. Next: {then}.")
+    return Exit(
+        2,
+        f"Refused: {show_branch(base, 'this branch')} is the base branch. Next: {then}.",
+    )
 
 
 def prepare(args, stack=None, starting=False):

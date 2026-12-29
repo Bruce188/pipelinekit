@@ -81,7 +81,10 @@ def release_reason(loop, paths):
     files, branches = gates.project_lines(base_texts(loop))
     for name in (branch, base):
         if name and gates.listed(branches, name):
-            return f"{show_branch(name)} is a release branch of this project"
+            shown = show_branch(
+                name, "this branch" if name == loop.ctx.branch else "another branch"
+            )
+            return f"{shown} is a release branch of this project"
     for path in paths:
         if gates.listed(files, path, names=True):
             return f"{show_path(path)} is a release file of this project"

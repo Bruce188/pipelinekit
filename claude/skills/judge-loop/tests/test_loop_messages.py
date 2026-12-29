@@ -343,3 +343,29 @@ def test_a_remote_at_a_local_path_still_needs_a_pull_request(sb):
     assert run.code == 3 and f"branch {BRANCH}: no pull request" in run.lines, run
     fake_gh(sb, prs=[pr(4)])
     assert sb.run("finish").code == 0
+
+
+def test_hidden_checkout_status(sb):
+    sb.git("checkout", "-qb", "fix/é-ß/x")
+    sb.start_build()
+    name = sb.loopdir().parent.name
+    assert "Branch: this branch, base main" in sb.run("status").lines
+    sb.git("checkout", "-qb", "fix/ø")
+    run = sb.run("status", "--kind", "build", "--name", name)
+    assert "Branch: another branch, base main" in run.lines
+
+
+def test_hidden_checkout_finish(sb):
+    sb.git("checkout", "-qb", "fix/é-ß/x")
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    name = sb.loopdir().parent.name
+    sb.git("checkout", "-qb", "fix/ø")
+    run = sb.run("finish", "--kind", "build", "--name", name)
+    assert run.code == 2
+    assert "another branch, this branch is checked out" in run.last
+    assert (
+        f"check out the branch named in the branch field of docs/loops/{name}/build/state.json"
+        in run.last
+    )
+    assert "é" not in run.out and "ø" not in run.out
