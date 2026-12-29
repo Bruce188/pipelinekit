@@ -849,3 +849,24 @@ def test_export_budget(two, monkeypatch, limit):
     assert "zorbel" not in done.stdout
     assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"] == "[withheld]"
     two.bring()
+
+
+def test_repeated_and_hostile_exports(two):
+    two.cloud.env["LOGNAME"] = "zorbel.vim"
+    two.cloud.judged()
+    folder = two.cloud.state_file.parent
+    size = 2**20
+    unit = r"{\"path\":\"src\/a\/b.py\",\"line\":202,\"ok\":\"a\nb\"}" + "\n"
+    json_lines = (unit * (size // len(unit) + 1))[:size]
+    escapes = "%41" * (size // 3)
+    noise = "".join(random.Random(518015).choices("%&#\\0123456789", k=size - 11))
+    (folder / "changes.md").write_text(json_lines)
+    (folder / "questions.md").write_text(escapes)
+    (folder / "followups.md").write_text(noise + " zorbel.vim")
+    done = two.export()
+    files = two.files()
+    assert files["changes.md"] == json_lines.strip()
+    assert files["questions.md"] == escapes
+    assert files["followups.md"] == "[withheld]"
+    assert "followups.md line 1: invalid character reference" in done.stdout
+    assert "zorbel" not in done.stdout

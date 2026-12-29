@@ -591,6 +591,18 @@ class Hider:
 
     def local_names(self, view, spans, choices):
         """Advance possible name positions together, merging equal states."""
+        # Most quoted logs contain thousands of short escapes but lack
+        # letters required by every login. Include all local spellings in
+        # the check. Non-ASCII symbols may still compose into new letters.
+        if view.isascii():
+            letters = set(view.lower())
+            for options in set(choices.values()):
+                for option in options:
+                    letters.update(option.lower())
+            if all(c.isascii() for c in letters) and not any(
+                letters.issuperset(word) for word in self.required
+            ):
+                return
         # Keep each choice in one slot during canonicalization. The source
         # map distinguishes those slots from literal underscores.
         symbols = list(view)

@@ -43,7 +43,7 @@ def options_for(hit, word, escape, expansion):
             if part:
                 options.add(next(expansion(part))[0] + hit[0][cut:])
     if options - {word}:
-        return options | {word}
+        return frozenset(options | {word})
 
 
 def reduce_text(text, escape, marker, expansion, limit):
