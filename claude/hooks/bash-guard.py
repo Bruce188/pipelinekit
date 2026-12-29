@@ -239,7 +239,7 @@ def _match_one(path: str, pat: str) -> bool:
     """gitignore-style match of a repo-relative path against one pattern."""
     dir_only = pat.endswith("/")
     pat = pat.rstrip("/")
-    parts = path.split("/")
+    parts = path.rstrip("/").split("/")
     if pat.startswith("**/"):
         pat, anchored = pat[3:], False
     else:
@@ -250,8 +250,8 @@ def _match_one(path: str, pat: str) -> bool:
     for i in starts:
         # The pattern may match the path or any parent directory of it.
         for k in range(i + width, len(parts) + 1):
-            if dir_only and k == len(parts):
-                break  # dir pattern: something must live under the match
+            if dir_only and k == len(parts) and not path.endswith("/"):
+                break
             if fnmatch.fnmatchcase("/".join(parts[i:k]), pat):
                 return True
             if not anchored:
@@ -292,22 +292,23 @@ def staged_paths() -> list[str]:
     hook the index the commit is made from (GIT_INDEX_FILE), so `commit -a`
     and `commit <paths>` are covered."""
     p = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "-z", "--no-renames"]
-        + ["--diff-filter=d"],
+        ["git", "diff", "--cached", "--raw", "-z", "--no-renames"]
+        + ["--diff-filter=d", "--ignore-submodules=none"],
         capture_output=True,
         timeout=60,
         check=True,
     )
-    return [os.fsdecode(n) for n in p.stdout.split(b"\0") if n]
+    fields = iter(p.stdout.split(b"\0"))
+    return [
+        os.fsdecode(next(fields)) + ("/" if meta.split()[1] == b"160000" else "")
+        for meta in fields
+        if meta
+    ]
 
 
 def pre_commit(hook: str = "pre-commit") -> int:
-    """`bash-guard.py pre-commit`: refuse a commit that adds or changes a path
-    on the never-stage list, however it was staged. `bash-guard.py
-    pre-merge-commit` does the same for a merge git made without conflicts,
-    which skips pre-commit; the index then holds the merge. Exit 0 = nothing
-    listed is staged, 3 = refused; anything else means the paths were not
-    checked, and the hook lets the commit or merge through with a warning."""
+    """Check the commit or clean merge index. Exit 3 refuses the commit,
+    0 allows it, and other exits let it through with a warning."""
     with contextlib.suppress(AttributeError):  # None: no stream
         sys.stderr.reconfigure(errors="backslashreplace")
     merge = hook == "pre-merge-commit"
@@ -315,7 +316,9 @@ def pre_commit(hook: str = "pre-commit") -> int:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
         hits = [
-            (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
+            (p.rstrip("/"), pat)
+            for p in staged_paths()
+            if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         say(f"{hook}: {str(exc).removesuffix(DENY)}")
@@ -630,8 +633,8 @@ def repo_rel(cwd: str, path: str) -> str:
     if rc == 0 and top.strip():
         rel = os.path.relpath(absp, top.strip())
         if not rel.startswith(".."):
-            return rel
-    return path
+            path = rel
+    return path + "/" if os.path.isdir(absp) and not os.path.islink(absp) else path
 
 
 def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:

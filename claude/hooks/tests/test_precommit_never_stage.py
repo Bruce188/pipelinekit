@@ -499,3 +499,31 @@ def test_merge_hook_directory_link(repo, case):
     p = repo.git("hook", "run", hook.name)
     assert (repo.root / "ran").exists() == (case == "clean")
     assert ("is not run" in p.stderr) == (case != "clean")
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit", "add"])
+def test_gitlink_directory_pattern(tmp_path, hook):
+    kit = copied_kit(tmp_path)
+    (kit / "config").mkdir()
+    (kit / "config" / "never-stage.txt").write_text("docs/loops/\n")
+    repo = make_repo(tmp_path, kit)
+    repo.unchecked("base")
+    path = "docs/loops"
+    if hook == "add":
+        (repo.root / path).mkdir(parents=True)
+        p = subprocess.run(
+            ["python3", str(kit / "hooks" / "bash-guard.py"), "git"],
+            cwd=repo.root,
+            env=dict(repo.env, CLAUDE_HOME=str(kit)),
+            input=json.dumps({"tool_input": {"command": f"git add {path}"}}),
+            capture_output=True,
+            text=True,
+        )
+        assert "[git.never-stage]" in p.stderr
+    else:
+        sha = repo.git("rev-parse", "HEAD").stdout.strip()
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{sha},{path}")
+        assert "160000" in repo.git("ls-files", "-s").stdout
+        p = repo.git("hook", "run", hook)
+        assert RULE in p.stderr
+    assert p.returncode != 0 and "docs/loops/" in p.stderr
