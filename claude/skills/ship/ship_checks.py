@@ -203,53 +203,121 @@ COVERS = re.compile(
     re.I,
 )
 FENCE = re.compile(r"(`{3,})(?!`)[^`]*|(~{3,}).*")
-HTML_START = re.compile(r"<(pre|script|style|textarea)(?=\s|>|$)", re.I)
+# CommonMark HTML blocks 1–5 have explicit terminators. Types 6 and 7
+# consume everything up to the next blank line, even apparent fences.
+BLANK = re.compile("^$")
+TAG_NAMES = """
+    address article aside base basefont blockquote body caption center col colgroup
+    dd details dialog dir div dl dt fieldset figcaption figure footer form frame
+    frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu
+    menuitem nav noframes ol optgroup option p param search section summary table
+    tbody td tfoot th thead title tr track ul
+"""
+BLOCK_TAGS = frozenset(TAG_NAMES.split())
+TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)(?= |/?>|$)")
+COMPLETE_TAG = re.compile(
+    r"""(?:</[a-zA-Z][\w-]* *>|<[a-zA-Z][\w-]*"""
+    r"""(?: +[a-zA-Z_:][\w.:-]*(?: *= *(?:"[^"]*"|'[^']*'|[^ "'=<>`]+))?)* */?>) *""",
+    re.ASCII,
+)
+RAW_TAG = r"(?:pre|script|style|textarea)"
+HTML_BLOCKS = (
+    (
+        re.compile(r"<" + RAW_TAG + r"(?= |>|$)", re.I | re.ASCII),
+        re.compile(r"</" + RAW_TAG + ">", re.I | re.ASCII),
+    ),
+    (re.compile(r"<!--"), re.compile(r"-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile(r"<![a-zA-Z]"), re.compile(r">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+)
+THEMATIC = re.compile(r"(?:(?:- *){3,}|(?:_ *){3,}|(?:\* *){3,})$")
+HEADING = re.compile(r"#{1,6}(?: |$)")
+UNDERLINE = re.compile(r" {0,3}(?:=+|-+) *$")
 LOOKS_LIKE_COVERS = re.compile(
     r"^[\W\d_]*?(?:<[^>\n]+>\s*)?covers(?:\*\*|__)?\s*:", re.I
 )
 
 
-def block_end(content):
+def block_end(content, paragraph):
     """Recognize openers only at the content edge of a Markdown container."""
     if fence := FENCE.fullmatch(content):
         mark = fence[1] or fence[2]
         return "code fence", re.compile(rf"^ {{0,3}}{mark}{mark[0]}* *$")
-    if html := HTML_START.match(content):
-        return "HTML block", re.compile(r"</" + html[1] + r"\s*>", re.I)
-    if content.startswith("<![CDATA["):
-        return "HTML block", re.compile(r"\]\]>")
-    if content.startswith("<?"):
-        return "HTML block", re.compile(r"\?>")
-    if content.startswith("<!--"):
-        return "HTML comment", re.compile(r"-->(?!.*<!--)")
+    if content.startswith("<"):
+        for start, stop in HTML_BLOCKS:
+            if start.match(content):
+                kind = "HTML comment" if content.startswith("<!--") else "HTML block"
+                return kind, stop
+        tag = TAG.match(content)
+        if (tag and tag[1].lower() in BLOCK_TAGS) or (
+            not paragraph and COMPLETE_TAG.fullmatch(content)
+        ):
+            return "HTML block", BLANK
     return "", None
 
 
-def coverage_lines(body):
+def interrupts_paragraph(text):
+    return (
+        text.startswith(">")
+        or re.match(r"(?:[-+*]|0*1[.)]) +\S", text)
+        or block_end(text, True)[0]
+        or HEADING.match(text)
+        or THEMATIC.match(text)
+    )
+
+
+def block_lines(lines):
     """Keep the original lines for diagnostics, even inside hidden blocks."""
-    boundary = True
+    ambiguous_comment = False
+    paragraph = False
     columns = [0]  # Absolute content column of each enclosing list item.
     end = None
     block = ""
     uncertain = None
-    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    separated = True
+    quoted_paragraph = False
+    empty_item = False
     for number, raw in enumerate(lines, 1):
         line = raw.expandtabs(4)
         text = line.lstrip(" ")
         if not text:
-            boundary = True
+            if empty_item:
+                columns.pop()
+                empty_item = False
+            if end is BLANK:
+                end = None
+            paragraph = False
+            separated = True
+            quoted_paragraph = False
+            yield number, raw, "", ""
             continue
 
+        empty_item = False
         indent = len(line) - len(text)
         # A dedent ends the container AND its leaf block. Reprocess the
         # whole line in the parent, where even a bare fence is an opener.
-        while indent < columns[-1]:
+        # A lazy continuation of a list paragraph keeps the item's column
+        # for subsequent lines. Block openers interrupt the paragraph.
+        lazy = (
+            paragraph
+            and indent < columns[-1]
+            and not interrupts_paragraph(text)
+            and not LIST_MARKER.match(text + " ")
+        )
+        while not lazy and indent < columns[-1]:
             if end and block == "code fence":
                 uncertain = columns[-1]
+            paragraph = False
             columns.pop()
             end = None
 
+        if quoted_paragraph and (
+            LIST_MARKER.match(text + " ") or interrupts_paragraph(text)
+        ):
+            paragraph = quoted_paragraph = False
         label = text
+        continuing = paragraph
         reason = ""
         if end:
             reason = block
@@ -257,8 +325,19 @@ def coverage_lines(body):
                 end = None
         else:
             while indent - columns[-1] < 4:
-                marker = LIST_MARKER.match(label)
-                if not marker:
+                if THEMATIC.match(label):
+                    break
+                # An empty item has one virtual padding space. A second
+                # blank line ends it before any indented content can join.
+                marker = LIST_MARKER.match(label + " ")
+                if not marker or (paragraph and not interrupts_paragraph(label)):
+                    break
+                paragraph = continuing = False
+                uncertain = None
+                if marker.end() > len(label):
+                    columns.append(indent + len(label.rstrip()) + 1)
+                    empty_item = True
+                    label = ""
                     break
                 padding = len(marker[1])
                 indent += marker.end()
@@ -268,8 +347,11 @@ def coverage_lines(body):
                 reason = "indented code"
             elif label.startswith(">"):
                 reason = "quote"
+                uncertain = None
+            elif HEADING.match(label) or THEMATIC.match(label):
+                reason = "heading or thematic break"
             else:
-                block, end = block_end(label)
+                block, end = block_end(label, paragraph)
                 reason = block
                 if end and block != "code fence" and end.search(label):
                     end = None
@@ -277,8 +359,47 @@ def coverage_lines(body):
                     uncertain = None
                 elif uncertain is not None and indent >= uncertain:
                     reason = "ambiguous indentation after unclosed list fence"
-                elif boundary:
+                elif separated:
                     uncertain = None
+        # Indented lines continue existing paragraphs, but the coverage
+        # syntax still requires an unindented declaration in that container.
+        paragraph = bool(label) and (
+            not reason or (continuing and reason == "indented code")
+        )
+        # A complete tag (type 7) cannot interrupt a lazy continuation
+        # of a quoted paragraph either.
+        if reason == "quote":
+            quoted = label[1:].lstrip(" ")
+            paragraph = bool(quoted and not block_end(quoted, False)[0])
+            quoted_paragraph = paragraph
+        elif quoted_paragraph:
+            reason = "quote"
+        separated = False
+        # A second comment opener after a terminator on the same line
+        # leaves author intent unclear. Keep tracking real blocks meanwhile.
+        if ambiguous_comment or reason == "HTML comment":
+            if "-->" in line:
+                ambiguous_comment = "<!--" in line.rsplit("-->", 1)[1]
+            if ambiguous_comment and not reason:
+                reason = "ambiguous HTML comment"
+        if continuing and UNDERLINE.fullmatch(line, columns[-1]):
+            paragraph = False
+        if not reason and number < len(lines):
+            following = lines[number].expandtabs(4)
+            if UNDERLINE.fullmatch(following, columns[-1]):
+                reason = "setext heading"
+        yield number, raw, label, reason
+
+
+def coverage_lines(body):
+    """Apply the declaration boundary rule only to ordinary paragraph text."""
+    boundary = True
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for number, raw, label, reason in block_lines(lines):
+        text = raw.strip(" \t")
+        if not text:
+            boundary = True
+            continue
         if not reason and not boundary:
             reason = "missing block break"
         match = COVERS.fullmatch(label.strip())
@@ -288,7 +409,7 @@ def coverage_lines(body):
             and label.rstrip().endswith(label[:2])
         ):
             match = COVERS.fullmatch(label.rstrip()[2:-2])
-        if match or LOOKS_LIKE_COVERS.search(line):
+        if match or LOOKS_LIKE_COVERS.search(raw):
             yield number, raw, match, reason
         # A standalone issue declaration can introduce a coverage block.
         boundary = not reason and (
