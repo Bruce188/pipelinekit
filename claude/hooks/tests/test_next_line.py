@@ -846,8 +846,12 @@ def test_a_secret_in_the_history_of_a_resolved_merge_says_what_abort_drops(repo)
 
 
 def test_a_scan_that_cannot_be_prepared_does_not_blame_gitleaks(repo, tmp_path):
+    # A missing TMPDIR is not enough: macOS then makes the folder elsewhere.
+    stub = tmp_path / "stub/mktemp"
+    stub.write_text("#!/bin/sh\necho 'mktemp: no space left' >&2\nexit 1\n")
+    stub.chmod(0o755)
     repo.side()
-    p = repo.merge(TMPDIR=str(tmp_path / "gone"))
+    p = repo.merge()
     ends_with_next(
         p.stderr,
         "pre-commit.scan-not-prepared",
@@ -858,10 +862,7 @@ def test_a_scan_that_cannot_be_prepared_does_not_blame_gitleaks(repo, tmp_path):
     event = json.loads((tmp_path / "state/events.jsonl").read_text().splitlines()[-1])
     assert (event["kind"], event["rule"]) == ("error", "pre-commit.scan-not-prepared")
     assert "could not be prepared" in event["reason"]
-    p = repo.git(
-        "commit", "-qm", "feat: x", TMPDIR=str(tmp_path / "gone"),
-        PIPELINEKIT_ALLOW_SECRET="1",
-    )  # fmt: skip
+    p = repo.git("commit", "-qm", "feat: x", PIPELINEKIT_ALLOW_SECRET="1")
     assert p.returncode == 0 and "through unscanned" in p.stderr, p.stderr
 
 
