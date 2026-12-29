@@ -405,6 +405,11 @@ class ReactionClock:
     def __exit__(self, *exc):
         self.page.clock.resume()
 
+    def native(self, condition):
+        # Allow native scrolling, intersection delivery, clipboard and CSS
+        # frames to finish, without granting any widget timer extra time.
+        self.page.wait_for_function(condition)
+
     def expect(self, condition, arg=None, *, budget=0, step=None):
         remaining = budget
         while not self.page.evaluate(condition, arg):
@@ -431,11 +436,14 @@ def check_tabs(page, settle):
     assert "pkit-cmp-tab" in focused, (
         f"focus lost after activating a tab (now on {focused!r})"
     )
-    page.keyboard.press("ArrowRight")
-    assert "Functions" in right.inner_text(), "ArrowRight did not move to the next tab"
-    settle("""() => document.activeElement.dataset.key === 'fn'
+    selected = """() => document.activeElement.dataset.key === 'fn'
         && document.querySelector('.pkit-cmp-tab[aria-selected="true"]')
-            .innerText.trim().endsWith('Functions')""")
+            .innerText.trim().endsWith('Functions')"""
+    with ReactionClock(page) as clock:
+        page.keyboard.press("ArrowRight")
+        assert "Functions" in right.inner_text(), "ArrowRight did not move to next tab"
+        clock.expect(selected)
+    settle(selected)
     assert (
         page.locator('.pkit-cmp-tab[aria-selected="true"]')
         .inner_text()
@@ -580,7 +588,7 @@ def check_terminal(page, settle):
         t.scroll_into_view_if_needed()
         # Let Chromium deliver the intersection, however busy the host is.
         # Only then advance timers belonging to the auto-play response.
-        page.wait_for_function("""() => new Promise(resolve => {
+        clock.native("""() => new Promise(resolve => {
             const io = new IntersectionObserver(entries => {
                 if (entries.some(e => e.isIntersecting)) {
                     io.disconnect();
@@ -659,16 +667,23 @@ def check_cheatsheet(page, settle):
     c = page.locator(".pkit-cmd")
     assert c.locator("tbody tr").count() == 4
     assert c.locator("[data-cmd-count]").inner_text() == "4 / 4"
-    c.locator(".pkit-cmd-filter").fill("rollback")
-    page.wait_for_function(
-        "document.querySelector('[data-cmd-count]').textContent === '1 / 4'"
-    )
-    assert c.locator("tbody tr:visible").count() == 1
-    assert "rollback" in c.locator("tbody tr:visible").inner_text()
-    c.locator(".pkit-cmd-filter").fill("zzzz")
-    c.locator("[data-cmd-empty]").wait_for(state="visible")
-    c.locator(".pkit-cmd-filter").fill("")
-    settle("document.querySelector('[data-cmd-count]').textContent === '4 / 4'")
+    count = "n => document.querySelector('[data-cmd-count]').textContent === n + ' / 4'"
+    field = c.locator(".pkit-cmd-filter")
+    with ReactionClock(page) as clock:
+        field.fill("rollback")
+        clock.expect(count, 1, budget=5000, step=120)
+        assert c.locator("tbody tr:visible").count() == 1
+        assert "rollback" in c.locator("tbody tr:visible").inner_text()
+        field.fill("zzzz")
+        clock.expect(
+            "document.querySelector('[data-cmd-empty]').offsetHeight > 0",
+            budget=5000,
+            step=120,
+        )
+        assert c.locator("[data-cmd-empty]").is_visible()
+        field.fill("")
+        clock.expect(count, 4, budget=5000, step=120)
+    settle(count, 4)
     assert c.locator("table").get_attribute("aria-label") == "deployctl commands"
 
 
@@ -728,11 +743,11 @@ def check_playground(page, settle):
     assert "active" in pg.locator(".pkit-p2-preset", has_text="prod").get_attribute(
         "class"
     )
-    left.fill("env = 'mine'")
-    settle(
-        "text => document.querySelector('[data-p2-left]').value === text",
-        "env = 'mine'",
-    )
+    edited = "text => document.querySelector('[data-p2-left]').value === text"
+    with ReactionClock(page) as clock:
+        left.fill("env = 'mine'")
+        clock.expect(edited, "env = 'mine'")
+    settle(edited, "env = 'mine'")
 
 
 def heading_near_top(hid):
@@ -746,58 +761,67 @@ def heading_near_top(hid):
 def check_tutorial_cards(page, settle):
     cards = page.locator(".pkit-tc-card")
     assert cards.count() == 2
-    cards.nth(1).click()
-    page.wait_for_function("location.hash === '#command-reference'")
-    page.wait_for_function(heading_near_top("command-reference"))
-    cards.nth(0).scroll_into_view_if_needed()
-    cards.nth(0).focus()
-    page.keyboard.press("Enter")
+    with ReactionClock(page) as clock:
+        cards.nth(1).click()
+        clock.native("location.hash === '#command-reference'")
+        clock.native(heading_near_top("command-reference"))
+        cards.nth(0).scroll_into_view_if_needed()
+        cards.nth(0).focus()
+        page.keyboard.press("Enter")
+        clock.native("location.hash === '#rolling-back'")
     settle("location.hash === '#rolling-back'")
 
 
 def check_diagram(page, settle):
     d = page.locator(".pkit-arch-diagram")
     assert d.locator(".pkit-ad-layer").count() == 3
-    d.locator(".pkit-ad-layer-btn", has_text="API").click()
-    dimmed = d.locator(".pkit-ad-layer.dimmed")
-    assert dimmed.count() == 2
-    page.wait_for_function(
-        "parseFloat(getComputedStyle("
-        "document.querySelector('.pkit-ad-layer.dimmed')).opacity) < 0.6"
-    )
-    d.locator(".pkit-ad-layer-btn", has_text="All").click()
-    assert dimmed.count() == 0
-    tip_opacity = (
-        "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[2]).opacity"
-    )
-    page.wait_for_function(f"{tip_opacity} === '0'")
-    d.locator(".pkit-ad-chip", has_text="gateway").hover()
-    page.wait_for_function(f"{tip_opacity} === '1'")
-    page.mouse.move(0, 0)
-    d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
-    settle(
-        "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
-        " === '1'"
-    )
+    with ReactionClock(page) as clock:
+        d.locator(".pkit-ad-layer-btn", has_text="API").click()
+        dimmed = d.locator(".pkit-ad-layer.dimmed")
+        assert dimmed.count() == 2
+        clock.native(
+            "parseFloat(getComputedStyle("
+            "document.querySelector('.pkit-ad-layer.dimmed')).opacity) < 0.6"
+        )
+        d.locator(".pkit-ad-layer-btn", has_text="All").click()
+        assert dimmed.count() == 0
+        tip_opacity = (
+            "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[2]).opacity"
+        )
+        clock.native(f"{tip_opacity} === '0'")
+        d.locator(".pkit-ad-chip", has_text="gateway").hover()
+        clock.native(f"{tip_opacity} === '1'")
+        page.mouse.move(0, 0)
+        d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
+        focused = (
+            "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
+            " === '1'"
+        )
+        clock.native(focused)
+    settle(focused)
 
 
 def check_toc(page, settle):
     link = page.locator('.toc a[href="#command-reference"]')
-    link.click()
-    page.wait_for_function("location.hash === '#command-reference'")
-    page.wait_for_function(heading_near_top("command-reference"))
-    page.wait_for_function(
-        "document.querySelector('.toc a.active')"
-        " && document.querySelector('.toc a.active')"
-        ".getAttribute('href') === '#command-reference'",
-    )
-    page.locator('.toc a[href="#architecture"]').click()
-    page.wait_for_function(
-        "document.querySelector('.toc a.active').getAttribute('href')"
-        " === '#architecture'",
-    )
-    # Heading permalink
-    page.locator("#rolling-back a.anchor").click()
+    with ReactionClock(page) as clock:
+        link.click()
+        clock.native("location.hash === '#command-reference'")
+        clock.native(heading_near_top("command-reference"))
+        # Both scrollspy updates originally had 3 s. The observer should
+        # run on native intersection delivery with zero timer delay.
+        clock.native(
+            "document.querySelector('.toc a.active')"
+            " && document.querySelector('.toc a.active')"
+            ".getAttribute('href') === '#command-reference'",
+        )
+        page.locator('.toc a[href="#architecture"]').click()
+        clock.native(
+            "document.querySelector('.toc a.active').getAttribute('href')"
+            " === '#architecture'",
+        )
+        # Heading permalink
+        page.locator("#rolling-back a.anchor").click()
+        clock.native("location.hash === '#rolling-back'")
     settle("location.hash === '#rolling-back'")
 
 
@@ -805,10 +829,12 @@ def check_mobile_toc(page, settle):
     page.set_viewport_size({"width": 600, "height": 800})
     toc = page.locator("#toc")
     assert not toc.is_visible()
-    page.locator("#toc-toggle").click()
-    assert toc.is_visible()
-    toc.locator('a[href="#appendix"]').click()
-    assert not toc.is_visible()
+    with ReactionClock(page) as clock:
+        page.locator("#toc-toggle").click()
+        assert toc.is_visible()
+        toc.locator('a[href="#appendix"]').click()
+        assert not toc.is_visible()
+        clock.native("location.hash === '#appendix'")
     settle("location.hash === '#appendix'")
 
 
@@ -849,7 +875,11 @@ def check_copy_code(page, settle):
     pre = page.locator("#page-content pre", has_text="deployctl rollback")
     pre.hover()
     btn = pre.locator(".copy-btn")
-    btn.click()
+    with ReactionClock(page) as clock:
+        btn.click()
+        clock.native(
+            "document.querySelector('#page-content pre .copy-btn.copied') !== null"
+        )
     settle("document.querySelector('#page-content pre .copy-btn.copied') !== null")
     assert "Copied" in btn.inner_text()
     clip = page.evaluate("navigator.clipboard.readText()")
@@ -866,9 +896,11 @@ def check_sortable_table(page, settle):
         return [c.strip() for c in cells]
 
     assert first_col() == ["--env", "--dry-run", "--apply"]
-    table.locator("th", has_text="Flag").click()
-    assert first_col() == ["--apply", "--dry-run", "--env"]
-    table.locator("th", has_text="Flag").click()
+    with ReactionClock(page):
+        table.locator("th", has_text="Flag").click()
+        assert first_col() == ["--apply", "--dry-run", "--env"]
+        table.locator("th", has_text="Flag").click()
+        assert first_col() == ["--env", "--dry-run", "--apply"]
     settle(
         """table => [...table.querySelectorAll('tbody tr td:first-child')]
         .map(c => c.innerText.trim()).join(',') === '--env,--dry-run,--apply'""",
@@ -884,24 +916,32 @@ def check_page_search(page, settle):
     assert page.evaluate("document.activeElement.id") == "page-search", (
         "/ did not focus the filter"
     )
-    page.keyboard.type("rollback")
-    page.wait_for_function(
-        "document.querySelectorAll('#page-content .search-hit').length > 0"
-    )
-    assert content.text_content() == before, "highlighting changed the page text"
-    assert page.locator(".search-hit").first.inner_text().lower() == "rollback"
-    assert (
-        page.locator(
-            "#page-content table:not(.pkit-cmd-table) tbody tr:visible"
-        ).count()
-        == 0
-    )  # flag table has no hit
-    page.keyboard.press("Escape")
-    page.wait_for_function(
-        "document.querySelectorAll('#page-content .search-hit').length === 0"
-    )
-    assert content.text_content() == before
-    page.locator("#page-search").fill("qqqxyz")
+    with ReactionClock(page) as clock:
+        page.keyboard.type("rollback")
+        clock.expect(
+            "document.querySelectorAll('#page-content .search-hit').length > 0",
+            budget=5000,
+            step=80,
+        )
+        assert content.text_content() == before, "highlighting changed the page text"
+        assert page.locator(".search-hit").first.inner_text().lower() == "rollback"
+        assert (
+            page.locator(
+                "#page-content table:not(.pkit-cmd-table) tbody tr:visible"
+            ).count()
+            == 0
+        )  # flag table has no hit
+        page.keyboard.press("Escape")
+        clock.expect(
+            "document.querySelectorAll('#page-content .search-hit').length === 0"
+        )
+        assert content.text_content() == before
+        page.locator("#page-search").fill("qqqxyz")
+        clock.expect(
+            "document.querySelector('#no-results').offsetHeight > 0",
+            budget=5000,
+            step=80,
+        )
     settle(
         "() => document.querySelector('#no-results').getBoundingClientRect().height > 0"
     )
@@ -919,22 +959,35 @@ def check_details_and_callout(page, settle):
     assert "[TIP]" not in callout.inner_text()
     link = callout.locator('a[href="#command-reference"]')
     assert link.count() == 1, "callout lost its inline link"
-    link.click()
+    with ReactionClock(page) as clock:
+        link.click()
+        clock.native("location.hash === '#command-reference'")
     settle("location.hash === '#command-reference'")
+
+
+def search_hit(page, clock, query, title):
+    page.locator("#docs-search").fill(query)
+    clock.expect(
+        """title => [...document.querySelectorAll('#docs-search-results a')]
+        .some(link => link.innerText.includes(title) && link.offsetHeight)""",
+        title,
+        budget=3000,
+        step=60,
+    )
+    hit = page.locator("#docs-search-results a", has_text=title)
+    assert hit.is_visible()
+    return hit
 
 
 def check_search_widget(page, settle):
     """index.html (batch mode): cross-page search over search.json."""
-    inp = page.locator("#docs-search")
-    inp.fill("rollback")
-    hit = page.locator("#docs-search-results a", has_text="Deployment reference")
-    hit.wait_for()
-    inp.fill("project")
-    page.locator("#docs-search-results a", has_text="Project docs").wait_for()
-    inp.fill("roll")  # prefix match
-    hit.wait_for()
-    hit.click()
-    page.wait_for_url("**/widgets.html")
+    with ReactionClock(page) as clock:
+        search_hit(page, clock, "rollback", "Deployment reference")
+        search_hit(page, clock, "project", "Project docs")
+        hit = search_hit(page, clock, "roll", "Deployment reference")
+        hit.click()
+        page.wait_for_url("**/widgets.html")
+        assert page.locator(".page-header h1").inner_text() == "Deployment reference"
     settle(
         "() => document.querySelector('.page-header h1')"
         ".innerText === 'Deployment reference'"
@@ -943,10 +996,10 @@ def check_search_widget(page, settle):
 
 def check_search_widget_single(page, settle):
     """widgets.html (single-page render next to search.json) can search too."""
-    page.locator("#docs-search").fill("project")
+    with ReactionClock(page) as clock:
+        search_hit(page, clock, "project", "Project docs")
     settle("""() => [...document.querySelectorAll('#docs-search-results a')]
         .some(link => link.innerText.includes('Project docs') && link.offsetHeight)""")
-    page.locator("#docs-search-results a", has_text="Project docs").wait_for()
 
 
 CHECKS = [
