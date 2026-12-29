@@ -7,6 +7,8 @@
 #     ../hooks/bash-guard.py): a commit that adds or changes a listed path is
 #     refused, however it was staged. A check that fails warns and lets the
 #     commit through.
+#   - With MERGE_HEAD, also scan incoming commits on no remote. Use HEAD's
+#     scan rules unless the merged file matches an origin base.
 #   - gitleaks missing: warn and allow.
 #   - PIPELINEKIT_ALLOW_SECRET=1: let one commit through a finding or a failed
 #     scan (humans only; the Claude bash-guard hook refuses that assignment).
@@ -100,6 +102,119 @@ plain_scan() (
   gitleaks "$@"
 )
 
+# Git supplies GITHEAD_<oid> for each merge parent before writing MERGE_HEAD.
+merge_changes() (
+  local hook=$1 sub=$2 history=git tmp name oid first
+  local heads=()
+  if [ "${hook}" = pre-merge-commit ]; then
+    for name in "${!GITHEAD_@}"; do
+      heads+=("${name#GITHEAD_}")
+    done
+  else
+    while read -r oid; do heads+=("${oid}"); done < "$(git rev-parse --git-path MERGE_HEAD)"
+  fi
+  for oid in ${heads[@]+"${heads[@]}"}; do
+    if ! [[ ${oid} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+      heads=()
+      break
+    fi
+  done
+  if [ "${#heads[@]}" = 0 ] || ! first=$(git rev-list -1 "${heads[@]}" --not HEAD --remotes --); then
+    echo "${hook}: warning: cannot identify incoming commits, scanning only staged changes" >&2
+    heads=()
+    first=
+  fi
+  tmp=$(mktemp -d) || return 1
+  tmp=$(realpath "${tmp}") || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  # gitleaks also loads .gitleaksignore from its source directory. Run it
+  # outside the merge, pointing git at the original worktree and index.
+  GIT_DIR=$(git rev-parse --absolute-git-dir) || return 1
+  GIT_WORK_TREE=$(git rev-parse --show-toplevel) || return 1
+  GIT_INDEX_FILE=$(git rev-parse --path-format=absolute --git-path index) || return 1
+  export GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  case ${GITLEAKS_CONFIG:-} in
+    ""|/*) ;;
+    *) export GITLEAKS_CONFIG="${PWD}/${GITLEAKS_CONFIG}" ;;
+  esac
+  if git rev-parse --verify -q HEAD >/dev/null; then
+    for name in .gitleaks.toml .gitleaksignore; do
+      if [ "${name}" = .gitleaks.toml ] && [ -n "${GITLEAKS_CONFIG:-}" ]; then continue; fi
+      oid=$(git ls-tree HEAD -- "${name}") || return 1
+      if [[ ${oid} = 100* ]]; then
+        git cat-file blob "HEAD:${name}" > "${tmp}/${name}" || return 1
+      fi
+    done
+  fi
+  # Only an unchanged regular blob from an origin base can replace HEAD's.
+  if [ -n "$(git ls-files -- .gitleaks.toml .gitleaksignore)" ]; then
+    python3 -IB - "$(dirname "$(realpath "$0")")/../hooks" "${tmp}" ${heads[@]+"${heads[@]}"} <<'PYTHON' || return 1
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import filesize as fs
+
+folder, *heads = sys.argv[2:]
+names = [".gitleaksignore"]
+if not os.environ.get("GITLEAKS_CONFIG"):
+    names.append(".gitleaks.toml")
+files = {}
+for entry in fs.git("ls-files", "-s", "--", *names).decode().splitlines():
+    mode, blob, _, name = entry.split(maxsplit=3)
+    if name in names and mode in fs.REGULAR:
+        files[name] = blob
+parents = {h: fs.parent_blobs(h, names) for h in heads}
+for name in fs.from_base(files, parents):
+    Path(folder, name).write_bytes(fs.git("cat-file", "blob", files[name]))
+PYTHON
+  fi
+  cd "${tmp}" || return 1
+  set -- --redact --no-banner --exit-code 3 -v --log-level warn
+  if ! git diff --cached --quiet; then
+    plain_scan "${sub}" --staged "$@" || return $?
+  fi
+  [ -n "${first}" ] || return 0
+  [ "${sub}" = protect ] && history=detect
+  plain_scan "${history}" --log-opts="${heads[*]} --not HEAD --remotes" "$@"
+)
+
+merge_scan() {
+  local hook=$1
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "${hook}: warning: gitleaks not installed, merged changes NOT scanned for secrets (https://github.com/gitleaks/gitleaks)" >&2
+    return 0
+  fi
+  local ver sub=git rc=0
+  ver=$(gitleaks version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)
+  if [ -n "${ver}" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
+    sub=protect
+  fi
+  merge_changes "${hook}" "${sub}" >&2 || rc=$?
+  [ "${rc}" = 0 ] && return 0
+  if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
+    # The override is used, and logged, only when the scan would refuse.
+    if [ "${rc}" = 3 ]; then
+      echo "${hook}: PIPELINEKIT_ALLOW_SECRET=1 lets this merge through with the secret(s) gitleaks found above." >&2
+      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a merge through a secret finding"
+    else
+      echo "${hook}: gitleaks ${sub} failed (exit ${rc}); PIPELINEKIT_ALLOW_SECRET=1 lets this merge through unscanned." >&2
+      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a merge through a failed secret scan (exit ${rc})"
+    fi
+    return 0
+  fi
+  case ${rc} in
+    3) echo "${hook}: gitleaks found secret(s) in the changes this merge brings in (values redacted above); the merge is not recorded. PIPELINEKIT_ALLOW_SECRET=1 overrides one merge. [pre-commit.secret]" >&2
+       echo "Next: git merge --abort, remove the secret from the branch's history, then merge again." >&2
+       kitlog block pre-commit.secret "gitleaks found secrets in the merged changes" ;;
+    *) echo "${hook}: gitleaks ${sub} failed (exit ${rc}); merge not recorded. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through unscanned. [pre-commit.gitleaks-failed]" >&2
+       echo "Next: git merge --abort, fix gitleaks, then merge again." >&2
+       kitlog error pre-commit.gitleaks-failed "gitleaks ${sub} failed (exit ${rc})" ;;
+  esac
+  return 1
+}
+
 # pre-merge-commit sources just the shared checks above.
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
@@ -110,16 +225,20 @@ kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; nev
 never_stage() {
   local rc=0
   python3 "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-commit || rc=$?
-  case $rc in
+  case ${rc} in
     0) return 0 ;;
     3) return 1 ;;
   esac
-  echo "pre-commit: warning: never-stage check failed (exit $rc), staged paths NOT checked against the never-stage list; run /kit to see what is broken [pre-commit.never-stage-failed]" >&2
-  kitlog error pre-commit.never-stage-failed "never-stage check failed (exit $rc)"
+  echo "pre-commit: warning: never-stage check failed (exit ${rc}), staged paths NOT checked against the never-stage list; run /kit to see what is broken [pre-commit.never-stage-failed]" >&2
+  kitlog error pre-commit.never-stage-failed "never-stage check failed (exit ${rc})"
   return 0
 }
 
 scan() {
+  if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+    merge_scan pre-commit
+    return $?
+  fi
   if ! command -v gitleaks >/dev/null 2>&1; then
     echo "pre-commit: warning: gitleaks not installed, staged secrets NOT scanned (https://github.com/gitleaks/gitleaks)" >&2
     return 0
@@ -127,32 +246,32 @@ scan() {
   git diff --cached --quiet && return 0
   local ver sub=git rc=0
   ver=$(gitleaks version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)
-  if [ -n "$ver" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
+  if [ -n "${ver}" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
     sub=protect
   fi
   plain_scan "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
-  [ "$rc" = 0 ] && return 0
+  [ "${rc}" = 0 ] && return 0
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
-    if [ "$rc" = 3 ]; then
+    if [ "${rc}" = 3 ]; then
       echo "pre-commit: PIPELINEKIT_ALLOW_SECRET=1 lets this commit through with the secret(s) gitleaks found above." >&2
       kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a commit through a secret finding"
     else
-      echo "pre-commit: gitleaks $sub failed (exit $rc); PIPELINEKIT_ALLOW_SECRET=1 lets this commit through unscanned." >&2
-      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a commit through a failed secret scan (exit $rc)"
+      echo "pre-commit: gitleaks ${sub} failed (exit ${rc}); PIPELINEKIT_ALLOW_SECRET=1 lets this commit through unscanned." >&2
+      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a commit through a failed secret scan (exit ${rc})"
     fi
     return 0
   fi
   local file='<file>'
   # gitleaks prints paths from the top; git runs the commit in a subfolder.
   [ -n "${GIT_PREFIX:-}" ] && file=':/<file>'
-  case $rc in
+  case ${rc} in
     3) echo "pre-commit: gitleaks found secret(s) in staged changes (values redacted above); PIPELINEKIT_ALLOW_SECRET=1 overrides one commit. [pre-commit.secret]" >&2
-       echo "Next: git reset -q -- $file for each file gitleaks names above, take the secret out, then commit again." >&2
+       echo "Next: git reset -q -- ${file} for each file gitleaks names above, take the secret out, then commit again." >&2
        kitlog block pre-commit.secret "gitleaks found secrets in staged changes" ;;
-    *) echo "pre-commit: gitleaks $sub failed (exit $rc); commit refused. PIPELINEKIT_ALLOW_SECRET=1 lets one commit through unscanned. [pre-commit.gitleaks-failed]" >&2
+    *) echo "pre-commit: gitleaks ${sub} failed (exit ${rc}); commit refused. PIPELINEKIT_ALLOW_SECRET=1 lets one commit through unscanned. [pre-commit.gitleaks-failed]" >&2
        echo "Next: fix gitleaks (gitleaks version shows whether it runs), then commit again." >&2
-       kitlog error pre-commit.gitleaks-failed "gitleaks $sub failed (exit $rc)" ;;
+       kitlog error pre-commit.gitleaks-failed "gitleaks ${sub} failed (exit ${rc})" ;;
   esac
   return 1
 }
@@ -160,12 +279,12 @@ scan() {
 size_check() {
   local rc=0
   python3 "$(dirname "$(realpath "$0")")/../hooks/filesize.py" pre-commit || rc=$?
-  case $rc in
+  case ${rc} in
     0) return 0 ;;
     3) return 1 ;;
   esac
-  echo "pre-commit: warning: file size check failed (exit $rc), file sizes NOT checked; run /kit to see what is broken [pre-commit.file-size-failed]" >&2
-  kitlog error pre-commit.file-size-failed "file size check failed (exit $rc)"
+  echo "pre-commit: warning: file size check failed (exit ${rc}), file sizes NOT checked; run /kit to see what is broken [pre-commit.file-size-failed]" >&2
+  kitlog error pre-commit.file-size-failed "file size check failed (exit ${rc})"
   return 0
 }
 
