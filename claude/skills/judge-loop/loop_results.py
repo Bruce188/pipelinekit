@@ -571,7 +571,8 @@ def print_items(loop, questions_since=None):
     for key, it in items:
         judge = it.get("judge") or key.partition(":")[0]
         end = f"refused{it['refused']}.txt" if it.get("refused") else "json"
-        path = f"{loop.rel}/judge/r{it['last']}_{judge}.{end}"
+        source = it.get("text_round", it["last"])
+        path = f"{loop.rel}/judge/r{source}_{judge}.{end}"
         if is_cut(it) and path not in files:
             files.append(path)
     for path in files:
