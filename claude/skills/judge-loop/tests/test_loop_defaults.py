@@ -421,3 +421,35 @@ def test_literal_default_text():
 def test_angle_choice(choice):
     text = f"Q: Which?\nA: default: {choice}, because cheap"
     assert loop.defaults_of(text) == [f"Which? {choice}, because cheap"]
+
+
+def test_undecided_phrases():
+    rng = random.Random(3508)
+    phrases = sorted(
+        loop.UNDECIDED
+        | {
+            "T.B.D.",
+            "not decided yet",
+            "to be decided later",
+            "to be confirmed",
+            "not sure",
+            "unknown yet",
+            "still undecided",
+            "[unknown](x)",
+            "待定",
+            "pending",
+            "unknown",
+            "todo",
+            "ask the user",
+        }
+    )
+    for phrase in phrases:
+        for _ in range(20):
+            left, right = rng.choice([("“", "”"), ("[", "]"), ("(", ")"), ("", "")])
+            mark = rng.choice(MARKS)
+            end = rng.choice(["。", "·", rng.choice(DASHES)])
+            reason = rng.choice(["", " because cheap", ", because it can wait"])
+            text = (
+                f"Q: Which?\nA: default: {left}{mark}{phrase}{mark}{right}{end}{reason}"
+            )
+            assert loop.question_entries(text)[0]["no_choice"] == 2, text

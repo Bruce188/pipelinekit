@@ -483,6 +483,10 @@ UNDECIDED = {
     "not yet decided",
     "undecided",
     "tbd",
+    "t.b.d.",
+    "to be confirmed",
+    "not sure",
+    "待定",
     "tba",
     "to be decided",
     "to be determined",
@@ -526,13 +530,13 @@ def word_line(text):
 
 
 UNDECIDED_WORDS = re.compile(
-    "(?:(?:"
+    "(?:(?:still )?(?:"
     + "|".join(
         re.escape(" ".join(word_line(phrase).split()))
         for phrase in sorted(UNDECIDED | {"pending", "unknown", "todo"})
         if phrase != "<choice>"
     )
-    + ")(?: |$))+"
+    + ")(?: (?:yet|later))?(?: |$))+"
 )
 
 
@@ -542,6 +546,8 @@ def normalized_answer(value):
         " " if unicodedata.category(c) == "No" and not c.isdigit() else c for c in value
     )
     text = unicodedata.normalize("NFKC", text)
+    # Only the link label answers the question.
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     # A single element name can itself be the value. The template's
     # <choice> still denotes a blank.
     if not re.fullmatch(
