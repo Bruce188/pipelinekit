@@ -1,6 +1,8 @@
 """Inject faults only after the stack has passed preflight."""
 
 import os
+import shlex
+import shutil
 import tempfile
 
 import pytest
@@ -163,3 +165,96 @@ def test_abort_must_be_verified(st, capsys, monkeypatch, answer):
         assert "merge is still in progress" in out
     else:
         assert "could not verify" in out
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD])
+@pytest.mark.parametrize("conflict", [False, True])
+def test_removal_notes(st, capsys, monkeypatch, answer, conflict):
+    parent = st.tmp / "with spaces"
+    parent.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(parent))
+    if conflict:
+        st.fix_on_main("b.txt", "different")
+    else:
+        st.fix_on_main()
+    before = st.pushed()
+    fail_git(monkeypatch, lambda a: a[:2] == ["worktree", "remove"], answer, "step")
+    rc, out = update(capsys, "feat/c", "--push")
+    if conflict:
+        assert rc == 1 and out.count("Stopped at ") == 1
+        assert "Stopped at feat/b (#2)" in out and "Resolve it by hand:" in out
+        assert "Left: feat/b, feat/c" in out and "Done." not in out
+    else:
+        assert rc == 0 and "Done." in out
+    for branch in STACK:
+        expected = before[branch] if conflict and branch != "feat/a" else st.sha(branch)
+        assert st.on_origin(branch) == expected
+    notes = [
+        x for x in out.splitlines() if x.startswith("Note: the temporary worktree ")
+    ]
+    assert len(notes) == (2 if conflict else 3), out
+    for note in notes:
+        assert f"is still registered: {answer[2]}." in note
+        cmd = shlex.split(note.split("Remove it with: ")[1])
+        assert cmd[:-1] == ["git", "worktree", "remove"]
+        assert not os.path.exists(cmd[-1])
+        assert f"worktree {os.path.realpath(cmd[-1])}" in st.worktrees()
+        git(st.work, *cmd[1:])
+    assert len(st.worktrees()) == 1
+
+
+@pytest.mark.parametrize("case", ["once", "add", "os", "folder", "list", "locked"])
+def test_cleanup(st, capsys, monkeypatch, case):
+    st.fix_on_main()
+    run = ship_stack_read.run
+    paths = []
+
+    def inject(cmd, **kwargs):
+        if cmd[:3] == ["git", "worktree", "add"]:
+            if case == "add":
+                return HARD
+            if case == "locked":
+                git(st.work, *cmd[1:])
+                git(st.work, "worktree", "lock", cmd[-2])
+                return HANG
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            paths.append(cmd[-1])
+            if case == "os":
+                raise OSError("git unavailable")
+            if case in ("folder", "list") or (case == "once" and len(paths) == 1):
+                return HARD
+        if (
+            case == "list"
+            and len(paths) >= 2
+            and cmd[:3] == ["git", "worktree", "list"]
+        ):
+            paths.clear()
+            return HARD
+        return run(cmd, **kwargs)
+
+    def deny(*args, **kwargs):
+        raise PermissionError("cannot delete")
+
+    monkeypatch.setattr(ship_stack_read, "run", inject)
+    if case == "folder":
+        monkeypatch.setattr(tempfile, "tempdir", str(st.tmp))
+        monkeypatch.setattr(shutil, "rmtree", deny)
+    rc, out = update(capsys, "feat/c", "--push")
+    if case in ("add", "locked"):
+        check_stop(rc, out, 1)
+    else:
+        assert rc == 0 and "Done." in out
+    if case in ("once", "add"):
+        assert paths and "Note:" not in out and len(st.worktrees()) == 1
+    elif case == "list":
+        assert out.count("may still be registered") == 3
+    elif case == "locked":
+        path = shlex.quote(paths[0])
+        assert f"git worktree unlock {path} && git worktree remove {path}" in out
+        assert "-f" not in out
+    else:
+        assert out.count("Note: the temporary worktree") == 3
+        if case == "folder":
+            assert f"Delete the folder {paths[0]} first" in out
+        else:
+            assert "git unavailable" in out
