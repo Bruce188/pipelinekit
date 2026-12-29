@@ -209,7 +209,7 @@ def test_lower_uses_the_stack_record(sb, top_record):
 
 
 @pytest.mark.parametrize("merge", [False, True])
-def test_lower_needs_the_exact_judged_head(sb, top_record, merge):
+def test_lower_accepts_only_a_base_merge(sb, top_record, merge):
     if merge:
         sb.git("checkout", "-q", "main")
         sb.commit("fix: on main")
@@ -221,11 +221,49 @@ def test_lower_needs_the_exact_judged_head(sb, top_record, merge):
     sb.git("push", "-q")
     sb.state()
     done = dry_run(sb)
-    assert done.returncode != 0, done.stdout
+    assert (done.returncode == 0) == merge, done.stdout
     got = gates(sb.ship("status", "--json"))
-    assert got["judged"]["state"] == "fail", got["judged"]
-    # A merge of the base alone still leaves the branch's own record or a skip.
+    assert got["judged"]["state"] == ("pass" if merge else "fail"), got["judged"]
     assert got["stack"]["state"] == ("pass" if merge else "fail"), got["stack"]
+
+
+@pytest.mark.parametrize("change", ["none", "merge-edit", "commit", "missing"])
+def test_middle_after_bottom_merged(sb, change):
+    bottom, top = "feat/3-bottom", "feat/2-top"
+    sb.git("branch", bottom)
+    heads = {"6": sb.head() if change != "missing" else ""}
+    (sb.work / "middle").write_text("judged")
+    sb.git("add", "middle")
+    sb.commit("feat: middle")
+    heads["7"] = sb.head()
+    sb.git("checkout", "-qb", top)
+    sb.commit("feat: top")
+    heads["8"] = sb.head()
+    prs = [
+        {"pr": 6, "issue": 3, "branch": bottom},
+        {"pr": 7, "issue": 1, "branch": BRANCH},
+        {"pr": 8, "issue": 2, "branch": top},
+    ]
+    judged_stack(sb, "main", sb.git("rev-parse", "main"), prs, heads)
+    sb.git("checkout", "-q", "main")
+    sb.git("merge", "--no-ff", "-m", "merge bottom", bottom)
+    sb.git("push", "-q")
+    sb.git("checkout", "-q", BRANCH)
+    sb.git("merge", "--no-commit", "main")
+    if change == "merge-edit":
+        (sb.work / "middle").write_text("unjudged")
+        sb.git("add", "middle")
+    sb.commit("merge main")
+    if change == "commit":
+        sb.commit("fix: unjudged")
+    sb.git("push", "-q")
+    sb.state()
+    done = dry_run(sb)
+    assert (done.returncode == 0) == (change == "none"), done.stdout
+    got = gates(sb.ship("status", "--json"))["judged"]
+    assert got["state"] == ("pass" if change == "none" else "fail"), got
+    if change == "merge-edit":
+        assert "changes differ" in got["detail"]
 
 
 def test_stack_notes_and_index_come_from_the_top_worktree(sb, top_record):
