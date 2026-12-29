@@ -283,7 +283,8 @@ abort
 # The real gitleaks, when installed, finds a token a merge brings in. The
 # token is built here so this file holds none.
 if command -v gitleaks >/dev/null 2>&1; then
-  tok="gh"; tok="${tok}p_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"
+  # A fixed amount of input: macOS tr never stops when a closed pipe sends no signal, as in CI.
+  tok="gh"; tok="${tok}p_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-36)"
   side "token = \"$tok\""
   check "merge, real gitleaks: a token is refused" fail git -C "$M" merge -q --no-ff --no-edit "side$SIDE"
   check "merge, real gitleaks: names its rule" ok grep -q '\[pre-commit\.secret\]$' "$TMP/last"
