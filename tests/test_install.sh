@@ -344,6 +344,10 @@ EOF
     [[ "$last" == *"'$rule'"* ]] ||
       { echo "test_install: missing '$rule' in update result: $last" >&2; exit 1; }
   done <"$T/rules"
+  # Restore an older kit that contains every current rule plus retired ones.
+  cat "$T/kit" "$T/rules" >"$CLAUDE_HOME/CLAUDE.md"
+  bash scripts/install.sh --no-serena --git-hooks >"$T/restore.out" 2>&1
+  sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
 )
 
 # A raw copy of the template must render cleanly. The same import that the
@@ -721,7 +725,8 @@ done
 # install hint, which still shows it ran from that home.
 DW="$T/dw-project"
 mkdir -p "$DW/docs-source" "$DW/documentation"
-printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+# With Markdown installed, the rendered fixture itself must pass richness_check.
+printf '# Guide\n\nA page.\n\n## One\n\n<details><summary>More</summary>Text.</details>\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
 dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'

@@ -228,7 +228,10 @@ def check_install(c: Check) -> None:
             text = f.read()
     except OSError:
         text = ""
-    if any(p in text for p in PLACEHOLDERS):
+    # A refused merge leaves the entire file in the user's hands.
+    marker = r"(?m)^ {0,3}(?:##[ \t]+Local(?:[ \t]+#+)?|Local[ \t]*\n-+)[ \t]*$"
+    prefix = re.split(marker, text, 1)[0]
+    if "claude_new" not in as_dict(c.manifest) and any(p in prefix for p in PLACEHOLDERS):
         c.add("install", "fail", "CLAUDE.md has unrendered placeholders")
     elif text:
         c.add("install", "pass", "CLAUDE.md rendered")

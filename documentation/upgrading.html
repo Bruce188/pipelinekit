@@ -749,12 +749,29 @@ unmodified copies), and asks whether to enable the global git hooks.</p>
 alone. It renders <code>~/.claude/CLAUDE.md</code> from the kit's template again. A
 <code>Judge loop:</code>, <code>Judge rounds:</code>, <code>Judges:</code>, <code>Second family:</code>, <code>High risk:</code>, <code>Stacks:</code> or <code>Final round:</code> line you kept there, like any
 other line of yours, moves under <code>## Local</code> at the end of the file, unless
-it is there already: the installer warns, names the line and names the backup
-(of more than five lines it names five and counts the rest). If you have
-headings of your own below <code>## Local</code>, the line goes before the first of them.
-A kit line you edited counts as yours: the kit's wording is back in its section and yours is
-under <code>## Local</code>, so delete the one you do not want. A line meant for one
-project belongs in the project's <code>CLAUDE.md</code>.</p>
+it is there already. The installer names the backup and up to five moved
+lines, then counts the rest. Plain rules go before your first heading,
+including a heading underlined with dashes or equals signs. Your sections
+may move as a group to keep their original nesting. A kit line you edited
+appears in both versions, so delete the one you do not want. A line meant
+for one project belongs in the project's <code>CLAUDE.md</code>.</p>
+<p>Check <code>python3 --version</code> before upgrading. The installer requires Python 3.9
+or newer and checks this before writing files. It follows a symlink to
+<code>CLAUDE.md</code>. Reordered kit sections and trailing spaces on kit lines no longer
+create extra copies. Your own hard breaks and literal placeholders survive.
+A second fenced example moves to Local, as does a whole kit example you
+edited. Plain rules precede moved front matter. Unfinished fences and
+comments go last.</p>
+<p>You may see an empty <code>## Local</code> after upgrading. You can put personal rules
+there. The installer keeps CRLF files in CRLF and uses the first line's
+ending for mixed files. If you see a warning about <code>CLAUDE.md.new</code>, your
+original file is unchanged. Compare it with that file to review the new
+kit instructions. Resolve any duplicate Local headings or heading conflicts
+named in the warning before installing again. The installer remembers which
+template the original used and checks Git history for a closer match if
+you restore a backup. A successful retry removes the unchanged proposal.
+If you edit it, the installer keeps it or saves it as
+<code>CLAUDE.md.new.bak-&lt;timestamp&gt;</code> before writing another proposal.</p>
 <p>The first <code>/kit update</code> into this version still runs the updater you had, so
 its last line does not name that warning. Look for the
 <code>[install][warn] CLAUDE.md: kept</code> line above it, or for a <code>## Local</code> section at

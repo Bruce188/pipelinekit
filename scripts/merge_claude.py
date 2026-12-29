@@ -104,21 +104,36 @@ def is_local(lines, block):
 
 def matched(old, installed, raw):
     """Match occurrences in order, allowing for generated identity fields."""
+    old = [s.rstrip() for s in old]
+    raw = [s.rstrip() for s in raw]
     if "# User-Level Instructions" not in old:
         return set()
     normalized = old.copy()
     for i, line in enumerate(old):
         if line == "# User-Level Instructions" and old[i+1:i+2] == [""]:
-            if (old[i+3:i+5] == ["", "## Git"]
+            if (old[i+3:i+4] == [""]
                     and re.fullmatch(r"Identity: [^<>]* <[^<>\s]*>\.", old[i+2])):
                 normalized[i+2] = "Identity: ${USER_NAME} <${USER_EMAIL}>."
         if (line == "## User Identity" and i + 3 < len(old) and not old[i+1]
                 and re.fullmatch(r"- Name: .+", old[i+2])
                 and re.fullmatch(r"- Email: \S+@\S+", old[i+3])):
             normalized[i+2:i+4] = ["- Name: ${USER_NAME}", "- Email: ${USER_EMAIL}"]
-    canonical = dict(zip(installed, raw))
+    canonical = dict(zip((s.rstrip() for s in installed), raw))
     indices = [i for i, s in enumerate(old) if s.strip()]
-    matcher = SequenceMatcher(None, [s for s in raw if s.strip()],
+    # Align sections in file order before matching occurrences. Prefer
+    # a real heading over a copy in an example or a table.
+    titles = [i for i, _, rank, _ in blocks(old) if rank == 2]
+    counts = Counter(old[i] for i in titles)
+    anchors = {old[i]: i for i in titles if counts[old[i]] == 1}
+    sections = {}
+    key = -1
+    for line in raw:
+        if line in anchors:
+            key = anchors[line]
+        if line:
+            sections.setdefault(key, []).append(line)
+    expected = [s for key in sorted(sections) for s in sections[key]]
+    matcher = SequenceMatcher(None, expected,
                               [canonical.get(normalized[i], normalized[i]) for i in indices],
                               autojunk=False)
     return {indices[i] for _, start, size in matcher.get_matching_blocks()
@@ -143,9 +158,25 @@ def merge(old, installed, raw, kit):
     if not early:
         generated = {i for i in generated if i < start}
 
+    # A line diff can pair a closing delimiter with the next example's
+    # closer. Match complete fences instead, consuming each kit block once.
+    def example(lines, i, j):
+        return tuple(line.rstrip() for line in lines[i:j])
+
+    fences = Counter(example(installed, i, j) for i, j, rank, kind in blocks(installed)
+                     if kind == "fence" and rank == 0)
+    for i, j, rank, kind in parts:
+        if kind == "fence" and rank == 0:
+            key = example(old, i, j)
+            if fences[key] and generated.intersection(range(i, j)):
+                generated.update(range(i, j))
+                fences[key] -= 1
+            else:
+                generated.difference_update(range(i, j))
+
     # Keep whole examples, including any lines identical to kit lines.
     for i, j, rank, kind in parts:
-        if kind in ("table", "fence", "pre", "front", "comment") or (rank and j > i+1):
+        if kind in ("table", "pre", "front", "comment") or (rank and j > i+1):
             hits = generated.intersection(range(i, j))
             if hits and len(hits) != sum(bool(s.strip()) for s in old[i:j]):
                 if kind == "table" and i in hits and i+1 in hits:
@@ -157,8 +188,10 @@ def merge(old, installed, raw, kit):
     # Collect independent trees. Roots of greater numeric rank must come
     # first, otherwise Markdown would make them children of earlier roots.
     plain, kept, opened, roots, named = [], [], [], [], []
+    front = []
     group, root, local = plain, 7, False
     headings = {}
+    unfinished = set()
     for i, j, rank, kind in parts:
         if i == start:
             group, root, local = kept, 7, True
@@ -167,25 +200,34 @@ def merge(old, installed, raw, kit):
             group, root, local = plain, 7, False
         if kind == "blank" and not old[i]:
             continue
-        if rank is None and group is kept:
-            group = opened
+        if rank is None:
+            if group is kept or group is plain:
+                group = opened
+            elif group is not opened:
+                unfinished.add(group[0])
         if rank and i not in generated:
             headings[i] = (rank, old[i])
-            if rank <= root:
+            # Heading-like text after an unclosed fence belongs to that
+            # example until the next installed section or Local boundary.
+            if group is not opened and (not group or group[0] not in unfinished) and rank <= root:
                 group, root = [], rank
                 roots.append((rank, local, group))
         for k in range(i, j):
             if k in generated:
                 continue
-            group.append(k)
+            dest = front if kind == "front" and group is plain else group
+            dest.append(k)
             delimiter = kind == "fence" and j-i > 2 and k in (i, j-1)
             if not local and old[k].strip() and not delimiter:
                 named.append(old[k])
 
-    ordered = sorted(roots, key=lambda x: (-x[0], x[1]))
-    indices = kept + plain + opened
+    # Move a section with an unfinished example as a unit. The parent
+    # check below rejects an order that would silently reparent a heading.
+    ordered = sorted(roots, key=lambda x: (x[2][0] in unfinished, -x[0], x[1]))
+    indices = kept + plain + front
     for _, _, group in ordered:
         indices.extend(group)
+    indices.extend(opened)
     body = []
     last = -1
     for k in indices:
@@ -262,16 +304,25 @@ def main():
             lines = text.replace("${CLAUDE_HOME}", installed_home(text)).splitlines()
             return len(fixed(lines) ^ content)
 
-        # A line the user added today might also occur in some unrelated release.
-        # The manifest still points at the installed revision during an update.
+        # Prefer the recorded base on ties. A restored backup can have a
+        # different base, even with an intact installation manifest.
+        candidates = []
         try:
             with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
                 manifest = json.load(f)
-            commit = manifest.get("commit") if isinstance(manifest, dict) else None
+            if not isinstance(manifest, dict):
+                manifest = {}
+            commit = manifest.get("claude_commit", manifest.get("commit"))
             if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(commit)):
                 installed = git("cat-file", "blob", f"{commit}:{TEMPLATE}").decode()
                 if differences(installed) < len(content):
-                    return installed
+                    # Only skip history for an intact prefix. Older kits
+                    # can contain every current line plus retired rules.
+                    prefix = render(installed, installed_home(installed)).splitlines()
+                    end = len(prefix)
+                    if old[:end] == prefix and (len(old) == end or old[end:end+2] == ["", LOCAL]):
+                        return installed
+                    candidates.append(installed)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
 
@@ -282,9 +333,10 @@ def main():
             blobs = [o.split()[0] for o in objs if o.endswith(b" " + TEMPLATE.encode())]
             data = git("cat-file", "--batch", data=b"\n".join(blobs) + b"\n")
         except (OSError, subprocess.SubprocessError):
-            guessed = True
-            return template
-        candidates = ["", template]
+            guessed = not candidates
+            return candidates[0] if candidates else template
+        guessed = not candidates
+        candidates.extend(["", template])
         at = 0
         while at < len(data):
             nl = data.find(b"\n", at)
@@ -294,7 +346,7 @@ def main():
             size = int(head[2])
             candidates.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
             at = nl + 1 + size + 1
-        guessed = all(c == template for c in candidates[2:])
+        guessed = guessed and all(c == template for c in candidates[2:])
         return min(candidates, key=differences)
 
     def installed_home(text):

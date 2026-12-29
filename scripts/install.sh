@@ -71,7 +71,8 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     die "native Windows shells are not supported. Install inside WSL and run Claude Code there (Claude Code Desktop: pick the WSL environment). See docs-source/installation.md" ;;
 esac
-command -v python3 >/dev/null || die "python3 is required"
+command -v python3 >/dev/null && python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+  die "Python 3.9 or newer is required (python3 on PATH)"
 # Another home is written into the judge-loop and ship skills in place of
 # ~/.claude/, so it must be a path their Bash command patterns can hold.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" && ! "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
@@ -393,6 +394,24 @@ MOVED_FILE="$(mktemp)"
 # Compare with the template being replaced and the one being installed.
 # Other lines move under "## Local"; what is there already stays as it is.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
+refused=0
+proposal="$CLAUDE_MD.new"
+# Only an unchanged proposal recorded at the last refusal is disposable.
+ours=0
+if [[ -f "$proposal" && ! -L "$proposal" ]] &&
+  python3 -I - "$CLAUDE_HOME/pipelinekit/manifest.json" "$proposal" <<'PY'
+import hashlib, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        digest = json.load(f).get("claude_new")
+    with open(sys.argv[2], "rb") as f:
+        sys.exit(digest != hashlib.sha256(f.read()).hexdigest())
+except (AttributeError, OSError, ValueError):
+    sys.exit(1)
+PY
+then
+  ours=1
+fi
 if CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
   python3 -I "$REPO_ROOT/scripts/merge_claude.py" "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" \
     "$CLAUDE_MD.bak-$TS" >"$MOVED_FILE"; then
@@ -401,10 +420,24 @@ if CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
     log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
     [[ ! -s "$MOVED_FILE" ]] || warn "$(cat "$MOVED_FILE")"
   fi
-  mv "$RENDERED" "$CLAUDE_MD"
-  chmod 644 "$CLAUDE_MD"
+  if [[ -L "$CLAUDE_MD" ]]; then
+    cat "$RENDERED" >"$CLAUDE_MD"
+    rm -f "$RENDERED"
+  else
+    mv "$RENDERED" "$CLAUDE_MD"
+    chmod 644 "$CLAUDE_MD"
+  fi
+  if [[ "$ours" == 1 ]]; then rm -f "$proposal"; fi
 elif [[ $? -eq 2 && -s "$MOVED_FILE" ]]; then
-  mv "$RENDERED" "$CLAUDE_MD.new"
+  refused=1
+  if [[ "$ours" == 0 && ( -e "$proposal" || -L "$proposal" ) ]]; then
+    [[ -L "$proposal" || -f "$proposal" ]] || die "cannot replace $proposal"
+    backup="$proposal.bak-$TS"
+    while [[ -e "$backup" || -L "$backup" ]]; do backup="$backup.1"; done
+    mv "$proposal" "$backup"
+    log "backed up $proposal -> $backup"
+  fi
+  mv "$RENDERED" "$proposal"
   warn "$(cat "$MOVED_FILE")"
 else
   rm -f "$RENDERED" "$MOVED_FILE"
@@ -683,7 +716,7 @@ fi
 # What this install consists of; scripts/verify.sh and the /kit command compare
 # the live files and settings against it. Written last so it records the final state.
 CLAUDE_HOME="$CLAUDE_HOME" CLAUDE_INSTALL_SKIP_SERENA="${CLAUDE_INSTALL_SKIP_SERENA:-0}" \
-  python3 "$REPO_ROOT/claude/skills/kit/check.py" --write-manifest "$REPO_ROOT"
+  CLAUDE_MERGE_REFUSED="$refused" python3 "$REPO_ROOT/claude/skills/kit/check.py" --write-manifest "$REPO_ROOT"
 log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 
 # ---------- verify ----------

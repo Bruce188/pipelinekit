@@ -1,5 +1,6 @@
 """Exercise CLAUDE.md updates through the installer and directly."""
 from collections import Counter
+import json
 import os
 import random
 import sys
@@ -76,8 +77,148 @@ class Install(unittest.TestCase):
             self.assertEqual(md.with_suffix(".md.new").read_bytes(), kit.encode())
             self.assertIn("untouched", warning)
 
+    def test_python_minimum(self):
+        with tempfile.TemporaryDirectory() as home:
+            stub = Path(home, "python3")
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            dest = Path(home, "dest")
+            env = dict(os.environ, HOME=home, CLAUDE_HOME=str(dest), PATH=home+":"+os.environ["PATH"])
+            run = subprocess.run(["bash", "scripts/install.sh", "--no-serena"], cwd=ROOT,
+                                 env=env, text=True, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("3.9", run.stderr)
+            self.assertFalse(dest.exists())
+
+    def test_repair_and_restore(self):
+        with tempfile.TemporaryDirectory() as home:
+            md = Path(home, ".claude", "CLAUDE.md")
+            self.env = dict(os.environ, HOME=home, CLAUDE_HOME=str(md.parent),
+                            USER_NAME="Test", USER_EMAIL="test@example.org",
+                            GIT_CONFIG_GLOBAL=home + "/.gitconfig", PIPELINEKIT_GIT_HOOKS="0",
+                            PIPELINEKIT_STATE_DIR=home + "/state", XDG_CONFIG_HOME=home + "/.config")
+            self.install()
+            base = md.read_text()
+            target = Path(home, "instructions")
+            md.rename(target)
+            md.symlink_to(target)
+            target.write_text(base.replace("## Git\n", "## Git\n\nmine\n"))
+            self.install()
+            with self.subTest(case="symlink"):
+                self.assertTrue(md.is_symlink())
+                self.assertEqual(target.read_text(), base + "\nmine\n")
+            with self.subTest(case="placeholder"):
+                md.write_text(base.replace("## Git\n", "## Git\n\nkeep ${USER_NAME}\n"))
+                self.install()
+                self.assertEqual(md.read_text(), base + "\nkeep ${USER_NAME}\n")
+
+            new = md.with_name("CLAUDE.md.new")
+            new.write_bytes(b"personal")
+            rev = subprocess.run(["git", "rev-parse", "--verify", "519e950^{commit}"], cwd=ROOT,
+                                 capture_output=True, text=True)
+            old = base.split("\n## Local")[0]
+            if not rev.returncode:
+                commit = rev.stdout.strip()
+                old = subprocess.check_output(["git", "show", commit+":claude/CLAUDE.md.template"],
+                                              cwd=ROOT, text=True).replace("${CLAUDE_HOME}", str(md.parent))
+                old = old.replace("${USER_NAME}", "Test").replace("${USER_EMAIL}", "test@example.org")
+                manifest = md.parent / "pipelinekit/manifest.json"
+                data = json.loads(manifest.read_text())
+                data["commit"] = commit
+                data.pop("claude_commit", None)
+                manifest.write_text(json.dumps(data))
+            repaired = old + LOCAL + "personal  "
+            broken = (repaired + "\n## Local").replace("\n", "\r\n").encode()
+            md.write_bytes(broken)
+            self.install()
+            self.assertEqual(md.read_bytes(), broken)
+            if not rev.returncode:
+                self.assertEqual(json.loads(manifest.read_text())["claude_commit"], commit)
+            with self.subTest(case="backup"):
+                self.assertEqual([p.read_bytes() for p in md.parent.glob("CLAUDE.md.new.bak-*")],
+                                 [b"personal"])
+            for case in ("repair", "restore"):
+                if case == "restore":
+                    new.write_bytes(b"edited")
+                md.write_text(repaired)
+                self.install()
+                with self.subTest(case=case):
+                    self.assertEqual(md.read_text(), base + "\npersonal  \n")
+                with self.subTest(cleanup=case):
+                    if case == "repair":
+                        self.assertFalse(new.exists())
+                    else:
+                        self.assertEqual(new.read_bytes(), b"edited")
+
 
 class RandomMerge(unittest.TestCase):
+    def test_sections_and_blocks(self):
+        kit = (ROOT / "claude/CLAUDE.md.template").read_text()
+        git, dirs, base = map(kit.index, ("## Git", "## Directories", "## Base"))
+        example = kit[kit.index("```bash"):kit.index("\n```\n")+4]
+        edited = example.replace("bash\n", "bash\necho mine\n")
+        extra = "```bash\necho mine\n```"
+        for label, source, own in [
+            ("moved", kit[:git] + kit[dirs:base] + kit[git:dirs] + kit[base:], ""),
+            ("spaces", "\n".join(s+"  " if s.startswith("- ") else s for s in kit.splitlines())
+             + "\nmine  ", "mine  "),
+            ("open", kit.replace("## Git\n", "## Git\n\n~~~\nA\n") + LOCAL + "## B\nB",
+             "## B\nB\n\n~~~\nA\n"),
+            ("comment", kit.replace("## Git\n", "## Git\n\nA <!--\n") + LOCAL + "B",
+             "B\n\nA <!--\n"),
+            ("open section", kit.replace("## Git\n", "## Git\n\n## My\n~~~\nA\n")
+             + LOCAL + "## B\nB", "## B\nB\n\n## My\n~~~\nA"),
+            ("adjacent", kit.replace(example, example + "\n" + extra), extra),
+            ("edited", kit.replace(example, edited), edited),
+            ("front", FRONT + "\n" + kit + "mine", "mine\n\n" + FRONT),
+        ]:
+            with self.subTest(case=label):
+                lines = kit.splitlines()
+                result, *_ = merge(source.splitlines(), lines, lines, lines)
+                self.assertEqual(result, (kit + LOCAL + own).rstrip("\n").splitlines())
+
+    def test_mixed_files(self):
+        rng = random.Random(485)
+        text = (ROOT / "claude/CLAUDE.md.template").read_text()
+        kit = text.splitlines()
+        header, *sections = text.split("\n## ")
+        for trial in range(int(os.getenv("MERGE_TRIALS", "40"))):
+            with self.subTest(trial=trial):
+                rng.shuffle(sections)
+                parts = [header]
+                own = []
+                for section in sections:
+                    section = "## " + section
+                    if "```bash" in section:
+                        if rng.randrange(2):
+                            section = section.replace("```bash", "```bash\necho edit")
+                            own.append(section[section.index("```bash"):section.index("\n```\n")+4])
+                        extra = "```bash\necho extra\n```"
+                        section = section.replace("\n```\n", "\n```\n" + extra + "\n")
+                        own.append(extra)
+                    if rng.randrange(2):
+                        chunk = rng.choice([TABLE, PRE, "## A\n### Child\nbody", "line  ",
+                                            "use `<!--` here", "    <!--", "~~~md\n## Design\n~~~",
+                                            "One\n---", "Two\nlines\n===", "<!--\n## Hidden\n-->"])
+                        section += "\n" + chunk + "\n"
+                        own.append(chunk)
+                    parts.append(section)
+                parts.insert(rng.choice([1, len(parts)]), "## Local\n\nlocal  \n")
+                own.append("local  ")
+                if rng.randrange(2):
+                    parts.insert(0, FRONT + "\n")
+                    own.append(FRONT)
+                if rng.randrange(2):
+                    parts.insert(1, "`````\nopen\n")
+                    own.append("`````\nopen")
+                old = [s + rng.choice(["", "  ", "\t"]) if s.startswith("- ") else s
+                       for s in "\n".join(parts).splitlines()]
+                result, *_ = merge(old, kit, kit, kit)
+                self.assertEqual(result[:len(kit)], kit)
+                expected = ["## Local"] + "\n".join(own).splitlines()
+                self.assertEqual(Counter(filter(None, result[len(kit):])), Counter(filter(None, expected)))
+                self.assertEqual(merge(result, kit, kit, kit)[0], result)
+
     def test_counts_and_stability(self):
         rng = random.Random(485)
         kit = (ROOT / "claude/CLAUDE.md.template").read_text().splitlines()

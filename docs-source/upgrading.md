@@ -94,12 +94,24 @@ may move as a group to keep their original nesting. A kit line you edited
 appears in both versions, so delete the one you do not want. A line meant
 for one project belongs in the project's `CLAUDE.md`.
 
+Check `python3 --version` before upgrading. The installer requires Python 3.9
+or newer and checks this before writing files. It follows a symlink to
+`CLAUDE.md`. Reordered kit sections and trailing spaces on kit lines no longer
+create extra copies. Your own hard breaks and literal placeholders survive.
+A second fenced example moves to Local, as does a whole kit example you
+edited. Plain rules precede moved front matter. Unfinished fences and
+comments go last.
+
 You may see an empty `## Local` after upgrading. You can put personal rules
 there. The installer keeps CRLF files in CRLF and uses the first line's
 ending for mixed files. If you see a warning about `CLAUDE.md.new`, your
 original file is unchanged. Compare it with that file to review the new
 kit instructions. Resolve any duplicate Local headings or heading conflicts
-named in the warning before installing again.
+named in the warning before installing again. The installer remembers which
+template the original used and checks Git history for a closer match if
+you restore a backup. A successful retry removes the unchanged proposal.
+If you edit it, the installer keeps it or saves it as
+`CLAUDE.md.new.bak-<timestamp>` before writing another proposal.
 
 The first `/kit update` into this version still runs the updater you had, so
 its last line does not name that warning. Look for the
