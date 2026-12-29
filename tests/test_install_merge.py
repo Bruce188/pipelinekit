@@ -241,6 +241,20 @@ class RandomMerge(unittest.TestCase):
         self.assertEqual(result[len(kit) :], expected)
         self.assertEqual(merge(result, kit, kit, kit)[0], result)
 
+    def test_open_fence_before_another_example(self):
+        kit = (ROOT / "claude/CLAUDE.md.template").read_text().splitlines()
+        start = kit.index("## Git") + 2
+        end = kit.index("## Directories") - 1
+        for marker in ("~~~", "```"):
+            first = [marker, "unfinished"]
+            second = [marker, "example", marker]
+            old = kit[:start] + first + kit[start:end] + second + kit[end:]
+            result, *_ = merge(old, kit, kit, kit)
+            self.assertEqual(result[: len(kit)], kit)
+            local = [line for line in result[len(kit) :] if line]
+            self.assertEqual(local, ["## Local", *second, *first])
+            self.assertEqual(merge(result, kit, kit, kit)[0], result)
+
     def test_sections_and_blocks(self):
         kit = (ROOT / "claude/CLAUDE.md.template").read_text()
         git, dirs, base = map(kit.index, ("## Git", "## Directories", "## Base"))

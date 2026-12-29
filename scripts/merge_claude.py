@@ -45,7 +45,9 @@ def blocks(lines, generated=()):
                 len(lines[j].strip()) >= len(mark)
                 and set(lines[j].strip()) == set(mark)
             ):
-                if j in generated and FENCE.match(lines[j]):
+                # A local opener must not absorb installed rules while
+                # looking for a closing marker in a later example.
+                if j in generated and (i not in generated or FENCE.match(lines[j])):
                     break
                 j += 1
             if j < n and set(lines[j].strip()) == set(mark):
@@ -244,6 +246,16 @@ def merge(old, installed, raw, kit):
             group, root, local = plain, 7, False
         if kind == "blank" and not old[i]:
             continue
+        # Keep a complete example beyond the intervening kit rules
+        # separate from the unfinished example that must go last.
+        if (
+            group is opened
+            and kind == "fence"
+            and rank == 0
+            and opened
+            and generated.intersection(range(opened[-1] + 1, i))
+        ):
+            group = plain
         if rank is None:
             if group is kept or group is plain:
                 group = opened
