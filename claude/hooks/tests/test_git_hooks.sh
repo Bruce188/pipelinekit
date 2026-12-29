@@ -115,7 +115,7 @@ check "log: pre-commit.secret" ok logged pre-commit block pre-commit.secret
 check "gitleaks error blocks" fail stubbed STUB_EXIT=1
 check "log: pre-commit.gitleaks-failed" ok logged pre-commit error pre-commit.gitleaks-failed
 last_is() { # last_is <hook> <kind> <rule>: the last event is such an event
-  tail -n 1 "$LOG" | grep -q "\"hook\":\"$1\",\"kind\":\"$2\",\"rule\":\"$3\""
+  tail -n 1 "$LOG" | grep "\"hook\":\"$1\",\"kind\":\"$2\",\"rule\":\"$3\"" >/dev/null
 }
 : >"$TMP/gitleaks.argv"; n=$(events)
 check "PIPELINEKIT_ALLOW_SECRET=1, clean: allows" ok stubbed PIPELINEKIT_ALLOW_SECRET=1

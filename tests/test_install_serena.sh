@@ -22,7 +22,7 @@ assert args[-2:] == ["--agent-interface", "tools"], (path, args)
 PY
 done
 if grep -rhoE 'oraios/serena @ ?[0-9a-f]{40}|serena@[0-9a-f]{40}|\([0-9a-f]{40}\)' "$REPO_ROOT/.mcp.json" "$REPO_ROOT/.mcp.json.template" |
-  grep -v "$REF" | grep -q .; then
+  grep -v "$REF" | grep . >/dev/null; then
   echo "test_install_serena: a .mcp.json comment names another serena commit" >&2; exit 1
 fi
 

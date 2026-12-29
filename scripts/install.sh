@@ -86,7 +86,7 @@ kit_file() {
   local h
   [[ -f "$1" ]] || return 1
   h="$(git -C "$REPO_ROOT" hash-object "$1" 2>/dev/null)" || return 1
-  git -C "$REPO_ROOT" rev-list --all --objects -- "$2" 2>/dev/null | grep -qxF "$h $2"
+  git -C "$REPO_ROOT" rev-list --all --objects -- "$2" 2>/dev/null | grep -xF "$h $2" >/dev/null
 }
 
 # ---------- your own files in the kit's places ----------
@@ -830,7 +830,7 @@ if GIT_COMMON="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null)"; t
   if [[ "$(readlink "$GIT_COMMON/hooks/commit-msg" 2>/dev/null)" == *commit-msg-wrapper.sh ]]; then
     rm -f "$GIT_COMMON/hooks/commit-msg"
   fi
-  if head -2 "$GIT_COMMON/hooks/pre-commit" 2>/dev/null | grep -qF '# pipelinekit pre-commit dispatcher'; then
+  if head -2 "$GIT_COMMON/hooks/pre-commit" 2>/dev/null | grep -F '# pipelinekit pre-commit dispatcher' >/dev/null; then
     rm -f "$GIT_COMMON/hooks/pre-commit"
   fi
 fi

@@ -101,7 +101,7 @@ fi
 # Step 3: Idempotency guards (self-test stops here after swap detection)       #
 # --------------------------------------------------------------------------- #
 SWAP_EXISTS=false
-if swapon --show 2>/dev/null | grep -q '/swapfile'; then
+if swapon --show 2>/dev/null | grep '/swapfile' >/dev/null; then
   SWAP_EXISTS=true
 fi
 
@@ -164,7 +164,7 @@ done
 # --------------------------------------------------------------------------- #
 # Step 6: Node 20 LTS via NodeSource (x86_64 distribution)                   #
 # --------------------------------------------------------------------------- #
-if command -v node &>/dev/null && node --version 2>/dev/null | grep -q '^v20'; then
+if command -v node &>/dev/null && node --version 2>/dev/null | grep '^v20' >/dev/null; then
   log "Node 20 already on PATH — skipping NodeSource setup"
 else
   log "Installing Node 20 via NodeSource"

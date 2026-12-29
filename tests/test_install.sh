@@ -77,7 +77,7 @@ fi
 test ! -e "$T/win"
 
 grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
-  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+  grep -F 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size' >/dev/null
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
@@ -153,7 +153,7 @@ test -x "$CLAUDE_HOME/skills/ship/ship.py"
 test -x "$CLAUDE_HOME/skills/judge-loop/loop.py"
 test -x "$CLAUDE_HOME/skills/garden/garden.py"
 # The garden scan runs anywhere, a git repository or not, and changes nothing.
-(cd "$T" && python3 "$CLAUDE_HOME/skills/garden/garden.py" scan | grep -qx '## Pruning')
+(cd "$T" && python3 "$CLAUDE_HOME/skills/garden/garden.py" scan | grep -x '## Pruning' >/dev/null)
 # Outside a git repository the judge-loop helper refuses (exit 2).
 rc=0
 (cd "$T" && python3 "$CLAUDE_HOME/skills/judge-loop/loop.py" status) >/dev/null 2>&1 || rc=$?
@@ -166,7 +166,7 @@ grep -qx '## Design' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Plan, build, judge' "$CLAUDE_HOME/CLAUDE.md"
 grep -qx '## Gardening' "$CLAUDE_HOME/CLAUDE.md"
 # The helper starts from its installed place and says why it cannot go on.
-(cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep -q 'not inside a git repository')
+(cd "$T" && python3 "$CLAUDE_HOME/skills/ship/ship.py" status --exit-zero | grep 'not inside a git repository' >/dev/null)
 # Its modules come along, and running it leaves no cache file in the install.
 for f in "$REPO_ROOT"/claude/skills/ship/ship_*.py; do test -f "$CLAUDE_HOME/skills/ship/${f##*/}"; done
 test ! -e "$CLAUDE_HOME/skills/ship/__pycache__"
@@ -607,7 +607,7 @@ bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7k.out" 2>&1
 # bytes; the warning shows them as '?'. A locale that cannot write an em dash
 # does not stop the install.
 printf 'caf\xe9 rules\na\fb rule\nx\xe2\x80\xa8y\nUse \xe2\x80\x94 dashes\n' > "$CLAUDE_HOME/CLAUDE.md"
-latin1="$(locale -a 2>/dev/null | grep -iEm1 '\.(iso88591|iso-8859-1)$' || true)"
+latin1="$(locale -a 2>/dev/null | grep -iE '\.(iso88591|iso-8859-1)$' | sed -n '1p' || true)"
 [ -n "$latin1" ] || echo "test_install: no ISO-8859-1 locale here; the moved lines are written in the current one"
 env ${latin1:+"LC_ALL=$latin1"} bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1 ||
   { cat "$T/install8.out" >&2; exit 1; }
@@ -631,7 +631,7 @@ if CLAUDE_HOME="$CLAUDE_HOME" bash "$REPO_ROOT/scripts/verify.sh" >/dev/null 2>&
   echo "test_install: verify passed with a CRLF hook" >&2; exit 1
 fi
 # The session-start check names /kit once a hook is broken.
-echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep -q 'Run /kit for the report'
+echo '{}' | "$CLAUDE_HOME/hooks/session-check.py" | grep 'Run /kit for the report' >/dev/null
 
 # rules_name <CLAUDE_HOME> <the home as a rule names it> [HOME]: the kit's path
 # rules in that home's settings.json name the home, none names ~/.claude/, and
