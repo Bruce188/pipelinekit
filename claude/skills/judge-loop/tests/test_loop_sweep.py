@@ -465,3 +465,15 @@ def test_exact_sweep_boundary(sb, fixes):
     to_final(sb, 250 - fixes, fixes)
     run = sb.run("brief")
     assert (MARK in run.lines) == (fixes > 75), run
+
+
+def test_shared_file_base_growth(sb):
+    original = "".join(f"line {i}\n" for i in range(10, 40))
+    sb.on_base("app.py", original)
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    to_final(sb, 40, 1)
+    sb.on_base("app.py", original + "".join(f"base {i}\n" for i in range(200)))
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    run = sb.run("brief")
+    assert MARK not in run.lines, run
+    assert steps(sb)[1]["changed"] == 9

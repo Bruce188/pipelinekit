@@ -264,12 +264,17 @@ def changed_counts(loop, work):
     st = loop.st
     if loop.kind == "build":
         ctx, head, first = loop.ctx, work["commit"], st["rounds"][0]
-        fixes = changed_rows(ctx, first["commit"], head, "..")[0]
-        change = changed_rows(ctx, work["base_sha"], head, "..")[0]
+        baseline = first["commit"]
         if work["base_sha"] != first["base_sha"]:
-            # the base was merged in: files only it changed are no fixes
-            mine = {path for path, _, _ in change}
-            fixes = [row for row in fixes if row[0] in mine]
+            # Replay just the base update without touching the checkout. On
+            # conflict keep the original baseline so a resolution gets reviewed.
+            merged = ctx.git.run(
+                "merge-tree", "--write-tree", baseline, work["base_sha"], ok=(0, 1)
+            )
+            if not merged.returncode:
+                baseline = merged.stdout.splitlines()[0].decode("ascii")
+        fixes = changed_rows(ctx, baseline, head, "..")[0]
+        change = changed_rows(ctx, work["base_sha"], head, "..")[0]
         since, total = rows_lines(fixes), rows_lines(change)
     else:
         old = loop.text("plan.r1.md").splitlines()
