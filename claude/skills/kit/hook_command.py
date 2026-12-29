@@ -120,7 +120,7 @@ def times_run(matchers: list[frozenset[str] | None]) -> int:
 
 
 def wired_twice(
-    hooks: object, hooks_dir: str, names: tuple[str, ...]
+    hooks: object, hooks_dir: str, names: tuple[str, ...], *, require_type: bool = False
 ) -> list[tuple[str, str, int]]:
     """(event, hook, times) for each kit hook that runs more than once on one call.
 
@@ -136,6 +136,10 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
+                # Standalone callers may supply command-only records. Live
+                # settings must explicitly declare a command hook.
+                if not require_type and isinstance(h, dict) and "type" not in h:
+                    h = dict(h, type="command")
                 call = check_runs.invocation(h, str(event), g.get("matcher"))
                 if not call or not call.runs:
                     continue
