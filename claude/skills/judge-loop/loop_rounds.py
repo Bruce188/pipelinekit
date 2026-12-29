@@ -385,7 +385,8 @@ def cmd_brief(args):
     loop = pick(ctx, args, "brief")
     st = loop.st
     check_branch(loop)
-    if loop.kind == "job" and st["outcome"] == "spent" and not job_needs_answer(st):
+    was_stopped = loop.kind == "job" and st["outcome"] == "spent"
+    if was_stopped and not job_needs_answer(st):
         st["outcome"] = "open"
     if st["outcome"] != "open":
         raise state_exit(loop)
@@ -401,16 +402,13 @@ def cmd_brief(args):
     document = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
-    if loop.kind == "job":
-        pending = st["pending"]
-        if not pending or pending["sha256"] != sha256(document):
-            st["pending"] = {}
-            if stop_at_budget(loop, document):
-                if pending:
-                    move_stale(loop, n)
-                loop.save()
-                raise state_exit(loop)
-            st["pending"] = pending
+    new_job_round = loop.kind == "job" and not round_kept(loop, document)
+    # A stop leaves a briefed round and its files as they are. It is decided here
+    # with no round briefed and for a job stopped before, else after the usage.
+    early = new_job_round and (was_stopped or not st["pending"])
+    if early and stop_at_budget(loop, document):
+        loop.save()
+        raise state_exit(loop)
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
@@ -474,6 +472,11 @@ def cmd_brief(args):
         if agents_changed and stop.code == 3:
             agents_note(args.agents)
         raise
+    if new_job_round and over_budget(loop, document):
+        # the state as it was: a stop records nothing else this brief chose
+        loop.load()["outcome"] = "spent"
+        loop.save()
+        raise state_exit(loop)
     if not kept:
         st["pending"] = {**work, "modes": modes, "panel": kind}
         if loop.kind == "job":
@@ -672,6 +675,10 @@ def cmd_save(args):
             f"({', '.join(judges)}). Next: loop.py status.",
         )
     pending = st["pending"]
+    go_on(loop)
+    if pending and st["outcome"] == "spent":
+        after = closing_line(loop).split(" Next: ", 1)[1]
+        raise Exit(2, f"Refused: the loop is {outcome_text(st)}. Next: {after}")
     if not pending or st["outcome"] != "open":
         raise Exit(2, "Refused: no round is briefed. Next: loop.py brief.")
     mode = pending.get("modes", {}).get(role, "full")
@@ -1049,6 +1056,7 @@ def cmd_round(args):
     loop = pick(ctx, args, "round")
     st = loop.st
     check_branch(loop)
+    go_on(loop)
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):

@@ -300,6 +300,42 @@ def round_first(st, rnd):
     return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
 
 
+def live_input(loop):
+    """The bytes of a job's input as it is now; None when it cannot be read."""
+    try:
+        file = loop.work_file()
+        return loop.read(file) if loop.path(file).is_file() else None
+    except (Exit, OSError):
+        return None
+
+
+def round_kept(loop, document=None):
+    """True while the briefed round still stands: a job's input, and the copy its
+    judges read, are what was briefed."""
+    pending = loop.st["pending"]
+    if not pending or loop.kind != "job":
+        return bool(pending)
+    if document is None:
+        document = live_input(loop)
+    if not document or sha256(document) != pending["sha256"]:
+        return False
+    try:
+        copy = loop.read(loop.work_file(pending["round"]))
+    except (Exit, OSError):
+        return False
+    return bool(copy) and sha256(copy) == pending["sha256"]
+
+
+def go_on(loop):
+    """Open a job stopped at its budget whose briefed input is back: the round
+    its judges were started for goes on without an answer of the user."""
+    st = loop.st
+    if loop.kind != "job" or st["outcome"] != "spent" or job_needs_answer(st):
+        return
+    if round_kept(loop):
+        st["outcome"] = "open"
+
+
 def round_input(st, rnd=None, *, loop=None, document=None):
     """Use the size handed to the judges, or the live input for an unbriefed job.
     Older rounds and loops without a readable input fall back to known sizes.
@@ -310,15 +346,16 @@ def round_input(st, rnd=None, *, loop=None, document=None):
     if rnd is not None:
         return rnd.get("input", initial)
     if document is None and loop is not None:
-        try:
-            file = loop.work_file()
-            if loop.path(file).is_file():
-                document = loop.read(file)
-        except (Exit, OSError):
-            pass
+        document = live_input(loop)
     if document is not None:
         return len(document) // BYTES_PER_TOKEN
     return st["rounds"][-1].get("input", initial) if st["rounds"] else initial
+
+
+def saved_answers(loop):
+    from loop_modes import saved_meta
+
+    return saved_meta(loop)
 
 
 def spent(st, saved=None):
@@ -330,7 +367,7 @@ def spent(st, saved=None):
         first = round_first(st, rnd)
         size = round_input(st, rnd)
         runs.extend((judge, given.get(judge), first, size) for judge in readers(rnd))
-    # Status also counts saved answers until round moves them into history.
+    # Saved answers count too until round moves them into history.
     if saved:
         tokens_in = round_input(st, st["pending"])
         first = not st["rounds"] or bool(st.get("final"))
@@ -347,16 +384,31 @@ def spent(st, saved=None):
     return total, len(runs), guessed
 
 
-def next_cost(loop, saved=(), document=None):
-    """The estimate of the next round, or the runs left in the one briefed."""
+def next_cost(loop, saved=(), document=None, live=True):
+    """The estimate of the runs left in the round briefed, else of the next
+    round. With live, a job whose input changed since the brief needs a new round
+    on the input as it is now."""
     st = loop.st
     first = not st["rounds"] or bool(st.get("final"))
-    modes = st["pending"].get("modes", {})
-    judges = [
-        j for j in round_judges(st) if j not in saved and modes.get(j) != "skipped"
-    ]
-    size = round_input(st, st["pending"] or None, loop=loop, document=document)
+    pending = st["pending"]
+    if live and not round_kept(loop, document):
+        pending = {}
+    if pending:
+        modes = pending.get("modes", {})
+        judges = [
+            j for j in round_judges(st) if j not in saved and modes.get(j) != "skipped"
+        ]
+    else:
+        judges = next_judges(st)
+    size = round_input(st, pending or None, loop=loop, document=document)
     return round_cost(judges, size, first)
+
+
+def budget_numbers(loop, document=None):
+    """(the cost so far with the saved answers in it, the price ahead): the two
+    numbers of the budget check, the stop, status of a stopped job and resume."""
+    saved = saved_answers(loop)
+    return spent(loop.st, saved)[0], next_cost(loop, saved, document)
 
 
 def over_budget(loop, document=None):
@@ -365,12 +417,13 @@ def over_budget(loop, document=None):
     budget = st.get("token_budget")
     if not budget:
         return False
-    return spent(st)[0] + next_cost(loop, document=document) > budget["limit"]
+    return sum(budget_numbers(loop, document)) > budget["limit"]
 
 
-def cost_line(loop, ahead=True, cost=None):
+def cost_line(loop, ahead=True, cost=None, live=False):
     st = loop.st
-    cost = cost or cost_data(loop)
+    live = live or st["outcome"] == "spent"
+    cost = cost or cost_data(loop, live=live)
     total, runs, guessed = cost["spent"], cost["runs"], cost["estimated"]
     limit = limit_text(cost["budget"])
     text = (
@@ -379,7 +432,8 @@ def cost_line(loop, ahead=True, cost=None):
     )
     text += f", {guessed} estimated)" if guessed else ")"
     if ahead and cost["next_round"]:
-        what = "the rest of this round" if st["pending"] else "the next round"
+        rest = round_kept(loop) if live else st["pending"]
+        what = "the rest of this round" if rest else "the next round"
         text += f"; {what} about {amount_text(cost['next_round'])}"
     steps = (st.get("sweep") or {}).get("steps", [])
     swept = sum(step.get("tokens") or 0 for step in steps)
@@ -388,11 +442,15 @@ def cost_line(loop, ahead=True, cost=None):
     return text
 
 
-def cost_data(loop, saved=None):
-    """The cost of status --json; None for a loop without a token budget."""
+def cost_data(loop, saved=None, live=False):
+    """The cost of status --json; None for a loop without a token budget. The
+    price ahead of a stopped job is that of its input as it is now."""
     st = loop.st
     if not st.get("token_budget"):
         return None
+    if saved is None:
+        saved = saved_answers(loop)
+    live = live or st["outcome"] == "spent"
     total, runs, guessed = spent(st, saved)
     ahead = st["outcome"] in ("open", "spent")
     return {
@@ -400,7 +458,7 @@ def cost_data(loop, saved=None):
         "budget": st["token_budget"]["limit"],
         "runs": runs,
         "estimated": guessed,
-        "next_round": next_cost(loop, saved or ()) if ahead else None,
+        "next_round": next_cost(loop, saved, live=live) if ahead else None,
     }
 
 
@@ -413,13 +471,19 @@ def job_needs_answer(st):
 
 def spent_line(loop):
     st = loop.st
-    total = spent(st)[0]
+    total, need = budget_numbers(loop)
     rounds = (
         " --rounds N"
         if len(st["rounds"]) >= st["budget"] and not st.get("final")
         else ""
     )
-    need = next_cost(loop)
+    if st["pending"] and round_kept(loop) and not job_needs_answer(st):
+        if not need:
+            return "Every judge of the briefed round has saved. Next: loop.py round."
+        return (
+            "The briefed round goes on (the judges still missing cost about "
+            f"{amount_text(need)}). Next: loop.py brief."
+        )
     if loop.kind == "job" and total + need <= st["token_budget"]["limit"]:
         action = f"resume{rounds} --note <summary>" if job_needs_answer(st) else "brief"
         return (

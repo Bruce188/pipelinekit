@@ -21,6 +21,8 @@ def next_text(loop):
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop).split(" Next: ", 1)[1]
+    if loop.kind == "job" and st["pending"] and not round_kept(loop):
+        return usage_next(st) if waits_for_usage(st) else f"{BRIEF_WAVE}."
     if st["pending"]:
         if len(saved_roles(loop)) < len(briefed_roles(st)):
             until = waits_for_usage(st)
@@ -233,6 +235,8 @@ def add_note(st, action, text):
 
 def open_next(loop):
     k, _ = print_items(loop)
+    if loop.kind == "job" and loop.st["pending"]:
+        return next_text(loop)
     if loop.st.get("final") and not loop.st["pending"]:
         return FINAL_NEXT
     return fix_next(loop.st) if k else f"{BRIEF_WAVE}."
@@ -314,19 +318,20 @@ def cmd_resume(args):
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
     if over_budget(loop):
+        used, need = budget_numbers(loop)
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
             2,
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
-            f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
-            f"round about {amount_text(next_cost(loop))}. Next: the same command with "
+            f"not cover the next round: {amount_text(used)} used, the next "
+            f"round about {amount_text(need)}. Next: the same command with "
             + (larger if more else larger + "the user adds")
             + ".",
         )
     add_note(st, "resume", note)
     save_with_report(loop)
     if more:
-        say(cost_line(loop))
+        say(cost_line(loop, live=True))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,
