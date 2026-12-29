@@ -118,6 +118,7 @@ class Seg(list):
 
     fed = ""
     sets: tuple[str, ...] = ()
+    inputs: tuple[str, ...] = ()
 
 
 def runtime(word: str) -> int:
@@ -494,6 +495,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 if seg.sets and not seg:
                     seg.append(":")  # {NAME}>file alone sets it as well
                 flow.end(seg, t)
+                if seg.inputs and not seg:
+                    seg.append(":")
                 if seg:
                     pipe.append(seg)
                 seg = Seg()
@@ -504,11 +507,13 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 redirect = t
                 if t == "<<":
                     seg.fed = fill(docs.pop(0), repl) if docs else ""
+                    seg.inputs += (seg.fed,)
             elif t[:1] == FD_VAR:
                 seg.sets += (t[1:],)
             elif redirect:
                 if redirect == "<<<":
                     seg.fed = fill(t.translate(UNMASK), repl)
+                    seg.inputs += (seg.fed,)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
                 redirect = ""
@@ -519,6 +524,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     if seg.sets and not seg:
         seg.append(":")
     flow.end(seg, "")
+    if seg.inputs and not seg:
+        seg.append(":")
     if seg:
         pipe.append(seg)
     if pipe:
@@ -899,6 +906,7 @@ def expand(seg: list[str], cwd: str) -> list[str]:
     """seg with each wildcard replaced by the file names it matches, sorted,
     as the shell does; a wildcard that matches nothing stays as it is."""
     out = Seg()
+    out.inputs = getattr(seg, "inputs", ())
     out.fed, out.sets = getattr(seg, "fed", ""), getattr(seg, "sets", ())
     for w in seg:
         if not (isinstance(w, Glob) and WILD.search(w.raw)):

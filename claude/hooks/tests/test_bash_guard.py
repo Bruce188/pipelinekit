@@ -128,6 +128,8 @@ BLOCK = [
     "ALLOW_MAIN_PUSH=1 git push origin main",
     "export PIPELINEKIT_ALLOW_SECRET=1; git commit -m 'feat: x'",
     "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/x'\" git commit -m 'feat: x'",
+    "git commit -m \"$(cat <<'EOF'\nfeat: add x\n\n"
+    'Don\'t break "quotes" or ALLOW_MAIN_PUSH=1 docs.\nEOF\n)"',
     # staging
     "git add .env",
     "git stage .env",
@@ -185,8 +187,7 @@ ALLOW = [
     "git add .claude/skills/x/SKILL.md",
     "git -C sub add README.md",
     "git commit -m 'feat: x'",
-    "git commit -m \"$(cat <<'EOF'\nfeat: add x\n\n"
-    'Don\'t break "quotes" or ALLOW_MAIN_PUSH=1 docs.\nEOF\n)"',
+    'git commit -m "$(cat <<\'EOF\'\nfeat: add x\n\nDon\'t break "quotes".\nEOF\n)"',
     "git commit -m 'docs: explain ALLOW_MAIN_PUSH=1'",
     "git log --oneline -5",
     "grep -ri 'drop table' src",
