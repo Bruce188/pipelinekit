@@ -949,3 +949,32 @@ def test_installer_options_keep_the_install_as_it_was(monkeypatch):
     assert args(dict(kit, hooks_path=None), "/h") == ["--no-git-hooks"]
     monkeypatch.setattr(update_py.check, "git_value", lambda *a: "/h/git-hooks")
     assert args(dict(kit, hooks_path=None), "/h") == ["--git-hooks"]
+
+
+@pytest.mark.parametrize(
+    "local,incoming",
+    [
+        ("mine.log", "mine.log"),
+        ("docs/mine.log", "docs/mine.log"),
+        ("mine.log", "mine.log/new"),
+        ("docs/mine.log", "docs"),
+    ],
+)
+def test_refuses_ignored_collision(kit, local, incoming):
+    def add(clone):
+        path = clone / incoming
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("new")
+        kit.git(clone, "add", "-f", incoming)
+
+    with (kit.work / ".git/info/exclude").open("a") as rules:
+        rules.write("\n/mine.log\n/docs/\n")
+    mine = kit.work / local
+    mine.parent.mkdir(exist_ok=True)
+    mine.write_text("mine")
+    before, head = kit.installed(), kit.head()
+    new = kit.push(change=add)
+    rc, out, last = kit.update("apply", "--to", new)
+    assert rc == 1 and local in last, out
+    assert mine.read_text() == "mine"
+    assert kit.head() == head and kit.installed() == before

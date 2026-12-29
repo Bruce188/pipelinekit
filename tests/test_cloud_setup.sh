@@ -58,7 +58,17 @@ cat >"$T/signals/timeout" <<'SH'
 shift 3
 if [[ $2 == clone && $MODE != install || $1 == env && $MODE == install ]]; then
   case "$MODE" in
-    disk) echo 'cp: No space left on device' >&2; echo 'fatal: checkout failed'; exit 1 ;;
+    pause)
+      touch "$HOME/running"
+      for ((i=0; i<400; i++)); do
+        [ ! -e "$HOME/resume" ] || break
+        sleep 0.05
+      done
+      [ -e "$HOME/resume" ] || exit 1
+      mkdir -p "$5"
+      touch "$HOME/done"
+      exit 128 ;;
+    disk) echo 'cp: No space left on device' >&2; echo 'fatal: checkout failed'; exit 128 ;;
     kill) "$@" && kill -KILL "$PPID" ;;
     *) kill -TERM "$PPID" ;;
   esac
@@ -67,6 +77,103 @@ else
 fi
 SH
 chmod +x "$T/signals/timeout"
+# Even if the log loses every byte, preserve Git's disk diagnostic.
+disk_error() {
+  fresh
+  mkdir -p "$HOME/.local/state/pipelinekit"
+  local device
+  for device in /dev/null /dev/full; do
+    ln -sf "$device" "$HOME/.local/state/pipelinekit/cloud-setup.log"
+    MODE=disk PATH="$T/signals:$PATH" run main
+    failed "get the kit" 'No space left'
+  done
+}
+
+# A second run must detect the full disk before truncating the previous log.
+full_again() {
+  local log="$HOME/.local/state/pipelinekit/cloud-setup.log"
+  echo previous >"$log"
+  printf '%s\n' '#!/bin/sh' 'echo "disk 100 100 0 100% /"' >"$T/signals/df"
+  chmod +x "$T/signals/df"
+  PATH="$T/signals:$PATH" run main
+  failed "write the log" 'No space left'
+  [ "$(cat "$log")" = previous ] || fail "lost the previous log"
+  rm "$T/signals/df"
+}
+
+wait_for() {
+  local i
+  for ((i=0; i<400; i++)); do
+    [ ! -e "$1" ] || return 0
+    sleep 0.05
+  done
+  fail "timeout waiting for $1"
+}
+
+# A clone outliving its shell must retain the lock until it stops writing.
+overlap() {
+  fresh
+  MODE=pause PATH="$T/signals:$PATH" bash "$SETUP" main >/dev/null 2>&1 &
+  local owner=$!
+  wait_for "$HOME/running"
+  run main
+  local concurrent="$OUT"
+  kill -KILL "$owner"
+  wait "$owner" 2>/dev/null || :
+  run main
+  local orphan="$OUT"
+  touch "$HOME/resume"
+  wait_for "$HOME/done"
+  # The writer signals just before exit. Wait for its output pipe to drain.
+  flock -w 5 "$HOME/.local/state/pipelinekit" true || fail "stale setup lock"
+  run main
+  [[ "$OUT" == *" installed"* ]] || fail "$OUT"
+  if compgen -G "$dest.clone.*" >/dev/null; then fail "orphan left staging files"; fi
+  [[ "$concurrent" == *"another run is active"* ]] || fail "$concurrent"
+  [[ "$orphan" == *"another run is active"* ]] || fail "$orphan"
+}
+
+stale() {
+  fresh
+  mkdir -p "$dest.clone.aaaaaaaa" "$dest.clone.bbbbbbbb"
+  mkdir "$dest.clone.cccccccc"
+  echo "$$" >"$dest.clone.cccccccc/.setup-owner"
+  touch -d yesterday "$dest.clone.cccccccc/.setup-owner"
+  echo "$$ 1" >"$dest.clone.aaaaaaaa/.setup-owner"
+  touch -d yesterday "$dest.clone.bbbbbbbb"
+  run nope
+  [ ! -e "$dest.clone.aaaaaaaa" ] || fail "reused pid"
+  [ ! -e "$dest.clone.cccccccc" ] || fail "reused legacy pid"
+  [ ! -e "$dest.clone.bbbbbbbb" ] || fail "old ownerless staging"
+}
+
+partial() {
+  fresh
+  git clone -q --no-checkout "$K" "$dest"
+  touch "$dest/.git/index.lock"
+  head -c 35 "$K/README.md" >"$dest/README.md"
+  echo mine >"$dest/extra"
+  run main
+  failed "get the kit" 'move the folder aside'
+  [ "$(cat "$dest/extra")" = mine ] || fail "lost untracked file"
+  rm "$dest/extra"
+  run main
+  [[ "$OUT" == *" installed"* ]] || fail "partial checkout: $OUT"
+  cmp "$K/README.md" "$dest/README.md"
+}
+
+rendered() {
+  for phrase in 'without a backup' 'conflicting ignored files'; do
+    grep -q "$phrase" "$REPO_ROOT/documentation/projects.html" || fail "missing $phrase"
+  done
+}
+
+disk_error
+overlap
+full_again
+stale
+partial
+rendered
 for mode in clone install disk; do
   fresh
   MODE="$mode" PATH="$T/signals:$PATH" run main
@@ -120,7 +227,7 @@ failed "get the kit" ignored
 # among hundreds of missing files, must prevent automatic recovery.
 fresh
 git clone -q --no-checkout "$K" "$dest"
-git -C "$dest" read-tree --empty
+touch "$dest/.git/index.lock"
 git -C "$K" archive HEAD claude | tar -xf - -C "$dest"
 echo mine >"$dest/README.md"
 run main
@@ -128,9 +235,20 @@ failed "get the kit" 'local changes'
 [ "$(cat "$dest/README.md")" = mine ] && [ ! -e "$HOME/.claude" ] || fail "lost edit"
 cp "$K/README.md" "$dest/"
 run main
-[[ "$OUT" == *" installed"* ]] || fail "empty index: $OUT"
+[[ "$OUT" == *" installed"* ]] || fail "killed checkout: $OUT"
+# A finished clone with all files removed from the index is ambiguous.
+git -C "$dest" read-tree --empty
+rm "$dest/README.md"
+run main
+failed "get the kit" 'move the folder aside'
+[ ! -e "$dest/README.md" ] || fail "replaced staged changes"
 fresh
 git clone -q "$K" "$dest"
+echo mine >"$dest/untracked"
+run main
+failed "get the kit" 'move the folder aside'
+[ "$(cat "$dest/untracked")" = mine ] || fail "lost untracked work"
+rm "$dest/untracked"
 rm -r "$dest/claude"
 run main
 failed "get the kit" 'local changes'
@@ -156,6 +274,7 @@ for fault in full killed leftover; do
   fresh
   if [ "$fault" = leftover ]; then
     git clone -q --no-checkout "$K" "$dest"
+    touch "$dest/.git/index.lock"
     cp "$K/README.md" "$dest/"
   else
     FAULT="$fault" PATH="$T/fault:$PATH" run main

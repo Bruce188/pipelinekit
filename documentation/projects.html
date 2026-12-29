@@ -645,10 +645,11 @@ footer {
 <div class="codehilite"><pre><span></span><code><span class="nv">PIPELINEKIT_REF</span><span class="o">=</span>main<span class="w"> </span><span class="c1"># the version: a branch, a tag or a full commit id</span>
 curl<span class="w"> </span>-fsSL<span class="w"> </span><span class="s2">"https://raw.githubusercontent.com/Bruce188/pipelinekit/</span><span class="nv">$PIPELINEKIT_REF</span><span class="s2">/scripts/cloud/setup.sh"</span><span class="w"> </span>-o<span class="w"> </span>/tmp/pipelinekit-setup.sh<span class="w"> </span><span class="o">&amp;&amp;</span>
 <span class="w">  </span>bash<span class="w"> </span>/tmp/pipelinekit-setup.sh<span class="w"> </span><span class="s2">"</span><span class="nv">$PIPELINEKIT_REF</span><span class="s2">"</span><span class="w"> </span><span class="o">||</span>
-<span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s1">'pipelinekit setup: step "download the setup script" failed: see the line of curl. The session still starts, without the kit.'</span>
+<span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s1">'pipelinekit setup: step "download the setup script" failed: see the line of curl. The session still starts. Run /kit to check any existing install.'</span>
 </code></pre></div>
 
 <p>It gets the kit into <code>~/.local/share/pipelinekit</code> and runs its installer without serena and with the global git hooks. It asks nothing, needs no login and handles no secret. Do not put one into the field either: everyone who can use the environment can read it.</p>
+<p>Each run replaces installed kit files such as skills and git hooks in <code>~/.claude</code> <strong>without a backup</strong>. Save your edits elsewhere before running setup again. If setup finds local commits, edits or conflicting ignored files in <code>~/.local/share/pipelinekit</code>, save your work and move that folder aside before retrying.</p>
 <p><strong>The version.</strong> You choose it in the first line, and the script prints it with its commit. It must be a version that has <code>scripts/cloud/setup.sh</code>; an older one stops at the download.</p>
 <table>
 <thead>
@@ -675,7 +676,7 @@ curl<span class="w"> </span>-fsSL<span class="w"> </span><span class="s2">"https
 <p>The script runs as root and so does the kit's installer, so name only a version you trust.</p>
 <p><strong>When it runs.</strong> The first session of an environment runs it, and later ones start from a saved copy of the disk. By Anthropic's page it runs again when you change the script or the allowed hosts, and after about two days. On 2026-12-29 a run on an empty home folder in a cloud container took 4 seconds and a second run 3. A script over about five minutes would not be saved; this one stops its download after 120 seconds and its installer after 150.</p>
 <p><strong>When a step fails</strong> the script prints one line and ends with exit code 0, so the session starts anyway:</p>
-<div class="codehilite"><pre><span></span><code>pipelinekit setup: step "get the kit" failed: &lt;reason&gt;. The session still starts, without the kit or with only a part of it. Log: ~/.local/state/pipelinekit/cloud-setup.log
+<div class="codehilite"><pre><span></span><code>pipelinekit setup: step "get the kit" failed: &lt;reason&gt;. The session still starts. Run /kit to check any existing install. Log: ~/.local/state/pipelinekit/cloud-setup.log
 </code></pre></div>
 
 <p>Because setup exits successfully, the environment can save a failed install and reuse it for about two days. Run <code>/kit</code> to see which parts loaded. If the command is missing, read <code>~/.local/state/pipelinekit/cloud-setup.log</code>. After fixing the cause, change the environment's setup script (even adding a comment line works) and start a new session to run it again.</p>

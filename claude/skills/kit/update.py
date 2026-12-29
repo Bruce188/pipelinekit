@@ -43,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import PurePosixPath
 
 # The checker is imported from the install; no cache file may appear there.
 sys.dont_write_bytecode = True
@@ -175,6 +176,26 @@ def fetch(kit: dict) -> str:
     return remote
 
 
+def protect_ignored(checkout: str, remote: str) -> None:
+    """Check both directions of file/directory conflicts, naming the local file."""
+
+    def paths(*args: str) -> list[str]:
+        rc, out, _ = check.run(["git", "-C", checkout, *args], timeout=30)
+        if rc != 0:
+            raise Stop("cannot check ignored files in the checkout")
+        return out.rstrip("\0").split("\0") if out else []
+
+    ignored = paths("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    if not ignored:
+        return
+    files = {PurePosixPath(p) for p in paths("ls-tree", "-rz", "--name-only", remote)}
+    folders = {parent for path in files for parent in path.parents}
+    for local in ignored:
+        path = PurePosixPath(local)
+        if path in folders or path in files or files.intersection(path.parents):
+            raise Stop(f"the update would overwrite ignored file {plain(local)}")
+
+
 def ready(kit: dict, remote: str) -> str:
     """The checkout's commit, when a fast-forward to `remote` loses nothing."""
     checkout, branch, installed = kit["checkout"], kit["branch"], kit["commit"]
@@ -201,6 +222,8 @@ def ready(kit: dict, remote: str) -> str:
             f"this install was made from {installed[:7]}, which is not part of "
             f"origin/{branch}"
         )
+    if head != remote:
+        protect_ignored(checkout, remote)
     return head
 
 
@@ -424,7 +447,9 @@ def apply(home: str, target: str) -> int:
         return 0
     checkout = kit["checkout"]
     if head != remote:
-        rc, _ = git(checkout, "merge", "--ff-only", "--quiet", remote)
+        rc, _ = git(
+            checkout, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", remote
+        )
         if rc != 0:
             raise Stop("the checkout could not be fast-forwarded")
     script = os.path.join(checkout, "scripts", "install.sh")

@@ -21,11 +21,12 @@ INSTALL_LIMIT=150 # seconds for the installer; together under the 5 minutes of t
 
 set -u
 export HOME="${HOME:-/root}" GIT_TERMINAL_PROMPT=0
-KIT_DIR="$HOME/.local/share/pipelinekit"
-LOG="$HOME/.local/state/pipelinekit/cloud-setup.log"
+KIT_DIR="${HOME}/.local/share/pipelinekit"
+LOG="${HOME}/.local/state/pipelinekit/cloud-setup.log"
 STEP="start"
 SAID=""
 STAGING=""
+LOG_READY=""
 # A signal can arrive while limited has redirected stdout into the log.
 exec 3>&1
 
@@ -34,26 +35,30 @@ say() {
   printf 'pipelinekit setup: %s\n' "$*" >&3
 }
 
+disk_full() {
+  df -Pk "${HOME}" 2>/dev/null | awk 'END {exit ! (NF && $4 == "0")}' 2>/dev/null
+}
+
 # fail <reason>: the one line of a failed step.
 fail() {
   local reason
   reason="$(printf '%s' "$1" | tr -s '[:cntrl:]' ' ' | cut -c1-300)"
-  if { [ "$STEP" != "write the log" ] && grep -qi 'No space left on device' "$LOG" 2>/dev/null; } ||
-    df -Pk "$HOME" 2>/dev/null | awk 'END {exit ! (NF && $4 == "0")}' 2>/dev/null; then
+  if disk_full || { [ -n "${LOG_READY}" ] && [ -f "${LOG}" ] &&
+    grep -qi 'No space left on device' "${LOG}" 2>/dev/null; }; then
     reason="No space left on device"
   fi
-  say "step \"$STEP\" failed: ${reason:-no reason given}. The session still starts. Run /kit to check any existing install. Log: $LOG"
+  say "step \"${STEP}\" failed: ${reason:-no reason given}. The session still starts. Run /kit to check any existing install. Log: ${LOG}"
   exit 0
 }
 
 # Whatever ends the script, the session starts and one line was printed.
 finish() {
   trap '' HUP INT TERM
-  if [ -n "$STAGING" ]; then rm -rf -- "$STAGING" 2>>"$LOG"; fi
-  if [ -z "$SAID" ]; then
-    local message="step \"$STEP\" failed: it was stopped. The session still starts. Log: $LOG"
-    say "$message"
-    printf 'pipelinekit setup: %s\n' "$message" >>"$LOG" 2>/dev/null
+  if [ -n "${STAGING}" ]; then rm -rf -- "${STAGING}" 2>>"${LOG}"; fi
+  if [ -z "${SAID}" ]; then
+    local message="step \"${STEP}\" failed: it was stopped. The session still starts. Log: ${LOG}"
+    say "${message}"
+    printf 'pipelinekit setup: %s\n' "${message}" >>"${LOG}" 2>/dev/null
   fi
   exit 0
 }
@@ -61,12 +66,19 @@ finish() {
 # limited <seconds> <command...>: its output goes to the log, its input is empty.
 limited() {
   local seconds=$1
+  local -a status
   shift
   if command -v timeout >/dev/null 2>&1; then
-    timeout -k 5 "$seconds" "$@"
-  else
-    "$@"
-  fi </dev/null >>"$LOG" 2>&1
+    set -- timeout -k 5 "${seconds}" "$@"
+  fi
+  # Git may free the space again before df runs. Drain the stream even
+  # when the log itself cannot be written, including tee's own diagnostic.
+  "$@" </dev/null 2>&1 | tee -a "${LOG}" 2>&1 | grep -ai 'No space left on device' >/dev/null
+  status=("${PIPESTATUS[@]}")
+  if [ "${status[2]}" = 0 ]; then
+    fail "No space left on device"
+  fi
+  return "${status[0]}"
 }
 
 # why <exit code> <seconds>: the reason of a failed command, from the log.
@@ -80,105 +92,139 @@ why() {
     echo "it took longer than $2 seconds"
     return
   fi
-  line="$(sed -n -e 's/^\[install\]\[error\] //p' -e 's/^ *\[fail\] //p' -e 's/^fatal: //p' -e 's/^error: //p' "$LOG" | tail -n 1)"
-  [ -n "$line" ] || line="$(tail -n 1 "$LOG")"
+  line="$(sed -n -e 's/^\[install\]\[error\] //p' -e 's/^ *\[fail\] //p' -e 's/^fatal: //p' -e 's/^error: //p' "${LOG}" | tail -n 1)"
+  [ -n "${line}" ] || line="$(tail -n 1 "${LOG}")"
   echo "${line:-exit code $1}"
 }
 
-kit_git() { git -C "$KIT_DIR" "$@" 2>>"$LOG"; }
+kit_git() { git -C "${KIT_DIR}" "$@" 2>>"${LOG}"; }
 
-# Only remove a directory marked by this script whose owner has exited.
+# Linux start ticks (field 22). The process name can itself contain spaces.
+start_ticks() {
+  local fields
+  fields="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  awk '$1 != "Z" {print $20}' <<<"${fields##*) }"
+}
+
 clean_staging() {
-  local dir pid
-  for dir in "$KIT_DIR".clone.????????; do
-    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
-    [ -f "$dir/.setup-owner" ] && [ ! -L "$dir/.setup-owner" ] || continue
-    read -r pid <"$dir/.setup-owner" || continue
-    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-    kill -0 "$pid" 2>/dev/null || rm -rf -- "$dir" 2>>"$LOG"
+  local dir pid started modified current boot hz
+  for dir in "${KIT_DIR}".clone.????????; do
+    [ -d "${dir}" ] && [ ! -L "${dir}" ] || continue
+    pid="" started=""
+    if [ -f "${dir}/.setup-owner" ] && [ ! -L "${dir}/.setup-owner" ]; then
+      read -r pid started <"${dir}/.setup-owner" || :
+    fi
+    if [[ "${pid}" =~ ^[1-9][0-9]*$ ]]; then
+      if kill -0 "${pid}" 2>/dev/null; then
+        current="$(start_ticks "${pid}")" || continue
+        if [ -n "${started}" ]; then
+          [ "${current}" != "${started}" ] || continue
+        elif [ -n "${current}" ]; then
+          # A legacy pid alone is stale only if it started after the marker.
+          modified="$(stat -c %Y "${dir}/.setup-owner")" || continue
+          boot="$(awk '/^btime / {print $2}' /proc/stat)" || continue
+          hz="$(getconf CLK_TCK)" || continue
+          (( boot + current / hz > modified )) || continue
+        fi
+      fi
+    else
+      # Killed between mktemp and writing the marker. Leave unrelated files alone.
+      modified="$(stat -c %Y "${dir}")" || continue
+      (( $(date +%s) - modified >= 600 )) || continue
+      [ ! -s "${dir}/.setup-owner" ] || continue
+      rm -f -- "${dir}/.setup-owner" 2>>"${LOG}"
+      rmdir -- "${dir}" 2>>"${LOG}"
+      continue
+    fi
+    rm -rf -- "${dir}" 2>>"${LOG}"
   done
 }
 
 stage() {
-  STAGING="$(mktemp -d "$KIT_DIR.clone.XXXXXXXX" 2>>"$LOG")" ||
+  STAGING="$(mktemp -d "${KIT_DIR}.clone.XXXXXXXX" 2>>"${LOG}")" ||
     fail "cannot create a temporary checkout"
-  printf '%s\n' "$$" 2>>"$LOG" >"$STAGING/.setup-owner" || fail "cannot mark temporary checkout"
+  printf '%s %s\n' "$$" "$(start_ticks "$$")" 2>>"${LOG}" >"${STAGING}/.setup-owner" || fail "cannot mark temporary checkout"
 }
 
-# Git writes the index last. A later Git command can create an empty one.
-# Check the surviving files against HEAD using a separate index. Only missing
-# files are expected, never edits, additions (even ignored ones), or commits.
+# A killed first checkout leaves the index lock before publishing the index.
+# An empty published index could instead be staged deletions. Never replace it.
 interrupted_clone() {
-  local history extra tracked missing
-  tracked="$(kit_git ls-files --stage)" || return 1
-  [ -z "$tracked" ] || return 1
+  local history extra path file size
+  [ -f "${KIT_DIR}/.git/index.lock" ] && [ ! -e "${KIT_DIR}/.git/index" ] || return 1
   history="$(kit_git reflog show --format='%H %gs' HEAD)" || return 1
-  [[ "$history" != *$'\n'* && "$history" == "$(kit_git rev-parse HEAD) clone: from "* ]] || return 1
-  local -x GIT_INDEX_FILE="$STAGING/index"
+  [[ "${history}" != *$'\n'* && "${history}" == "$(kit_git rev-parse HEAD) clone: from "* ]] || return 1
+  local -x GIT_INDEX_FILE="${STAGING}/index"
   kit_git read-tree HEAD || return 1
-  # An entirely absent tree can also mean a deliberate git rm.
-  tracked="$(kit_git ls-files)" || return 1
-  missing="$(kit_git ls-files --deleted)" || return 1
-  [ -n "$missing" ] && [ "$missing" != "$tracked" ] || return 1
   extra="$(kit_git ls-files --others)" || return 1
-  [ -z "$extra" ] && kit_git diff --quiet --diff-filter=d HEAD --
+  [ -z "${extra}" ] || return 1
+
+  # Apart from missing paths, allow only a truncated prefix of a tracked file.
+  kit_git diff --name-only -z --diff-filter=d HEAD -- >"${STAGING}/changed" || return 1
+  while IFS= read -r -d '' path; do
+    file="${KIT_DIR}/${path}"
+    [ -f "${file}" ] && [ ! -L "${file}" ] || return 1
+    kit_git cat-file blob "HEAD:${path}" >"${STAGING}/original" || return 1
+    size="$(stat -c %s "${file}")" || return 1
+    [ "${size}" -lt "$(stat -c %s "${STAGING}/original")" ] || return 1
+    cmp -s -n "${size}" "${file}" "${STAGING}/original" || return 1
+  done <"${STAGING}/changed"
 }
 
 get_kit() {
-  local rc=0 backup changes commits target="$KIT_DIR" repair=""
+  local rc=0 backup changes commits target="${KIT_DIR}" repair=""
   local advice="save your work and move the folder aside before retrying"
   clean_staging
-  if [ -e "$KIT_DIR" ]; then
-    if [ ! -d "$KIT_DIR/.git" ] || [ "$(kit_git config --local --get remote.origin.url)" != "$REPO" ]; then
-      fail "$KIT_DIR is there and is not a clone of $REPO"
+  if [ -e "${KIT_DIR}" ]; then
+    if [ ! -d "${KIT_DIR}/.git" ] || [ "$(kit_git config --local --get remote.origin.url)" != "${REPO}" ]; then
+      fail "${KIT_DIR} is there and is not a clone of ${REPO}"
     fi
     commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
-      fail "cannot check local commits; $advice"
-    [ -z "$commits" ] || fail "$KIT_DIR has local commits; $advice"
-    changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes"
-    if [ -n "$changes" ]; then
+      fail "cannot check local commits; ${advice}"
+    [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
+    changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes; ${advice}"
+    if [ -n "${changes}" ]; then
       stage
       if ! interrupted_clone; then
-        fail "$KIT_DIR has local changes; $advice"
+        fail "${KIT_DIR} has local changes; ${advice}"
       fi
       repair=1
     fi
   else
     stage
   fi
-  if [ -n "$STAGING" ]; then
-    KIT_DIR="$STAGING/checkout"
-    limited "$GET_LIMIT" git clone --quiet "$REPO" "$KIT_DIR" || rc=$?
+  if [ -n "${STAGING}" ]; then
+    KIT_DIR="${STAGING}/checkout"
+    limited "${GET_LIMIT}" git clone --quiet "${REPO}" "${KIT_DIR}" || rc=$?
   else
-    limited "$GET_LIMIT" git -C "$KIT_DIR" fetch --quiet --prune --tags origin || rc=$?
+    limited "${GET_LIMIT}" git -C "${KIT_DIR}" fetch --quiet --prune --tags origin || rc=$?
   fi
-  [ "$rc" = 0 ] || fail "$(why "$rc" "$GET_LIMIT")"
+  [ "${rc}" = 0 ] || fail "$(why "${rc}" "${GET_LIMIT}")"
 
   # A branch is checked out as a branch, so that /kit can look for updates.
-  if kit_git show-ref --verify --quiet "refs/remotes/origin/$REF"; then
-    kit_git checkout --quiet --no-overwrite-ignore -B "$REF" "origin/$REF" || rc=$?
-  elif kit_git show-ref --verify --quiet "refs/tags/$REF"; then
-    kit_git checkout --quiet --no-overwrite-ignore --detach "refs/tags/$REF" || rc=$?
-  elif [[ "$REF" =~ ^[0-9a-f]{40}$ ]] && kit_git cat-file -e "$REF^{commit}"; then
-    kit_git checkout --quiet --no-overwrite-ignore --detach "$REF" || rc=$?
+  if kit_git show-ref --verify --quiet "refs/remotes/origin/${REF}"; then
+    kit_git checkout --quiet --no-overwrite-ignore -B "${REF}" "origin/${REF}" || rc=$?
+  elif kit_git show-ref --verify --quiet "refs/tags/${REF}"; then
+    kit_git checkout --quiet --no-overwrite-ignore --detach "refs/tags/${REF}" || rc=$?
+  elif [[ "${REF}" =~ ^[0-9a-f]{40}$ ]] && kit_git cat-file -e "${REF}^{commit}"; then
+    kit_git checkout --quiet --no-overwrite-ignore --detach "${REF}" || rc=$?
   else
-    fail "$REPO has no branch, tag or full commit id named $REF"
+    fail "${REPO} has no branch, tag or full commit id named ${REF}"
   fi
-  if [ "$rc" != 0 ]; then
+  if [ "${rc}" != 0 ]; then
     if [ -n "$(kit_git ls-files --others --ignored --exclude-standard)" ]; then
-      fail "$KIT_DIR has ignored files that may be overwritten; $advice"
+      fail "${KIT_DIR} has ignored files that may be overwritten; ${advice}"
     fi
-    fail "$(why "$rc" 0)"
+    fail "$(why "${rc}" 0)"
   fi
-  if [ -n "$STAGING" ]; then
-    if [ -n "$repair" ]; then
-      backup="$(mktemp -d "$target.partial.XXXXXXXX" 2>>"$LOG")" ||
+  if [ -n "${STAGING}" ]; then
+    if [ -n "${repair}" ]; then
+      backup="$(mktemp -d "${target}.partial.XXXXXXXX" 2>>"${LOG}")" ||
         fail "cannot save the incomplete checkout"
-      mv -- "$target" "$backup/" 2>>"$LOG" || fail "cannot move the incomplete checkout"
-      echo "Saved incomplete checkout in $backup" >>"$LOG"
+      mv -- "${target}" "${backup}/" 2>>"${LOG}" || fail "cannot move the incomplete checkout"
+      echo "Saved incomplete checkout in ${backup}" >>"${LOG}"
     fi
-    mv -T -- "$KIT_DIR" "$target" 2>>"$LOG" || fail "cannot publish the checkout"
-    KIT_DIR="$target"
+    mv -T -- "${KIT_DIR}" "${target}" 2>>"${LOG}" || fail "cannot publish the checkout"
+    KIT_DIR="${target}"
   fi
 }
 
@@ -188,17 +234,28 @@ main() {
   trap 'exit 0' HUP INT TERM
 
   STEP="write the log"
-  error="$({ mkdir -p "${LOG%/*}" "${KIT_DIR%/*}" && : >"$LOG"; } 2>&1)" ||
-    fail "${error:-cannot write below $HOME/.local}"
+  error="$(mkdir -p "${LOG%/*}" "${KIT_DIR%/*}" 2>&1)" ||
+    fail "${error:-cannot write below ${HOME}/.local}"
 
   STEP="read the version"
-  REF="${1:-${PIPELINEKIT_REF:-$DEFAULT_REF}}"
-  [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] || fail "$REF is not a version name"
+  REF="${1:-${PIPELINEKIT_REF:-${DEFAULT_REF}}}"
+  [[ "${REF}" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] || fail "${REF} is not a version name"
 
   STEP="check the tools"
-  for tool in git python3; do
-    command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
+  for tool in git python3 flock tee; do
+    command -v "${tool}" >/dev/null 2>&1 || fail "${tool} is not installed"
   done
+
+  # Lock the state directory before truncating the shared log. Children
+  # inherit the descriptor so a surviving clone keeps its staging area.
+  STEP="start setup"
+  { exec 9<"${LOG%/*}"; } 2>/dev/null || fail "cannot open the state directory"
+  flock -n 9 || fail "another run is active"
+  STEP="write the log"
+  # Truncating a previous log can hide a full disk on the second run.
+  disk_full && fail "No space left on device"
+  error="$({ : >"${LOG}"; } 2>&1)" || fail "${error}"
+  LOG_READY=1
 
   STEP="get the kit"
   get_kit
@@ -206,23 +263,23 @@ main() {
 
   STEP="check the version"
   for option in --no-serena --git-hooks; do
-    grep -qF -- "$option)" "$KIT_DIR/scripts/install.sh" 2>>"$LOG" ||
-      fail "the installer of $REF has no $option option, so it is too old for this script; name a newer version"
+    grep -qF -- "${option})" "${KIT_DIR}/scripts/install.sh" 2>>"${LOG}" ||
+      fail "the installer of ${REF} has no ${option} option, so it is too old for this script; name a newer version"
   done
 
   # Sessions read ~/.claude, so nothing may send the install elsewhere.
   STEP="install the kit"
-  limited "$INSTALL_LIMIT" env -u CLAUDE_HOME bash "$KIT_DIR/scripts/install.sh" \
+  limited "${INSTALL_LIMIT}" env -u CLAUDE_HOME bash "${KIT_DIR}/scripts/install.sh" \
     --no-serena --git-hooks || rc=$?
-  [ "$rc" = 0 ] || fail "$(why "$rc" "$INSTALL_LIMIT")"
+  [ "${rc}" = 0 ] || fail "$(why "${rc}" "${INSTALL_LIMIT}")"
 
   # The installer leaves a core.hooksPath that somebody else set alone.
   STEP="switch on the git hooks"
   hooks="$(git config --global --get core.hooksPath)"
-  [ "$hooks" = "$HOME/.claude/git-hooks" ] ||
+  [ "${hooks}" = "${HOME}/.claude/git-hooks" ] ||
     fail "git's global core.hooksPath is ${hooks:-not set}, not the kit's"
 
-  say "$REF (${commit:0:7}) installed in ~/.claude, git hooks on, ${SECONDS} s"
+  say "${REF} (${commit:0:7}) installed in ~/.claude, git hooks on, ${SECONDS} s"
 }
 
 # Called on the last line, so a download that was cut short runs nothing.
