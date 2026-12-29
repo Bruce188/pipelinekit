@@ -81,3 +81,19 @@ def test_invalid_brief(box):  # noqa: F811
     code, out = build(box)
     assert code == 2 and "brief.md" in out and "Traceback" not in out, out
     assert not (box["tmp"] / "argv.json").exists()
+
+
+def test_deep_refusal(box):  # noqa: F811
+    git(box["wt"], "config", "core.hooksPath", "custom")
+    script = """
+os.mkdir("custom")
+for depth in range(1, 1501):
+    os.mkdir("custom" + "/d" * depth)
+"""
+    try:
+        code, out = build(box, FAKE_SCRIPT=script)
+        assert code == 5 and "custom" in out and "hello.txt" in out
+        assert "1496 more" in out and len(out) < 2048
+    finally:
+        for depth in range(1500, 0, -1):
+            os.rmdir(str(box["wt"] / "custom") + "/d" * depth)
