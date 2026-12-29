@@ -8,3 +8,14 @@ For an install outside `~/.claude`, use the path to `loop.py` from the Commands 
 - **Later items** go to `<loop>/followups.md`, including items a judge explicitly puts in `"later"` before the list closes. They do not lower the judge's score and do not keep the loop open: a judge with nothing still open and no new serious item scores 10, and `save` prints the score it gave next to the one that counts.
 - **An empty list** keeps its 10: that judge is not briefed again unless the fix touched one of its areas in `map.md` or a new serious item was raised in the round before.
 - **Its limit.** A closed list rests on each judge's split between blocking and later: a later item holds nothing back, and only `followups.md` keeps it.
+
+## Questions before a read
+
+In `questions.md`, both `A:` and `A: default:` leave the question open when the
+answer means the decision is still pending. For example, `T.B.A.`, `not sure`
+and `undecided for now` stop the brief. A reason alone does not settle it.
+
+To choose a literal status, quote it and explain why, as in
+`A: default: "not decided", because the database stores that exact status`.
+Empty quotes leave the question open. For a symbol, put a comma before the
+reason, as in `A: default: -, because the export uses a dash for missing data`.
