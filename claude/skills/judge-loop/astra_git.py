@@ -46,7 +46,7 @@ def git(cwd: str, *args: str, pin: dict | None = None, **kw):
         result.stderr = os.fsdecode(result.stderr)
         return result
     if kw.setdefault("text", True):
-        kw.setdefault("encoding", sys.getfilesystemencoding())
+        kw.setdefault("encoding", "utf-8")
         kw.setdefault("errors", "surrogateescape")
     return subprocess.run(
         ["git", *flags, *args], cwd=cwd, capture_output=True, env=env, **kw
