@@ -917,3 +917,146 @@ def test_stale_merge_needs_proof_that_its_owner_finished(cloud, monkeypatch):
     new.acquire()
     with pytest.raises(ship_rest.Failed):
         old.move("idle")
+
+
+def test_cloud_report_conclusions(cloud):
+    cloud.ready(
+        checks=[
+            ["lint", "completed", "success"],
+            ["report", "completed", "skipped"],
+            ["notes", "completed", "neutral"],
+        ],
+        rules=[checks_rule("report", "notes")],
+    )
+    cloud.merge()
+
+
+@pytest.mark.parametrize("sha", ["head", "base", "unknown"])
+def test_cloud_false_success(cloud, sha):
+    cloud.ready()
+    old = cloud.remote()
+    value = {"head": cloud.head(), "base": old, "unknown": "a" * 40}[sha]
+    cloud.add(answers=[{"at": PUT, "data": {"merged": True, "sha": value}}])
+    out = cloud.merge(code=2).stdout
+    assert "uncertain" in out and "Merged #" not in out
+    state = cloud.now()
+    assert cloud.remote() == old
+    tip = state["locks"]["refs/ship-locks/main"]
+    assert state["objects"][tip]["message"].startswith("ship merging ")
+
+
+def test_cloud_advice(cloud, monkeypatch):
+    import ship_links
+
+    cloud.ready(pulls={})
+    for result in (cloud.ship("status"), cloud.merge(code=1)):
+        assert "gh pr" not in result.stdout
+        assert "gh api" in result.stdout and "draft=true" in result.stdout
+    monkeypatch.setitem(ship_rest.SEEN, "refused", True)
+    assert "gh api" in ship_links.stuck(7, "", "error")[0]
+
+
+def test_cloud_lock_wait(monkeypatch):
+    monkeypatch.setattr(ship_cloud, "now", lambda: 1000)
+    lock = ship_cloud.MergeLock(SimpleNamespace(root=None), "main", 7, "a" * 40)
+    monkeypatch.setattr(lock, "read", lambda: lock.tip)
+    data = {
+        "sha": lock.tip,
+        "tree": {"sha": lock.tip},
+        "message": "ship checking 8 900 " + "a" * 32,
+    }
+    monkeypatch.setattr(lock.rest, "one", lambda _: data)
+    with pytest.raises(ship_rest.Failed, match="500 seconds"):
+        lock.acquire()
+
+
+def test_cloud_lock_docs():
+    doc = (SHIP.parents[3] / "docs-source/cloud.md").read_text()
+    assert "refs/ship-locks/" in doc and "600" in doc
+
+
+@pytest.mark.parametrize(
+    "status,conclusion",
+    [
+        ("queued", ""),
+        ("in_progress", ""),
+        ("pending", ""),
+        *[
+            ("completed", word)
+            for word in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED")
+        ],
+    ],
+)
+def test_cloud_late_check(monkeypatch, status, conclusion):
+    run = {
+        "__typename": "CheckRun",
+        "name": "report",
+        "status": status.upper(),
+        "conclusion": conclusion,
+    }
+    monkeypatch.setattr(ship_cloud, "rollup", lambda *_: [run])
+    reason = "did not pass" if conclusion else "still running"
+    with pytest.raises(ship_rest.Failed, match="report.*" + reason):
+        ship_cloud.final_checks(None, "head", [run], set())
+
+
+def test_cloud_empty_results(cloud):
+    cloud.ready(checks=[])
+    assert cloud.ship("merge", "--stay", "--timeout", "1", "--grace", "0").returncode
+    assert not cloud.merges()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"check_runs": [], "total_count": 0},
+        {"check_runs": [], "total_count": 1},
+        {"check_runs": [{"name": "lint", "conclusion": "success"}], "total_count": 1},
+        {
+            "check_runs": [
+                {"name": "lint", "status": "completed", "conclusion": "success"}
+            ],
+            "total_count": 2,
+        },
+    ],
+)
+def test_incomplete_checks_at_both_reads(answer):
+    head = "b" * 40
+    for run in answer["check_runs"]:
+        run["head_sha"] = head
+    status = {"sha": head, "total_count": 0, "statuses": [], "state": "pending"}
+
+    def gh(args, cwd, timeout):
+        data = answer if "check-runs" in args[1] else status
+        return 0, json.dumps(data), ""
+
+    rest = ship_rest.Rest(["pr", "merge"], None, 30, gh)
+    with pytest.raises(ship_rest.Failed):
+        ship_rest.rollup(rest, head)
+    with pytest.raises(ship_rest.Failed):
+        ship_cloud.final_checks(rest, head, [], set())
+
+
+@pytest.mark.parametrize("rule", [checks_rule(), pull_rule(allowed_merge_methods=[])])
+def test_empty_rule_fails(rule):
+    with pytest.raises(ship_rest.Failed):
+        unmet([rule])
+
+
+def test_reply_needs_the_merge_commit_on_the_base(monkeypatch):
+    made = "c" * 40
+    repo = SimpleNamespace(root=None, head="a" * 40, try_git=lambda *_: (1, "", ""))
+    pr = {
+        "number": 7,
+        "merged": True,
+        "state": "closed",
+        "base": {"ref": "main"},
+        "head": {"sha": repo.head},
+        "merge_commit_sha": made,
+    }
+    monkeypatch.setattr(
+        ship_cloud, "rest_of", lambda _: SimpleNamespace(one=lambda _: pr)
+    )
+    monkeypatch.setattr(ship_cloud, "base_now", lambda *_: "d" * 40)
+    with pytest.raises(ship_cloud.Stopped, match="uncertain"):
+        ship_cloud.confirmed(repo, 7, "main", "b" * 40, {"sha": made})

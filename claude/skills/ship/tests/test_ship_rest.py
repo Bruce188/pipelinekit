@@ -404,3 +404,24 @@ def test_a_red_combined_status_cannot_pass_as_green():
     }
     gh = Gh(pr_answers(detail(), **{f"{R}/commits/{HEAD}/status": status}))
     assert gh.ask("pr", "view", "7", "--json", "statusCheckRollup")[0] != 0
+
+
+@pytest.mark.parametrize("field", ["name", "status", "conclusion"])
+def test_incomplete_green_run(field):
+    run = dict(name="lint", status="completed", conclusion="success", head_sha=HEAD)
+    del run[field]
+    answer = {"total_count": 1, "check_runs": [run]}
+    gh = Gh(pr_answers(detail(), **{f"{R}/commits/{HEAD}/check-runs": answer}))
+    assert gh.ask("pr", "view", "7", "--json", "statusCheckRollup")[0]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["draft", "requested_reviewers", "requested_teams", "labels", "state", "mergeable"],
+)
+def test_incomplete_pr_gate(field):
+    data = detail()
+    del data[field]
+    gh = Gh(pr_answers(data))
+    fields = "isDraft,reviewRequests,labels,state,mergeable"
+    assert gh.ask("pr", "view", "7", "--json", fields)[0]

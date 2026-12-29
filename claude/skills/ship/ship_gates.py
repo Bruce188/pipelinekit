@@ -9,6 +9,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 from collections import Counter
 from xml.etree import ElementTree
 
@@ -96,13 +97,25 @@ def log_hints(failed):
     return [f"read the log: gh run view {i} --log-failed" for i in ids]
 
 
-def pr_gate(repo, pr):
+def pr_gate(repo, pr, base=""):
     if pr is None:
+        create = "gh pr create --draft"
+        if ship_rest.rest_only():
+            target = pick_base(repo, pr, base)[0]
+            create = (
+                (
+                    "gh api -X POST repos/{owner}/{repo}/pulls -F draft=true "
+                    f"-f head={shlex.quote(repo.branch)} -f base={shlex.quote(target)} "
+                    '-f title="$(git log -1 --format=%s)"'
+                )
+                if target
+                else "specify --base and run ship.py status again"
+            )
         return gate(
             "pr",
             "fail",
             f"no pull request for {repo.branch}: bring it up to date with its base "
-            "(see up-to-date), push, then gh pr create --draft",
+            f"(see up-to-date), push, then {create}",
         )
     state = pr.get("state") or "UNKNOWN"
     if state != "OPEN":
@@ -1084,7 +1097,7 @@ def evaluate(repo, pr, no_checks_ok=False, base=""):
     `base`: the base to compare with while there is no pull request (--base).
     The standard checks come in their order: green base, acceptance, review.
     """
-    first = pr_gate(repo, pr)
+    first = pr_gate(repo, pr, base)
     if first["state"] != "pass":
         gates = [
             first,

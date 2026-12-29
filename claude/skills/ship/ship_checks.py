@@ -178,7 +178,10 @@ def issue_checklist(repo, n):
     except (ValueError, AttributeError):
         body = None
     if not isinstance(body, str):
-        return [], f"cannot read issue #{n}: unreadable answer from gh issue view"
+        return (
+            [],
+            f"cannot read issue #{n}: unreadable answer from {gh_name('issue view')}",
+        )
     found = []
     for line in prose(body).splitlines():
         m = CRITERION.match(line)

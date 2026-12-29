@@ -23,8 +23,9 @@ import uuid
 from urllib.parse import quote
 
 from ship_base import *
+from ship_gates import sort_checks
 from ship_judged import clean
-from ship_rest import Failed, Rest, rollup
+from ship_rest import Failed, Rest, rollup, validate_pull
 from ship_rules import unmet
 
 READY = ("clean", "unstable", "has_hooks")
@@ -133,7 +134,10 @@ def tip_of(repo, base):
 def base_now(repo, base):
     """The commit the base branch is at on GitHub, this moment."""
     rest = rest_of(repo)
-    return rest.one(f"repos/{rest.repo}/git/ref/heads/{quote(base)}")["object"]["sha"]
+    obj = rest.one(f"repos/{rest.repo}/git/ref/heads/{quote(base)}")["object"]
+    if obj["type"] != "commit":
+        raise Failed("invalid base ref")
+    return commit_id(obj["sha"])
 
 
 def last_look(repo, pr, method, required):
@@ -143,6 +147,9 @@ def last_look(repo, pr, method, required):
         if look:
             time.sleep(min(poll_seconds(), 3))
         data = rest.one(f"repos/{rest.repo}/pulls/{number}")
+        validate_pull(data, number)
+        if data["requested_reviewers"] or data["requested_teams"]:
+            return problem("review", "review requested", stop=True)
         if data["state"] != "open":
             return problem("pr", f"#{number} is no longer open")
         head, base = data["head"]["sha"], data["base"]["ref"]
@@ -158,7 +165,7 @@ def last_look(repo, pr, method, required):
         if data["draft"] is not False:
             return problem("draft", f"#{number} is a draft")
         ready = data["mergeable_state"]
-        if ready in READY:
+        if ready in READY and data["mergeable"] is True:
             why = unmet(rest, base, method, number, head, required)
             return problem("rules", why, stop=True) if why else None
         if ready not in (None, "", "unknown"):
@@ -172,12 +179,41 @@ def last_look(repo, pr, method, required):
     return problem("mergeable", detail, "pending")
 
 
-def merged_here(repo, number):
-    """The merge commit when the pull request is merged at the checked commit."""
+def on_base(repo, base, made, tip):
+    if made == tip:
+        return True
+    # Another writer may already have advanced the base beyond the merge.
+    if repo.try_git("fetch", "-q", repo.remote, f"refs/heads/{base}")[0]:
+        return False
+    return repo.try_git("merge-base", "--is-ancestor", made, tip)[0] == 0
+
+
+def confirmed(repo, number, base, checked, answer=None):
+    """Keep the merging lock until both independent reads confirm the result."""
     rest = rest_of(repo)
-    data = rest.one(f"repos/{rest.repo}/pulls/{number}")
-    same = data["merged"] is True and data["head"]["sha"] == repo.head
-    return commit_id(data["merge_commit_sha"]) if same else ""
+    try:
+        data = rest.one(f"repos/{rest.repo}/pulls/{number}")
+        tip = base_now(repo, base)
+        made = commit_id(data["merge_commit_sha"])
+        if (
+            data["number"] == int(number)
+            and data["merged"] is True
+            and data["state"] == "closed"
+            and data["head"]["sha"] == repo.head
+            and data["base"]["ref"] == base
+            and (answer is None or commit_id(answer["sha"]) == made)
+            and made not in (checked, repo.head)
+            and tip != checked
+            and on_base(repo, base, made, tip)
+        ):
+            return made
+    except (Failed, OSError, *ODD):
+        pass
+    raise Stopped(
+        f"Merge of #{number} uncertain. Check the pull request and {clean(base)} "
+        "on GitHub before retrying. The merge lock remains in place.",
+        EXIT_TOOL,
+    )
 
 
 def ask(repo, number, method, subject, base, checked):
@@ -186,7 +222,7 @@ def ask(repo, number, method, subject, base, checked):
     try:
         answer = json.loads(out)
         if not rc and answer["merged"] is True:
-            return commit_id(answer["sha"])
+            return confirmed(repo, number, base, checked, answer)
     except (Failed, *ODD):
         pass
     why = clean(said(err or out, rc)).rstrip(".")
@@ -203,14 +239,7 @@ def ask(repo, number, method, subject, base, checked):
         line = f"Not merged: GitHub refused the merge of #{number}: {why}."
         raise Stopped(line)
     # No clear answer: the merge may have gone through all the same.
-    try:
-        made = merged_here(repo, number)
-    except (Failed, *ODD):
-        line = f"No clear answer to the merge of #{number} ({why}): look on GitHub."
-        raise Stopped(line, EXIT_TOOL) from None
-    if made:
-        return str(made)
-    raise Stopped(f"Merge of #{number} uncertain: {why}. Check GitHub.", EXIT_TOOL)
+    return confirmed(repo, number, base, checked)
 
 
 def landed(repo, base, made, checked, method):
@@ -266,6 +295,7 @@ class MergeLock:
     """
 
     def __init__(self, repo, base, number, checked):
+        self.repo = repo
         self.rest = rest_of(repo)
         self.git = f"repos/{self.rest.repo}/git"
         self.base = base
@@ -302,8 +332,12 @@ class MergeLock:
             if not match:
                 raise Failed("unrecognized merge lock")
             phase, owner, since = match.groups()
-            if phase == "checking" and now() - int(since) < 600:
-                raise Failed(f"another session is checking #{owner}")
+            left = int(since) + 600 - now()
+            if phase == "checking" and left > 0:
+                raise Failed(
+                    f"another session is checking #{owner}. Wait {left} seconds "
+                    "for its lock to expire"
+                )
             if phase == "merging":
                 pr = self.rest.one(f"repos/{self.rest.repo}/pulls/{owner}")
                 if (
@@ -316,7 +350,10 @@ class MergeLock:
                         f"confirm the merge of #{owner} has stopped before "
                         f"clearing refs/{self.ref} at {self.tip}"
                     )
-                commit_id(pr.get("merge_commit_sha"))
+                made = commit_id(pr.get("merge_commit_sha"))
+                tip = base_now(self.repo, self.base)
+                if not on_base(self.repo, self.base, made, tip):
+                    raise Failed(f"cannot confirm #{owner} on {self.base}")
         self.move("checking", create)
 
     def move(self, phase, create=False):
@@ -354,14 +391,13 @@ def final_checks(rest, head, earlier, required):
         if key(item) not in remaining:
             raise Failed("a check disappeared")
         remaining.remove(key(item))
-    for item in checks:
-        name = key(item)[1]
-        if item["__typename"] == "CheckRun":
-            passed = item["status"] == "COMPLETED" and item["conclusion"] == "SUCCESS"
-        else:
-            passed = item["state"] == "SUCCESS"
-        if not name or not passed:
-            raise Failed(f"check {name or 'unknown'} did not pass")
+    if not checks:
+        raise Failed("no check results")
+    _, failed, pending = sort_checks(checks)
+    if pending:
+        raise Failed(f"check {key(pending[0])[1]} is still running")
+    if failed:
+        raise Failed(f"check {key(failed[0])[1]} did not pass")
 
 
 def attempt(repo, pr, method, subject, checked):
@@ -378,6 +414,8 @@ def attempt(repo, pr, method, subject, checked):
             return None
         lock.move("merging")
         final_checks(lock.rest, repo.head, pr["statusCheckRollup"], required)
+        if base_now(repo, base) != checked:
+            return None
         release = False
         try:
             made = ask(repo, number, method, subject, base, checked)

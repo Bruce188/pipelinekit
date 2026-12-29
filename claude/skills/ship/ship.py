@@ -501,7 +501,7 @@ def finish(args, repo, pr, head_due=False, checked=""):
             return exc.code
         if rc:
             why = said(err or out, rc).rstrip(".")
-            print(f"Not merged: gh pr ready failed: {why}.")
+            print(f"Not merged: {gh_name('pr ready')} failed: {why}.")
             return EXIT_TOOL
         undrafted = f" #{number} is no longer a draft."
     # Marking the draft ready starts a run only where a workflow runs on pull

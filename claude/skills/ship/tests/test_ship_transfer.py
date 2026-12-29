@@ -464,3 +464,67 @@ def test_login_matching_the_tester_role_only_hides_private_text(two):
     record = json.loads(two.files()["uat.json"])
     assert record["rounds"][0]["tester"] == "agent"
     assert record["rounds"][0]["notes"] == "***"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/home/o'brien/x",
+        '/Users/Jan "Peters"/x',
+        "/home/Jan (Peters)/x",
+        "/home/Jan,Peters/x",
+        "/Users/Jan O'Brien/x",
+        r"/home/jan\ peters/x",
+        r"C:\Documents and Settings\Jan Peters\x",
+        "/home/jan peters for it",
+        r"C:\Users\Zoë Müller there",
+    ],
+)
+def test_private_home(path):
+    hidden = ship_private.Hider(names=[]).hide(path + "\nnext")
+    assert hidden in ("~/x\nnext", "~\\x\nnext", "~\nnext")
+
+
+def test_private_exact_home(monkeypatch):
+    monkeypatch.setenv("HOME", "/custom/Jan O'Brien")
+    monkeypatch.setattr(getpass, "getuser", lambda: "Jan O'Brien")
+    hide = ship_private.Hider().hide
+    assert hide(r"/custom/Jan\ O\'Brien/x and Jan\ O\'Brien") == "~/x and ***"
+    assert hide(r"\custom\Jan O'Brien\x") == r"~\x"
+    assert hide("/custom/Jan O'Brien for it") == "~ for it"
+
+
+def test_private_prefix_is_not_a_complete_name(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/jan")
+    hide = ship_private.Hider().hide
+    assert hide(r"/home/jan\ peters/x") == "~/x"
+
+
+def test_private_export(two):
+    two.cloud.env["LOGNAME"] = "Jan O'Brien"
+    notes = "\n".join(
+        [
+            r"/home/jan\ peters/x",
+            "/Users/Jan O'Brien/x",
+            r"C:\Users\Zoë Müller there",
+            r"Jan\ O\'Brien",
+            r"C:\Documents and Settings\Jan Peters\x",
+            "see docs/guide.md",
+        ]
+    )
+    two.cloud.tested(notes=notes)
+    two.export()
+    data = two.files()["uat.json"]
+    assert "docs/guide.md" in data
+    assert all(word not in data.lower() for word in ("peters", "brien", "müller"))
+
+
+def test_private_login_in_a_criterion_stops_export(two):
+    two.cloud.env["LOGNAME"] = "Jan O'Brien"
+    two.cloud.tested(criteria=[r"#1 Jan\ O\'Brien checked"])
+    out = two.export(code=1).stdout
+    assert "uat.json" in out and "Brien" not in out
+
+
+def test_private_login_cannot_break_a_home_prefix():
+    assert ship_private.Hider(names=["Users"]).hide("/Users/Jan Peters/x") == "~/x"

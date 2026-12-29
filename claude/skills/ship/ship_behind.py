@@ -80,9 +80,9 @@ def target_name(repo, base):
 
 def default_base(repo):
     """(the default branch, why it could not be told)."""
-    failed = "gh repo view names no default branch"
     try:
         info = repo.info() or {}
+        failed = f"{gh_name('repo view')} names no default branch"
         ref = info.get("defaultBranchRef") if isinstance(info, dict) else None
         base = ref.get("name") if isinstance(ref, dict) else ""
     except ToolError as exc:

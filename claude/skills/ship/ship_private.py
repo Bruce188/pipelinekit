@@ -23,8 +23,11 @@ FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
 # A home folder on Linux, macOS, WSL or Windows, whatever stands before it.
 HOME = re.compile(
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
-    rf"(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])?[\\/]+(?:home|Users)[\\/]+{PART}"
-    rf"(?:(?: +{PART})+(?=[\\/]|$))?",
+    r"(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])?[\\/]+"
+    r"(?:home|Users|Documents(?:\\* +)and(?:\\* +)Settings)[\\/]+"
+    # Punctuation and spaces are legal in names. Only a path separator
+    # (not a shell escape) or the end of the line is a safe boundary.
+    r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n])+",
     re.I,
 )
 ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
@@ -43,10 +46,12 @@ SECRET = re.compile(
     r"|AIza[0-9A-Za-z_-]{30,})"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
-PATTERNS = (
+CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
-    ("a home folder", HOME, "~"),
+)
+HOMES = (("a home folder", HOME, "~"),)
+FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
     ("a local folder", PLACE, "[path]"),
     ("a home folder", DASHED, "-~"),
@@ -85,16 +90,31 @@ COMMON = frozenset(
 )
 
 
+def spelling(value):
+    """Match literal, shell-escaped and quoted names on either platform."""
+    parts = []
+    for char in value:
+        if char in "/\\":
+            parts.append(r"[\\/]+")
+        elif char == "'":
+            parts.append(r"""(?:'"'"'|'\\''|\\*')""")
+        elif not char.isalnum():
+            parts.append(r"\\*" + re.escape(char))
+        else:
+            parts.append(char)
+    return "".join(parts)
+
+
 def machine_names():
     """The login and the host name of this machine, where they say something."""
     found = set()
     with contextlib.suppress(OSError, KeyError, ImportError):
         found.add(getpass.getuser())
-    found.add(os.path.basename(os.path.expanduser("~").rstrip("/")))
+    found.add(re.split(r"[\\/]", os.path.expanduser("~").rstrip("/\\"))[-1])
     host = socket.gethostname()
     found |= {host, host.split(".")[0]}
     return sorted(
-        (n for n in found if len(n) >= 3 and n.lower() not in COMMON),
+        (n for n in found if n and n.lower() not in COMMON),
         key=len,
         reverse=True,
     )
@@ -107,13 +127,25 @@ class Hider:
         """`keep`: names that are public already, such as the GitHub login."""
         roots = {str(root), os.path.realpath(root)} if root else set()
         self.roots = sorted((r for r in roots if len(r) > 1), key=len, reverse=True)
+        home = os.path.expanduser("~").rstrip("/\\")
+        self.home = None
+        if len(home) > 1:
+            # Do not mistake a prefix of another home for our own.
+            end = r"(?=/|\\+\w|$)" if HOME.match(home) else r"(?![\w.-])"
+            parts = re.split(r"[\\/]", home)
+            leaf = spelling(parts[-1])
+            quoted = rf"""(?:'{leaf}'|"{leaf}"|{leaf})"""
+            path = spelling("/".join(parts[:-1]) + "/") + quoted
+            self.home = re.compile(path + end, re.I | re.M)
         known = {k.lower() for k in keep}
         names = machine_names() if names is None else names
-        self.names = [
-            re.compile(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])", re.I)
-            for n in names
-            if n.lower() not in known
-        ]
+        private = "|".join(spelling(n) for n in names if n and n.lower() not in known)
+        # Match from left to right. A login like "Users" must never erase
+        # the prefix that identifies somebody else's home.
+        self.personal = HOME
+        if private:
+            login = rf"(?<![A-Za-z0-9])(?:{private})(?![A-Za-z0-9])"
+            self.personal = re.compile(rf"{HOME.pattern}|(?P<login>{login})", re.I)
 
     def hide(self, text, names=True):
         """Until nothing changes: hiding a hidden text again gives the same."""
@@ -128,10 +160,18 @@ class Hider:
         for root in self.roots:
             # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        for _, pattern, mark in PATTERNS:
+        if self.home:
+            text = self.home.sub("~", text)
+        # Protect whole tokens and addresses before replacing a login
+        # that could also be part of either.
+        for _, pattern, mark in CREDENTIALS:
             text = pattern.sub(mark, text)
-        for pattern in self.names if names else ():
-            text = pattern.sub("***", text)
+        personal = self.personal if names else HOME
+        text = personal.sub(
+            lambda m: "***"[: len(m[0])] if m.lastgroup == "login" else "~", text
+        )
+        for _, pattern, mark in FOLDERS:
+            text = pattern.sub(mark, text)
         return text
 
     def walk(self, value, fixed=(), names=True):
@@ -171,7 +211,7 @@ def left(name, data, public=()):
     for one in texts:
         if one in public:
             continue
-        for what, pattern, _ in PATTERNS:
+        for what, pattern, _ in CREDENTIALS + HOMES + FOLDERS:
             if pattern.search(one):
                 return what
     return ""

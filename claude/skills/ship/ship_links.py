@@ -218,7 +218,7 @@ def read_links(repo, number):
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        return {}, "unreadable answer from gh pr view"
+        return {}, f"unreadable answer from {gh_name('pr view')}"
     return data, ""
 
 
@@ -240,7 +240,7 @@ def release_pr(repo, base, default):
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return None, "unreadable answer from gh pr list"
+        return None, f"unreadable answer from {gh_name('pr list')}"
     found = [
         p
         for p in found
@@ -346,7 +346,9 @@ def linked_gate(repo, pr, followups=()):
     number = pr.get("number")
     base, default = pr.get("baseRefName") or "", default_of(repo)
     if not default:
-        return gate("linked", "fail", "gh repo view did not name the default branch")
+        return gate(
+            "linked", "fail", f"{gh_name('repo view')} did not name the default branch"
+        )
     data, error = links(repo, number)
     if error:
         return gate(
@@ -401,7 +403,7 @@ def issue_open(repo, n):
     except (ValueError, AttributeError):
         state = None
     if not isinstance(state, str):
-        return False, "unreadable answer from gh issue view"
+        return False, f"unreadable answer from {gh_name('issue view')}"
     return state.upper() != "CLOSED", ""
 
 
@@ -472,8 +474,15 @@ def body_of(repo, number):
     except (ValueError, AttributeError):
         body = None
     if not isinstance(body, str):
-        return "", "unreadable answer from gh pr view"
+        return "", f"unreadable answer from {gh_name('pr view')}"
     return body, ""
+
+
+def view_pull(number, links=False):
+    if rest_only():
+        return f"gh api repos/{{owner}}/{{repo}}/pulls/{number} --jq .body"
+    fields = " --json body,closingIssuesReferences" if links else ""
+    return f"gh pr view {number}{fields}"
 
 
 def carry(repo, base, default, issues):
@@ -527,7 +536,7 @@ def carry(repo, base, default, issues):
         why = f"cannot read it back: {error}" if error else "they are not in it now"
         return [
             f"Added lines to {them}, but {why}. Check its body with "
-            f"gh pr view {number}, and add any of these that are missing:",
+            f"{view_pull(number)}, and add any of these that are missing:",
             *(f"  Closes #{n}" for n in lost),
         ]
     return [f"Added to {them}: {'; '.join(lines)}."]
@@ -537,7 +546,7 @@ def stuck(number, head, why):
     """The lines for a follow-up that failed: what to check, the line to carry."""
     lead = (
         f"Could not follow up the issues of #{number}: {why}. Check them with "
-        f"gh pr view {number} --json body,closingIssuesReferences"
+        f"{view_pull(number, links=True)}"
     )
     m = BRANCH_ISSUE.match(head if isinstance(head, str) else "")
     if not m:

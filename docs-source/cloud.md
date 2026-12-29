@@ -46,6 +46,21 @@ It checks [every gate](shipping.html#the-merge-gates) it checks on your computer
 
 One thing the cloud cannot see: a `Merges: ask first` that is only in the `~/.claude/CLAUDE.md` or `CLAUDE.local.md` on your computer. Put the line in the project's `CLAUDE.md`, or set `PIPELINEKIT_MERGE=ask` in the variables of the cloud environment.
 
+## Merge locks
+
+Cloud sessions take turns merging into each base branch. The remote ref
+`refs/ship-locks/<base>` records the phase and pull request number in its
+latest commit. **Never delete a lock by hand during a merge.** An old ref
+can be normal. Check its latest commit message.
+
+- `idle` stays in place so a delayed session cannot reuse an earlier lock.
+- `checking` expires after 600 seconds. Wait for the remaining time shown by
+  the helper and run `ship.py merge` again. It can take over an expired check.
+- `merging` has no timeout. The request may still be in flight. Check the
+  pull request and base on GitHub. The helper can proceed once it confirms
+  the merge. If the result stays uncertain, have a maintainer verify that
+  the previous session and request have stopped before clearing the lock.
+
 ## Send the records and merge
 
 To merge on your computer instead: in the cloud session, with the judge loop ended and the test recorded on the pushed commit:

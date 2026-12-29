@@ -32,6 +32,11 @@ PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FAILING = {"FAILURE", "ERROR"}
 
 
+def gh_name(command):
+    """Report the interface actually used when a GitHub command failed."""
+    return "gh api" if ship_rest.rest_only() else f"gh {command}"
+
+
 def wordset(text):
     """The words of `text` as a set."""
     return frozenset(text.split())
@@ -496,7 +501,7 @@ class Repo:
 
     def gh_json(self, *args):
         rc, out, err = self.gh(*args)
-        what = "gh " + " ".join(args[:2])
+        what = gh_name(" ".join(args[:2]))
         if rc:
             raise ToolError(f"{what}: {said(err or out, rc)}")
         try:
@@ -513,13 +518,13 @@ class Repo:
         if rc and "no pull requests found" in err.lower():
             return None
         if rc:
-            raise ToolError(f"gh pr view: {said(err or out, rc)}")
+            raise ToolError(f"{gh_name('pr view')}: {said(err or out, rc)}")
         try:
             data = json.loads(out)
         except ValueError as exc:
-            raise ToolError("gh pr view: unreadable answer") from exc
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer") from exc
         if not isinstance(data, dict):
-            raise ToolError("gh pr view: unreadable answer")
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer")
         return data
 
     def default_branch(self):

@@ -87,13 +87,13 @@ def open_prs(repo):
         "number,headRefName,baseRefName,headRefOid,isCrossRepository,isDraft,author",
     )  # fmt: skip
     if rc:
-        raise Refused(EXIT_TOOL, f"gh pr list failed: {said(err or out, rc)}")
+        raise Refused(EXIT_TOOL, f"{gh_name('pr list')} failed: {said(err or out, rc)}")
     try:
         prs = json.loads(out or "[]")
     except ValueError:
         prs = None
     if not isinstance(prs, list):
-        raise Refused(EXIT_TOOL, "gh pr list gave an unreadable answer")
+        raise Refused(EXIT_TOOL, f"{gh_name('pr list')} gave an unreadable answer")
     return [p for p in prs if isinstance(p, dict)]
 
 
