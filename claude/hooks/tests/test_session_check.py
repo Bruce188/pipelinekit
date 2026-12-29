@@ -1,4 +1,4 @@
-"""session-check.py: silent on a healthy install, one line when it is not."""
+"""session-check.py: check on startup, a note for Claude on resume, else nothing."""
 
 import json
 import os
@@ -13,6 +13,7 @@ import pytest
 
 HOOKS = Path(__file__).resolve().parents[1]
 START = '{"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}'
+RESUME = '{"session_id": "s1", "hook_event_name": "SessionStart", "source": "resume"}'
 CRASH = "import sys\nprint('pipelinekit check failed: KeyError')\nsys.exit(2)\n"
 NOTE_HOME = (
     "import json, os\n"
@@ -64,6 +65,7 @@ def run(home, check=None, stdin=START, **extra):
         capture_output=True,
         text=True,
         env=hook_env(home, **extra),
+        cwd=home.parent,  # away from the checkout's docs/
     )
     assert p.returncode == 0 and p.stderr == "", p.stderr
     return p.stdout
@@ -76,11 +78,61 @@ def said(out):
     return data["systemMessage"], data["hookSpecificOutput"]["additionalContext"]
 
 
+def noted(out):
+    assert len(out.splitlines()) == 1, out
+    data = json.loads(out)
+    assert "systemMessage" not in data
+    assert data["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    return data["hookSpecificOutput"]["additionalContext"]
+
+
 def logged(home):
     log = home.parent / "state" / "events.jsonl"
     if not log.exists():
         return []
     return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_resume_tells_claude_to_archive_finished_side_sessions(home):
+    context = noted(run(home, NOTE_HOME, stdin=RESUME))
+    for phrase in (
+        "side sessions it started",
+        "pull request merged or closed",
+        "reported done and its branch, pull request or files were checked",
+        "still working",
+        "the user drove themself",
+        "pinned",
+        "open pull request of its own",
+        "waiting on the user",
+        "in one line",
+        "with none to archive, say nothing",
+        "Without those tools, as in the CLI, skip this and say nothing",
+    ):
+        assert phrase in context
+    assert not (home / "skills/kit/seen-home").exists()
+    assert logged(home) == []
+
+
+def test_resume_note_holds_no_input_text(home):
+    data = dict(json.loads(RESUME), session_id="PLANTED-\u202e", cwd="/PLANTED")
+    out = run(home, stdin=json.dumps(data))
+    assert "PLANTED" not in out
+    assert noted(out) == noted(run(home, stdin=RESUME))
+
+
+def test_resume_with_a_broken_install_still_only_notes(home):
+    out = run(home, checker(("fail", "x")), stdin=RESUME)
+    assert noted(out)
+    assert "/kit" not in out
+
+
+def test_resume_switched_off(home):
+    assert run(home, stdin=RESUME, PIPELINEKIT_SESSION_CHECK="0") == ""
+
+
+def test_startup_takes_the_check_path(home):
+    assert run(home, NOTE_HOME, stdin=json.dumps({"source": "startup"})) == ""
+    assert (home / "skills/kit/seen-home").exists()
 
 
 def test_healthy_install_says_nothing(home):
@@ -221,7 +273,8 @@ def test_a_timeout_ends_a_daemon_whose_parent_is_gone(home):
     assert gone(int(note.read_text())), "a double-forked daemon outlived it"
 
 
-def test_stopped_from_outside_is_logged_and_ends_the_check(home):
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_stopped_from_outside_is_logged_and_ends_the_check(home, sig):
     note = home / "checker.pid"
     slow = (
         "import os, time\n"
@@ -236,6 +289,7 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.close()
@@ -243,18 +297,18 @@ def test_stopped_from_outside_is_logged_and_ends_the_check(home):
         if note.exists() and note.read_text():
             break
         time.sleep(0.1)
-    p.send_signal(signal.SIGTERM)
+    p.send_signal(sig)
     try:
         p.wait(timeout=3)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
-        pytest.fail("the hook kept running after SIGTERM")
+        pytest.fail(f"the hook kept running after {sig.name}")
     with p.stdout, p.stderr:
         assert (p.returncode, p.stdout.read(), p.stderr.read()) == (0, "", "")
     (event,) = logged(home)
     assert (event["kind"], event["rule"]) == ("error", "session-check.stopped")
-    assert "SIGTERM" in event["reason"] and event["session"] == "s1"
+    assert sig.name in event["reason"] and event["session"] == "s1"
     assert gone(int(note.read_text())), "the check outlived the hook"
 
 
@@ -275,6 +329,7 @@ def test_stdin_left_open_does_not_hold_up_the_hook(home):
         stderr=subprocess.PIPE,
         text=True,
         env=hook_env(home),
+        cwd=home.parent,
     )
     p.stdin.write(START)
     p.stdin.flush()  # and never closed, so no end of input arrives
@@ -303,11 +358,11 @@ def test_switched_off(home):
 
 @pytest.mark.parametrize("value", ["false", "off", "no", "FALSE", "", " 0"])
 def test_only_0_switches_it_off(home, value):
-    """A switch that is not exactly 0 leaves the check on (see components.md)."""
+    """A switch that is not exactly 0 leaves the check on (see self-check.md)."""
     assert said(run(home, checker(("fail", "x")), PIPELINEKIT_SESSION_CHECK=value))
 
 
-@pytest.mark.parametrize("source", ["resume", "clear", "compact", "other"])
+@pytest.mark.parametrize("source", ["clear", "compact", "other"])
 def test_says_nothing_when_no_session_starts(home, source):
     stdin = START.replace('"startup"', json.dumps(source))
     assert run(home, checker(("fail", "broken")), stdin=stdin) == ""
@@ -347,5 +402,6 @@ def test_works_without_the_log_helper(home):
 def test_leaves_nothing_beside_the_hooks(home):
     run(home)
     run(home, checker(("fail", "broken")))
+    run(home, stdin=RESUME)
     names = sorted(f.name for f in (home / "hooks").iterdir())
     assert names == ["kitlog.py", "openwork.py", "session-check.py"]

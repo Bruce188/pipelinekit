@@ -10,11 +10,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ship_ci import runs_for, runs_on_prs, starts_when_ready
+
 SCHEMA = 1
 PR_FIELDS = (
     "number,url,title,state,isDraft,isCrossRepository,baseRefName,headRefName,"
     "headRefOid,author,reviewDecision,reviewRequests,mergeable,mergeStateStatus,"
-    "statusCheckRollup"
+    "statusCheckRollup,labels"
 )
 REPO_FIELDS = (
     "nameWithOwner,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,"
@@ -166,7 +168,6 @@ SKIP_ENDS = (
     ".tf",
     ".hcl",
     ".tfvars",
-    ".nix",
     ".snap",
     ".svg",
     ".map",
@@ -196,12 +197,14 @@ CODE_ENDS = wordset(
 # Source files that are a manifest all the same.
 MANIFEST_CODE = wordset(
     "setup.py mix.exs build.gradle.kts settings.gradle.kts package.swift "
-    "conanfile.py app.config.js app.config.ts app.config.mjs app.config.cjs"
+    "conanfile.py app.config.js app.config.ts app.config.mjs app.config.cjs "
+    "vite.config.js vite.config.ts vite.config.mjs vite.config.cjs vite.config.mts"
 )
 DOC_ENDS = wordset(".md .markdown .mdx .rst .adoc .txt .html .htm .tex .org")
 NOTES_STEMS = wordset("changelog changes history news releases releasenotes")
 NOTES_DIRS = wordset(
-    "changelog changelogs releases release-notes release_notes releasenotes"
+    "changelog changelogs releases release-notes release_notes releasenotes "
+    "whatsnew whats-new whats_new changes news history"
 )
 VERSION_STEMS = wordset(
     "version bumpversion releasepleasemanifest appversion versioninfo"
@@ -252,14 +255,14 @@ VALUE = re.compile(r"\s*[\"'\[({]*v?\d")
 # `version = "1.2.3"` and its relatives anywhere on a line of a manifest.
 DECLARES = re.compile(
     r"(?<![\w.-])(?P<key>[\w.-]*version\w*)[\"']?\s*"
-    r"(?:[:?+]?=(?!=)|:(?!:)|\(|>|\s)\s*[\"'\[({]*v?\d",
+    r"(?:[:?+]?=(?!=)|:(?!:)|\(|>|\s)\s*(?:JSON\.stringify\(\s*)?[\"'\[({]*v?\d",
     re.I,
 )
 # The same at the start of a line of source code, with a quoted number: an
 # assignment, a key of an object, a struct or a dictionary, a `#define`.
 VERSION_NAME = (
-    r"(?:__version__|(?:(?:app|package|pkg|project)_?)?version"
-    r"(?:_?(?:name|code|string|number))?)"
+    r"(?:__version(?:_info)?__|release|(?:(?:app|package|pkg|project)_?)?version"
+    r"(?:_?(?:name|code|string|number|info))?)"
 )
 CODE_VERSION = re.compile(
     r"^\s*(?:"
@@ -272,7 +275,13 @@ CODE_VERSION = re.compile(
     r"|#\s*define\s+" + VERSION_NAME + r"(?=\s)"
     r"|define\(\s*[\"']" + VERSION_NAME + r"[\"']\s*,"
     r"|@version(?=\s)"
-    r")\s*[\"'`]v?\d",
+    r")\s*(?:[\"'`]v?\d|\(\s*\d+\s*,\s*\d)",
+    re.I,
+)
+# The header comment of a WordPress plugin or theme, or of a userscript:
+# ` * Version: 1.2.4`, `// @version 1.2.4`.
+HEADER_VERSION = re.compile(
+    r"^\s*(?:/\*+|\*+|//+|#+|;+|--)?\s*(?:@version\s+|version\s*:\s*)v?\d+\.\d",
     re.I,
 )
 # A line that pins something else: a dependency, a plugin, an image, a range.
@@ -288,6 +297,10 @@ DEP_LINE = re.compile(
 MASK = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)(?:[-+][\w.]+)?")
 UNDERLINE = re.compile(r"^\s*([=\-~^\"*+#])\1{2,}\s*$")
 LINK_DEF = re.compile(r"^\s*\[v?\d[^\]]*\]\s*:")
+# The first line of an entry of `debian/changelog`.
+DEBIAN_HEAD = re.compile(
+    r"^[a-z0-9][a-z0-9+.-]*\s+\([^()\s]*\d[^()\s]*\)\s+[\w./ -]+;\s*urgency=", re.I
+)
 NOTE_WORDS = wordset("version release released v")
 PROJECT_LINE = re.compile(
     r"^[*_]*release\s+(file|branch)(?:e?s)?[*_]*\s*:[*_]*\s*(.+)$", re.I
@@ -318,7 +331,7 @@ DOC_STEMS = wordset(
     "readme license licence copying notice authors contributing contributors "
     "codeowners security todo"
 )
-DOTTED = re.compile(r"\d+[.,]\d")
+DOTTED = re.compile(r"\d+(?:\.|\s*,\s*)\d")
 YAML_PAIR = re.compile(r"([\"']?)([\w.@/$-]+)\1\s*:(?:\s+(.*))?$")
 # What a line of release notes may hold besides the number and still be the
 # heading of a version: `Version 1.2.4`, `1.2.4 - November 10, 2026`.
@@ -436,6 +449,16 @@ def poll_seconds():
         return 15.0
 
 
+def progress(line):
+    """A line about what the helper is waiting for, on stderr.
+
+    What was printed to stdout before goes out first, so through a pipe the
+    gate table does not come after the lines that follow it.
+    """
+    sys.stdout.flush()
+    print(line, file=sys.stderr, flush=True)
+
+
 class Repo:
     """The checkout ship.py runs in, with its git and gh calls."""
 
@@ -533,15 +556,31 @@ class Repo:
             self._workflows = texts
         return self._workflows
 
-    def has_workflows(self):
-        return bool(self.workflows())
+    def expects_checks(self, base=None):
+        """A workflow here runs on the branch's pull request or on its pushes.
 
-    def expects_checks(self):
-        """A workflow here runs on pull requests, so a check should show up."""
-        return any("pull_request" in text for text in self.workflows())
+        Either way a check shows up on the pull request's head. Its `on:`
+        block decides; a word in a comment or a step does not count. `base`:
+        the pull request's base branch, which the branch filter of a pull
+        request trigger reads; None while it is not known.
+        """
+        return any(runs_for(text, self.branch, base) for text in self.workflows())
+
+    def runs_on_prs(self, base=None):
+        """A workflow here runs on pull requests into `base`.
+
+        Only such a workflow can start when a draft is marked ready.
+        """
+        return any(runs_on_prs(text, base) for text in self.workflows())
+
+    def target_runs(self, base=None):
+        """A `pull_request_target` workflow here runs for a pull request into
+        `base`: GitHub starts it even for a commit that asks to skip CI."""
+        kinds = ("pull_request_target",)
+        return any(runs_on_prs(text, base, kinds) for text in self.workflows())
 
     def starts_on_ready(self):
-        return any("ready_for_review" in text for text in self.workflows())
+        return any(starts_when_ready(text) for text in self.workflows())
 
 
 # ---------------------------------------------------------------- test record
@@ -571,20 +610,26 @@ def load_record(path):
 
 
 def ensure_ignored(repo):
-    """Test records are local working notes: keep them out of commits."""
-    if repo.try_git("check-ignore", "-q", "docs/uat/record.json")[0] == 0:
-        return
-    rc, out, _ = repo.try_git("rev-parse", "--git-path", "info/exclude")
+    """Test records and reports are local working notes: keep them out of git.
+
+    Returns why the exclude line could not be added, or an empty string.
+    """
+    if repo.try_git("check-ignore", "-q", "docs/uat/")[0] == 0:
+        return ""
+    rc, out, err = repo.try_git("rev-parse", "--git-path", "info/exclude")
     if rc:
-        return
+        why = git_said(err or out, rc).rstrip(".")
+        return f"could not find the exclude file of this repository: {why}"
     exclude = repo.root / out
     try:
         exclude.parent.mkdir(parents=True, exist_ok=True)
         old = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
         gap = "" if not old or old.endswith("\n") else "\n"
         exclude.write_text(f"{old}{gap}docs/uat/\n", encoding="utf-8")
-    except OSError:
-        return
+    except (OSError, ValueError) as exc:
+        why = getattr(exc, "strerror", None) or str(exc)
+        return f"could not add docs/uat/ to {out}: {why}"
+    return ""
 
 
 def finding_ids(values):
@@ -631,10 +676,12 @@ def stop_reason(rounds):
     return ""
 
 
-def cmd_record(args, repo, behind=None):
+def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
-    ''; a pass is not recorded while it says something."""
+    ''; a pass is not recorded while it says something. `green`: the same for
+    CI on the base. `criteria`: (the acceptance criteria the pass covers,
+    why there are none to test against)."""
     if repo.branch in {repo.default_branch(), "main", "master"}:
         raise ToolError(
             f"{repo.branch} is not the branch of a pull request: record the test "
@@ -647,13 +694,20 @@ def cmd_record(args, repo, behind=None):
             file=sys.stderr,
         )
         return EXIT_FAIL
-    reason = behind() if behind and args.result == "pass" else ""
-    if reason:
-        print(f"ship: not recorded: {reason}", file=sys.stderr)
-        return EXIT_FAIL
+    covered = []
+    if args.result == "pass":
+        reason = (behind and behind()) or (green and green()) or ""
+        if not reason and criteria:
+            covered, reason = criteria()
+        if reason:
+            print(f"ship: not recorded: {reason}", file=sys.stderr)
+            return EXIT_FAIL
     path = repo.record_file
     data = load_record(path)
     rounds = data["rounds"]
+    said_yes = any(
+        r.get("commit") == repo.head and r.get("release") == "yes" for r in rounds
+    )
     rounds.append(
         {
             "round": len(rounds) + 1,
@@ -666,6 +720,8 @@ def cmd_record(args, repo, behind=None):
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
     )
+    if covered:
+        rounds[-1]["criteria"] = covered
     data.update(schema=SCHEMA, branch=repo.branch)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -676,6 +732,11 @@ def cmd_record(args, repo, behind=None):
         f"({args.tester}){left}"
     )
     print(f"Record: {path.relative_to(repo.root).as_posix()}")
+    if said_yes and args.release != "yes":
+        print(
+            f"Note: an earlier round on {short(repo.head)} says this is a release; "
+            "that stays until a new commit."
+        )
     reason = stop_reason(rounds)
     if reason:
         print(f"STOP: {reason}. Tell the user what is stuck instead of trying again.")

@@ -45,7 +45,9 @@ def tracked(kit, tmp_path):
     git(kit, tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(kit, tmp_path, "init", "-q", "-b", "main", str(work))
     (work / "f0").write_text("0\n")
-    git(kit, work, "add", "f0")
+    (work / "scripts").mkdir()
+    (work / "scripts" / "install.sh").write_text("exit 0\n")
+    git(kit, work, "add", "f0", "scripts")
     git(kit, work, "commit", "-qm", "feat: start")
     git(kit, work, "remote", "add", "origin", str(origin))
     git(kit, work, "push", "-q", "origin", "main")
@@ -245,7 +247,7 @@ def test_quick_has_no_update_check(tracked):
 
 
 NO_ANSWER = (
-    "[info] not checked: no recent answer of origin, and --no-remote does not ask it"
+    "[info] not checked: no recent answer of origin, and this run does not ask it"
 )
 
 
@@ -293,11 +295,11 @@ def test_install_ahead_of_origin(tracked):
 
 
 def test_remote_call_ends_with_its_children():
-    start = time.time()
+    start = time.monotonic()
     rc, out = check_py.run_group(
         ["sh", "-c", "sleep 30 & sleep 30"], dict(os.environ), 1
     )
-    assert (rc, out) == (None, "") and time.time() - start < 10
+    assert (rc, out) == (None, "") and time.monotonic() - start < 10
     assert check_py.run_group(["/no/such/program"], dict(os.environ), 1) == (None, "")
     assert check_py.run_group(["sh", "-c", "echo hi"], dict(os.environ), 5) == (
         0,
@@ -377,6 +379,19 @@ def test_a_folder_that_is_no_git_checkout_is_named_so(tracked):
     ) in out
 
 
+def test_a_checkout_without_the_installer_is_named_so(tracked):
+    kit = tracked["kit"]
+    (tracked["work"] / "scripts" / "install.sh").unlink()
+    rc, out = check(kit, "--no-remote", env=ON)
+    assert rc == 0, out
+    said = (
+        "[info] not checked: the checkout this install was made from has no "
+        "scripts/install.sh"
+    )
+    assert said in out and "no recent answer" not in out, out
+    assert "fix: git pull --ff-only in the checkout, then the installer" in out, out
+
+
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):
     # A remote that does not answer costs no time of its own: it is asked
     # while the probes run, and they take seconds anyway.
@@ -393,9 +408,9 @@ def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_pa
     monkeypatch.setattr(check_py, "ask_remote", slow_remote)
     monkeypatch.setattr(check_py, "probe", lambda c: time.sleep(2))
     monkeypatch.setattr(check_py, "check_environment", lambda c: None)
-    start = time.time()
+    start = time.monotonic()
     c = check_py.run_checks(str(tracked["kit"]["home"]), False)
-    took = time.time() - start
+    took = time.monotonic() - start
     assert asked == ["main"]
     assert took < 3.5, took
     msgs = [i["msg"] for i in c.items if i["section"] == "update"]
@@ -415,10 +430,12 @@ def test_no_remote_and_a_stored_answer_start_no_call(tracked, monkeypatch, tmp_p
     c.remote = False
     check_py.start_update(c)
     assert c.asking is None
+    # A minute old, so a clock set back a little still finds it in the past.
+    at = int(time.time()) - 60
     check_py.store_answer(
         str(tracked["work"]),
         "main",
-        {"state": "ok", "commit": tracked["head"], "checked_at": int(time.time())},
+        {"state": "ok", "commit": tracked["head"], "checked_at": at},
     )
     c.remote = True
     check_py.start_update(c)

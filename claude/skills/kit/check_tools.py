@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.metadata
+import json
 import os
 import re
 import signal
@@ -18,8 +19,9 @@ import tempfile
 
 GH_TIMEOUT = 15  # seconds `gh auth status` gets; it asks the GitHub API
 BROWSER_TIMEOUT = 30  # seconds Playwright gets to start chromium and close it
-NPX_TIMEOUT = 30  # seconds `npx playwright --version` gets
-NPX_VERSION = re.compile(r"Version (\d[0-9A-Za-z.+-]{0,39})")
+VERSION = re.compile(r"\d[0-9A-Za-z.+-]{0,39}")
+# The packages that give a Node project its `playwright` command.
+NODE_PACKAGES = ("playwright", "@playwright/test")
 # Run by the python3 of the check, in an empty folder. One word comes back.
 BROWSER_PROBE = f"""
 from playwright.sync_api import sync_playwright
@@ -162,43 +164,46 @@ def node_project(cwd: str, top: str) -> str:
         here = os.path.dirname(here)
 
 
-def check_node_playwright(c, cwd: str, top: str, npx: str | None) -> None:
-    """In a Node project: the Playwright that npx finds. Never installs one."""
+def node_playwright(project: str, top: str) -> str:
+    """The version of the Playwright `npx playwright` would run in project, or "".
+
+    Read from the package's own package.json in node_modules, from project
+    up to top; nothing of the project is run.
+    """
+    here = project
+    top = top if top and os.path.commonpath([project, top]) == top else project
+    while True:
+        modules = os.path.join(here, "node_modules")
+        if os.path.exists(os.path.join(modules, ".bin", "playwright")):
+            for name in NODE_PACKAGES:
+                path = os.path.join(modules, name, "package.json")
+                try:
+                    # A regular file, at most 1 MB read: a FIFO or /dev/zero hangs.
+                    if not os.path.isfile(path):
+                        continue
+                    with open(path) as f:
+                        version = json.loads(f.read(1_000_000)).get("version")
+                except (OSError, ValueError, AttributeError):
+                    continue
+                if isinstance(version, str) and VERSION.fullmatch(version):
+                    return version
+        if here == top or os.path.dirname(here) == here:
+            return ""
+        here = os.path.dirname(here)
+
+
+def check_node_playwright(c, cwd: str, top: str) -> None:
+    """In a Node project: the Playwright installed in its node_modules."""
     project = node_project(cwd, top)
     if not project:
         return
-    if not npx:
-        c.add(
-            "environment",
-            "info",
-            "this is a Node project and npx is not on PATH: Playwright for Node "
-            "not checked",
-        )
-        return
-    env = dict(
-        os.environ,
-        npm_config_yes="false",
-        npm_config_update_notifier="false",
-        NO_UPDATE_NOTIFIER="1",
-    )
-    rc, out = outcome(
-        [npx, "--no-install", "playwright", "--version"],
-        env=env,
-        cwd=project,
-        timeout=NPX_TIMEOUT,
-    )
-    found = NPX_VERSION.search(out) if rc == 0 else None
-    if found:
-        c.add(
-            "environment",
-            "pass",
-            f"playwright: {found.group(1)} (npx, this Node project)",
-        )
+    version = node_playwright(project, os.path.abspath(top) if top else "")
+    if version:
+        c.add("environment", "pass", f"playwright: {version} (this Node project)")
         return
     c.add(
         "environment",
         "info",
-        "this is a Node project and npx finds no Playwright that runs here "
-        "(npx --no-install playwright --version gave no version)",
+        "this is a Node project and its node_modules hold no Playwright",
         "npm install --save-dev @playwright/test, then npx playwright install chromium",
     )
