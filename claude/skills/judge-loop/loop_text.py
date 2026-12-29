@@ -493,11 +493,24 @@ UNDECIDED = {
 }
 
 
+def is_dash(c):
+    return unicodedata.category(c) == "Pd" or unicodedata.name(c, "") in {
+        "MINUS SIGN",
+        "HEAVY MINUS SIGN",
+        "SUPERSCRIPT MINUS",
+        "SUBSCRIPT MINUS",
+        "MODIFIER LETTER MINUS SIGN",
+        "COMMERCIAL MINUS SIGN",
+        "SWUNG DASH",
+    }
+
+
 def has_answer(value, *, default, reason):
     """Compare the choice without its formatting, keeping the original for display."""
     text = clean(value, len(value)).casefold().replace("’", "'")
     text = re.sub(r"""[*_`~"“”‘\[\](){}#]|(?<!\w)'|'(?!\w)|>(?=\s)""", " ", text)
-    choice = " ".join(text.strip(" .,!?:;…-–—").split())
+    text = "".join("-" if is_dash(c) else c for c in text)
+    choice = " ".join(text.strip(" .,!?:;…-").split())
     if not any(
         c.isalpha() or c.isdigit() or unicodedata.category(c) == "Sm" for c in choice
     ):

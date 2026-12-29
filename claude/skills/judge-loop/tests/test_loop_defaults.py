@@ -7,6 +7,8 @@ The text tests read repository files and skip outside the repository.
 from __future__ import annotations
 
 import json
+import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -222,6 +224,9 @@ def test_a_default_without_a_choice_is_refused(sb, answer):
         "default: <choice>, because <reason>",
         "default: **pending**",
         "default: — because cheap",
+        "default: **tbd**‒ because cheap",
+        "default: unknown−",
+        "**default: unknown because**.",
         "default: <choice>, because cheap",
         "default: \u3164",
         "default: \u200b",
@@ -314,3 +319,43 @@ def test_question_choices():
         if entry["answered"] != expected or bool(loop.defaults_of(text)) != listed:
             wrong.append(answer)
     assert not wrong, wrong[:10]
+
+
+MARKS = ("", "**", "__", "*", "_", "`", "``")
+DASHES = [
+    c
+    for c in map(chr, range(sys.maxunicode + 1))
+    if unicodedata.category(c) == "Pd"
+    or unicodedata.name(c, "")
+    in {
+        "MINUS SIGN",
+        "HEAVY MINUS SIGN",
+        "SUPERSCRIPT MINUS",
+        "SUBSCRIPT MINUS",
+        "MODIFIER LETTER MINUS SIGN",
+        "COMMERCIAL MINUS SIGN",
+        "SWUNG DASH",
+    }
+]
+
+
+@pytest.mark.parametrize("dash", DASHES, ids=unicodedata.name)
+@pytest.mark.parametrize("mark", MARKS)
+def test_default_dashes(dash, mark):
+    for word in ("", *loop.UNDECIDED, "unknown", "pending", "todo"):
+        text = f"Q: Which?\nA: default: {mark}{word}{mark}{dash}"
+        assert not loop.defaults_of(text), text
+        expected = word in ("unknown", "pending", "todo")
+        assert bool(loop.defaults_of(text + " because cheap")) == expected, text
+    for choice in (f"{dash}1", f"x{dash}y", f"{dash}flag"):
+        text = f"Q: Which?\nA: default: {choice}, because cheap"
+        assert loop.defaults_of(text) == [f"Which? {choice}, because cheap"]
+
+
+@pytest.mark.parametrize("mark", MARKS)
+@pytest.mark.parametrize("end", ["", ".", "!", "…", "。"])
+def test_marks_are_no_reason(mark, end):
+    text = f"Q: Which?\nA: {mark}default: unknown because"
+    assert not loop.defaults_of(text + mark + end)
+    assert not loop.defaults_of(text + " " + mark + end)
+    assert loop.defaults_of(text + " cheap" + mark + end)

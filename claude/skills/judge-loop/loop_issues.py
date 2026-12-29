@@ -33,7 +33,7 @@ DEFAULT = re.compile(
     r"[`*_]*default[\W_]*\Z)\s*",
     re.I,
 )
-BECAUSE = re.compile(r"\bbecause(?=\s|$)", re.I)
+BECAUSE = re.compile(r"(?<![^\W_])because(?=[*`_]*\s|[\W_]*$)", re.I)
 NO_CHOICE = (
     "this default names no choice; write A: default: <choice>, because <reason>, or "
     "leave out the A: line to ask the user"
@@ -89,16 +89,16 @@ def question_entries(text):
             value = " ".join(COMMENT.sub("", answer[1]).split())
             default = DEFAULT.match(value)
             entry["default"] = ""
-            reason = ""
+            reason = False
             if default:
                 value = value[default.end() :]
                 choice, *reasons = BECAUSE.split(value, maxsplit=1)
-                reason = reasons[0].strip() if reasons else ""
+                reason = bool(reasons) and any(
+                    c.isalnum() and not is_dash(c) for c in reasons[0]
+                )
                 entry["default"] = value if reason else value + " (no reason given)"
                 value = choice
-            entry["answered"] = has_answer(
-                value, default=bool(default), reason=bool(reason)
-            )
+            entry["answered"] = has_answer(value, default=bool(default), reason=reason)
             entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:
         entries.insert(0, loose)
