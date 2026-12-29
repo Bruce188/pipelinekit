@@ -274,6 +274,24 @@ class Source:
             hunk.moved[j] = True
 
 
+def padding(a, b, x, y, step):
+    count = 0
+    while (
+        x in a.changes
+        and y in b.changes
+        and x not in a.used
+        and y not in b.used
+        and not a.lines[x].strip()
+        and a.lines[x] == b.lines[y]
+    ):
+        a.mark(x)
+        b.mark(y)
+        count += 1
+        x += step
+        y += step
+    return count
+
+
 def mark_moved(files, blobs):
     """Match unique qualified names, exact bytes, syntax and class headers."""
     sources = {}
@@ -309,24 +327,14 @@ def mark_moved(files, blobs):
             continue
         if not any(n in src.changes for src, span in spans for n in span):
             continue
-        moves.append(move)
         for src, span in spans:
             for n in span:
                 src.mark(n)
         (a, old), (b, new) = spans
-        for step, x, y in ((-1, old.start - 1, new.start - 1), (1, old.stop, new.stop)):
-            while (
-                x in a.changes
-                and y in b.changes
-                and x not in a.used
-                and y not in b.used
-            ):
-                if a.lines[x].strip() or a.lines[x] != b.lines[y]:
-                    break
-                a.mark(x)
-                b.mark(y)
-                x += step
-                y += step
+
+        before = padding(a, b, old.start - 1, new.start - 1, -1)
+        after = padding(a, b, old.stop, new.stop, 1)
+        moves.append(tuple((i, lo - before, hi + after) for i, lo, hi in move))
     return moves
 
 

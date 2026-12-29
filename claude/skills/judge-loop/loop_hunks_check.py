@@ -85,15 +85,6 @@ def verify(raw, patch, moves, blobs):
                 ).encode(),
             )
         )
-        (a, start, end), (b, lo, hi) = move
-        left, right = expected[a][0], expected[b][1]
-        for x, y, step in ((start - 1, lo - 1, -1), (end + 1, hi + 1, 1)):
-            while (
-                x in left and y in right and not left[x].strip() and left[x] == right[y]
-            ):
-                del left[x], right[y]
-                x += step
-                y += step
     require(notes == sorted(labels, key=lambda label: label[0]))
     for before, after in zip(expected, actual, strict=True):
         for wanted, got in zip(before, after, strict=True):

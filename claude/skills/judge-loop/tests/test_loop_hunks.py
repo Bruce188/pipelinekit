@@ -1214,3 +1214,13 @@ def test_move_notes_follow_new_file(sb):
         b"# Moved unchanged, not shown: a old.py:4-8 -> tests/new.py:2-6\n"
         b"# diff --git "
     )
+
+
+def test_blank_lines_in_move_ranges(tmp_path):
+    source = "\n \n" + ALPHA + "\n\n"
+    text, kept, total = unmoved(tmp_path, {"a.py": source}, {"b.py": source})
+    assert kept == 0 < total
+    match = re.search(r"a.py:(\d+)-(\d+) -> b.py:(\d+)-(\d+)", text)
+    a, b, c, d = map(int, match.groups())
+    lines = source.encode().splitlines(keepends=True)
+    assert lines[a - 1 : b] == lines[c - 1 : d] == lines
