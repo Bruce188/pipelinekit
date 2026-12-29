@@ -276,9 +276,11 @@ done
 
 # ---------- files ----------
 mkdir -p "$CLAUDE_HOME"/{hooks,git-hooks,skills,agents,config}
-# Hooks: copy runtime files only (tests stay in the repo).
+# Hooks: copy runtime files only (tests stay in the repo). bash-guard.py goes
+# last: a session that runs it meanwhile finds the helpers it imports.
 find "$REPO_ROOT/claude/hooks" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) \
-  -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
+  ! -name bash-guard.py -exec cp -p {} "$CLAUDE_HOME/hooks/" \;
+cp -p "$REPO_ROOT/claude/hooks/bash-guard.py" "$CLAUDE_HOME/hooks/"
 chmod +x "$CLAUDE_HOME"/hooks/*.py
 cp -p "$REPO_ROOT"/claude/git-hooks/* "$CLAUDE_HOME/git-hooks/"
 chmod +x "$CLAUDE_HOME"/git-hooks/*

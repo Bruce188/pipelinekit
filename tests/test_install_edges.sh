@@ -37,6 +37,15 @@ printf 'open("%s", "w").write("ran")\nraise SystemExit("planted json.py ran")\n'
 [ "$(cat "$T/cwd/rc")" -eq 0 ] || fail "the install failed with a json.py in its folder" "$T/cwd/err"
 [ ! -e "$T/cwd/ran" ] || fail "the planted json.py ran"
 
+# bash-guard.py is copied after every file it imports.
+mkdir -p "$T/order-bin"
+printf '#!/bin/sh\necho "$*" >>"%s"\nexec "%s" "$@"\n' "$T/cp.log" "$(command -v cp)" >"$T/order-bin/cp"
+chmod +x "$T/order-bin/cp"
+(PATH="$T/order-bin:$PATH" && install order && [ "$RC" -eq 0 ]) || fail "the install failed" "$T/order/err"
+[[ "$(grep -F "$REPO_ROOT/claude/hooks/" "$T/cp.log" | tail -1)" == *bash-guard.py* ]] ||
+  fail "bash-guard.py is not the last hook copied" "$T/cp.log"
+grep -qF gitconfigguard.py "$T/cp.log" || fail "gitconfigguard.py was not copied" "$T/cp.log"
+
 # A kit skill that is a link to a folder of the user's: the link goes, named
 # with its target, and the target is left as it was.
 seed link
