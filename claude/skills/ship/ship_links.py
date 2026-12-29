@@ -26,7 +26,7 @@ import tempfile
 import time
 
 from ship_base import *
-from ship_blocks import inline_text, paragraphs
+from ship_blocks import checklist_prose, visible_lines
 from ship_judged import clean
 
 KEYWORDS = (
@@ -95,19 +95,11 @@ def numbers(issues):
 
 def prose(body, *, keep_inline=False):
     """Drop code and HTML comments, keeping inline code for checklist text."""
-    groups = []
-    for rows in paragraphs(body if isinstance(body, str) else ""):
-        text = "\n".join(row[1] for row in rows)
-        visible = inline_text(text, keep_inline)
-        if keep_inline:
-            if rows[0][3] in ("", "quote"):
-                groups.append(visible)
-        else:
-            groups.extend(
-                line if not row[3] else ""
-                for line, row in zip(visible.split("\n"), rows, strict=True)
-            )
-    return "\n".join(groups)
+    if keep_inline:
+        return checklist_prose(body)
+    return "\n".join(
+        shown if not reason else "" for _, _, _, reason, shown in visible_lines(body)
+    )
 
 
 def listed_issues(body, name_with_owner):
@@ -146,12 +138,9 @@ def partial_issues(body):
 
 
 def partial_problem(body):
-    for group in paragraphs(body or ""):
-        for number, raw, _, reason in group:
-            if reason.startswith("ambiguous") and (
-                PART.search(raw) or CLOSING.search(raw)
-            ):
-                return f"line {number} ({reason})"
+    for number, raw, _, reason, _ in visible_lines(body):
+        if reason.startswith("ambiguous") and (PART.search(raw) or CLOSING.search(raw)):
+            return f"line {number} ({reason})"
     parts = partial_issues(body)
     if len(parts) > 1:
         return f"only one `Part of #N` issue is allowed, found {numbers(parts)}"

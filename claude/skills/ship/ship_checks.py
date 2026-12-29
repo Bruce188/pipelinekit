@@ -9,7 +9,7 @@ import re
 from collections import Counter
 
 from ship_base import *
-from ship_blocks import block_lines
+from ship_blocks import visible_lines
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
 from ship_links import (
     CLOSING,
@@ -223,12 +223,17 @@ LOOKS_LIKE_COVERS = re.compile(
 def coverage_lines(body):
     """Apply the declaration boundary rule only to ordinary paragraph text."""
     boundary = True
-    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    for number, raw, label, reason in block_lines(lines):
-        text = raw.strip(" \t")
-        if not text:
+    for number, raw, label, reason, shown in visible_lines(body):
+        text = shown.strip(" \t")
+        if not raw.strip(" \t"):
             boundary = True
             continue
+        if (
+            not reason
+            and (prefix := LOOKS_LIKE_COVERS.search(raw))
+            and "\x00" in shown[: prefix.end()]
+        ):
+            reason = "hidden in inline markup"
         if not reason and not boundary:
             reason = "missing block break"
         match = COVERS.fullmatch(label.strip())

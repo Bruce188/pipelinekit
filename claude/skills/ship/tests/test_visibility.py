@@ -1,5 +1,6 @@
 """Issue and coverage declarations must be visible to a reader."""
 
+import pytest
 from ship_checks import coverage_lines
 from ship_links import closed_by, partial_issues, partial_problem, wanted
 
@@ -47,3 +48,23 @@ def test_reference_titles():
     for body in ('[a]: b "Part of #2"', '[a]: b\n  "Part of #2"', "[a]: <Part of #2>"):
         assert not partial_issues(body)
     assert partial_issues("[a]: b\nPart of #2") == [2]
+
+
+@pytest.mark.parametrize("opening,closing", [("`a", "`"), ('<a title="', '">')])
+def test_hidden_coverage(opening, closing):
+    rows = list(coverage_lines(f"Covers: {opening}\nCovers: x{closing}"))
+    assert len(rows) == 2 and "hidden" in rows[1][3]
+
+
+def test_multiline_titles():
+    for body in (
+        '[a]: url "title\nPart of #2\nend"',
+        '[x](url "title\nPart of #2\nend")',
+    ):
+        assert not partial_issues(body)
+
+
+def test_disputed_paragraph():
+    body = "-\t[a]: b\nx ``a\nCloses #37\n10. x\nb``"
+    assert not closed_by(body)
+    assert not partial_issues('- ```\na\n  <a title="\nPart of #37\n">')
