@@ -38,18 +38,6 @@ NO_CHOICE = (
     "this default names no choice; write A: default: <choice>, because <reason>, or "
     "leave out the A: line to ask the user"
 )
-# A status left while waiting for the question tool is not the owner's reply.
-PENDING_ANSWER = re.compile(
-    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
-    r"(?: (?:answer|response|reply|decision|input))?"
-    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
-    r"|none yet|not yet|not decided|undecided|unknown|n/a|no idea|don['’]t know"
-    r"|unanswered|tbd|tba|todo|to be decided|to be determined"
-    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
-    r"|(?:still )?to (?:be )?ask(?:ed)?"
-    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
-    re.I,
-)
 LATER_LINE = re.compile(MARK + r"Later[0-9]{0,3}:\s*\S.*")
 ISSUE_LINE = re.compile(MARK + r"Issue[0-9]{0,3}:\s*#([0-9]{1,9})\b.*")
 ISSUE_ARG = re.compile(r"#?([0-9]{1,9})")
@@ -101,17 +89,15 @@ def question_entries(text):
             value = " ".join(COMMENT.sub("", answer[1]).split())
             default = DEFAULT.match(value)
             entry["default"] = ""
+            reason = ""
             if default:
                 value = value[default.end() :]
-                reason = BECAUSE.search(value)
+                choice, *reasons = BECAUSE.split(value, maxsplit=1)
+                reason = reasons[0].strip() if reasons else ""
                 entry["default"] = value if reason else value + " (no reason given)"
-                if reason:
-                    value = value[: reason.start()]
-            given = clean(value, len(value)).strip(" *_`~.,!?…:;'\"()")
-            entry["answered"] = (
-                (given == "/" or any(c.isalpha() or c.isdigit() for c in given))
-                and given.lower() != "<choice>"
-                and not PENDING_ANSWER.fullmatch(given)
+                value = choice
+            entry["answered"] = has_answer(
+                value, default=bool(default), reason=bool(reason)
             )
             entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:

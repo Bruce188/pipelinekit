@@ -465,6 +465,53 @@ def clean(text: object, limit: int = LIMIT, *, marks=False) -> str:
     return " ".join("".join(out).split())[:limit]
 
 
+# A status left while waiting for the question tool is not the owner's reply.
+PENDING_ANSWER = re.compile(
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
+    r"(?: (?:answer|response|reply|decision|input))?"
+    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
+    r"|unanswered"
+    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
+    r"|(?:still )?to (?:be )?ask(?:ed)?"
+    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
+    re.I,
+)
+UNDECIDED = {
+    "none yet",
+    "not yet",
+    "not decided",
+    "not yet decided",
+    "undecided",
+    "tbd",
+    "tba",
+    "to be decided",
+    "to be determined",
+    "n/a",
+    "no idea",
+    "don't know",
+    "<choice>",
+}
+
+
+def has_answer(value, *, default, reason):
+    """Compare the choice without its formatting, keeping the original for display."""
+    text = clean(value, len(value)).casefold().replace("’", "'")
+    text = re.sub(r"""[*_`~"“”‘\[\](){}#]|(?<!\w)'|'(?!\w)|>(?=\s)""", " ", text)
+    choice = " ".join(text.strip(" .,!?:;…-–—").split())
+    if not any(
+        c.isalpha() or c.isdigit() or unicodedata.category(c) == "Sm" for c in choice
+    ):
+        return choice == "/"
+    if default:
+        if choice in ("pending", "unknown", "todo"):
+            return reason
+        if choice in UNDECIDED:
+            return False
+    elif choice in ("tbd", "todo", "to be decided", "to be determined"):
+        return False
+    return not PENDING_ANSWER.fullmatch(choice)
+
+
 def show_path(rel) -> str:
     rel = str(rel)
     if len(rel) <= MAX_PATH_SHOWN and SAFE_REL.fullmatch(rel):
