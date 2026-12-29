@@ -94,6 +94,7 @@ from astra_git import (  # noqa: E402
     PATCH_FLAGS,
     dirty,
     disarm,
+    display,
     fresh_astra,
     git,
     git_out,
@@ -251,7 +252,7 @@ def leftover(start: str) -> str | None:
                     f"run started (by it or by you): {', '.join(rest[:8])}"
                 )
             for ln in lines:  # stderr: status --json prints one object
-                print(ln, file=sys.stderr)
+                print(display(ln), file=sys.stderr)
         if kept is None:
             retain(path, m)
             line = line or HOLD_REFUSED
@@ -320,7 +321,7 @@ def index_state(wt: str, pin: dict | None = None) -> str:
     is read-only to it), so a change during the run is someone else's."""
     head = git_out(wt, "rev-parse", "-q", "--verify", "HEAD", pin=pin)
     staged = git(wt, "ls-files", "-s", "-z", pin=pin).stdout
-    return head + hashlib.sha256(staged.encode()).hexdigest()
+    return head + hashlib.sha256(os.fsencode(staged)).hexdigest()
 
 
 STILL_GOING = "astra: a run is still going in this worktree; nothing started"
@@ -512,7 +513,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             + (f" and {len(odd) - 8} more" if len(odd) > 8 else "")
         )
     for ln in lines:
-        print(ln)
+        print(display(ln))
     if refused or kept is None:
         code, line = 5, refused or HOLD_REFUSED
     elif others:
@@ -561,7 +562,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if rest and (code != 0 or a.role == "planner"):  # no later run commits them
         print(
             "astra: left uncommitted for review, commit or discard them before "
-            f"the next run: {', '.join(rest[:8])}"
+            f"the next run: {display(', '.join(rest[:8]))}"
         )
     row = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -582,7 +583,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     os.makedirs(os.path.dirname(state_path("x")), exist_ok=True)
     with open(state_path("astra-runs.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
-    print(line)
+    print(display(line))
     return code
 
 
