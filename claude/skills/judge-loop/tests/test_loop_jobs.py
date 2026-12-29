@@ -190,3 +190,16 @@ def test_a_large_job_fits_fewer_rounds_in_the_same_budget(sb):
         in run.lines
     )
     assert sb.state(*JOB)["budget"] == 1
+
+
+def test_a_job_refuses_binary_input(sb):
+    sb.write("study.md", "first\x00last")
+    run = sb.run(*START)
+    assert run.code == 2 and run.last.startswith("Refused: a job needs")
+    assert not sb.loopdir(*JOB).exists()
+
+
+def test_a_job_accepts_accented_text(sb):
+    sb.write("study.md", "Résumé")
+    assert sb.run(*START).code == 0
+    assert (sb.loopdir(*JOB) / "input.md").read_text() == "Résumé"
