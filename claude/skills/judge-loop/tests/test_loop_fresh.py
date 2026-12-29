@@ -488,3 +488,283 @@ def test_retry_place_other_text(sb):
         for t in loop.item_texts(st["items"][key])
         if t["problem"] == "alternate"
     ) == ["app.py:4", "b.py:4"]
+
+
+PAIRS = [
+    ("criterion 1", "criterion 2"),
+    ("criteria 1 and 2", "criteria 1 and 3"),
+    ("plan.md ## Database", "plan.md ## Deploy"),
+    ("plan.md ## 3.2 Limits", "plan.md ## 3.3 Limits"),
+    ("a.md ## Usage", "b.md ## Usage"),
+    ("step 1", "step 2"),
+    ("step 1", "step 10"),
+    ("\u00a7 3", "\u00a7 4"),
+    ('section "Data model"', 'section "Data flow"'),
+    ('the "Data model" section', 'the "User model" section'),
+    ("the Tests section", "the Deploy section"),
+    ("the Unit Tests section", "the Load Tests section"),
+    ("a.py:1", "a.py:300"),
+    ("a.py:1", "b.py:1"),
+    ("criterion 1", "a.py:1"),
+]
+SAME_PLACES = [
+    ("Criterion  1", "criterion 1"),
+    ("plan.md ## Data  Model.", "plan.md ## data model"),
+    ("plan.md ## Database: no backup", "plan.md ## Database"),
+    ("plan.md ## Database\nno backup", "plan.md ## Database"),
+    ('section "Database"', "the Database section"),
+    ("section 3", "\u00a7 3"),
+    ("./a.py:12", "see a.py#L12"),
+]
+WORDS = "input is not checked"
+
+
+def at(name, place, words=WORDS):
+    return item(name, problem=words, evidence=place, about="security")
+
+
+def open_places(st):
+    return sorted(st["items"][key]["evidence"] for key in loop.serious_open(st))
+
+
+def both_listed(sb, places, n):
+    st = sb.state()
+    assert open_places(st) == sorted(places)
+    sb.change("app.py", 20 + n, tag=f"listed{n}")
+    lines = brief_of(sb.run("brief"), "general", n)[1]
+    assert lines.count(f"  problem: {WORDS}") == len(places)
+
+
+@pytest.mark.parametrize("path", ["counted", "refused", "reopened"])
+@pytest.mark.parametrize("places", PAIRS)
+def test_equal_words_at_two_places(sb, places, path):
+    one, two = places
+    sb.start_build()
+    n = 2
+    if path == "refused":
+        assert sb.run("brief").code == 0
+        assert sb.save("general", result(10, [at("P1", one)])).code == 3
+        n = 1
+    else:
+        assert sb.judge({"general": result(7, [at("P1", one)])}).code == 1
+        sb.change("app.py", 5, tag="next")
+    if path == "reopened":
+        other = result(7, [item("X1", problem="other")], read="full")
+        assert sb.judge({"general": other}).code == 1
+        assert loop.serious_open(sb.state()) == ["general:X1"]
+        sb.change("app.py", 7, tag="again")
+        assert sb.run("brief").code == 0
+        assert sb.save("general", result(10, [at("P2", two)])).code == 3
+        assert sb.run("brief", "--fresh", "general").code == 0
+        held = [k for k in loop.serious_open(sb.state()) if k != "general:X1"]
+        assert [sb.state()["items"][k]["evidence"] for k in held] == [two]
+        return
+    if path == "counted":
+        assert sb.run("brief").code == 0
+    read = "full" if path == "refused" else "part"
+    assert sb.save("general", result(8, [at("P2", two)], read=read)).code == 0
+    assert sb.run("round").code == 1
+    both_listed(sb, places, n + 1)
+
+
+@pytest.mark.parametrize("places", SAME_PLACES)
+def test_equal_words_at_one_place(sb, places):
+    sb.start_build()
+    one, two = places
+    assert sb.judge({"general": result(7, [at("P1", one)])}).code == 1
+    sb.change("app.py", 5, tag="next")
+    assert sb.judge({"general": result(8, [at("P2", two)], read="part")}).code == 1
+    assert loop.serious_open(sb.state()) == ["general:P2"]
+    both_listed(sb, [two], 3)
+
+
+def test_same_line_is_preferred(sb):
+    sb.start_build()
+    first = [at("P1", "a.py:1"), at("P2", "a.py:300")]
+    assert sb.judge({"general": result(7, first)}).code == 1
+    sb.change("app.py", 5, tag="next")
+    data = result(8, [at("P3", "a.py:300")], read="part")
+    assert sb.judge({"general": data}).code == 1
+    assert loop.serious_open(sb.state()) == ["general:P1", "general:P3"]
+    both_listed(sb, ["a.py:1", "a.py:300"], 3)
+
+
+@pytest.mark.parametrize(
+    "one,two,split",
+    [
+        ("a.py:1", "a.py:9", False),
+        ("criterion 1", "a.py:9", False),
+        ("criterion 1", "criteria 1 and 2", False),
+        ("criterion 1", "criterion 2", True),
+        ("plan.md ## Database", "plan.md ## Deploy", True),
+    ],
+)
+@pytest.mark.parametrize("words", [WORDS, "other words"])
+@pytest.mark.parametrize("refused", [False, True])
+def test_named_id_at_another_place(sb, one, two, split, words, refused):
+    sb.start_build()
+    assert sb.judge({"general": result(7, [at("P1", one)])}).code == 1
+    sb.change("app.py", 5, tag="next")
+    assert sb.run("brief").code == 0
+    entry = at("P1", two, words)
+    if refused:
+        assert sb.save("general", result(10, [entry])).code == 3
+        assert sb.run("brief", "--fresh", "general").code == 0
+    else:
+        assert sb.save("general", result(8, [entry], read="part")).code == 0
+        assert sb.run("round").code == 1
+    st = sb.state()
+    assert len(loop.serious_open(st)) == 1 + split, st["items"]
+    if split:
+        assert open_places(st) == sorted([one, two])
+
+
+RETRY_PLACES = [
+    ("criterion 1", "criterion 2"),
+    ("plan.md ## Database", "plan.md ## Deploy"),
+    ("step 1", "step 2"),
+    ("a.py:4", "b.py:4"),
+]
+
+
+@pytest.mark.parametrize("place,other", RETRY_PLACES)
+@pytest.mark.parametrize("order", ["none first", "place first", "other last"])
+def test_retry_every_kind_of_place(sb, place, other, order):
+    start(sb)
+    reports = {
+        "none first": (MISSING, place),
+        "place first": (place, MISSING),
+        "other last": (MISSING, place, other),
+    }[order]
+    for evidence in reports:
+        assert sb.save("general", result(10, [at("B2", evidence)])).code == 3
+    assert sb.run("brief").code == 0
+    places = sorted([place] + ([other] if order == "other last" else []))
+    assert open_places(sb.state()) == places
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    both_listed(sb, places, 2)
+
+
+def test_place_found_in_a_later_round_stays(sb):
+    start(sb)
+    assert sb.save("general", result(10, [at("B2", MISSING)])).code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    sb.change("app.py", 5, tag="next")
+    assert sb.run("brief").code == 0
+    for evidence in ("criterion 1", "criterion 2"):
+        assert sb.save("general", result(10, [at("B2", evidence)])).code == 3
+    assert sb.run("brief").code == 0
+    assert open_places(sb.state()) == ["criterion 1", "criterion 2"]
+
+
+SPOTS = (
+    "a.py:1",
+    "a.py:300",
+    "b.py:1",
+    "criterion 1",
+    "criterion 2",
+    "plan.md ## Database",
+    "plan.md ## Deploy",
+    "step 1",
+    "step 2",
+)
+
+
+def play_places(sb, seed, counts):
+    """Each problem has one place and one id; equal words meet at other places."""
+    rng = random.Random(seed)
+    folder = sb.loopdir(*PLAN)
+    spots = rng.sample(SPOTS, rng.randint(3, len(SPOTS)))
+    words = {spot: rng.choice([WORDS, "no test"]) for spot in spots}
+    ids = {spot: f"P{i}" for i, spot in enumerate(spots, 1)}
+    expected = set()
+    seen = set()
+
+    def names(run, n):
+        """The ids the brief gives, by the place it lists under them."""
+        shown = dict(ids)
+        name = None
+        for line in brief_of(run, "general", n)[1]:
+            if line.startswith("- ["):
+                name = line.split("]")[0][3:]
+            elif line.startswith("  evidence: ") and name:
+                shown[line.removeprefix("  evidence: ")] = name
+        return shown
+
+    for n in range(1, rng.choice([3, 4]) + 1):
+        (folder / "plan.md").write_text(f"# Plan\n\nrevision {n}\n")
+        run = sb.run("brief")
+        assert run.code == 0, (seed, n, run)
+        known = names(run, n)
+        held = set()
+        late = set()
+        for _ in range(rng.choice([0, 1, 1, 2])):
+            some = rng.sample(spots, rng.randint(1, 3))
+            reports = []
+            for s in some:
+                # A repeat can leave its place out, a new problem gives it later.
+                bare = (s in held or s not in seen) and rng.randrange(3) == 0
+                if bare and s not in held:
+                    late.add(s)
+                counts["bare"] += bare
+                reports.append(at(known[s], MISSING if bare else s, words[s]))
+            seen.update(some)
+            data = result(10, reports)
+            run = sb.save("general", data, *PLAN)
+            assert run.code == 3, (seed, n, run)
+            held.update(some)
+            counts["refused"] += 1
+        if held and rng.randrange(2):
+            step = ("brief", "--fresh", "general") if rng.randrange(2) else ("brief",)
+            if step == ("brief",):
+                (folder / "plan.md").write_text(f"# Plan\n\nrevised again {n}\n")
+            run = sb.run(*step)
+            if run.code == 0:
+                counts["fresh"] += 1
+                known = names(run, n)
+        read = rng.choice(["part", "full"])
+        counts[read] += 1
+        raised = set(rng.sample(spots, rng.randint(1, 3))) | late
+        seen.update(raised)
+        answer = result(5 + n, [at(known[s], s, words[s]) for s in raised], read=read)
+        saved = sb.save("general", answer, *PLAN)
+        if saved.code:
+            # Two problems under one id of the brief: the answer cannot name both.
+            return seed, n, ["one id for two"], Counter()
+        sb.run("round")
+        st = sb.state(*PLAN)
+        assert len(st["rounds"]) == n, (seed, n)
+        if read == "full":
+            expected.clear()
+        expected |= held | raised
+        for one in expected:
+            counts["met"] += any(
+                words[one] == words[two] for two in expected if one != two
+            )
+        actual = Counter(
+            text["evidence"]
+            for key in loop.serious_open(st)
+            for text in loop.item_texts(st["items"][key])
+        )
+        lost = set(expected) - set(actual)
+        double = actual - Counter(expected)
+        if lost or double:
+            return seed, n, sorted(lost), double
+    return None
+
+
+def test_random_places(sb, reset_plan):
+    counts = Counter()
+    failed = []
+    for seed in range(300):
+        reset_plan()
+        if error := play_places(sb, seed, counts):
+            failed.append(error)
+    lost = sum(bool(e[2]) for e in failed)
+    double = sum(bool(e[3]) for e in failed)
+    print(f"{len(failed)}/300 failing loops, {lost} lost, {double} double, {counts}")
+    for path in ("refused", "fresh", "part", "full", "met", "bare"):
+        assert counts[path] > 100, path
+    assert not failed, (len(failed), failed[:3])

@@ -259,7 +259,7 @@ WHY_PHRASES = (
 # (the Tests section), a capital that does not start a sentence. The bare words
 # (this section, any criteria, a step) name none. A file:line is a word of path
 # characters with a letter in it, so a time such as 10:30 is none.
-FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::\d|#L\d)")
+FILE_LINE = re.compile(r"(?<![\w.@+/-])([\w.@+/-]+)(?::|#L)(\d+(?:[-\u2013,]L?\d+)*)")
 UNNAMED = (
     "A|An|The|This|That|These|Those|Each|Every|Any|No|Its|Their|Our|Your|One|"
     "Some|Which|What|Whole|Same|Other|Another|Such|In|Of|On|For"
@@ -273,6 +273,29 @@ SECTION = re.compile(
     re.IGNORECASE,
 )
 LETTER = re.compile(r"[^\W\d_]")
+# How far a name goes that SECTION found the start of: one or more numbers, one or
+# more quoted names, or the words of a heading, up to punctuation or the line end.
+# A mark inside a word (3.2, roll-back) and the number of a heading (3. Limits)
+# end no name.
+NUMBER = r"#?\d\w*(?:[.\u2013-]\d\w*)*"
+QUOTED = (
+    r"\"[^\"\n]+\"|`[^`\n]+`|\u201c[^\u201d\n]+\u201d"
+    r"|'[^\n]+?'(?!\w)|\u2018[^\n]+?\u2019(?!\w)"
+)
+AND = r"\s*(?:(?:[,;&/+]|and\b|or\b|to\b)\s*)+"
+NAME_LISTS = [
+    (re.compile(rf"\s*(?:{x})(?:{AND}(?:{x}))*", re.IGNORECASE), re.compile(x))
+    for x in (NUMBER, QUOTED)
+]
+HEADING = re.compile(
+    r"\s*((?:\d+(?:\.\d+)*[.)][^\S\n]+)?"
+    rf"(?:(?!\s#{{1,6}}\s)(?:(?<!\w)(?:{QUOTED})"
+    r"|[^\n.,;:!?()\[\]{}<>|\"'`\u2018\u2019\u201c\u201d\u2013\u2014-]"
+    r"|[.,:'\u2019-](?=\w)))+)"
+)
+OPENS = {"\u2019": "\u2018", "\u201d": "\u201c"}
+CAPITALS = re.compile(rf"(?:(?<![\w-])(?!(?:{UNNAMED})\b)[A-Z][\w-]*\s+)+\Z")
+DOCUMENT = re.compile(r"([\w@+/-][\w.@+/-]*\.[^\W\d]\w*)[\"'`]?[,:]?\s*\Z")
 # The reasons of `round` that name no field.
 NO_RESULT = "no result saved"
 SAVE_UNFINISHED = "the save did not finish"
