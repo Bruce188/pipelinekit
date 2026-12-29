@@ -534,7 +534,11 @@ def corrects(item, held):
     if any(item.get(k) != held.get(k) for k in ("problem", "fix", "check", "pr")):
         return False
     if item["kind"] != held["kind"]:
-        return item["kind"] != "blocking" and item["evidence"] == held["evidence"]
+        return (
+            item["kind"] != "blocking"
+            and item.get("about") not in SERIOUS
+            and item["evidence"] == held["evidence"]
+        )
     return (
         item.get("about") == held.get("about")
         and item.get("label") == held.get("label")

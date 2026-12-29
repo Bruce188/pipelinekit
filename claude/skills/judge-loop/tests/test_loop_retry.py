@@ -1143,11 +1143,28 @@ def test_counted_old_id_does_not_swallow_an_unrelated_refusal(sb):
 
 def test_refused_problems_against_set_model():
     rng = random.Random(508)
+
+    def finding(key, expected):
+        path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
+        name = rng.choice(["leak", "loss"])
+        kind = rng.choice(["blocking", "improvement"])
+        expected.add((path, name, kind))
+        return item(
+            "B1",
+            id=key,
+            evidence=path,
+            problem=name,
+            kind=kind,
+            label="blocker" if kind == "blocking" else "should",
+            about="security" if kind == "improvement" else "other",
+        )
+
     for sequence in range(1000):
         st = dict(
             schema=loop.SCHEMA, items={}, refused=[], rounds=[], panel=["general"]
         )
         expected = set()
+
         for n in range(1, 6):
             # Each later round follows a fix. Only a complete read can
             # retire omitted problems from earlier rounds.
@@ -1155,52 +1172,36 @@ def test_refused_problems_against_set_model():
             before = {k for k, v in st["items"].items() if v["open"]}
             if not partial:
                 expected.clear()
-            for attempt in range(rng.randrange(4)):
+            # Start each sequence with a refusal. Later rounds can have none.
+            for attempt in range(rng.randrange(int(n == 1), 4)):
                 problems = []
                 for _ in range(rng.randrange(1, 4)):
-                    path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
-                    name = rng.choice(["leak", "loss"])
-                    expected.add((path, name))
-                    data = item(
-                        "B1",
-                        id=rng.choice(["B1", "B2"]),
-                        evidence=path,
-                        problem=name,
-                        pr=None,
-                        owner_kind=None,
-                        about="other",
-                    )
+                    data = finding(rng.choice(["B1", "B2"]), expected)
+                    if rng.randrange(2):
+                        data.update(pr=None, owner_kind=None)
                     problems.append(
-                        loop.held_item("blocking", data, "general", 1, True, ())
+                        loop.held_item(data["kind"], data, "general", 1, True, ())
                     )
                 st["refused"].append(
                     dict(round=n, judge="general", answer=attempt + 1, items=problems)
                 )
                 if rng.randrange(2):
                     loop.hold_items(st, n, before)
-            counted = []
+            answer = dict(
+                blocking=[], improvements=[], read="part" if partial else "full"
+            )
             for key in ("B1", "B2"):
                 if rng.randrange(2):
-                    path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
-                    name = rng.choice(["leak", "loss"])
-                    expected.add((path, name))
-                    counted.append(
-                        item(
-                            "B1",
-                            id=key,
-                            evidence=path,
-                            problem=name,
-                            kind="blocking",
-                            label="blocker",
-                            about="other",
-                        )
+                    data = finding(key, expected)
+                    bucket = (
+                        "blocking" if data["kind"] == "blocking" else "improvements"
                     )
-            answer = dict(
-                blocking=counted, improvements=[], read="part" if partial else "full"
-            )
+                    answer[bucket].append(data)
             loop.update_items(st, "general", answer, n)
             loop.hold_items(st, n, before)
             actual = [
-                (v["evidence"], v["problem"]) for v in st["items"].values() if v["open"]
+                (v["evidence"], v["problem"], v["kind"])
+                for v in st["items"].values()
+                if v["open"]
             ]
             assert sorted(actual) == sorted(expected), (sequence, n)

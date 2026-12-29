@@ -909,8 +909,11 @@ def update_items(st, role, result, n):
     combined = is_combined(role)
     for entry in result["blocking"] + result["improvements"]:
         key = entry["id"] if combined else f"{role}:{entry['id']}"
-        owner, _, name = key.partition(":")
-        key = problem_key(st, owner, dict(entry, id=name))
+        # A counted answer can otherwise overwrite an earlier hold before
+        # hold_items sees it. Ordinary reviews keep their judge-assigned ids.
+        if st.get("refused"):
+            owner, _, name = key.partition(":")
+            key = problem_key(st, owner, dict(entry, id=name))
         seen.add(key)
         item = st["items"].get(key)
         if item is None:
