@@ -46,9 +46,10 @@ committed() {
   [ "${sha}" = "${actual}" ]
 }
 
-# Both commit hooks check the link and the file that would run.
+# A merge never runs a .githooks hook it brings in: pre-merge-commit checks the
+# link and the file that would run. The person's own .git/hooks run as they are.
 chain() {
-  local name top dir self h local_dir
+  local name top dir self h
   name=$1
   shift
   top=$(git rev-parse --show-toplevel) || return 1
@@ -56,7 +57,7 @@ chain() {
   self=$(realpath "$0")
   for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
     [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
-    if [ "${h}" = "${dir}/${name}" ]; then
+    if [ "${name}" = pre-merge-commit ] && [ "${h}" = "${dir}/${name}" ]; then
       if [ -L "${dir}" ] || ! committed "${h}"; then
         if [ -L "${h}" ] || [ -L "${dir}" ]; then
           echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside .githooks. Commit the link and its executable target, or restore both from HEAD." >&2
@@ -65,9 +66,6 @@ chain() {
         fi
         continue
       fi
-    elif [ -L "${h}" ]; then
-      local_dir=$(realpath "$(dirname "${h}")") || continue
-      [[ "$(realpath "${h}")" == "${local_dir}/"* ]] || continue
     fi
     "${h}" "$@" </dev/null || return $?
   done
