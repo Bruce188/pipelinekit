@@ -149,7 +149,8 @@ def test_the_outcome_rows(sb):
     )
     assert run.last == (
         "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
-        "request, loop.py finish, then the acceptance test."
+        "request, loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     )
 
 
@@ -191,8 +192,8 @@ def test_done_with_two_improvements_left(sb):
     assert run.last == (
         "Done: 10 from every judge in 1 round, 2 improvements left. Next: loop.py "
         "leftovers --file, "
-        "push the branch, open its pull request, loop.py finish, then the acceptance "
-        "test."
+        "push the branch, open its pull request, loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     )
 
 
@@ -240,7 +241,7 @@ def test_the_closing_lines_of_a_plan(sb):
 ACCEPTED_LINE = (
     "Accepted: by the user in round 1 of 4 with 1 item left (0 blocking). "
     "Next: loop.py leftovers --file, push the branch, open its pull request, loop.py "
-    "finish, then the acceptance test."
+    "finish, then the acceptance test only if it has not passed on this commit."
 )
 
 
@@ -645,8 +646,8 @@ def test_every_ten_with_a_settled_item_is_done(sb):
     run = sb.judge({"general": 10})
     done = (
         "Done: 10 from every judge in 2 rounds, 1 settled (0 blocking). "
-        "Next: push the branch, open its pull request, loop.py finish, then the "
-        "acceptance test."
+        "Next: push the branch, open its pull request, loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     )
     assert (run.code, run.last) == (0, done)
     run = sb.run("status")
@@ -791,7 +792,7 @@ def test_leftovers_name_no_local_path(sb):
 def skipped(sha, files, lines):
     return (
         f"Skipped: {loop.short(sha)} ({files}, {lines}) is recorded as not judged. "
-        "Next: the acceptance test."
+        "Next: the acceptance test only if it has not passed on this commit."
     )
 
 
@@ -904,7 +905,8 @@ def test_skip_after_done(sb):
     run = sb.run("skip", "--reason", "x")
     assert (run.code, run.last) == (
         2,
-        "Refused: this branch is already judged (done). Next: the acceptance test.",
+        "Refused: this branch is already judged (done). Next: "
+        "the acceptance test only if it has not passed on this commit.",
     )
     sb.change("more.py", 1)
     assert sb.run("skip", "--reason", "x").code == 2
@@ -935,7 +937,8 @@ def test_skip_after_accepted_or_budget(sb, outcome, words):
     assert sb.state()["outcome"] == outcome
     refused = (
         2,
-        f"Refused: this branch is already judged ({words}). Next: the acceptance test.",
+        f"Refused: this branch is already judged ({words}). Next: "
+        "the acceptance test only if it has not passed on this commit.",
     )
     run = sb.run("skip", "--reason", "x")
     assert (run.code, run.last) == refused

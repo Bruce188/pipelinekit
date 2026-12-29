@@ -49,7 +49,8 @@ def test_the_switch_is_named_in_the_rule_and_on_the_page():
 
 def test_the_computing_stays_off_this_computer():
     text = flat(rule())
-    assert "its builds, tests and fix passes run there, never here" in text
+    assert "builds, fix passes and the project's tests run in the cloud session" in text
+    assert "The acceptance test and the judges run where the main session runs" in text
     assert "whatever a rule above or a skill says" in text
     assert "read the CI result of the pushed commit" in text
     assert "the merge with its gates" in text
@@ -255,6 +256,15 @@ Cloudsessions: 1
 ```
     Side session: 3
 #Cloud: off
+Loud: off
+Cloudy: off
+Clout: not much
+Clould: off
+Cloud session: 4
+Clodu: off
+Clod: off
+Clouds: off
+Aloud: off
 """
     _, out = check(kit, "--quick", cwd=repo_with(kit, tmp_path, text))
     lines = session_lines(out)
@@ -262,6 +272,38 @@ Cloudsessions: 1
         "[info] CLAUDE.md:1 Clowd: not understood, use Cloud:",
         "[info] CLAUDE.md:2 Side session: not understood, use Side sessions:",
         "[info] CLAUDE.md:3 Cloudsessions: not understood, use Cloud sessions:",
+        "[info] CLAUDE.md:17 Clould: not understood, use Cloud:",
+        "[info] CLAUDE.md:18 Cloud session: not understood, use Cloud sessions:",
+        "[info] CLAUDE.md:19 Clodu: not understood, use Cloud:",
+    ]
+    assert sum("no valid line" in line for line in lines) == 3
+
+
+def test_misplaced_colon_is_reported_but_not_read(kit, tmp_path):
+    repo = repo_with(kit, tmp_path, "Cloud : off\nCloud: not src/\n")
+    _, out = check(kit, "--quick", cwd=repo)
+    lines = session_lines(out)
+    assert "[info] CLAUDE.md:1 Cloud: remove the space before the colon" in lines
+    assert "[info] Cloud: not src/ (CLAUDE.md:2)" in lines
+
+
+def test_missing_colon_needs_a_whole_valid_value(kit, tmp_path):
+    text = """Cloud off
+Side sessions 2
+Cloud sessions 09
+Cloud not src/ test/
+Cloud off by default.
+Side sessions 2 or more
+Cloud sessions 100
+Cloud computing is useful.
+"""
+    _, out = check(kit, "--quick", cwd=repo_with(kit, tmp_path, text))
+    lines = session_lines(out)
+    assert [line for line in lines if "missing colon" in line] == [
+        "[info] CLAUDE.md:1 missing colon after Cloud",
+        "[info] CLAUDE.md:2 missing colon after Side sessions",
+        "[info] CLAUDE.md:3 missing colon after Cloud sessions",
+        "[info] CLAUDE.md:4 missing colon after Cloud",
     ]
     assert sum("no valid line" in line for line in lines) == 3
 

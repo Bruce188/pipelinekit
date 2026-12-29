@@ -9,7 +9,7 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 ## How it works
 
 1. The issue lists acceptance criteria as a checklist.
-2. Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.
+2. Claude builds the change, brings in its base, runs the tests of the touched files and opens a draft pull request. If the project has CI, CI runs the whole suite. Without CI, the agent finishing the work runs the whole suite once before the last push.
 3. `ship.py green` runs the `green` gate.
 4. `ship.py prepare` keeps the test reports out of git, and a fresh agent, given the criteria and the running build but not the code or the builder's notes, tests the change against each checklist item: a web page with Playwright, a command-line tool or installer in a throwaway directory, an API started and called, a change with nothing user-visible through the affected path and the tests of the touched files. A test the session ran itself does not count.
 5. Findings are fixed, each bug with a regression test, and the test runs again until it passes.

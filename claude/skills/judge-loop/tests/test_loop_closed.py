@@ -132,7 +132,7 @@ def test_a_later_item_does_not_lower_the_score(sb):
         0,
         "Done: 10 from every judge in 3 rounds. Next: loop.py leftovers --file, push "
         "the branch, open its pull request, loop.py finish, then "
-        "the acceptance test.",
+        "the acceptance test only if it has not passed on this commit.",
     )
     status = json.loads(sb.run("status", "--json").out)
     assert status["later"] == 3

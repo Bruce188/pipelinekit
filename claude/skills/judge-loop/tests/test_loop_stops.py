@@ -197,7 +197,8 @@ def test_a_round_of_nits_alone_stops_the_loop(sb):
     assert run.last.startswith("Stopped early by all-nits after round 1: 1 round"), run
     assert run.last.endswith(
         "Next: loop.py leftovers --file, push the branch, open its pull request, "
-        "loop.py finish, then the acceptance test."
+        "loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     ), run
     st = sb.state()
     assert st["outcome"] == "budget"

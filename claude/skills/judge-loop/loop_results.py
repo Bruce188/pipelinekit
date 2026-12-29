@@ -599,9 +599,12 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
+ACCEPTANCE_NEXT = "the acceptance test only if it has not passed on this commit."
+
+
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
-    return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
+    return plan_handover(st) if st["kind"] == "plan" else ACCEPTANCE_NEXT
 
 
 def finish_step(st, left):
@@ -656,7 +659,7 @@ def skipped_line(st):
     return (
         f"Skipped: {short(st['commit'])} ({count(skip.get('files', 0), 'file')}, "
         f"{count(skip.get('lines', 0), 'line')}) is recorded as not judged. "
-        "Next: the acceptance test."
+        f"Next: {ACCEPTANCE_NEXT}"
     )
 
 

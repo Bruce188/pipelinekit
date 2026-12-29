@@ -63,12 +63,29 @@ def near_name(key: str, name: str) -> bool:
     )
 
 
-def misspelling(content: str) -> str | None:
+# These words are one edit from Cloud, even with a plausible value after them.
+ORDINARY_WORDS = {"aloud", "clod", "clouds", "cloudy", "clout", "loud"}
+
+
+def setting_error(content: str) -> tuple[str, str] | None:
+    """Suggest a correction without ever reading the line as a setting."""
     key, colon, value = content.partition(":")
-    if colon and key[:1].isalpha() and len(key) <= max(map(len, SETTINGS)) + 1:
-        for name, (read, _, _) in SETTINGS.items():
-            if near_name(key.lower(), name.lower()) and read(value.strip()) is not None:
-                return name
+    for name, (read, _, _) in SETTINGS.items():
+        size = len(name)
+        if (
+            content[:size].lower() == name.lower()
+            and content[size : size + 1] in (" ", "\t")
+            and read(content[size:].strip()) is not None
+        ):
+            return name, f"missing colon after {name}"
+        if not colon or not key[:1].isalpha() or read(value.strip()) is None:
+            continue
+        if key.rstrip().lower() == name.lower():
+            return name, f"{name}: remove the space before the colon"
+        if key.lower() in ORDINARY_WORDS:
+            continue
+        if near_name(key.lower(), name.lower()):
+            return name, f"{clean(key)}: not understood, use {name}:"
     return None
 
 
@@ -109,14 +126,10 @@ def check_sessions(c) -> None:
         for number, content in lines_of(read_text(path)):
             m = LINE.fullmatch(content)
             if not m:
-                if suggestion := misspelling(content):
-                    invalid.add(suggestion)
-                    key = clean(content.partition(":")[0])
-                    c.add(
-                        "sessions",
-                        "info",
-                        f"{shown}:{number} {key}: not understood, use {suggestion}:",
-                    )
+                if error := setting_error(content):
+                    name, message = error
+                    invalid.add(name)
+                    c.add("sessions", "info", f"{shown}:{number} {message}")
                 continue
             name = names[m.group(1).lower()]
             reading, valid, _ = SETTINGS[name]
