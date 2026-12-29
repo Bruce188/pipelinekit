@@ -1,6 +1,7 @@
 """Issue and coverage declarations must be visible to a reader."""
 
-from ship_links import closed_by, partial_issues, wanted
+from ship_checks import coverage_lines
+from ship_links import closed_by, partial_issues, partial_problem, wanted
 
 
 def test_attributes():
@@ -32,3 +33,17 @@ def test_interruptions():
         assert partial_issues(f"`a\nPart of #1\n{marker} x\nend`") == [1]
     for marker in ("2)", "10.", "    "):
         assert not partial_issues(f"``a\nPart of #1\n{marker} x\nend``")
+
+
+def test_disputed_definition():
+    body = "[a]: b\n2) > Part of #2"
+    assert not partial_issues(body)
+    assert "line 2" in partial_problem(body)
+    assert list(coverage_lines("[a]: b\n2) ```\n\n  Covers: x"))[0][3]
+    assert list(coverage_lines("[a]: b\n2) ```\n\n   Covers: x"))[0][3]
+
+
+def test_reference_titles():
+    for body in ('[a]: b "Part of #2"', '[a]: b\n  "Part of #2"', "[a]: <Part of #2>"):
+        assert not partial_issues(body)
+    assert partial_issues("[a]: b\nPart of #2") == [2]
