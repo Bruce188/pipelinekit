@@ -251,9 +251,8 @@ def test_a_missing_reader_ends_the_turn_as_usual(home, tmp_path):
 
 def test_the_restart_is_the_first_main_call_with_usage(tmp_path):
     side = dict(call(150_000), isSidechain=True)
-    empty = {"type": "assistant", "message": {"usage": {"input_tokens": 0}}}
     path = transcript(
-        tmp_path, boundary(), summary(), side, empty, call(107_000), call(120_000)
+        tmp_path, boundary(), summary(), side, call(107_000), call(120_000)
     )
     (found,) = read(path)
     assert (found["restart"], found["pre"]) == (107_000, 167_000)
@@ -282,7 +281,7 @@ def test_a_huge_line_and_a_cut_last_line_are_skipped(tmp_path):
     path = transcript(tmp_path, *compacted(90_000))
     with path.open("a") as fh:
         fh.write('{"x":"' + "a" * (reader.LINE_CAP + 10) + ' compact_boundary"}\n')
-        fh.write(json.dumps(boundary())[:40])
+        fh.write(json.dumps(call(80_000))[:40])
     assert [f["restart"] for f in read(path)] == [90_000]
 
 
@@ -567,6 +566,7 @@ def test_unreadable_first_call_ends_the_search(home, tmp_path, damage):
         fh.write(raw + "\n")
     append(path, call(160_000))
     assert read(path)[0]["restart"] == 0
+    assert not read(path)[0]["parts"]
     assert "restarted" not in (run(home, path) or {}).get("systemMessage", "")
 
 
@@ -595,7 +595,7 @@ def context_report(tmp_path, *rows):
     return lines[-1]
 
 
-@pytest.mark.parametrize("field", ["input_schema", "inputSchema"])
+@pytest.mark.parametrize("field", ["schema", "input_schema", "inputSchema"])
 @pytest.mark.parametrize("snapshot", [True, False])
 def test_schema_counts_once_from_either_source(tmp_path, field, snapshot):
     schema = {"type": "object", "description": "é" * 3000}
@@ -628,3 +628,99 @@ def test_mixed_tool_coverage_distinguishes_bare_names(tmp_path):
     tools = [{"name": "Read", "description": "abc"}, "Write"]
     line = context_report(tmp_path, attached("prompt_snapshot", tools=tools))
     assert "tool definitions 8 (descriptions and names only)" in line
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"type": "assistant"},
+        {"type": "assistant", "message": {"usage": {"input_tokens": 0}}},
+        dict(call(2000), isSidechain="false"),
+        result("missing"),
+        {"type": ""},
+    ],
+)
+def test_first_call_cannot_be_replaced(home, tmp_path, row):
+    path = transcript(tmp_path, boundary(100_000), summary(), row, call(80_000))
+    assert not read(path)[0]["restart"]
+    assert run(home, path) is None
+
+
+@pytest.mark.parametrize(
+    "damage", ["cut", "prefix", "oversized", "type", "flag", "subtype"]
+)
+def test_unreadable_latest_boundary_blocks_old_warning(home, tmp_path, damage):
+    path = transcript(tmp_path, *compacted(80_000, pre=100_000))
+    row = boundary()
+    if damage == "subtype":
+        del row["subtype"]
+    if damage == "type":
+        del row["type"]
+    if damage == "flag":
+        row["isSidechain"] = "false"
+    if damage == "oversized":
+        row["padding"] = "x" * reader.LINE_CAP
+    raw = json.dumps(row)
+    if damage == "prefix":
+        raw = raw[:40]
+    with path.open("a") as fh:
+        fh.write(raw[:-5] if damage == "cut" else raw)
+    assert run(home, path) is None
+
+
+@pytest.mark.parametrize(
+    ("tools", "leading", "expected"),
+    [
+        ([], [["Read", "abcd"]], "4 (descriptions only)"),
+        (
+            [{"name": "Read", "description": "abc", "schema": "{}"}],
+            [["Read", "abcd"]],
+            "5",
+        ),
+        (["Read", "Write"], [], "9 (names only)"),
+        (
+            [
+                {"name": "A", "schema": "{}"},
+                {"name": "B", "description": "a", "schema": "{}"},
+            ],
+            [],
+            "5 (some descriptions missing)",
+        ),
+        ([{"name": "A", "schema": "{}"}], [], "2 (input schemas only)"),
+        (
+            [{"name": "A", "schema": "{}"}, "B"],
+            [],
+            "3 (some input schemas missing, some descriptions missing)",
+        ),
+        (
+            [
+                {"name": "A", "description": "ab", "schema": "{}"},
+                {"name": "B", "description": "c"},
+            ],
+            [],
+            "5 (some input schemas missing)",
+        ),
+    ],
+)
+def test_tool_coverage(tmp_path, tools, leading, expected):
+    snapshot = attached("prompt_snapshot", tools=tools, leadingTools=leading)
+    line = context_report(
+        tmp_path,
+        snapshot,
+        attached("deferred_tools_delta", addedLines=["Read"]) if leading else snapshot,
+    )
+    assert line.endswith("tool definitions " + expected)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        attached("invoked_skills", skills=["abc", None]),
+        attached("mcp_instructions_delta", addedBlocks=["abc", {}]),
+        dict(summary(), message={"content": [{"text": "abc"}, {"type": "text"}]}),
+        attached("prompt_snapshot", tools=["A", {}]),
+    ],
+)
+def test_incomplete_part_is_omitted(tmp_path, row):
+    (found,) = read(transcript(tmp_path, boundary(), row, call(80_000)))
+    assert found["restart"] == 80_000 and not found["parts"]

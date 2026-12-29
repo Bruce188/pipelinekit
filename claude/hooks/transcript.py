@@ -9,7 +9,7 @@ A compaction is a row of subtype compact_boundary. Each one found is a dict:
   at       seconds since 1970, or None
   offset   where its row starts in the file, which tells one from another
   parts    {name: characters} of what was put back before that call
-  tool_note  coverage of tool definitions when schemas are missing
+  tool_note  coverage of tool definitions when fields are missing
 
 A transcript can reach hundreds of MB, so it is read from the end in chunks,
 and no line over LINE_CAP is taken in. `end` is a time.monotonic() value. The
@@ -20,6 +20,7 @@ fresh-session.py and by the kit skill's check_context.py. Stdlib only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -29,7 +30,7 @@ from itertools import islice
 MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
 CHUNK = 1024 * 1024  # bytes read at a time on the way back
-MARKER = b"compact_boundary"
+MARKER = b'"compact'  # compact_boundary or compactMetadata if subtype is lost
 # What an attachment row puts back: its type, the part it counts for, the field.
 PARTS = {
     "invoked_skills": ("skills", "skills"),
@@ -143,6 +144,19 @@ def find_back(fh, needle, stop, end, low=0):
     return -1
 
 
+class DamagedBoundary(Exception):
+    """The next older compaction cannot safely stand in for this one."""
+
+
+def readable(entry):
+    return (
+        entry is not None
+        and isinstance(entry.get("type"), str)
+        and bool(entry["type"])
+        and isinstance(entry.get("isSidechain", False), bool)
+    )
+
+
 def boundaries(fh, size, end):
     """(offset, entry) of each compaction row, the last one first."""
     stop = size
@@ -150,33 +164,43 @@ def boundaries(fh, size, end):
         low = max(hit - LINE_CAP, 0)
         start = find_back(fh, b"\n", hit, end, low) + 1
         if start == 0 and low > 0:  # inside a line over the cap
-            stop = low
-            continue
+            raise DamagedBoundary
         fh.seek(start)
         raw = fh.readline(LINE_CAP)
-        entry = parse(raw.decode("utf-8", "replace"))
-        if (
-            entry is not None
-            and entry.get("type") == "system"
-            and entry.get("subtype") == "compact_boundary"
-        ):
-            yield start, entry
+        entry = decode_entry(raw)
+        if not readable(entry) or (len(raw) == LINE_CAP and not raw.endswith(b"\n")):
+            raise DamagedBoundary
+        if not entry.get("isSidechain"):
+            if entry.get("subtype") == "compact_boundary":
+                if entry["type"] != "system":
+                    raise DamagedBoundary
+                yield start, entry
+            elif "compactMetadata" in entry and not entry.get("subtype"):
+                raise DamagedBoundary
         stop = start
 
 
-def characters(value):
-    """Characters in a text, or in a list of texts or of {content: text}."""
+def characters(value, field="content"):
+    """None invalidates the whole part, including counts from earlier rows."""
     if isinstance(value, str):
         return len(value)
     if not isinstance(value, list):
-        return 0
-    texts = [v.get("content") if isinstance(v, dict) else v for v in value]
-    return sum(len(t) for t in texts if isinstance(t, str))
+        return None
+    count = 0
+    for item in value:
+        if isinstance(item, dict):
+            if field == "text" and item.get("type", "text") != "text":
+                continue
+            item = item.get(field)
+        if not isinstance(item, str):
+            return None
+        count += len(item)
+    return count
 
 
 def schema_length(item):
     """Count compact JSON characters, or the supplied schema text."""
-    schema = item.get("input_schema", item.get("inputSchema"))
+    schema = item.get("schema", item.get("input_schema", item.get("inputSchema")))
     if isinstance(schema, str):
         return len(schema)
     if isinstance(schema, dict):
@@ -184,25 +208,27 @@ def schema_length(item):
     return 0
 
 
-def add_tools(tools, attachment):
-    """Merge descriptions and schemas independently, preferring snapshots."""
-    snapshot = attachment["type"] == "prompt_snapshot"
-    items = attachment.get("tools" if snapshot else "addedLines")
+def add_tools(tools, items, *, snapshot=False, pairs=False):
+    """Merge fields by name. Snapshot definitions take priority over listings."""
     if not isinstance(items, list):
-        return
+        return False
     for item in items:
-        if isinstance(item, str):
+        schema = 0
+        if pairs:
+            if not isinstance(item, list) or len(item) != 2:
+                return False
+            name, description = item
+        elif isinstance(item, str):
             name, _, description = item.partition(": ")
             name = name.strip()
-            schema = 0
         elif isinstance(item, dict):
             name = item.get("name")
             description = item.get("description", item.get("content"))
             schema = schema_length(item)
         else:
-            continue
-        if not isinstance(name, str) or not name:
-            continue
+            return False
+        if not isinstance(name, str) or not name.strip():
+            return False
         tool = tools.setdefault(name, {})
         if (
             isinstance(description, str)
@@ -212,6 +238,27 @@ def add_tools(tools, attachment):
             tool["text"] = len(description)
         if schema and (snapshot or "schema" not in tool):
             tool["schema"] = schema
+    return True
+
+
+def coverage(tools):
+    """Describe exactly which fields contribute to the tool total."""
+    schemas = sum("schema" in tool for tool in tools.values())
+    descriptions = sum("text" in tool for tool in tools.values())
+    if not schemas:
+        if not descriptions:
+            return "names only"
+        if descriptions == len(tools):
+            return "descriptions only"
+        return "descriptions and names only"
+    if not descriptions and schemas == len(tools):
+        return "input schemas only"
+    missing = []
+    if schemas < len(tools):
+        missing.append("some input schemas missing")
+    if descriptions < len(tools):
+        missing.append("some descriptions missing")
+    return ", ".join(missing)
 
 
 def put_back(entry, tools):
@@ -219,24 +266,24 @@ def put_back(entry, tools):
     if entry.get("type") == "user" and entry.get("isCompactSummary") is True:
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
-        if isinstance(content, list):
-            return "summary", sum(
-                len(b["text"]) for b in blocks(entry) if isinstance(b.get("text"), str)
-            )
-        return "summary", characters(content)
+        return "summary", characters(content, "text")
     if entry.get("type") != "attachment":
         return "", 0
     attachment = entry.get("attachment")
     kind = attachment.get("type") if isinstance(attachment, dict) else None
-    if kind in ("prompt_snapshot", "deferred_tools_delta"):
-        add_tools(tools, attachment)
-        return "", 0
+    if kind == "prompt_snapshot":
+        valid = add_tools(tools, attachment.get("leadingTools", []), pairs=True)
+        valid = valid and add_tools(tools, attachment.get("tools", []), snapshot=True)
+        return "tool definitions", 0 if valid else None
+    if kind == "deferred_tools_delta":
+        valid = add_tools(tools, attachment.get("addedLines"))
+        return "tool definitions", 0 if valid else None
     if not isinstance(kind, str) or kind not in PARTS:
         return "", 0
     part, field = PARTS[kind]
     value = attachment.get(field)
     if field != "content" and not isinstance(value, list):
-        return "", 0
+        return part, None
     return part, characters(value)
 
 
@@ -245,47 +292,50 @@ def restart_after(fh, offset, end):
     put back before it, tool coverage note). Zero tokens means unknown."""
     fh.seek(offset)
     parts, tools = {}, {}
-    tokens = 0
-    # A gap can hide the first call. Never substitute a later usage record.
+    # A gap can hide the first call and any part. A malformed field affects
+    # only its own total. Missing tool fields have explicit coverage labels.
+    incomplete = set()
     for expected, (n, line) in enumerate(lines(fh, end, binary=True)):
-        if n != expected:
-            break
         entry = decode_entry(line)
-        if entry is None or not isinstance(entry.get("type"), str):
-            break
+        if n != expected or not readable(entry):
+            return 0, {}, ""
         if n == 0 or entry.get("isSidechain"):
             continue
-        if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
+        if entry.get("subtype") == "compact_boundary":
+            return 0, {}, ""
+        if entry["type"] == "assistant":
+            tokens = context_of(entry)
             break
-        if entry.get("type") == "assistant":
-            tokens = usage_total(entry)
-            if tokens != 0:
-                break
+        if entry["type"] == "user" and any(
+            block.get("type") == "tool_result" for block in blocks(entry)
+        ):
+            return 0, {}, ""
         part, count = put_back(entry, tools)
-        if count:
+        if count is None:
+            incomplete.add(part)
+        elif count:
             parts[part] = parts.get(part, 0) + count
-    note = ""
-    if tools:
-        parts["tool definitions"] = sum(
-            tool.get("text", 0) + tool.get("schema", 0) or len(name)
-            for name, tool in tools.items()
-        )
-        schemas = sum("schema" in tool for tool in tools.values())
-        if schemas and schemas < len(tools):
-            note = "some input schemas missing"
-        elif not schemas:
-            descriptions = sum("text" in tool for tool in tools.values())
-            if descriptions == len(tools):
-                note = "descriptions only"
-            elif descriptions:
-                note = "descriptions and names only"
-    return tokens or 0, parts, note
+    else:
+        return 0, {}, ""
+
+    for part in incomplete:
+        parts.pop(part, None)
+    if not tools or "tool definitions" in incomplete:
+        return tokens, parts, ""
+    parts["tool definitions"] = sum(
+        tool.get("text", 0) + tool.get("schema", 0) or len(name)
+        for name, tool in tools.items()
+    )
+    return tokens, parts, coverage(tools)
 
 
 def compactions(path, want, end):
     """The last `want` compactions, oldest first. Out of time, those it got to;
     none for a transcript over MAX_TRANSCRIPT."""
-    return list(islice(newest_first(path, end), want))[::-1]
+    found = []
+    with contextlib.suppress(DamagedBoundary):
+        found.extend(islice(newest_first(path, end), want))
+    return found[::-1]
 
 
 def newest_first(path, end):

@@ -90,7 +90,8 @@ def test_the_last_five_restarts_and_the_largest_parts(kit):
         "[info] restarted at 160,000 tokens after compacting at 167,000 (96%), "
         "2026-01-05 16:00 UTC",
         "[info] largest parts the last compaction put back, in characters: "
-        "skills 43,006, summary 1,200, tool definitions 900, server instructions 7",
+        "skills 43,006, summary 1,200, tool definitions 900 (names only), "
+        "server instructions 7",
     ]
     assert "SECRET" not in out and "HIDDEN" not in out
     assert "Result: healthy" in out
@@ -163,3 +164,20 @@ def test_bad_sizes_do_not_hide_a_good_restart(kit):
     session(kit, where, rows)
     rc, out = check(kit, cwd=where)
     assert rc == 0 and "90,000 tokens" in out and out.count("restarted at") == 1
+
+
+def test_snapshot_schema_and_interrupted_restart(kit):
+    where = project(kit)
+    rows = compaction(80_000)
+    schema = {"x": "y" * 148_910}
+    rows[3]["attachment"] = {
+        "type": "prompt_snapshot",
+        "tools": [{"name": "A", "description": "d" * 71_154, "schema": schema}],
+        "leadingTools": [["A", "abc"]],
+    }
+    path = session(kit, where, rows)
+    assert "tool definitions 220,072," in check(kit, cwd=where)[1]
+    session(kit, where, rows[:-1])
+    with path.open("a") as fh:
+        fh.write('{"type":"assistant"\n' + json.dumps(rows[-1]) + "\n")
+    assert context(check(kit, cwd=where)[1]) == []
