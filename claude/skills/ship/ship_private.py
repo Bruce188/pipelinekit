@@ -143,6 +143,11 @@ def expansion(hit):
     elif hit[0].startswith("&"):
         try:
             word = html.unescape(hit[0])
+            # HTML drops ESC and remaps C1 controls to Windows-1252.
+            digits = hit[0][2:].rstrip(";")
+            code = int("0" + digits, 16 if digits[0] in "xX" else 10)
+            if code == 27 or 0x80 <= code <= 0x9F:
+                word = chr(code)
         except ValueError:
             raise Refused("invalid numeric character reference") from None
     elif hit["short"]:
@@ -252,7 +257,7 @@ def readings(token, offset):
     return True
 
 
-def decoded(text):
+def raw_readings(text):
     """Keep whole-field context, then explore independent orders per token."""
     yield from layers(text)
     if not ESCAPE.search(text):
@@ -268,6 +273,31 @@ def decoded(text):
         complete = yield from readings(text[start : match.end()], start)
         if not complete:
             yield None, match.span()
+
+
+# CSI (including SGR colours), terminal strings and two-byte ESC commands.
+CONTROL = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
+    r"|\x1b[ -/]*[@-Z\\-_]"
+)
+
+
+def decoded(text):
+    """Check the literal readings and what a terminal displays."""
+    for view, spans in raw_readings(text):
+        yield view, spans
+        if view is None or not CONTROL.search(view):
+            continue
+        parts, visible, end = [], [], 0
+        if spans is None:
+            spans = [(i, i + 1) for i in range(len(view))]
+        for control in CONTROL.finditer(view):
+            parts.append(view[end : control.start()])
+            visible.extend(spans[end : control.start()])
+            end = control.end()
+        visible.extend(spans[end:])
+        yield "".join(parts) + view[end:], visible
 
 
 def dashed(name):

@@ -71,3 +71,10 @@ def test_mixed_readings(seed, sep, monkeypatch):
         else:
             value = "sample" + part + "code"
             assert hide(value) == "***", value
+
+
+@pytest.mark.parametrize("escape", ["\x1b", r"\x1b", r"\u001b", r"\033", "&#27;"])
+def test_colour(escape):
+    prefix = escape + "[32m"
+    check(prefix + "sample@box", prefix + "***@box", "sample")
+    check("sam" + prefix + "ple", "***", "sample")
