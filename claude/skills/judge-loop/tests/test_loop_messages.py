@@ -428,6 +428,7 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         ("build", "dirty", "commit"),
         ("build", "moved", "loop.py brief"),
         ("build", "dirty and moved", "commit"),
+        ("build", "reset owner", "fix the open items"),
         ("build", "reset", "fix the open items"),
         ("plan", "clean", ""),
         ("plan", "moved", "loop.py brief"),
@@ -458,7 +459,7 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
             sb.start_build()
     folder = sb.loopdir(*where)
     path = folder / "plan.md"
-    if state == "reset":
+    if "reset" in state:
         old = path.read_text() if plan else sb.head()
         assert sb.judge({"general": nine("I1"), "tests": 10}, *where).code == 1
         if plan:
@@ -466,7 +467,7 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
         else:
             sb.change("app.py", 4)
     assert sb.run("brief").code == 0
-    if state == "reset":
+    if "reset" in state:
         if plan:
             path.write_text(old)
         else:
@@ -515,7 +516,7 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
             refusal.last.split("Next: ")[1],
         ):
             assert first in advice, advice
-            assert advice.split("loop.py ", 1)[1].startswith("brief")
+            assert "loop.py brief" in advice
             if first != "loop.py brief":
                 assert "then loop.py brief" in advice
         assert "Warning:" in run.out and "Warning:" in status.out
@@ -530,13 +531,30 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
             sb.commit()
         if "lower" in state or state == "middle":
             sb.update_stack(step.split("ship_stack.py update ")[1].split()[0])
-        elif state == "reset":
+        elif "reset" in state:
             assert "changes.md" in step
-            (folder / "changes.md").write_text("- r1 [general I1] answered: checked\n")
+            row = "owner" if "owner" in state else "answered"
+            (folder / "changes.md").write_text(f"- r1 [general I1] {row}: checked\n")
+            if row == "owner" and "loop.py settle" in step:
+                assert "ask the user" in step
+                assert (
+                    sb.run(
+                        "settle",
+                        "general",
+                        "I1",
+                        "--done",
+                        "--user-ok",
+                        "--note",
+                        "accepted",
+                    ).code
+                    == 0
+                )
     else:
         assert "loop.py save" in before["next"]
         assert ("loop.py save" if data["missing"] else "loop.py round") in data["next"]
-    command = step.split("loop.py ", 1)[1].split(",")[0].rstrip(".").split()
+    command = (
+        step.split("loop.py ")[-1 if first else 1].split(",")[0].rstrip(".").split()
+    )
     if command[0] == "save":
         sb.answer(command[1], result(10), *where)
     followed = sb.run(*command)

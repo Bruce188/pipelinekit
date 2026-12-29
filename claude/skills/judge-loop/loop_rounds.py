@@ -358,6 +358,9 @@ def unchanged_problem(loop, work, agents, rows):
         f"{fix}, or have {author} write an answered: or owner: row to "
         f"{loop.rel}/changes.md for each item listed above "
         f"({count(len(holding), 'item')})"
+        " (for each owner: row, ask the user and record their decision with "
+        "loop.py settle <role> <id> --note <answer> --user-ok --done "
+        "or with --issue N instead of --done)"
     )
     return f"nothing changed since round {last['n']} ({what})", fix, notes
 
