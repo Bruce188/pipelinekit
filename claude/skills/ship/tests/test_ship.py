@@ -906,7 +906,7 @@ OPT_OUTS = [
     "\u201cMerges: ask first\u201d",
     '- "Merges: ask first".',
     "> \u2018Merges: ask first\u2019",
-    # A sentence that starts with the line counts, as the components page says.
+    # A sentence that starts with the line counts, as docs-source/shipping.md says.
     "Merges: ask first is what we want.",
 ]
 NOT_OPT_OUTS = [

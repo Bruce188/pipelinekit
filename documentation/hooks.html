@@ -720,7 +720,7 @@ footer {
 </tr>
 <tr>
 <td><code>pre-push</code></td>
-<td>Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when <code>gh</code> is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. <code>ALLOW_PR_MERGE_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude)</td>
+<td>Refuses pushes to <code>main</code>/<code>master</code>. <code>ALLOW_MAIN_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged. It reports skipped checks when <code>gh</code> is missing or fails, an SSH alias for GitHub cannot be resolved or <code>url.*.insteadOf</code> redirects a remote outside GitHub. <code>ALLOW_PR_MERGE_PUSH=1</code> overrides (humans only; bash-guard refuses it for Claude)</td>
 </tr>
 </tbody>
 </table>
@@ -1091,7 +1091,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-push.pr-check-skipped</code></td>
 <td><code>pre-push</code></td>
 <td>error</td>
-<td><code>gh</code> failed or did not answer, or a branch has more open pull requests into it than the check reads, or the check itself failed or could not run, so they were not all checked; the push goes on unless a branch checked before holds an open pull request's head</td>
+<td>The check failed, could not run or reached its limit of 1,000 pull requests. If <code>gh</code> fails or times out for one branch, the hook still checks the others. A match on any branch still blocks the push</td>
 </tr>
 </tbody>
 </table>

@@ -19,6 +19,9 @@ import pytest
 SHIP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SHIP_DIR))
 import ship_stack  # noqa: E402
+import ship_stack_merge  # noqa: E402
+import ship_stack_push  # noqa: E402
+import ship_stack_read  # noqa: E402
 
 COMMIT_MSG = SHIP_DIR.parents[1] / "git-hooks" / "commit-msg"
 URL = "git@github.com:acme/widgets.git"
@@ -75,7 +78,7 @@ elif args[:2] == ["pr", "list"]:
         found = [pr for pr in found if pr["headRefName"] == opt("--head")]
     if opt("--base"):
         found = [pr for pr in found if pr["baseRefName"] == opt("--base")]
-    print(json.dumps([shown(pr) for pr in found]))
+    print(json.dumps([shown(pr) for pr in found[:int(opt("--limit"))]]))
 else:
     sys.exit("fake gh: unexpected call " + " ".join(args))
 """
@@ -299,7 +302,7 @@ def test_the_walk_stops_at_the_head_of_a_release_pull_request(st, capsys):
     ],
 )
 def test_long_lived_branches_end_the_walk(branch, default, want):
-    assert ship_stack.long_lived(branch, default) is want
+    assert ship_stack_read.long_lived(branch, default) is want
 
 
 def test_a_long_lived_top_is_refused(st, capsys):
@@ -387,6 +390,7 @@ def test_wrong_direction_is_refused_and_nothing_changes(st, capsys):
     assert "feat/b already holds feat/c" in out
     assert "#3" in out
     assert "reset feat/b to origin/feat/b (git branch -f feat/b origin/feat/b" in out
+    assert "when it holds no other work" in out
     assert "then run this again" in out
     assert st.refs() == refs
     assert len(st.worktrees()) == 1
@@ -396,13 +400,13 @@ def test_a_pull_request_whose_head_is_not_the_branch_asked_for_is_refused(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.find_pr
+    real = ship_stack_read.find_pr
 
     def other(branch, repo):
         found = real(branch, repo)
         return dict(found, head="feat/x") if branch == "feat/b" else found
 
-    monkeypatch.setattr(ship_stack, "find_pr", other)
+    monkeypatch.setattr(ship_stack_read, "find_pr", other)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -414,13 +418,13 @@ def test_a_base_changed_on_github_since_the_order_was_read_stops(
     st, capsys, monkeypatch
 ):
     st.fix_on_main()
-    real = ship_stack.pr_by_number
+    real = ship_stack_merge.pr_by_number
 
     def moved(number, repo):
         found = real(number, repo)
         return dict(found, base="feat/z") if number == 1 else found
 
-    monkeypatch.setattr(ship_stack, "pr_by_number", moved)
+    monkeypatch.setattr(ship_stack_merge, "pr_by_number", moved)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1
@@ -510,6 +514,160 @@ def test_a_push_that_would_close_a_pull_request_pushes_nothing(st, capsys):
     assert st.pushed() == before
 
 
+HANG = (124, "", "git gave no answer within 300 s")
+HARD = (128, "", "fatal: unable to read the object store")
+
+
+def fail_git(monkeypatch, match, answer, phase="finish"):
+    """From `phase` on, git calls whose arguments `match` get `answer`."""
+    real_run, real_phase, state = ship_stack_read.run, getattr(ship_stack, phase), {}
+
+    def fake_run(cmd, **kwargs):
+        if state and cmd[0] == "git" and match(cmd[1:]):
+            state["hit"] = True
+            return answer
+        return real_run(cmd, **kwargs)
+
+    def start(*args):
+        state["on"] = True
+        return real_phase(*args)
+
+    monkeypatch.setattr(ship_stack_read, "run", fake_run)
+    monkeypatch.setattr(ship_stack, phase, start)
+    return state
+
+
+def reads(ref):
+    return lambda args: args[0] == "rev-parse" and args[-1].startswith(ref)
+
+
+def compares(commit):
+    return lambda args: args[0] == "merge-base" and args[2] == commit
+
+
+def assert_stopped(st, rc, out, before, *said):
+    assert rc == 1, out
+    stop = [line for line in out.splitlines() if line.startswith("STOP:")]
+    assert len(stop) == 1 and "Traceback" not in out and "Done." not in out
+    for text in said:
+        assert text in stop[0]
+    assert st.pushed() == before
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+@pytest.mark.parametrize(
+    "ref",
+    [f"refs/heads/{b}" for b in STACK] + [f"refs/remotes/origin/{b}" for b in STACK],
+)
+def test_a_branch_tip_that_cannot_be_read_stops_the_push(
+    st, capsys, monkeypatch, ref, answer
+):
+    st.fix_on_main()
+    before = st.pushed()
+    state = fail_git(monkeypatch, reads(ref), answer)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "Nothing was pushed", ref, why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_a_failed_comparison_with_the_next_stack_head_stops_the_push(
+    st, capsys, monkeypatch, answer
+):
+    st.fix_on_main()
+    before = st.pushed()
+    # Any comparison in the check: the first is feat/a with the new feat/b.
+    state = fail_git(monkeypatch, lambda args: args[0] == "merge-base", answer)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/a", "compare", why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+@pytest.mark.parametrize("read", [reads, compares], ids=["read", "compare"])
+def test_a_pull_request_head_that_cannot_be_checked_stops_the_push(
+    st, capsys, monkeypatch, read, answer
+):
+    st.fix_on_main()
+    git(st.work, "switch", "-q", "-c", "fix/x", "main")
+    write(st.work, "x.txt", "x\n", "fix: x")
+    git(st.work, "push", "-q", "origin", "fix/x")
+    st.set_prs([*PRS, pr(5, "fix/x", "feat/c")])
+    before = st.pushed()
+    state = fail_git(monkeypatch, read(st.sha("fix/x")), answer)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/c", why)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_commits_that_cannot_be_counted_stop_the_push(st, capsys, monkeypatch, answer):
+    # A failed count was taken for one commit of the branch's own: the branches
+    # below it were pushed and the run ended well.
+    st.fix_on_main()
+    before, tip = st.pushed(), st.sha("feat/b")
+    state = fail_git(
+        monkeypatch,
+        lambda args: args[0] == "rev-list" and tip in args,
+        answer,
+        "preflight",
+    )
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "feat/b", why, "nothing was changed")
+
+
+@pytest.mark.parametrize("content", ["garbage", "1" * 40], ids=["broken", "no object"])
+def test_a_ref_that_is_there_but_unreadable_is_not_taken_for_missing(st, content):
+    repo = ship_stack_read.Repo(str(st.work), "origin")
+    Path(st.work, ".git", "refs", "heads", "feat", "b").write_text(content + "\n")
+    with pytest.raises(ship_stack_read.Stop, match="refs/heads/feat/b"):
+        repo.tip("feat/b")
+
+
+def test_a_ref_that_does_not_exist_is_not_a_failure(st, capsys):
+    repo = ship_stack_read.Repo(str(st.work), "origin")
+    assert repo.tips("feat/none") == ("", "")
+    # feat/b has no local branch, and the head of #5 is not in this clone.
+    st.fix_on_main()
+    git(st.work, "branch", "-q", "-D", "feat/b")
+    other = st.tmp / "other"
+    git(st.tmp, "clone", "-q", str(st.origin), str(other))
+    git(other, "switch", "-q", "-c", "fork/x")
+    write(other, "y.txt", "y\n", "feat: y")
+    git(other, "push", "-q", "origin", "fork/x")
+    st.set_prs([*PRS, pr(5, "fork/x", "feat/c", cross=True)])
+    git(st.work, "config", "--unset-all", "remote.origin.fetch")
+    for b in ("main", *STACK):
+        spec = f"+refs/heads/{b}:refs/remotes/origin/{b}"
+        git(st.work, "config", "--add", "remote.origin.fetch", spec)
+    before = st.pushed()
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 0 and "Done." in out and "STOP" not in out
+    assert all(st.pushed()[b] != before[b] for b in STACK)
+
+
+def test_a_truncated_list_of_open_pull_requests_stops_all_pushes(
+    st, capsys, monkeypatch
+):
+    st.fix_on_main()
+    before = st.pushed()
+    guard = ship_stack_read.load_guard()
+    guard.LIMIT = 2
+    monkeypatch.setattr(ship_stack, "load_guard", lambda: guard)
+    # Only the last branch has more pull requests than the check can see.
+    st.set_prs([*PRS, *(pr(n, f"fix/{n}", "feat/c") for n in (4, 5, 6))])
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1
+    assert "STOP: Nothing was pushed:" in out
+    assert "feat/c has 2 or more open pull requests" in out
+    assert st.pushed() == before
+
+
 def test_a_branch_checked_out_in_another_worktree_is_merged_there(st, capsys):
     st.fix_on_main()
     wt = st.tmp / "wt-b"
@@ -528,14 +686,14 @@ def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monke
     wt = st.tmp / "wt-b"
     git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
     b_before = st.sha("feat/b")
-    real = ship_stack.pr_by_number
+    real = ship_stack_merge.pr_by_number
 
     def switch(number, repo):
         if number == 2:
             git(wt, "switch", "-q", "--detach")
         return real(number, repo)
 
-    monkeypatch.setattr(ship_stack, "pr_by_number", switch)
+    monkeypatch.setattr(ship_stack_merge, "pr_by_number", switch)
     rc, out = update(capsys, "feat/c")
     assert rc == 1
     assert "no longer has feat/b checked out" in out
@@ -544,6 +702,17 @@ def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monke
     assert re.search(RERUN, out)
     assert st.sha("feat/b") == b_before
     assert git(wt, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_an_unreadable_git_common_dir_stops_the_push(st, capsys, monkeypatch, answer):
+    st.fix_on_main()
+    before = st.pushed()
+    state = fail_git(monkeypatch, reads("--git-common-dir"), answer, phase="preflight")
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "--git-common-dir", why)
 
 
 def test_a_rebase_going_on_is_refused_before_anything_changes(st, capsys):
@@ -588,7 +757,7 @@ def test_a_branch_behind_its_remote_branch_is_refused(st, capsys):
 def test_push_is_plain_never_forced(st, capsys, monkeypatch):
     st.fix_on_main()
     calls = []
-    real = ship_stack.run
+    real = ship_stack_push.run
 
     def spy(cmd, *a, **kw):
         if cmd[:2] == ["git", "push"] and not calls:
@@ -598,7 +767,7 @@ def test_push_is_plain_never_forced(st, capsys, monkeypatch):
         return real(cmd, *a, **kw)
 
     gh_before = []
-    monkeypatch.setattr(ship_stack, "run", spy)
+    monkeypatch.setattr(ship_stack_push, "run", spy)
     rc, out = update(capsys, "feat/c", "--push")
     assert rc == 0, out
     assert calls == [["git", "push", "origin", b] for b in STACK]
@@ -614,16 +783,16 @@ def test_push_goes_to_origin_only(st, capsys, monkeypatch):
     git(st.work, "remote", "rename", "origin", "upstream")
     refs, before = st.refs(), st.pushed()
     pushes = []
-    real = ship_stack.run
+    real = ship_stack_push.run
 
     def spy(cmd, *a, **kw):
         if cmd[:2] == ["git", "push"]:
             pushes.append(list(cmd))
         return real(cmd, *a, **kw)
 
-    monkeypatch.setattr(ship_stack, "run", spy)
+    monkeypatch.setattr(ship_stack_push, "run", spy)
     rc, out = update(capsys, "feat/c", "--push", "--remote", "upstream")
-    assert rc == 2
+    assert rc == 1
     assert "pushes to origin only" in out
     assert st.refs() == refs and st.calls() == []
     # without --push the same remote is read and its push commands are printed
@@ -708,8 +877,10 @@ def test_a_worktree_whose_folder_is_gone_is_merged_in_a_temporary_one(st, capsys
     wt = st.tmp / "wt-b"
     git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
     shutil.rmtree(wt)
+    before = st.worktrees()
     rc, out = update(capsys, "feat/c")
     assert rc == 0, out
+    assert st.worktrees() == before  # keep the missing worktree registered
     assert "uncommitted changes" not in out
     assert st.holds("feat/b", "main") and st.holds("feat/c", "main")
 
@@ -806,7 +977,7 @@ def test_a_chain_that_cannot_be_a_stack_is_refused(st, capsys, first, said):
 
 
 def test_a_stack_deeper_than_the_limit_is_refused(st, capsys, monkeypatch):
-    monkeypatch.setattr(ship_stack, "DEPTH", 1)
+    monkeypatch.setattr(ship_stack_read, "DEPTH", 1)
     refs = st.refs()
     rc, out = update(capsys, "feat/c")
     assert rc == 1

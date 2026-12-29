@@ -194,6 +194,11 @@
   macOS, which has no `timeout`: a prettier that runs longer than 5 s is
   stopped. A reinstall removes the old `post-edit-format.sh` (kept if you
   edited it) and its `settings.json` entry.
+- Stack updates preserve unrelated worktrees and stop before pushing on
+  incomplete checks. Pre-push checks continue after individual lookup failures.
+  Recovery commands use the installed kit, and docs checks catch broken
+  cross-page links
+  ([#512](https://github.com/Bruce188/pipelinekit/issues/512)).
 
 ## 0.1.0 — 2026-11-03
 

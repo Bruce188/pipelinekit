@@ -36,7 +36,7 @@ The bundled assets live next to this file: `template.html`, `render.py`, `verify
    python3 "${CLAUDE_SKILL_DIR}/render.py"            # from the repo root
    python3 "${CLAUDE_SKILL_DIR}/render.py" --root /path/to/repo
    ```
-4. **Check the ToC** (broken sidebar links, duplicate heading ids). Must exit 0:
+4. **Check the ToC** (broken sidebar links, duplicate heading ids and links to sections on other local pages). Must exit 0:
    ```bash
    python3 "${CLAUDE_SKILL_DIR}/verify_toc.py"                       # all of ./documentation
    python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" documentation/<page>.html

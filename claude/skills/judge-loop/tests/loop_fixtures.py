@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 LOOP_PY = HERE.parent / "loop.py"
 ROLES_DIR = HERE.parent / "roles"
 SHIP_PY = HERE.parents[1] / "ship" / "ship.py"
+STACK_SCRIPT = shlex.quote(str(SHIP_PY.with_name("ship_stack.py")))
 AGENTS = HERE.parents[2] / "agents"
 CASES = HERE / "switch_cases.json"
 BRANCH = "feat/1-x"

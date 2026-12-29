@@ -9,6 +9,7 @@ says so, when gh is missing, fails or does not answer.
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -193,7 +194,8 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert "[pre-push.pr-merged-by-push]" in out
     assert "ALLOW_PR_MERGE_PUSH=1" in out
     assert "undo the merge on feat/base (git branch -f feat/base origin/" in out
-    assert "python3 ~/.claude/skills/ship/ship_stack.py update feat/top" in out
+    script = shlex.quote(str(HOOKS.parent / "skills/ship/ship_stack.py"))
+    assert f"python3 {script} update feat/top" in out
     call = repo.calls()[0]
     assert call[:2] == ["pr", "list"]
     assert call[call.index("--repo") + 1] == "github.com/acme/widgets"
@@ -202,6 +204,20 @@ def test_refuses_a_push_whose_tip_holds_an_open_pull_requests_head(repo, capsys)
     assert [(e["kind"], e["rule"]) for e in events] == [
         ("block", "pre-push.pr-merged-by-push")
     ]
+
+
+@pytest.mark.parametrize("folder", [".claude", "another kit"])
+def test_refusal_names_the_kit_folder_of_the_hook(repo, capsys, monkeypatch, folder):
+    monkeypatch.setenv("HOME", str(repo.work))
+    kit = repo.work / folder
+    monkeypatch.setattr(guard, "__file__", str(kit / "hooks/pr_merge_guard.py"))
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    script = "~/.claude/skills/ship/ship_stack.py"
+    if folder != ".claude":
+        script = f"'{kit}/skills/ship/ship_stack.py'"
+    assert f"python3 {script} update feat/top" in out
 
 
 def test_the_head_ahead_of_the_tip_is_allowed(repo, capsys):
@@ -240,6 +256,25 @@ def test_a_remote_that_is_not_github_is_not_checked(repo, capsys):
     assert repo.calls() == []
 
 
+def test_a_rewritten_github_remote_is_named_without_printing_urls(repo, capsys):
+    git(repo.work, "remote", "add", "origin", URL)
+    mirror = "https://user:secret@mirror.example/"
+    git(repo.work, "config", f"url.{mirror}.insteadOf", "git@github.com:")
+    rewritten = git(repo.work, "remote", "get-url", "--push", "origin")
+    rc, out = push(capsys, [ref("feat/base", repo.top)], url=rewritten)
+    assert rc == 0 and repo.calls() == []
+    assert "check skipped" in out and "origin" in out and "insteadOf" in out
+    assert "secret" not in out and not repo.events()
+
+
+def test_a_configured_non_github_push_url_is_quiet(repo, capsys):
+    git(repo.work, "remote", "add", "origin", URL)
+    mirror = "https://mirror.example/acme/widgets"
+    git(repo.work, "remote", "set-url", "--push", "origin", mirror)
+    rc, out = push(capsys, [ref("feat/base", repo.top)], url=mirror)
+    assert rc == 0 and out == "" and repo.calls() == []
+
+
 def test_deletions_and_tags_do_not_ask_gh(repo, capsys):
     rc, out = push(
         capsys,
@@ -270,10 +305,10 @@ def test_gh_failing_lets_the_push_through_and_says_so(
     rc, out = push(capsys, [ref(b, repo.top) for b in branches])
     assert rc == 0
     assert said in out
-    # gh fails the same way for every branch: asked once, one line names all
+    # Ask for every branch and group identical failures on one line.
     assert out.count("check skipped") == 1
     assert "(feat/base, feat/other, feat/third not checked)" in out
-    assert len(repo.calls()) == 1
+    assert len(repo.calls()) == len(branches)
     assert [(e["kind"], e["rule"]) for e in repo.events()] == [
         ("error", "pre-push.pr-check-skipped")
     ]
@@ -292,6 +327,15 @@ def test_control_characters_from_gh_are_not_printed_or_logged(repo, capsys):
         assert bad not in out
         assert bad not in "".join(e["reason"] for e in repo.events())
     assert "\\u001b" not in logged
+
+
+def test_a_failed_lookup_does_not_hide_a_later_hit(repo, capsys):
+    repo.mode("fail:feat/other")
+    repo.prs({"feat/base": [open_pr(7, "feat/top", repo.top)]})
+    rc, out = push(capsys, [ref("feat/other", repo.top), ref("feat/base", repo.top)])
+    assert rc == guard.REFUSE
+    assert "(feat/other not checked)" in out and "the push goes on" not in out
+    assert "#7" in out and "[pre-push.pr-merged-by-push]" in out
 
 
 def test_a_hit_still_refuses_when_a_later_branch_cannot_be_checked(repo, capsys):
