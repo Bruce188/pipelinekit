@@ -339,10 +339,6 @@ for s in "${RETIRED_SKILLS[@]}"; do
   [[ -e "$CLAUDE_HOME/skills/$s" ]] || continue
   retire "$CLAUDE_HOME/skills/$s/SKILL.md" "claude/skills/$s/SKILL.md" -rf "${CLAUDE_HOME:?}/skills/$s"
 done
-for h in "${RETIRED_HOOKS[@]}"; do
-  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
-  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
-done
 rm -rf "${CLAUDE_HOME:?}/hooks/__pycache__"
 for a in "${RETIRED_AGENTS[@]}"; do
   [[ -e "$CLAUDE_HOME/agents/$a" ]] || continue
@@ -707,6 +703,12 @@ for r in kept_old:
     print(f"[install]   kept: {r} (it names ~/.claude, not this CLAUDE_HOME, and no earlier "
           "install here wrote it: remove it if it is not yours)")
 PY
+
+# Only now: until settings.json is rewritten it can still name a retired hook.
+for h in "${RETIRED_HOOKS[@]}"; do
+  [[ -e "$CLAUDE_HOME/hooks/$h" ]] || continue
+  retire "$CLAUDE_HOME/hooks/$h" "claude/hooks/$h" -f "$CLAUDE_HOME/hooks/$h"
+done
 
 # ---------- serena MCP ----------
 if [[ "${CLAUDE_INSTALL_SKIP_SERENA:-0}" == "1" ]]; then

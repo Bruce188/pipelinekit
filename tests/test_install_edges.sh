@@ -5,7 +5,8 @@
 # user's own in another CLAUDE_HOME, a skill of the user's own named like a kit
 # skill, files an older install left at paths the kit no longer has, a
 # CLAUDE_HOME that is a link, one with a space in its path (refused), a
-# HOME with a space in its path and no email, and, moved from test_install.sh,
+# HOME with a space in its path and no email, a retired hook under an invalid
+# settings.json, and, moved from test_install.sh,
 # frontend-design folders and agents of the user's own with kit names (a) to
 # (t), files of the user's own in kit skill folders among them.
 set -euo pipefail
@@ -214,6 +215,26 @@ p = subprocess.run([start["command"], *start["args"]], input="{}", capture_outpu
 assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
 PY
   fail "the hooks in a HOME with a space are wired wrong"
+
+# settings.json that is not valid JSON stops the install while it still names a
+# retired hook: the script stays until a later install has replaced the entry.
+seed retired; H="$T/retired" OLD="$T/retired/.claude/hooks/post-edit-format.sh"
+mkdir -p "$H/.claude/hooks"
+c="$(git -C "$REPO_ROOT" rev-list -1 --all -- claude/hooks/post-edit-format.sh)"
+git -C "$REPO_ROOT" show "$c^:claude/hooks/post-edit-format.sh" >"$OLD"
+wired="{\"hooks\": {\"PostToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"$OLD\"}]}]}}"
+printf '%s,\n' "$wired" >"$H/.claude/settings.json"
+install retired
+[ "$RC" -ne 0 ] || fail "an install over an invalid settings.json went on"
+grep -qF 'settings.json is not valid JSON' "$H/err" || fail "the invalid settings.json is not named" "$H/err"
+[ -f "$OLD" ] || fail "a stopped install removed a hook that settings.json still names"
+printf '%s\n' "$wired" >"$H/.claude/settings.json"
+install retired
+[ "$RC" -eq 0 ] || fail "the install failed after settings.json was repaired" "$H/err"
+[ ! -e "$OLD" ] || fail "the retired hook is still there"
+if grep -qF 'post-edit-format.sh' "$H/.claude/settings.json"; then
+  fail "settings.json still names the retired hook"
+fi
 
 # The cases below came from test_install.sh, which installs with this identity.
 export USER_NAME="Test User" USER_EMAIL="test@example.com"
