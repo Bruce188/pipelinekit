@@ -347,9 +347,10 @@ def reminded_recently(root, now):
     }
     seen[key] = int(now)
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+        kitlog.private_dir(folder)
         tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(seen, f)
         os.replace(tmp, path)
     except OSError:

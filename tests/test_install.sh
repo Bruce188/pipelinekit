@@ -76,6 +76,9 @@ if PATH="$T/fakebin:$PATH" CLAUDE_HOME="$T/win" bash "$REPO_ROOT/scripts/install
 fi
 test ! -e "$T/win"
 
+grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
+  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
 for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
@@ -114,7 +117,7 @@ hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
 assert len(keys) == len(set(keys)), "duplicate hooks after re-run"
-assert sum(c.endswith("/bash-guard.py") for c in cmds) == 15
+assert sum(c.endswith("/bash-guard.py") for c in cmds) == 1
 assert "echo my-hook" in cmds, "user hook lost"
 assert any("/mine.sh arg" in c for c in cmds), "bash -c hook lost"
 assert not any(c.endswith(("block-push-main.sh", "env-scrub.py")) for c in cmds), "old kit hook kept"
@@ -127,14 +130,16 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+grep -qxF "[install]   removed hook entry from settings.json: $H/post-edit-format.sh" "$T/install1.out"
+grep -qF "kept $H/env-scrub.py" "$T/install1.out"
 # The kit hook before `;` is the kit's: replaced, and named for the command it loses.
-grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+grep -qxF "[install]   removed hook entry from settings.json: $H/env-scrub.py" "$T/install1.out"
+grep -qxF "[install]   removed hook entry from settings.json: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
 if grep -qF "mine.sh" "$T/install1.out"; then
   echo "test_install: a bash -c hook was named as removed" >&2; exit 1
 fi
-if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+if grep -qF "removed hook entry from settings.json: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
@@ -249,6 +254,7 @@ for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/s
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
 test -f "$CLAUDE_HOME/hooks/shellwords.py"
+test -f "$CLAUDE_HOME/hooks/shellrun.py"
 test -f "$CLAUDE_HOME/hooks/waitloop.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 for f in ghguard.py mergeguard.py gitconfigguard.py; do test -f "$CLAUDE_HOME/hooks/$f"; done
@@ -696,10 +702,11 @@ done
 # homes its rules are the kit's own, and the helper commands its text gives,
 # filled in the way Claude Code fills them in, run the installed helpers from a
 # project's root. Without the markdown package render.py stops with the
-# install hint, which still shows it ran from that home.
+# install hint, which still shows it ran from that home. With the package it
+# renders guide.md over guide.html, so both hold a part the richness check wants.
 DW="$T/dw-project"
 mkdir -p "$DW/docs-source" "$DW/documentation"
-printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+printf '# Guide\n\nA page.\n\n## One\n\n<details><summary>More</summary>Text.</details>\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
 dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'
