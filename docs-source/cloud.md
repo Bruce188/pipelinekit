@@ -127,7 +127,18 @@ An imported record proves as much as a local one: for this commit, the judge loo
 
 The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.
 
-The export checks the original text and every layer of JSON and backslash escapes, percent encoding and HTML character references, even when mixed. It hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. If more than 12 layers need decoding, the export stops. A final scan stops the export and names the file and field if private text remains.
+The export does not send a line that holds a coded character, whatever the line says. It writes `[withheld]` in its place, or up to three asterisks for a line of fewer than ten characters. A coded character is one of these:
+
+- A backslash code with digits or braces: `\x69`, `\u0069`, `\u{69}`, `\N{...}`, `\o{151}`, octal `\151` or CSS `\69`. The PowerShell form, a backtick with `u{69}`, counts too.
+- A percent code: `%69` or `%u0069`.
+- An HTML entity, by number or by name, with or without its semicolon: `&#105;`, `&#x69;`, `&period;` or `&lt`.
+- Characters that together are the bytes of one UTF-8 character, such as `Ã«`.
+
+When a code starts at the end of one line and goes on in the next, both lines are left out. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
+
+In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. A final scan stops the export and names the file and field if private text remains.
+
+The rule does not find private text in base64, hex dumps, lists of character codes, quoted-printable text (`=69`), `U+0069` notation or look-alike letters. Do not put such text in a record.
 
 Ordinary text and clear API routes such as `GET "/home/a/b"`, `/api/home/x/y` and `/v1/Users/42/home` stay unchanged. When a route could also be a home folder, privacy comes first. For example, the export hides the home prefix in a bare `/home/quux/report` and hides a known local login even inside a route.
 

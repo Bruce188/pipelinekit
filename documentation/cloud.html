@@ -763,7 +763,16 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 </ul>
 <h2 id="what-stays-private">What stays private</h2>
 <p>The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.</p>
-<p>The export checks the original text and every layer of JSON and backslash escapes, percent encoding and HTML character references, even when mixed. It hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. If more than 12 layers need decoding, the export stops. A final scan stops the export and names the file and field if private text remains.</p>
+<p>The export does not send a line that holds a coded character, whatever the line says. It writes <code>[withheld]</code> in its place, or up to three asterisks for a line of fewer than ten characters. A coded character is one of these:</p>
+<ul>
+<li>A backslash code with digits or braces: <code>\x69</code>, <code>\u0069</code>, <code>\u{69}</code>, <code>\N{...}</code>, <code>\o{151}</code>, octal <code>\151</code> or CSS <code>\69</code>. The PowerShell form, a backtick with <code>u{69}</code>, counts too.</li>
+<li>A percent code: <code>%69</code> or <code>%u0069</code>.</li>
+<li>An HTML entity, by number or by name, with or without its semicolon: <code>&amp;#105;</code>, <code>&amp;#x69;</code>, <code>&amp;period;</code> or <code>&amp;lt</code>.</li>
+<li>Characters that together are the bytes of one UTF-8 character, such as <code>Ã«</code>.</li>
+</ul>
+<p>When a code starts at the end of one line and goes on in the next, both lines are left out. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as <code>\n</code> and <code>\t</code>, and regex classes such as <code>\d</code>, stay.</p>
+<p>In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. A final scan stops the export and names the file and field if private text remains.</p>
+<p>The rule does not find private text in base64, hex dumps, lists of character codes, quoted-printable text (<code>=69</code>), <code>U+0069</code> notation or look-alike letters. Do not put such text in a record.</p>
 <p>Ordinary text and clear API routes such as <code>GET "/home/a/b"</code>, <code>/api/home/x/y</code> and <code>/v1/Users/42/home</code> stay unchanged. When a route could also be a home folder, privacy comes first. For example, the export hides the home prefix in a bare <code>/home/quux/report</code> and hides a known local login even inside a route.</p>
 <p>The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.</p>
 <h2 id="the-full-test-run">The full test run</h2>
