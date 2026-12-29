@@ -56,7 +56,7 @@ timed out, Codex failed or a run is still going here (do not switch models);
 same brief after reset); 75 limit reached mid-run with the Opus fallback.
 
 `hooks` runs the repository's own commit hooks on a commit the runner made,
-as a commit of it would (run it once you read the hooks).
+as a commit of it would (run it once you read the hooks and the files they load).
 
 `built-by` prints the pull request's Built by line for base..HEAD.
 

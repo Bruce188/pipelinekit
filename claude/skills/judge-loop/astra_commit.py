@@ -207,7 +207,8 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
         shown = ", ".join(os.path.relpath(h, wt) for h in mine)
         emit(
             "astra: the repository's own commit hooks were not run "
-            f"({shown}); read them, then run astra.py hooks --commit {sha} "
+            f"({shown}); read them and the files they load, then run "
+            f"astra.py hooks --commit {sha} "
             "before you push"
         )
     subject = git_out(wt, "log", "-1", "--format=%s", pin=side)
