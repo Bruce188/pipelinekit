@@ -365,19 +365,33 @@ def chain_heads(ctx, stack, then):
 
 
 def chain_problem(ctx, stack, heads):
-    """Return the first broken link and its repair, in stack order."""
+    """Restore missing branches before checking the links they will form."""
+    top = show_branch(stack["prs"][-1]["branch"])
+    heads = heads.copy()
+    missing, repairs = [], []
+    for entry in stack["prs"]:
+        key = str(entry["pr"])
+        if not heads[key]:
+            branch = show_branch(entry["branch"])
+            missing.append(f"{branch} (#{key})")
+            heads[key] = ctx.resolve(f"refs/remotes/{ctx.remote}/{branch}")
+            if not heads[key]:
+                repairs.append(f"restore {branch} from pull request #{key}")
+            repairs.append(f"git switch {branch}")
+    if missing:
+        repairs.append(f"git switch {top}")
+        if all(heads.values()):
+            link = chain_problem(ctx, stack, heads)
+            if link:
+                repairs.append(link[1])
+        return f"no branch here for {', '.join(missing)}", ", then ".join(repairs)
+
     below = None
     for entry in stack["prs"]:
         branch = show_branch(entry["branch"])
         sha = heads[str(entry["pr"])]
-        if not sha:
-            return (
-                f"no branch {branch} here (#{entry['pr']})",
-                "check out each branch of the stack once",
-            )
         if below and not ctx.is_ancestor(below[1], sha):
             lower = show_branch(below[0])
-            top = show_branch(stack["prs"][-1]["branch"])
             return (
                 f"{branch} does not hold {lower}, the branch below it",
                 f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"

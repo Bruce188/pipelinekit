@@ -434,6 +434,7 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         ("plan", "reset", "fix the open items"),
         ("three", "lower", "ship_stack.py update"),
         ("three", "middle", "ship_stack.py update"),
+        ("stack", "missing", "git switch feat/11-a"),
         ("stack", "clean", ""),
         ("stack", "moved", "loop.py brief"),
         ("stack", "lower", "ship_stack.py update feat/12-b"),
@@ -486,6 +487,10 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
         if "dirty" in state:
             sb.write("b.py", "edited\n")
 
+    if state == "missing":
+        sb.git("push", "origin", "feat/11-a")
+        sb.git("branch", "-D", "feat/11-a")
+
     before = json.loads(sb.run("status", "--json").out)
     roles = before["missing"]
     assert roles and not before["saved"]
@@ -515,6 +520,9 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
                 assert "then loop.py brief" in advice
         assert "Warning:" in run.out and "Warning:" in status.out
         assert data["warnings"]
+        if state == "missing":
+            for switch in step.split(", then ")[:-1]:
+                sb.git(*switch.split()[1:])
         if state == "lower dirty":
             for message in (step, data["next"], refusal.last, sb.run("brief").last):
                 assert message.index("commit") < message.index("ship_stack.py update")
