@@ -690,7 +690,25 @@ footer {
 </ul>
 </details>
 <h3 id="what-bash-guard-py-does-not-see">What bash-guard.py does not see</h3>
-<p><code>bash-guard.py</code> reads the command line, not what the programs on it do. It checks the text of <code>bash -c</code>, <code>eval</code> and an alias, the code a line writes to a shell's stdin (a here-document, a here-string, <code>echo</code> or <code>printf</code> piped into it) and what <code>xargs</code>, <code>find -exec</code>, <code>parallel</code>, <code>git bisect run</code>, <code>git submodule foreach</code> and <code>git rebase --exec</code> run. It does not see the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>), code passed to another interpreter (<code>python3 -c</code>, <code>node -e</code>) or a value made at run time, except where a command name, a git subcommand or an argument of a git command that runs hooks or pushes would be one: those are refused as <code>parse.unparsable</code>. The git hooks and branch protection on the server cover what it misses.</p>
+<p><code>bash-guard.py</code> stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses.</p>
+<p>It reads the command line, not what the programs on it do. On that line it also checks:</p>
+<ul>
+<li>the text of <code>bash -c</code>, <code>eval</code> and <code>trap</code>, and the code the line writes to a shell's stdin (a here-document, a here-string, <code>echo</code> or <code>printf</code> piped into it)</li>
+<li>a shell alias (<code>alias</code> or <code>BASH_ALIASES[name]=</code>) and a git alias, also where the same line sets and then uses it</li>
+<li>what <code>xargs</code>, <code>find -exec</code>, <code>parallel</code>, <code>git bisect run</code>, <code>git submodule foreach</code>, <code>git rebase --exec</code> and <code>git difftool --extcmd</code> run</li>
+<li>the commands git takes from its config or from <code>GIT_EDITOR</code>, <code>GIT_SEQUENCE_EDITOR</code>, <code>EDITOR</code>, <code>VISUAL</code>, <code>GIT_PAGER</code>, <code>PAGER</code>, <code>GIT_EXTERNAL_DIFF</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code> and <code>GIT_ASKPASS</code></li>
+<li>a program of git's exec path, such as <code>/usr/lib/git-core/git-push</code>, as the git command it is</li>
+</ul>
+<p>It does not see:</p>
+<ul>
+<li>the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>)</li>
+<li>code for another interpreter (<code>python3 -c</code>, <code>node -e</code>)</li>
+<li>a value made at run time, except as a command name, a git subcommand, a path of <code>git add</code> or <code>git update-index --add</code>, or an argument of a git command that runs hooks or pushes: those are refused</li>
+<li>an unquoted <code>$M</code> after <code>-m</code> that splits into more options</li>
+<li>text that another program runs: <code>busybox sh -c</code>, <code>ssh HOST CMD</code>, <code>npx -c</code>, <code>tmux</code>, <code>at</code>, <code>make</code></li>
+<li>the callbacks of <code>mapfile -C</code> and <code>complete -C</code></li>
+<li>the bash 5.3 form <code>${ cmd; }</code></li>
+</ul>
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
 <ul>
@@ -752,7 +770,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of <code>-m</code>) that is only known at run time, also one that <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> adds</td>
+<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of <code>-m</code>) that is only known at run time, also one that <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> adds, or a shell alias set in a way that does not show its text</td>
 </tr>
 <tr>
 <td><code>git.no-verify</code></td>
@@ -782,7 +800,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-environment</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>HOME</code>, <code>XDG_CONFIG_HOME</code> or a <code>GIT_CONFIG_*</code> variable set or changed in a command that runs git, or git run under <code>env -i</code>, <code>sudo</code> or <code>su</code>: git would read another config</td>
+<td><code>HOME</code>, <code>XDG_CONFIG_HOME</code> or a <code>GIT_CONFIG_*</code> variable set or changed in a command that runs git, or git run under <code>env -i</code>, <code>exec -c</code>, <code>sudo</code> or <code>su</code>: git would read another config</td>
 </tr>
 <tr>
 <td><code>git.config-indirect</code></td>
@@ -794,7 +812,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.override-variable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), naming one anywhere in a command that runs git, or a variable name built at run time</td>
+<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), also through a builtin, arithmetic or <code>${NAME:=...}</code>, naming one anywhere in a command that runs git, or a variable name built at run time</td>
 </tr>
 <tr>
 <td><code>git.remote-change</code></td>
@@ -848,7 +866,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.add-expansion</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A <code>git add</code> path with <code>$</code> or a backtick in it</td>
+<td>A path of <code>git add</code>, <code>git update-index --add</code> or <code>--cacheinfo</code> with <code>$</code> or a backtick in it</td>
 </tr>
 <tr>
 <td><code>git.pathspec-file</code></td>

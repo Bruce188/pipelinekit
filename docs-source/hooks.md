@@ -33,7 +33,25 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 ### What bash-guard.py does not see
 
-`bash-guard.py` reads the command line, not what the programs on it do. It checks the text of `bash -c`, `eval` and an alias, the code a line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it) and what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach` and `git rebase --exec` run. It does not see the content of a script file (`bash deploy.sh`, `npm run release`), code passed to another interpreter (`python3 -c`, `node -e`) or a value made at run time, except where a command name, a git subcommand or an argument of a git command that runs hooks or pushes would be one: those are refused as `parse.unparsable`. The git hooks and branch protection on the server cover what it misses.
+`bash-guard.py` stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses.
+
+It reads the command line, not what the programs on it do. On that line it also checks:
+
+- the text of `bash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
+- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, also where the same line sets and then uses it
+- what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach`, `git rebase --exec` and `git difftool --extcmd` run
+- the commands git takes from its config or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
+- a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
+
+It does not see:
+
+- the content of a script file (`bash deploy.sh`, `npm run release`)
+- code for another interpreter (`python3 -c`, `node -e`)
+- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes: those are refused
+- an unquoted `$M` after `-m` that splits into more options
+- text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
+- the callbacks of `mapfile -C` and `complete -C`
+- the bash 5.3 form `${ cmd; }`
 
 ### The never-stage list
 
@@ -78,14 +96,14 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds |
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
-| `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `sudo` or `su`: git would read another config |
+| `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `exec -c`, `sudo` or `su`: git would read another config |
 | `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, aliases nested too deeply |
-| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), naming one anywhere in a command that runs git, or a variable name built at run time |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git, or a variable name built at run time |
 | `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin` |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master`, or one that deletes it (`:main`, `--delete main`) |
@@ -94,7 +112,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `git.never-stage` | `bash-guard` | block | Staging a path on the never-stage list, also through `git commit -a`, `git commit <path>` or `git update-index` |
 | `git.never-stage-missing` | `bash-guard` | block | The never-stage list is missing or is not a regular file (a named pipe, for example), so nothing is staged |
 | `git.bulk-staging` | `bash-guard` | block | `git add -A`, `git add .`, `git commit -a` and other bulk staging |
-| `git.add-expansion` | `bash-guard` | block | A `git add` path with `$` or a backtick in it |
+| `git.add-expansion` | `bash-guard` | block | A path of `git add`, `git update-index --add` or `--cacheinfo` with `$` or a backtick in it |
 | `git.pathspec-file` | `bash-guard` | block | `--pathspec-from-file` on `git add` or `git commit`, and `git update-index --stdin` or `--index-info` |
 | `docker.mount-sensitive` | `bash-guard` | block | A mount of a sensitive host path such as `/etc` |
 | `docker.mount-variable` | `bash-guard` | block | A mount source with an unresolved variable |
