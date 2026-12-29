@@ -184,6 +184,8 @@ def block_lines(lines):
                 reason = "ambiguous HTML comment"
         if not reason and number < len(lines):
             following = lines[number].expandtabs(4)
-            if UNDERLINE.fullmatch(following, edge):
+            if following.startswith(" " * edge) and UNDERLINE.fullmatch(
+                following, edge
+            ):
                 reason = "setext heading"
         yield number, raw, label, reason

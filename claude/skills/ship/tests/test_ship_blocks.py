@@ -194,3 +194,8 @@ def test_merge_window(doc):
         "gh pr merge",
     ):
         assert term in limits
+
+
+@pytest.mark.parametrize("suffix", ["---", "==="])
+def test_dedented_underline(suffix):
+    check(f"- {LABEL}\n{suffix}", True)
