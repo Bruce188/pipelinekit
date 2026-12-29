@@ -441,6 +441,19 @@ def disarm(
     return changed, acted, why
 
 
+def special_hook(state: tuple) -> str:
+    """Identify entries to remove without opening them, using the snapshot."""
+    if state[0] == "dir":
+        return "folder"
+    if state[0] == "other":
+        if stat.S_ISFIFO(state[1]):
+            return "named pipe"
+        if stat.S_ISSOCK(state[1]):
+            return "socket"
+        return "special file"
+    return ""
+
+
 def active_hooks(before: dict, after: dict, roots: list[str], why: dict) -> dict:
     """The one check that no hook Codex left can run, now or once its folder
     is opened: each path that is still active or cannot be checked, and why.
