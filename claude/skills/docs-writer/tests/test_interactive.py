@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 try:
@@ -32,7 +34,7 @@ except ImportError:
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 RENDER = SKILL_DIR / "render.py"
-LINTER_TIMEOUT_MS = 30_000
+TIMEOUT_MS = 30_000
 
 INDEX_MD = """# Project docs
 
@@ -368,7 +370,7 @@ def render(proj: Path) -> None:
 # Each check gets a fresh page already at widgets.html (or index.html).
 
 
-def check_tabs(page):
+def check_tabs(page, settle):
     tabs = page.locator(".pkit-cmp-tab")
     assert tabs.count() == 2
     right = page.locator(".pkit-cmp-col:not(.home) h4")
@@ -387,7 +389,9 @@ def check_tabs(page):
     )
     page.keyboard.press("ArrowRight")
     assert "Functions" in right.inner_text(), "ArrowRight did not move to the next tab"
-    assert page.evaluate("document.activeElement.dataset.key") == "fn"
+    settle("""() => document.activeElement.dataset.key === 'fn'
+        && document.querySelector('.pkit-cmp-tab[aria-selected="true"]')
+            .innerText.trim().endsWith('Functions')""")
     assert (
         page.locator('.pkit-cmp-tab[aria-selected="true"]')
         .inner_text()
@@ -396,7 +400,7 @@ def check_tabs(page):
     )
 
 
-def check_slider(page):
+def check_slider(page, settle):
     root = page.locator(".pkit-bas")
     root.scroll_into_view_if_needed()
     assert "AFTER-STATE" in root.locator(".pkit-bas__layer--after").inner_text()
@@ -437,11 +441,14 @@ def check_slider(page):
     assert 15 <= v <= 25, (
         f"dragging the handle in the picture did not move the slider (value {v})"
     )
-    left = page.evaluate("document.querySelector('.pkit-bas__handle').style.left")
-    assert left == f"{v}%", left
+    settle(
+        """v => document.querySelector('.pkit-bas__range').value === v
+        && document.querySelector('.pkit-bas__handle').style.left === v + '%'""",
+        str(v),
+    )
 
 
-def check_quiz(page):
+def check_quiz(page, settle):
     q = page.locator(".pkit-chooser")
     assert q.locator(".pkit-cq-title").inner_text() == "Which target fits?"
     assert "1 of 2" in q.locator("[data-cq-progress]").inner_text()
@@ -456,39 +463,44 @@ def check_quiz(page):
     q.locator('[data-act="restart"]').click()
     q.locator(".pkit-cq-option", has_text="Steady").click()
     q.locator(".pkit-cq-option", has_text="No").click()
-    assert "Virtual machine" in q.locator(".pkit-cq-r-pick").inner_text(), (
-        "fallback recommendation not shown"
+    settle(
+        "() => document.querySelector('.pkit-cq-r-pick')"
+        ".innerText.includes('Virtual machine')"
     )
 
 
-def wait_for_paint(page):
-    """Let the browser paint the last change and report any errors."""
+def wait_for_stable(page, errors, condition, arg=None, *, ms=220, watch=None):
+    """Wait for readiness, then check again without retrying a regression.
+
+    Playwright's timeout runs in real time even when playback uses a fake
+    clock. Allow CSS transitions and delayed errors to reach the page.
+    """
+    page.wait_for_function(condition, arg=arg)
+    changed = watch() if watch else None
+    page.wait_for_timeout(ms)
     page.wait_for_function(
         "() => new Promise(done => requestAnimationFrame(() => "
         "requestAnimationFrame(() => done(true))))",
         timeout=10000,
     )
+    assert page.evaluate(condition, arg), (
+        f"state changed during {ms} ms: {arg!r} {condition}"
+    )
+    if changed:
+        assert not changed.evaluate("check => check()"), "terminal restarted or changed"
+    assert not errors, "browser reported errors"
 
 
-def check_terminal(page):
+def check_terminal(page, settle):
     t = page.locator(".pkit-term")
     screen = t.locator("[data-tm-screen]")
 
     def btn(a):
         return t.locator(f'[data-act="{a}"]')
 
-    def assert_stopped(when):
-        assert btn("play").is_enabled() and btn("pause").is_disabled(), (
-            f"playback continued {when}"
-        )
-
-    def watch_stopped(expected, duration_ms, when):
-        assert_stopped(when)
-        assert screen.text_content() == expected, (
-            f"unexpected output {when}: expected {expected!r}, saw {screen.text_content()!r}"
-        )
+    def watch_stopped():
         # Record even a brief restart or output erased between checks.
-        changed = t.evaluate_handle(
+        return t.evaluate_handle(
             """term => {
                 let changed = false;
                 const observer = new MutationObserver(() => { changed = true; });
@@ -503,19 +515,20 @@ def check_terminal(page):
                 };
             }"""
         )
-        page.clock.run_for(duration_ms)
-        assert not changed.evaluate("check => check()"), (
-            f"output or playback continued {when}: saw {screen.text_content()!r}"
-        )
-        assert screen.text_content() == expected, f"output changed {when}"
-        assert_stopped(when)
+
+    stopped = """({text, width}) => {
+        const term = document.querySelector('.pkit-term');
+        return !term.querySelector('[data-act="play"]').disabled
+            && term.querySelector('[data-act="pause"]').disabled
+            && term.querySelector('[data-tm-screen]').textContent === text
+            && term.querySelector('[data-tm-progress]').style.width === width;
+    }"""
 
     assert t.locator("[data-tm-title]").inner_text() == "deploy session"
     # Auto-plays once scrolled into view
     t.scroll_into_view_if_needed()
     page.wait_for_function(
         "document.querySelector('[data-tm-screen]').textContent.length > 3",
-        timeout=3000,
     )
     # Restart, then step through prompt + command: the command must be typed out.
     btn("restart").click()
@@ -525,16 +538,36 @@ def check_terminal(page):
     page.wait_for_function(
         "document.querySelector('[data-tm-screen]').textContent"
         " === '$ deployctl push --env staging\\n'",
-        timeout=5000,
     )
     # Restart + immediate Play must not run two playbacks at once (duplicated output)
     btn("play").click()
-    screen.locator(".out-info").wait_for(timeout=10000)
+    settle("() => !!document.querySelector('[data-tm-screen] .out-info')")
     btn("restart").click()
     btn("speed").click()
     btn("speed").click()  # 4x
     assert btn("speed").inner_text() == "4×"
-    # Freeze time while stopped so even a delayed Pause lands mid-command.
+    # Measure from click dispatch to the controls stopping, excluding time
+    # waiting for Playwright to deliver the click. Keep the native clock.
+    pause_latency = btn("pause").evaluate_handle(
+        """pause => {
+            const now = performance.now.bind(performance);
+            let elapsed;
+            document.addEventListener('click', function measure(event) {
+                if (!pause.contains(event.target)) return;
+                document.removeEventListener('click', measure, true);
+                const start = now();
+                const observer = new MutationObserver(() => {
+                    if (pause.disabled) {
+                        elapsed = now() - start;
+                        observer.disconnect();
+                    }
+                });
+                observer.observe(pause, {attributeFilter: ['disabled']});
+            }, true);
+            return () => elapsed;
+        }"""
+    )
+    # Freeze playback so Pause always lands mid-command.
     page.clock.install(time=0)
     page.clock.pause_at(60)
     # typeChunk waits 60 ms after the prompt and 40 ms per character at 1×.
@@ -544,31 +577,22 @@ def check_terminal(page):
     page.clock.run_for(60 // speed + typing_tick_ms)
     screen.locator(".cmd").wait_for(timeout=10000)
     btn("pause").click()
-    assert_stopped("after Pause")
     # An interrupted command finishes on the next tick.
     page.clock.run_for(typing_tick_ms)
-    paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
-    watch_stopped(paused_at, 1000, "after Pause")
-    btn("play").click()
     page.clock.resume()
-    page.wait_for_function(
-        "document.querySelector('[data-tm-progress]').style.width === '100%'",
-        timeout=10000,
+    page.wait_for_function("read => read() !== undefined", arg=pause_latency)
+    latency = pause_latency.evaluate("read => read()")
+    # Leave scheduling headroom while rejecting a 400 ms blocking handler.
+    assert latency < 300, f"Pause took {latency} ms"
+    paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
+    settle(stopped, {"text": paused_at, "width": "25%"}, ms=1000, watch=watch_stopped)
+    btn("play").click()
+    settle(
+        stopped, {"text": TERM_TRANSCRIPT, "width": "100%"}, ms=350, watch=watch_stopped
     )
-    page.wait_for_function(
-        "!document.querySelector('.pkit-term [data-act=\"play\"]').disabled",
-        timeout=5000,
-    )
-    page.wait_for_function(
-        "text => document.querySelector('[data-tm-screen]').textContent === text",
-        arg=TERM_TRANSCRIPT,
-        timeout=10000,
-    )
-    watch_stopped(TERM_TRANSCRIPT, 300, "after playback ended")
-    assert t.locator("[data-tm-progress]").evaluate("el => el.style.width") == "100%"
 
 
-def check_cheatsheet(page):
+def check_cheatsheet(page, settle):
     c = page.locator(".pkit-cmd")
     assert c.locator("tbody tr").count() == 4
     assert c.locator("[data-cmd-count]").inner_text() == "4 / 4"
@@ -581,22 +605,28 @@ def check_cheatsheet(page):
     c.locator(".pkit-cmd-filter").fill("zzzz")
     c.locator("[data-cmd-empty]").wait_for(state="visible")
     c.locator(".pkit-cmd-filter").fill("")
-    page.wait_for_function(
-        "document.querySelector('[data-cmd-count]').textContent === '4 / 4'"
-    )
+    settle("document.querySelector('[data-cmd-count]').textContent === '4 / 4'")
     assert c.locator("table").get_attribute("aria-label") == "deployctl commands"
 
 
-def check_linter(page):
-    page.set_default_timeout(LINTER_TIMEOUT_MS)
+def check_linter(page, settle):
     lt = page.locator(".pkit-linter")
     ta = lt.locator("[data-ll-input]")
     grade = lt.locator("[data-ll-grade]")
     rows = lt.locator("[data-ll-rows]")
 
-    def wait_for_result(condition, expected, arg=None):
+    def result(text, expected, previous=None):
+        # A repeated grade only counts once the old rows have been replaced.
         try:
-            page.wait_for_function(condition, arg=arg)
+            settle(
+                """({text, expected, previous}) =>
+                    (!previous || !previous.isConnected)
+                    && document.querySelector('[data-ll-input]').value === text
+                    && document.querySelector('[data-ll-grade]').textContent
+                        === expected
+                """,
+                {"text": text, "expected": expected, "previous": previous},
+            )
         except PlaywrightTimeoutError as exc:
             raise AssertionError(
                 f"For {ta.input_value()!r}, expected {expected}, "
@@ -605,10 +635,7 @@ def check_linter(page):
 
     assert grade.text_content() == "no input"
     ta.fill("Updated stuff.")
-    wait_for_result(
-        "document.querySelector('[data-ll-grade]').textContent === '1 failing'",
-        "grade '1 failing'",
-    )
+    result("Updated stuff.", "1 failing")
     assert (
         lt.locator(".badge.fail").count() == 1
         and lt.locator(".badge.warn").count() == 1
@@ -616,24 +643,16 @@ def check_linter(page):
     assert "Start with feat:" in rows.inner_text()
     # Same verdict on every keystroke, even with a /g rule (stateful lastIndex)
     for text in ["fix: a.", "fix: ab.", "fix: abc."]:
-        # Each render replaces the rows, even when the grade stays the same.
         previous = lt.locator(".pkit-ll-row").first.element_handle()
         ta.fill(text)
-        wait_for_result(
-            "row => !row.isConnected",
-            "fresh rows with grade 'warnings only'",
-            arg=previous,
-        )
-        assert grade.text_content() == "warnings only", (
-            f"For {text!r}, expected 'warnings only', saw {grade.text_content()!r}"
-        )
+        result(text, "warnings only", previous)
     lt.locator('[data-act="example"]').click()
-    assert grade.text_content() == "all clear"
+    result(LINTER["example"], "all clear")
     lt.locator('[data-act="clear"]').click()
-    assert ta.input_value() == "" and grade.text_content() == "no input"
+    result("", "no input")
 
 
-def check_playground(page):
+def check_playground(page, settle):
     pg = page.locator(".pkit-pg2")
     left, right = pg.locator("[data-p2-left]"), pg.locator("[data-p2-right]")
     assert left.input_value() == "env = 'staging'" and right.input_value() == "1 node"
@@ -644,7 +663,10 @@ def check_playground(page):
         "class"
     )
     left.fill("env = 'mine'")
-    assert left.input_value() == "env = 'mine'"
+    settle(
+        "text => document.querySelector('[data-p2-left]').value === text",
+        "env = 'mine'",
+    )
 
 
 def heading_near_top(hid):
@@ -655,7 +677,7 @@ def heading_near_top(hid):
     )
 
 
-def check_tutorial_cards(page):
+def check_tutorial_cards(page, settle):
     cards = page.locator(".pkit-tc-card")
     assert cards.count() == 2
     cards.nth(1).click()
@@ -664,10 +686,10 @@ def check_tutorial_cards(page):
     cards.nth(0).scroll_into_view_if_needed()
     cards.nth(0).focus()
     page.keyboard.press("Enter")
-    page.wait_for_function("location.hash === '#rolling-back'")
+    settle("location.hash === '#rolling-back'")
 
 
-def check_diagram(page):
+def check_diagram(page, settle):
     d = page.locator(".pkit-arch-diagram")
     assert d.locator(".pkit-ad-layer").count() == 3
     d.locator(".pkit-ad-layer-btn", has_text="API").click()
@@ -687,13 +709,13 @@ def check_diagram(page):
     page.wait_for_function(f"{tip_opacity} === '1'")
     page.mouse.move(0, 0)
     d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
-    page.wait_for_function(
+    settle(
         "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
         " === '1'"
     )
 
 
-def check_toc(page):
+def check_toc(page, settle):
     link = page.locator('.toc a[href="#command-reference"]')
     link.click()
     page.wait_for_function("location.hash === '#command-reference'")
@@ -702,20 +724,18 @@ def check_toc(page):
         "document.querySelector('.toc a.active')"
         " && document.querySelector('.toc a.active')"
         ".getAttribute('href') === '#command-reference'",
-        timeout=3000,
     )
     page.locator('.toc a[href="#architecture"]').click()
     page.wait_for_function(
         "document.querySelector('.toc a.active').getAttribute('href')"
         " === '#architecture'",
-        timeout=3000,
     )
     # Heading permalink
     page.locator("#rolling-back a.anchor").click()
-    page.wait_for_function("location.hash === '#rolling-back'")
+    settle("location.hash === '#rolling-back'")
 
 
-def check_mobile_toc(page):
+def check_mobile_toc(page, settle):
     page.set_viewport_size({"width": 600, "height": 800})
     toc = page.locator("#toc")
     assert not toc.is_visible()
@@ -723,57 +743,41 @@ def check_mobile_toc(page):
     assert toc.is_visible()
     toc.locator('a[href="#appendix"]').click()
     assert not toc.is_visible()
-    page.wait_for_function("location.hash === '#appendix'")
+    settle("location.hash === '#appendix'")
 
 
-def check_theme(page):
-    def bg():
-        return page.evaluate("getComputedStyle(document.body).backgroundColor")
-
-    label = page.locator("#theme-label")
-    assert label.inner_text() == "Auto"
+def check_theme(page, settle):
+    theme = """({mode, label, color}) =>
+        document.documentElement.dataset.theme === mode
+        && document.querySelector('#theme-label').textContent === label
+        && getComputedStyle(document.body).backgroundColor === color
+    """
+    assert page.locator("#theme-label").inner_text() == "Auto"
     page.locator("#theme-toggle").click()
-    assert (
-        label.inner_text() == "Light"
-        and page.evaluate("document.documentElement.dataset.theme") == "light"
-    )
-    light = bg()
+    settle(theme, {"mode": "light", "label": "Light", "color": "rgb(255, 255, 255)"})
     page.locator("#theme-toggle").click()
-    assert (
-        label.inner_text() == "Dark"
-        and page.evaluate("document.documentElement.dataset.theme") == "dark"
-    )
-    page.wait_for_function(
-        "light => getComputedStyle(document.body).backgroundColor !== light",
-        arg=light,
-        timeout=10000,
-    )
-    # A transient color during the transition must not count as a theme change.
-    page.wait_for_timeout(300)
-    assert bg() != light, "dark theme did not change the background"
+    dark = {"mode": "dark", "label": "Dark", "color": "rgb(11, 15, 26)"}
+    settle(theme, dark, ms=300)
     page.reload()
-    assert page.locator("#theme-label").inner_text() == "Dark", (
-        "theme not persisted across reload"
-    )
+    settle(theme, dark)
     page.locator("#theme-toggle").click()
     assert page.locator("#theme-label").inner_text() == "Auto"
-    assert page.evaluate("document.documentElement.dataset.theme") is None
+    settle("""() => document.documentElement.dataset.theme === undefined
+        && document.querySelector('#theme-label').textContent === 'Auto'""")
 
 
-def check_copy_code(page):
+def check_copy_code(page, settle):
     pre = page.locator("#page-content pre", has_text="deployctl rollback")
     pre.hover()
     btn = pre.locator(".copy-btn")
     btn.click()
-    page.wait_for_function(
-        "document.querySelector('#page-content pre .copy-btn.copied') !== null"
-    )
+    settle("document.querySelector('#page-content pre .copy-btn.copied') !== null")
     assert "Copied" in btn.inner_text()
     clip = page.evaluate("navigator.clipboard.readText()")
     assert clip.strip() == "deployctl rollback --to previous", repr(clip)
 
 
-def check_sortable_table(page):
+def check_sortable_table(page, settle):
     table = page.locator(
         "#page-content > .table-wrap table, #page-content table:not(.pkit-cmd-table)"
     ).first
@@ -786,10 +790,15 @@ def check_sortable_table(page):
     table.locator("th", has_text="Flag").click()
     assert first_col() == ["--apply", "--dry-run", "--env"]
     table.locator("th", has_text="Flag").click()
+    settle(
+        """table => [...table.querySelectorAll('tbody tr td:first-child')]
+        .map(c => c.innerText.trim()).join(',') === '--env,--dry-run,--apply'""",
+        table.element_handle(),
+    )
     assert first_col() == ["--env", "--dry-run", "--apply"]
 
 
-def check_page_search(page):
+def check_page_search(page, settle):
     content = page.locator("#page-content")
     before = content.text_content()
     page.keyboard.press("/")
@@ -814,10 +823,13 @@ def check_page_search(page):
     )
     assert content.text_content() == before
     page.locator("#page-search").fill("qqqxyz")
+    settle(
+        "() => document.querySelector('#no-results').getBoundingClientRect().height > 0"
+    )
     page.locator("#no-results").wait_for(state="visible")
 
 
-def check_details_and_callout(page):
+def check_details_and_callout(page, settle):
     det = page.locator("#page-content details")
     hidden = det.locator("p", has_text="HIDDEN-DETAIL")
     assert not hidden.is_visible()
@@ -829,32 +841,33 @@ def check_details_and_callout(page):
     link = callout.locator('a[href="#command-reference"]')
     assert link.count() == 1, "callout lost its inline link"
     link.click()
-    page.wait_for_function("location.hash === '#command-reference'")
+    settle("location.hash === '#command-reference'")
 
 
-def check_search_widget(page):
+def check_search_widget(page, settle):
     """index.html (batch mode): cross-page search over search.json."""
     inp = page.locator("#docs-search")
     inp.fill("rollback")
     hit = page.locator("#docs-search-results a", has_text="Deployment reference")
-    hit.wait_for(timeout=3000)
+    hit.wait_for()
     inp.fill("project")
-    page.locator("#docs-search-results a", has_text="Project docs").wait_for(
-        timeout=3000
-    )
+    page.locator("#docs-search-results a", has_text="Project docs").wait_for()
     inp.fill("roll")  # prefix match
-    hit.wait_for(timeout=3000)
+    hit.wait_for()
     hit.click()
     page.wait_for_url("**/widgets.html")
-    assert page.locator(".page-header h1").inner_text() == "Deployment reference"
+    settle(
+        "() => document.querySelector('.page-header h1')"
+        ".innerText === 'Deployment reference'"
+    )
 
 
-def check_search_widget_single(page):
+def check_search_widget_single(page, settle):
     """widgets.html (single-page render next to search.json) can search too."""
     page.locator("#docs-search").fill("project")
-    page.locator("#docs-search-results a", has_text="Project docs").wait_for(
-        timeout=3000
-    )
+    settle("""() => [...document.querySelectorAll('#docs-search-results a')]
+        .some(link => link.innerText.includes('Project docs') && link.offsetHeight)""")
+    page.locator("#docs-search-results a", has_text="Project docs").wait_for()
 
 
 CHECKS = [
@@ -910,51 +923,62 @@ def watch_errors(page) -> list[str]:
     return errors
 
 
+def run_checks(docs, checks, verbose):
+    with sync_playwright() as p:
+        browser = launch(p)
+        if browser is None:
+            return None
+        failed = 0
+        for name, pg, fn in checks:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+            ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = ctx.new_page()
+            page.set_default_timeout(TIMEOUT_MS)
+            errors = watch_errors(page)
+            try:
+                page.goto((docs / f"{pg}.html").as_uri())
+                settle = partial(wait_for_stable, page, errors)
+                fn(page, settle)
+                assert not errors, "browser reported errors"
+                print(f"  PASS  {name}")
+            except Exception as exc:
+                failed += 1
+                msg = (
+                    str(exc).strip().splitlines()[0]
+                    if str(exc).strip()
+                    else type(exc).__name__
+                )
+                if errors:
+                    msg += " | " + "; ".join(errors)
+                print(f"  FAIL  {name}: {msg}")
+                if verbose:
+                    traceback.print_exc()
+            finally:
+                ctx.close()
+        browser.close()
+    return failed
+
+
 def main() -> int:
     only = set(sys.argv[1:])
     with tempfile.TemporaryDirectory() as tmp:
         proj = Path(tmp)
         render(proj)
         docs = proj / "documentation"
-        with sync_playwright() as p:
-            browser = launch(p)
-            if browser is None:
-                return 0
-            failed = 0
-            for name, pg, fn in CHECKS:
-                if only and not any(o in name for o in only):
-                    continue
-                ctx = browser.new_context(viewport={"width": 1280, "height": 900})
-                ctx.grant_permissions(["clipboard-read", "clipboard-write"])
-                page = ctx.new_page()
-                page.set_default_timeout(5000)
-                errors = watch_errors(page)
-                try:
-                    page.goto((docs / f"{pg}.html").as_uri())
-                    fn(page)
-                    # Keep watching for delayed errors even on fast displays.
-                    if fn is check_terminal:
-                        page.clock.run_for(50)
-                    else:
-                        page.wait_for_timeout(50)
-                    wait_for_paint(page)
-                    assert not errors, "; ".join(errors)
-                    print(f"  PASS  {name}")
-                except Exception as exc:
-                    failed += 1
-                    msg = (
-                        str(exc).strip().splitlines()[0]
-                        if str(exc).strip()
-                        else type(exc).__name__
-                    )
-                    if errors:
-                        msg += " | " + "; ".join(errors)
-                    print(f"  FAIL  {name}: {msg}")
-                    if "-v" in only:
-                        traceback.print_exc()
-                finally:
-                    ctx.close()
-            browser.close()
+        checks = [c for c in CHECKS if not only or any(o in c[0] for o in only)]
+        # Overlap real settling time across independent pages. Each worker
+        # owns its Playwright instance because the sync API is thread-local.
+        workers = min(3, len(checks)) or 1
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = [
+                pool.submit(run_checks, docs, checks[i::workers], "-v" in only)
+                for i in range(workers)
+            ]
+            results = [job.result() for job in jobs]
+        if all(n is None for n in results):
+            return 0
+        assert None not in results, "Chromium failed to launch for some checks"
+        failed = sum(results)
     passed = len(CHECKS) - failed if not only else "?"
     print(f"\ntest_interactive: {passed} pass, {failed} fail")
     return 1 if failed else 0
