@@ -704,6 +704,17 @@ def test_a_worktree_switched_during_the_run_is_not_merged_into(st, capsys, monke
     assert git(wt, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard failure"])
+def test_an_unreadable_git_common_dir_stops_the_push(st, capsys, monkeypatch, answer):
+    st.fix_on_main()
+    before = st.pushed()
+    state = fail_git(monkeypatch, reads("--git-common-dir"), answer, phase="preflight")
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    why = answer[2].removeprefix("fatal: ")
+    assert_stopped(st, rc, out, before, "--git-common-dir", why)
+
+
 def test_a_rebase_going_on_is_refused_before_anything_changes(st, capsys):
     st.fix_on_main()
     wt = st.tmp / "wt-b"
