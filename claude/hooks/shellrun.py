@@ -37,6 +37,7 @@ from shellwords import (  # noqa: E402
     Command,
     Filled,
     ParseError,
+    Quoted,
     expand,
     fill,
     joined,
@@ -494,7 +495,17 @@ def with_args(
     # A final blank makes the next argument eligible for alias expansion.
     i = 1
     while text.endswith((" ", "\t")) and i < len(argv) and argv[i] in aliases:
-        text += aliases[argv[i]]
+        if isinstance(argv[i], Quoted):
+            break
+        value = argv[i]
+        seen = set()
+        while first := re.match(r"[^ \t\n;&|()<>]+", value):
+            key = first[0]
+            if key in seen or key not in aliases:
+                break
+            seen.add(key)
+            value = aliases[key] + value[first.end() :]
+        text += value
         i += 1
     pipes = pipelines(joined([text, shlex.quote(SHELL_ARGS)]))
     for seg in (s for p in pipes for s in p if s[-1:] == [SHELL_ARGS]):

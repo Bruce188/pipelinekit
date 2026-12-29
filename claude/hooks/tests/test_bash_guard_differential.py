@@ -122,7 +122,8 @@ def test_bash(tmp_path, verdict):
     report = tools / "report"
     report.write_text(
         "#!/bin/sh\n"
-        'if [ "$ALLOW_MAIN_PUSH$ALLOW_PR_MERGE_PUSH$PIPELINEKIT_ALLOW_SECRET" = 1 ]; then\n'
+        'if [ "$ALLOW_MAIN_PUSH$ALLOW_PR_MERGE_PUSH$PIPELINEKIT_ALLOW_SECRET" = 1 ]\n'
+        "then\n"
         '  printf "override\\0" >> "$LOG"\nfi\n'
     )
     report.chmod(0o755)
@@ -291,12 +292,15 @@ def test_literal_delimiters(verdict):
 
 
 ALIAS_CALLS = [
-    f"shopt -s expand_aliases\nalias {name}='git {prefix}{blank}'\nalias p='{value}'\n{call}"
+    f"shopt -s expand_aliases\nalias {name}='git{prefix}{blank}'\n"
+    f"alias p='{value}'\n{call}"
     for blank in (" ", "\t")
     for name, prefix, value, call in (
-        ("n", "commit", "--no-verify", "n p -m x"),
+        ("n", " commit", "--no-verify", "n p -m x"),
         ("git", "", "push origin main", "git p"),
         ("g", "", "push ", "g p origin main"),
+        ("g", "", "push ", "alias m='origin main'\ng p m"),
+        ("g", "", "q", "alias q='push origin main'\ng p"),
     )
 ]
 
@@ -304,6 +308,7 @@ ALIAS_CALLS = [
 def test_alias_blanks(verdict):
     for line in ALIAS_CALLS:
         assert verdict(line) != "allow", line
+    assert verdict("alias g='git '; alias p='push origin main'; g 'p'") == "allow"
     for value in ("git ", "sudo ", "git push"):
         assert verdict(f"alias g='{value}'") == "allow"
 

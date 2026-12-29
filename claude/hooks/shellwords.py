@@ -94,6 +94,10 @@ class Glob(str):
         return word
 
 
+class Quoted(str):
+    """A quoted literal is ineligible for alias expansion."""
+
+
 class Expands(str):
     """A word the shell expands at run time ($NAME, ${...}, $(...), `...`,
     quoted or not): `at` is where the first expansion starts."""
@@ -154,6 +158,8 @@ def word_of(w: str) -> str:
         word = word if isinstance(word, Glob) else Expands(word)
         word.raw = w
         word.at = len(w[: w.index(DYN)].translate(UNMASK))
+    elif QUOTE in w and not isinstance(word, Glob):
+        return Quoted(word)
     return word
 
 
