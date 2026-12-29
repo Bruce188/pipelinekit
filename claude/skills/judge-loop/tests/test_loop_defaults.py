@@ -560,7 +560,51 @@ OPEN_FORMS = [
     "not sure yet",
     "T.B.C. for now",
 ]
+OPENINGS = ("", "I am", "I'm", "we are", "it is", "still")
+CORES = (
+    "undecided",
+    "undetermined",
+    "unknown",
+    "unsure",
+    "unclear",
+    "unresolved",
+    "not decided",
+    "not determined",
+    "not known",
+    "not sure",
+    "not certain",
+    "not settled",
+    "not chosen",
+    "not confirmed",
+    "to be decided",
+    "to be discussed",
+    "to be agreed",
+    "to be confirmed",
+    "to be determined",
+)
+TAILS = (
+    "",
+    "yet",
+    "so far",
+    "for now",
+    "later",
+    "at this time",
+    "at present",
+    "at the moment",
+    "right now",
+    "currently",
+)
+OPEN_FORMS.extend(
+    " ".join(part for part in (opening, core, tail) if part)
+    for opening in OPENINGS
+    for core in CORES
+    for tail in TAILS
+)
 REAL_CHOICES = [
+    '"undetermined" because cheap',
+    "status undetermined",
+    "to be discussed label",
+    "not sure button",
     "List<String>, because cheap",
     "<main>",
     "<b>",
@@ -626,6 +670,11 @@ REAL_CHOICES = [
     "as needed",
     "new orders",
 ]
+REAL_CHOICES.extend(
+    choice
+    for core in CORES
+    for choice in (f"status {core}", f"{core} label", f'"{core}" because cheap')
+)
 
 
 @pytest.mark.parametrize("prefix", ["default: ", ""])
@@ -633,7 +682,7 @@ REAL_CHOICES = [
     "choices, answered", [(OPEN_FORMS, False), (REAL_CHOICES, True)]
 )
 def test_shared_answer_table(prefix, choices, answered):
-    assert len(set(choices)) >= 60
+    assert len(set(choices)) >= 100
     wrong = []
     for choice in choices:
         text = f"Q: Which?\nA: {prefix}{choice}"
@@ -645,7 +694,8 @@ def test_shared_answer_table(prefix, choices, answered):
     assert not wrong, wrong
 
 
-def test_undecided_plain_answer_stops_brief(sb):
+@pytest.mark.parametrize("prefix", ["", "default: "])
+def test_undecided_answer_stops_brief(sb, prefix):
     sb.start_build()
     for answer in (
         "T.B.D.",
@@ -653,8 +703,13 @@ def test_undecided_plain_answer_stops_brief(sb):
         "undecided",
         "not sure",
         "to be decided later",
+        "undetermined",
+        "I am not sure",
+        "to be discussed",
+        "not decided so far",
+        "unknown at this time",
     ):
-        ask(sb, f"Q: Which?\nA: {answer}\n")
+        ask(sb, f"Q: Which?\nA: {prefix}{answer}\n")
         assert sb.run("brief").code == 3, answer
 
 

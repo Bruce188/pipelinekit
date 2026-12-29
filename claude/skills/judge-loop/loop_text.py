@@ -483,6 +483,11 @@ UNDECIDED = {
     "not decided",
     "not yet decided",
     "undecided",
+    "undetermined",
+    "unresolved",
+    "unknown",
+    "pending",
+    "todo",
     "tbd",
     "t.b.d.",
     "t.b.a.",
@@ -499,6 +504,13 @@ UNDECIDED = {
     "no decision",
     "to be confirmed",
     "not sure",
+    "not certain",
+    "not determined",
+    "not settled",
+    "not chosen",
+    "not confirmed",
+    "to be discussed",
+    "to be agreed",
     "待定",
     "tba",
     "to be decided",
@@ -543,13 +555,16 @@ def word_line(text):
 
 
 UNDECIDED_WORDS = re.compile(
-    "(?:(?:still )?(?:"
+    # word_line splits contractions at the apostrophe.
+    r"(?:(?:i am|i m|we are|it is|still) )?(?:"
     + "|".join(
         re.escape(" ".join(word_line(phrase).split()))
-        for phrase in sorted(UNDECIDED | {"pending", "unknown", "todo"})
+        for phrase in sorted(UNDECIDED)
         if phrase != "<choice>"
     )
-    + ")(?: (?:yet|later|for now|at the moment))?(?: |$))+"
+    + r"|(?:todo|tbd|tba|tbc)(?: (?:todo|tbd|tba|tbc))+)"
+    r"(?: (?:yet|so far|for now|later|at this time|at present|"
+    r"at the moment|right now|currently))?"
 )
 
 
