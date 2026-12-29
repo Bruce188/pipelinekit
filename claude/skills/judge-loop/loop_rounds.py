@@ -389,7 +389,7 @@ def cmd_brief(args):
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
         held_check(loop, briefing=True)
-    if not st["pending"] and stop_at_budget(loop):
+    if loop.kind != "job" and not st["pending"] and stop_at_budget(loop):
         loop.save()
         raise state_exit(loop)
     brief_check(loop)
@@ -399,6 +399,17 @@ def cmd_brief(args):
     document = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
+    if loop.kind == "job":
+        job_input_size(st, document)
+        pending = st["pending"]
+        if not pending or pending["sha256"] != sha256(document):
+            st["pending"] = {}
+            if stop_at_budget(loop):
+                if pending:
+                    move_stale(loop, n)
+                loop.save()
+                raise state_exit(loop)
+            st["pending"] = pending
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
@@ -510,6 +521,8 @@ def cmd_brief(args):
         marker = ", final round" if final else ""
         panel = briefed if final else judges
         say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
+    if loop.kind == "job":
+        say(cost_line(st, cost=cost_data(st, saved_meta(loop))))
     if usage:
         say(usage)
     for role in briefed:
@@ -959,6 +972,8 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if loop.kind == "job":
+        rnd["input"] = st["token_budget"]["input"]
     if st.get("final"):
         rnd["final"] = True
     if "fix_tokens" in pending:

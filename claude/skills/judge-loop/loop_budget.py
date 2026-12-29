@@ -300,6 +300,14 @@ def round_first(st, rnd):
     return rnd["n"] == 1 or (combines(st) and panel_of(st, rnd) == "full")
 
 
+def job_input_size(st, document):
+    """Keep earlier estimates, including rounds saved before sizes were recorded."""
+    budget = st["token_budget"]
+    for rnd in st["rounds"]:
+        rnd.setdefault("input", budget["input"])
+    budget["input"] = len(document) // BYTES_PER_TOKEN
+
+
 def spent(st, saved=None):
     """(weighted tokens so far, judge runs, runs estimated): what each judge's
     save --tokens gave, the estimate where none was given."""
@@ -308,18 +316,21 @@ def spent(st, saved=None):
     for rnd in st["rounds"]:
         given = rnd.get("tokens") or {}
         first = round_first(st, rnd)
-        runs.extend((judge, given.get(judge), first) for judge in readers(rnd))
+        size = rnd.get("input", tokens_in)
+        runs.extend((judge, given.get(judge), first, size) for judge in readers(rnd))
     # Status also counts saved answers until round moves them into history.
     if saved:
         first = not st["rounds"] or bool(st.get("final"))
-        runs.extend((j, meta.get("tokens"), first) for j, meta in saved.items())
+        runs.extend(
+            (j, meta.get("tokens"), first, tokens_in) for j, meta in saved.items()
+        )
     total = guessed = 0
-    for judge, tokens, first in runs:
+    for judge, tokens, first, size in runs:
         if tokens_ok(tokens, False):
             total += tokens
         else:
             guessed += 1
-            total += run_cost(tokens_in, is_combined(judge), first)
+            total += run_cost(size, is_combined(judge), first)
     return total, len(runs), guessed
 
 
