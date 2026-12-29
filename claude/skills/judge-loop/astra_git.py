@@ -387,7 +387,11 @@ def can_run(state: tuple) -> bool:
 
 
 def disarm(
-    before: dict, roots: list[str], dotgit: bytes | None, skip: str = ""
+    before: dict,
+    roots: list[str],
+    dotgit: bytes | None,
+    skip: str = "",
+    links: dict | None = None,
 ) -> tuple[list[str], list[str], dict]:
     """Make the hooks Codex added or changed harmless: links go, files lose
     their execute bits, and a .git file gets its old content back, also when
@@ -430,6 +434,8 @@ def disarm(
         elif moved(old, new):
             laid.append(path)
             step(path, lambda path=path: os.unlink(path))
+            if links is not None and path not in why:
+                links[path] = new[1]
     after, now = differ()
     for path in now:
         state = after.get(path)
@@ -965,7 +971,7 @@ def fresh_astra(wt: str) -> None:
         path = os.path.join(top, name)
         patch = name.startswith("held-") and name.endswith(".patch")
         if (
-            (patch or name == OWNER)
+            (patch or name == OWNER or fnmatch.fnmatchcase(name, "hook-links-*.txt"))
             and os.path.isfile(path)
             and not os.path.islink(path)
         ):
