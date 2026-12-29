@@ -2,7 +2,8 @@
 
   compactions(path, want, end) -> the last `want` compactions, oldest first
 
-A compaction is a row of subtype compact_boundary. Each one found is a dict:
+A system row with compactMetadata or subtype compact_boundary is a compaction.
+Each one found is a dict:
 
   pre      tokens in the context when it compacted, 0 when the row lacks them
   restart  tokens the first call of the main session after it sent, 0 without one
@@ -30,6 +31,7 @@ from itertools import islice
 MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
 CHUNK = 1024 * 1024  # bytes read at a time on the way back
+SCHEMA_KEYS = ("schema", "input_schema", "inputSchema")
 MARKER = b'"compact'  # compact_boundary or compactMetadata if subtype is lost
 # What an attachment row puts back: its type, the part it counts for, the field.
 PARTS = {
@@ -157,6 +159,10 @@ def readable(entry):
     )
 
 
+def is_boundary(entry):
+    return entry.get("subtype") == "compact_boundary" or "compactMetadata" in entry
+
+
 def boundaries(fh, size, end):
     """(offset, entry) of each compaction row, the last one first."""
     stop = size
@@ -170,18 +176,15 @@ def boundaries(fh, size, end):
         entry = decode_entry(raw)
         if not readable(entry) or (len(raw) == LINE_CAP and not raw.endswith(b"\n")):
             raise DamagedBoundary
-        if not entry.get("isSidechain"):
-            if entry.get("subtype") == "compact_boundary":
-                if entry["type"] != "system":
-                    raise DamagedBoundary
-                yield start, entry
-            elif "compactMetadata" in entry and not entry.get("subtype"):
+        if not entry.get("isSidechain") and is_boundary(entry):
+            if entry["type"] != "system":
                 raise DamagedBoundary
+            yield start, entry
         stop = start
 
 
 def characters(value, field="content"):
-    """None invalidates the whole part, including counts from earlier rows."""
+    """Count readable text independently in each block."""
     if isinstance(value, str):
         return len(value)
     if not isinstance(value, list):
@@ -192,43 +195,51 @@ def characters(value, field="content"):
             if field == "text" and item.get("type", "text") != "text":
                 continue
             item = item.get(field)
-        if not isinstance(item, str):
-            return None
-        count += len(item)
+        if isinstance(item, str):
+            count += len(item)
     return count
 
 
 def schema_length(item):
     """Count compact JSON characters, or the supplied schema text."""
-    schema = item.get("schema", item.get("input_schema", item.get("inputSchema")))
-    if isinstance(schema, str):
-        return len(schema)
-    if isinstance(schema, dict):
-        return len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+    for key in SCHEMA_KEYS:
+        schema = item.get(key)
+        if isinstance(schema, str) and schema:
+            return len(schema)
+        if isinstance(schema, dict):
+            return len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 
-def add_tools(tools, items, *, snapshot=False, pairs=False):
+def add_tools(tools, items, *, snapshot=False, leading=False):
     """Merge fields by name. Snapshot definitions take priority over listings."""
     if not isinstance(items, list):
         return False
+    complete = True
     for item in items:
         schema = 0
-        if pairs:
-            if not isinstance(item, list) or len(item) != 2:
-                return False
+        if leading and isinstance(item, list) and len(item) == 2:
             name, description = item
+            if not isinstance(description, str):
+                complete = False
         elif isinstance(item, str):
             name, _, description = item.partition(": ")
             name = name.strip()
         elif isinstance(item, dict):
             name = item.get("name")
-            description = item.get("description", item.get("content"))
+            description = item.get("description", item.get("content", ""))
+            if not isinstance(description, str):
+                complete = False
+                description = item.get("content")
             schema = schema_length(item)
+            if not schema and any(k in item for k in SCHEMA_KEYS):
+                complete = False
         else:
-            return False
+            complete = False
+            continue
         if not isinstance(name, str) or not name.strip():
-            return False
+            complete = False
+            continue
         tool = tools.setdefault(name, {})
         if (
             isinstance(description, str)
@@ -238,7 +249,7 @@ def add_tools(tools, items, *, snapshot=False, pairs=False):
             tool["text"] = len(description)
         if schema and (snapshot or "schema" not in tool):
             tool["schema"] = schema
-    return True
+    return complete
 
 
 def coverage(tools):
@@ -272,9 +283,9 @@ def put_back(entry, tools):
     attachment = entry.get("attachment")
     kind = attachment.get("type") if isinstance(attachment, dict) else None
     if kind == "prompt_snapshot":
-        valid = add_tools(tools, attachment.get("leadingTools", []), pairs=True)
-        valid = valid and add_tools(tools, attachment.get("tools", []), snapshot=True)
-        return "tool definitions", 0 if valid else None
+        leading = add_tools(tools, attachment.get("leadingTools", []), leading=True)
+        definitions = add_tools(tools, attachment.get("tools", []), snapshot=True)
+        return "tool definitions", 0 if leading and definitions else None
     if kind == "deferred_tools_delta":
         valid = add_tools(tools, attachment.get("addedLines"))
         return "tool definitions", 0 if valid else None
@@ -294,15 +305,30 @@ def restart_after(fh, offset, end):
     parts, tools = {}, {}
     # A gap can hide the first call and any part. A malformed field affects
     # only its own total. Missing tool fields have explicit coverage labels.
-    incomplete = set()
+    incomplete_tools = False
+    ancestors = set()
     for expected, (n, line) in enumerate(lines(fh, end, binary=True)):
         entry = decode_entry(line)
         if n != expected or not readable(entry):
             return 0, {}, ""
-        if n == 0 or entry.get("isSidechain"):
+        if entry.get("isSidechain"):
             continue
-        if entry.get("subtype") == "compact_boundary":
+        if n and is_boundary(entry):
             return 0, {}, ""
+        # Older transcripts omit links. A recorded parent must be reachable
+        # since the boundary, even when the gap precedes a later user turn.
+        parent = entry.get("parentUuid")
+        if (
+            n
+            and parent is not None
+            and (not isinstance(parent, str) or parent not in ancestors)
+        ):
+            return 0, {}, ""
+        uuid = entry.get("uuid")
+        if isinstance(uuid, str) and uuid:
+            ancestors.add(uuid)
+        if n == 0:
+            continue
         if entry["type"] == "assistant":
             tokens = context_of(entry)
             break
@@ -311,22 +337,23 @@ def restart_after(fh, offset, end):
         ):
             return 0, {}, ""
         part, count = put_back(entry, tools)
-        if count is None:
-            incomplete.add(part)
+        if part == "tool definitions" and count is None:
+            incomplete_tools = True
         elif count:
             parts[part] = parts.get(part, 0) + count
     else:
         return 0, {}, ""
 
-    for part in incomplete:
-        parts.pop(part, None)
-    if not tools or "tool definitions" in incomplete:
+    if not tools:
         return tokens, parts, ""
     parts["tool definitions"] = sum(
         tool.get("text", 0) + tool.get("schema", 0) or len(name)
         for name, tool in tools.items()
     )
-    return tokens, parts, coverage(tools)
+    note = coverage(tools)
+    if incomplete_tools:
+        note = f"incomplete, {note}" if note else "incomplete"
+    return tokens, parts, note
 
 
 def compactions(path, want, end):
