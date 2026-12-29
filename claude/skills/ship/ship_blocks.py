@@ -1,6 +1,7 @@
 """CommonMark block boundaries for issue links and acceptance declarations."""
 
 import re
+from bisect import bisect_right
 
 LIST_MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)])( +)")
 FENCE = re.compile(r"(`{3,})(?!`)[^`]*|(~{3,}).*")
@@ -233,3 +234,120 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
             ):
                 reason = "setext heading"
         yield number, raw, label, reason
+
+
+# Inline constructs are consumed left to right. A delimiter in an attribute
+# cannot open a span, and a delimiter inside code cannot open an HTML tag.
+INLINE_HTML = re.compile(
+    r"""</[a-zA-Z][a-zA-Z0-9-]*\s*>"""
+    r"""|<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z_:][\w.:-]*"""
+    r"""(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x00-\x1f`]+))?)*\s*/?>"""
+    r"|<!--(?:>|->|.*?-->)|<\?.*?\?>|<!\[CDATA\[.*?\]\]>"
+    r"|<![A-Za-z]+(?:\s+[^>]*)?>"
+    r"|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^<>\x00-\x20]*>"
+    r"|<[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+>",
+    re.ASCII | re.S,
+)
+TITLE = re.compile(
+    r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)""", re.S
+)
+ESCAPE = re.compile(r"\\[!-/:-@\[-`{-~]")
+TICKS = re.compile(r"`+")
+
+
+def destination(text, pos):
+    """Return the end of a link destination with balanced parentheses."""
+    if text.startswith("<", pos):
+        match = re.compile(r"<(?:\\.|[^<>\n\\])*>").match(text, pos)
+        return match.end() if match else None
+    depth = 0
+    while pos < len(text) and ord(text[pos]) > 32:
+        if ESCAPE.match(text, pos):
+            pos += 2
+            continue
+        if text[pos] == "(":
+            depth += 1
+        elif text[pos] == ")":
+            if not depth:
+                break
+            depth -= 1
+        pos += 1
+    return None if depth else pos
+
+
+def link_end(text, start):
+    pos = re.compile(r"\s*").match(text, start).end()
+    end = destination(text, pos)
+    if end is None:
+        return None
+    after = re.compile(r"\s*").match(text, end).end()
+    if after > end and (title := TITLE.match(text, after)):
+        after = re.compile(r"\s*").match(text, title.end()).end()
+    if text.startswith(")", after):
+        return after + 1
+    return None
+
+
+def inline_ranges(text):
+    """Yield disjoint hidden ranges and whether each is inline code."""
+    runs = {}
+    for run in TICKS.finditer(text):
+        runs.setdefault(len(run[0]), []).append(run.start())
+    pos = brackets = 0
+    while pos < len(text):
+        if ESCAPE.match(text, pos):
+            pos += 2
+            continue
+        end = None
+        char = text[pos]
+        if char == "`":
+            run = TICKS.match(text, pos)
+            size = len(run[0])
+            offsets = runs.get(size, [])
+
+            index = bisect_right(offsets, pos)
+            if index == len(offsets):
+                pos = run.end()
+                continue
+            end = offsets[index] + size
+        elif char == "<" and (tag := INLINE_HTML.match(text, pos)):
+            end = tag.end()
+        elif char == "[":
+            brackets += 1
+        elif char == "]" and brackets:
+            brackets -= 1
+            if text.startswith("(", pos + 1):
+                end = link_end(text, pos + 2)
+        if end:
+            yield pos, end, char == "`"
+            pos = end
+        else:
+            pos += 1
+
+
+def inline_text(text, keep_inline):
+    pieces = []
+    last = 0
+    for start, end, code in inline_ranges(text):
+        pieces.append(text[last:start])
+        if keep_inline:
+            pieces.append(text[start:end].replace("\n", " ") if code else " ")
+        else:
+            # Preserve offsets and prevent a match from joining across markup.
+            pieces.append(re.sub("[^\n]", "\x00", text[start:end]))
+        last = end
+    return "".join(pieces) + text[last:]
+
+
+def paragraphs(body):
+    group = []
+    for row in block_lines(body.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+        if group and (row[3] or not row[2] or LIST_MARKER.match(row[1].lstrip())):
+            yield group
+            group = []
+        group.append(row)
+        if row[3] or not row[2]:
+            yield group
+            group = []
+    if group:
+        yield group
