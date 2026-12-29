@@ -119,6 +119,7 @@ class Started(NamedTuple):
     args: list[str]
     folder: str = ""  # the one a `cd` or `env -C` went to
     assignments: tuple[str, ...] = ()
+    limit: float = float("inf")
     blocked: bool = False
     around: bool = False  # a redirection or another command around it
 
@@ -184,8 +185,8 @@ DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?")
 SIGNALS = {sig.name.removeprefix("SIG") for sig in signal.Signals}
 
 
-def timeout_command(rest: list[str]) -> list[str]:
-    """Strip recognized timeout options and one duration, or reject the line."""
+def timeout_command(rest: list[str], depth: int) -> Started | None:
+    """Carry the shortest nonzero deadline through nested wrappers."""
     while rest and rest[0].startswith("-"):
         flag, rest = rest[0], rest[1:]
         if flag == "--":
@@ -194,25 +195,31 @@ def timeout_command(rest: list[str]) -> list[str]:
             continue
         option = re.fullmatch(r"(-[ks]|--kill-after=?|--signal=?)(.*)", flag)
         if not option:
-            return []
+            return None
         key, value = option.groups()
         if key.startswith("--") and bool(value) != key.endswith("="):
-            return []
+            return None
         if not value and rest:
             value, rest = rest[0], rest[1:]
         if key.startswith(("-k", "--kill")):
             if not DURATION.fullmatch(value):
-                return []
+                return None
         elif value.upper().removeprefix("SIG") not in SIGNALS and not (
             re.fullmatch(r"[0-9]{1,2}", value) and int(value) < signal.NSIG
         ):
-            return []
-    return rest[1:] if rest and DURATION.fullmatch(rest[0]) else []
+            return None
+    if not rest or not DURATION.fullmatch(rest[0]):
+        return None
+    duration = rest[0]
+    scale = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    seconds = float(duration.rstrip("smhd")) * scale.get(duration[-1], 1)
+    found = of_words(rest[1:], depth + 1, in_shell=False)
+    if found and seconds:
+        return found._replace(limit=min(seconds, found.limit))
+    return found
 
 
 def wrapper(name: str, rest: list[str]) -> list[str]:
-    if name == "timeout":
-        return timeout_command(rest)
     if name == "nice":
         if (
             rest[:1] == ["-n"]
@@ -238,6 +245,8 @@ def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     if builtin or name in ("timeout", "nice", "nohup", "time"):
         if not builtin and not shutil.which(first):
             return None
+        if name == "timeout":
+            return timeout_command(rest, depth)
         return of_words(wrapper(name, rest), depth + 1, in_shell=False)
     if name not in ("env", "bash", "sh") and not PYTHON.fullmatch(name):
         # A name without a slash is looked up on PATH, where no kit hook is.
@@ -347,6 +356,7 @@ class Invocation(NamedTuple):
     args: tuple[str, ...]
     runs: bool
     around: bool
+    limit: float
 
 
 def invocation(
@@ -373,6 +383,7 @@ def invocation(
         tuple(found.args),
         not found.blocked and hook.get("type") == "command",
         found.around,
+        found.limit,
     )
 
 
