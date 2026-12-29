@@ -10,8 +10,11 @@ The issues of a pull request are the number in its branch name
 keyword (`Closes`, `Fixes`, `Resolves` and their other forms) or after a word
 that looks like a misspelt one. GitHub's own list, `closingIssuesReferences`,
 decides whether a pull request into the default branch closes them.
-Each declaration must occur equally often in the Markdown parser's output
-and GitHub's visible rendering of the same body.
+GitHub's rendering determines where declarations stand and which issues
+they name. Only ordinary paragraphs and list items count. Markdown must
+confirm every occurrence and supplies exact checklist spelling for Covers:.
+Local issue URLs and owner/repo#N travel as Closes #N. For other repositories
+ship prints the full reference to add by hand.
 A missing rendering or disagreement stops the gate. A body that says
 `Part of #N` does only part of that issue's work. Plain references add no work.
 """
@@ -28,12 +31,13 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from html import unescape
 
 from ship_base import *
-from ship_blocks import checklist_prose, visible_lines
+from ship_blocks import checklist_prose, inline_ranges, visible_lines
 from ship_judged import clean
-from ship_render import UnclearHTML, rendered_lines
+from ship_render import UnclearHTML, UnreadableReference, ordinary, rendered_lines
 
 KEYWORDS = (
     "close",
@@ -51,21 +55,35 @@ INFLECTED = re.compile(r"(?:clos|fix|resolv)(?:e|es|ed|ing|s)?")
 # ...or a near miss of one: same first letter, length within one, this alike.
 NEAR = 0.85
 ISSUE_NUMBER = r"(?P<n>\d{1,9})_{0,2}(?![\w-])"
-ISSUE = "#" + ISSUE_NUMBER
-# `Closes #4` and the issues listed after it, which GitHub does not close:
-# `Closes #4, #5` and `Fixes #4 and #5` close #4 alone.
+REPOSITORY = r"[\w-]+/[\w.-]+"
 KEYWORD = (
-    r"(?<![\w-])_{0,2}(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
+    r"(?<![\w-])_{0,2}(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?|part[ \t]+of)"
+    r"(?:[ \t]*:)?[ \t]+"
 )
-CLOSING = re.compile(
-    KEYWORD + ISSUE + r"(?P<more>(?:[ \t]*(?:,|&|\band\b)[ \t]*#\d{1,9}(?![\w-]))*)",
-    re.I,
+REFERENCE_START = re.compile(
+    KEYWORD + rf"(?=(?:{REPOSITORY})?#\d|https?://[^/\s]+/{REPOSITORY}/issues/)", re.I
 )
-# Any word right before an issue, to find a keyword that is misspelt.
-WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" + ISSUE)
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
-# `Part of #4`: the pull request does part of the issue's work.
-PART = re.compile(r"(?<![\w-])_{0,2}part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
+
+
+@lru_cache
+def reference(prefix, host):
+    return re.compile(
+        prefix
+        + rf"(?:(?P<short>{REPOSITORY})?#|https://{re.escape(host)}/(?P<url>{REPOSITORY})/issues/)"
+        + ISSUE_NUMBER,
+        re.I,
+    )
+
+
+def issue_pattern(prefix=KEYWORD):
+    return reference(prefix, os.environ.get("GH_HOST") or "github.com")
+
+
+def repository(match, here):
+    return (match["short"] or match["url"] or here).lower()
+
+
 NONE_NAMED = (
     "no issue named: the branch name has no issue number "
     "(<type>/<issue#>-<slug>) and the body no `Closes #N` line"
@@ -111,61 +129,61 @@ def prose(body, *, keep_inline=False, declarations=True):
     )
 
 
-def _references(text, name_with_owner):
-    """Local issue numbers, including owner/repo#N and links to the issue."""
-    here = re.escape(name_with_owner)
-    host = re.escape(os.environ.get("GH_HOST") or "github.com")
-    reference = re.compile(
-        rf"(?<![\w/.-])(?:(?:{here})?#|https://{host}/{here}/issues/)" + ISSUE_NUMBER,
-        re.I,
-    )
-    return {int(m["n"]) for m in reference.finditer(text)}
+def _references(text, here):
+    return {
+        int(m["n"])
+        for m in issue_pattern(r"(?<![\w/.-])").finditer(text)
+        if repository(m, here) == here.lower()
+    }
 
 
-def _named(text):
-    """{issue: how the body names it}, in the order the body names them.
-
-    ('closes', word): right after a keyword; ('only', word, first): listed
-    after the issue a keyword closes; ('word', text): after a misspelt keyword.
-    """
+def _named(text, here):
+    """Include local issues listed after a keyword and likely misspellings."""
     found = {}
-    for m in CLOSING.finditer(text):
+    more = issue_pattern(r"[ \t]*(?:,|&|\band\b)[ \t]*")
+    for m in issue_pattern().finditer(text):
+        if repository(m, here) != here.lower() or m["word"].lower() not in KEYWORDS:
+            continue
         first = int(m["n"])
         found[first] = ("closes", m["word"])
-        for extra in re.findall(r"#(\d{1,9})", m["more"]):
-            found.setdefault(int(extra), ("only", m["word"], first))
-    for m in WORD_ISSUE.finditer(text):
+        pos = m.end()
+        while extra := more.match(text, pos):
+            if repository(extra, here) == here.lower():
+                found.setdefault(int(extra["n"]), ("only", m["word"], first))
+            pos = extra.end()
+    words = issue_pattern(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+")
+    for m in words.finditer(text):
         n, word = int(m["n"]), m["word"].lower()
-        if n not in found and looks_like_keyword(word):
+        if (
+            repository(m, here) == here.lower()
+            and n not in found
+            and looks_like_keyword(word)
+        ):
             found[n] = ("word", " ".join(m.group(0).split()))
     return found
 
 
-REPOSITORY = r"[\w-]+/[\w.-]+"
 COVERAGE_MARKER = re.compile(r"(?<!\w)(?:__)?covers(?:\*\*|__)?\s*:", re.I)
 
 
-def closing_reference():
-    host = re.escape(os.environ.get("GH_HOST") or "github.com")
-    return re.compile(
-        KEYWORD
-        + rf"(?:(?P<short>{REPOSITORY})?#|https://{host}/(?P<url>{REPOSITORY})/issues/)"
-        + ISSUE_NUMBER,
-        re.I,
-    )
+MOVE = (
+    "Move the declaration to its own line between blank lines at the left margin, "
+    "outside quotes, headings, tables, code, HTML, footnotes and link definitions."
+)
+HIDDEN = "Remove the line or close the comment or HTML element opened above it."
+PLAIN_NAME = (
+    "Change the text in the issue and on the Covers: line to the same plain words."
+)
+PLAIN_REF = "Write the reference as Closes #N or Part of #N."
 
 
 def visibility_problem(rows):
-    closing = closing_reference()
+    closing = issue_pattern()
     for number, raw, _, reason, shown in rows:
         if reason.startswith("ambiguous") and (
-            PART.search(shown) or closing.search(shown) or COVERAGE_MARKER.search(shown)
+            closing.search(shown) or COVERAGE_MARKER.search(shown)
         ):
-            return (
-                f"line {number} ({reason}): {raw.strip()}. "
-                "Put the declaration on its own line between blank lines. "
-                "Keep Covers: lines outside code and HTML."
-            )
+            return f"line {number} ({reason}): {raw.strip()}. {MOVE}"
     return ""
 
 
@@ -182,7 +200,6 @@ def coverage_lines(rows):
     """Apply the declaration boundary rule only to ordinary paragraph text."""
     boundary = True
     for number, raw, label, reason, shown in rows:
-        text = shown.strip(" \t")
         if not raw.strip(" \t"):
             boundary = True
             continue
@@ -209,9 +226,7 @@ def coverage_lines(rows):
             yield number, raw, match, reason
         # A standalone issue declaration can introduce a coverage block.
         boundary = not reason and (
-            bool(match)
-            or PART.fullmatch(text.strip())
-            or CLOSING.fullmatch(text.strip())
+            bool(match) or issue_pattern().fullmatch(label.strip())
         )
 
 
@@ -222,6 +237,13 @@ class Declarations:
     closing: set
     listed: set
     coverage: list
+
+    def manual(self, here):
+        return [
+            f"Closes {repo}#{n}"
+            for repo, n in sorted(self.closing)
+            if repo != here.lower()
+        ]
 
     def partial_problem(self):
         if len(self.parts) > 1:
@@ -259,103 +281,139 @@ class Declarations:
 
 
 def words(name):
-    return tuple(re.findall(r"[^\W_]+", name))
+    return re.sub(r"[\s*_~\\`]", "", name)
+
+
+def source_name(name):
+    """Protect code before removing link brackets and destinations."""
+    code = []
+    text = ""
+    pos = 0
+    for start, end in inline_ranges(name, {}):
+        text += name[pos:start]
+        fragment = name[start:end]
+        if fragment.startswith("`"):
+            code.append(fragment)
+            text += "\0"
+        elif fragment.startswith("(") and text.endswith("]"):
+            left, _, label = text[:-1].rpartition("[")
+            text = left + label
+        else:
+            text += fragment
+        pos = end
+    parts = (text + name[pos:]).split("\0")
+    return words(
+        unescape(parts[0])
+        + "".join(
+            span + unescape(rest) for span, rest in zip(code, parts[1:], strict=False)
+        )
+    )
 
 
 def issue_keys(text, here):
-    for m in closing_reference().finditer(text):
-        yield (m["word"].lower(), (m["short"] or m["url"] or here).lower(), int(m["n"]))
-    for m in PART.finditer(text):
-        yield ("part of", here.lower(), int(m["n"]))
+    for m in issue_pattern().finditer(text):
+        yield (" ".join(m["word"].lower().split()), repository(m, here), int(m["n"]))
 
 
-def _markdown(rows, here):
-    """The parser side only. No gate may act on it before comparison."""
-    text = "\n".join(shown if not reason else "" for _, _, _, reason, shown in rows)
+def _read(text, here, coverage):
+    """Read issues from ordinary visible lines and retain exact coverage spelling."""
+    keys = list(issue_keys(text, here))
     return Declarations(
-        _named(text),
-        list(dict.fromkeys(int(m["n"]) for m in PART.finditer(text))),
-        set(),
+        _named(text, here),
+        list(
+            dict.fromkeys(
+                n
+                for word, repo, n in keys
+                if word == "part of" and repo == here.lower()
+            )
+        ),
+        {(repo, n) for word, repo, n in keys if word != "part of"},
         _references(text, here),
-        list(coverage_lines(rows)),
+        coverage,
     )
 
 
 def declarations(body, html, here):
-    """Return checked declarations or a diagnostic made only from source text."""
+    """GitHub establishes place and content. Markdown confirms each declaration."""
     rows = list(visible_lines(body))
+    parsed = Counter()
+    candidates = {}
+    for i, line, _, reason, shown in rows:
+        keys = list(issue_keys(line, here))
+        if marker := COVERAGE_MARKER.search(line):
+            keys.append(("covers", source_name(line[marker.end() :])))
+        if keys or REFERENCE_START.search(line):
+            candidates[i] = keys
+        if not reason:
+            parsed.update(issue_keys(shown, here))
+    coverage = list(coverage_lines(rows))
+    for _, _, match, reason in coverage:
+        if match and not reason:
+            parsed["covers", source_name(match["name"])] += 1
+
+    def fail(why, fix, key=None, number=None):
+        locations = [i for i, keys in candidates.items() if not key or key in keys]
+        if not number and len(locations) == 1:
+            number = locations[0]
+        if number:
+            context = f"line {number} ({why}): {rows[number - 1][1].strip()}"
+        else:
+            label = key[0].capitalize() if key else "declaration"
+            if locations:
+                label = " / ".join(
+                    dict.fromkeys(rows[i - 1][1].strip() for i in locations)
+                )
+            context = f"{label} ({why})"
+        return None, f"{context}. {fix}"
+
+    visible = Counter()
+    ordinary_lines = []
     if problem := visibility_problem(rows):
         return None, problem
-    lines = [row[1] for row in rows] or [""]
-    parsed = _markdown(rows, here)
-    raw = []
-    for i, _, _, reason, line in rows:
-        if not reason:
-            raw.extend((key, i) for key in issue_keys(line, here))
-    for i, _, match, reason in parsed.coverage:
-        if match and not reason:
-            name = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", match["name"])
-            raw.append((("covers", words(unescape(name))), i))
-
-    def fail(i, why):
-        return None, (
-            f"line {i} ({why}): {lines[i - 1].strip()}. "
-            "Put the declaration on its own line between blank lines."
-        )
-
-    candidates = [
-        i
-        for i, line in enumerate(lines, 1)
-        if COVERAGE_MARKER.search(line)
-        or PART.search(line)
-        or closing_reference().search(line)
-    ]
-    visible = Counter()
-    listed = set()
     if not isinstance(html, str) or not html.strip():
-        if candidates or raw:
+        if candidates or parsed:
             return fail(
-                candidates[0] if candidates else raw[0][1],
                 "missing or empty GitHub rendering",
+                "Run the command again. If it persists, save the body again on GitHub.",
+                number=next(iter(candidates), None),
             )
     else:
         try:
-            for keys, names in rendered_lines(html, here):
-                visible.update(issue_keys(keys, here))
-                listed.update(_references(keys, here))
-                if m := re.match(r"\s*covers:", keys, re.I):
-                    visible["covers", words(names[m.end() :])] += 1
+            lines = rendered_lines(html, here)
+        except UnreadableReference:
+            return fail("unreadable issue reference", PLAIN_REF)
         except UnclearHTML:
             return fail(
-                candidates[0] if candidates else 1, "unclear GitHub HTML nesting"
+                "unclear GitHub HTML nesting", "Remove the raw HTML from the body."
             )
-    for key, i in raw:
-        if not visible[key]:
-            return fail(i, "counted in Markdown but missing from GitHub")
-        visible[key] -= 1
-    for key, count in visible.items():
-        if count:
-            locations = [
-                i
-                for i, line in enumerate(lines, 1)
-                if key in issue_keys(line, here)
-                or (key[0] == "covers" and COVERAGE_MARKER.search(line))
-            ]
-            i = next(
-                (
-                    i
-                    for i in locations
-                    if not any(j == i and k[0] == key[0] for k, j in raw)
-                ),
-                None,
-            )
-            return fail(
-                i or (locations or candidates or [1])[0],
-                "visible on GitHub but skipped by the Markdown parser",
-            )
-    parsed.closing = {key[1:] for key, _ in raw if key[0] not in ("covers", "part of")}
-    parsed.listed &= listed
-    return parsed, ""
+        for text, names, blocks in lines:
+            if any(
+                not issue_pattern().match(text, m.start())
+                for m in REFERENCE_START.finditer(text)
+            ):
+                return fail("unreadable issue reference", PLAIN_REF)
+            keys = list(issue_keys(text, here))
+            if m := re.match(r"\s*covers:", text, re.I):
+                keys.append(("covers", words(names[m.end() :])))
+            if not ordinary(blocks):
+                if keys:
+                    return fail(
+                        "outside an ordinary paragraph or list item", MOVE, keys[0]
+                    )
+                continue
+            for key in keys:
+                if key[0] == "part of" and key[1] != here.lower():
+                    return fail("unreadable local issue reference", PLAIN_REF, key)
+            visible.update(keys)
+            ordinary_lines.append(text)
+    extra = visible - parsed
+    for key in parsed - visible:
+        if key[0] == "covers" and any(k[0] == "covers" for k in extra):
+            return fail("unreadable criterion name", PLAIN_NAME, key)
+        return fail("counted in Markdown but missing from GitHub", HIDDEN, key)
+    for key in extra:
+        return fail("visible on GitHub but skipped by the Markdown parser", MOVE, key)
+    return _read("\n".join(ordinary_lines), here, coverage), ""
 
 
 def login_of(pr):
@@ -666,9 +724,20 @@ def linked_gate(repo, pr, followups=()):
     if misspelt:
         why = "; ".join(why_not(n, how[n]) for n in misspelt)
         return gate("linked", "fail", why)
-    if not issues:
-        return gate("linked", "pass", with_part("", part))
-    state, detail = release_note(repo, base, default, issues)
+    state, detail = (
+        release_note(repo, base, default, issues) if issues else ("pass", "")
+    )
+    manual = found.manual(repo.info().get("nameWithOwner") or "")
+    if manual:
+        detail = "; ".join(
+            filter(
+                None,
+                [
+                    detail,
+                    "add by hand to the release pull request: " + ", ".join(manual),
+                ],
+            )
+        )
     return gate("linked", state, with_part(detail, part))
 
 
@@ -876,9 +945,13 @@ def after_merge(repo, pr):
             closes = github_closes(data, repo.info().get("nameWithOwner") or "")
             issues = closes + [n for n in issues if n not in closes]
             return check_closed(repo, issues) if issues else []
-        if not default or not issues:
+        if not default:
             return []
-        return carry(repo, base, default, issues)
+        lines = carry(repo, base, default, issues) if issues else []
+        manual = data["declarations"].manual(repo.info().get("nameWithOwner") or "")
+        if manual:
+            lines += ["Add by hand to the release pull request:", *manual]
+        return lines
     except Exception as exc:  # noqa: BLE001 - the merge stands; say what failed
         if isinstance(exc, ToolError):
             return stuck(number, head, answer(str(exc), 1))

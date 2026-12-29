@@ -15,6 +15,7 @@ from ship_links import (
     closing_issues,
     links,
     prose,
+    source_name,
 )
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
@@ -244,6 +245,12 @@ def current_criteria(repo, pr):
         if not found:
             return [], f"issue {name}#{n} has no acceptance criteria checklist", None
         if not name and n == part:
+            if len(set(map(source_name, found))) != len(found):
+                return (
+                    [],
+                    f"give duplicate criteria in #{n} distinct wording",
+                    None,
+                )
             errors = []
             names = set(found_pr.covered_names(found, errors))
             if errors:
@@ -259,8 +266,6 @@ def current_criteria(repo, pr):
                 why = f"no matching criterion in #{n}: {min(unknown)}"
                 return [], f"{why}; {hint}", None
             selected = [item for item in found if item in names]
-            if len(selected) != len(names):
-                return [], f"give duplicate criteria in #{n} distinct names", None
             left = sum(open_item and text not in names for text, open_item in items)
             found = selected
         out += [f"{name}#{n} {text}" for text in found]

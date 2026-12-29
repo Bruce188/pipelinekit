@@ -56,8 +56,11 @@ def rendering(pr):
         if not re.fullmatch(r"(?:- )?[\w #.,:/!?—-]*", line) or re.match(
                 r"    | *#| *[-= ]+$| *\d+\. |.*_|.*://", line):
             raise ValueError(f"record a GitHub pair for {body!r}")
-        lines.append(html.escape(line.removeprefix("- ")))
-    return "<br>".join(lines)
+        if line.startswith("- "):
+            lines.append("<ul><li>" + html.escape(line[2:]) + "</li></ul>")
+        elif line:
+            lines.append("<p>" + html.escape(line) + "</p>")
+    return "".join(lines)
 
 if kind == ["api", "graphql"] and "pullRequests.nodes" in args[-1]:
     if state.get("release_error"):
