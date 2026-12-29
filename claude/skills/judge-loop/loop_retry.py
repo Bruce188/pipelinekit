@@ -87,7 +87,6 @@ HELD_OPEN = (
     "Check each in the work and raise it again under its id while it is still wrong:"
 )
 HELD_NOW = "Held open from this answer, whatever a later one says:"
-HELPER_ID = re.compile(r"Refused[0-9]+")
 NOT_GIVEN = "(not given in the refused answer)"
 
 
@@ -451,23 +450,35 @@ def free_id(st, role, item_id):
 HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
 
 
-def hold(st, entry, held, before, claimed=()):
-    """Keep one serious item of a refused answer open, next to what the counted
-    answer says; `before` are the keys open before the round."""
+def problem_identity(role, item):
+    return (role, *(item.get(k) for k in HELD_FIELDS))
+
+
+def problem_key(st, role, entry):
+    """Match the content first. The supplied id is only a preferred display name."""
+    preferred = f"{role}:{entry['id']}"
+    identity = problem_identity(role, entry)
+    for key, item in st["items"].items():
+        if problem_identity(key.partition(":")[0], item) == identity:
+            return key
+    old = st["items"].get(preferred)
+    if not old or "kind" not in old:
+        return preferred
+    if not old["open"] and not old["settled"] and "refused" not in old:
+        return preferred
+    return f"{role}:{free_id(st, role, entry['id'])}"
+
+
+def hold(st, entry, held, key):
+    """Keep the refused finding open alongside the counted answer."""
     n = entry["round"]
-    key = held.get("key") or f"{held['role']}:{held['id']}"
     item = st["items"].get(key)
-    # A counted correction can refine a judge's item. Refusals with the
-    # same id, especially generated ids, must agree on every saved field.
-    ours = "key" not in held and HELPER_ID.fullmatch(held["id"])
-    known = item and item["first"] < n and (key in before or item["settled"])
-    if item and (key in claimed or ours or not known):
-        fields = HELD_FIELDS if ours or "refused" in item else ("problem",)
-        if key in claimed or any(item.get(k) != held.get(k) for k in fields):
-            key = f"{held['role']}:{free_id(st, held['role'], held['id'])}"
-            item = None
     raised = item and item["open"] and item["last"] == n
-    if item is None:
+    if item is None or (
+        not item["open"]
+        and not item["settled"]
+        and problem_identity(held["role"], item) != problem_identity(held["role"], held)
+    ):
         item = st["items"][key] = {"first": n, "settled": {}}
     elif item["settled"] and not raised and "key" not in held:
         item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
@@ -490,20 +501,46 @@ def hold(st, entry, held, before, claimed=()):
 
 def hold_items(st, n, before):
     """Every serious item a refused answer of round n named is open."""
-    # A previous round or the counted answer can supply the original key
-    # once. Each different refusal after that needs its own key.
-    keys = {}
-    claimed = set()
+    counted = {
+        key: item
+        for key, item in st["items"].items()
+        if item["last"] == n and "refused" not in item and item["open"]
+    }
+    claimed = {}
     for entry in st.get("refused", []):
-        if entry["round"] == n:
-            for held in entry["items"]:
-                identity = tuple(held.get(k) for k in ("role", "id", *HELD_FIELDS))
-                if identity in keys:
-                    held["key"] = keys[identity]
-                else:
-                    hold(st, entry, held, before, claimed)
-                    claimed.add(held["key"])
-                    keys[identity] = held["key"]
+        if entry["round"] != n:
+            continue
+        for held in entry["items"]:
+            identity = problem_identity(held["role"], held)
+            if identity in claimed:
+                held["key"] = claimed[identity]
+                continue
+            key = problem_key(st, held["role"], held)
+            if key not in before and key not in counted:
+                matches = [
+                    k
+                    for k, item in counted.items()
+                    if k.partition(":")[0] == held["role"] and corrects(item, held)
+                ]
+                if len(matches) == 1:
+                    key = matches[0]
+            counted.pop(key, None)
+            hold(st, entry, held, key)
+            claimed[identity] = key
+
+
+def corrects(item, held):
+    """A judge can fill in a missing place or downgrade the same finding."""
+    if any(item.get(k) != held.get(k) for k in ("problem", "fix", "check", "pr")):
+        return False
+    if item["kind"] != held["kind"]:
+        return item["kind"] != "blocking" and item["evidence"] == held["evidence"]
+    return (
+        item.get("about") == held.get("about")
+        and item.get("label") == held.get("label")
+        and not names_a_place(held["evidence"])
+        and names_a_place(item["evidence"])
+    )
 
 
 def gather_now(loop, *, save=True):
