@@ -61,9 +61,10 @@ CREDENTIALS = (
 )
 # Only explicit route contexts exempt an inferred home. Known names and
 # home prefixes are checked across the entire text, including request targets.
+VERB = r"(?<![^\W_])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)[*_~`]*\s+"
 WEB = re.compile(
     r"(?:\bhttps?://|(?:\b[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/"
-    r"|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+(?:\\*[\"'])?/"
+    rf"|{VERB}(?:\\*[\"'])?/"
     r"|(?<![\w./-])/(?:api|v[0-9]+)/)"
     r"[^\s\"'<>?#]*",
     re.I,
@@ -213,7 +214,7 @@ def layers(text):
 MAX_READINGS = 1024
 MAX_WORK = 524288
 TOKEN = re.compile(r"(\S+)")
-METHOD = re.compile(r"\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+$", re.I)
+METHOD = re.compile(VERB + "$", re.I)
 
 
 def alternatives(text, spans):

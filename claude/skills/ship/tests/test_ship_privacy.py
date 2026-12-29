@@ -116,3 +116,14 @@ def test_mixed_escapes_across_words(monkeypatch):
     monkeypatch.setenv("HOME", "/home/sample team")
     check("s&#97%3Bmple t&#101%3Bam", "***", "sample team")
     check("/home/sample t&#101%3Bam/docs", "~/docs")
+
+
+@pytest.mark.parametrize("mark", ["**", "_", "~~", "`", "***"])
+def test_marked_method(mark):
+    hider = ship_private.Hider(names=["zorbel.vim"])
+    prefix = f"{mark}GET{mark} "
+    for route in ["/home/list", "/home/list/docs", "%2Fhome%2Flist"]:
+        text = prefix + route
+        assert hider.hide(text) == text
+        assert not ship_private.left("note", text.encode(), hider=hider)
+    assert hider.hide(prefix + "/home/zorbel.vim") == prefix + "~"
