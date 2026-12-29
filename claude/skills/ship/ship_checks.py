@@ -10,7 +10,16 @@ from collections import Counter
 
 from ship_base import *
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
-from ship_links import closing_issues, links, partial_problem, prose, wanted
+from ship_links import (
+    CLOSING,
+    LIST_MARKER,
+    PART,
+    closing_issues,
+    links,
+    partial_problem,
+    prose,
+    wanted,
+)
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
 # line, after the same lead `Release files:` may have. A sentence that only
@@ -193,34 +202,91 @@ COVERS = re.compile(
     r"(?:covers:|(?P<bold>\*\*|__)(?:covers:(?P=bold)|covers(?P=bold):))\s*(?P<name>.*)",
     re.I,
 )
-LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])( +)")
-PRE_BLOCK = re.compile(r"<pre\b[^>]*>.*?(?:</pre\s*>|\Z)", re.I | re.S)
+FENCE = re.compile(r"(```+|~~~+)")
+HTML_START = re.compile(r"<(pre|script|style|textarea)(?=\s|>|$)", re.I)
+LOOKS_LIKE_COVERS = re.compile(
+    r"^[\W\d_]*?(?:<[^>\n]+>\s*)?covers(?:\*\*|__)?\s*:", re.I
+)
 
 
-def covered_names(body, found):
-    text = prose(body, keep_inline=True)
-    quoted = False
-    for raw in PRE_BLOCK.sub("\n", text).splitlines():
+def block_end(text):
+    """Return a terminator for blocks that can span blank lines."""
+    # A list marker can introduce a fence, including in a nested list.
+    content = text
+    while marker := LIST_MARKER.match(content):
+        content = content[marker.end() :]
+    if fence := FENCE.match(content):
+        mark = fence[1]
+        indent = len(text) - len(content) + 3
+        return "code fence", re.compile(rf"^ {{0,{indent}}}{mark}{mark[0]}* *$")
+    if html := HTML_START.match(content):
+        return "HTML block", re.compile(r"</" + html[1] + r"\s*>", re.I)
+    if content.startswith("<![CDATA["):
+        return "HTML block", re.compile(r"\]\]>")
+    if content.startswith("<?"):
+        return "HTML block", re.compile(r"\?>")
+    if "<!--" in text:
+        return "HTML comment", re.compile(r"-->(?!.*<!--)")
+    return "", None
+
+
+def coverage_lines(body):
+    """Keep the original lines for diagnostics, even inside hidden blocks."""
+    boundary = True
+    end = None
+    block = ""
+    for number, raw in enumerate(
+        body.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1
+    ):
         line = raw.expandtabs(4)
-        if line.lstrip().startswith(">"):
-            quoted = True
+        text = line.lstrip(" ")
+        marker = LIST_MARKER.match(text)
+        label = text[marker.end() :] if marker else text
+        if not end and not text:
+            boundary = True
             continue
-        marker = LIST_MARKER.match(line)
-        # A quoted paragraph can continue without another > until a blank
-        # line or the start of another block.
-        if not line.strip() or marker or re.match(r"^ {0,3}#{1,6} ", line):
-            quoted = False
-        if quoted or line.startswith("    ") or (marker and len(marker[1]) >= 5):
+        closing = bool(end)
+        if not end:
+            block, end = block_end(text)
+        reason = block
+        if end:
+            if (closing or block != "code fence") and end.search(line):
+                end = None
+        elif line.startswith("    ") or (marker and len(marker[1]) > 4):
+            reason = "indented code"
+        elif label.startswith(">"):
+            reason = "quote"
+        elif not boundary:
+            reason = "missing block break"
+        match = COVERS.fullmatch(label.strip())
+        if (
+            not match
+            and label.startswith(("**", "__"))
+            and label.rstrip().endswith(label[:2])
+        ):
+            match = COVERS.fullmatch(label.rstrip()[2:-2])
+        if match or LOOKS_LIKE_COVERS.search(line):
+            yield number, raw, match, reason
+        # A standalone issue declaration can introduce a coverage block.
+        boundary = not reason and (
+            bool(match)
+            or PART.fullmatch(text.strip())
+            or CLOSING.fullmatch(text.strip())
+        )
+
+
+def covered_names(body, found, errors=None):
+    for number, raw, match, reason in coverage_lines(body):
+        if reason or not match:
+            if errors is not None:
+                errors.append(
+                    f"line {number} ({reason or 'invalid prefix'}): {raw.strip()}"
+                )
             continue
-        label = LINE_LEAD.sub("", line.strip(), count=1)
-        match = COVERS.fullmatch(label)
-        if not match and label.startswith(("**", "__")) and label.endswith(label[:2]):
-            match = COVERS.fullmatch(label[2:-2])
-        if match:
-            name = match["name"].strip()
-            if name not in found and name.startswith("`") and name.endswith("`"):
-                name = name[1:-1].strip()
-            yield name
+        name = match["name"].strip()
+        if name not in found and name.startswith("`") and name.endswith("`"):
+            name = name[1:-1].strip()
+        yield name
 
 
 def current_criteria(repo, pr):
@@ -258,7 +324,13 @@ def current_criteria(repo, pr):
         if not found:
             return [], f"issue {name}#{n} has no acceptance criteria checklist", None
         if not name and n == part:
-            names = set(covered_names(body, found))
+            errors = []
+            names = set(covered_names(body, found, errors))
+            if errors:
+                fix = (
+                    "put Covers: lines after a blank line outside quotes, code and HTML"
+                )
+                return [], f"{'; '.join(errors)}. {fix}", None
             hint = f"add 'Covers: <criterion text>' for each tested item of #{n}"
             if not names or "" in names:
                 return [], hint, None

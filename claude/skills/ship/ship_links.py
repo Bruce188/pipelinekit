@@ -57,13 +57,17 @@ WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" 
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
 # `Part of #4`: the pull request does part of the issue's work.
 PART = re.compile(r"(?<![\w-])part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
+LIST_MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)])( +)")
+# A list marker can open a fenced block on the same line. Its closing
+# fence is indented with the item and must not hide the prose after it.
+FENCE_LEAD = r"^ {0,3}(?P<item>" + LIST_MARKER.pattern + r")*"
 # Text where GitHub acts on no keyword, whichever starts first: a fenced code
 # block (to its closing fence, or to the end when it has none), an HTML
 # comment, an inline code span (within one paragraph and one list item; an
 # escaped backtick, `\``, opens none).
 HIDDEN = re.compile(
-    r"^ {0,3}(?P<ticks>`{3,})[^`\n]*$(?:.*?^ {0,3}(?P=ticks)`*[ \t]*$|.*)"
-    r"|^ {0,3}(?P<tildes>~{3,})[^\n]*$(?:.*?^ {0,3}(?P=tildes)~*[ \t]*$|.*)"
+    FENCE_LEAD + r"(?:(?P<ticks>```+)[^`\n]*|(?P<tildes>~~~+)[^\n]*)$"
+    r"(?:.*?^(?(item) *| {0,3})(?:(?P=ticks)`*|(?P=tildes)~*)[ \t]*$|.*)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?<!`)(?<!(?<!\\)\\)(?P<span>`+)(?!`)"
     r"(?:(?!\n[ \t]*\n|\n[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]).)*?(?<!`)(?P=span)(?!`)",
