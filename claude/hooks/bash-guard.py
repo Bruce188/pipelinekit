@@ -95,7 +95,6 @@ if __name__ == "__main__" and sys.argv[1:] in ([], ["merge"]):
     sys.stdin = io.TextIOWrapper(io.BytesIO(_input), encoding="utf-8")
 import fnmatch  # noqa: E402
 import os  # noqa: E402
-import shlex  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 from collections.abc import Callable, Iterator  # noqa: E402
@@ -108,12 +107,14 @@ from shellrun import (  # noqa: E402
     IndexPaths,
     add_words,
     aliases_set,
+    as_word,
     fed_code,
     inner_command,
     keyword_mode,
     names_changed,
     run_by_git,
     runs,
+    shown,
     via_xargs,
     with_args,
     written,
@@ -303,12 +304,6 @@ HOOK_LIST = os.path.join(
     "never-stage.txt",
 )
 REFUSED = 3
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def shown(path: str) -> str:
-    """A path on one printable line."""
-    return CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", path)
 
 
 def staged_paths() -> list[str]:
@@ -356,11 +351,7 @@ def pre_commit(hook: str = "pre-commit") -> int:
         say(f"  {shown(path)} (pattern '{pat}')")
     paths = [path for path, _ in hits]
     top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
-    what = (
-        " ".join(shlex.quote(top + shown(p)) for p in paths)
-        if len(paths) <= 3
-        else "<path>..."
-    )
+    what = " ".join(as_word(top + p) for p in paths) if len(paths) <= 3 else "<path>..."
     left = "the merge is left unfinished" if merge else "the files stay on disk"
     say(f"These must not be committed; {left}. [pre-commit.never-stage]")
     step = (
@@ -512,6 +503,8 @@ def check_subcommand(
                 settings, gcwd, PROTECTED_BRANCHES, check_push, Block
             )
         check_push(args, gcwd)
+    elif sub in ("send-pack", "http-push"):
+        raise Block(f"git {sub} skips the pre-push hook", "git.push-remote")
     elif sub in ("add", "stage"):
         check_add(args, gcwd, ctx)
     elif sub == "commit":
@@ -1278,7 +1271,7 @@ def main() -> int:
             guard(cmd, str(data.get("cwd") or os.getcwd()), groups - {"wait"})
     except Block as exc:
         record("block", exc.rule, str(exc), data)
-        say(f"BLOCKED: {exc} [{exc.rule}]\nNext: {exc.step}")
+        say(f"BLOCKED: {shown(str(exc))} [{exc.rule}]\nNext: {shown(exc.step)}")
         return 2
     except Ask as exc:
         record("ask", exc.rule, str(exc), data)

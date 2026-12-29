@@ -564,7 +564,7 @@ def test_every_refusal_has_a_rule_id():
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse"), (
             rule
         )
-    assert len(git_hook_rules()) == 18, git_hook_rules()
+    assert len(git_hook_rules()) == 19, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():

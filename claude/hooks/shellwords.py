@@ -22,6 +22,7 @@ import glob
 import os
 import re
 import shlex
+from collections.abc import Callable
 
 # The characters the shell reads specially. prepare() swaps each one that is
 # quoted or escaped for a private-use character, so that the word split keeps
@@ -313,6 +314,25 @@ def arithmetic(cmd: str, i: int) -> int:
     return end if cmd.startswith("))", end) else 0
 
 
+LEVEL = [0]  # how deep the text being read is nested
+
+
+def limited(read: Callable) -> Callable:
+    """`read`, but text nested past 100 levels is refused, not read."""
+
+    def wrapped(*args: object, **options: object) -> object:
+        if LEVEL[0] >= 100:
+            raise ParseError("the command nests too deeply to be checked")
+        LEVEL[0] += 1
+        try:
+            return read(*args, **options)
+        finally:
+            LEVEL[0] -= 1
+
+    return wrapped
+
+
+@limited
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, the commands
@@ -465,6 +485,7 @@ def braces(word: str, budget: list[int]) -> list[str]:
 CAT = re.compile(r"\s*cat\s*<<-?\s*['\"]?\w+['\"]?[ \t]*\n")
 
 
+@limited
 def pipelines(cmd: str) -> list[list[list[str]]]:
     """Split a command line into pipelines of segments (argv lists). The
     commands inside substitutions and here-documents come back as extra
@@ -1189,58 +1210,6 @@ COMMIT_VALUE = set(
     ]
 )
 COMMIT_WITH_ARG = set("mFcCtU")
-
-# Long options of git update-index, "add" first.
-UI_LONG = [
-    "add",
-    "again",
-    "assume-unchanged",
-    "cacheinfo",
-    "chmod",
-    "force-remove",
-    "force-untracked-cache",
-    "force-write-index",
-    "fsmonitor",
-    "fsmonitor-valid",
-    "ignore-missing",
-    "ignore-skip-worktree-entries",
-    "ignore-submodules",
-    "index-info",
-    "index-version",
-    "info-only",
-    "no-assume-unchanged",
-    "no-fsmonitor",
-    "no-fsmonitor-valid",
-    "no-ignore-skip-worktree-entries",
-    "no-skip-worktree",
-    "no-split-index",
-    "no-untracked-cache",
-    "really-refresh",
-    "refresh",
-    "remove",
-    "replace",
-    "skip-worktree",
-    "split-index",
-    "stdin",
-    "test-untracked-cache",
-    "unmerged",
-    "unresolve",
-    "untracked-cache",
-    "verbose",
-]
-# After one of these, git update-index only sets a flag on (or drops) the
-# paths that follow: their content is not staged.
-UI_MARK = set(
-    [
-        "assume-unchanged",
-        "no-assume-unchanged",
-        "skip-worktree",
-        "no-skip-worktree",
-        "fsmonitor-valid",
-        "no-fsmonitor-valid",
-        "force-remove",
-    ]
-)
 
 # git config's subcommands (git 2.46 and later), and its long options in the
 # order a prefix of one is read as.

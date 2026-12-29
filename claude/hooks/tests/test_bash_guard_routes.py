@@ -261,6 +261,8 @@ PARSED = [
     ("git commit -m x \\\n  --no-verify", "git.no-verify"),
     ("git $(echo push) origin main", "parse.unparsable"),
     ("git $sub origin main", "parse.unparsable"),
+    ("git send-pack origin HEAD:refs/heads/main", "git.push-remote"),
+    ("git http-push https://example.com/r.git main", "git.push-remote"),
 ]
 
 # Comments, quotes, set -k, arithmetic and default assignments, aliases, brace
