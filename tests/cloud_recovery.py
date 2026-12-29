@@ -207,6 +207,32 @@ git config --global core.hooksPath "$HOME/.claude/git-hooks"
         self.assertIn(str(saved), out)
         self.assertEqual((saved / "large").read_bytes(), partial)
 
+    def test_exiting_git(self):
+        # An exiting process is unreadable until the kernel has removed it.
+        site = Path(self.env["HOME"]) / "site"
+        site.mkdir()
+        self.env["PYTHONPATH"] = str(site)
+        git = subprocess.Popen(
+            [self.env["REAL"], "cat-file", "--batch"],
+            cwd=self.src,
+            stdin=subprocess.PIPE,
+        )
+        self.addCleanup(git.communicate)
+        hook = """import pathlib
+real, left = pathlib.Path.readlink, [%d]
+def readlink(path):
+    if str(path) == "/proc/%d/cwd" and left[0]:
+        left[0] -= 1
+        raise PermissionError(13, "Permission denied", str(path))
+    return real(path)
+pathlib.Path.readlink = readlink
+"""
+        self.setup_run(stop="shape/2", killed=True)
+        (site / "sitecustomize.py").write_text(hook % (10**9, git.pid))
+        self.assertIn("cannot verify interrupted checkout", self.setup_run())
+        (site / "sitecustomize.py").write_text(hook % (2, git.pid))
+        self.check_repair()
+
     def test_retry(self):
         self.setup_run("published", killed=True)
         for name in ("HEAD", "refs/heads/next"):

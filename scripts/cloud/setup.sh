@@ -210,6 +210,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import time
 
 root = Path(sys.argv[1]).resolve()
 os.chdir(root)
@@ -302,22 +303,36 @@ if record:
 stale = {p: p.lstat() for p in locks if os.path.lexists(p)}
 if not Path("/proc/self/fd").is_dir():
     refuse("cannot check for active git processes")
+
+def uses_checkout(process):
+    name = (process / "comm").read_text().strip()
+    if name != "git" and not name.startswith("git-"):
+        return False
+    cwd = (process / "cwd").readlink()
+    args = (process / "cmdline").read_bytes().split(b"\0")
+    env = (process / "environ").read_bytes().split(b"\0")
+    paths = [os.fsdecode(arg) for arg in args[1:] if arg and not arg.startswith(b"-")]
+    paths.extend(os.fsdecode(item.split(b"=", 1)[1]) for item in env
+                 if item.startswith((b"GIT_DIR=", b"GIT_WORK_TREE=")))
+    return (inside(cwd) or any(inside((cwd / path).resolve()) for path in paths)
+            or any(inside(fd.readlink()) for fd in (process / "fd").iterdir()))
+
+# An exiting process is unreadable for a moment. One that stays unreadable
+# belongs to someone else, so the repair must not go on.
+deadline = time.monotonic() + 2
 for process in Path("/proc").glob("[0-9]*"):
-    try:
-        name = (process / "comm").read_text().strip()
-        if name != "git" and not name.startswith("git-"):
+    while True:
+        try:
+            if uses_checkout(process):
+                refuse("another git process is active")
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
             continue
-        cwd = (process / "cwd").readlink()
-        args = (process / "cmdline").read_bytes().split(b"\0")
-        env = (process / "environ").read_bytes().split(b"\0")
-        paths = [os.fsdecode(arg) for arg in args[1:] if arg and not arg.startswith(b"-")]
-        paths.extend(os.fsdecode(item.split(b"=", 1)[1]) for item in env
-                     if item.startswith((b"GIT_DIR=", b"GIT_WORK_TREE=")))
-        if (inside(cwd) or any(inside((cwd / path).resolve()) for path in paths)
-                or any(inside(fd.readlink()) for fd in (process / "fd").iterdir())):
-            refuse("another git process is active")
-    except (FileNotFoundError, ProcessLookupError):
-        continue
+        break
 
 if not record:
     # An interrupted first clone has its own validation below.
@@ -544,7 +559,7 @@ main() {
 
   STEP="write the log"
   error="$(mkdir -p "${LOG%/*}" "${KIT_DIR%/*}" 2>&1)" ||
-    fail "${error:-cannot write below ${HOME}/.local}"
+    fail "cannot write below ${HOME}/.local${error:+: ${error}}"
 
   STEP="read the version"
   REF="${1:-${PIPELINEKIT_REF:-${DEFAULT_REF}}}"
