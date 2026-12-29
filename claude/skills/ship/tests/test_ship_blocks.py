@@ -20,3 +20,11 @@ def check(body, accepted, reason=""):
 def test_inline(span):
     check(f"See {span} here.\n\n{LABEL}", True)
     check(f"{span} here.\n\n{LABEL}", True)
+
+
+def test_list_fence():
+    check(f"- ```sh\n  code\n```\n\n{LABEL}", False, "code fence")
+
+
+def test_uncertain_list_indent():
+    check(f"- ```\ncode\n\n  {LABEL}", False, "ambiguous indentation")
