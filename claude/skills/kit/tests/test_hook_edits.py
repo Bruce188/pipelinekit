@@ -1,5 +1,6 @@
 """Compare rewritten hooks with what sh actually starts."""
 
+import os
 import random
 import shlex
 import subprocess
@@ -7,10 +8,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_core as core  # noqa: E402
 import check_runs  # noqa: E402
+from check_fixtures import path_with, path_without  # noqa: E402
 
 
 class Edits(unittest.TestCase):
@@ -79,6 +82,10 @@ class Edits(unittest.TestCase):
         self.assertEqual(self.report([other, edited])[0]["fix"], core.KEPT_ARGS_FIX)
 
     def test_wrappers(self):
+        path = path_with(self.root / "bin", "timeout")
+        patched = mock.patch.dict(os.environ, PATH=path)
+        patched.start()
+        self.addCleanup(patched.stop)
         for form, expected in [
             ("true && %s", "runs"),
             ("{ %s; }", "runs"),
@@ -95,6 +102,28 @@ class Edits(unittest.TestCase):
             entry = {"command": form % self.command, "type": "command"}
             actual = check_runs.runs(entry, str(self.script), ["git", "git"])
             self.assertEqual(actual, expected, form)
+
+    def test_missing_wrapper_is_read_but_never_runs(self):
+        read = {
+            "timeout": ["timeout 5 %s", "env timeout 5 %s", "bash -c 'timeout 5 %s'"],
+            "nohup": ["nohup %s", "timeout 5 nohup %s"],
+            "env": ["env A=1 %s", "exec env %s"],
+        }
+        unread = ["timeout --bad 5 %s", "timeout 5 echo %s", "no-such-wrapper %s"]
+        for missing, forms in read.items():
+            path = path_without(self.root / missing, missing)
+            with mock.patch.dict(os.environ, PATH=path):
+                for form in forms:
+                    entry = {"command": form % self.command, "type": "command"}
+                    call = check_runs.invocation(entry)
+                    self.assertEqual(call.script, str(self.script), form)
+                    self.assertEqual(call.args, ("git", "git"), form)
+                    self.assertFalse(call.runs, form)
+                    runs = check_runs.runs(entry, str(self.script), ["git", "git"])
+                    self.assertEqual(runs, "", form)
+                for form in unread:
+                    entry = {"command": form % self.command, "type": "command"}
+                    self.assertIsNone(check_runs.invocation(entry), form)
 
     def test_switches(self):
         for suffix in ("SESSION_CHECK", "OPEN_WORK", "GARDEN", "LOG"):

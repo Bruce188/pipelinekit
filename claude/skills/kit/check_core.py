@@ -147,7 +147,7 @@ def check_settings(c: Check) -> None:
                                 "install",
                                 "warn",
                                 f"settings.json: a hook under {where} "
-                                "cannot enter its working directory",
+                                "cannot start: a folder or program it needs is missing",
                                 fix=REPAIR_FIX,
                             )
                     elif not call and any(
