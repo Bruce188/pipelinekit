@@ -192,7 +192,10 @@ def on_base(repo, base, made, tip):
     rc = repo.try_git("merge-base", "--is-ancestor", made, tip)[0]
     if rc == 0:
         return True
-    if repo.try_git("rev-parse", "--is-shallow-repository")[:2] != (0, "false"):
+    status, shallow, _ = repo.try_git("rev-parse", "--is-shallow-repository")
+    if not status and shallow == "true":
+        raise Failed("this clone is shallow. Run git fetch --unshallow")
+    if status or shallow != "false":
         raise Failed(f"cannot verify the history of {base}")
     if rc == 1:
         return False

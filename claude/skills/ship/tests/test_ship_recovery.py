@@ -125,3 +125,16 @@ def test_rewound_base(sb, monkeypatch):
         lock.repo.remote = "missing"
         with pytest.raises(Failed):
             lock.check_owner("8", -300)
+
+
+def test_merge_beyond_shallow_boundary(sb, monkeypatch, tmp_path):
+    made = sb.git("rev-parse", "main")
+    sb.git("push", "origin", "HEAD:main")
+    shallow = tmp_path / "shallow"
+    sb.git("clone", "--depth=1", (tmp_path / "origin.git").as_uri(), str(shallow))
+    monkeypatch.chdir(shallow)
+    lock = owner_lock(monkeypatch, sb.head(), made)
+    with pytest.raises(Failed, match="shallow.*git fetch --unshallow"):
+        lock.check_owner("8", -300)
+    sb.git("fetch", "--unshallow", cwd=shallow)
+    lock.check_owner("8", 599)
