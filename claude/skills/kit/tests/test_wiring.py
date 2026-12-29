@@ -206,7 +206,7 @@ def guard_group(data):
     return next(
         g["hooks"]
         for g in data["hooks"]["PreToolUse"]
-        if any(h.get("args") == ["git", "git"] for h in g["hooks"])
+        if any(h["command"].endswith("/bash-guard.py") for h in g["hooks"])
     )
 
 
@@ -223,7 +223,7 @@ def test_timeout_still_runs(kit):
         for groups in data["hooks"].values():
             for group in groups:
                 for h in group["hooks"]:
-                    if h.get("args") == ["git", "git"] or h["command"].endswith(
+                    if h["command"].endswith("/bash-guard.py") or h["command"].endswith(
                         "session-check.py"
                     ):
                         h.update(wrapped(h, "timeout 5 {}"))
@@ -247,7 +247,8 @@ def test_prompt_is_not_a_second_run(kit):
         hooks = guard_group(data)
         hooks.append(
             dict(
-                next(h for h in hooks if h.get("args") == ["git", "git"]), type="prompt"
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")),
+                type="prompt",
             )
         )
 
@@ -260,7 +261,9 @@ def test_equivalent_duplicate(kit, form):
     def edit(data):
         hooks = guard_group(data)
         hooks.append(
-            wrapped(next(h for h in hooks if h.get("args") == ["git", "git"]), form)
+            wrapped(
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")), form
+            )
         )
 
     edit_json(kit, "settings.json", edit)
@@ -276,7 +279,7 @@ def test_repair_replaces_wrapper(kit, form):
 
     def edit(data):
         hooks = guard_group(data)
-        h = next(h for h in hooks if h.get("args") == ["git", "git"])
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
         hooks[hooks.index(h)] = wrapped(h, form)
 
     edit_json(kit, "settings.json", edit)
@@ -359,7 +362,7 @@ def test_blocked_leftover_is_reported(kit):
         hooks = guard_group(data)
         hooks.append(
             wrapped(
-                next(h for h in hooks if h.get("args") == ["git", "git"]),
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")),
                 "cd /nonexistent && {}",
             )
         )
@@ -372,7 +375,7 @@ def test_blocked_leftover_is_reported(kit):
 def test_missing_type_does_not_count_as_another_run(kit):
     def edit(data):
         hooks = guard_group(data)
-        copy = next(h for h in hooks if h.get("args") == ["git", "git"]).copy()
+        copy = next(h for h in hooks if h["command"].endswith("/bash-guard.py")).copy()
         del copy["type"]
         hooks.append(copy)
 
