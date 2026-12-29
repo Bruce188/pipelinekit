@@ -19,6 +19,25 @@ PUT = "gh api -X PUT repos/o/r/pulls/7/merge"
 MUTATION = 'mutation {{ {}(input: {{pullRequestId: "x"}}) {{ clientMutationId }} }}'
 
 BLOCKED = [
+    ("gh pr --repo o/r -- merge 7", MERGE),
+    ("gh alias set m 'pr -- merge 7'", MERGE),
+    ("php -r 'system(\"gh pr merge 7\");'", MERGE),
+    ("lua -e 'os.execute(\"gh pr merge 7\")'", MERGE),
+    ("trap 'gh pr merge 7' EXIT", MERGE),
+    ("parallel 'gh pr merge {}' ::: 7", MERGE),
+    ("GH_CONFIG_DIR=alternate gh pm 7", UNPARSABLE),
+    ("env GH_CONFIG_DIR=alternate gh pm 7", UNPARSABLE),
+    ("curl -K options.txt", UNPARSABLE),
+    ("curl --config=options.txt", UNPARSABLE),
+    ("curl -sKoptions.txt", UNPARSABLE),
+    ("curl -XPUT https://api.github.com/repos/o/r/pulls/7/./merge", FETCH),
+    ("wget https://api.github.com/repos/o/r/pulls/7/x/../merge", FETCH),
+    (
+        "curl https://api.github.com/graphql -d "
+        r"""'{"query":"mutation{m\u0065rgePullRequest}"}'""",
+        FETCH,
+    ),
+    ("printf 'gh pr m%sge 7' er > f; . f", MERGE),
     # gh pr merge in every form
     ("gh pr merge", MERGE),
     ("gh pr merge 7", MERGE),
@@ -172,6 +191,25 @@ BLOCKED += [
 ]
 
 ALLOWED = [
+    """gh alias set mq 'pr list --search "-label:merge-queue"'""",
+    "gh pr --repo o/r -- view 7",
+    "php -r 'echo 42;'",
+    "lua -e 'print(42)'",
+    "trap 'echo done' EXIT",
+    "parallel 'gh pr view {}' ::: 7",
+    "GH_CONFIG_DIR=alternate gh pr view 7",
+    "echo GH_CONFIG_DIR=alternate; gh pm 7",
+    "curl -H 'X-Key: K' https://example.org",
+    "curl https://example.org/a/../merge-notes",
+    "curl https://api.github.com/graphql -d "
+    r"""'{"query":"query{v\u0069ewer{login}}"}'""",
+    "printf 'echo %s' ok > f; . f",
+    "printf 'gh pr m%sge' er > notes; echo ok > f; . f",
+    "cat 3<<< 'notes'; cat <<< 'gh pr merge 7' | bash <<< 'echo ok'",
+    "cat <<< 'gh pr merge 7' | bash <<< 'echo ok'",
+    "cat <<< \"$USER\"; bash <<< 'echo ok'",
+    "bash <<< 'echo ok'; cat <<EOF\ngh pr merge 7 $USER\nEOF",
+    "cat <<EOF\n$USER\nEOF\nbash <<'END'\necho ok\nEND",
     "gh pr view 7",
     "gh pr view 7 --json mergeable,mergeStateStatus,mergedAt",
     "gh pr list --search 'is:merged merge'",
@@ -191,6 +229,7 @@ ALLOWED = [
     "{ pullRequest(number: 7) { mergeable merged } } }'",
     "gh alias set co 'pr checkout'",
     "gh alias set st 'pr view --json mergeable,mergedAt'",
+    "gh alias set find 'issue list --search merge'",
     "gh alias set mine 'pr list --author @me'",
     "gh alias set issues 'api repos/{owner}/{repo}/issues'",
     "gh alias set --shell co2 'gh pr checkout $1'",
@@ -211,6 +250,7 @@ ALLOWED = [
 # Group merge runs for every Bash command, so commands no rule looked at
 # before must pass: names known only at run time, globs, sourced files.
 EVERYDAY = [
+    "$EDITOR docs/merge-notes.md",
     "$EDITOR notes.txt",
     '"$VIRTUAL_ENV/bin/python" -m pytest',
     "${PYTHON:-python3} -m pytest -q",
@@ -314,6 +354,8 @@ def test_an_alias_set_earlier_that_merges_is_refused(tmp_path):
 # A shell or interpreter that reads its code from stdin or <(...): the
 # guard cannot split that code, so it reads the command's text.
 FED = [
+    "echo 'gh pr merge 7' | python3 3<<< 'notes'",
+    "cat <<< 'ok'; bash <<< 'gh pr merge 7'",
     "bash <<'EOF'\ngh pr merge 7 --squash\nEOF",
     "echo 'gh pr merge 7' | bash",
     "bash -s <<< 'gh pr merge 7'",
@@ -331,6 +373,8 @@ FED = [
 ]
 # Code fed to a shell that is made at run time: the guard cannot read it.
 FED_MADE = [
+    "cat <<EOF | bash\n$CODE\nEOF",
+    'bash <<< "$CODE"',
     "bash <<< \"$(printf 'gh pr m%sge 7' er)\"",
     "echo Z2ggcHIgbWVyZ2UgNw== | base64 -d | bash",
     "bash <<EOF\n$(printf x)\nEOF",
@@ -423,3 +467,19 @@ def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):
         p = guard(cmd, ["merge"], tmp_path, env)
         assert p.returncode == 2 and "[parse.unparsable]" in p.stderr, p.stderr
     assert guard("${GH:-gh} issue list", ["merge"], tmp_path, env).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [None, b"\xff", b"x" * ((1 << 20) + 1)],
+    ids=["directory", "invalid", "large"],
+)
+def test_unreadable_alias_config_is_refused(tmp_path, data):
+    config = tmp_path / "config.yml"
+    if data is None:
+        config.mkdir()
+    else:
+        config.write_bytes(data)
+    p = guard("gh pm 7", ["merge"], tmp_path)
+    assert p.returncode == 2 and "config.yml" in p.stderr
+    assert verdict("echo gh pm 7", ["merge"], tmp_path) == "allow"

@@ -52,6 +52,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: shellwords.py",
+        "[pass] hook helper: guardcore.py",
         "[pass] hook helper: shellrun.py",
         "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
@@ -332,9 +333,9 @@ def test_a_size_refusal_without_its_rule_id_fails(kit):
 
 
 def guard_pre_commit(kit, body: str) -> None:
-    """Swap the pre_commit() of the installed bash-guard.py for `body`; its
+    """Swap the pre_commit() of the installed guardcore.py for `body`; its
     other checks stay as they are."""
-    path = kit["home"] / "hooks" / "bash-guard.py"
+    path = kit["home"] / "hooks" / "guardcore.py"
     main = '\nif __name__ == "__main__":'
     text = path.read_text()
     assert main in text

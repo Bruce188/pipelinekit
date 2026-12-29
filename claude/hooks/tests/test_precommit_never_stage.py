@@ -99,7 +99,7 @@ def copied_kit(tmp_path: Path) -> Path:
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
     names = ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py")
-    for name in (*names, "shellrun.py"):
+    for name in (*names, "guardcore.py", "shellrun.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 

@@ -497,11 +497,22 @@ def test_a_log_that_cannot_be_written_changes_nothing(env, tmp_path):
     assert p.returncode == 2 and not (tmp_path / "s").exists()
 
 
+def test_quick_look_needs_no_helpers(env, tmp_path):
+    entry = tmp_path / GUARD.name
+    shutil.copy(GUARD, entry)
+    for args in ((), ("merge",)):
+        p = raw(env, "ls -la", tmp_path, args=args, guard=entry)
+        assert p.returncode == 0 and not p.stdout
+        p = raw(env, "gh pr merge 7", tmp_path, args=args, guard=entry)
+        assert p.returncode == 2 and "guardcore" in p.stderr
+
+
 def test_guard_works_without_the_log_helper(env, tmp_path):
     alone = tmp_path / "hooks"
     alone.mkdir()
     shutil.copy(GUARD, alone / "bash-guard.py")
     shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
+    shutil.copy(HOOKS / "guardcore.py", alone)
     shutil.copy(HOOKS / "shellrun.py", alone / "shellrun.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
@@ -516,7 +527,13 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "shellrun.py", "shellwords.py"):
+    for name in (
+        "bash-guard.py",
+        "kitlog.py",
+        "guardcore.py",
+        "shellrun.py",
+        "shellwords.py",
+    ):
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
@@ -524,6 +541,7 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     assert p.returncode == 2 and len(logged(tmp_path / "s")) == 1
     assert sorted(f.name for f in hooks.iterdir()) == [
         "bash-guard.py",
+        "guardcore.py",
         "kitlog.py",
         "shellrun.py",
         "shellwords.py",
@@ -533,7 +551,13 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
 def guard_rules():
     """(line, rule) for every `raise Block(...)` / `raise Ask(...)` in the guard."""
     found = []
-    names = ("bash-guard.py", "ghguard.py", "mergeguard.py", "gitconfigguard.py")
+    names = (
+        "bash-guard.py",
+        "guardcore.py",
+        "ghguard.py",
+        "mergeguard.py",
+        "gitconfigguard.py",
+    )
     text = "\n".join((HOOKS / n).read_text() for n in names)
     for node in ast.walk(ast.parse(text)):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)):
@@ -551,7 +575,7 @@ def guard_rules():
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
     text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
-    text += GUARD.read_text()  # `bash-guard.py pre-commit`, run by pre-commit
+    text += GUARD.read_text() + (HOOKS / "guardcore.py").read_text()
     text += (HOOKS / "pr_merge_guard.py").read_text()  # run by pre-push
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
 
