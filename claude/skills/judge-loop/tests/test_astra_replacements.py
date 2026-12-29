@@ -137,7 +137,7 @@ def test_ordinary_directory(box, kind):  # noqa: F811
     script = replace("conf", kind)
     if around:
         script = (
-            'import subprocess\n'
+            "import subprocess\n"
             'subprocess.run(["git", "init", "-q", "conf"], check=True)\n'
             'write("conf/a", "payload")'
         )
@@ -174,7 +174,7 @@ def test_closed_source(box):  # noqa: F811
 def switch(name, kind):
     if kind == "around":
         return (
-            'import subprocess\n'
+            "import subprocess\n"
             f'subprocess.run(["git","init","-q","{name}"],check=True)\n'
             f'write("{name}/child","payload")\n'
         )
