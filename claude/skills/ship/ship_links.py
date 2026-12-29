@@ -48,10 +48,9 @@ ISSUE_NUMBER = r"(?P<n>\d{1,9})(?![\w-])"
 ISSUE = "#" + ISSUE_NUMBER
 # `Closes #4` and the issues listed after it, which GitHub does not close:
 # `Closes #4, #5` and `Fixes #4 and #5` close #4 alone.
+KEYWORD = r"(?<![\w-])(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
 CLOSING = re.compile(
-    r"(?<![\w-])(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
-    + ISSUE
-    + r"(?P<more>(?:[ \t]*(?:,|&|\band\b)[ \t]*#\d{1,9}(?![\w-]))*)",
+    KEYWORD + ISSUE + r"(?P<more>(?:[ \t]*(?:,|&|\band\b)[ \t]*#\d{1,9}(?![\w-]))*)",
     re.I,
 )
 # Any word right before an issue, to find a keyword that is misspelt.
@@ -149,16 +148,18 @@ def named(body):
 
 def wanted(head, body):
     """(issues, how, part): the issues a pull request is for, how its body names
-    them, and the branch's issue when the body says it does only part of it."""
+    them, and the issue this pull request does only part of."""
     how, part, issues = named(body), None, []
     m = BRANCH_ISSUE.match(head or "")
+    parts = [int(p["n"]) for p in PART.finditer(prose(body))]
     if m:
         n = int(m.group(1))
-        parts = {int(p["n"]) for p in PART.finditer(prose(body))}
         if n not in how and n in parts:
             part = n
         else:
             issues.append(n)
+    else:
+        part = next((n for n in parts if n not in how), None)
     issues += [n for n in how if n not in issues]
     return issues, how, part
 
@@ -175,24 +176,65 @@ def login_of(pr):
     return clean(login) if isinstance(login, str) else ""
 
 
+def issue_repository(item):
+    where = item.get("repository")
+    if isinstance(where, dict):
+        owner, name = where.get("owner"), where.get("name")
+        login = owner.get("login") if isinstance(owner, dict) else None
+        if isinstance(login, str) and isinstance(name, str):
+            return f"{login}/{name}".lower()
+    return ""
+
+
 def github_closes(data, name_with_owner):
     """The issues of this repository GitHub will close, as numbers."""
     out = []
-    for item in data.get("closingIssuesReferences") or []:
+    refs = data.get("closingIssuesReferences")
+    if not isinstance(refs, list):
+        return out
+    for item in refs:
         if not isinstance(item, dict):
             continue
         n = item.get("number")
-        where = item.get("repository")
-        where = where if isinstance(where, dict) else {}
-        owner = where.get("owner")
-        owner = owner.get("login") if isinstance(owner, dict) else None
-        owner = owner if isinstance(owner, str) else ""
-        name = where.get("name") if isinstance(where.get("name"), str) else ""
-        full = f"{owner}/{name}" if owner else ""
-        here = not full or full.lower() == name_with_owner.lower()
-        if type(n) is int and here and n not in out:
+        local = issue_repository(item) in ("", name_with_owner.lower())
+        if type(n) is int and local and n not in out:
             out.append(n)
     return out
+
+
+def closing_issues(data, here):
+    """All (repository, number) pairs to test, or None for an unreadable list.
+    An empty repository means the current one.
+    """
+    refs = data.get("closingIssuesReferences")
+    if not isinstance(refs, list):
+        return None
+    issues = set()
+    repo = r"[\w-]+/[\w.-]+"
+    for item in refs:
+        if not isinstance(item, dict) or type(item.get("number")) is not int:
+            return None
+        if item["number"] <= 0:
+            return None
+        name = issue_repository(item)
+        if "repository" in item and not re.fullmatch(repo, name):
+            return None
+        issues.add((name, item["number"]))
+
+    host = re.escape(os.environ.get("GH_HOST") or "github.com")
+    reference = re.compile(
+        KEYWORD
+        + rf"(?:(?P<short>{repo})?#|https://{host}/(?P<url>{repo})/issues/)"
+        + ISSUE_NUMBER,
+        re.I,
+    )
+    for m in reference.finditer(prose(data.get("body"))):
+        issues.add(((m["short"] or m["url"] or "").lower(), int(m["n"])))
+    return {("" if name == here.lower() else name, n) for name, n in issues}
+
+
+def clear_links_cache(repo):
+    repo.__dict__.pop("_links", None)
 
 
 def links(repo, number):
@@ -555,7 +597,7 @@ def after_merge(repo, pr):
     """
     number, base = pr.get("number"), pr.get("baseRefName") or ""
     head = pr.get("headRefName")
-    repo.__dict__.pop("_links", None)
+    clear_links_cache(repo)
     try:
         default = default_of(repo)
         data, error = links(repo, number)
