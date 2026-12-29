@@ -277,14 +277,14 @@ def secure(
         if path not in hooks and os.path.dirname(path) not in folders
     }
     if review:
-        shown, advice = advise(review, before, after, [*roots, local])
+        shown, advice = advise(review, before, after, [*roots, local], kept)
         details = reasons_of(shown, wt)
         lines.append(f"astra: hook folder left for review: {details}; {advice}")
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
     if hooks:
-        shown, advice = advise(hooks, before, after, [*roots, local])
+        shown, advice = advise(hooks, before, after, [*roots, local], kept)
         details = reasons_of(shown, wt)
         refusals.insert(
             0,
@@ -724,7 +724,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         rest = [p for p in rest if os.path.realpath(os.path.join(wt, p)) not in mine]
     if rest and (code != 0 or a.role == "planner"):  # no later run commits them
         emit(
-            "astra: left uncommitted for review, commit or discard them before "
+            "astra: left uncommitted for review, commit them or move them out before "
             f"the next run: {show_paths(rest)}"
         )
     row = {

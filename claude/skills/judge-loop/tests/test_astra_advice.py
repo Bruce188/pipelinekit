@@ -25,3 +25,25 @@ def test_closed_settings(box, folder):  # noqa: F811
         assert code == 5 and "chmod" in out and "remove" not in out, out
     finally:
         (box["wt"] / path).chmod(0o700)
+
+
+def live_hook(box):
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "scripts")
+    (wt / "scripts").mkdir()
+    hook = wt / "scripts/pre-push"
+    hook.write_text("#!/bin/sh\n")
+    hook.chmod(0o755)
+    git(wt, "add", "scripts")
+    git(wt, "commit", "-qm", "chore: install hook")
+
+
+def test_reading_a_helper_does_not_clear_it(box):  # noqa: F811
+    live_hook(box)
+    helper = box["wt"] / "scripts/a0"
+    code, out = build(box, FAKE_SCRIPT='write("scripts/a0", "work")')
+    assert code == 5 and helper.read_text() == "work"
+    again, message = run(box, "status")
+    assert again == 5 and "move each" in out and "move each" in message, out
+    helper.rename(box["tmp"] / "kept")
+    assert run(box, "status")[0] == 0
