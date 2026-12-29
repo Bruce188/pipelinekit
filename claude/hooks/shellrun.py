@@ -25,7 +25,13 @@ from shellwords import (  # noqa: E402
     ADDED,
     ASSIGN,
     BRACES,
+    CONFIG_LONG,
+    CONFIG_MODES,
+    CONFIG_SHORT,
+    CONFIG_VALUE,
     INTERP,
+    NAME_OPTION,
+    SETTERS,
     SHELLS,
     SU,
     UI_LONG,
@@ -37,6 +43,7 @@ from shellwords import (  # noqa: E402
     fill,
     joined,
     name_of,
+    names_set,
     pick,
     pipelines,
     reads_stdin_code,
@@ -53,6 +60,8 @@ SU_LONG = SU_VALUE.split() + ["login", "preserve-environment", "pty", "fast"]
 def su_command(argv: list[str]) -> str | None:
     """The command su or runuser runs, or None for a login shell."""
     pos: list[str] = []
+    command = None
+    shell = "sh"
     user, i = False, 1
     while i < len(argv):
         w = argv[i]
@@ -66,7 +75,9 @@ def su_command(argv: list[str]) -> str | None:
             if key in SU_VALUE.split() and not eq and i < len(argv):
                 val, i = argv[i], i + 1
             if key in ("command", "session-command"):
-                return val
+                command = val
+            if key == "shell":
+                shell = val
             user = user or key == "user"
         elif w.startswith("-") and len(w) > 1:
             for k, ch in enumerate(w[1:], 2):
@@ -75,12 +86,19 @@ def su_command(argv: list[str]) -> str | None:
                     if not val and i < len(argv):
                         val, i = argv[i], i + 1
                     if ch == "c":
-                        return val
+                        command = val
+                    if ch == "s":
+                        shell = val
                     user = user or ch == "u"
                     break
         else:
             pos.append(w)
-    return shlex.join(pos) if name_of(argv) == "runuser" and user and pos else None
+    if user and name_of(argv) == "runuser":
+        return rejoin(pos) if pos else None
+    if command is not None:
+        return command
+    # After the login name, su passes the remaining operands to the shell.
+    return shell_code([shell, *pos[2 if pos[:1] == ["-"] else 1 :]], "")
 
 
 # The options of script that take a value, by long name, and their letter.
@@ -99,31 +117,48 @@ FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 
 def script_command(args: list[str]) -> str | None:
     """The text script -c runs, or None. script takes its options anywhere."""
+    command = None
+    file_end = 0
     i = 0
     while i < len(args):
         w = args[i]
         i += 1
         if w == "--":
-            break
+            if command is not None:
+                return command
+            if len(args) == i + 1:
+                return args[i]
+            # util-linux puts the command after --, BSD may put the log first.
+            choices = [rejoin(args[i:])]
+            if not file_end and i + 1 < len(args):
+                choices.append(rejoin(args[i + 1 :]))
+            return joined(choices, "\n") or None
         if w.startswith("--"):
             key, eq, val = w[2:].partition("=")
             ch = SCRIPT_ARGS.get(pick(key, list(SCRIPT_ARGS)), "")
             if ch and not eq:
                 val, i = (args[i] if i < len(args) else ""), i + 1
             if ch == "c":
-                return val
+                command = val
         elif w.startswith("-") and len(w) > 1:
             for k, ch in enumerate(w[1:], 2):
-                if ch == "t":  # -t[file]: the rest is its file
+                if ch == "t":  # -t[file] on Linux, -t seconds on BSD
+                    if k == len(w) and i < len(args) and args[i].isdigit():
+                        i += 1
                     break
                 if ch in SCRIPT_ARGS.values():
                     val = w[k:]
                     if not val:
                         val, i = (args[i] if i < len(args) else ""), i + 1
                     if ch == "c":
-                        return val
+                        command = val
                     break
-    return None
+        elif not file_end:
+            file_end = i
+    # BSD script takes a filename followed by the command and its argv.
+    if command is None and file_end:
+        return rejoin(args[file_end:]) or None
+    return command
 
 
 def find_commands(args: list[str]) -> list[list[str]]:
@@ -169,7 +204,7 @@ def parallel_commands(args: list[str], fed: str) -> list[str]:
         if w == "--":
             break
         if w.startswith("--"):
-            takes = w[2:] in PARALLEL_LONG.split()
+            takes = bool(pick(w, PARALLEL_LONG.split()))
             sure = sure and (takes or "=" in w)
             adds = adds and w not in ("--pipe", "--spreadstdin", "--pipe-part")
         else:
@@ -216,9 +251,57 @@ def code_file(path: str, fed: str) -> str | None:
     return None
 
 
+def fish_code(args: list[str], fed: str) -> str | None:
+    """Fish runs every init-command and every command, including attached ones."""
+    commands = []
+    run = False
+    i = 0
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if w == "--":
+            break
+        if not w.startswith("-"):
+            i -= 1
+            break
+        if w.startswith("--"):
+            key, eq, val = w.partition("=")
+            opt = pick(
+                key,
+                [
+                    "command",
+                    "init-command",
+                    "debug",
+                    "debug-output",
+                    "features",
+                    "profile",
+                    "profile-startup",
+                ],
+            )
+            takes = bool(opt and not eq)
+        else:
+            m = re.search("[cCdDfop]", w)
+            if not m:
+                continue
+            opt, val = m[0], w[m.end() :]
+            takes = not val
+        if takes and i < len(args):
+            val, i = args[i], i + 1
+        if opt in ("command", "init-command", "c", "C"):
+            commands.append(val)
+            run = run or opt in ("command", "c")
+    if not run:
+        script = code_file(args[i], fed) if i < len(args) else fed
+        if script:
+            commands.append(script)
+    return joined(commands, "\n") or None
+
+
 def shell_code(argv: list[str], fed: str) -> str | None:
     """The code a shell runs: the text of -c, or what the line writes to its
     stdin when it names no script."""
+    if name_of(argv) == "fish":
+        return fish_code(argv[1:], fed)
     run = keyword = stdin = False
     word = None
     i = 1
@@ -230,15 +313,15 @@ def shell_code(argv: list[str], fed: str) -> str | None:
             break
         if w.startswith("--"):
             key, eq, val = w.partition("=")
-            if key == "--command" and name_of(argv) == "fish":
-                return val if eq else (argv[i] if i < len(argv) else None)
-            i += key in ("--rcfile", "--init-file") and not eq
+            i += key in ("--rcfile", "--init-file", "--emulate") and not eq
         elif w[:1] in "-+" and len(w) > 1:
-            for ch in w[1:]:
+            for k, ch in enumerate(w[1:], 2):
                 run = run or ch == "c"
                 stdin = stdin or ch == "s"
                 keyword = keyword or (ch == "k" and w[0] == "-")
-                if ch in "oO":
+                if ch == "o" or (ch == "O" and name_of(argv) == "bash"):
+                    if k < len(w) and name_of(argv) in ("zsh", "ksh"):
+                        break
                     keyword = keyword or argv[i : i + 1] == ["keyword"]
                     i += 1
         else:
@@ -524,3 +607,180 @@ def fed_code(argv: list[str]) -> bool:
 def via_xargs(seg: list[str], argv: list[str]) -> bool:
     """Does xargs run the command, giving it file names, not code?"""
     return any(os.path.basename(str(w)) == "xargs" for w in seg[: len(seg) - len(argv)])
+
+
+def split_words(text: str) -> list[str]:
+    """The words of a git alias."""
+    try:
+        return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
+    except ValueError as exc:
+        raise ParseError(f"could not parse the command ({exc})") from None
+
+
+def written(words: list[str], git: list[str] | None) -> list[str]:
+    """The texts of a segment that can end up in a file or name a variable:
+    its words, unless it runs git (`git`: its argv), and what it reads from
+    here-documents, unless that is git's own message (`git commit -F -`)."""
+    if not git:
+        return [*words.inputs, *words]
+    return [] if {"commit", "tag", "merge", "notes"} & set(git) else [*words.inputs]
+
+
+def env_split(text: str) -> list[str]:
+    """GNU env -S quoting, escapes and unsplit variable substitutions."""
+    from shellwords import ANSI_CHARS, Expands
+
+    words = []
+    word = quote = ""
+    started = False
+    at = -1
+    i = 0
+    while i <= len(text):
+        c = text[i : i + 1]
+        i += 1
+        if not quote and not started and c == "#":
+            break
+        if c and c in "'\"" and quote in ("", c):
+            quote = "" if quote else c
+            started = True
+            continue
+        if c == "\\" and i < len(text) and (quote != "'" or text[i] in "'\\"):
+            c = text[i]
+            i += 1
+            if c == "c":
+                i = len(text) + 1
+                c = ""
+            elif c == "_":
+                c = " " if quote else ""
+            else:
+                c = ANSI_CHARS.get(c, c)
+        elif c == "$" and quote != "'" and text[i : i + 1] == "{":
+            # Never read environment values into a refusal or the log.
+            if at < 0:
+                at = len(word)
+        elif not quote and c.isspace():
+            c = ""
+        if c:
+            word += c
+            started = True
+        elif started:
+            if at >= 0:
+                word = Expands(word)
+                word.at = at
+            words.append(fill(word, getattr(text, "repl", "")))
+            word, started, at = "", False, -1
+    if quote:
+        raise ParseError("unclosed quote in env -S")
+    return words
+
+
+# An arithmetic assignment, as in (( HOME = 1 )) or let.
+ARITH = re.compile(
+    r"(?<![\w$])([A-Za-z_]\w*)(?=(?:\[[^]]*\])?\s*"
+    r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--))|(?:\+\+|--)\s*([A-Za-z_]\w*)"
+)
+COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
+DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
+
+
+def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
+    """Builtin targets, defaults and writes in arithmetic contexts, including
+    expressions stored in variables earlier on this line."""
+    argv = cmd.argv
+    name = name_of(argv)
+    out = names_set(argv) + list(cmd.sets)
+    expressions = []
+    integers = ctx.setdefault("integers", set())
+    if name in ("declare", "local", "typeset"):
+        for option in argv[1:]:
+            if option[:1] not in ("-", "+") or option == "--":
+                break
+            if "i" in option:
+                if option.startswith("-"):
+                    integers.update(out)
+                else:
+                    integers.difference_update(out)
+    if name in ("((", "let"):
+        expressions.extend(argv[1:])
+    if name == "[[":
+        for i, op in enumerate(argv):
+            if op in COMPARES:
+                expressions.extend(argv[i - 1 : i + 2])
+    targets = cmd.prefix.copy()
+    if name in SETTERS or name in NAME_OPTION:
+        targets += [w for w in argv[1:] if var_name(w) in out or w.startswith("-v")]
+    if name == "[[":
+        targets += [arg for i, arg in enumerate(argv) if argv[i - 1] == "-v"]
+    for w in targets:
+        if m := ASSIGN.match(w):
+            value = w[m.end() :]
+            if var_name(w) in integers:
+                expressions.append(value)
+            if value.startswith("("):
+                expressions.extend(re.findall(r"(?:^|\s)\[([^]]*)\]\+?=", value[1:]))
+        if sub := re.match(r"(?:-v)?\w+\[([^]]*)\]", w):
+            expressions.append(sub[1])
+    for w in words:
+        if runtime(w) < 0:
+            continue
+        out.extend(m[1] for m in DEFAULT_SET.finditer(w))
+        # Also evaluate here, before later commands can overwrite a reference.
+        for expr in re.finditer(r"\$\(\((.*?)\)\)|\$\[([^]]*)\]", w, re.S):
+            expressions.append(expr[1] or expr[2] or "")
+        for m in re.finditer(
+            r"\$\{[!#]?(?:\w+|[@*?#$!-])(\[[^]]*\])?(?::(?![-+=?])([^}]*))?", w
+        ):
+            expressions.extend(x for x in m.groups() if x)
+    seen = set()
+    while expressions:
+        expr = expressions.pop()
+        out.extend(m[1] or m[2] for m in ARITH.finditer(expr))
+        for ref in re.findall(r"\b[A-Za-z_]\w*", expr):
+            if ref not in seen and ref in ctx["vars"]:
+                seen.add(ref)
+                expressions.append(ctx["vars"][ref])
+    return out
+
+
+def config_args(args: list[str]) -> tuple[str, set[str], list[str]]:
+    mode = args[0] if args and args[0] in CONFIG_MODES else ""
+    opts: set[str] = {mode} if mode else set()
+    positional: list[str] = []
+    i = 1 if mode else 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            positional += args[i + 1 :]
+            break
+        if a.startswith("--"):
+            key, eq, _ = a.partition("=")
+            name = pick(key, CONFIG_LONG) or key[2:]
+            opts.add(name)
+            if name in CONFIG_VALUE and not eq:
+                i += 1
+        elif a.startswith("-") and len(a) > 1:
+            for j, ch in enumerate(a[1:]):
+                opts.add(CONFIG_SHORT.get(ch, ch))
+                if ch == "f":
+                    if j == len(a) - 2:
+                        i += 1
+                    break
+        else:  # git reads no option after the first word that is none
+            positional += args[i:]
+            break
+        i += 1
+    return mode, opts, positional
+
+
+# Git settings whose values are commands, including per-driver helpers.
+CONFIG_COMMAND = re.compile(
+    r"pager\..+|.+\.(?:editor|pager|askpass|.*command|gitproxy|fsmonitor|helper|"
+    r"external|textconv|driver|cmd|program|difffilter|recentobjectshook|"
+    r"uploadpack|receivepack|packobjectshook|update|process|clean|smudge)|"
+    r"(?:browser|difftool|mergetool|man)\..+\.path"
+)
+PUSH_SETTING = re.compile(
+    r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
+    r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
+)

@@ -9,6 +9,7 @@ from test_bash_guard_routes import env, git, make_repo, verdict
 
 __all__ = ["env"]  # the fixture
 
+OVERRIDE = "git.override-variable"
 PROTECTED = "git.push-protected"
 UNREADABLE = "parse.unparsable"
 
@@ -216,3 +217,335 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
     for path in (".env", "src/app.ts", "src", "id_rsa"):
         (repo / path).rmdir() if path == "src" else (repo / path).unlink()
     assert verdict(env, "git push origin *", cwd=repo) == UNREADABLE
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *(
+            f"{wrapper} {args} git commit --no-verify -m x"
+            for wrapper, opts, operand in [
+                ("timeout", "-vsKILL --kill-a=1", "5"),
+                ("flock", "-nw1 --conflict 2", "lock"),
+                ("chroot", "--users=0 --gro 0", "/"),
+                ("taskset", "-c", "0"),
+                ("chrt", "-oT1 --sched-p 2 -D3", "0"),
+            ]
+            for args in (f"{opts} -- {operand}", f"{opts} {operand} --")
+        ),
+        *(
+            f"{prefix} -- git commit --no-verify -m x"
+            for prefix in [
+                "sudo -nuuser -h host",
+                "doas -nu user",
+                "pkexec --user user",
+                "command -p",
+                "builtin command",
+                "nohup",
+                "time -pf fmt --out log",
+                "nice --adj 1",
+                "ionice -tc2 --classd 1",
+                "exec -la name",
+                "noglob",
+                "stdbuf -oL --inp 0 -e 0",
+                "env -va git --uns X",
+                "xargs --max-l 1 -I%",
+                "setsid -fw",
+                "unbuffer -p",
+                "watch -txn1 --equ 2",
+                "strace -fe trace=open --trace-fds 1 --summary-sort-by time"
+                " --syscall-limit 1",
+                "strace --summary --quiet --stack-trace --decode-pids comm",
+                "strace --decode-fds --quiet",
+                "strace -X raw -U time -O1 -S time -I2 -s42 -P path",
+                "strace --argv0 g --const-print-style raw --trace open --kvm vcpu",
+                "strace --summary-col time --summary-sys 1 --stack-trace-f 5",
+                "ltrace -a1 -A2 -D1 -e open -F f -l libc -n2 -o log -s5 -u u -w1 -x f",
+                "ltrace --ali 1 --conf f --deb 1 --ind 2 --lib libc --out f --wh 1",
+                "sudo -A -C3 -D . -g g -p msg -R / -r role -T 5 -t type -u user",
+                "sudo --host h --prom msg --chdi . --gro g --command-t 5 --us user",
+                "env --argv0 g --chdir . --unset X --default-signal --block-signal",
+                "xargs -0ra file -d, -Eend -I% -L1 -n1 -P2 -s42",
+                "xargs --arg-file f --delim , --max-a 1 --max-p 2 --max-c 42",
+                "xargs --process-slot-var SLOT --replace=%",
+                "watch --exec --interval 1 --equexit 2",
+                "ltrace -fe open --library libc -s32",
+            ]
+        ),
+        "env -- - X=1 git push origin main",
+        "env -S '-- - X=1 git push origin main'",
+        "flock -- lock -c 'git push origin main'",
+        "env --spl='git\\_push\\_origin\\_main'",
+        "env -iS'git push origin main\\cignored'",
+        "env -S 'git${UNSET_TEST_VAR} push origin main'",
+        r"""env -S 'sh -c "git\_push\_origin\_main"'""",
+        *(
+            rf"env -S 'X={e} git push origin main'"
+            for e in [r"\f", r"\n", r"\r", r"\t", r"\v", r"\#", r"\$", r"\"", r"\\"]
+        ),
+        r"""env -S "X=\' git push origin main" """,
+    ],
+)
+def test_wrapper_options(env, line):
+    assert verdict(env, line) in {
+        "git.no-verify",
+        PROTECTED,
+        UNREADABLE,
+        "git.config-environment",
+    }
+
+
+def test_env_split_comment(env):
+    assert verdict(env, "env -S 'git status # --no-verify'") == "allow"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *(
+            f"{runner} {args} 'git push origin main'"
+            for runner in ("su", "runuser")
+            for args in (
+                "root -- -c",
+                "-- root -c",
+                "- root -- -xc --",
+                "root -c true -c",
+                "-ps/bin/sh root --session-c",
+                "root --com",
+                "-g0 -G 0 -wX -lc",
+            )
+        ),
+        "runuser --us=root -- git push origin main",
+        "script log -qec 'git push origin main'",
+        "script -c true --com='git push origin main'",
+        "script -- git push origin main",
+        "fish -c true -c'git push origin main'",
+        "fish --comm='git push origin main'",
+        "fish -C 'git push origin main' -c true",
+        "su -s /bin/fish root -- -c'git push origin main'",
+        "zsh --emulate sh -c 'git push origin main'",
+        "zsh -opipefail -c 'git push origin main'",
+        "bash -c -c 'git push origin main'",
+        "fish -P -c 'git push origin main'",
+        "fish -o log -p profile -d debug -fcmd -c 'git push origin main'",
+        "script -qt 2 log git push origin main",
+        "script -- log git push origin main",
+        "fish --debug-output log --features x -lc'git push origin main'",
+        "fish --init-com='git push origin main' --command=true",
+        "fish -- /dev/stdin <<< 'git push origin main'",
+        "script -q log git push origin main",
+        "script -q -- 'git push origin main'",
+        "script -aE auto -Ilog -O out -Ttime -m advanced -o2 -c'git push origin main'",
+        "script --log-i=log --ech auto --outp 2 --comm 'git push origin main'",
+        "runuser -u root -- bash -c 'git push origin main'",
+        "zsh -fc -- 'git push origin main'",
+        "ksh -c -- 'git push origin main'",
+        "dash -ec 'git push origin main'",
+        "bash --rcfile file -xc -- 'git push origin main'",
+        "eval -- git push origin main",
+        "trap -- 'git push origin main' EXIT",
+        "source -- /dev/stdin <<< 'git push origin main'",
+        ". -- /dev/stdin <<< 'git push origin main'",
+        "parallel --jo 2 -- ::: 'git push origin main'",
+        *(
+            f"find -- . -{op} git push origin main \\;"
+            for op in ("exec", "execdir", "ok", "okdir")
+        ),
+    ],
+)
+def test_runner_options(env, line):
+    assert verdict(env, line) in {PROTECTED, "git.config-environment", UNREADABLE}
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "a[EXPR]=2",
+        'echo "${a[EXPR]}"',
+        "unset 'a[EXPR]'",
+        "read -r 'a[EXPR]'",
+        "printf -v'a[EXPR]' %s y",
+        "[[ -v 'a[EXPR]' ]]",
+        "echo ${x:EXPR}",
+        'echo "${x:0:EXPR}"',
+        "(( EXPR ))",
+        "echo $(( EXPR ))",
+        "echo $[ EXPR ]",
+        "let 'EXPR'",
+        "for (( ; EXPR ; )); do break; done",
+        "declare -ix n=EXPR",
+        "declare -i n; n=EXPR",
+        *(f"[[ EXPR -{op} 1 ]]" for op in ("eq", "ne", "lt", "le", "ge", "gt")),
+        "x=EXPR; echo $((x))",
+        "x=EXPR; y=x; a[y]=2",
+        "a[ EXPR ]=2",
+        "(( a[EXPR]=3 ))",
+        "let 'a[EXPR]+=1'",
+        "a[b[EXPR]]=2",
+        "a=([EXPR]=2)",
+        "declare -a a=([EXPR]=2)",
+        "[[ 1 -eq 1 && 'EXPR' -eq 1 ]]",
+        "[[ 0 -eq 1 || -v 'a[EXPR]' ]]",
+        "echo ${@:EXPR}",
+        "echo ${a[@]:EXPR:1}",
+        "x=EXPR; echo $((x)); x=2",
+        "x=EXPR; declare -i n=x",
+        "x=EXPR; [[ 2 -gt x ]]",
+        "x=EXPR; unset 'arr[x]'",
+        "x=EXPR; echo ${y:1:x}",
+        "echo ${x: EXPR :1}",
+        "echo ${a[ EXPR ]}",
+    ],
+)
+def test_arithmetic_sites(env, expr):
+    for name in ("HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_COUNT", "ALLOW_MAIN_PUSH"):
+        rule = (
+            "git.override-variable"
+            if name.startswith("ALLOW")
+            else "git.config-environment"
+        )
+        assert (
+            verdict(env, expr.replace("EXPR", name + "=1") + "; git commit -m x")
+            == rule
+        )
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        *(
+            "HOME" + op + "2"
+            for op in [
+                "=",
+                "+=",
+                "-=",
+                "*=",
+                "/=",
+                "%=",
+                "<<=",
+                ">>=",
+                "&=",
+                "^=",
+                "|=",
+            ]
+        ),
+        "++HOME",
+        "--HOME",
+        "HOME++",
+        "HOME--",
+    ],
+)
+def test_arithmetic_operators(env, expr):
+    assert verdict(env, f"a[{expr}]=2; git status") == "git.config-environment"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "HOME=/tmp/h npm test",
+        "GIT_PAGER=cat git log -1",
+        "x=HOME=8; git status",
+        "echo 'a[HOME=1]'; git status",
+        "echo ${x:-HOME=1}; git status",
+        "((HOME==1)); git status",
+        "printf -v x %s 'a[HOME=1]'; git status",
+        "x='a[HOME=1]'; git status",
+        "[[ 'a[HOME=1]' == a ]]; git status",
+    ],
+)
+def test_plain_values(env, line):
+    assert verdict(env, line) == "allow"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "cat > e <<'E'\nexport ALLOW_MAIN_PUSH=1\nE",
+        "tee e <<-E\n\texport ALLOW_MAIN_PUSH=1\nE",
+        "cat > e <<< 'export ALLOW_MAIN_PUSH=1'",
+        "cat > e <<< ALLOW_MAIN_PUSH <<< other",
+        "while read x; do echo x; done <<< ALLOW_MAIN_PUSH",
+    ],
+)
+def test_override_in_input(env, body):
+    assert verdict(env, body) == "allow"
+    for reader in (". ./e", "source e", "bash e", "tee copy < e"):
+        assert (
+            verdict(env, f"{body}\n{reader}; git push origin feat")
+            == "git.override-variable"
+        )
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        ("git commit -F - <<'E'\ndocs: say {}\nE", "allow"),
+        ("git tag -a v1 -F - <<'E'\ndocs: say {}\nE", "allow"),
+        ("git commit -m \"$(cat <<'E'\ndocs: say {}\nE\n)\"", "allow"),
+        ('git commit -m "$(cat <<-E\n\tdocs: say {}\n\tE\n)"', "allow"),
+        ("cat <<'E'\n{}\nE\ngit status", "allow"),
+        (". <(cat <<'E'\nexport {}\nE\n); git push origin feat", OVERRIDE),
+        ("echo \"$(cat <<'E'\nexport {}\nE\n)\" > e; . ./e; git push", OVERRIDE),
+        ("eval \"$(cat <<'E'\nexport {}\nE\n)\"; git push origin feat", OVERRIDE),
+        ("cat <<'E' | tee e\nexport {}\nE\n. ./e; git push origin feat", OVERRIDE),
+        ("cat <<'E' >e\nexport {}\nE\n. ./e; git push origin feat", OVERRIDE),
+        ("{{ cat <<'E'\nexport {}\nE\n}} >e; . ./e; git push origin feat", OVERRIDE),
+        ("x=$(cat <<'E'\nexport {}\nE\n); $x; git push origin feat", OVERRIDE),
+    ],
+)
+def test_override_in_shown_text(env, line, want):
+    assert verdict(env, line.format("ALLOW_MAIN_PUSH=1")) == want
+
+
+@pytest.mark.parametrize(
+    "key,value,want",
+    [
+        ("remote.origin.push", "HEAD:main", PROTECTED),
+        ("remote.team.one.PUSH", "+HEAD:refs/heads/master", PROTECTED),
+        ("remote.origin.push", ":main", PROTECTED),
+        ("remote.origin.push", "refs/heads/*:refs/heads/*", "git.push-all"),
+        ("remote.origin.push", "HEAD:feat", "allow"),
+        ("remote.origin.mirror", "false", "allow"),
+        ("push.default", "simple", "allow"),
+        ("remote.origin.url", "elsewhere", "git.push-remote"),
+        ("remote.origin.pushurl", "elsewhere", "git.push-remote"),
+        ("remote.origin.mirror", "true", "git.push-all"),
+        ("url.ssh://host/.insteadOf", "origin", "git.push-remote"),
+        ("url.elsewhere.pushInsteadOf", "origin", "git.push-remote"),
+        ("branch.topic.pushRemote", "upstream", "git.push-remote"),
+        ("remote.pushDefault", "elsewhere", "git.push-remote"),
+        ("push.default", "matching", "git.push-all"),
+    ],
+)
+def test_configured_push(env, key, value, want):
+    for option in (
+        f"-c '{key}={value}'",
+        f"--config-env={key}=V",
+        f"--config-env {key}=V",
+    ):
+        assert verdict(env, f"V='{value}' git {option} push origin") == want
+    assert verdict(env, f"git -c '{key}={value}' status") == "allow"
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        (
+            "git config --add remote.origin.fetch "
+            "'+refs/pull/*/head:refs/remotes/origin/pr/*'",
+            "allow",
+        ),
+        ("git config core.excludesFile '*.x'", "allow"),
+        ('git config user.name "$NAME"', "allow"),
+        ("git config set user.name 'git push origin main'", "allow"),
+        ("git config core.editor 'git push origin main'", PROTECTED),
+        ("git -c remote.origin.push=HEAD:main -c alias.p=push p origin", PROTECTED),
+        ("git --config-env=remote.origin.push=UNKNOWN push origin", "git.push-all"),
+        ("git -c alias.p='-c push.default=matching push' p", "git.push-all"),
+        ("git config alias.p '-c push.default=matching push'; git p", "git.push-all"),
+        ("git -c push.default=$X push", "git.push-all"),
+        ("git -c remote.origin.mirror push", "git.push-all"),
+    ],
+)
+def test_config_data_and_commands(env, line, want):
+    assert verdict(env, line) == want

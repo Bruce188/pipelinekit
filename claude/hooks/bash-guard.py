@@ -102,17 +102,21 @@ from collections.abc import Callable, Iterator  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellrun import (  # noqa: E402
+    CONFIG_COMMAND,
     GIT_RUNS,
+    PUSH_SETTING,
     IndexPaths,
     add_words,
     aliases_set,
     fed_code,
     inner_command,
     keyword_mode,
+    names_changed,
     run_by_git,
     runs,
     via_xargs,
     with_args,
+    written,
 )
 from shellwords import (  # noqa: E402
     ADD_SAFE,
@@ -136,7 +140,6 @@ from shellwords import (  # noqa: E402
     expand,
     globbed_option,
     name_of,
-    names_changed,
     pick,
     pipelines,
     reads_stdin_code,
@@ -423,10 +426,10 @@ def check_setting(
         raise Block(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
-    key, value = gitconfigguard.read_setting(
-        how, setting, ctx["vars"], PROTECTED_BRANCHES, Block
-    )
-    if key.startswith("alias."):
+    key, value = gitconfigguard.read_setting(how, setting, ctx["vars"], Block)
+    if PUSH_SETTING.fullmatch(key):
+        ctx.setdefault("push_settings", []).append((key, value))
+    elif key.startswith("alias."):
         defs[key[6:]] = value
     check_config_value(key, value, cwd, ctx)
 
@@ -438,13 +441,14 @@ def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
         gitconfigguard.check_alias_def(
             value, cwd, ctx, deeper, check_setting, read_commit, Block
         )
-    else:
+    elif CONFIG_COMMAND.fullmatch(key):
         gitconfigguard.check_value(value, cwd, ctx, deeper, walk)
 
 
 def check_git(
     argv: list[str], cwd: str, ctx: dict, defs: dict[str, str] | None = None
 ) -> None:
+    ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
     defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = (argv[1] if len(argv) > 1 else ""), argv[2:], cwd
     if sub.startswith("-"):
@@ -501,6 +505,12 @@ def check_subcommand(
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
+        if settings := ctx.get("push_settings"):
+            import gitconfigguard
+
+            gitconfigguard.check_push_settings(
+                settings, gcwd, PROTECTED_BRANCHES, check_push, Block
+            )
         check_push(args, gcwd)
     elif sub in ("add", "stage"):
         check_add(args, gcwd, ctx)
@@ -986,7 +996,7 @@ def check_shell_env(
         if GIT_RUNS.fullmatch(var_name(w)):
             check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]
-    setters = names_changed(words, cmd)
+    setters = names_changed(words, cmd, ctx)
     aliases = aliases_set(assigned, ctx["aliases"])
     if any(not alias or re.search(r"[$`]", alias) for alias, _ in aliases) or (
         "BASH_ALIASES" in setters and name not in ("declare", "typeset", "unset")
@@ -1001,8 +1011,9 @@ def check_shell_env(
     isgit = not argv or runs(argv, {"git"}, cwd)
     hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
     step = ""
-    if gitrun and not (argv and isgit):
-        found = (m.group() for w in words if (m := OVERRIDE_NAME.search(w)))
+    if gitrun and (not hit or not isgit):
+        texts = written(words, argv if isgit else None)
+        found = (m.group() for w in texts if (m := OVERRIDE_NAME.search(w)))
         hit, step = hit or next(found, ""), OWN_STEP
     if hit:
         raise Block(

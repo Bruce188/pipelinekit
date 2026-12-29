@@ -10,22 +10,17 @@ import os
 import re
 from collections.abc import Callable
 
+from shellrun import config_args, split_words
 from shellwords import (
-    CONFIG_LONG,
-    CONFIG_MODES,
     CONFIG_READS,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
     CONFIG_WRITES,
     UNCLOSED,
     ParseError,
     joined,
-    pick,
     pipelines,
     rejoin,
     runtime,
     skips_hooks,
-    split_words,
 )
 
 GIT_GLOBAL_WITH_ARG = set(
@@ -91,11 +86,29 @@ def push_setting_is_risky(key: str, value: str, protected: set[str]) -> bool:
     return target.removeprefix("refs/heads/") in protected
 
 
+def check_push_settings(
+    settings: list, cwd: str, protected: set[str], check_push: Callable, Block: type
+) -> None:
+    """The `-c` settings of a `git push`: refuse one that makes it force,
+    mirror or reach main/master, or that sends it to another repository."""
+    for key, value in settings:
+        if key.endswith(".push") and value:
+            check_push(["origin", "--", str(value)], cwd)
+        if push_setting_is_risky(key, value, protected):
+            raise Block(f"git -c {key} may push main/master too", "git.push-all")
+        if not PUSH_ALL_KEY.fullmatch(key):
+            raise Block("git config overrides the push destination", "git.push-remote")
+
+
 def read_setting(
-    how: str, setting: str, variables: dict, protected: set[str], Block: type
+    how: str, setting: str, variables: dict, Block: type
 ) -> tuple[str, str]:
     """A `-c key=value` or `--config-env key=VAR` given to git."""
-    key, _, value = setting.partition("=")
+    key, _, value = (
+        setting.rpartition("=")
+        if how == "--config-env" and "=" in setting
+        else setting.partition("=")
+    )
     if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
         raise Block(
             "a git config setting named at run time cannot be checked",
@@ -113,8 +126,6 @@ def read_setting(
         )
     if by_name:
         value = variables.get(value, os.environ.get(value, ""))
-    if push_setting_is_risky(key, value, protected):
-        raise Block(f"git -c {key} may push main/master too", "git.push-all")
     return key, value
 
 
@@ -235,32 +246,7 @@ def read_config(
     args: list[str], protected: set[str], Block: type
 ) -> tuple[bool, tuple[str, str] | None]:
     """Whether a write is global or system-wide, and any key/value to check."""
-    mode = args[0] if args and args[0] in CONFIG_MODES else ""
-    opts: set[str] = {mode} if mode else set()
-    positional: list[str] = []
-    i = 1 if mode else 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            positional += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, CONFIG_LONG) or key[2:]
-            opts.add(name)
-            if name in CONFIG_VALUE and not eq:
-                i += 1
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:]):
-                opts.add(CONFIG_SHORT.get(ch, ch))
-                if ch == "f":
-                    if j == len(a) - 2:
-                        i += 1
-                    break
-        else:  # git reads no option after the first word that is none
-            positional += args[i:]
-            break
-        i += 1
+    mode, opts, positional = config_args(args)
     if opts & CONFIG_READS:
         return False, None
     if "edit" in opts:

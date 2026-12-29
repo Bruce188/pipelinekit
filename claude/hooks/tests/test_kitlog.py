@@ -446,3 +446,96 @@ def test_hostile_reason_finishes_promptly():
     for reason in ("a" * 4000, "a:" * 2000, "//" * 2000, "a/" * 2000):
         assert kitlog.without_credentials(reason) == reason
     assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize("permissions", [0o644, 0o444, 0o222, 0o700, 0o666])
+def test_private_modes_on_both_logs(state, permissions):
+    state.mkdir()
+    logs = [state / "events.jsonl", state / "events.jsonl.1"]
+    for log in logs:
+        log.touch()
+        log.chmod(permissions)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert all(mode(log) == 0o600 for log in logs)
+
+
+@pytest.mark.parametrize("kind", ["regular", "symlink", "hardlink", "foreign"])
+def test_rotated_log_in_mixed_directory(state, monkeypatch, kind):
+    state.mkdir()
+    state.chmod(0o755)
+    other = state / "notes"
+    other.write_text("unchanged")
+    other.chmod(0o644)
+    old = state / "events.jsonl.1"
+    if kind == "symlink":
+        old.symlink_to(other)
+    elif kind == "hardlink":
+        os.link(other, old)
+    else:
+        old.write_text("old")
+        old.chmod(0o644)
+    if kind == "foreign":
+        original = os.fstat
+
+        def stat_fd(fd):
+            st = original(fd)
+            if st.st_ino == old.stat().st_ino:
+                return os.stat_result((*st[:4], st.st_uid + 1, *st[5:]))
+            return st
+
+        monkeypatch.setattr(os, "fstat", stat_fd)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert mode(old) == (0o600 if kind == "regular" else 0o644)
+    if kind != "regular":
+        monkeypatch.setattr(kitlog, "MAX_BYTES", 1)
+        assert kitlog.log("bash-guard", "ask", "sql.destructive")
+        assert mode(old) == 0o644
+    assert mode(state) == 0o755 and mode(other) == 0o644
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://u:SECRET@h.example/o/r",
+        "https:/u:SECRET@h.example/r",
+        "//u:SECRET@h.example/r",
+        "u:SECRET@h.example:r",
+        "https://SECRET@h.example/r",
+        "https://u:pa SECRET/x@h.example/r",
+        "https://u:pa; SECRET@h.example/r",
+        "https://u:pa SECRET;@h.example/r",
+        "https://u:pa/ SECRET@h.example/r",
+        "https://h.example/r;tok='SECRET'",
+        'https://h.example/r;tok="SECRET"',
+        "https://h.example/r?tok='SECRET'",
+        "https://u:SECRET@h.example/r#SECRET",
+    ],
+)
+def test_embedded_credentials(url):
+    for before in "'\"([{<=,;/\x60":
+        for after in "'\")]}>=,;/\x60":
+            reason = f"origin={before}{url}{after}"
+            assert "SECRET" not in kitlog.without_credentials(reason), reason
+
+
+def test_redaction_leaves_quoted_prose():
+    text = "'https://host/path?tok=SECRET' failed, ask 'support'"
+    assert (
+        kitlog.without_credentials(text) == "'https://host/path' failed, ask 'support'"
+    )
+
+
+def test_quoted_url_through_hooks(state):
+    url = "https://u:SECRET@h.example"
+    cli(state, "bash-guard", "block", "git.push-remote", f"origin='{url}/o/r'")
+    cmd = f"""git add "url='{url}/.env" """
+    p = subprocess.run(
+        [str(HOOKS / "bash-guard.py")],
+        input=json.dumps({"tool_input": {"command": cmd}}),
+        text=True,
+        capture_output=True,
+        env=dict(os.environ, CLAUDE_HOME=str(HOOKS.parent)),
+    )
+    assert p.returncode == 2
+    assert len(events(state)) == 2
+    assert "SECRET" not in (state / "events.jsonl").read_text()

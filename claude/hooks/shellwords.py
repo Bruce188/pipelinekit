@@ -118,6 +118,7 @@ class Seg(list):
 
     fed = ""
     sets: tuple[str, ...] = ()
+    inputs: tuple[str, ...] = ()
 
 
 def runtime(word: str) -> int:
@@ -352,6 +353,34 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             subs.append(inner)
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
+        elif (
+            not dq
+            and c == "("
+            and out
+            and out[-1] == "="
+            and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
+            and (end := closing(cmd, i + 1)) < n
+        ):
+            subs += prepare(cmd[i + 1 : end])[1]
+            out.append(masked(cmd[i : end + 1]))
+            i = end + 1
+        elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
+            # Offsets and subscripts may contain blanks and shell operators.
+            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            out.append(DYN + masked(cmd[i : end + 1]))
+            i = end + 1
+        elif (
+            not dq
+            and c == "["
+            and out
+            and re.search(r"\w$", out[-1])
+            and (end := closing(cmd, i + 1, "[]")) < n
+            and cmd.startswith(("=", "+="), end + 1)
+            and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
+        ):
+            subs += prepare(cmd[i + 1 : end], here=True)[1]
+            out.append(masked(cmd[i : end + 1]))
+            i = end + 1
         elif c == "`":
             end = i + 1
             while end < n and cmd[end] != "`":
@@ -432,6 +461,10 @@ def braces(word: str, budget: list[int]) -> list[str]:
     return [word]
 
 
+# A here-document only shown, as in git commit -m "$(cat <<'EOF' ...)".
+CAT = re.compile(r"\s*cat\s*<<-?\s*['\"]?\w+['\"]?[ \t]*\n")
+
+
 def pipelines(cmd: str) -> list[list[list[str]]]:
     """Split a command line into pipelines of segments (argv lists). The
     commands inside substitutions and here-documents come back as extra
@@ -453,11 +486,21 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     for tok in toks:
         ops = bool(tok) and set(tok) <= PUNCT
         for t in OPERATORS.findall(tok) if ops else [tok]:
-            if ops and set(t) <= SEPS:
+            if (
+                ops
+                and t in ("&&", "||", "(", ")")
+                and "[[" in seg
+                and "]]" not in seg
+                and all(w in KEYWORDS for w in seg[: seg.index("[[")])
+            ):
+                seg.append(t)
+            elif ops and set(t) <= SEPS:
                 redirect = ""
                 if seg.sets and not seg:
                     seg.append(":")  # {NAME}>file alone sets it as well
                 flow.end(seg, t)
+                if seg.inputs and not seg:
+                    seg.append(":")
                 if seg:
                     pipe.append(seg)
                 seg = Seg()
@@ -468,11 +511,14 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 redirect = t
                 if t == "<<":
                     seg.fed = fill(docs.pop(0), repl) if docs else ""
+                    if out or pipe or not CAT.match(cmd):
+                        seg.inputs += (seg.fed,)
             elif t[:1] == FD_VAR:
                 seg.sets += (t[1:],)
             elif redirect:
                 if redirect == "<<<":
                     seg.fed = fill(t.translate(UNMASK), repl)
+                    seg.inputs += (seg.fed,)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
                 redirect = ""
@@ -483,19 +529,13 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     if seg.sets and not seg:
         seg.append(":")
     flow.end(seg, "")
+    if seg.inputs and not seg:
+        seg.append(":")
     if seg:
         pipe.append(seg)
     if pipe:
         out.append(pipe)
     return out + [p for sub in subs for p in pipelines(fill(sub, repl))]
-
-
-def split_words(text: str) -> list[str]:
-    """The words of a git alias or `env -S` string, split as they are."""
-    try:
-        return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
-    except ValueError as exc:
-        raise ParseError(f"could not parse the command ({exc})") from None
 
 
 # ---------------------------------------------------------------- commands
@@ -532,19 +572,20 @@ WRAPPERS = {
 # long names. A long name may be cut to any prefix the program accepts.
 WRAPPER_ARGS = {
     "sudo": (
-        "aCcDgpRrTtUu",
+        "aCcDghpRrTtUu",
         "close-from login-class chdir group host prompt chroot role type "
         "command-timeout other-user user",
     ),
     "doas": ("uC", ""),
     "pkexec": ("", "user"),
-    "env": ("uCSP", "unset chdir split-string ignore-environment"),
+    "env": ("auCSP", "argv0 unset chdir split-string ignore-environment"),
     "nice": ("n", "adjustment"),
     "timeout": ("sk", "signal kill-after"),
     "stdbuf": ("ioe", "input output error"),
     "xargs": (
         "aEdIJLnPRsS",
-        "arg-file delimiter max-args max-procs max-chars process-slot-var replace",
+        "arg-file delimiter max-args max-lines max-procs "
+        "max-chars process-slot-var replace",
     ),
     "exec": ("a", ""),
     "time": ("fo", "format output"),
@@ -556,15 +597,20 @@ WRAPPER_ARGS = {
         "abeEoOpPsSuUXI",
         "columns detach-on env output attach trace trace-path string-limit user "
         "const-print-style interruptible signal abbrev verbose raw read write "
-        "fault inject status argv0",
+        "fault inject status argv0 trace-fds decode-pids kvm stack-trace-frame-limit "
+        "summary-syscall-overhead summary-sort-by summary-columns syscall-limit "
+        "summary stack-trace",
     ),
-    "ltrace": ("aADeFlnopsuwx", "align library output indent config"),
+    "ltrace": (
+        "aADeFlnopsuwx",
+        "align library output indent config debug where",
+    ),
     "watch": ("nq", "interval equexit"),
 }
 # The words a wrapper reads before the command: timeout's DURATION, flock's
 # lock file, chroot's NEWROOT, taskset's mask and chrt's priority.
 WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt": 1}
-ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+ASSIGN = re.compile(r"[A-Za-z_]\w*(\[(?:[^\[\]]|\[[^]]*\])*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
 OPENERS = {"{", "if", "while", "until", "for", "select", "case"}
@@ -641,8 +687,17 @@ class Command:
         skip = WRAPPER_POSITIONAL.get(name, 0)
         while i < len(words):
             w = words[i]
+            if name == "flock" and not skip and w in ("-c", "--command"):
+                words[i : i + 1] = ["sh", "-c"]
+                return i
             if w == "--":
-                return self.command(name, words, i + 1)
+                i += 1 + skip
+                skip = 0
+                if name != "flock" and not (
+                    name == "env" and words[i : i + 1] == ["-"]
+                ):
+                    return self.command(name, words, i)
+                continue
             if name in ("env", "sudo") and ASSIGN.match(w):
                 self.prefix.append(w)
             elif name == "env" and w == "-":
@@ -651,15 +706,19 @@ class Command:
                 if not skip:
                     return self.command(name, words, i)
                 skip -= 1
-                if name == "flock" and words[i + 1 : i + 2] in (["-c"], ["--command"]):
-                    words[i + 1 : i + 2] = ["sh", "-c"]  # flock runs it with sh -c
-                    return i + 1
             elif w.startswith("--"):
                 key, eq, val = w[2:].partition("=")
                 if name == "watch" and len(key) > 1 and "exec".startswith(key):
                     self.direct = True
+                if name == "sudo" and key in ("shell", "login"):
+                    self.shell = True
                 key = pick(key, long)
-                if key and key not in ("ignore-environment", "replace") and not eq:
+                if (
+                    key
+                    and key
+                    not in ("ignore-environment", "replace", "summary", "stack-trace")
+                    and not eq
+                ):
                     val = words[i + 1] if i + 1 < len(words) else ""
                     i += 1
                 self.effect(name, key, val, words, i + 1)
@@ -707,7 +766,9 @@ class Command:
         ):
             self.chdir = val
         elif name == "env" and key in ("S", "split-string"):
-            words[at:at] = split_words(val)
+            from shellrun import env_split
+
+            words[at:at] = env_split(val)
         elif name == "strace" and key in ("E", "env"):
             (self.prefix if "=" in val else self.unset).append(val)
         elif name == "xargs" and key in ("I", "i", "J", "replace"):
@@ -842,6 +903,7 @@ def expand(seg: list[str], cwd: str) -> list[str]:
     """seg with each wildcard replaced by the file names it matches, sorted,
     as the shell does; a wildcard that matches nothing stays as it is."""
     out = Seg()
+    out.inputs = getattr(seg, "inputs", ())
     out.fed, out.sets = getattr(seg, "fed", ""), getattr(seg, "sets", ())
     for w in seg:
         if not (isinstance(w, Glob) and WILD.search(w.raw)):
@@ -931,31 +993,6 @@ def names_set(argv: list[str]) -> list[str]:
     if nameref and name in ("declare", "typeset", "local"):
         names += [w.partition("=")[2] for w in out if "=" in w]
     return names
-
-
-# An arithmetic assignment, as in (( HOME = 1 )) or let.
-ARITH = re.compile(
-    r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^]]*\])?\s*"
-    r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)"
-)
-COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
-# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
-DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
-
-
-def names_changed(words: list[str], cmd: Command) -> list[str]:
-    """Every variable a segment sets other than by an assignment in front: the
-    ones a builtin, `coproc NAME`, {NAME}>file, arithmetic or ${NAME:=...}
-    names. `words` is the whole segment, cmd.argv the command that runs."""
-    argv = cmd.argv
-    name = name_of(argv)
-    out = names_set(argv) + list(cmd.sets)
-    # [[ reads its words as arithmetic only next to one of COMPARES.
-    if name in ("((", "let") or (name == "[[" and COMPARES & set(argv)):
-        out += [m[1] or m[2] for w in argv[1:] for m in ARITH.finditer(w)]
-    return out + [
-        m[1] for w in words if runtime(w) >= 0 for m in DEFAULT_SET.finditer(w)
-    ]
 
 
 # ---------------------------------------------------------------- git

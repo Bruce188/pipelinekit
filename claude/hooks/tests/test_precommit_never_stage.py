@@ -377,3 +377,87 @@ def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
     assert "[pre-commit.never-stage-failed]" in p.stderr
     events = [(e["hook"], e["kind"], e["rule"]) for e in repo.events()]
     assert ("pre-merge-commit", "error", "pre-commit.never-stage-failed") in events
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-merge-commit"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "clean",
+        "changed",
+        "untracked",
+        "outside",
+        "retargeted",
+        "nonexec",
+        "untracked-link",
+        "changed-link",
+        "newline",
+    ],
+)
+def test_repository_hook_link(repo, name, case):
+    folder = repo.root / ".githooks"
+    folder.mkdir()
+    link = folder / name
+    target = folder / ("pre-commit" if name == "pre-merge-commit" else "check")
+    if case == "outside":
+        target = repo.root / "check"
+    target.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    target.chmod(0o755)
+    if case in ("untracked-link", "changed-link"):
+        via = folder / "via"
+        link.symlink_to(via.name)
+        via.symlink_to(target.name)
+        if case == "changed-link":
+            repo.add(str(via))
+    elif case == "newline":
+        link.symlink_to(target.name + "\n")
+        other = folder / (target.name + "\n")
+        other.write_text(target.read_text())
+        other.chmod(0o755)
+    else:
+        link.symlink_to(os.path.relpath(target, folder))
+    repo.add(".githooks/" + name)
+    if case != "untracked":
+        repo.add(str(target))
+    if case == "nonexec":
+        repo.git("update-index", "--chmod=-x", str(target))
+    assert repo.commit("--no-verify").returncode == 0
+    if case == "changed":
+        target.write_text(target.read_text() + "# changed\n")
+    if case == "changed-link":
+        via.unlink()
+        via.symlink_to("./" + target.name)
+    if case == "retargeted":
+        link.unlink()
+        link.symlink_to("./" + target.name)
+    p = repo.git("hook", "run", name)
+    # pre-commit runs the hook as it stands; a merge only the committed one.
+    runs = case == "clean" or name == "pre-commit"
+    assert (repo.root / "ran").exists() == runs
+    assert (p.returncode != 0) == runs
+    if not runs:
+        assert (
+            "is not run" in p.stderr and "--chmod=+x .githooks/" + name not in p.stderr
+        )
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-merge-commit"])
+def test_own_hook_linked_from_the_git_folder(repo, name):
+    script = repo.root / "scripts" / "check"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    script.chmod(0o755)
+    hooks = repo.root / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / name).symlink_to(os.path.relpath(script, hooks))
+    assert repo.git("hook", "run", name).returncode != 0
+    assert (repo.root / "ran").exists()
+
+
+def test_uncommitted_pre_commit_runs(repo):
+    hook = repo.root / ".githooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    hook.chmod(0o755)
+    assert repo.git("hook", "run", "pre-commit").returncode != 0
+    assert (repo.root / "ran").exists()
