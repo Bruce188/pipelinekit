@@ -127,3 +127,94 @@ def test_marked_method(mark):
         assert hider.hide(text) == text
         assert not ship_private.left("note", text.encode(), hider=hider)
     assert hider.hide(prefix + "/home/zorbel.vim") == prefix + "~"
+
+
+ESCAPES = [
+    "\x1b",
+    r"\e",
+    r"\E",
+    "^[",
+    r"\x1b",
+    r"\033",
+    r"\u001b",
+    "&#27;",
+    "&#x1b;",
+    "",
+    "unknown",
+]
+SEPARATORS = [" ", "  ", "\n", "\t", "&nbsp;", "+", "%20", "\u2003"]
+LOGINS = ["zorbel.vim", "zorbel-vim", "Nadia van Zorbel", "zoëbel", "zoe\u0308bel"]
+
+
+@pytest.mark.parametrize("esc", ESCAPES)
+def test_colour_boundary(esc):
+    prefix = esc + "[31m"
+    check(prefix + LOGINS[0], prefix + "***", LOGINS[0])
+
+
+@pytest.mark.parametrize("sep", SEPARATORS)
+def test_word_spacing(sep):
+    check(sep.join(LOGINS[2].split()), "***", LOGINS[2])
+
+
+def test_canonical_letters():
+    check(LOGINS[3], "***", LOGINS[4])
+    check(LOGINS[4], "***", LOGINS[3])
+    check("zoe\u200d\u0308bel", "***", LOGINS[3])
+    assert ship_private.Hider(names=["file"]).hide("ﬁle") == "ﬁle"
+
+
+@pytest.mark.parametrize("seed", range(518005, 518009))
+def test_comparable_names(seed):
+    rng = random.Random(seed)
+    hiders = {name: ship_private.Hider(names=[name]) for name in LOGINS}
+
+    def colour():
+        return rng.choice(ESCAPES) + rng.choice(["[0m", "[31m", "[1;34m"])
+
+    for _ in range(3000):
+        name = rng.choice(LOGINS)
+        value = rng.choice(LOGINS[3:]) if name in LOGINS[3:] else name
+        value = rng.choice(SEPARATORS).join(value.split())
+        index = rng.choice(
+            [i for i, c in enumerate(value) if c.isascii() and c.isalpha()]
+        )
+        part = value[index]
+        for _ in range(rng.randint(1, 3)):
+            part = encode(rng, part[0]) + part[1:]
+        value = value[:index] + part + value[index + 1 :]
+        before, after = colour(), colour().replace("unknown", "")
+        text = before + value + after
+        hider = hiders[name]
+        assert ship_private.left("note", text.encode(), hider=hider), text
+        hidden = hider.hide(text)
+        assert hidden in ("***", before + "***" + after), text
+        assert hider.hide(hidden) == hidden
+        assert not ship_private.left("note", hidden.encode(), hider=hider)
+
+
+def test_ordinary_notes():
+    rng = random.Random(518009)
+    hider = ship_private.Hider(names=LOGINS)
+    for _ in range(3000):
+        mark = rng.choice(["", "*", "**", "_", "~~", "`"])
+        method = rng.choice(["GET", "POST", "DELETE"])
+        route = f"{mark}{method}{mark} /home/list"
+        text = " ".join(
+            rng.choices(
+                [
+                    route,
+                    "src/home/index.tsx",
+                    "app/Users/list.py",
+                    "/users/x/home",
+                    "host:3000/home/list",
+                    "https://example.test/home/list",
+                    "one + two  words",
+                    "a &amp; b &lt;c&gt;",
+                    r"\e[31mred\e[0m",
+                ],
+                k=3,
+            )
+        )
+        assert hider.hide(text) == text
+        assert not ship_private.left("note", text.encode(), hider=hider)

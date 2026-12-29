@@ -16,6 +16,7 @@ import json
 import os
 import re
 import socket
+import unicodedata
 from array import array
 
 from ship_records import Refused
@@ -143,7 +144,7 @@ ENTITY_NAMES = "|".join(
     + ")"
     for first in sorted({name[0] for name in ENTITIES})
 )
-SHORT = dict(zip("nrtbfva", "\n\r\t\b\f\v\a", strict=True))
+SHORT = dict(zip("nrtbfvaeE", "\n\r\t\b\f\v\a\x1b\x1b", strict=True))
 # Match a single UTF-8 character, including a mixture of byte spellings.
 # Octal escapes have variable width, so only three digits can be high bytes.
 BYTE = re.compile(r"(?:%|\\[xX])[a-fA-F0-9]{2}|\\[0-3][0-7]{2}")
@@ -154,11 +155,12 @@ ESCAPE = re.compile(
     r"|%(?P<percent>[a-fA-F0-9]{2})"
     r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
     r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>[0-7]{1,3})"
-    r"""|(?P<short>[\\/"'nrtbfva]))"""
+    r"""|(?P<short>[\\/"'nrtbfvaeE]))"""
+    r"|(?P<caret>\^\[)"
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
     rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?"
 )
-MARKER = re.compile(r"[%&\\]")
+MARKER = re.compile(r"[%&\\^]")
 DECODE_LIMIT = 12
 
 
@@ -193,6 +195,8 @@ def expansion(hit):
                 word = chr(code)
         except ValueError:
             raise Refused("invalid numeric character reference") from None
+    elif hit["caret"]:
+        word = "\x1b"
     elif hit["short"]:
         word = SHORT.get(hit["short"], hit["short"])
     elif hit["octal"]:
@@ -329,6 +333,7 @@ def readings(token, offset):
 
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands.
+TERMINAL = re.compile(r"[\x1b\x90\x98\x9b\x9d-\x9f]")
 CONTROL = re.compile(
     r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
@@ -336,21 +341,93 @@ CONTROL = re.compile(
 )
 
 
-def decoded(views):
-    """Check the literal readings and what a terminal displays."""
-    for view, spans in views:
-        yield view, spans
-        if view is None or not CONTROL.search(view):
+COLOUR = re.compile(r"\[[0-?]*[ -/]*m")
+SPACE = re.compile(r"\s+")
+NONSTANDARD = re.compile(r"  |[^\S ]")
+
+
+def rewrite(text, spans, edits):
+    """Apply ordered replacements. A composed letter covers its whole source."""
+    parts, end = [], 0
+    source = Source(text, spans)
+    for start, stop, word in edits:
+        parts.extend((text[end:start], word))
+        source.starts.extend(range(end, start))
+        source.ends.extend(range(end + 1, start + 1))
+        source.starts.extend([start] * len(word))
+        source.ends.extend([stop] * len(word))
+        end = stop
+    if not parts:
+        return text, spans
+    source.starts.extend(range(end, len(text)))
+    source.ends.extend(range(end + 1, len(text) + 1))
+    return "".join(parts) + text[end:], source
+
+
+def compositions(text):
+    """Keep combining marks with their starter, including Hangul sequences."""
+    start = 0
+    for i, char in enumerate(text):
+        if not i or unicodedata.combining(char):
             continue
-        parts, visible, end = [], [], 0
-        if spans is None:
-            spans = [(i, i + 1) for i in range(len(view))]
-        for control in CONTROL.finditer(view):
-            parts.append(view[end : control.start()])
-            visible.extend(spans[i] for i in range(end, control.start()))
-            end = control.end()
-        visible.extend(spans[i] for i in range(end, len(view)))
-        yield "".join(parts) + view[end:], visible
+        group = text[start:i]
+        word = unicodedata.normalize("NFC", group)
+        if unicodedata.normalize("NFC", word + char) != word + unicodedata.normalize(
+            "NFC", char
+        ):
+            continue
+        if word != group:
+            yield start, i, word
+        start = i
+    yield start, len(text), unicodedata.normalize("NFC", text[start:])
+
+
+def visible(text, spans):
+    if TERMINAL.search(text):
+        text, spans = rewrite(
+            text, spans, ((m.start(), m.end(), "") for m in CONTROL.finditer(text))
+        )
+    return text, spans
+
+
+def comparable(text, spans=None, plus=False):
+    """The same canonical spelling for machine identifiers and decoded views."""
+    text, spans = visible(text, spans)
+    if not text.isascii():
+        text, spans = rewrite(
+            text,
+            spans,
+            (
+                (i, i + 1, "")
+                for i, c in enumerate(text)
+                if unicodedata.category(c) == "Cf"
+            ),
+        )
+        if not unicodedata.is_normalized("NFC", text):
+            text, spans = rewrite(text, spans, compositions(text))
+    if plus:
+        text = text.replace("+", " ")
+    if NONSTANDARD.search(text):
+        text, spans = rewrite(
+            text, spans, ((m.start(), m.end(), " ") for m in SPACE.finditer(text))
+        )
+    return text, spans
+
+
+def decoded(views, plus):
+    """Keep literal checks as well as the visible, canonical reading."""
+    for view, spans in views:
+        yield view, spans, False
+        if view is None:
+            continue
+        shown, mapping = visible(view, spans)
+        if shown != view:
+            yield shown, mapping, False
+        # Folding line breaks is safe for exact identifiers only. Inferred
+        # paths must still stop at the end of the line.
+        clean, mapping = comparable(shown, mapping, plus)
+        if clean != shown:
+            yield clean, mapping, True
 
 
 def dashed(name):
@@ -403,12 +480,17 @@ class Hider:
         known = COMMON | {k.lower() for k in keep}
         names = machine_names() if names is None else names
         logins = {n for n in names if n and n.lower() not in known}
+        logins.update(comparable(n)[0] for n in list(logins))
+        logins.discard("")
         paths = homes()
+        paths.update(comparable(p)[0] for p in list(paths))
+        paths.discard("")
         for login in logins:
             paths.update(("/home/" + login, "/Users/" + login))
         # If a private identifier spans several words, explore substitutions
         # across that many tokens together. Look ahead so windows overlap.
         spaces = max((len(re.findall(r"\s+", p)) for p in paths), default=0)
+        self.plus = bool(spaces)
         self.tokens = (
             re.compile(rf"(?<!\S)(?=(\S+(?:\s+\S+){{0,{spaces}}}))")
             if spaces
@@ -440,7 +522,9 @@ class Hider:
         variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
         variants.update(re.sub(r"[._]", sep, n) for n in logins for sep in "._")
         private = "|".join(spelling(n) for n in sorted(variants, key=len, reverse=True))
-        self.login = re.compile(rf"(?<![^\W_])(?:{private or '(?!)'})(?![^\W_])", re.I)
+        bounded = rf"(?:{private or '(?!)'})(?![^\W_])"
+        self.login = re.compile(rf"(?<![^\W_]){bounded}", re.I)
+        self.after_colour = re.compile(bounded, re.I)
 
     def hide(self, text, names=True):
         """Until nothing changes: hiding a hidden text again gives the same."""
@@ -497,11 +581,16 @@ class Hider:
                     yield start + a, start + b, mark, what
 
     def inspect(self, views, names, verify):
-        for view, spans in decoded(views):
+        for view, spans, exact in decoded(views, self.plus):
             if view is None:
                 yield 0, 0, None, "too many escape readings"
                 return
-            for start, stop, mark, what in self.matches(view, names, verify):
+            matches = (
+                self.identifiers(view, names)
+                if exact
+                else self.matches(view, names, verify)
+            )
+            for start, stop, mark, what in matches:
                 if spans is not None and not verify:
                     start, stop = spans[start][0], spans[stop - 1][1]
                 yield start, stop, mark, what
@@ -512,13 +601,23 @@ class Hider:
                 continue
             for m in pattern.finditer(view):
                 yield m.start(), m.end(), mark, what
-        for m in self.home.finditer(view):
-            yield m.start(), m.end(), "~", "a private name"
+        yield from self.identifiers(view, names)
         for m in other_homes(view):
             yield m.start("path"), m.end(), "~", "a home folder"
+
+    def identifiers(self, view, names):
+        for m in self.home.finditer(view):
+            yield m.start(), m.end(), "~", "a private name"
         if names:
             for m in self.login.finditer(view):
                 yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
+
+            # Even a damaged ESC leaves the SGR suffix. Only a known
+            # identifier may use this extra left boundary.
+            for code in COLOUR.finditer(view):
+                m = self.after_colour.match(view, code.end())
+                if m:
+                    yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
 
     def walk(self, value, fixed=(), names=True):
         """`value` with each text hidden. A text in `fixed` (a branch, a base) is
