@@ -108,7 +108,8 @@ jobs:
   hooks-python39:
     name: hooks-python39
     # The hooks start with the machine's python3, which is 3.9 on macOS.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # setup-python has no 3.9 for the newest Ubuntu image.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
