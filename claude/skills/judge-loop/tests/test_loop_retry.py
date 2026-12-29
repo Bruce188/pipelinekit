@@ -1089,11 +1089,16 @@ def test_distinct_refused_blockers_survive_a_clean_answer(sb, fields):
     ]
 
 
-def test_random_refused_sequences_keep_each_distinct_item_once():
+@pytest.mark.parametrize("earlier", [False, True])
+def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
     rng = random.Random(506)
     fields = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
     for _ in range(40):
         st = {"items": {}, "refused": []}
+        if earlier:
+            st["items"]["general:B1"] = dict(
+                first=1, last=1, open=True, settled={}, problem="old"
+            )
         expected = set()
         for n in range(20):
             data = {
@@ -1109,9 +1114,9 @@ def test_random_refused_sequences_keep_each_distinct_item_once():
             held = loop.held_item("blocking", data, "general", 1, True, (1, 2))
             expected.add(tuple(held.get(k) for k in fields))
             st["refused"].append(
-                dict(round=1, judge="general", answer=str(n), items=[held])
+                dict(round=2, judge="general", answer=str(n), items=[held])
             )
-        loop.hold_items(st, 1, set())
+        loop.hold_items(st, 2, set(st["items"]))
         actual = [
             tuple(it.get(k) for k in fields)
             for it in st["items"].values()
