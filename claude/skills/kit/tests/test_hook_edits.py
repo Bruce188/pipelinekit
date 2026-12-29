@@ -89,3 +89,12 @@ class Edits(unittest.TestCase):
             entry = {"command": form % self.command, "type": "command"}
             actual = check_runs.runs(entry, str(self.script), ["git", "git"])
             self.assertEqual(actual, expected, form)
+
+    def test_switches(self):
+        for suffix in ("SESSION_CHECK", "OPEN_WORK", "GARDEN", "LOG"):
+            switch = "PIPELINEKIT_" + suffix + "=0"
+            for prefix in ("", "env "):
+                entry = {"command": prefix + switch + " /hooks/session-check.py"}
+                self.assertIn(switch, check_runs.switched_off(entry))
+                entry["command"] = entry["command"].replace("=0", "=no")
+                self.assertFalse(check_runs.switched_off(entry))

@@ -104,6 +104,14 @@ def check_settings(c: Check) -> None:
         c.add("install", "fail", f"settings.json: {c.settings_err}")
         return
     user_home = os.path.expanduser("~")
+    if check_runs:
+        kit_paths = {os.path.realpath(c.path(f"hooks/{n}")) for n in HOOKS}
+        env = as_dict(c.settings.get("env"))
+        for key, (off, feature) in check_runs.SWITCHES.items():
+            if env.get(key, os.environ.get(key)) == off:
+                if key == "PIPELINEKIT_SESSION_CHECK" and key not in env:
+                    continue  # already reported by check_environment
+                c.add("install", "info", f"{feature} is switched off ({key}={off})")
     bad = []
     theirs = []  # hooks of the user's own whose file is gone: theirs to fix
     if not c.hooks_block:
@@ -128,6 +136,18 @@ def check_settings(c: Check) -> None:
                 if cmd is not None and not isinstance(cmd, str):
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
+                if check_runs:
+                    found = check_runs.start(h)
+                    path = os.path.join(found.folder, found.script) if found else ""
+                    if (
+                        os.path.isabs(path)
+                        and check_runs.UNKNOWN not in path
+                        and os.path.realpath(path) in kit_paths
+                    ):
+                        for switch in check_runs.switched_off(h):
+                            feature = check_runs.SWITCHES[switch.partition("=")[0]][1]
+                            bad_switch = f"{feature} is switched off ({switch})"
+                            c.add("install", "warn", f"settings.json: {bad_switch}")
                 # the program only: what follows it is not ours to repeat
                 # an entry with "args" runs its command whole, without a shell
                 first = hook_command.entry(h)[0] if hook_command else hook_program(h)

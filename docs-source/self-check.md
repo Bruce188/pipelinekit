@@ -35,6 +35,8 @@ The check reads the command and starts nothing. It follows `python3`, `env`, `ex
 
 An entry with `"args"` is started without a shell, so `~`, `$HOME` and a space in its `command` stay as they are: `"command": "python3 ~/.claude/hooks/session-check.py", "args": []` starts nothing. The fix suggests removing `"args"` only if that change alone restores the expected invocation. A missing entry gets the ordinary repair command.
 
+A command prefix such as `PIPELINEKIT_SESSION_CHECK=0` or `env PIPELINEKIT_LOG=0` gives a `[warn]` naming the feature switched off. The check also recognizes `PIPELINEKIT_OPEN_WORK=0` and `PIPELINEKIT_GARDEN=0` on the session hook. It reports these switches in the environment or the settings file’s `env` block, along with Git hook overrides `ALLOW_MAIN_PUSH=1`, `ALLOW_PR_MERGE_PUSH=1` and `PIPELINEKIT_ALLOW_SECRET=1`.
+
 Running the installer again replaces an edited entry that starts the script directly or through an interpreter in its `command`. One that starts with `exec`, `command`, `nohup`, `NAME=value` or `cd`, or names the script in `"args"`, it keeps as yours and adds its own next to it, so the hook runs twice: remove yours first.
 
 ## When a session starts

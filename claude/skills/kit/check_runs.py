@@ -117,6 +117,7 @@ class Started(NamedTuple):
     script: str
     args: list[str]
     folder: str = ""  # the one a `cd` or `env -C` went to
+    assignments: tuple[str, ...] = ()
     around: bool = False  # a redirection or another command around it
 
 
@@ -161,8 +162,14 @@ def of_line(line: str, depth: int) -> Started | None:
 def of_words(words: list[str], depth: int, in_shell: bool) -> Started | None:
     """What a program and its arguments start; None when this cannot tell."""
     words = list(words)
+    bindings = []
     while in_shell and words and ASSIGN.fullmatch(words[0]):
-        words.pop(0)
+        bindings.append(words.pop(0))
+    found = program(words, depth, in_shell)
+    return found and found._replace(assignments=tuple(bindings) + found.assignments)
+
+
+def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
         return None
     first, rest = words[0], words[1:]
@@ -195,12 +202,14 @@ def of_words(words: list[str], depth: int, in_shell: bool) -> Started | None:
 def of_env(rest: list[str], depth: int) -> Started | None:
     """What `env` with these arguments starts."""
     folder = ""
+    bindings = []
     while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
         if rest[0] == "-C" and len(rest) > 1:
             if folder or not accessible(rest[1]):
                 return None
             folder, rest = rest[1], rest[2:]
-        elif rest[0] == "-u" and rest[1:2] not in (["HOME"], ["PATH"]):
+        elif rest[0] == "-u" and len(rest) > 1 and rest[1] not in ("HOME", "PATH"):
+            bindings.append(rest[1] + "=")
             rest = rest[2:]
         elif rest[0] == "-S" and len(rest) > 1:
             try:
@@ -208,11 +217,56 @@ def of_env(rest: list[str], depth: int) -> Started | None:
             except ValueError:
                 return None
         elif ASSIGN.fullmatch(rest[0]):
+            bindings.append(rest[0])
             rest = rest[1:]
         else:
             return None
     found = of_words(rest, depth + 1, in_shell=False)
-    return found and found._replace(folder=found.folder or folder)
+    return found and found._replace(
+        folder=found.folder or folder, assignments=tuple(bindings) + found.assignments
+    )
+
+
+def start(hook: dict) -> Started | None:
+    command, given = hook.get("command"), hook.get("args")
+    if not isinstance(command, str) or UNKNOWN in command:
+        return None
+    if "args" in hook:
+        if not isinstance(given, list) or not all(
+            isinstance(a, str) and UNKNOWN not in a for a in given
+        ):
+            return None
+        return of_words([command, *given], 0, in_shell=False)
+    if hook.get("shell", "bash") == "bash":
+        return of_line(command, 0)
+    return None
+
+
+SWITCHES = {
+    "PIPELINEKIT_SESSION_CHECK": ("0", "the session-start check"),
+    "PIPELINEKIT_OPEN_WORK": ("0", "the open work reminder"),
+    "PIPELINEKIT_GARDEN": ("0", "the garden reminder"),
+    "PIPELINEKIT_LOG": ("0", "event logging"),
+    "PIPELINEKIT_ALLOW_SECRET": ("1", "secret scan enforcement"),
+    "ALLOW_MAIN_PUSH": ("1", "direct push protection"),
+    "ALLOW_PR_MERGE_PUSH": ("1", "merge push protection"),
+}
+
+
+def switched_off(hook: dict) -> list[str]:
+    found = start(hook)
+    if not found:
+        return []
+    name = os.path.basename(found.script)
+    keys = [] if name == "post-edit-format.py" else ["PIPELINEKIT_LOG"]
+    if name == "session-check.py":
+        keys += [
+            "PIPELINEKIT_SESSION_CHECK",
+            "PIPELINEKIT_OPEN_WORK",
+            "PIPELINEKIT_GARDEN",
+        ]
+    values = dict(item.split("=", 1) for item in found.assignments)
+    return [k + "=0" for k in keys if values.get(k) == "0"]
 
 
 def runs(hook: object, script: str, args: list[str]) -> str:
@@ -221,17 +275,7 @@ def runs(hook: object, script: str, args: list[str]) -> str:
     reads or what its answer does, else nothing: it does not surely start it."""
     if not isinstance(hook, dict) or hook.get("type") != "command":
         return ""
-    command, given = hook.get("command"), hook.get("args")
-    if not isinstance(command, str):
-        return ""
-    if "args" in hook:
-        if not isinstance(given, list) or not all(isinstance(a, str) for a in given):
-            return ""
-        found = of_words([command, *given], 0, in_shell=False)
-    elif hook.get("shell", "bash") == "bash":
-        found = of_line(command, 0)
-    else:
-        return ""
+    found = start(hook)
     if found is None:
         return ""
     path = os.path.join(found.folder, found.script)
