@@ -1,8 +1,8 @@
 """Answers save refuses for their form: what was missing, which judge is asked
 next, what they cost and what of them stays open.
 
-save keeps each one in the judge's .meta file, so that two saves at the same time
-do not write one file; brief, round, accept and abandon copy them into the state.
+save keeps each one in the judge's .meta file. Fresh briefs (including one
+printed by save), round, accept and abandon copy them into the state.
 See references/refused-answers.md.
 """
 
@@ -393,8 +393,8 @@ def refused_answers(meta):
     return [entry for entry in listed if refused_entry_ok(entry)]
 
 
-def keep_refused(loop, role, meta, raw, err, tokens, mode):
-    """Keep a refused answer in a file of its own; its record."""
+def refusal_record(loop, role, meta, raw, err, tokens, mode):
+    """Prepare the file name and record before checking the size of the state."""
     st, pending = loop.st, loop.st["pending"]
     n = pending["round"]
     # An answer about older work in this round keeps its file.
@@ -405,7 +405,6 @@ def keep_refused(loop, role, meta, raw, err, tokens, mode):
     ]
     k = max(earlier, default=0) + 1
     sub = f"judge/r{n}_{role}.refused{k}.txt"
-    loop.write(sub, raw)
     entry = {
         "round": n,
         "judge": role,
@@ -424,10 +423,10 @@ def keep_refused(loop, role, meta, raw, err, tokens, mode):
     }
     if tokens is not None:
         entry["tokens"] = tokens
-    return entry
+    return sub, entry
 
 
-def gather(loop):
+def gather(loop, incoming=None):
     """Copy the refused answers of the pending round into the state, each once."""
     st = loop.st
     if not st["pending"]:
@@ -444,6 +443,9 @@ def gather(loop):
         for entry in refused_answers(judge_meta(loop, role))
         if name(entry) not in have
     ]
+    # save can brief the next judge before the latest refusal is on disk.
+    if incoming is not None and name(incoming) not in have:
+        new.append(incoming)
     if new:
         st["refused"] = listed + new
     return bool(new)
@@ -652,6 +654,29 @@ def record_counted(st, role, key, entry, n):
         item.pop("judge", None)
 
 
+def ambiguous_holds(items, groups, shown, n):
+    """New holds first shown together after refusals reused an id on the same
+    files. A third wording needs more than that original id to pick one."""
+    by_id = {}
+    for key, reports in groups.items():
+        if (
+            key not in shown
+            or items[key]["first"] != n
+            or not effective_open(items[key])
+        ):
+            continue
+        for _, held in reports:
+            owner = held["role"]
+            original = f"{owner}:{held['id']}"
+            files = problem_identity(owner, held)[3]
+            by_id.setdefault((original, files), set()).add(key)
+    return {
+        original: keys - {original}
+        for (original, _), keys in by_id.items()
+        if original in keys and len(keys) > 1
+    }
+
+
 def update_items(st, role, result, n):
     """Merge a judge's round, returning the final destination of each moved key."""
     items = st["items"]
@@ -713,6 +738,8 @@ def update_items(st, role, result, n):
         ):
             keep.add(key)
 
+    ambiguous = ambiguous_holds(items, groups, shown, n)
+    unambiguous = shown - ambiguous.keys()
     # Resolve against one snapshot, before reserving counted ids (including swaps).
     matches = {}
     claimed = set()
@@ -722,7 +749,7 @@ def update_items(st, role, result, n):
             items,
             owner,
             entry,
-            shown,
+            unambiguous,
             claimed,
             correcting=True,
             still=entry["id"] in result.get("still_open", ()),
@@ -745,6 +772,9 @@ def update_items(st, role, result, n):
         occupied = items
         if named is None and "refused" not in items[key]:
             occupied = {k for k, v in items.items() if "refused" not in v}
+        elif key in ambiguous and key not in matches:
+            # Keep conflicting holds in refusal order around the counted id.
+            occupied = items.keys() - ambiguous[key]
         dest = f"{owner}:{free_id(occupied, owner, name, entries)}"
         if dest in items:
             spare = f"{owner}:{free_id(items, owner, name, entries)}"
@@ -815,12 +845,12 @@ def hold_items(st, n, _before=None):
         update_items(st, role, None, n)
 
 
-def gather_now(loop, *, save=True):
+def gather_now(loop, *, save=True, incoming=None):
     """Include pending refusals, even those gathered before the work changed."""
     st = loop.st
     if not st["pending"]:
         return
-    changed = gather(loop)
+    changed = gather(loop, incoming)
     n = st["pending"]["round"]
     if changed or any(
         "key" not in item
