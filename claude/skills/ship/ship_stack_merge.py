@@ -266,12 +266,16 @@ def merge_step(repo, pr, trees):
             )
         return new
     finally:
+        # A failed abort can leave a dirty detached tree. Git can unregister
+        # this specific worktree even after its temporary folder is gone.
+        removed = False
         try:
             rc, _, _ = git("worktree", "remove", tmp, cwd=repo.cwd)
-            if rc and os.path.isfile(os.path.join(tmp, ".git")):
-                git("worktree", "remove", "--force", tmp, cwd=repo.cwd)
+            removed = rc == 0
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+            if not removed:
+                git("worktree", "remove", tmp, cwd=repo.cwd)
 
 
 def step(repo, pr, trees):
