@@ -228,7 +228,7 @@ def codex_configs(home: str) -> dict:
             seen[rel] = "link:" + os.readlink(path)
         elif stat.S_ISREG(mode):
             with open(path, "rb") as f:
-                seen[rel] = base64.b64encode(f.read()).decode()
+                seen[rel] = base64.b64encode(f.read()).decode("ascii")
         elif stat.S_ISDIR(mode):
             names = os.listdir(path)
             seen[rel] = "dir"

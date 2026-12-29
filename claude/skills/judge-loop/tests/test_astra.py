@@ -58,8 +58,8 @@ if args[:1] != ["exec"]:
     sys.exit(2)
 with open(os.environ["FAKE_ARGV"], "w") as f:
     json.dump(args, f)
-with open(os.environ["FAKE_ARGV"] + ".tmpdir", "w") as f:
-    f.write(os.environ.get("TMPDIR", ""))
+with open(os.environ["FAKE_ARGV"] + ".tmpdir", "wb") as f:
+    f.write(os.fsencode(os.environ.get("TMPDIR", "")))
 with open(os.environ["FAKE_ARGV"] + ".env", "w") as f:
     json.dump(SEEN, f)
 prompt = sys.stdin.read()
