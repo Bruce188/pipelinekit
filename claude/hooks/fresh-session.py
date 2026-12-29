@@ -7,8 +7,7 @@ user sees one line: the tokens each call re-sends now, what a fresh session
 started from a short hand-off note would start at, and the difference over
 the next CALLS calls (also as a share of the weekly limit when
 PIPELINEKIT_WEEKLY_TOKENS gives that limit in weighted tokens). The first time
-in a session, and again after a compaction (which may have dropped it from the
-context), Claude goes on once with OFFER: ask the user, and only when the user
+in a session, Claude goes on once with OFFER: ask the user, and only when the user
 accepts write the hand-off note and start the new session with the tools the
 session has. Later lines go to the user only, with a cue to ask for the move.
 
@@ -89,7 +88,7 @@ OFFER = (
     "session from a hand-off note (if you just asked the user something, ask "
     "both together in one message), and end your turn. "
     + MOVE
-    + "If the user declines, go on here."
+    + "If the user declines, go on here and do not ask again in this session."
 )
 FULL_OFFER = (
     "The pipelinekit Stop hook found that compactions leave this session little "
@@ -141,16 +140,25 @@ def last_call(path):
         lines = fh.read().splitlines()
     if size > TAIL:
         lines = lines[1:]  # the first line is cut
-    tokens, entrypoint = 0, ""
+    tokens, entrypoint = None, ""
     for line in reversed(lines):
         entry = parse(line)
         if entry is None:
             continue
-        entrypoint = entrypoint or str(entry.get("entrypoint") or "")
-        tokens = tokens or context_of(entry)
-        if tokens and entrypoint:
+        source = entry.get("entrypoint")
+        if not entrypoint and isinstance(source, str):
+            entrypoint = source
+        if tokens is None:
+            if entry.get("type") == "assistant":
+                tokens = context_of(entry)
+            elif (
+                entry.get("type") == "system"
+                and entry.get("subtype") == "compact_boundary"
+            ):
+                tokens = 0
+        if tokens is not None and entrypoint:
             break
-    return tokens, entrypoint
+    return tokens or 0, entrypoint
 
 
 def is_prompt(entry):
@@ -165,7 +173,7 @@ def is_prompt(entry):
     if isinstance(content, str):
         text = content.lstrip()
         return not text.startswith(("<task-notification>", "[Request interrupted"))
-    kinds = {b.get("type") for b in blocks(entry)}
+    kinds = [b.get("type") for b in blocks(entry)]
     texts = [b.get("text") for b in blocks(entry) if b.get("type") == "text"]
     if any(isinstance(t, str) and t.startswith("[Request interrupted") for t in texts):
         return False
@@ -184,12 +192,12 @@ def result_text(block):
 
 
 def scan(path, end):
-    """(first call's tokens, id of the last prompt, compactions, background
+    """(first call's tokens, id of the last prompt, background
     tasks still running); None when the transcript is too long to scan in
     time."""
     if os.path.getsize(path) > transcript.MAX_TRANSCRIPT:
         return None
-    seen = {"first": 0, "prompt": "", "compactions": 0, "at": None}
+    seen = {"first": None, "prompt": "", "at": None}
     started, failed, done = {}, set(), set()
     with open(path, "rb") as fh:
         try:
@@ -203,7 +211,7 @@ def scan(path, end):
         for tid, at in started.items()
         if tid not in failed and tid not in done and (at or unknown) > since
     }
-    return seen["first"], seen["prompt"], seen["compactions"], running
+    return seen["first"], seen["prompt"], running
 
 
 def queued(entry):
@@ -234,23 +242,23 @@ def queued_prompt(entry):
 
 
 def read_lines(numbered, seen, started, failed, done):
-    """Fill seen (first, prompt, compactions, last timestamp), started (id:
+    """Fill seen (first, prompt, last timestamp), started (id:
     launch time), failed and done."""
     for n, line in numbered:
         squeezed = line.replace(" ", "") if seen["first"] else ""
         if seen["first"] and not (
             '"run_in_background":true' in squeezed
             or '"type":"user"' in squeezed
-            or '"isCompactSummary":true' in squeezed
             or '"queued_command"' in squeezed
         ):
             continue
         entry = parse(line)
         if entry is None:
             continue
-        seen["first"] = seen["first"] or context_of(entry)
-        if entry.get("isCompactSummary") is True:
-            seen["compactions"] += 1
+        if seen["first"] is None and entry.get("type") == "assistant":
+            seen["first"] = context_of(entry)
+            if not seen["first"]:
+                return
         if queued_prompt(entry) or (
             is_prompt(entry) and not entry.get("isCompactSummary")
         ):
@@ -265,10 +273,14 @@ def read_lines(numbered, seen, started, failed, done):
             args = block.get("input")
             if kind == "tool_use" and isinstance(args, dict):
                 if args.get("run_in_background") is True:
-                    started[str(block.get("id"))] = at
+                    tid = block.get("id")
+                    if isinstance(tid, str):
+                        started[tid] = at
             elif kind == "tool_result":
-                tid = str(block.get("tool_use_id"))
-                if block.get("is_error"):
+                tid = block.get("tool_use_id")
+                if not isinstance(tid, str):
+                    continue
+                if block.get("is_error") is True:
                     failed.add(tid)
                 elif result_text(block).startswith(LAUNCHED):
                     started.setdefault(tid, at)
@@ -361,28 +373,36 @@ def suggestion(tokens, first):
     )
 
 
-def no_room(path, end):
-    """(the line for the user, id) of the last compaction when it left little
-    room; None when it did not, or when the transcript lacks a number."""
-    last = transcript.compactions(path, 2, end)
-    if not last or not last[-1]["pre"] or not last[-1]["restart"]:
-        return None
-    now = last[-1]
-    times = [c["at"] for c in last]
-    twice = (
-        len(times) == 2
-        and None not in times
-        and 0 <= times[1] - times[0] <= CLOSE_SECONDS
-    )
+def no_room(path, end, warned):
+    """Find the newest qualifying restart since the last warning."""
+    rows = transcript.newest_first(path, end)
+    now = next(rows, None)
+    while now and now["offset"] > warned:
+        previous = next(rows, None)
+        twice = (
+            previous is not None
+            and previous["at"] is not None
+            and now["at"] is not None
+            and 0 <= now["at"] - previous["at"] <= CLOSE_SECONDS
+        )
+        if (
+            now["pre"]
+            and now["restart"]
+            and (twice or now["restart"] > FULL_SHARE * now["pre"])
+        ):
+            return warning(now, twice)
+        now = previous
+    return None
+
+
+def warning(now, twice):
     if twice:
         what = (
             f"compacted twice within {CLOSE_SECONDS // 60} minutes, restarted at "
             f"{size(now['restart'])} tokens"
         )
-    elif now["restart"] > FULL_SHARE * now["pre"]:
-        what = f"restarted at {size(now['restart'])} tokens after a compaction"
     else:
-        return None
+        what = f"restarted at {size(now['restart'])} tokens after a compaction"
     line = (
         f"pipelinekit: this session {what} and compacts at {size(now['pre'])}; "
         "a fresh session would have more room."
@@ -397,6 +417,18 @@ def say(line, offer, path):
         out["decision"] = "block"
         out["reason"] = offer.format(line=line, path=path)
     print(json.dumps(out))
+
+
+def notify(state, seen, line, offer, path):
+    """Save before asking. An exclusive marker survives a lost JSON file."""
+    asked = seen.get("asked") is True
+    try:
+        remember(state, **dict(seen, asked=True))
+        with open(state + ".asked", "x"):
+            pass
+    except OSError:
+        asked = True
+    say(line, "" if asked else offer, path)
 
 
 def main():
@@ -416,34 +448,38 @@ def main():
     state = state_file(data.get("session_id"))
     if state is None:
         return
-    seen = last_suggestion(state) or {}
-    before = seen.get("tokens")
-    if not isinstance(before, int) or isinstance(before, bool):
-        seen, before = {}, None
-    warned = seen.get("full")  # the last compaction the user got a line for
-    full = no_room(path, end)
-    if full and full[1] != warned:
-        line, compaction = full
-        remember(state, **dict(seen, tokens=tokens, full=compaction))
-        say(line, FULL_OFFER if warned is None else "", path)
+    saved = last_suggestion(state) or {}
+    before = saved.get("tokens")
+    if not transcript.valid_count(before):
+        before = None
+    warned = saved.get("full")
+    if not transcript.valid_count(warned) or warned >= os.path.getsize(path):
+        warned = -1
+    seen = {"tokens": tokens, "asked": saved.get("asked") is True or warned >= 0}
+    if warned >= 0:
+        seen["full"] = warned
+    previous = saved.get("prompt")
+    if isinstance(previous, str) and SAFE_ID.fullmatch(previous):
+        seen["prompt"] = previous
+    full = no_room(path, end, warned)
+    if full:
+        line, seen["full"] = full
+        notify(state, seen, line, FULL_OFFER, path)
         return
     if tokens <= LIMIT:
         return
     if before is not None and abs(tokens - before) < REPEAT_GROWTH:
         return  # before the scan, which can take seconds
-    asked = seen.get("asked") is True
-    compacted = seen.get("compactions")
     found = scan(path, end)
     if found is None:  # too long to scan: wait for the next 25k before trying
-        remember(state, **dict(seen, tokens=tokens))
+        with contextlib.suppress(OSError):
+            remember(state, **seen)
         return
-    first, prompt, compactions, running = found
+    first, prompt, running = found
     if running or not first or seen.get("prompt") == prompt:
         return
-    ask = warned is None and (not asked or compactions != compacted)
-    new = {"prompt": prompt, "tokens": tokens, "compactions": compactions}
-    remember(state, **dict(seen, **new, asked=True))
-    say(suggestion(tokens, first), OFFER if ask else "", path)
+    seen["prompt"] = prompt
+    notify(state, seen, suggestion(tokens, first), OFFER, path)
 
 
 if __name__ == "__main__":

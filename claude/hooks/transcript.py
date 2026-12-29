@@ -23,6 +23,7 @@ import json
 import os
 import time
 from datetime import datetime
+from itertools import islice
 
 MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
@@ -32,7 +33,6 @@ MARKER = b"compact_boundary"
 PARTS = {
     "invoked_skills": ("skills", "skills"),
     "skill_listing": ("skills", "content"),
-    "deferred_tools_delta": ("tool definitions", "addedLines"),
     "mcp_instructions_delta": ("server instructions", "addedBlocks"),
     "agent_listing_delta": ("agent list", "addedLines"),
 }
@@ -57,17 +57,35 @@ def blocks(entry):
     return [b for b in content if isinstance(b, dict)]
 
 
-def context_of(entry):
-    """Tokens the call behind an assistant entry sent; 0 for anything else."""
-    if entry.get("type") != "assistant":
-        return 0
+def valid_count(value):
+    return type(value) is int and 0 <= value < 2**31
+
+
+def usage_total(entry):
+    """None for damaged usage, zero for an empty call."""
     message = entry.get("message")
     usage = message.get("usage") if isinstance(message, dict) else None
     if not isinstance(usage, dict):
+        return None
+    # Older records omit both cache counts. A lone count leaves an unknown gap.
+    if ("cache_creation_input_tokens" in usage) != ("cache_read_input_tokens" in usage):
+        return None
+    values = (
+        usage.get("input_tokens"),
+        usage.get("cache_creation_input_tokens", 0),
+        usage.get("cache_read_input_tokens", 0),
+    )
+    if not all(map(valid_count, values)):
+        return None
+    total = sum(values)
+    return total if valid_count(total) else None
+
+
+def context_of(entry):
+    """Tokens the call behind an assistant entry sent; 0 for anything else."""
+    if not isinstance(entry, dict) or entry.get("type") != "assistant":
         return 0
-    keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-    values = [usage.get(k) for k in keys]
-    return sum(v for v in values if isinstance(v, int) and v > 0)
+    return usage_total(entry) or 0
 
 
 def epoch(value):
@@ -149,20 +167,50 @@ def characters(value):
     return sum(len(t) for t in texts if isinstance(t, str))
 
 
-def put_back(entry):
+def add_tools(tools, attachment):
+    """Count each name once, preferring the snapshot to a listing."""
+    snapshot = attachment["type"] == "prompt_snapshot"
+    items = attachment.get("tools" if snapshot else "addedLines")
+    if not isinstance(items, list):
+        return
+    for item in items:
+        if isinstance(item, str):
+            name, text = item.partition(": ")[0].strip(), item
+        elif isinstance(item, dict):
+            name = item.get("name")
+            text = item.get("description", item.get("content", name))
+        else:
+            continue
+        if not isinstance(name, str) or not name or not isinstance(text, str):
+            continue
+        if snapshot or name not in tools:
+            tools[name] = len(text)
+
+
+def put_back(entry, tools):
     """(part, characters) of a row after a compaction; ("", 0) for others."""
-    if entry.get("isCompactSummary") is True:
+    if entry.get("type") == "user" and entry.get("isCompactSummary") is True:
         message = entry.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, list):
-            content = [b.get("text") for b in content if isinstance(b, dict)]
+            return "summary", sum(
+                len(b["text"]) for b in blocks(entry) if isinstance(b.get("text"), str)
+            )
         return "summary", characters(content)
+    if entry.get("type") != "attachment":
+        return "", 0
     attachment = entry.get("attachment")
     kind = attachment.get("type") if isinstance(attachment, dict) else None
+    if kind in ("prompt_snapshot", "deferred_tools_delta"):
+        add_tools(tools, attachment)
+        return "", 0
     if not isinstance(kind, str) or kind not in PARTS:
         return "", 0
     part, field = PARTS[kind]
-    return part, characters(attachment.get(field))
+    value = attachment.get(field)
+    if field != "content" and not isinstance(value, list):
+        return "", 0
+    return part, characters(value)
 
 
 def restart_after(fh, offset, end):
@@ -170,47 +218,49 @@ def restart_after(fh, offset, end):
     put back before it); the tokens are 0 when the next compaction or the end
     of the file comes first."""
     fh.seek(offset)
-    parts = {}
+    parts, tools = {}, {}
+    tokens = 0
     for n, line in lines(fh, end):
         entry = parse(line)
         if n == 0 or entry is None:
             continue
-        if entry.get("subtype") == "compact_boundary":
+        if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
             break
-        tokens = context_of(entry)
-        if tokens:
-            return tokens, parts
-        part, count = put_back(entry)
+        if entry.get("type") == "assistant":
+            tokens = usage_total(entry)
+            if tokens != 0:
+                break
+        part, count = put_back(entry, tools)
         if count:
             parts[part] = parts.get(part, 0) + count
-    return 0, parts
+    if tools:
+        parts["tool definitions"] = sum(tools.values())
+    return tokens or 0, parts
 
 
 def compactions(path, want, end):
     """The last `want` compactions, oldest first. Out of time, those it got to;
     none for a transcript over MAX_TRANSCRIPT."""
-    found = []
+    return list(islice(newest_first(path, end), want))[::-1]
+
+
+def newest_first(path, end):
+    """Read until the caller has enough or time runs out."""
     with open(path, "rb") as fh:
         size = fh.seek(0, os.SEEK_END)
         if size > MAX_TRANSCRIPT:
-            return found
+            return
         try:
             for offset, entry in boundaries(fh, size, end):
                 restart, parts = restart_after(fh, offset, end)
                 data = entry.get("compactMetadata")
                 pre = data.get("preTokens") if isinstance(data, dict) else None
-                known = isinstance(pre, int) and not isinstance(pre, bool) and pre > 0
-                found.append(
-                    {
-                        "pre": pre if known else 0,
-                        "restart": restart,
-                        "at": epoch(entry.get("timestamp")),
-                        "offset": offset,
-                        "parts": parts,
-                    }
-                )
-                if len(found) == want:
-                    break
+                yield {
+                    "pre": pre if valid_count(pre) else 0,
+                    "restart": restart,
+                    "at": epoch(entry.get("timestamp")),
+                    "offset": offset,
+                    "parts": parts,
+                }
         except TimeoutError:
             pass
-    return found[::-1]
