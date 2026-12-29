@@ -120,6 +120,16 @@ class Started(NamedTuple):
     around: bool = False  # a redirection or another command around it
 
 
+def accessible(folder: str) -> bool:
+    """A directory the hook process can enter without relying on its cwd."""
+    return (
+        UNKNOWN not in folder
+        and os.path.isabs(folder)
+        and os.path.isdir(folder)
+        and os.access(folder, os.X_OK)
+    )
+
+
 def of_line(line: str, depth: int) -> Started | None:
     """What a line for `sh` starts; None when this cannot tell."""
     if len(line) > MAX_COMMAND:
@@ -127,7 +137,7 @@ def of_line(line: str, depth: int) -> Started | None:
     parts, folder = commands(line), ""
     for i, (words, moved, after) in enumerate(parts):
         go = words[:1] == ["cd"] and len(words) == 2 and not moved
-        if go and after in ("&&", ";", "\n") and os.path.isabs(words[1]):
+        if go and after in ("&&", ";", "\n") and accessible(words[1]):
             folder = words[1]
             continue
         found = of_words(words, depth, in_shell=True)
@@ -179,6 +189,8 @@ def of_env(rest: list[str], depth: int) -> Started | None:
     folder = ""
     while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
         if rest[0] == "-C" and len(rest) > 1:
+            if folder or not accessible(rest[1]):
+                return None
             folder, rest = rest[1], rest[2:]
         elif rest[0] == "-u" and rest[1:2] not in (["HOME"], ["PATH"]):
             rest = rest[2:]
