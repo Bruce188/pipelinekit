@@ -320,7 +320,7 @@ def restart_after(fh, offset, end):
         parent = entry.get("parentUuid")
         if (
             n
-            and parent is not None
+            and "parentUuid" in entry
             and (not isinstance(parent, str) or parent not in ancestors)
         ):
             return 0, {}, ""
