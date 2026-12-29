@@ -181,3 +181,14 @@ def test_snapshot_schema_and_interrupted_restart(kit):
     with path.open("a") as fh:
         fh.write('{"type":"assistant"\n' + json.dumps(rows[-1]) + "\n")
     assert context(check(kit, cwd=where)[1]) == []
+
+
+def test_missing_first_call_before_followup(kit):
+    where = project(kit)
+    rows = compaction(140_000)
+    rows[0]["uuid"] = "boundary"
+    rows[1].update(uuid="summary", parentUuid="boundary")
+    rows.insert(-1, {"type": "user", "uuid": "next", "parentUuid": "missing"})
+    rows[-1]["parentUuid"] = "next"
+    session(kit, where, rows)
+    assert context(check(kit, cwd=where)[1]) == []
