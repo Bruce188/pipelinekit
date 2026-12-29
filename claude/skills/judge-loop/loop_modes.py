@@ -368,8 +368,7 @@ def doubled(rnd):
 
 
 def doubled_mean(rnd):
-    """A round's average times 2, exact: rounds of different panel sizes (six
-    roles, three combined judges, a T3 judge added) compare by their means."""
+    """A round's average times 2, exact even at the 0.2 gain threshold."""
     return Fraction(doubled(rnd), len(rnd["scores"]))
 
 
@@ -378,15 +377,20 @@ def low_gain(now, before):
     return (now - before) * 5 < 2
 
 
-def stall_base(st, kind, build):
-    """The doubled mean a new round of this panel is held against for the stall
-    count, or None. A build uses the best earlier round of the same panel so
-    scores that swing up and down still stall. A plan uses the round before
-    when it had the same panel."""
+def stall_base(st, rnd, build):
+    """The doubled mean for the stall count, or None. A build uses the best
+    earlier mean for this panel kind and size. A plan uses the previous round
+    when it had the same panel kind."""
+    kind = panel_of(st, rnd)
     if not build:
         last = st["rounds"][-1] if st["rounds"] else None
         return doubled_mean(last) if last and panel_of(st, last) == kind else None
-    mine = (doubled_mean(r) for r in st["rounds"] if panel_of(st, r) == kind)
+    size = len(rnd["scores"])
+    mine = (
+        doubled_mean(r)
+        for r in st["rounds"]
+        if panel_of(st, r) == kind and len(r["scores"]) == size
+    )
     return max(mine, default=None)
 
 
