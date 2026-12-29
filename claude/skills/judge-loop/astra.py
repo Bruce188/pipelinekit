@@ -716,9 +716,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         if (
             code == 4
             and line == NO_CHANGE
-            and any(ln.startswith("astra: held back") for ln in lines)
+            and any(ln.startswith(("astra: held back", "astra: left on disk, in no patch")) for ln in lines)
         ):
-            code, line = 0, "astra built: nothing to commit; all of it is held back"
+            code, line = 0, "astra built: nothing to commit; all of it is held back for review"
     if a.role == "planner" and code == 0:  # the plan notes were named above
         mine = {os.path.realpath(n) for n in notes}
         rest = [p for p in rest if os.path.realpath(os.path.join(wt, p)) not in mine]

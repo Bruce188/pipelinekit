@@ -47,3 +47,11 @@ def test_reading_a_helper_does_not_clear_it(box):  # noqa: F811
     assert again == 5 and "move each" in out and "move each" in message, out
     helper.rename(box["tmp"] / "kept")
     assert run(box, "status")[0] == 0
+
+
+def test_patch_inventory(box):  # noqa: F811
+    script = nested.format(".githooks/mod") + 'write(".githooks/a", "held")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    patch = next(line for line in out.splitlines() if "held back for review in" in line)
+    assert ".githooks/a" in patch and ".githooks/mod" not in patch, out
+    assert "left on disk, in no patch: .githooks/mod/" in out

@@ -1047,9 +1047,10 @@ def hold_back(
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
     pin["hold_paths"] = files
-    shown = show_paths(paths)
+    pin["unpatched"] = [p for p in paths if p.endswith("/")]
     if not files:
-        return f"astra: held back for review, not committed: {shown}", {}
+        return "", {}
+    shown = show_paths(files)
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
     # Renames as a delete and an add: each --raw record then names one path.
     flat = ("--no-renames", *PATCH_FLAGS)
@@ -1106,8 +1107,12 @@ def hold_back(
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
             return failed, None
+    pin["unpatched"].extend(p for p in files if p not in blobs)
+    shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:
+        if p not in blobs:
+            continue
         if p in tracked:
             continue
         if p in before and before[p] is not None:  # the user's own: left
@@ -1124,5 +1129,5 @@ def hold_back(
         f"astra: held back for review in {where}, not committed: {shown} "
         "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "
         f"by hand once read){left if kept else ''}{still if stuck else ''}",
-        {p: blobs.get(p, "") for p in files},
+        blobs,
     )
