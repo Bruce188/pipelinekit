@@ -66,7 +66,7 @@ def interrupts_paragraph(text):
     )
 
 
-def block_lines(lines):
+def block_rows(lines):
     """Require both readings of a dedented complete tag to allow prose.
 
     cmark can start type 7 HTML outside an unmatched container where
@@ -153,7 +153,7 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
                 )
             ):
                 reason = "quote" if None in containers else ""
-                yield number, raw, label, reason
+                yield number, raw, label, reason, True
                 continue
             if end and block == "code fence" and None not in containers:
                 uncertain = sum(containers)
@@ -168,9 +168,10 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
             paragraph = False
             separated = True
             disputed_quote = False
-            yield number, raw, "", ""
+            yield number, raw, "", "", False
             continue
 
+        continuing = False
         reason = ""
         if end:
             reason = block
@@ -233,7 +234,7 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
                 following, edge
             ):
                 reason = "setext heading"
-        yield number, raw, label, reason
+        yield number, raw, label, reason, continuing and paragraph
 
 
 # Inline constructs are consumed left to right. A delimiter in an attribute
@@ -339,15 +340,18 @@ def inline_text(text, keep_inline):
     return "".join(pieces) + text[last:]
 
 
+def block_lines(lines):
+    for row in block_rows(lines):
+        yield row[:4]
+
+
 def paragraphs(body):
     group = []
-    for row in block_lines(body.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
-        if group and (row[3] or not row[2] or LIST_MARKER.match(row[1].lstrip())):
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for row in block_rows(lines):
+        if group and not row[4]:
             yield group
             group = []
-        group.append(row)
-        if row[3] or not row[2]:
-            yield group
-            group = []
+        group.append(row[:4])
     if group:
         yield group
