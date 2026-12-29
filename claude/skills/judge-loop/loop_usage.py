@@ -81,7 +81,7 @@ def round_used(st, rnd) -> int:
     """The weighted tokens the judges of a counted round used: what save
     --tokens gave, the estimate where none was given."""
     given = rnd.get("tokens") or {}
-    tokens_in = (st.get("token_budget") or {}).get("input")
+    tokens_in = rnd.get("input", (st.get("token_budget") or {}).get("input"))
     first = round_first(st, rnd)
     total = 0
     for judge in readers(rnd):

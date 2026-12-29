@@ -439,6 +439,8 @@ def round_extras_ok(rnd, panel):
         and all(r in panel and tokens_ok(v, False) for r, v in tokens.items())
     ):
         return False
+    if "input" in rnd and not tokens_ok(rnd["input"], False):
+        return False
     if not tokens_ok(rnd.get("fix_tokens")):
         return False
     given = rnd.get("given", {})

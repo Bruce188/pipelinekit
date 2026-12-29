@@ -304,6 +304,10 @@ def cmd_resume(args):
         passed = st.setdefault("passed_stops", [])
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
+    if loop.kind == "job" and not st["pending"]:
+        document = loop.read(loop.work_file())
+        if document:
+            job_input_size(st, document)
     if over_budget(st):
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(

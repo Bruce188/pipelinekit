@@ -59,7 +59,7 @@ def test_a_job_fits_the_project_panel_and_rounds_to_the_project_budget(sb):
         "next_round": 124_000,
     }
     folder = sb.loopdir(*JOB)
-    (folder / "input.md").write_text("revised\n")
+    (folder / "input.md").write_text("revised\n" * 500)
     run = sb.judge({"correctness": 9, "tests": 9}, *JOB)
     assert run.code == 3, run
     assert "whether to spend more" in run.last
@@ -96,7 +96,7 @@ def test_a_flat_score_does_not_hide_the_budget_question(sb):
     sb.on_base("CLAUDE.md", "Judge budget: 188k\n")
     start_job(sb)
     for n in range(3):
-        (sb.loopdir(*JOB) / "input.md").write_text(f"revision {n}\n")
+        (sb.loopdir(*JOB) / "input.md").write_text(f"revision {n}\n".ljust(4000))
         run = sb.judge({"general": 9}, *JOB)
     assert run.code == 3, run
     assert "Cost so far: 188k of 188k" in run.out
@@ -203,3 +203,90 @@ def test_a_job_accepts_accented_text(sb):
     sb.write("study.md", "Résumé")
     assert sb.run(*START).code == 0
     assert (sb.loopdir(*JOB) / "input.md").read_text() == "Résumé"
+
+
+@pytest.mark.parametrize("replace,number", [(False, True), (True, True), (True, False)])
+def test_job_followup_requires_a_number_and_the_judged_input(sb, replace, number):
+    start_job(sb)
+    folder = sb.loopdir(*JOB)
+    changes = folder / "changes.md"
+    row = "- followup: check the totals"
+    changes.write_text(row + "\n")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 10, *JOB).code == 0
+
+    def files():
+        return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    before = files()
+    run = sb.run("round")
+    assert run.code == 2, run
+    assert "changes.md" in run.last and "plan.md" not in run.out
+    assert files() == before
+    assert sb.rounds(*JOB) == 0
+    if number:
+        changes.write_text(row + " (#42)\n")
+    if replace:
+        (folder / "input.md").write_text("new totals")
+        run = sb.run("round")
+        assert run.code == 2 and "loop.py brief" in run.last
+        run = sb.run("brief")
+        assert run.code == 0 and "Start: kit-judge" in run.out
+        assert (folder / "input.r1.md").read_text() == "new totals"
+    else:
+        run = sb.run("round")
+        assert run.code == 0 and "Done: 10 from every judge" in run.last
+        assert sb.rounds(*JOB) == 1
+
+
+@pytest.mark.parametrize("size", [900_000, 400])
+def test_job_brief_prices_revised_input_and_keeps_old_cost(sb, size):
+    start_job(sb)
+    assert sb.judge({"general": 9}, *JOB).code == 1
+    st = sb.state(*JOB)
+    # A job saved before rounds recorded their input size.
+    st["rounds"][0].pop("input", None)
+    sb.put_state(st, *JOB)
+    (sb.loopdir(*JOB) / "input.md").write_bytes(b"x" * size)
+    run = sb.run("brief")
+    expected = loop.run_cost(size // 4, first=False)
+    assert run.code == 0, run
+    assert (
+        f"the rest of this round about {loop.amount_text(expected)}"
+        in sb.run("status").out
+    )
+    assert f"the rest of this round about {loop.amount_text(expected)}" in run.out
+    cost = json.loads(sb.run("status", "--json").out)["cost"]
+    assert cost["next_round"] == expected
+    assert cost["spent"] == 64_000
+    st = sb.state(*JOB)
+    assert loop.round_used(st, st["rounds"][0]) == 64_000
+    assert st["budget"] == 4
+
+
+def test_job_growth_stops_before_brief_and_sets_resume_minimum(sb):
+    start_job(sb, "--tokens", "200k")
+    assert sb.judge({"general": 9}, *JOB).code == 1
+    folder = sb.loopdir(*JOB)
+    (folder / "input.md").write_bytes(b"x" * 900_000)
+    run = sb.run("brief")
+    assert run.code == 3 and "Start: kit-judge" not in run.out
+    assert sb.state(*JOB)["outcome"] == "spent"
+    assert not sb.pending(*JOB) and not (folder / "input.r2.md").exists()
+    need = loop.run_cost(225_000, first=False)
+    extra = 64_000 + need - 200_000
+    run = sb.run("resume", "--tokens", str(extra - 1), "--note", "more")
+    assert run.code == 2 and f"about {loop.amount_text(need)}" in run.out
+    assert sb.run("resume", "--tokens", str(extra), "--note", "more").code == 0
+    assert sb.run("brief").code == 0
+
+
+@pytest.mark.parametrize("kind", ["plan", "build"])
+def test_other_loops_keep_the_start_estimate(sb, kind):
+    if kind == "plan":
+        sb.start_plan(plan="x" * 900_000)
+    else:
+        sb.start_build()
+    before = json.loads(sb.run("status", "--json").out)["cost"]
+    assert sb.run("brief").code == 0
+    assert json.loads(sb.run("status", "--json").out)["cost"] == before
