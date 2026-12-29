@@ -188,12 +188,26 @@ def merge_in(path, message, commit):
     if rc == 0:
         return sha("HEAD", path)
     _, files, _ = git("diff", "--name-only", "--diff-filter=U", cwd=path)
-    git("merge", "--abort", cwd=path)
     if files.strip():
         listed = [name(f) for f in files.splitlines()]
         more = f" and {len(listed) - 10} more" if len(listed) > 10 else ""
-        raise Failed(f"conflicts in {', '.join(listed[:10])}{more}", by_hand=True)
-    raise Failed(f"git merge failed: {why(err or out, rc)}", by_hand=True)
+        reason = f"conflicts in {', '.join(listed[:10])}{more}"
+    else:
+        reason = f"git merge failed: {why(err or out, rc)}"
+    try:
+        abort_rc, _, abort_err = git("merge", "--abort", cwd=path)
+        pending = sha("MERGE_HEAD", path)
+    except (Stop, OSError) as error:
+        raise Failed(
+            f"{reason}; could not verify the merge state in {path}: {error}"
+        ) from None
+    if pending:
+        raise Failed(f"{reason}; a merge is still in progress in {path}")
+    if abort_rc:
+        raise Failed(
+            f"{reason}; git merge --abort failed in {path}: {why(abort_err, abort_rc)}"
+        )
+    raise Failed(reason, by_hand=True)
 
 
 def check_worktree(path, head, head_tip):
