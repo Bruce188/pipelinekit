@@ -907,7 +907,7 @@ def test_damaged_marker_after_restart(home, tmp_path, escaped):
     path = transcript(folder, *compacted(90000, pre=100000))
     with path.open("ab") as stream:
         stream.write(
-            br'{"text":"say \"compactMetadata\"' if escaped else b'{"compactMetadata":'
+            rb'{"text":"say \"compactMetadata\"' if escaped else b'{"compactMetadata":'
         )
     assert bool(run(home, path)) is escaped
     assert bool(kit_lines(tmp_path)) is escaped

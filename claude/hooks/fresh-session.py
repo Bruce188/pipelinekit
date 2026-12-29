@@ -33,6 +33,7 @@ transcript.py, next to this file, reads the transcript.
 from __future__ import annotations
 
 import contextlib
+import heapq
 import json
 import os
 import re
@@ -191,159 +192,277 @@ def result_text(block):
     return content.lstrip()[:100] if isinstance(content, str) else ""
 
 
-def candidate(line, need_prompt, need_time):
-    """Check fields that could affect the result before decoding JSON."""
-    if '"run_in_background"' in line:
-        return True
-    if '"user"' not in line and '"queued_command"' not in line:
-        return False
-    if need_time and '"timestamp"' in line:
-        return True
-    if need_prompt and (
-        '"queued_command"' in line or ('"message"' in line and '"content"' in line)
-    ):
-        return True
-    # Escaped identifiers or message text can hide a task event.
-    if "\\" in line and "\\u" in line:
-        return True
-    return "tool" in line and (
-        "<tool-use-id>" in line
-        or '"is_error"' in line
-        or LAUNCHED[0] in line
-        or LAUNCHED[1] in line
-    )
+LAUNCH_KEYS = (b'"run_in_background"', *(text.encode() for text in LAUNCHED))
+ERROR = re.compile(rb'"is_error"[ \t\r]*:[ \t\r]*true')
+NOTICE = b"<tool-use-id>"
+ESCAPE = re.compile(rb"\\u00[2-7]")
+RESULT_ID = re.compile(rb'"tool_use_id"\s*:\s*"([^"\\]*)"')
+NOTICE_ID = re.compile(rb"<tool-use-id>([^<\\\s]+)</tool-use-id>")
+META = re.compile(rb'"isMeta"\s*:\s*true[^{}\[\]]*}\s*$')
+COMPACT_TOOL = re.compile(
+    rb'"message":\{"role":"user","content":\[\{'
+    rb'(?:"tool_use_id":"[^"\\]*",'
+    rb'(?:"content":\[\{[^{}\[\]]*\}\],)?(?:"is_error":(?:true|false),)?)?'
+    rb'"type":"tool_result"'
+)
+TOOL = re.compile(
+    rb'"message"\s*:\s*\{[^{}\[\]]*"content"\s*:\s*\[\s*\{\s*'
+    rb'(?:"tool_use_id"\s*:\s*"[^"\\]*"\s*,\s*)?"type"\s*:\s*"tool_result"'
+)
 
 
-def event(line):
-    squeezed = line.replace(" ", "")
-    if (
-        '"run_in_background":true' in squeezed
-        or '"type":"user"' in squeezed
-        or '"queued_command"' in squeezed
-    ):
-        return parse(line)
-    return None
+def hits(data, pattern):
+    """Yield each matching row once, skipping straight to its LF."""
+    # Use native single-byte search for rare initial bytes.
+    start = 0
+    literal = isinstance(pattern, bytes)
+    if pattern is ESCAPE:
+        start = data.find(b"\\")
+    elif literal and pattern[:1] != b'"':
+        start = data.find(pattern[:1])
+    if start < 0:
+        return
+    while True:
+        if literal:
+            pos = data.find(pattern, start)
+            if pos < 0:
+                return
+        else:
+            match = pattern.search(data, start)
+            if not match:
+                return
+            pos = match.start()
+        left = data.rfind(b"\n", 0, pos) + 1
+        right = data.find(b"\n", pos)
+        if right < 0:
+            right = len(data)
+        yield left, right
+        start = right + 1
+
+
+def backwards(fh, size, tail, end):
+    """Join cut rows across reverse reads, retaining at most one capped row."""
+    pos = size - len(tail)
+    data = tail
+    partial = b""
+    while True:
+        transcript.in_time(end)
+        rows = data.split(b"\n")
+        rows[-1] += partial
+        if pos:
+            partial = rows.pop(0)[: transcript.LINE_CAP]
+        yield rows
+        if not pos:
+            return
+        length = min(pos, transcript.CHUNK)
+        pos -= length
+        fh.seek(pos)
+        data = fh.read(length)
+        if len(data) != length:
+            raise OSError("transcript shortened")
 
 
 class Session:
-    """Only the last prompt and timestamp in each batch can survive.
-    Keep task events in file order, including those before the first call.
-    """
+    """Index possible task events during history(), then resolve only live jobs."""
 
-    def __init__(self):
-        self.first = self.at = None
-        self.last_prompt = ""
-        self.started, self.failed, self.done = {}, set(), set()
-        self.base = 0
+    def __init__(self, fh, size, tail, end):
+        self.fh, self.size, self.tail, self.end = fh, size, tail, end
+        self.first = self.first_offset = self.first_line = None
+        self.lines = 0
+        self.launches = []
+        self.settlements = {}
+        self.doubtful = set()
 
-    def visit(self, data):
+    def collect(self, offset, data):
         if self.first == 0:
             return
-        # Test the same three event markers in bulk before allocating rows.
-        # A hit still needs the per-line filter, never a second file read.
-        if (
-            self.first
-            and b'"user"' not in data
-            and b'"queued_command"' not in data
-            and b'"run_in_background"' not in data
-        ):
-            self.base += data.count(b"\n") + (not data.endswith(b"\n"))
-            return
-        rows = data.decode("utf-8", "replace").split("\n")
-        if not rows[-1]:
-            rows.pop()
-        base = self.base
-        self.base += len(rows)
-        # Until the first main call, even a row without an event marker
-        # can supply the fallback timestamp or a background task.
-        first_call = -1
+        escaped = hits(data, ESCAPE)
         if self.first is None:
-            first_call = len(rows) - 1
-            for index, line in enumerate(rows):
-                if "assistant" not in line and "\\u" not in line:
+            # An ASCII escape can hide both the first call and a task event.
+            # Reuse those hits below. Stop the assistant search at the first call.
+            escaped = list(escaped)
+            previous = -1
+            for left, right in heapq.merge(hits(data, b"assistant"), escaped):
+                if left == previous:
                     continue
-                entry = parse(line)
+                previous = left
+                entry = parse(data[left:right].decode(errors="replace"))
                 if entry and entry.get("type") == "assistant":
-                    first_call = index
+                    self.first_offset = offset + left
+                    self.first_line = self.lines + data.count(b"\n", 0, left)
                     self.first = context_of(entry)
                     if not self.first:
                         return
                     break
+        # A gap from chunks() contributes exactly one LF, even for a huge row.
+        self.lines += data.count(b"\n")
+        for pattern in LAUNCH_KEYS:
+            for a, b in hits(data, pattern):
+                self.launches.append((offset + a, b - a))
+        for pattern, ids in ((ERROR, RESULT_ID), (NOTICE, NOTICE_ID)):
+            for a, b in hits(data, pattern):
+                ref = (offset + a, b - a)
+                raw = data[a:b]
+                names = ids.findall(raw)
+                marker = b'"tool_use_id"' if pattern is ERROR else NOTICE
+                if not names or (b"\\" in raw and len(names) < raw.count(marker)):
+                    self.doubtful.add(ref)
+                for name in names:
+                    self.settlements.setdefault(
+                        name.decode(errors="replace"), []
+                    ).append(ref)
+        for a, b in escaped:
+            ref = (offset + a, b - a)
+            self.launches.append(ref)
+            self.doubtful.add(ref)
 
-        # A repeated row has the same task ids, status and launch time.
-        # Decode it once per batch, but replay every event in order.
-        decoded = {}
-        chosen = []
-        prompt = timestamp = False
-        for n in range(len(rows) - 1, -1, -1):
-            line = rows[n]
-            if n <= first_call:
-                if not (
-                    "tool" in line
-                    or "\\u" in line
-                    or (not timestamp and '"timestamp"' in line)
-                    or (not prompt and ('"user"' in line or '"queued_command"' in line))
-                ):
-                    continue
-                entry = parse(line)
+    def entry(self, offset, length):
+        transcript.in_time(self.end)
+        prefix = self.size - len(self.tail)
+        raw = b""
+        if offset < prefix:
+            self.fh.seek(offset)
+            raw = self.fh.read(min(length, prefix - offset))
+        if offset + length > prefix:
+            raw += self.tail[max(0, offset - prefix) : offset + length - prefix]
+        return self.event(raw, offset > self.first_offset)
+
+    @staticmethod
+    def event(raw, after_first):
+        # Preserve the original session filter, including its timestamp scope.
+        line = raw.decode(errors="replace")
+        if after_first:
+            squeezed = line.replace(" ", "")
+            if not (
+                '"run_in_background":true' in squeezed
+                or '"type":"user"' in squeezed
+                or '"queued_command"' in squeezed
+            ):
+                return None
+        return parse(line)
+
+    def latest(self, timestamp=False):
+        # The final empty field of a terminated file counts in the reverse split.
+        number = self.lines
+        for rows in backwards(self.fh, self.size, self.tail, self.end):
+            base = number - len(rows) + 1
+            if timestamp:
+                candidates = [
+                    i
+                    for i, r in enumerate(rows)
+                    if b'"timestamp"' in r or b"\\u00" in r
+                ]
             else:
-                if not candidate(line, not prompt, not timestamp):
+                candidates = [
+                    i
+                    for i, r in enumerate(rows)
+                    if r.find(b'"user"') >= 0 or r.find(b'"queued_command"') >= 0
+                ]
+            for i in reversed(candidates):
+                raw = rows[i]
+                if len(raw) >= transcript.LINE_CAP:
                     continue
-                if line not in decoded:
-                    decoded[line] = event(line)
-                entry = decoded[line]
-            if entry is None:
-                continue
-            at = epoch(entry["timestamp"]) if "timestamp" in entry else None
-            if not timestamp and at:
-                self.at = at
-                timestamp = True
-            if not prompt and self.prompt(base + n, entry):
-                prompt = True
-            chosen.append((entry, at))
-        for entry, at in reversed(chosen):
-            self.tasks(entry, at)
-
-    def prompt(self, n, entry):
-        if queued_prompt(entry) or (
-            is_prompt(entry) and not entry.get("isCompactSummary")
-        ):
-            uuid = entry.get("uuid")
-            prompt = uuid if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid) else n
-            self.last_prompt = str(prompt)
-            return True
-        return False
-
-    def tasks(self, entry, at):
-        self.done.update(notified(entry))
-        for block in blocks(entry):
-            kind = block.get("type")
-            args = block.get("input")
-            if kind == "tool_use" and isinstance(args, dict):
-                if args.get("run_in_background") is True:
-                    tid = block.get("id")
-                    if isinstance(tid, str):
-                        self.started[tid] = at
-            elif kind == "tool_result":
-                tid = block.get("tool_use_id")
-                if not isinstance(tid, str):
+                if not timestamp and raw.find(b'"queued_command"') < 0:
+                    tool = COMPACT_TOOL.search(raw) or TOOL.search(raw)
+                    if (
+                        tool
+                        and raw.find(b'"message"') == tool.start()
+                        and raw.find(b'"message"', tool.end()) < 0
+                    ):
+                        continue
+                    if META.search(raw) and raw.count(b'"isMeta"') == 1:
+                        continue
+                entry = self.event(raw, base + i > self.first_line)
+                if not entry:
                     continue
-                if block.get("is_error") is True:
-                    self.failed.add(tid)
-                elif result_text(block).startswith(LAUNCHED):
-                    self.started.setdefault(tid, at)
+                if timestamp:
+                    if at := epoch(entry.get("timestamp")):
+                        return at
+                elif queued_prompt(entry) or (
+                    is_prompt(entry) and not entry.get("isCompactSummary")
+                ):
+                    uuid = entry.get("uuid")
+                    return (
+                        uuid
+                        if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid)
+                        else str(base + i)
+                    )
+            number = base - 1
+        return None if timestamp else ""
 
-    def result(self, path):
+    def running(self, path):
+        # The newest explicit launch wins. Without one, setdefault in
+        # chronological order means the earliest launch result wins.
         since = time.time() - STALE_HOURS * 3600
-        unknown = self.at or os.path.getmtime(path)
-        running = {
-            tid
-            for tid, at in self.started.items()
-            if tid not in self.failed
-            and tid not in self.done
-            and (at or unknown) > since
-        }
-        return self.first, self.last_prompt, running
+        fallback = None
+        explicit = set()
+        implicit = {}
+        settled = set()
+        checked = set()
+
+        def live(tid, at):
+            nonlocal fallback
+            if not at:
+                if fallback is None:
+                    fallback = self.latest(timestamp=True) or os.path.getmtime(path)
+                at = fallback
+            if at <= since or tid in settled:
+                return False
+            refs = self.settlements.get(tid, [])
+            if self.doubtful:
+                refs.extend(self.doubtful)
+                self.doubtful.clear()
+            for ref in refs:
+                if ref in checked:
+                    continue
+                checked.add(ref)
+                row = self.entry(*ref)
+                if row:
+                    settled.update(notified(row))
+                    for block in blocks(row):
+                        if (
+                            block.get("type") == "tool_result"
+                            and block.get("is_error") is True
+                        ):
+                            name = block.get("tool_use_id")
+                            if isinstance(name, str):
+                                settled.add(name)
+            return tid not in settled
+
+        previous = None
+        self.launches.sort(reverse=True)
+        for ref in self.launches:
+            if previous == ref:
+                continue
+            previous = ref
+            entry = self.entry(*ref)
+            if not entry:
+                continue
+            at = epoch(entry.get("timestamp"))
+            for block in blocks(entry):
+                args = block.get("input")
+                if (
+                    block.get("type") == "tool_use"
+                    and isinstance(args, dict)
+                    and args.get("run_in_background") is True
+                ):
+                    tid = block.get("id")
+                    if isinstance(tid, str) and tid not in explicit:
+                        explicit.add(tid)
+                        if live(tid, at):
+                            return {tid}
+                elif (
+                    block.get("type") == "tool_result"
+                    and block.get("is_error") is not True
+                    and result_text(block).startswith(LAUNCHED)
+                ):
+                    tid = block.get("tool_use_id")
+                    if isinstance(tid, str):
+                        implicit[tid] = at
+        for tid, at in implicit.items():
+            if tid not in explicit and live(tid, at):
+                return {tid}
+        return set()
 
 
 def scan(path, end, *, tail=b"", visit=True, restarts=None):
@@ -351,18 +470,27 @@ def scan(path, end, *, tail=b"", visit=True, restarts=None):
     size = os.path.getsize(path)
     if size > transcript.MAX_TRANSCRIPT or size < len(tail):
         return None
-    session = Session()
     with open(path, "rb") as fh:
         try:
+            if visit and not tail:
+                fh.seek(max(0, size - TAIL))
+                tail = fh.read(TAIL)
+                fh.seek(0)
+            session = Session(fh, size, tail, end)
             batches = transcript.chunks(fh, size - len(tail), tail, end)
             found = transcript.history(
-                batches, 2, end, session.visit if visit else None
+                batches, 2, end, session.collect if visit else None
             )
             if restarts is not None:
                 restarts.extend(found)
+            if not session.first:
+                return session.first, "", set()
+            running = session.running(path)
+            prompt = "" if running and restarts is not None else session.latest()
+            transcript.in_time(end)
+            return session.first, prompt, running
         except TimeoutError:
             return None
-    return session.result(path)
 
 
 def queued(entry):
