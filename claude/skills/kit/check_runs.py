@@ -119,6 +119,7 @@ class Started(NamedTuple):
     args: list[str]
     folder: str = ""  # the one a `cd` or `env -C` went to
     assignments: tuple[str, ...] = ()
+    blocked: bool = False
     around: bool = False  # a redirection or another command around it
 
 
@@ -138,6 +139,7 @@ def of_line(line: str, depth: int) -> Started | None:
         return None
     group = re.fullmatch(r"[ \t]*\{[ \t]+(.+);[ \t]+\}[ \t]*", line)
     parts, folder = commands(line), ""
+    blocked = False
     if group:
         # Require literal reserved words and a real terminating semicolon.
         if len(parts) != 2 or parts[-1] != (["}"], False, "") or parts[0][2] != ";":
@@ -147,7 +149,13 @@ def of_line(line: str, depth: int) -> Started | None:
         if words == ["true"] and after == "&&" and not moved:
             continue
         go = words[:1] == ["cd"] and len(words) == 2 and not moved
-        if go and after in ("&&", ";", "\n") and accessible(words[1]):
+        if (
+            go
+            and after in ("&&", ";", "\n")
+            and os.path.isabs(words[1])
+            and UNKNOWN not in words[1]
+        ):
+            blocked |= after == "&&" and not accessible(words[1])
             folder = words[1]
             continue
         found = of_words(words, depth, in_shell=True)
@@ -155,7 +163,9 @@ def of_line(line: str, depth: int) -> Started | None:
             return None
         more = moved or after not in ("", ";", "\n") or i + 1 < len(parts)
         return found._replace(
-            folder=found.folder or folder, around=found.around or more
+            blocked=blocked or found.blocked,
+            folder=found.folder or folder,
+            around=found.around or more,
         )
     return None
 
@@ -256,7 +266,7 @@ def of_env(rest: list[str], depth: int) -> Started | None:
     bindings = []
     while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
         if rest[0] == "-C" and len(rest) > 1:
-            if folder or not accessible(rest[1]):
+            if folder or not os.path.isabs(rest[1]) or UNKNOWN in rest[1]:
                 return None
             folder, rest = rest[1], rest[2:]
         elif rest[0] == "-u" and len(rest) > 1 and rest[1] not in ("HOME", "PATH"):
@@ -274,7 +284,9 @@ def of_env(rest: list[str], depth: int) -> Started | None:
             return None
     found = of_words(rest, depth + 1, in_shell=False)
     return found and found._replace(
-        folder=found.folder or folder, assignments=tuple(bindings) + found.assignments
+        blocked=found.blocked or bool(folder and not accessible(folder)),
+        folder=found.folder or folder,
+        assignments=tuple(bindings) + found.assignments,
     )
 
 
@@ -359,7 +371,7 @@ def invocation(
         hook.get("if"),
         os.path.normpath(path),
         tuple(found.args),
-        hook.get("type", "command") == "command",
+        not found.blocked and hook.get("type", "command") == "command",
         found.around,
     )
 

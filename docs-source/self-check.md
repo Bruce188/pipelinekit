@@ -37,7 +37,7 @@ An entry with `"args"` is started without a shell, so `~`, `$HOME` and a space i
 
 A command prefix such as `PIPELINEKIT_SESSION_CHECK=0` or `env PIPELINEKIT_LOG=0` gives a `[warn]` naming the feature switched off. The check also recognizes `PIPELINEKIT_OPEN_WORK=0` and `PIPELINEKIT_GARDEN=0` on the session hook. It reports these switches in the environment or the settings file’s `env` block, along with Git hook overrides `ALLOW_MAIN_PUSH=1`, `ALLOW_PR_MERGE_PUSH=1` and `PIPELINEKIT_ALLOW_SECRET=1`.
 
-Running the installer again replaces an edited entry that starts the script directly or through an interpreter in its `command`. One that starts with `exec`, `command`, `nohup`, `NAME=value` or `cd`, or names the script in `"args"`, it keeps as yours and adds its own next to it, so the hook runs twice: remove yours first.
+Repair replaces recognized kit commands, including wrapped commands and those blocked by a missing working directory. It restores all the installed argument combinations. It keeps commands it cannot identify. If the check still reports an unverified reference after repair, inspect that entry before removing it. Two command entries with the same script, arguments and condition warn when their matchers overlap, even if only one uses `"args"`.
 
 ## When a session starts
 

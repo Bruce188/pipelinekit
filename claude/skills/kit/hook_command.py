@@ -147,3 +147,50 @@ def wired_twice(
                 seen.setdefault(key, []).append(matched(call.matcher))
     counted = [(event, name, times_run(m)) for (event, name, _), m in seen.items()]
     return [(event, name, n) for event, name, n in counted if n > 1]
+
+
+def object_spans(text: str):
+    """JSON object boundaries in decoder order, ignoring braces inside strings."""
+    stack = []
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', text):
+        if token[0] == "{":
+            stack.append(token.start())
+        elif token[0] == "}":
+            yield stack.pop(), token.end()
+
+
+def read_settings(text: str) -> tuple[dict, dict]:
+    """Record the source of each object so retained hooks can round-trip."""
+    spans = iter(object_spans(text))
+    originals = {}
+
+    def record(obj):
+        start, end = next(spans)
+        originals[id(obj)] = text[start:end]
+        return obj
+
+    return json.loads(text, object_hook=record), originals
+
+
+def render_settings(data: dict, preserved: dict) -> str:
+    """Splice retained hook objects back into the freshly indented settings."""
+    rendered = json.dumps(data, indent=2)
+    if not preserved:
+        return rendered
+
+    def objects(value):
+        if isinstance(value, (list, dict)):
+            for child in value.values() if isinstance(value, dict) else value:
+                yield from objects(child)
+            if isinstance(value, dict):
+                yield value
+
+    parts = []
+    last = 0
+    spans = iter(object_spans(rendered))
+    for obj in objects(data):
+        start, end = next(spans)
+        if id(obj) in preserved:
+            parts.extend([rendered[last:start], preserved[id(obj)]])
+            last = end
+    return "".join([*parts, rendered[last:]])
