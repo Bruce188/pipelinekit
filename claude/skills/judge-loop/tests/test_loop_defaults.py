@@ -7,6 +7,7 @@ The text tests read repository files and skip outside the repository.
 from __future__ import annotations
 
 import json
+import random
 import sys
 import unicodedata
 from pathlib import Path
@@ -309,7 +310,7 @@ def test_question_choices():
                     answer = (
                         f"default: {prefix}{choice}{sep}because new orders start in it"
                     )
-                    cases.append((answer, word not in undecided))
+                    cases.append((answer, word in (">=", "<=")))
                 cases.append((f"default: {prefix}{choice}", word in (">=", "<=")))
     wrong = []
     for answer, expected in cases:
@@ -345,8 +346,7 @@ def test_default_dashes(dash, mark):
     for word in ("", *loop.UNDECIDED, "unknown", "pending", "todo"):
         text = f"Q: Which?\nA: default: {mark}{word}{mark}{dash}"
         assert not loop.defaults_of(text), text
-        expected = word in ("unknown", "pending", "todo")
-        assert bool(loop.defaults_of(text + " because cheap")) == expected, text
+        assert not loop.defaults_of(text + " because cheap"), text
     for choice in (f"{dash}1", f"x{dash}y", f"{dash}flag"):
         text = f"Q: Which?\nA: default: {choice}, because cheap"
         assert loop.defaults_of(text) == [f"Which? {choice}, because cheap"]
@@ -358,4 +358,49 @@ def test_marks_are_no_reason(mark, end):
     text = f"Q: Which?\nA: {mark}default: unknown because"
     assert not loop.defaults_of(text + mark + end)
     assert not loop.defaults_of(text + " " + mark + end)
-    assert loop.defaults_of(text + " cheap" + mark + end)
+    assert not loop.defaults_of(text + " cheap" + mark + end)
+
+
+def test_decorated_defaults(sb):
+    sb.start_build()
+    for answer in (
+        "~~default: unknown because~~",
+        "(default: unknown because)",
+        "default： tbd。 because cheap",
+        "default: ==unknown==",
+        r"default: \*unknown\*",
+        "default: unknown |",
+        "default: unknown because</b>",
+    ):
+        ask(sb, f"Q: Which?\nA: {answer}\n")
+        run = sb.run("brief")
+        assert run.code == 3 and "questions.md line 2: this default" in run.out, answer
+
+
+def test_random_default_words():
+    rng = random.Random(508)
+    marks = list("。·¿¡«»„‚、|\\*=~[](){}") + ["<b>", "</b>", "<span title='x'>"]
+    real = [
+        "unknown-host",
+        "TBD-1 branch",
+        "C++",
+        "v2.1",
+        "/a/b",
+        "हिन्दी",
+        "字",
+        "ที่",
+        "٢",
+        "0",
+        ">=",
+        "<=",
+        "/",
+        "because.py",
+    ]
+    for _ in range(500):
+        a, b, c, d = rng.choices(marks, k=4)
+        prefix = f"Q: Which?\nA: {a}default{b}{rng.choice(':：﹕∶')}"
+        word = rng.choice(sorted(loop.UNDECIDED) + ["unknown", "pending", "todo tbd"])
+        text = f"{prefix} {c}{word}{d}" + rng.choice(["", " because cheap"])
+        assert loop.question_entries(text)[0]["no_choice"] == 2, text
+        choice = rng.choice(real)
+        assert loop.defaults_of(f"{prefix} {choice}, because cheap"), prefix
