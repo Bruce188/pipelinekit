@@ -212,7 +212,7 @@ def layers(text):
 # can also produce exponentially many readings at very shallow depths.
 MAX_READINGS = 1024
 MAX_WORK = 524288
-TOKEN = re.compile(r"\S+")
+TOKEN = re.compile(r"(\S+)")
 METHOD = re.compile(r"\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+$", re.I)
 
 
@@ -280,22 +280,22 @@ def readings(token, offset):
     return True
 
 
-def raw_readings(text):
+def raw_readings(text, tokens):
     """Keep whole-field context, then explore independent orders per token."""
     yield from layers(text)
     if not ESCAPE.search(text):
         return
-    for match in TOKEN.finditer(text):
-        token = match[0]
+    for match in tokens.finditer(text):
+        token = match[1]
         if not ESCAPE.search(token):
             continue
         start = match.start()
         method = METHOD.search(text, max(0, start - 32), start)
         if method:
             start = method.start()
-        complete = yield from readings(text[start : match.end()], start)
+        complete = yield from readings(text[start : match.end(1)], start)
         if not complete:
-            yield None, match.span()
+            yield None, match.span(1)
 
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands.
@@ -306,9 +306,9 @@ CONTROL = re.compile(
 )
 
 
-def decoded(text):
+def decoded(text, tokens=TOKEN):
     """Check the literal readings and what a terminal displays."""
-    for view, spans in raw_readings(text):
+    for view, spans in raw_readings(text, tokens):
         yield view, spans
         if view is None or not CONTROL.search(view):
             continue
@@ -376,6 +376,14 @@ class Hider:
         paths = homes()
         for login in logins:
             paths.update(("/home/" + login, "/Users/" + login))
+        # If a private identifier spans several words, explore substitutions
+        # across that many tokens together. Look ahead so windows overlap.
+        spaces = max((len(re.findall(r"\s+", p)) for p in paths), default=0)
+        self.tokens = (
+            re.compile(rf"(?<!\S)(?=(\S+(?:\s+\S+){{0,{spaces}}}))")
+            if spaces
+            else TOKEN
+        )
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -415,7 +423,7 @@ class Hider:
             # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
         matches = []
-        for view, spans in decoded(text):
+        for view, spans in decoded(text, self.tokens):
             if view is None:
                 matches.append((*spans, "***"))
                 continue
@@ -498,7 +506,7 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        for view, _ in decoded(one):
+        for view, _ in decoded(one, hider.tokens):
             if view is None:
                 return f"too many escape readings in {path}"
             if hider.home.search(view) or hider.login.search(view):

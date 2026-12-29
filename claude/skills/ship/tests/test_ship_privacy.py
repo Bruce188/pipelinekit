@@ -110,3 +110,9 @@ def test_repository_paths(monkeypatch):
 )
 def test_utf8_bytes(value):
     check(value, "***", "samëple")
+
+
+def test_mixed_escapes_across_words(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/sample team")
+    check("s&#97%3Bmple t&#101%3Bam", "***", "sample team")
+    check("/home/sample t&#101%3Bam/docs", "~/docs")
