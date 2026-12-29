@@ -87,11 +87,32 @@ It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
 alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
-it is there already: the installer warns, names the line and names the backup
-(of more than five lines it names five and counts the rest). A kit line you
-edited counts as yours: the kit's wording is back in its section and yours is
-under `## Local`, so delete the one you do not want. A line meant for one
-project belongs in the project's `CLAUDE.md`.
+it is there already. Before replacing a changed file, the installer saves it
+as `CLAUDE.md.bak-<timestamp>`. The warning names the backup and up to five
+moved lines, then counts the rest. Plain rules go before your first heading,
+including a heading underlined with dashes or equals signs. Your sections
+may move as a group to keep their original nesting. A kit line you edited
+appears in both versions, so delete the one you do not want. A line meant
+for one project belongs in the project's `CLAUDE.md`.
+
+Check `python3 --version` before upgrading. The installer requires Python 3.9
+or newer and checks this before writing files. It follows a symlink to
+`CLAUDE.md`. Reordered kit sections and trailing spaces on kit lines no longer
+create extra copies. Your own hard breaks and literal placeholders survive.
+A second fenced example moves to Local, as does a whole kit example you
+edited. Plain rules precede moved front matter. Unfinished fences and
+comments go last.
+
+You may see an empty `## Local` after upgrading. You can put personal rules
+there. The installer keeps CRLF files in CRLF and uses the first line's
+ending for mixed files. If you see a warning about `CLAUDE.md.new`, your
+original file is unchanged. Compare it with that file to review the new
+kit instructions. Resolve any duplicate Local headings or heading conflicts
+named in the warning before installing again. The installer remembers which
+template the original used and checks Git history for a closer match if
+you restore a backup. A successful retry removes the unchanged proposal.
+If you edit it, the installer keeps it or saves it as
+`CLAUDE.md.new.bak-<timestamp>` before writing another proposal.
 
 The first `/kit update` into this version still runs the updater you had, so
 its last line does not name that warning. Look for the

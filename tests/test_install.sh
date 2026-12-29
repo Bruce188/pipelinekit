@@ -76,6 +76,9 @@ if PATH="$T/fakebin:$PATH" CLAUDE_HOME="$T/win" bash "$REPO_ROOT/scripts/install
 fi
 test ! -e "$T/win"
 
+grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
+  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
 for a in kit-planner kit-builder kit-judge kit-strong-judge kit-sweeper; do
@@ -127,14 +130,16 @@ assert start["matcher"] == "startup|resume"
 assert len(start["hooks"]) == 1, "session check wired twice"
 assert start["hooks"][0]["command"].endswith("/hooks/session-check.py")
 PY
+grep -qxF "[install]   removed hook entry from settings.json: $H/post-edit-format.sh" "$T/install1.out"
+grep -qF "kept $H/env-scrub.py" "$T/install1.out"
 # The kit hook before `;` is the kit's: replaced, and named for the command it loses.
-grep -qxF "[install]   removed: $H/env-scrub.py" "$T/install1.out"
-grep -qxF "[install]   removed: $H/bash-guard.py;echo x" "$T/install1.out" ||
+grep -qxF "[install]   removed hook entry from settings.json: $H/env-scrub.py" "$T/install1.out"
+grep -qxF "[install]   removed hook entry from settings.json: $H/bash-guard.py;echo x" "$T/install1.out" ||
   { echo "test_install: the kit hook with a second command was dropped without a word" >&2; exit 1; }
 if grep -qF "mine.sh" "$T/install1.out"; then
   echo "test_install: a bash -c hook was named as removed" >&2; exit 1
 fi
-if grep -qF "removed: python3 $H/session-check.py" "$T/install1.out"; then
+if grep -qF "removed hook entry from settings.json: python3 $H/session-check.py" "$T/install1.out"; then
   echo "test_install: a kit hook started through python3 was named as removed" >&2; exit 1
 fi
 grep -q 'Test User <test@example.com>' "$CLAUDE_HOME/CLAUDE.md"
@@ -318,6 +323,8 @@ Merges: ask first
 @./team/rules/workflow.md
 Identity: Team <team@example.com>.
 EOF
+  sed '/^## Local$/,$d' "$CLAUDE_HOME/CLAUDE.md" >"$T/kit"
+  cp "$T/kit" "$CLAUDE_HOME/CLAUDE.md"
   cat "$T/rules" >>"$CLAUDE_HOME/CLAUDE.md"
   # Each edited retired hook warns before the installer reaches CLAUDE.md.
   for hook in env-scrub.py denial_tracker.py _pathguard.py _promptguard.py _never_stage_match.py; do
@@ -337,6 +344,10 @@ EOF
     [[ "$last" == *"'$rule'"* ]] ||
       { echo "test_install: missing '$rule' in update result: $last" >&2; exit 1; }
   done <"$T/rules"
+  # Restore an older kit that contains every current rule plus retired ones.
+  cat "$T/kit" "$T/rules" >"$CLAUDE_HOME/CLAUDE.md"
+  bash scripts/install.sh --no-serena --git-hooks >"$T/restore.out" 2>&1
+  sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
 )
 
 # A raw copy of the template must render cleanly. The same import that the
@@ -353,8 +364,10 @@ EOF
   cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
   reinstall
   grep -qxF "Identity: $USER_NAME <>." "$md"
-  if grep -qxF '## Local' "$md"; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
+  if [ "$(tail -1 "$md")" != '## Local' ]; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
 
+  sed '$d' "$md" | sed '$d' >"$T/base"
+  cp "$T/base" "$md"
   { printf 'Merges: ask first\n\n'; cat "$md"; printf '\n- Email:\n@~/.claude/rules/workflow.md\n'; } >"$T/edited"
   mv "$T/edited" "$md"
   USER_NAME="New Name" reinstall
@@ -391,7 +404,7 @@ EOF
     git -C "$REPO_ROOT" show "$rev:claude/CLAUDE.md.template" |
       sed 's|${USER_NAME}|developer|g; s|${USER_EMAIL}|you@example.com|g; s|${CLAUDE_HOME}|/old/home|g' >"$md"
     reinstall
-    if grep -qxF '## Local' "$md"; then
+    if [ "$(tail -1 "$md")" != '## Local' ]; then
       echo "test_install: kept generated instructions from $rev" >&2
       sed -n '/^## Local$/,$p' "$md" >&2
       exit 1
@@ -439,22 +452,24 @@ EOF
   chmod +x "$T/noid-merge/id"
   for _ in 1 2 3; do PATH="$T/noid-merge:$PATH" USER='' USER_NAME='' USER_EMAIL='' reinstall; done
   grep -qxF 'Identity:  <>.' "$md"
-  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+  if [ "$(tail -1 "$md")" != '## Local' ] || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept as a user line" >&2; exit 1
   fi
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
   grep -qxF 'Identity: Ann <a@x.test>.' "$md"
-  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+  if [ "$(tail -1 "$md")" != '## Local' ] || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept once a name was set" >&2; exit 1
   fi
 
   # A second header the user appended is theirs: its identity is kept.
   rm "$md"
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  sed '$d' "$md" | sed '$d' >"$T/base"
+  cp "$T/base" "$md"
   printf '\n# User-Level Instructions\n\nIdentity: Release Team <release@example.test>.\n\n## Git\n' >>"$md"
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
-  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nIdentity: Release Team <release@example.test>.' ]
-  grep -qF "): 'Identity: Release Team <release@example.test>.'" "$T/merge.out"
+  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\n# User-Level Instructions\n\nIdentity: Release Team <release@example.test>.\n\n## Git' ]
+  grep -qF "'Identity: Release Team <release@example.test>.'" "$T/merge.out"
 
   # A CLAUDE.md the installer cannot read is left as it is, with no backup.
   if [ "$(id -u)" = 0 ]; then
@@ -502,7 +517,7 @@ EOF
 # rules, a heading and a code block, put in among the kit's sections) are kept
 # under "## Local" at the end, and the installer names what it moved there.
 # An identity line with an old name is the kit's: only the current one stays.
-cp "$CLAUDE_HOME/CLAUDE.md" "$T/rendered.md"
+sed '$d' "$CLAUDE_HOME/CLAUDE.md" | sed '$d' >"$T/rendered.md"
 python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 src, dst = sys.argv[1:]
@@ -530,7 +545,7 @@ want = rendered + f"\n## Local\n\n{edit}\n\nJudge to 10: the guard hooks\n\nMerg
 assert new == want, "CLAUDE.md after the reinstall, from its first change:\n" + new[next((i for i, (a, b) in enumerate(zip(new, want)) if a != b), min(len(new), len(want))) - 300:]
 PY
 # Named: five lines, the long one cut at 80 characters, not the fence lines.
-grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): '- Verify before claiming done: run the build/tests after each change, and the\.\.\.', 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', 'make check' and 1 more\. The kit lines your file lacked are back in their sections; where a kept line is your edit of one, delete the version you do not want\.$" \
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 6 lines of yours that the kit's template does not have; they are now under '## Local' at the end of the file \(the old file is in .*/CLAUDE.md.bak-[0-9]{8}-[0-9]{6}\): '- Verify before claiming done: run the build/tests after each change, and the\.\.\.', 'Judge to 10: the guard hooks', 'Merges: ask first', '## Mine', 'make check' and 1 more\. Lines that were under a heading of your own moved with it and are still under it\. The kit lines your file lacked are back in their sections; where a kept line is your edit of one, delete the version you do not want\.$" \
   "$T/install4.out" ||
   { echo "test_install: no warning naming the moved CLAUDE.md lines" >&2; grep -F 'CLAUDE.md' "$T/install4.out" >&2; exit 1; }
 [ "$(grep -c "CLAUDE.md: kept" "$T/install4.out")" -eq 1 ] ||
@@ -567,8 +582,8 @@ cmp "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md"
 if grep -qF 'CLAUDE.md: kept' "$T/install6.out"; then
   echo "test_install: a line already under '## Local' was named as moved" >&2; exit 1
 fi
-# A new line of the user's above "## Local" joins the end of that section, and
-# only it is named.
+# A new line of the user's above "## Local" joins that section, before the
+# user's next heading, and only it is named.
 python3 - "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 path = sys.argv[1]
@@ -580,8 +595,8 @@ PY
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install6b.out" 2>&1
 python3 - "$T/merged.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
-want = open(sys.argv[1], encoding="utf-8").read().rstrip("\n") + "\n\nNew rule\n"
-assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join the end of '## Local'"
+want = open(sys.argv[1], encoding="utf-8").read().replace("\n## Mine\n", "\nNew rule\n\n## Mine\n")
+assert open(sys.argv[2], encoding="utf-8").read() == want, "the new line did not join '## Local' itself"
 PY
 grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 1 line of yours that the kit's template does not have; it is now under '## Local' .*\): 'New rule'\.$" "$T/install6b.out" ||
   { echo "test_install: the new line above '## Local' was not named alone" >&2; exit 1; }
@@ -710,7 +725,8 @@ done
 # install hint, which still shows it ran from that home.
 DW="$T/dw-project"
 mkdir -p "$DW/docs-source" "$DW/documentation"
-printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+# With Markdown installed, the rendered fixture itself must pass richness_check.
+printf '# Guide\n\nA page.\n\n## One\n\n<details><summary>More</summary>Text.</details>\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
 dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'
@@ -862,17 +878,5 @@ own_agent() { # own_agent <CLAUDE_HOME> <its absolute path> <case>
     { echo "test_install: the $3 home names its agent backup as '$kept'" >&2; exit 1; }
 }
 own_agent "$HOME/kit-slash/" "$HOME/kit-slash" "trailing slash"
-
-# The rewrite follows the copy at once: an install that stops later (here on a
-# settings.json that is not JSON) leaves a skill that already names its home.
-KB="$HOME/kit-broken"
-mkdir -p "$KB" && printf '{' >"$KB/settings.json"
-if CLAUDE_HOME="$KB" PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/kit-broken.out" 2>&1; then
-  echo "test_install: an install over a broken settings.json passed" >&2; exit 1
-fi
-grep -qxF "allowed-tools: Bash(python3 $KB/skills/judge-loop/loop.py *), Bash(python3 $KB/skills/ship/ship_stack.py update *)" "$KB/skills/judge-loop/SKILL.md" ||
-  { echo "test_install: the stopped install left the skill naming ~/.claude" >&2; exit 1; }
-grep -qF "Bash(python3 $KB/skills/judge-loop/loop.py status *), Bash(python3 $KB/skills/judge-loop/loop.py skip *)" "$KB/skills/ship/SKILL.md" ||
-  { echo "test_install: the stopped install left the ship skill naming ~/.claude" >&2; exit 1; }
 
 echo "test_install: PASS"

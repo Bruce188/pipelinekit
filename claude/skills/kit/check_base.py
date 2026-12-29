@@ -565,6 +565,12 @@ def write_manifest(repo: str, home: str) -> str:
         "executable": executable(home, list(files)),
         "settings": kit_settings(repo, home),
     }
+    if os.environ.get("CLAUDE_MERGE_REFUSED") == "1":
+        # The rest of the kit advanced, but CLAUDE.md still has its old base.
+        previous, _ = load_json(target)
+        prior = as_dict(previous)
+        manifest["claude_commit"] = prior.get("claude_commit", prior.get("commit", ""))
+        manifest["claude_new"] = sha256(os.path.join(home, "CLAUDE.md.new"))
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target + ".tmp", "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)

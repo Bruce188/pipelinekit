@@ -71,7 +71,8 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     die "native Windows shells are not supported. Install inside WSL and run Claude Code there (Claude Code Desktop: pick the WSL environment). See docs-source/installation.md" ;;
 esac
-command -v python3 >/dev/null || die "python3 is required"
+command -v python3 >/dev/null && python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
+  die "Python 3.9 or newer is required (python3 on PATH)"
 # Another home is written into the judge-loop and ship skills in place of
 # ~/.claude/, so it must be a path their Bash command patterns can hold.
 if [[ "$CLAUDE_HOME" != "$HOME/.claude" && ! "$CLAUDE_HOME" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
@@ -393,213 +394,56 @@ MOVED_FILE="$(mktemp)"
 # Compare with the template being replaced and the one being installed.
 # Other lines move under "## Local"; what is there already stays as it is.
 CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
-# No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
-if ! CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
-  python3 -I - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$MOVED_FILE" <<'PY'
-import json, os, re, subprocess, sys
-
-# A moved line the locale cannot encode must not stop the install.
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-old_path, new_path, repo, bak = sys.argv[1:]
-LOCAL = "## Local"
-TEMPLATE = "claude/CLAUDE.md.template"
-
-def render(text, home):
-    text = text.replace("${CLAUDE_HOME}", home)
-    for key in ("USER_NAME", "USER_EMAIL"):
-        # A Git identity occupies one line, even with a multiline override.
-        text = text.replace("${%s}" % key, " ".join(os.environ[key].splitlines()))
-    return text
-
-template = open(os.path.join(repo, TEMPLATE), encoding="utf-8").read()
-home = os.environ["CLAUDE_HOME"]
-rendered = render(template, home)
-with open(new_path, "w", encoding="utf-8") as f:
-    f.write(rendered)
-if not os.path.isfile(old_path):
-    sys.exit(0)
+refused=0
+proposal="$CLAUDE_MD.new"
+# Only an unchanged proposal recorded at the last refusal is disposable.
+ours=0
+if [[ -f "$proposal" && ! -L "$proposal" ]] &&
+  python3 -I - "$CLAUDE_HOME/pipelinekit/manifest.json" "$proposal" <<'PY'
+import hashlib, json, sys
 try:
-    # Bytes that are not UTF-8 go back out as they came in.
-    text = open(old_path, encoding="utf-8-sig", errors="surrogateescape").read()
-except OSError as exc:
-    sys.exit(f"[install][error] cannot read {old_path} ({exc.strerror}); it is untouched")
-# Only a newline ends a line: a form feed or U+2028 in a rule stays in it.
-old = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
-if old[-1] == "":
-    old.pop()
-
-local_at = next((i for i, l in enumerate(old) if l.rstrip() == LOCAL), len(old))
-kept = old[local_at + 1:]
-while kept and not kept[0].strip():
-    kept.pop(0)
-while kept and not kept[-1].strip():
-    kept.pop()
-
-def git(*args, data=None):
-    return subprocess.run(["git", "-C", repo, *args], input=data, capture_output=True,
-                          check=True, timeout=10).stdout
-
-guessed = False  # no older template to compare with: kept lines may be the kit's
-
-def previous_template():
-    global guessed
-    # Compare unchanged instructions, ignoring the identity and ## Local.
-    # Count both missing and extra lines. With fewer matches than missing
-    # lines, a file of the user's own (the empty template) fits better.
-    def fixed(lines):
-        return {s.rstrip() for s in lines if s.strip() and "${" not in s}
-
-    content = fixed(old[:local_at])
-    if "# User-Level Instructions" not in content:
-        return template
-
-    def differences(text):
-        lines = text.replace("${CLAUDE_HOME}", installed_home(text)).splitlines()
-        return len(fixed(lines) ^ content)
-
-    # A line the user added today might also occur in some unrelated release.
-    # The manifest still points at the installed revision during an update.
-    try:
-        with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
-            manifest = json.load(f)
-        commit = manifest.get("commit") if isinstance(manifest, dict) else None
-        if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(commit)):
-            installed = git("cat-file", "blob", f"{commit}:{TEMPLATE}").decode()
-            if differences(installed) < len(content):
-                return installed
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-
-    # No usable manifest (an early install or a restored file). Look for
-    # one matching version, never the union of every historical rule.
-    try:
-        objs = git("rev-list", "--all", "--objects", "--", TEMPLATE).splitlines()
-        blobs = [o.split()[0] for o in objs if o.endswith(b" " + TEMPLATE.encode())]
-        data = git("cat-file", "--batch", data=b"\n".join(blobs) + b"\n")
-    except (OSError, subprocess.SubprocessError):
-        guessed = True
-        return template
-    candidates = ["", template]
-    at = 0
-    while at < len(data):
-        nl = data.find(b"\n", at)
-        head = data[at:nl].split() if nl >= 0 else []
-        if len(head) != 3 or head[1] != b"blob":
-            break
-        size = int(head[2])
-        candidates.append(data[nl + 1:nl + 1 + size].decode("utf-8", "replace"))
-        at = nl + 1 + size + 1
-    guessed = all(c == template for c in candidates[2:])
-    return min(candidates, key=differences)
-
-def installed_home(text):
-    # A moved install can still name its original directory. Recover it
-    # only from a field in place between the same two template lines, not
-    # from a standalone import with a familiar suffix.
-    lines = text.splitlines()
-    token = "${CLAUDE_HOME}"
-    for i in range(1, len(lines) - 1):
-        if lines[i].count(token) != 1:
-            continue
-        prefix, suffix = lines[i].split(token)
-        for j in range(1, local_at - 1):
-            line = old[j]
-            if line.startswith(prefix) and line.endswith(suffix):
-                path = line[len(prefix):len(line) - len(suffix)]
-                if path and old[j-1:j+2] == [s.replace(token, path) for s in lines[i-1:i+2]]:
-                    return path
-    return home
-
-previous = previous_template()
-fields = set()
-# Recognize fields only in the sections that generated them. A rule above
-# the title may shift the header, and the identity may have changed. Only
-# the first such header is the kit's; a later copy is the user's own.
-identity = pair = False
-for i in range(local_at):
-    if (not identity and old[i:i+2] == ["# User-Level Instructions", ""]
-            and old[i+3:i+5] == ["", "## Git"]
-            and re.fullmatch(r"Identity: [^<>]* <[^<>\s]*>\.", old[i+2])):
-        fields.add(i + 2)
-        identity = True
-    if not pair and old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:
-        if ("- Name: ${USER_NAME}\n- Email: ${USER_EMAIL}" in previous
-                and re.fullmatch(r"- Name: .+", old[i+2])
-                and re.fullmatch(r"- Email: \S+@\S+", old[i+3])):
-            fields.update((i + 2, i + 3))
-            pair = True
-
-# Include literal placeholders for a raw template copy. Render one line at
-# a time so a replacement can never contribute extra matches. Today's
-# identity line is the kit's wherever it is; the old name and email fields
-# are handled as a pair above, never as standalone rules.
-exact = set()
-for text, base in ((template, home), (previous, installed_home(previous))):
-    for line in text.splitlines():
-        exact.add(line.rstrip())
-        if text is template or ("${USER_NAME}" not in line and "${USER_EMAIL}" not in line):
-            exact.add(render(line, base).rstrip())
-
-# Above "## Local", units: a fenced code block is one (the user's when any
-# line of it is; a fence that is never closed is a line of its own), every
-# other line is one. Moved units that were apart get a blank line between.
-# In a file that is no kit file (no kit header) every line is the user's.
-# A fence closes only on a run of its mark at least as long as the opener.
-# The warning names what is inside a block, not its fence lines.
-have = {l.rstrip() for l in old[:local_at]}
-kit = "# User-Level Instructions" in have
-moved, named, at, last = [], [], 0, None
-while at < local_at:
-    line, end = old[at], at + 1
-    if line.lstrip().startswith(("```", "~~~")):
-        mark = line.lstrip()[0]
-        size = len(line.lstrip()) - len(line.lstrip().lstrip(mark))
-        while end < local_at and not (len(old[end].strip()) >= size and set(old[end].strip()) == {mark}):
-            end += 1
-        end = end + 1 if end < local_at else at + 1
-    lines = old[at:end]
-    if line.strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines)):
-        if moved and last != at:
-            moved.append("")
-        moved.extend(l.rstrip() for l in lines)
-        named.extend([l for l in lines[1:-1] if l.strip()] or lines[:1])
-        last = end
-    at = end
-local = kept + ([""] if kept and moved else []) + moved
-if local:
-    with open(new_path, "w", encoding="utf-8", errors="surrogateescape") as f:
-        f.write(rendered.rstrip("\n") + "\n\n" + LOCAL + "\n\n" + "\n".join(local) + "\n")
-# Kit lines of the replaced template that the old file lacks: edited or deleted.
-edited = kit and any(
-    l.strip() and "${" not in l and l.rstrip() not in have for l in previous.splitlines())
-if named:
-    def shown(line):
-        line = "".join(ch if ch.isprintable() else "?" for ch in line.strip())
-        return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
-    names = ", ".join(shown(line) for line in named[:5])
-    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
-    many = len(named) != 1
-    back = (" The kit lines your file lacked are back in their sections; where a kept line "
-            "is your edit of one, delete the version you do not want.") if edited else ""
-    older = (" Some may be rules of an older kit release: this checkout has no history "
-             "to tell them apart.") if guessed else ""
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} of yours that the kit's template "
-          f"does not have; {'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
-          f"the file (the old file is in {bak}): {names}{more}.{back}{older}")
+    with open(sys.argv[1], encoding="utf-8") as f:
+        digest = json.load(f).get("claude_new")
+    with open(sys.argv[2], "rb") as f:
+        sys.exit(digest != hashlib.sha256(f.read()).hexdigest())
+except (AttributeError, OSError, ValueError):
+    sys.exit(1)
 PY
 then
+  ours=1
+fi
+if CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
+  python3 -I "$REPO_ROOT/scripts/merge_claude.py" "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" \
+    "$CLAUDE_MD.bak-$TS" >"$MOVED_FILE"; then
+  if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
+    cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-$TS"
+    log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
+    [[ ! -s "$MOVED_FILE" ]] || warn "$(cat "$MOVED_FILE")"
+  fi
+  if [[ -L "$CLAUDE_MD" ]]; then
+    cat "$RENDERED" >"$CLAUDE_MD"
+    rm -f "$RENDERED"
+  else
+    mv "$RENDERED" "$CLAUDE_MD"
+    chmod 644 "$CLAUDE_MD"
+  fi
+  if [[ "$ours" == 1 ]]; then rm -f "$proposal"; fi
+elif [[ $? -eq 2 && -s "$MOVED_FILE" ]]; then
+  refused=1
+  if [[ "$ours" == 0 && ( -e "$proposal" || -L "$proposal" ) ]]; then
+    [[ -L "$proposal" || -f "$proposal" ]] || die "cannot replace $proposal"
+    backup="$proposal.bak-$TS"
+    while [[ -e "$backup" || -L "$backup" ]]; do backup="$backup.1"; done
+    mv "$proposal" "$backup"
+    log "backed up $proposal -> $backup"
+  fi
+  mv "$RENDERED" "$proposal"
+  warn "$(cat "$MOVED_FILE")"
+else
   rm -f "$RENDERED" "$MOVED_FILE"
   die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
 fi
-MOVED="$(cat "$MOVED_FILE")"
 rm -f "$MOVED_FILE"
-if [[ -f "$CLAUDE_MD" ]] && ! cmp -s "$RENDERED" "$CLAUDE_MD"; then
-  cp -p "$CLAUDE_MD" "$CLAUDE_MD.bak-$TS"
-  log "backed up CLAUDE.md -> CLAUDE.md.bak-$TS"
-  [[ -z "$MOVED" ]] || warn "$MOVED"
-fi
-mv "$RENDERED" "$CLAUDE_HOME/CLAUDE.md"
-chmod 644 "$CLAUDE_HOME/CLAUDE.md"
 
 # ---------- settings.json ----------
 SETTINGS="$CLAUDE_HOME/settings.json"
@@ -730,7 +574,7 @@ print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook e
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "
       "attribution off")
 for c in removed:
-    print(f"[install]   removed: {c}")
+    print(f"[install]   removed hook entry from settings.json: {c}")
 for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
 for r in kept_old:
@@ -847,7 +691,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks and file size, pre-merge-commit gitleaks and file size, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size, pre-push main guard)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
@@ -872,7 +716,7 @@ fi
 # What this install consists of; scripts/verify.sh and the /kit command compare
 # the live files and settings against it. Written last so it records the final state.
 CLAUDE_HOME="$CLAUDE_HOME" CLAUDE_INSTALL_SKIP_SERENA="${CLAUDE_INSTALL_SKIP_SERENA:-0}" \
-  python3 "$REPO_ROOT/claude/skills/kit/check.py" --write-manifest "$REPO_ROOT"
+  CLAUDE_MERGE_REFUSED="$refused" python3 "$REPO_ROOT/claude/skills/kit/check.py" --write-manifest "$REPO_ROOT"
 log "manifest: $CLAUDE_HOME/pipelinekit/manifest.json"
 
 # ---------- verify ----------
