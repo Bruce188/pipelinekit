@@ -348,7 +348,7 @@ CONTROL = re.compile(
 )
 
 
-COLOUR = re.compile(r"\[[0-?]*[ -/]*m")
+COLOUR = re.compile(r"\[[0-?]*[ -/]*[A-Za-z]")
 SPACE = re.compile(r"\s+")
 NONSTANDARD = re.compile(r"  |[^\S ]")
 
@@ -619,7 +619,7 @@ class Hider:
             for m in self.login.finditer(view):
                 yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
 
-            # Even a damaged ESC leaves the SGR suffix. Only a known
+            # Even a damaged ESC leaves the final bracket code. Only a known
             # identifier may use this extra left boundary.
             for code in COLOUR.finditer(view):
                 m = self.after_colour.match(view, code.end())

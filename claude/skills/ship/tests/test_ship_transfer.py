@@ -764,3 +764,15 @@ def test_api_routes_and_ambiguous_homes(two):
     record = json.loads(two.files()["uat.json"])["rounds"][0]
     assert record["notes"] == routes + " ~/y /api~/y"
     two.bring()
+
+
+def test_export_grep_codes(two):
+    two.cloud.env["LOGNAME"] = "zorbel.vim"
+    lines = [
+        f"{esc}[01;31m{esc}[Kzorbel.vim{esc}[m{esc}[K"
+        for esc in ("", "?", "\ufffd", "\u241b")
+    ]
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
+    assert notes.splitlines() == [v.replace("zorbel.vim", "***") for v in lines]

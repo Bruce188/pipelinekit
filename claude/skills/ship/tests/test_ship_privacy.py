@@ -218,3 +218,14 @@ def test_ordinary_notes():
         )
         assert hider.hide(text) == text
         assert not ship_private.left("note", text.encode(), hider=hider)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{esc}[01;31m{esc}[Kzorbel.vim{esc}[m{esc}[K"
+        for esc in ("", "?", "\ufffd", "\u241b")
+    ],
+)
+def test_grep_codes(value):
+    check(value, value.replace("zorbel.vim", "***"), "zorbel.vim")
