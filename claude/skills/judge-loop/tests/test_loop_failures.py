@@ -23,6 +23,9 @@ from loop_fixtures import (
     plan_stage,
     result,
 )
+from test_loop_inputs import lines_of
+from test_loop_issues import creates, fake_gh, pushed_with_pr
+from test_loop_owner import stopped
 
 FOLDER = f"docs/loops/{NAME}/build"
 GIT_FAILED = (
@@ -354,6 +357,68 @@ def test_a_start_refused_at_its_save_puts_the_earlier_loop_back(sb):
     assert files_of(folder.parent / "build.1") == before
     plan = (sb.loopdir("plan", "p1") / "plan.md").read_bytes()
     assert (folder / "plan.md").read_bytes() == plan
+
+
+def test_a_brief_refused_at_its_save_keeps_the_split_hunks_of_the_last_one(sb):
+    sb.two_judges("security, tests")
+    sb.write("big.py", lines_of("code", 150_000))
+    sb.write("tests/test_big.py", lines_of("check", 150_000))
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    folder = sb.loopdir()
+    before = files_of(folder)
+    split = {"hunks-tests.patch", "hunks-with-tests.patch"}
+    assert split <= set(before)
+    sb.write("tests/test_big.py", "check = 1\n")
+    sb.commit("test: less")
+    on = refuse_at_save(sb, 100)
+    run = sb.run("brief")
+    assert run.code == 2, run
+    assert PUT_BACK.search(run.last), run
+    assert files_of(folder) == before
+    on.clear()
+    assert sb.run("brief").code == 0
+    assert not split & set(files_of(folder))
+
+
+def test_a_number_that_cannot_be_saved_opens_no_issue(sb):
+    one_round(sb)
+    assert sb.run("accept", "--note", "good enough").code == 0
+    fake_gh(sb)
+    folder = sb.loopdir()
+    before = files_of(folder)
+    limit_state(sb, len(before["state.json"]))
+    run = sb.run("leftovers", "--file")
+    assert run.code == 2, run
+    assert f"; {NOTHING_ELSE}. Next: " in run.last, run
+    assert creates(sb) == []
+    assert files_of(folder) == before
+    limit_state(sb, 5_000_000)
+    assert sb.run("leftovers", "--file").code == 0
+    assert len(creates(sb)) == 1
+    assert sb.state()["items"]["general:I1"]["issue"] == 100
+
+
+def test_a_finish_refused_for_what_waits_leaves_no_report(sb):
+    stopped(sb, "money")
+    pushed_with_pr(sb, "Follow-up #100")
+    assert sb.run("leftovers", "--file").code == 0
+    folder = sb.loopdir()
+    kept = sb.tmp / "kept"
+    shutil.copytree(folder, kept)
+    before = files_of(folder)
+    assert sb.run("finish").code == 0
+    done = files_of(folder)
+    assert sb.state()["finished"]["waits"] == ["general:I1"]
+    shutil.rmtree(folder)
+    shutil.copytree(kept, folder)
+    limit_state(sb, len(done["state.json"]) - 1)
+    run = sb.run("finish")
+    assert run.code == 2, run
+    assert files_of(folder) == before
+    limit_state(sb, 5_000_000)
+    assert sb.run("finish").code == 0
+    assert files_of(folder) == done
 
 
 def test_a_file_that_cannot_be_put_back_is_named(sb):

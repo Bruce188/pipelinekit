@@ -12,6 +12,7 @@ See references/follow-ups.md.
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import copy
 import json
 import re
 import shutil
@@ -920,6 +921,18 @@ def record_issue(loop, entry, number):
         add_issue_line(loop, entry["entry"]["n"], number)
 
 
+def room_for_numbers(loop, todo):
+    """Refuse before an issue is opened when the state has no room for its number:
+    the refusal could put the number back, but not the issue."""
+    kept = loop.st
+    loop.st = copy.deepcopy(kept)
+    for entry in todo:
+        if entry["kind"] in ("item", "later"):
+            record_issue(loop, entry, 10**9)
+    loop.check_size()
+    loop.st = kept
+
+
 def add_work_mark(loop, entry, number):
     """Append (#N) to the left-out line of plan.md or the followup: row of
     changes.md the entry was read from."""
@@ -963,6 +976,7 @@ def file_follow_ups(loop, todo, one=False):
             names.append(name)
     if not names:
         raise filing_failed(todo, f"parent issue #{parent} has no usable labels")
+    room_for_numbers(loop, todo)
     places = local_places(ctx)
     if one:
         lines = [f"Follow-ups of #{parent}, one box each:", ""]
@@ -1139,6 +1153,9 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
         st[key] = issue_snapshot(entries)
         if key == "finished":
             st[key]["commit"] = loop.ctx.head() or ""
+            waits = owner_waits(st) if st["outcome"] in ("done", "budget") else []
+            if waits:
+                st[key]["waits"] = [item for item, _ in waits]
     loop.check_size(after)
     try:
         if settling:
@@ -1264,9 +1281,6 @@ def cmd_finish(args):
         )
     held = owner = ""
     if waits:
-        # Added to the snapshot save_with_report verified, not in place of it.
-        st["finished"]["waits"] = [key for key, _ in waits]
-        loop.save()
         verb = "waits" if len(waits) == 1 else "wait"
         held = (
             f" The pull request stays open: {count(len(waits), 'item')} named "

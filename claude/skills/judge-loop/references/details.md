@@ -41,3 +41,12 @@ the round cap also ran out. A finished job leaves the build record alone.
 - `base moved` (every judge reads the whole work) means the merge-base with
   the base branch moved: a commit on the base branch that is not merged into
   the work branch does not bring a full read.
+
+## A state too big to save
+
+- `state.json` holds at most 5 MB. A command whose new state is larger is
+  refused with exit 2, keeps the saved state and puts every file it wrote,
+  moved or removed in the loop folder back as it was; its last line says so, or
+  names the files it could not put back. Once the cause is fixed, the same
+  command runs as if the first run had not happened.
+- `leftovers --file` checks that the issue numbers fit before it opens an issue.
