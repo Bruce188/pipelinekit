@@ -28,7 +28,8 @@ Each `Later:` line needs its own `Issue: #N` line (matched in order), and every
 `A:` line that only says the question waits (`Not asked yet`, `Pending`) is no
 answer. A default taken without asking is an answer too:
 `A: default: <choice>, because <reason>`. `brief` and `status` list these for the
-user; one the user changes gets their answer on that `A:` line.
+user; one the user changes gets their answer on that `A:` line. A default that
+names no choice is no answer: `brief` refuses it and names its line.
 
 ## Where the loop stops
 

@@ -122,7 +122,7 @@ def test_only_a_default_is_listed(sb):
         ("- Q2: a?\n- A2: Default: b\n", ["a? b (no reason given)"]),
         ("Q: a?\nmore words\nA: default: b, because c\n", ["a? b, because c"]),
         ("Q: a?\nA: default: b, because c\nA: d\n", []),
-        ("Q: a?\nA: default:\n", ["a? (no choice given)"]),
+        ("Q: a?\nA: default:\n", []),
         ("Q: a?\nA: the default\n", []),
         ("Q: a?\nQ: d?\nA: default: b, because c\n", ["d? b, because c"]),
         ("Q: a?\n<!-- A: default: b, because c -->\n", []),
@@ -158,3 +158,31 @@ def test_a_question_that_is_left_stops_with_the_rule(sb):
         "Next: put A: default: <choice>, because <reason> under a question with a "
         "clear default; ask the user the rest with the question tool, in one batch;"
     ) in run.last
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "default:",
+        "Default: ",
+        "default: , because it is cheap",
+        "default: <!-- x -->",
+        "default: because it is cheap",
+        "default: tbd",
+        "default: .",
+    ],
+)
+def test_a_default_without_a_choice_is_refused(sb, answer):
+    sb.start_build()
+    ask(sb, KEPT + f"\nQ: Which log level?\nA: {answer}\n")
+    run = sb.run("brief")
+    assert run.code == 3, run
+    assert (
+        "questions.md line 5: this default names no choice; write "
+        "A: default: <choice>, because <reason>, or leave out the A: line to ask the "
+        "user"
+    ) in run.lines
+    assert len(json.loads(sb.run("status", "--json").out)["defaults"]) == 1
+    # a choice lets the loop go on
+    ask(sb, KEPT + "\nQ: Which log level?\nA: default: info, because it is cheap\n")
+    assert sb.run("brief").code == 0
