@@ -21,39 +21,18 @@ with a `Next:` line that names the step to take (NEXT_STEP).
 shellwords.py and shellrun.py read shell syntax and nested commands.
 waitloop.py checks waiting loops.
 
-Groups:
-  git    --no-verify / commit -n (and any prefix git takes of a long option),
-         -c core.hooksPath, the human-only override variables set any way,
-         HOME / XDG_CONFIG_HOME / GIT_CONFIG_* changed (or env -i, sudo, su)
-         in a command that runs git, aliases, includes and config values that
-         hide one of these, git config writes (--global/--system, any
-         core.hooksPath, --edit), git remote add/set-url, push to a
-         non-origin remote, push to main/master, commits made without git
-         commit (commit-tree, fast-import), staging never-stage paths (git
-         add/stage, update-index, commit -a, commit <paths>; in any case where
-         core.ignorecase is set) and bulk staging outside .claude/worktrees/.
-         Asks before a force push to any branch (git.force-push).
-  docker docker/podman run/create bind-mounts of sensitive host paths
-         (block) and --privileged (ask).
-  fetch  curl/wget output piped or substituted into a shell or interpreter.
-  sql    DROP/TRUNCATE sent to psql/mysql/mariadb/sqlite3 (ask).
-  gh     gh api writes to refs, rulesets or branch protection (ghguard.py).
-         A pull request merged other than through ship.py merge (mergeguard.py).
-  wait   warns only (logged as a warn) about a waiting loop: a `while`/`until`
-         loop that sleeps, spins idle on a command or breaks out of `while
-         true`/`until false`, or a `for` loop that sleeps and breaks. Leaving
-         by `exit` or `return` counts as breaking. A `for` loop that sleeps
-         but never breaks (a counted batch) gets no warning. The note gives
-         the foreground alternative. A refusal or a question wins over it. Run
-         with a keyword (`wait sleep`, `wait while`, ...), it warns only
-         about a loop that word owns: the first of sleep, while, until and for
-         that starts a command of the line, `sleep` when none does. On its own
-         it refuses no command (unreadable hook input is still refused).
-
-`bash-guard.py pre-commit` holds the never-stage list for commits made any
-other way (a terminal, `git add -f`, a path staged earlier), and
-`bash-guard.py pre-merge-commit` for merges git makes without conflicts: see
-pre_commit().
+The git group checks hook and configuration changes, protected pushes,
+hookless commits and staging against the never-stage list, and asks before
+a force push (git.force-push). The git hooks also call pre_commit() for
+commits and clean merges made outside Claude.
+The other groups check container mounts and privileges, downloads run as
+code, destructive SQL and polling loops (warning only).
+The gh group refuses gh api writes to refs, rulesets or branch protection
+(ghguard.py) and a pull request merged other than through ship.py merge
+(mergeguard.py).
+A waiting loop is a `while`/`until` loop that sleeps, spins idle on a command
+or breaks out of `while true`/`until false`, or a `for` loop that sleeps and
+breaks. Leaving by `exit` or `return` counts as breaking.
 
 Destructive-but-legitimate git (reset --hard, clean -f, branch -D,
 checkout/restore .) is handled by native `permissions.ask` rules, which prompt
@@ -105,7 +84,9 @@ from shellrun import (  # noqa: E402
     add_words,
     aliases_set,
     as_word,
+    command_context,
     config_call,
+    directories,
     dynamic_setter,
     fed_code,
     functions,
@@ -116,6 +97,7 @@ from shellrun import (  # noqa: E402
     repository_settings,
     run_by_git,
     runs,
+    shell_values,
     shown,
     via_xargs,
     with_args,
@@ -136,6 +118,7 @@ from shellwords import (  # noqa: E402
     SHELLS,
     SU,
     Command,
+    Expands,
     Filled,
     Glob,
     ParseError,
@@ -421,6 +404,9 @@ def check_setting(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
     key, value = gitconfigguard.read_setting(how, setting, ctx["vars"], Block)
+    if key == "core.ignorecase":
+        off = ("", *gitconfigguard.GIT_FALSE)
+        ctx["ignorecase"] = "=" not in setting or value.lower() not in off
     if PUSH_SETTING.fullmatch(key):
         ctx.setdefault("push_settings", []).append((key, value))
     elif key.startswith("alias."):
@@ -449,7 +435,14 @@ def check_git(
         import gitconfigguard
 
         sub, args, gcwd = gitconfigguard.split_git(argv, cwd, ctx, defs, check_setting)
-    args = git_fields(args, ctx["vars"], cwd)
+    calls = git_fields(args, ctx, cwd, sub)
+    for fields in calls:
+        check_args(argv, sub, fields, gcwd, ctx, defs)
+
+
+def check_args(
+    argv: list[str], sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict
+) -> None:
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
     if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
@@ -472,8 +465,7 @@ def check_git(
         raise Block(
             f"a git {sub} argument known only at run time cannot be checked",
             "parse.unparsable",
-            step="write the argument out literally; only an option's value, "
-            "such as that of -m, may be built at run time.",
+            step="write the argument out literally.",
         )
     check_subcommand(sub, args, gcwd, ctx, defs)
 
@@ -481,6 +473,9 @@ def check_git(
 def check_subcommand(
     sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict[str, str]
 ) -> None:
+    for text in run_by_git(sub, args):
+        with deeper(ctx, alias=False):
+            walk(pipelines(text), gcwd, ctx, text)
     if sub == "config":
         import gitconfigguard
 
@@ -523,16 +518,12 @@ def check_subcommand(
         check_commit(args, gcwd, ctx)
     elif sub == "update-index":
         check_update_index(args, gcwd, ctx)
-    elif sub in ("rebase", "bisect", "submodule", "difftool"):
-        for text in run_by_git(sub, args):
-            with deeper(ctx, alias=False):
-                walk(pipelines(text), gcwd, ctx, text)
     elif sub in ("commit-tree", "fast-import"):
         raise Block(
             f"git {sub} makes commits without running the git hooks",
             "git.hookless-commit",
         )
-    elif sub and sub not in GIT_COMMON:
+    elif sub and sub not in GIT_COMMON | {"difftool", "filter-branch"}:
         import gitconfigguard
 
         gitconfigguard.check_alias(
@@ -567,7 +558,7 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
     if cwd not in folds:
         folds[cwd] = ignores_case(cwd)
     for p in paths:
-        hit = never_stage(p, ctx["patterns"], folds[cwd])
+        hit = never_stage(p, ctx["patterns"], ctx.get("ignorecase", folds[cwd]))
         if hit:
             raise Block(
                 f"{how} '{p}' matches never-stage pattern '{hit}' "
@@ -992,9 +983,11 @@ def check_shell_env(
     assigned = cmd.prefix + extra
     if name in SETTERS:
         assigned += [w for w in argv[1:] if ASSIGN.match(w)]
+    shell_values(cmd, assigned, cwd, ctx)
     for w in assigned:
         value = w.partition("=")[2]
-        ctx["vars"][var_name(w)] = value
+        if name != "read" or var_name(w) != "IFS":
+            ctx["vars"][var_name(w)] = Expands(value) if runtime(w) >= 0 else value
         if GIT_RUNS.fullmatch(var_name(w)):
             check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]
@@ -1062,14 +1055,14 @@ def check_shell_env(
 def check_git_runs(value: str, cwd: str, ctx: dict, gitrun: bool) -> None:
     """The value of a variable such as GIT_EDITOR, which git runs, is checked
     as core.editor is. On a line without git, one it cannot read is left."""
-    unread = "unread" in ctx
+    unread = "unread" in ctx["found"]
     try:
         check_config_value("core.editor", value, cwd, ctx)
     except (Block, ParseError) as exc:
         if gitrun or getattr(exc, "rule", "parse.unparsable") != "parse.unparsable":
             raise
     if not gitrun and not unread:
-        ctx.pop("unread", None)
+        ctx["found"].pop("unread", None)
 
 
 def check_shell_alias(alias: str, text: str, cwd: str, ctx: dict) -> None:
@@ -1095,6 +1088,7 @@ def walk(
         ctx.setdefault("functions", {}).update(functions(raw))
     keyword = False
     run_cwd = cwd
+    stack = []
     for pipe in pipes:
         if "fetch" in groups:
             check_fetch(pipe, raw if fetched and pipe is pipes[0] else "")
@@ -1119,7 +1113,7 @@ def walk(
                     if exc.rule != "parse.unparsable":
                         raise
                     # A refusal further on names the command, so it wins.
-                    ctx.setdefault("unread", exc)
+                    ctx["found"].setdefault("unread", exc)
                 else:
                     mergeguard.check_text(raw, argvs, Block)
         for seg in pipe:
@@ -1151,11 +1145,11 @@ def walk(
                     "parse.unparsable",
                     step="write the command name out in full.",
                 )
-            if name == "cd" and len(argv) > 1:
-                run_cwd = os.path.join(run_cwd, os.path.expanduser(argv[1]))
+            if name in ("cd", "pushd", "popd"):
+                run_cwd = directories(argv, run_cwd, stack, ctx)
             elif name == "git" and "git" in groups:
-                where = os.path.join(run_cwd, cmd.chdir) if cmd.chdir else run_cwd
-                later(ctx, check_git, argv, where, ctx)
+                where, local = command_context(cmd, run_cwd, ctx)
+                later(ctx, check_git, argv, where, local)
             elif name in ("docker", "podman") and "docker" in groups:
                 later(ctx, check_docker, argv, run_cwd)
             elif name in ("gh", "gh.exe") and groups & MERGES:
@@ -1172,7 +1166,8 @@ def walk(
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
-                    walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
+                    where, local = command_context(cmd, run_cwd, ctx, inner)
+                    walk(pipelines(inner), where, local, inner, gitrun)
     if "sql" in groups:
         later(ctx, check_sql, pipes, raw)
 
@@ -1183,7 +1178,7 @@ def later(ctx: dict, check: Callable[..., None], *args: object) -> None:
     try:
         check(*args)
     except Ask as exc:
-        ctx.setdefault("ask", exc)
+        ctx["found"].setdefault("ask", exc)
 
 
 def guard(cmd: str, cwd: str, groups: set[str]) -> None:
@@ -1202,15 +1197,16 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         "defs": {},
         "aliases": {},
         "raw": cmd,
+        "found": {},  # shared with the copies made for a nested shell
     }
     try:
+        ctx["lookups"] = {}
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None
-    if "unread" in ctx:
-        raise ctx["unread"]
-    if "ask" in ctx:
-        raise ctx["ask"]
+    for kind in ("unread", "ask"):
+        if kind in ctx["found"]:
+            raise ctx["found"][kind]
 
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql", "gh", "merge", "wait"}

@@ -29,6 +29,8 @@ OPERATOR = re.compile(r"&&|\|\||;;|>>|>&|>\||<&|<>|<<|[;&|<>()\n]")
 # hooks load modules from their own folder, which both leave out.
 PYTHON_FLAGS = re.compile(r"-[bBdEOqsSuv]+|-[WX].+")
 SHELL_COMMAND = re.compile(r"-[elux]*c")
+# Programs that start another one, next to python3.
+WRAPPERS = ("timeout", "nice", "nohup", "time", "env", "bash", "sh")
 MAX_COMMAND = 4096  # characters; a longer command is not read
 MAX_DEPTH = 5  # programs that start another: env, exec, bash -c
 # Stands for what only the shell can fill in; no path and no argument holds it.
@@ -237,22 +239,30 @@ def wrapper(name: str, rest: list[str]) -> list[str]:
 
 
 def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
+    """What these words start; blocked when a wrapper is not installed here."""
     if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
         return None
     first, rest = words[0], words[1:]
     name = os.path.basename(first)
-    builtin = in_shell and first in ("exec", "command", "time")
-    if builtin or name in ("timeout", "nice", "nohup", "time"):
-        if not builtin and not shutil.which(first):
-            return None
-        if name == "timeout":
-            return timeout_command(rest, depth)
+    if in_shell and first in ("exec", "command", "time"):
         return of_words(wrapper(name, rest), depth + 1, in_shell=False)
-    if name not in ("env", "bash", "sh") and not PYTHON.fullmatch(name):
+    if name not in WRAPPERS and not PYTHON.fullmatch(name):
         # A name without a slash is looked up on PATH, where no kit hook is.
         return Started(first, rest) if "/" in first else None
-    if not shutil.which(first):
-        return None
+    found = through(name, rest, depth)
+    # macOS has no timeout. The entry is still read, so that the installer can
+    # tell it is the kit's and replace it, but it starts nothing.
+    if found and not shutil.which(first):
+        return found._replace(blocked=True)
+    return found
+
+
+def through(name: str, rest: list[str], depth: int) -> Started | None:
+    """What a known wrapper with these arguments starts, installed or not."""
+    if name == "timeout":
+        return timeout_command(rest, depth)
+    if name in ("nice", "nohup", "time"):
+        return of_words(wrapper(name, rest), depth + 1, in_shell=False)
     if name == "env":
         return of_env(rest, depth)
     if name in ("bash", "sh"):

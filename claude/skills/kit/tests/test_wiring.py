@@ -10,7 +10,16 @@ import subprocess
 import sys
 
 import pytest
-from check_fixtures import KIT, REPO, add_hook, check, edit_json, git_config
+from check_fixtures import (
+    KIT,
+    REPO,
+    add_hook,
+    check,
+    edit_json,
+    git_config,
+    path_with,
+    path_without,
+)
 
 sys.path.insert(0, str(KIT))
 _spec = importlib.util.spec_from_file_location("check_wiring", KIT / "check_wiring.py")
@@ -236,6 +245,13 @@ def wrapped(h, form):
     return copy
 
 
+@pytest.fixture
+def timeout_program(kit, tmp_path, monkeypatch):
+    """A `timeout` on the PATH of the check and the installer, on every system."""
+    monkeypatch.setitem(kit["env"], "PATH", path_with(tmp_path / "bin", "timeout"))
+
+
+@pytest.mark.usefixtures("timeout_program")
 def test_timeout_still_runs(kit):
     def edit(data):
         for groups in data["hooks"].values():
@@ -291,6 +307,7 @@ def test_equivalent_duplicate(kit, form):
 @pytest.mark.parametrize(
     "form", ["timeout 5 {}", "cd /nonexistent && {}", "env -C /nonexistent {}"]
 )
+@pytest.mark.usefixtures("timeout_program")
 def test_repair_replaces_wrapper(kit, form):
     path = kit["home"] / "settings.json"
     original = json.loads(path.read_text())["hooks"]
@@ -307,6 +324,57 @@ def test_repair_replaces_wrapper(kit, form):
     assert json.loads(path.read_text())["hooks"] == original
 
 
+@pytest.mark.parametrize("extra", [False, True])
+@pytest.mark.parametrize(
+    "missing, form",
+    [
+        ("timeout", "timeout 5 {}"),
+        ("timeout", "env timeout -k 2 5 {}"),
+        ("nice", "nice -n 2 {}"),
+    ],
+)
+def test_repair_replaces_a_missing_wrapper(
+    kit, tmp_path, monkeypatch, missing, form, extra
+):
+    monkeypatch.setitem(kit["env"], "PATH", path_without(tmp_path / "bin", missing))
+    path = kit["home"] / "settings.json"
+    data = json.loads(path.read_text())
+    original = json.loads(path.read_text())["hooks"]
+    hooks = guard_group(data)
+    at = next(i for i, h in enumerate(hooks) if h["command"].endswith("/bash-guard.py"))
+    # Beside the installed entry it is no second run; in its place, no run at all.
+    hooks[at : at + (not extra)] = [wrapped(hooks[at], form)]
+    script = kit["home"] / "hooks" / "bash-guard.py"
+    own = [
+        {"type": "command", "command": command}
+        for command in (
+            f"{missing} --bad 5 {script}",
+            f"no-such-wrapper 5 {script}",
+            f"{missing} 5 /bin/echo mine",
+        )
+    ]
+    data["hooks"]["Custom"] = [{"hooks": own}]
+    raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
+    text = json.dumps(data)
+    for h, line in zip(own, raw, strict=True):
+        text = text.replace(json.dumps(h), line)
+    path.write_text(text)
+
+    rc, out = check(kit, "--quick")
+    assert rc == (0 if extra else 1), out
+    assert ("no longer wired" in out) is not extra, out
+    assert "PreToolUse cannot start: a folder or program it needs is missing" in out
+    assert "wired 2 times" not in out, out
+    reinstall(kit)
+    after = path.read_text()
+    hooks = json.loads(after)["hooks"]
+    assert hooks.pop("Custom") == [{"hooks": own}]
+    assert hooks == original
+    assert all(line in after for line in raw)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out and "cannot start" not in out, out
+
+
 def reinstall(kit):
     subprocess.run(
         ["bash", str(REPO / "scripts/install.sh"), "--no-serena"],
@@ -316,6 +384,7 @@ def reinstall(kit):
     )
 
 
+@pytest.mark.usefixtures("timeout_program")
 def test_seeded_repair(kit):
     import random
 
@@ -417,6 +486,7 @@ def test_missing_type_does_not_count_as_another_run(kit):
         ("timeout -k .001 1m", 15, None),
     ],
 )
+@pytest.mark.usefixtures("timeout_program")
 def test_wrapper_budget(kit, prefix, field, expected):
     def edit(data):
         hooks = guard_group(data)
@@ -436,6 +506,7 @@ def test_wrapper_budget(kit, prefix, field, expected):
     assert path.read_bytes() == before
 
 
+@pytest.mark.usefixtures("timeout_program")
 def test_session_wrapper_budget(kit):
     def change(h):
         h.update(wrapped(h, "timeout .001 {}"))
