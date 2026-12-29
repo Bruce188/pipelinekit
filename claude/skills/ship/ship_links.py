@@ -9,8 +9,10 @@ The issues of a pull request are the number in its branch name
 (`<type>/<issue#>-<slug>`) and every issue its body names after a closing
 keyword (`Closes`, `Fixes`, `Resolves` and their other forms) or after a word
 that looks like a misspelt one. GitHub's own list, `closingIssuesReferences`,
-decides whether a pull request into the default branch closes them. Keywords in
-HTML comments and in code do not count, as on GitHub. A body that says
+decides whether a pull request into the default branch closes them.
+Each declaration must occur equally often in the Markdown parser's output
+and GitHub's visible rendering of the same body.
+A missing rendering or disagreement stops the gate. A body that says
 `Part of #N` does only part of that issue's work. Plain references add no work.
 """
 
@@ -24,10 +26,14 @@ import os
 import re
 import tempfile
 import time
+from collections import Counter
+from dataclasses import dataclass
+from html import unescape
 
 from ship_base import *
 from ship_blocks import checklist_prose, visible_lines
 from ship_judged import clean
+from ship_render import UnclearHTML, rendered_lines
 
 KEYWORDS = (
     "close",
@@ -44,11 +50,13 @@ KEYWORDS = (
 INFLECTED = re.compile(r"(?:clos|fix|resolv)(?:e|es|ed|ing|s)?")
 # ...or a near miss of one: same first letter, length within one, this alike.
 NEAR = 0.85
-ISSUE_NUMBER = r"(?P<n>\d{1,9})(?![\w-])"
+ISSUE_NUMBER = r"(?P<n>\d{1,9})_{0,2}(?![\w-])"
 ISSUE = "#" + ISSUE_NUMBER
 # `Closes #4` and the issues listed after it, which GitHub does not close:
 # `Closes #4, #5` and `Fixes #4 and #5` close #4 alone.
-KEYWORD = r"(?<![\w-])(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
+KEYWORD = (
+    r"(?<![\w-])_{0,2}(?P<word>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:)?[ \t]+"
+)
 CLOSING = re.compile(
     KEYWORD + ISSUE + r"(?P<more>(?:[ \t]*(?:,|&|\band\b)[ \t]*#\d{1,9}(?![\w-]))*)",
     re.I,
@@ -57,7 +65,7 @@ CLOSING = re.compile(
 WORD_ISSUE = re.compile(r"(?<![\w-])(?P<word>[A-Za-z]{3,12})(?:[ \t]*:)?[ \t]+" + ISSUE)
 BRANCH_ISSUE = re.compile(r"[A-Za-z]+/(\d{1,9})(?:[-_]|$)")
 # `Part of #4`: the pull request does part of the issue's work.
-PART = re.compile(r"(?<![\w-])part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
+PART = re.compile(r"(?<![\w-])_{0,2}part[ \t]+of(?:[ \t]*:)?[ \t]+" + ISSUE, re.I)
 NONE_NAMED = (
     "no issue named: the branch name has no issue number "
     "(<type>/<issue#>-<slug>) and the body no `Closes #N` line"
@@ -103,7 +111,7 @@ def prose(body, *, keep_inline=False, declarations=True):
     )
 
 
-def listed_issues(body, name_with_owner):
+def _references(text, name_with_owner):
     """Local issue numbers, including owner/repo#N and links to the issue."""
     here = re.escape(name_with_owner)
     host = re.escape(os.environ.get("GH_HOST") or "github.com")
@@ -111,16 +119,15 @@ def listed_issues(body, name_with_owner):
         rf"(?<![\w/.-])(?:(?:{here})?#|https://{host}/{here}/issues/)" + ISSUE_NUMBER,
         re.I,
     )
-    return {int(m["n"]) for m in reference.finditer(prose(body))}
+    return {int(m["n"]) for m in reference.finditer(text)}
 
 
-def named(body):
+def _named(text):
     """{issue: how the body names it}, in the order the body names them.
 
     ('closes', word): right after a keyword; ('only', word, first): listed
     after the issue a keyword closes; ('word', text): after a misspelt keyword.
     """
-    text = prose(body)
     found = {}
     for m in CLOSING.finditer(text):
         first = int(m["n"])
@@ -132,10 +139,6 @@ def named(body):
         if n not in found and looks_like_keyword(word):
             found[n] = ("word", " ".join(m.group(0).split()))
     return found
-
-
-def partial_issues(body):
-    return list(dict.fromkeys(int(m["n"]) for m in PART.finditer(prose(body))))
 
 
 REPOSITORY = r"[\w-]+/[\w.-]+"
@@ -152,9 +155,9 @@ def closing_reference():
     )
 
 
-def visibility_problem(body):
+def visibility_problem(rows):
     closing = closing_reference()
-    for number, raw, _, reason, shown in visible_lines(body):
+    for number, raw, _, reason, shown in rows:
         if reason.startswith("ambiguous") and (
             PART.search(shown) or closing.search(shown) or COVERAGE_MARKER.search(shown)
         ):
@@ -166,30 +169,193 @@ def visibility_problem(body):
     return ""
 
 
-def partial_problem(body):
-    if problem := visibility_problem(body):
-        return problem
-    parts = partial_issues(body)
-    if len(parts) > 1:
-        return f"only one `Part of #N` issue is allowed, found {numbers(parts)}"
-    return ""
+COVERS = re.compile(
+    r"(?:covers:|(?P<bold>\*\*|__)(?:covers:(?P=bold)|covers(?P=bold):))\s*(?P<name>.*)",
+    re.I,
+)
+LOOKS_LIKE_COVERS = re.compile(
+    r"^[\W\d_]*?(?:<[^>\n]+>\s*)?covers(?:\*\*|__)?\s*:", re.I
+)
 
 
-def wanted(head, body):
-    """(issues, how, part): the issues a pull request is for, how its body names
-    them, and the issue this pull request does only part of."""
-    how, issues = named(body), []
-    part = next((n for n in partial_issues(body) if n not in how), None)
-    m = BRANCH_ISSUE.match(head or "")
-    if m and int(m[1]) != part:
-        issues.append(int(m[1]))
-    issues += [n for n in how if n not in issues]
-    return issues, how, part
+def coverage_lines(rows):
+    """Apply the declaration boundary rule only to ordinary paragraph text."""
+    boundary = True
+    for number, raw, label, reason, shown in rows:
+        text = shown.strip(" \t")
+        if not raw.strip(" \t"):
+            boundary = True
+            continue
+        if (
+            (not reason or reason.startswith("ambiguous"))
+            and (prefix := LOOKS_LIKE_COVERS.search(raw))
+            and "\x00" in shown[: prefix.end()]
+        ):
+            reason = "hidden in inline markup"
+        if not reason and not boundary:
+            reason = "missing block break"
+        match = COVERS.fullmatch(label.strip())
+        if (
+            not match
+            and label.startswith(("**", "__"))
+            and label.rstrip().endswith(label[:2])
+        ):
+            match = COVERS.fullmatch(label.rstrip()[2:-2])
+        if (
+            match
+            or LOOKS_LIKE_COVERS.search(raw)
+            or (reason.startswith("ambiguous") and COVERAGE_MARKER.search(shown))
+        ):
+            yield number, raw, match, reason
+        # A standalone issue declaration can introduce a coverage block.
+        boundary = not reason and (
+            bool(match)
+            or PART.fullmatch(text.strip())
+            or CLOSING.fullmatch(text.strip())
+        )
 
 
-def closed_by(body):
-    """The issues a body closes: each one right after a keyword."""
-    return {n for n, how in named(body).items() if how[0] == "closes"}
+@dataclass
+class Declarations:
+    how: dict
+    parts: list
+    closing: set
+    listed: set
+    coverage: list
+
+    def partial_problem(self):
+        if len(self.parts) > 1:
+            return (
+                f"only one `Part of #N` issue is allowed, found {numbers(self.parts)}"
+            )
+        return ""
+
+    def closed_by(self):
+        return {n for n, how in self.how.items() if how[0] == "closes"}
+
+    def wanted(self, head):
+        """(issues, how, part): the issues a pull request is for, how its body names
+        them, and the issue this pull request does only part of."""
+        how, issues = self.how, []
+        part = next((n for n in self.parts if n not in how), None)
+        m = BRANCH_ISSUE.match(head or "")
+        if m and int(m[1]) != part:
+            issues.append(int(m[1]))
+        issues += [n for n in how if n not in issues]
+        return issues, how, part
+
+    def covered_names(self, found, errors=None):
+        for number, raw, match, reason in self.coverage:
+            if reason or not match:
+                if errors is not None:
+                    errors.append(
+                        f"line {number} ({reason or 'invalid prefix'}): {raw.strip()}"
+                    )
+                continue
+            name = match["name"].strip()
+            if name not in found and name.startswith("`") and name.endswith("`"):
+                name = name[1:-1].strip()
+            yield name
+
+
+def words(name):
+    return tuple(re.findall(r"[^\W_]+", name))
+
+
+def issue_keys(text, here):
+    for m in closing_reference().finditer(text):
+        yield (m["word"].lower(), (m["short"] or m["url"] or here).lower(), int(m["n"]))
+    for m in PART.finditer(text):
+        yield ("part of", here.lower(), int(m["n"]))
+
+
+def _markdown(rows, here):
+    """The parser side only. No gate may act on it before comparison."""
+    text = "\n".join(shown if not reason else "" for _, _, _, reason, shown in rows)
+    return Declarations(
+        _named(text),
+        list(dict.fromkeys(int(m["n"]) for m in PART.finditer(text))),
+        set(),
+        _references(text, here),
+        list(coverage_lines(rows)),
+    )
+
+
+def declarations(body, html, here):
+    """Return checked declarations or a diagnostic made only from source text."""
+    rows = list(visible_lines(body))
+    if problem := visibility_problem(rows):
+        return None, problem
+    lines = [row[1] for row in rows] or [""]
+    parsed = _markdown(rows, here)
+    raw = []
+    for i, _, _, reason, line in rows:
+        if not reason:
+            raw.extend((key, i) for key in issue_keys(line, here))
+    for i, _, match, reason in parsed.coverage:
+        if match and not reason:
+            name = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", match["name"])
+            raw.append((("covers", words(unescape(name))), i))
+
+    def fail(i, why):
+        return None, (
+            f"line {i} ({why}): {lines[i - 1].strip()}. "
+            "Put the declaration on its own line between blank lines."
+        )
+
+    candidates = [
+        i
+        for i, line in enumerate(lines, 1)
+        if COVERAGE_MARKER.search(line)
+        or PART.search(line)
+        or closing_reference().search(line)
+    ]
+    visible = Counter()
+    listed = set()
+    if not isinstance(html, str) or not html.strip():
+        if candidates or raw:
+            return fail(
+                candidates[0] if candidates else raw[0][1],
+                "missing or empty GitHub rendering",
+            )
+    else:
+        try:
+            for keys, names in rendered_lines(html, here):
+                visible.update(issue_keys(keys, here))
+                listed.update(_references(keys, here))
+                if m := re.match(r"\s*covers:", keys, re.I):
+                    visible["covers", words(names[m.end() :])] += 1
+        except UnclearHTML:
+            return fail(
+                candidates[0] if candidates else 1, "unclear GitHub HTML nesting"
+            )
+    for key, i in raw:
+        if not visible[key]:
+            return fail(i, "counted in Markdown but missing from GitHub")
+        visible[key] -= 1
+    for key, count in visible.items():
+        if count:
+            locations = [
+                i
+                for i, line in enumerate(lines, 1)
+                if key in issue_keys(line, here)
+                or (key[0] == "covers" and COVERAGE_MARKER.search(line))
+            ]
+            i = next(
+                (
+                    i
+                    for i in locations
+                    if not any(j == i and k[0] == key[0] for k, j in raw)
+                ),
+                None,
+            )
+            return fail(
+                i or (locations or candidates or [1])[0],
+                "visible on GitHub but skipped by the Markdown parser",
+            )
+    parsed.closing = {key[1:] for key, _ in raw if key[0] not in ("covers", "part of")}
+    parsed.listed &= listed
+    return parsed, ""
 
 
 def login_of(pr):
@@ -243,8 +409,7 @@ def closing_issues(data, here):
             return None
         issues.add((name, item["number"]))
 
-    for m in closing_reference().finditer(prose(data.get("body"))):
-        issues.add(((m["short"] or m["url"] or "").lower(), int(m["n"])))
+    issues.update(data["declarations"].closing)
     return {("" if name == here.lower() else name, n) for name, n in issues}
 
 
@@ -263,20 +428,71 @@ def links(repo, number):
     return cache[str(number)]
 
 
-def read_links(repo, number):
-    rc, out, err = repo.gh(
-        "pr", "view", str(number), "--json", "body,closingIssuesReferences"
+LINK_QUERY = """
+query($owner:String!, $name:String!, $number:Int!) {
+  repository(owner:$owner, name:$name) {
+    pullRequest(number:$number) {
+      body bodyHTML
+      closingIssuesReferences(first:100) {
+        nodes { number repository { name owner { login } } }
+        pageInfo { hasNextPage }
+      }
+    }
+  }
+}
+"""
+RELEASE_QUERY = """
+query($owner:String!, $name:String!, $branch:String!) {
+  repository(owner:$owner, name:$name) {
+    pullRequests(first:30, states:OPEN, headRefName:$branch) {
+      nodes { number author { login } body bodyHTML isCrossRepository baseRefName }
+    }
+  }
+}
+"""
+
+
+def graphql(repo, query, variable, path):
+    return repo.gh(
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "name={repo}",
+        "-f",
+        "query=" + query,
+        "-F" if query == LINK_QUERY else "-f",
+        variable,
+        "--jq",
+        ".data.repository." + path,
     )
+
+
+def read_links(repo, number):
+    rc, out, err = graphql(repo, LINK_QUERY, f"number={number}", "pullRequest")
     if rc:
-        return {}, answer(err or out, rc)
+        return {}, answer(err, rc)
     try:
         data = json.loads(out)
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        return {}, "unreadable answer from gh pr view"
+        return {}, "unreadable answer from gh api graphql"
     if not isinstance(data.get("body"), str):
         return {}, "cannot read the pull request body"
+    refs = data.get("closingIssuesReferences")
+    if not isinstance(refs, dict) or not isinstance(refs.get("pageInfo"), dict):
+        return {}, "cannot read GitHub's closing issues list"
+    if refs["pageInfo"].get("hasNextPage") is not False:
+        return {}, "cannot verify all closing issues on one page"
+    data["closingIssuesReferences"] = refs.get("nodes")
+    found, error = declarations(
+        data["body"], data.pop("bodyHTML", None), repo.info().get("nameWithOwner") or ""
+    )
+    if error:
+        return {}, error
+    data["declarations"] = found
     if closing_issues(data, "") is None:
         return {}, "cannot read GitHub's closing issues list"
     return data, ""
@@ -289,18 +505,15 @@ def release_pr(repo, base, default):
     stack (feat/5-b -> feat/4-a -> release/1 -> main) the `Closes` lines then
     travel one pull request at a time.
     """
-    rc, out, err = repo.gh(
-        "pr", "list", "--head", base, "--state", "open", "--limit", "30",
-        "--json", "number,author,body,isCrossRepository,baseRefName",
-    )  # fmt: skip
+    rc, out, err = graphql(repo, RELEASE_QUERY, "branch=" + base, "pullRequests.nodes")
     if rc:
-        return None, answer(err or out, rc)
+        return None, answer(err, rc)
     try:
         found = json.loads(out)
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return None, "unreadable answer from gh pr list"
+        return None, "unreadable answer from gh api graphql"
     if any(
         not isinstance(p, dict)
         or type(p.get("number")) is not int
@@ -308,7 +521,7 @@ def release_pr(repo, base, default):
         or not isinstance(p.get("body"), str)
         for p in found
     ):
-        return None, "unreadable answer from gh pr list"
+        return None, "unreadable answer from gh api graphql"
     found = [p for p in found if not p.get("isCrossRepository")]
     home = [p for p in found if p["baseRefName"] == default] or found
     return (min(home, key=lambda p: p["number"]) if home else None), ""
@@ -382,9 +595,14 @@ def release_note(repo, base, default, issues):
             "give the one you open one `Closes #N` line per issue"
         )
     them, release = target(other, base, default)
-    if problem := visibility_problem(other.get("body")):
+    found, problem = declarations(
+        other["body"],
+        other.pop("bodyHTML", None),
+        repo.info().get("nameWithOwner") or "",
+    )
+    if problem:
         return "fail", f"{them}: {problem}"
-    if set(issues) <= closed_by(other.get("body")):
+    if set(issues) <= found.closed_by():
         word = "closes" if release else "carries"
         return "pass", f"{lead}; {them} already {word} {numbers(issues)}"
     how, lines = ("will", "the `Closes` lines") if release else (CARRIES, "them")
@@ -415,15 +633,15 @@ def linked_gate(repo, pr, followups=()):
         return gate(
             "linked", "fail", f"cannot read the issues #{number} closes: {error}"
         )
-    body = data.get("body")
-    problem = partial_problem(body)
+    found = data["declarations"]
+    problem = found.partial_problem()
     if problem:
         return gate("linked", "fail", problem)
     if followups:
         here = repo.info().get("nameWithOwner") or ""
-        listed = listed_issues(body, here)
+        listed = found.listed
         # A follow-up after a keyword closes on this merge or on the release one.
-        closing = set(named(body)) | set(github_closes(data, here))
+        closing = set(found.how) | set(github_closes(data, here))
         missing = [n for n in followups if n not in listed or n in closing]
         if missing:
             return gate(
@@ -432,7 +650,7 @@ def linked_gate(repo, pr, followups=()):
                 f"list {numbers(missing)} in the pull request body as follow-ups "
                 "without a closing keyword",
             )
-    issues, how, part = wanted(pr.get("headRefName"), body)
+    issues, how, part = found.wanted(pr.get("headRefName"))
     if base == default:
         closes = github_closes(data, repo.info().get("nameWithOwner") or "")
         missing = [n for n in issues if n not in closes]
@@ -524,17 +742,22 @@ def edit_body(repo, number, body):
 
 
 def body_of(repo, number):
-    """(body, error): the body of pull request `number` as GitHub has it now."""
-    rc, out, err = repo.gh("pr", "view", str(number), "--json", "body")
+    """Fetch the edited body and rendering together."""
+    rc, out, err = repo.gh(
+        "api",
+        f"repos/{{owner}}/{{repo}}/pulls/{number}",
+        "-H",
+        "Accept: application/vnd.github.full+json",
+    )
     if rc:
-        return "", answer(err or out, rc)
+        return None, answer(err, rc)
     try:
-        body = json.loads(out).get("body")
-    except (ValueError, AttributeError):
-        body = None
-    if not isinstance(body, str):
-        return "", "unreadable answer from gh pr view"
-    return body, ""
+        data = json.loads(out)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("body"), str):
+        return None, "unreadable answer from gh api"
+    return data, ""
 
 
 def carry(repo, base, default, issues):
@@ -559,9 +782,15 @@ def carry(repo, base, default, issues):
         ]
     number, body = other["number"], other.get("body")
     body = body if isinstance(body, str) else ""
-    if problem := visibility_problem(body):
-        return [f"Release pull request #{number}: {problem}"]
-    there = closed_by(body)
+    found, problem = declarations(
+        body, other.pop("bodyHTML", None), repo.info().get("nameWithOwner") or ""
+    )
+    if problem:
+        return [
+            f"Release pull request #{number}: {problem} Add missing lines by hand:",
+            *(f"  Closes #{n}" for n in issues),
+        ]
+    there = found.closed_by()
     missing = [n for n in issues if n not in there]
     lines = [f"Closes #{n}" for n in missing]
     them, release = target(other, base, default)
@@ -584,10 +813,20 @@ def carry(repo, base, default, issues):
         ]
     # Someone who edited the body between the read and the edit above may have
     # put back the old text: read it again.
-    now, error = body_of(repo, number)
-    if not error and (problem := visibility_problem(now)):
-        return [f"{them}: {problem}"]
-    lost = missing if error else [n for n in missing if n not in closed_by(now)]
+    for delay in (0, *CLOSE_WAITS):
+        if delay:
+            time.sleep(delay * poll_seconds() / 15)
+        data, error = body_of(repo, number)
+        if error:
+            break
+        now, error = declarations(
+            data["body"],
+            data.pop("body_html", None),
+            repo.info().get("nameWithOwner") or "",
+        )
+        if not error:
+            break
+    lost = missing if error else [n for n in missing if n not in now.closed_by()]
     if lost:
         why = f"cannot read it back: {error}" if error else "they are not in it now"
         return [
@@ -632,9 +871,7 @@ def after_merge(repo, pr):
         data, error = links(repo, number)
         if error:
             return stuck(number, head, f"cannot read the issues it closes: {error}")
-        if problem := visibility_problem(data.get("body")):
-            return stuck(number, head, problem)
-        issues, _, _ = wanted(head, data.get("body"))
+        issues, _, _ = data["declarations"].wanted(head)
         if default and base == default:
             closes = github_closes(data, repo.info().get("nameWithOwner") or "")
             issues = closes + [n for n in issues if n not in closes]

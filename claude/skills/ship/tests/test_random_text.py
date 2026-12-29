@@ -4,8 +4,7 @@ import random
 import string
 from pathlib import Path
 
-from ship_checks import covered_names
-from ship_links import closed_by, partial_issues
+from parser_cases import closed_by, covered_names, partial_issues
 
 TOKENS = (
     list(string.punctuation + string.ascii_letters + string.digits)

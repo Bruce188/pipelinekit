@@ -3,9 +3,8 @@
 import random
 from pathlib import Path
 
+from parser_cases import closed_by, coverage_lines, partial_issues
 from ship_blocks import visible_lines
-from ship_checks import coverage_lines
-from ship_links import closed_by, partial_issues
 
 keywords = ["Part of #37", "Closes #37", "Covers: alpha"]
 prefix = [

@@ -37,23 +37,50 @@ with open(os.path.join(d, "calls.jsonl"), "a") as f:
 with open(os.path.join(d, "state.json")) as f:
     state = json.load(f)
 kind = args[:2]
-if kind == ["pr", "view"] and "body,closingIssuesReferences" in args:
+
+def rendering(pr):
+    if "bodyHTML" in pr:
+        return pr["bodyHTML"]
+    body = pr.get("body")
+    if not isinstance(body, str):
+        return None
+    import re
+    import html
+    with open(os.environ["SHIP_PAIRS"]) as f:
+        pairs = json.load(f)
+    if body in pairs:
+        return pairs[body].replace(
+            "github.com/Bruce188/pipelinekit/", "github.com/o/r/")
+    lines = []
+    for line in body.splitlines():
+        if not re.fullmatch(r"(?:- )?[\w #.,:/!?—-]*", line) or re.match(
+                r"    | *#| *[-= ]+$| *\d+\. |.*_|.*://", line):
+            raise ValueError(f"record a GitHub pair for {body!r}")
+        lines.append(html.escape(line.removeprefix("- ")))
+    return "<br>".join(lines)
+
+if kind == ["api", "graphql"] and "pullRequests.nodes" in args[-1]:
+    if state.get("release_error"):
+        sys.exit(state["release_error"])
+    prs = state.get("release_prs", [])
+    print(json.dumps([dict(p, bodyHTML=rendering(p)) for p in prs]))
+elif kind == ["api", "graphql"]:
     if state.get("links_error"):
         sys.exit(state["links_error"])
     seq = state.get("pr_sequence")
     pr = state.get("links") or (seq[-1] if seq else state.get("pr")) or {}
-    keys = ("body", "closingIssuesReferences")
-    print(json.dumps({k: pr.get(k) for k in keys if k in pr}))
-elif kind == ["pr", "view"] and args[-2:] == ["--json", "body"]:
-    if "reread" in state:
-        print(json.dumps({"body": state["reread"]}))
-        sys.exit()
+    refs = {"nodes": pr.get("closingIssuesReferences"),
+            "pageInfo": {"hasNextPage": False}}
+    print(json.dumps(dict(body=pr.get("body"), bodyHTML=rendering(pr),
+                          closingIssuesReferences=refs)))
+elif args[0] == "api" and "/pulls/" in args[1]:
     bodies = [{"body": "none"}]
     log = os.path.join(d, "edits.jsonl")
     if os.path.exists(log):
         rows = [json.loads(x) for x in open(log)]
-        bodies += [row for row in rows if row["number"] == args[2]]
-    print(json.dumps({"body": bodies[-1]["body"]}))
+        bodies += [row for row in rows if row["number"] == args[1].split("/")[-1]]
+    body = state.get("reread", bodies[-1]["body"])
+    print(json.dumps(dict(body=body, body_html=rendering({"body": body}))))
 elif kind == ["pr", "view"] and "pr_raw" in state:
     print(state["pr_raw"])
 elif kind == ["pr", "view"]:
@@ -112,10 +139,6 @@ elif kind == ["pr", "merge"]:
 elif kind == ["pr", "list"] and "--head" in args and "all" in args:
     pr = state.get("pr")
     print(json.dumps([pr] if pr and pr["headRefName"] in args else []))
-elif kind == ["pr", "list"] and "--head" in args:
-    if state.get("release_error"):
-        sys.exit(state["release_error"])
-    print(json.dumps(state.get("release_prs", [])))
 elif kind == ["issue", "view"] and args[-2:] == ["--json", "body,state"]:  # criteria
     if state.get("criteria_error"):
         sys.exit(state["criteria_error"])
@@ -299,6 +322,7 @@ class Sandbox:
             "GIT_COMMITTER_NAME": "Test",
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "FAKE_GH": str(self.fake),
+            "SHIP_PAIRS": str(Path(__file__).with_name("renderings.json")),
             "SHIP_POLL_SECONDS": "0.05",
             "TMPDIR": str(tmp / "tmpdir"),
         }

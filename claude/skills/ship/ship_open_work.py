@@ -32,10 +32,7 @@ from ship_links import (
     github_closes,
     links,
     numbers,
-    partial_issues,
     prose,
-    visibility_problem,
-    wanted,
 )
 
 UNTICKED = re.compile(r"[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[ \][ \t]+(\S.*)")
@@ -141,10 +138,8 @@ def criteria_gate(repo, pr):
     if error:
         return criteria("fail", f"cannot read the body of #{number}: {error}")
     here = repo.info().get("nameWithOwner") or ""
-    if problem := visibility_problem(data.get("body")):
-        return criteria("fail", problem)
     closing = closing_issues(data, here)
-    parts = partial_issues(data["body"])
+    parts = data["declarations"].parts
     for n in parts:
         if repo.merge_pr and ("", n) not in closing:
             _, error = issue_body(repo, "", n)
@@ -163,7 +158,7 @@ def criteria_gate(repo, pr):
             )
     else:
         # A later pull request into the default branch carries the closing lines.
-        issues, _, part = wanted(pr.get("headRefName"), data.get("body"))
+        issues, _, part = data["declarations"].wanted(pr.get("headRefName"))
         issues.extend(n for name, n in sorted(closing) if not name and n not in issues)
         if not issues and part and not closing:
             return criteria("pass", f"part of #{part}: its criteria stay open with it")
