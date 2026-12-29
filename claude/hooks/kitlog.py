@@ -56,7 +56,13 @@ URL_USER = re.compile(r"//[^/]{0,400}@")  # //token@host
 URL_QUERY = re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[BbFf]|%23)[^\s'\"]*")
 URL_PARAMS = re.compile(r"(/[^\s'\";]*);[^\s'\"]+")  # /path;token=...
 # What the kit keeps in its state directory; only such a directory is made private.
-OWN_FILES = {"events.jsonl", "events.jsonl.1", "update.json", "update.json.tmp"}
+OWN_FILES = {
+    "events.jsonl",
+    "events.jsonl.1",
+    "update.json",
+    "update.json.tmp",
+    "garden-reminders.json",
+}
 
 
 def env_dir(name: str) -> str:
@@ -158,7 +164,11 @@ def private_dir(directory: str) -> None:
             st.st_mode & 0o077
             and st.st_uid == os.geteuid()
             and not st.st_mode & stat.S_ISVTX  # a shared directory such as /tmp
-            and set(os.listdir(directory)) <= OWN_FILES
+            and all(
+                name in OWN_FILES
+                or re.fullmatch(r"garden-reminders\.json\.[0-9]+\.tmp", name)
+                for name in os.listdir(directory)
+            )
         ):
             os.chmod(directory, 0o700)
     except OSError:
@@ -168,32 +178,30 @@ def private_dir(directory: str) -> None:
 def append(line: bytes) -> None:
     path = log_path()
     private_dir(os.path.dirname(path))
-    try:
-        size = os.stat(path).st_size
-    except FileNotFoundError:
-        size = 0
-    if size >= MAX_BYTES:
-        try:
-            os.replace(path, path + ".1")
-        except OSError:
-            # Events still count for more than a tidy log; /kit says it is
-            # not rotated.
-            if size >= MAX_UNROTATED:
-                raise
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     # A named pipe at the path must not make a hook wait for a reader.
-    fd = os.open(path, flags | getattr(os, "O_NONBLOCK", 0), 0o600)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError("the log is not a regular file")
-        if st.st_uid != os.geteuid():
-            raise OSError("the log belongs to another user")
-        if st.st_mode & 0o077:
-            os.fchmod(fd, 0o600)  # a log made before with a wider mode
-        os.write(fd, line)
-    finally:
-        os.close(fd)
+    for rotate in (True, False):
+        fd = os.open(path, flags | getattr(os, "O_NONBLOCK", 0), 0o600)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError("the log is not a regular file")
+            if st.st_uid != os.geteuid():
+                raise OSError("the log belongs to another user")
+            if st.st_mode & 0o077:
+                os.fchmod(fd, 0o600)  # a log made before with a wider mode
+            if rotate and st.st_size >= MAX_BYTES:
+                try:
+                    os.replace(path, path + ".1")
+                except OSError:
+                    if st.st_size >= MAX_UNROTATED:
+                        raise
+                else:
+                    continue
+            os.write(fd, line)
+            return
+        finally:
+            os.close(fd)
 
 
 def log(

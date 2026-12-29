@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -361,3 +362,50 @@ def test_letters_that_draw_as_nothing_are_not_logged(state):
     (e,) = events(state)
     assert (e["reason"], e["session"], e["tool_use_id"]) == ("a b", "s 1", "t")
     assert (e["cwd"], e["prog"]) == ("/ w", "g")
+
+
+def test_literal_state_paths_are_listed():
+    # Also catch new writers outside the paths exercised below.
+    pattern = re.compile(r"""join\((?:kitlog\.)?state_dir\(\),\s*['"]([^'"]+)['"]""")
+    for root in (HOOKS.parent, HOOKS.parents[1] / "scripts"):
+        for path in root.rglob("*.py"):
+            if "tests" not in path.parts:
+                for name in pattern.findall(path.read_text(encoding="utf-8")):
+                    assert name in kitlog.OWN_FILES, (path, name)
+
+
+def test_state_writers_use_private_known_files(state):
+    state.mkdir()
+    state.chmod(0o755)
+    tmp = state / "update.json.tmp"
+    tmp.touch()
+    tmp.chmod(0o644)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import runpy; "
+            "runpy.run_path('session-check.py')['reminded_recently']('.', 100); "
+            "runpy.run_path('../skills/kit/check.py')['store_answer']('.', 'feat', "
+            "dict(checked_at=100, state='gone', commit=''))",
+        ],
+        cwd=HOOKS,
+        check=True,
+    )
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert {"update.json", "garden-reminders.json"} <= {p.name for p in state.iterdir()}
+    assert {p.name for p in state.iterdir()} <= kitlog.OWN_FILES
+    assert mode(state) == 0o700
+    for p in state.iterdir():
+        assert mode(p) == 0o600, p
+
+
+def test_rotation_closes_an_existing_public_log(state, monkeypatch):
+    state.mkdir()
+    log = state / "events.jsonl"
+    log.write_text("old")
+    log.chmod(0o644)
+    monkeypatch.setattr(kitlog, "MAX_BYTES", 3)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert mode(state / "events.jsonl.1") == mode(log) == 0o600
