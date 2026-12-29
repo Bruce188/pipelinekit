@@ -77,6 +77,7 @@ from collections.abc import Iterator
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellrun import (  # noqa: E402
+    IndexPaths,
     add_words,
     inner_command,
     keyword_mode,
@@ -104,8 +105,6 @@ from shellwords import (  # noqa: E402
     SETTERS,
     SHELLS,
     SU,
-    UI_LONG,
-    UI_MARK,
     UNCLOSED,
     Command,
     Filled,
@@ -763,44 +762,20 @@ def check_commit(args: list[str], cwd: str, ctx: dict) -> None:
 def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
     """git update-index stages each path it is given, and --cacheinfo puts
     any object in the index under a path: both get the never-stage check."""
-    paths: list[str] = []
-    named: list[str] = []  # --cacheinfo paths, which are from the top
-    marked = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            paths += [] if marked else args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, val = a.partition("=")
-            name = pick(key, UI_LONG)
-            if name in ("stdin", "index-info"):
-                raise Block(
-                    f"git update-index --{name} reads the paths from stdin, "
-                    "so they can't be checked",
-                    "git.pathspec-file",
-                )
-            if name == "cacheinfo":
-                if not eq:
-                    val = args[i + 1] if i + 1 < len(args) else ""
-                    i += 1
-                if "," in val:
-                    named.append(val.split(",", 2)[-1])
-                else:
-                    named.append(args[i + 2] if i + 2 < len(args) else "")
-                    i += 2
-            elif name in ("chmod", "index-version") and not eq:
-                i += 1
-            elif name in UI_MARK:
-                marked = True
-        elif a.startswith("-") and len(a) > 1:
-            pass
-        elif not marked:
-            paths.append(a)
-        i += 1
+    found = IndexPaths(args)
+    if found.stdin:
+        raise Block(
+            f"git update-index --{found.stdin} reads the paths from stdin, "
+            "so they can't be checked",
+            "git.pathspec-file",
+        )
+    if found.unknown():
+        raise Block(
+            f"git update-index path '{found.unknown()}' uses shell expansion",
+            "git.add-expansion",
+        )
     check_paths(
-        [repo_rel(cwd, p) for p in paths] + [p for p in named if p],
+        [repo_rel(cwd, p) for p in found.paths] + [p for p in found.named if p],
         ctx,
         "staging",
         cwd,

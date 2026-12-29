@@ -2,7 +2,7 @@
 `bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
 the line writes to the stdin of a shell, and what git runs itself for `git
 rebase --exec`, `git bisect run` and `git submodule
-foreach`. It also reads the arguments of `git add`.
+foreach`. It also reads the arguments of `git add` and `git update-index`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -25,6 +25,8 @@ from shellwords import (  # noqa: E402
     BRACES,
     SHELLS,
     SU,
+    UI_LONG,
+    UI_MARK,
     Command,
     Filled,
     ParseError,
@@ -366,3 +368,48 @@ def add_words(args: list[str]) -> tuple[list[str], list[str]]:
         else:
             (flags if a[:1] == "-" and len(a) > 1 else specs).append(a)
     return flags, specs
+
+
+class IndexPaths:
+    """What the arguments of git update-index name: the paths to stage, those
+    of --cacheinfo (`named`, which are from the top), whether --add lets it
+    stage new files, and the option that reads paths from stdin, if any."""
+
+    def __init__(self, args: list[str]) -> None:
+        self.paths: list[str] = []
+        self.named: list[str] = []
+        self.add = marked = False
+        self.stdin = ""
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                self.paths += [] if marked else args[i + 1 :]
+                break
+            if a.startswith("--"):
+                key, eq, val = a.partition("=")
+                name = pick(key, UI_LONG)
+                if name in ("stdin", "index-info"):
+                    self.stdin = self.stdin or name
+                self.add = self.add or name == "add"
+                if name == "cacheinfo":
+                    if not eq:
+                        i += 1
+                        val = args[i] if i < len(args) else ""
+                    if "," in val:
+                        self.named.append(val.split(",", 2)[-1])
+                    else:  # MODE OBJECT PATH, or one word known at run time
+                        self.named.append(args[i + 2] if i + 2 < len(args) else val)
+                        i += 2
+                elif name in ("chmod", "index-version") and not eq:
+                    i += 1
+                elif name in UI_MARK:
+                    marked = True
+            elif (a[:1] != "-" or a == "-") and not marked:
+                self.paths.append(a)
+            i += 1
+
+    def unknown(self) -> str:
+        """The first path to stage that is known only at run time, or ""."""
+        paths = self.named + (self.paths if self.add else [])
+        return next((p for p in paths if runtime(p) >= 0 or re.search("[$`]", p)), "")
