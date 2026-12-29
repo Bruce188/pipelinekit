@@ -570,6 +570,11 @@ def question_answer(value):
             i
             for i in range(start.start() if start else 0, len(value))
             if is_colon(masked[i])
+            or (
+                (masked[i] == "=" or is_dash(masked[i]))
+                and masked[i - 1].isspace()
+                and masked[i + 1 : i + 2].isspace()
+            )
         ),
         len(value),
     )
