@@ -89,6 +89,17 @@ chain() {
   done
 }
 
+# Keep inherited command-line settings, including git -c (which wins over
+# GIT_CONFIG_COUNT). Scope the overrides to the scanner and its git child.
+plain_scan() (
+  unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF
+  export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+${GIT_CONFIG_PARAMETERS} }'color.ui=never' 'color.diff=never' 'diff.noprefix=false' 'diff.mnemonicPrefix=false' 'diff.srcPrefix=a/' 'diff.dstPrefix=b/' 'core.bigFileThreshold=512m' 'core.attributesFile=/dev/null'"
+  # Git 2.43+ can read attributes from the empty tree instead of the worktree.
+  GIT_ATTR_SOURCE=$(git hash-object -t tree --stdin </dev/null) || return 1
+  export GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1
+  gitleaks "$@"
+)
+
 # pre-merge-commit sources just the shared checks above.
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
@@ -119,7 +130,7 @@ scan() {
   if [ -n "$ver" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
     sub=protect
   fi
-  gitleaks "$sub" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
+  plain_scan "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
   [ "$rc" = 0 ] && return 0
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
