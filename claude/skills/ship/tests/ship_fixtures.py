@@ -46,11 +46,11 @@ def rendering(pr):
         return None
     import re
     import html
-    with open(os.environ["SHIP_PAIRS"]) as f:
+    with open(os.path.join(d, "renderings.json")) as f:
         pairs = json.load(f)
     if body in pairs:
-        return pairs[body].replace(
-            "github.com/Bruce188/pipelinekit/", "github.com/o/r/")
+        host = os.environ.get("GH_HOST") or "github.com"
+        return pairs[body].replace("github.com/Bruce188/pipelinekit/", host + "/o/r/")
     lines = []
     for line in body.splitlines():
         if not re.fullmatch(r"(?:- )?[\w #.,:/!?—-]*", line) or re.match(
@@ -307,6 +307,8 @@ class Sandbox:
         bindir = tmp / "bin"
         for d in (self.fake, bindir, tmp / "home", tmp / "tmpdir"):
             d.mkdir()
+        pairs = Path(__file__).with_name("renderings.json")
+        (self.fake / pairs.name).write_bytes(pairs.read_bytes())
         gh = bindir / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
@@ -322,7 +324,6 @@ class Sandbox:
             "GIT_COMMITTER_NAME": "Test",
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "FAKE_GH": str(self.fake),
-            "SHIP_PAIRS": str(Path(__file__).with_name("renderings.json")),
             "SHIP_POLL_SECONDS": "0.05",
             "TMPDIR": str(tmp / "tmpdir"),
         }
