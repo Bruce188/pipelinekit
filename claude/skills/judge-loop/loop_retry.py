@@ -451,7 +451,7 @@ def free_id(st, role, item_id):
 HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
 
 
-def hold(st, entry, held, before):
+def hold(st, entry, held, before, claimed=()):
     """Keep one serious item of a refused answer open, next to what the counted
     answer says; `before` are the keys open before the round."""
     n = entry["round"]
@@ -461,9 +461,9 @@ def hold(st, entry, held, before):
     # same id, especially generated ids, must agree on every saved field.
     ours = "key" not in held and HELPER_ID.fullmatch(held["id"])
     known = item and item["first"] < n and (key in before or item["settled"])
-    if item and (ours or not known):
+    if item and (key in claimed or ours or not known):
         fields = HELD_FIELDS if ours or "refused" in item else ("problem",)
-        if any(item.get(k) != held.get(k) for k in fields):
+        if key in claimed or any(item.get(k) != held.get(k) for k in fields):
             key = f"{held['role']}:{free_id(st, held['role'], held['id'])}"
             item = None
     raised = item and item["open"] and item["last"] == n
@@ -490,7 +490,10 @@ def hold(st, entry, held, before):
 
 def hold_items(st, n, before):
     """Every serious item a refused answer of round n named is open."""
+    # A previous round or the counted answer can supply the original key
+    # once. Each different refusal after that needs its own key.
     keys = {}
+    claimed = set()
     for entry in st.get("refused", []):
         if entry["round"] == n:
             for held in entry["items"]:
@@ -498,7 +501,8 @@ def hold_items(st, n, before):
                 if identity in keys:
                     held["key"] = keys[identity]
                 else:
-                    hold(st, entry, held, before)
+                    hold(st, entry, held, before, claimed)
+                    claimed.add(held["key"])
                     keys[identity] = held["key"]
 
 
