@@ -373,13 +373,14 @@ def history(batches, want, end, visit=None):
             visit(data)
         if active is None and not MARKER.search(data):
             continue
-        for line in data.splitlines(keepends=True):
+        lines = data.split(b"\n")
+        if not lines[-1]:
+            lines.pop()
+        for line in lines:
             marker = MARKER.search(line)
             if marker or active:
                 in_time(end)
-                valid = len(line) < LINE_CAP or (
-                    len(line) == LINE_CAP and line.endswith(b"\n")
-                )
+                valid = len(line) < LINE_CAP
                 entry = decode_entry(line) if valid else None
                 if active and not active.more(entry):
                     active = None
@@ -395,7 +396,7 @@ def history(batches, want, end, visit=None):
                         active = Restart(offset, entry)
                         found.append(active.result)
                         damaged = False
-            offset += len(line)
+            offset += len(line) + 1
     in_time(end)
     if damaged:
         raise DamagedBoundary
