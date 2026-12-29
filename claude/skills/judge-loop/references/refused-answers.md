@@ -16,9 +16,14 @@
 - `loop.py brief` on the same work prints what goes out next for each judge that waits, never the first brief again. No prompt goes out twice: each names the answers refused before it.
 - A retry says what was missing (the files the judge has not read yet, the place of an item, one JSON object) and never which score is wanted. Send it as printed and add nothing about a score.
 
+## What a judge sees and what stays open
+
+- Each brief lists every open item of that judge's roles once, under its current id. This includes items missing from the last counted answer. A settlement takes an item off the list until it is raised again. A full read can close an item by silence only if the brief named it. Another brief in the same round adds to the names already shown. A judge that saved keeps its list. A round already pending before the helper recorded these names follows the earlier rule.
+- After a counted round, a role has at most one open item for the same problem on the same pull request, with the same problem text (ignoring case and spacing) and set of files. Two findings listed apart in one answer stay separate. If a partial read raises an open problem under a new id, the counted id keeps the earliest round, strongest kind, serious topic and any acceptance, even if the judge reused the old id for another file.
+
 ## A serious item stays
 
-A refused answer can still name a *serious* item: a blocking one, or one about correctness, security or money ([last-round.md](last-round.md)). `save` prints it under `Held open from this answer`. It stays open whatever a later answer says:
+A refused answer can still name a *serious* item: a blocking one, or one about correctness, security or money ([last-round.md](last-round.md)). `save` prints it under `Held open from this answer`. It stays open for this round whatever a later answer says:
 
 - `round` puts it in the fix list, also next to a 10, and the loop does not end `done` on it. After the last round the loop is `blocked` and waits for the user.
 - It closes like any item: a fix and a judge that no longer raises it in the next round, or the user's own decision (`settle ... --done --user-ok`).
@@ -27,7 +32,7 @@ A refused answer can still name a *serious* item: a blocking one, or one about c
 - Repeats in refused answers form one group. An id shown open or settled in the brief identifies the problem unless both reports name files and share none. For a counted answer, listing the id in `still_open` keeps the match even then. A held blocker and a serious improvement with different problem text stay separate.
 - Otherwise the same role, pull request, problem text (ignoring case and spacing) and set of files identify a repeat, even for a closed item. A retry can supply a missing place. Two findings in one answer stay separate.
 - If a counted id names another problem, the old item moves with its history to the next free id, starting at `<id>-2`, when it is a hold, a refusal this round names it, or it is serious and the read is `part`. A full read can replace an ordinary item that no refusal this round names.
-- A counted answer that raises the group, even under another id, keeps the counted id and text. Otherwise a settlement after the refusal stands. Every other group stays open and needed this round, even after a full read at 10. A repeat of an earlier counted item keeps that item's id and text.
+- A counted answer that raises the group, even under another id, keeps the counted id and text. Otherwise a settlement after the refusal stands. Every other group stays open and needed this round, even after a full read at 10. A repeat of an earlier counted item keeps that item's text. For a cut field, the path points to the answer containing that text.
 - The strongest kind and a serious topic win across the item and all its reports. A judge's `other` inherits the known topic.
 - `accept` and `abandon` see it too: neither drops it.
 - The helper checks nested objects and lists in every field. It keeps each serious finding found inside a mistyped field and each misplaced text separately as `Refused<n>`.
