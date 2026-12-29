@@ -27,8 +27,11 @@ def test_a_run_grows_with_its_input_and_its_roles():
     assert loop.run_cost(1_000, first=False) < small
 
 
-def test_the_read_of_a_run_is_capped():
-    assert loop.run_cost(10 * loop.MAX_READ) == loop.run_cost(loop.MAX_READ)
+def test_only_the_code_around_the_input_is_capped():
+    costs = [loop.estimate(GENERAL, 4, kb * 250) for kb in (4, 300, 310, 1000)]
+    assert costs == [250_000, 990_000, 1_002_500, 1_865_000]
+    assert loop.round_cap(GENERAL, 4, 75_000, costs[1]) == 4
+    assert loop.round_cap(GENERAL, 4, 250_000, costs[1]) == 1
 
 
 def test_the_estimate_counts_judges_and_rounds():
@@ -57,11 +60,20 @@ def test_the_round_cap_fits_the_estimate_in_the_budget():
     assert loop.round_cap(GENERAL, 5, 1_000, loop.run_cost(1_000) - 1) == 0
 
 
-def test_the_default_budget_holds_five_rounds_of_a_usual_change():
+def test_the_default_budget_holds_five_rounds_of_a_usual_change(sb):
     """A full panel on 20 kB of diff, and one judge on any diff up to 2 MB."""
     full = list(loop.FULL_PANEL)
     assert loop.estimate(full, 5, 20_000 // 4) <= loop.DEFAULT_TOKEN_BUDGET
-    assert loop.estimate(GENERAL, 5, loop.MAX_DIFF // 4) <= loop.DEFAULT_TOKEN_BUDGET
+    sb.on_base("CLAUDE.md", "Judges: general\nJudge rounds: 5\n")
+    sb.write("app.py", "x" * loop.MAX_DIFF)
+    sb.start_build(lines=0)
+    st = sb.state()
+    assert st["token_budget"]["input"] == 240_000 // 4
+    assert st["budget"] == 5
+    assert (
+        loop.estimate(GENERAL, 5, st["token_budget"]["input"])
+        <= loop.DEFAULT_TOKEN_BUDGET
+    )
 
 
 AMOUNTS = [

@@ -179,3 +179,27 @@ def test_job_arguments_do_not_change_plan_or_build_starts(sb):
     assert sb.run("start", "job", "--input", "study.md").code == 2
     assert sb.run(*START, "--plan-loop", "p1").code == 2
     assert sb.run("start", "plan", "--name", "p1", "--input", "study.md").code == 2
+
+
+def test_a_large_job_fits_fewer_rounds_in_the_same_budget(sb):
+    sb.write("study.md", "x" * 1_000_000)
+    run = sb.run(*START, "--tokens", "990k")
+    assert run.code == 0, run
+    assert (
+        "Round cap: 1 round, cut from 4 so the estimate fits the token budget"
+        in run.lines
+    )
+    assert sb.state(*JOB)["budget"] == 1
+
+
+def test_a_job_refuses_binary_input(sb):
+    sb.write("study.md", "first\x00last")
+    run = sb.run(*START)
+    assert run.code == 2 and run.last.startswith("Refused: a job needs")
+    assert not sb.loopdir(*JOB).exists()
+
+
+def test_a_job_accepts_accented_text(sb):
+    sb.write("study.md", "Résumé")
+    assert sb.run(*START).code == 0
+    assert (sb.loopdir(*JOB) / "input.md").read_text() == "Résumé"
