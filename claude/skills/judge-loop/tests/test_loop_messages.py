@@ -592,3 +592,36 @@ def test_gh_error_text_cannot_supply_a_branch_step(sb):
     run = sb.run("finish")
     assert run.code == 3
     assert run.last.endswith("Next: fix gh (gh auth status); then loop.py finish.")
+
+
+@pytest.mark.parametrize(
+    "checkout", ["work", "base", "detached", "dirty", "empty", "open"]
+)
+def test_follow_checkout_steps(sb, checkout):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    which = ("--kind", "build", "--name", sb.loopdir().parent.name)
+    if checkout == "base":
+        sb.git("switch", "main")
+    elif checkout == "detached":
+        sb.git("switch", "--detach")
+    else:
+        sb.git("switch", "-c", "feat/2-y", "main" if checkout == "empty" else "HEAD")
+        if checkout == "dirty":
+            sb.write("app.py", "other work")
+        if checkout == "open":
+            sb.start_build(lines=4)
+    status = sb.run("status", *which)
+    step = json.loads(sb.run("status", "--json", *which).out)["next"]
+    assert status.last.endswith(step)
+    back, command = step.rstrip(".").split(", then ")
+    for args in (("save", "general"), ("round",), ("brief",)):
+        run = sb.run(*args, *which)
+        assert run.code == 2
+        advice = run.last.split("Next: ")[1].rstrip(".")
+        assert advice.split(", or ")[0] == back
+        assert ("loop.py start build here" in advice) == (checkout == "work"), advice
+    if checkout == "work":
+        assert sb.run("start", "build").code == 0
+    sb.git("switch", back.split()[-1])
+    assert sb.run(*command.split()[1:]).code == 0

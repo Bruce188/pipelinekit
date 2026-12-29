@@ -966,7 +966,22 @@ def input_size(ctx, kind, base_sha, plan):
     return size, False
 
 
-def cmd_start(args):
+def can_start_build():
+    """Run the default start checks silently, stopping before any writes."""
+    import argparse
+    from contextlib import redirect_stderr, redirect_stdout
+
+    parser = argparse.ArgumentParser()
+    configure_start(parser)
+    try:
+        with redirect_stdout(None), redirect_stderr(None):
+            cmd_start(parser.parse_args(["build"]), check_only=True)
+    except (Exit, GitFailed, OSError):
+        return False
+    return True
+
+
+def cmd_start(args, *, check_only=False):
     import loop_closed
 
     stack = None
@@ -1032,6 +1047,8 @@ def cmd_start(args):
     nbytes, assumed = input_size(ctx, kind, base_sha, plan)
     fit = fit_rounds(panel, budget, nbytes, switches, args.tokens, full_final)
     rounds, budget = budget, fit["cap"]
+    if check_only:
+        return
     moved = move_aside(loop) if old else ""
     scope = loop_closed.loop_scope(ctx, base, kind, base_sha)
     loop.st = new_state(

@@ -69,7 +69,9 @@ def test_a_loop_command_on_a_detached_head(sb):
     before = snapshot(folder)
     sb.git("checkout", "-q", "--detach")
     run = sb.run("round", *WHICH)
-    assert (run.code, run.last) == (2, elsewhere("no branch")), run
+    assert (run.code, run.last) == (2, elsewhere("no branch").split(", or")[0] + "."), (
+        run
+    )
     assert snapshot(folder) == before
 
 

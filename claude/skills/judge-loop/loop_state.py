@@ -1225,4 +1225,8 @@ def check_branch(loop):
     problem = checkout_problem(loop)
     if problem:
         why, fix = problem
-        raise Exit(2, f"Refused: {why}. Next: {fix}, or loop.py start build here.")
+        from loop_start import can_start_build
+
+        if can_start_build():
+            fix += ", or loop.py start build here"
+        raise Exit(2, f"Refused: {why}. Next: {fix}.")
