@@ -21,6 +21,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from threading import Lock
 
 try:
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -35,6 +36,7 @@ except ImportError:
 SKILL_DIR = Path(__file__).resolve().parent.parent
 RENDER = SKILL_DIR / "render.py"
 TIMEOUT_MS = 30_000
+OUTPUT_LOCK = Lock()
 
 INDEX_MD = """# Project docs
 
@@ -940,7 +942,8 @@ def run_checks(docs, checks, verbose):
                 settle = partial(wait_for_stable, page, errors)
                 fn(page, settle)
                 assert not errors, "browser reported errors"
-                print(f"  PASS  {name}")
+                with OUTPUT_LOCK:
+                    print(f"  PASS  {name}")
             except Exception as exc:
                 failed += 1
                 msg = (
@@ -950,9 +953,10 @@ def run_checks(docs, checks, verbose):
                 )
                 if errors:
                     msg += " | " + "; ".join(errors)
-                print(f"  FAIL  {name}: {msg}")
-                if verbose:
-                    traceback.print_exc()
+                with OUTPUT_LOCK:
+                    print(f"  FAIL  {name}: {msg}")
+                    if verbose:
+                        traceback.print_exc()
             finally:
                 ctx.close()
         browser.close()
