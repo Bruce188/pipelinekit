@@ -14,19 +14,40 @@ import json
 import os
 import shutil
 
-from check_base import PLAIN_BRANCH, SESSION, git_value, plural, run, same_path
+from check_base import (
+    PLAIN_BRANCH,
+    PLAIN_NAME,
+    SESSION,
+    git_value,
+    plural,
+    run,
+    same_path,
+)
 from check_core import state_dir
 
 SECTION = "parts"
 HOOKS = "settings hooks and permission rules"
 
 
-def git_hooks_active(c) -> bool:
-    """What git uses in this folder: a repository can set a path of its own."""
-    path = git_value("config", "--get", "core.hooksPath")
-    return same_path(path, c.path("git-hooks")) and os.path.isfile(
-        c.path("git-hooks/commit-msg")
-    )
+def git_hooks_problem(c) -> str:
+    """Check Git's effective path and the files recorded by the installer."""
+    path = git_value("config", "--path", "--get", "core.hooksPath")
+    if not same_path(path, c.path("git-hooks")):
+        return "git uses another core.hooksPath or none here"
+    files = (c.manifest or {}).get("files", {})
+    hooks = [rel for rel in files if rel.startswith("git-hooks/")]
+    if not hooks:
+        return "the install manifest lists no git hooks"
+    problems = []
+    for rel in hooks:
+        name = rel.removeprefix("git-hooks/")
+        if not PLAIN_NAME.fullmatch(name):
+            return "invalid git hook name in the install manifest"
+        if not os.path.isfile(c.path(rel)):
+            problems.append(f"{name} missing")
+        elif not os.access(c.path(rel), os.X_OK):
+            problems.append(f"{name} not executable")
+    return ", ".join(problems)
 
 
 def check_hooks(c, git_hooks: bool) -> None:
@@ -53,14 +74,14 @@ def check_hooks(c, git_hooks: bool) -> None:
         )
 
 
-def check_git_hooks(c, active: bool) -> None:
-    if active:
+def check_git_hooks(c, problem: str) -> None:
+    if not problem:
         c.add(SECTION, "pass", "git hooks: active for every commit and push here")
     else:
         c.add(
             SECTION,
             "warn",
-            "git hooks: not active, git uses another core.hooksPath or none here. "
+            f"git hooks: not active, {problem}. "
             "Instead: only CI and branch protection",
         )
 
@@ -127,9 +148,9 @@ def check_protection(c) -> None:
 def check_parts(c, from_skill: bool = False) -> None:
     if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() != "true":
         return
-    git_hooks = git_hooks_active(c)
-    check_hooks(c, git_hooks)
-    check_git_hooks(c, git_hooks)
+    problem = git_hooks_problem(c)
+    check_hooks(c, not problem)
+    check_git_hooks(c, problem)
     check_loaded(c, from_skill)
     top = git_value("rev-parse", "--show-toplevel")
     if top and git_value("config", "--get", "remote.origin.url"):

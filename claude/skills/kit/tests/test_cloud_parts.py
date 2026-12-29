@@ -177,3 +177,22 @@ def test_the_skill_says_who_started_the_report_and_how_to_answer(kit):
     assert '!`python3 "${CLAUDE_SKILL_DIR}/check.py" --exit-zero --from-skill`' in text
     assert TITLE in text
     assert "your own list of agents" in text
+
+
+@pytest.mark.parametrize(
+    "name", sorted(p.name for p in (KIT.parents[1] / "git-hooks").iterdir())
+)
+@pytest.mark.parametrize("problem", ["missing", "not executable", "other path"])
+def test_git_needs_every_installed_hook(kit, repo, name, problem):
+    hook = kit["home"] / "git-hooks" / name
+    if problem == "missing":
+        hook.unlink()
+    elif problem == "not executable":
+        hook.chmod(0o644)
+    else:
+        git_config(kit, "core.hooksPath", ".other", cwd=repo)
+    text = part(check(kit, "--quick", env=CLOUD, cwd=repo)[1])
+    line = next(line for line in text.splitlines() if "git hooks:" in line)
+    assert "[warn] git hooks: not active" in line
+    assert ("core.hooksPath" if problem == "other path" else name) in line
+    assert "Instead: the git hooks" not in text
