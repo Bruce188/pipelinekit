@@ -60,6 +60,7 @@ def verify(raw, patch, moves, blobs):
         require(len(expected) == len(blobs))
     seen, lines, labels = set(), {}, []
     for move in moves:
+        require(move[0][0] == move[1][0])
         places, contents = [], []
         for side, (i, first, last) in enumerate(move):
             require(0 <= i < len(blobs))

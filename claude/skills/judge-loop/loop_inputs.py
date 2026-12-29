@@ -9,7 +9,7 @@ import difflib
 import os
 import re
 
-from loop_hunks import PARTIAL, unmoved
+from loop_hunks import unmoved
 from loop_hunks_check import verify
 from loop_modes import *
 
@@ -66,9 +66,7 @@ TEST_NAME = re.compile(
     rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
 FILE_START = re.compile(
-    rb"^(?:# Moved unchanged, not shown: [^\n]*\n)*(?:"
-    + re.escape(PARTIAL)
-    + rb"\n)?(?:# )?diff --git ",
+    rb"^(?:# Moved unchanged, not shown: [^\n]*\n)*(?:# )?diff --git ",
     re.M,
 )
 NAMES_SHOWN = 20

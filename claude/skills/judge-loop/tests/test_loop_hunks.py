@@ -86,8 +86,8 @@ def headers_hold(text):
 def test_a_function_moved_unchanged_is_left_out(tmp_path):
     text, kept, total = unmoved(
         tmp_path,
-        {"a.py": HEAD + ALPHA + "\n\n" + BETA, "b.py": HEAD + GAMMA},
-        {"a.py": HEAD + ALPHA, "b.py": HEAD + GAMMA + "\n\n" + BETA},
+        {"a.py": HEAD + BETA + "\n\n" + ALPHA + GAMMA},
+        {"a.py": HEAD + ALPHA + GAMMA + BETA + "\n\n"},
     )
     assert kept == 0 and total > 10
     assert "beta" not in text and "joined_names" not in text
@@ -199,9 +199,9 @@ def test_a_file_whose_lines_all_moved_keeps_its_header(tmp_path):
         {"g.py": BETA, "h.py": HEAD + GAMMA},
         {"h.py": HEAD + GAMMA + "\n\n" + BETA},
     )
-    assert kept == 2 and changed(text) == ["+", "+"]  # New separators.
+    assert kept == 12 and len(changed(text)) == 12
     assert "g.py" in text and "deleted file mode" in text
-    assert "joined_names" not in text
+    assert "joined_names" in text
 
 
 def test_a_long_run_is_filtered_in_linear_time():
@@ -682,10 +682,12 @@ def test_random_function_moves():
                     b += 1
         for k in edits:
             assert {("-", "a", k), ("+", dest, start + k)} <= seen, (trial, patch)
-        if edits:
-            assert kept == 2 * size
+        if operation == "duplicate":
+            assert kept == 3 * size
+        elif not same:
+            assert kept == 2 * (size + len(other))
         else:
-            assert kept == (3 * size if operation == "duplicate" else 0), (trial, patch)
+            assert kept == (2 * size if edits else 0), (trial, patch)
 
 
 def test_edited_rename_applies_and_keeps_paths_aligned(sb):
@@ -705,9 +707,9 @@ def test_edited_rename_applies_and_keeps_paths_aligned(sb):
 
 def test_partial_creation_and_deletion_are_labelled(tmp_path):
     text, _, _ = unmoved(tmp_path, {"a.py": ALPHA + BETA}, {"b.py": ALPHA + GAMMA})
-    assert text.count("# Moved lines were left out") == 2
+    assert "Moved" not in text
     assert "deleted file mode" in text and "new file mode" in text
-    assert "@@ -4,5 +0,0 @@" in text and "@@ -0,0 +4,3 @@" in text
+    assert "@@ -1,8 +0,0 @@" in text and "@@ -0,0 +1,6 @@" in text
 
 
 def test_opposite_moves_with_shared_try(tmp_path):
@@ -829,7 +831,7 @@ def test_move_between_kept_files_applies(sb, edit):
     sb.write("b.py", HEAD + GAMMA + moved)
     head = sb.commit()
     hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
-    assert hunks.kept == (12 if edit else 2)
+    assert hunks.kept == hunks.total == 12
     sb.git("checkout", "--detach", base)
     subprocess.run(["git", "apply", "--check"], input=hunks.whole(), check=True)
 
@@ -895,7 +897,7 @@ def test_random_definition_ownership():
                 new[k] += " # edited"
                 edits = [k]
             # Invalid indentation prevents any filtering in either file.
-            visible = op == "indent" or edits or (op == "duplicate" and n)
+            visible = dst != "a" or op == "indent" or edits or (op == "duplicate" and n)
             shown = range(len(old)) if visible else ()
             bodies[name] = (old, new, shown)
             expected.update(("-", "a", len(before["a"]) + k) for k in shown)
@@ -1072,7 +1074,8 @@ def generated_pair(rng, ext, trial):
         other = function("two", ["start()"] + shared + block)
     a, b = "a." + ext, "b." + ext
     cross = rng.choice([True, False])
-    anchor = None, [f"anchor_{i}()" for i in range(rng.randint(1, 12))]
+    suffix = rng.choice(["()", " = 1"])
+    anchor = None, [f"anchor_{i}{suffix}" for i in range(rng.randint(1, 12))]
     before = {a: [one, anchor], b: []}
     dest = b if cross else a
     before[dest].append(two)
@@ -1118,15 +1121,21 @@ def expected_changes(pair, raw):
     pieces = [
         [piece for path in changed_files for piece in files[path]] for files in pair
     ]
+
+    def tail(files, path):
+        for name, rows in reversed(files[path]):
+            if rows[0].startswith("def "):
+                yield name, rows
+            elif not rows[0].endswith(" = 1"):
+                break
+
     omit = {
-        name
-        for name, rows in pieces[0]
-        if name
-        and rows[0].startswith("def ")
-        and all(
-            side.count((name, rows)) == 1 and sum(n == name for n, _ in side) == 1
-            for side in pieces
-        )
+        (path, name)
+        for path in changed_files
+        for name, rows in tail(pair[0], path)
+        if (name, rows) in tail(pair[1], path)
+        and all(side.count((name, rows)) == 1 for side in pieces)
+        and all(sum(n == name for n, _ in files[path]) == 1 for files in pair)
     }
     result = {}
     for row in raw.splitlines():
@@ -1143,7 +1152,7 @@ def expected_changes(pair, raw):
             ]
         elif not row.startswith(("--- ", "+++ ", "index ")):
             for side, sign in enumerate("-+"):
-                if row[0] == sign and owners[side][coords[side]] not in omit:
+                if row[0] == sign and (path, owners[side][coords[side]]) not in omit:
                     result[path].append(row)
                 coords[side] += row[0] in (" ", sign)
     return result
@@ -1202,31 +1211,41 @@ def test_changed_class_scope_stays(tmp_path):
 
 
 def test_move_notes_follow_new_file(sb):
-    sb.write("a old.py", ALPHA + BETA + GAMMA)
-    sb.write("tests/new.py", "pass\n")
+    prefix = "from __future__ import annotations\n"
+    typed = ALPHA.replace("values):", "values: Values):")
+    anchor = "X = 1\n" * 30
+    sb.write("a.py", "pass\n")
+    sb.write("a old.py", prefix + typed + BETA + anchor)
     base = sb.commit()
-    sb.write("a old.py", GAMMA)
-    sb.write("tests/new.py", "pass\n" + BETA + ALPHA)
+    sb.write("a.py", "X = 1\n")
+    sb.write("tests/new.py", prefix + anchor + BETA + typed)
+    sb.git("rm", "a old.py")
     h = loop.Hunks(loop.Ctx(), base, sb.commit(), "full.diff")
-    assert [name for name, _ in h.blocks] == ["a old.py", "tests/new.py"]
+    assert [name for name, _ in h.blocks] == ["a.py", "tests/new.py"]
+    assert h.kept == 2 < h.total
     assert h.blocks[1][1].startswith(
-        b"# Moved unchanged, not shown: a old.py:1-3 -> tests/new.py:7-9\n"
-        b"# Moved unchanged, not shown: a old.py:4-8 -> tests/new.py:2-6\n"
-        b"# diff --git "
+        b"# Moved unchanged, not shown: a old.py:2-4 -> tests/new.py:37-39\n"
+        b"# Moved unchanged, not shown: a old.py:5-9 -> tests/new.py:32-36\n"
+        b"diff --git "
     )
 
 
 def test_blank_lines_in_move_ranges(tmp_path):
     source = "\n \n" + ALPHA + "\n\n"
-    text, kept, total = unmoved(tmp_path, {"a.py": source}, {"b.py": source})
+    anchor = BETA + GAMMA
+    old, new = source + anchor, anchor + source
+    text, kept, total = unmoved(tmp_path, {"a.py": old}, {"a.py": new})
     assert kept == 0 < total
-    match = re.search(r"a.py:(\d+)-(\d+) -> b.py:(\d+)-(\d+)", text)
+    match = re.search(r"a.py:(\d+)-(\d+) -> a.py:(\d+)-(\d+)", text)
     a, b, c, d = map(int, match.groups())
-    lines = source.encode().splitlines(keepends=True)
-    assert lines[a - 1 : b] == lines[c - 1 : d] == lines
+    assert (
+        old.splitlines(True)[a - 1 : b]
+        == new.splitlines(True)[c - 1 : d]
+        == source.splitlines(True)
+    )
 
 
 def test_partial_whole_creation_and_deletion(tmp_path):
     text, kept, total = unmoved(tmp_path, {"a.py": ALPHA}, {"b.py": ALPHA})
-    assert kept == 0 < total
-    assert text.count("# Moved lines were left out") == 2
+    assert kept == total > 0
+    assert "Moved" not in text

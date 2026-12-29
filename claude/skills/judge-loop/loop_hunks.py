@@ -1,16 +1,14 @@
-"""Omit only unique, unchanged plain Python functions and methods from hunks.patch."""
+"""Omit unchanged plain Python functions and methods moved within a file tail."""
 
 from __future__ import annotations
 
 import ast
 import re
-import tokenize
 from collections import Counter, defaultdict
 from io import BytesIO
 
 from loop_text import MAX_PATH_SHOWN, clean
 
-PARTIAL = b"# Moved lines were left out of this partial file change."
 CONTEXT = 5
 HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 
@@ -71,29 +69,49 @@ def parse(patch):
 
 FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFINITION = (*FUNCTION, ast.ClassDef)
-DYNAMIC = {"globals", "locals", "vars", "eval", "exec"}
 
 
-def plain(node, postponed):
+def literal(value):
+    if any(isinstance(node, ast.Call) for node in ast.walk(value)):
+        return False
+    try:
+        ast.literal_eval(value)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def listed(node, postponed, in_class=False):
+    if isinstance(node, ast.Pass):
+        return True
+    if isinstance(node, ast.Assign):
+        return all(
+            isinstance(t, ast.Name) and not t.id.startswith("__") for t in node.targets
+        ) and literal(node.value)
     if (
-        not isinstance(node, FUNCTION)
+        not isinstance(node, DEFINITION)
         or node.decorator_list
         or getattr(node, "type_params", ())
     ):
         return False
+    if node.name.startswith("__") and not (
+        in_class and isinstance(node, FUNCTION) and node.name.endswith("__")
+    ):
+        return False
+    if isinstance(node, ast.ClassDef):
+        start = int(ast.get_docstring(node, clean=False) is not None)
+        return not (node.bases or node.keywords) and all(
+            listed(child, postponed, True) for child in node.body[start:]
+        )
     args = node.args
     if not postponed and (
         node.returns
         or any(arg.annotation for arg in ast.walk(args) if isinstance(arg, ast.arg))
     ):
         return False
-    try:
-        for value in (*args.defaults, *args.kw_defaults):
-            if value is not None:
-                ast.literal_eval(value)
-    except (ValueError, TypeError):
-        return False
-    return True
+    return all(
+        value is None or literal(value) for value in (*args.defaults, *args.kw_defaults)
+    )
 
 
 def scope_nodes(node):
@@ -107,8 +125,7 @@ def scope_nodes(node):
 
 def bindings(body):
     counts = Counter()
-    barrier = -1
-    for index, statement in enumerate(body):
+    for statement in body:
         for node in scope_nodes(statement):
             if isinstance(node, DEFINITION):
                 counts[node.name] += 1
@@ -121,75 +138,12 @@ def bindings(body):
             elif isinstance(node, ast.MatchMapping):
                 counts[node.rest] += 1
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                barrier = index
                 for alias in node.names:
                     counts[alias.asname or alias.name.split(".")[0]] += 1
-            elif (
-                isinstance(node, ast.Expr)
-                and isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, str)
-            ):
-                barrier = index
-    return counts, barrier
+    return counts
 
 
-def running(node, functions):
-    if node in functions:
-        return
-    if isinstance(node, ast.ClassDef) and not (
-        node.decorator_list
-        or node.bases
-        or node.keywords
-        or getattr(node, "type_params", ())
-    ):
-        for child in node.body:
-            yield from running(child, functions)
-    else:
-        yield node
-
-
-def reach(statement, reached, definitions, functions):
-    """Expand each referenced name at most once in this scope."""
-    pending = list(running(statement, functions))
-    while pending:
-        for node in ast.walk(pending.pop()):
-            if isinstance(node, ast.Name):
-                name = node.id
-            elif isinstance(node, ast.Attribute):
-                name = node.attr
-            else:
-                continue
-            if name not in reached:
-                reached.add(name)
-                pending.extend(definitions.get(name, ()))
-
-
-def class_headers(lines, blob):
-    """Keep complete logical lines, including multiline decorators and bases."""
-    start = decorator = None
-    for token in tokenize.tokenize(BytesIO(blob).readline):
-        if token.type in (
-            tokenize.ENCODING,
-            tokenize.INDENT,
-            tokenize.DEDENT,
-            tokenize.COMMENT,
-            tokenize.NL,
-        ):
-            continue
-        if start is None:
-            start = token
-        if token.type == tokenize.NEWLINE:
-            if start.string == "@":
-                decorator = decorator or start.start[0]
-            else:
-                if start.string == "class":
-                    first = start.start[0]
-                    yield first, b"".join(lines[decorator or first : token.end[0] + 1])
-                decorator = None
-            start = None
-
-
-def python_definitions(tree, lines, blob):
+def python_definitions(tree):
     postponed = any(
         isinstance(node, ast.ImportFrom)
         and node.level == 0
@@ -197,48 +151,37 @@ def python_definitions(tree, lines, blob):
         and any(alias.name == "annotations" for alias in node.names)
         for node in tree.body
     )
-    functions, globals_ = set(), set()
-    named = defaultdict(list)
+    globals_ = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.alias) and node.name == "*":
             raise ValueError("star import")
         if isinstance(node, ast.Global):
             globals_.update(node.names)
-        if isinstance(node, DEFINITION):
-            named[node.name].append(node)
-            if plain(node, postponed):
-                functions.add(node)
+    tail = len(tree.body)
+    for statement in reversed(tree.body):
+        if not listed(statement, postponed):
+            break
+        tail -= 1
 
-    headers_by_line = (
-        dict(class_headers(lines, blob))
-        if any(isinstance(node, ast.ClassDef) for node in tree.body)
-        else {}
-    )
-
-    def visit(body, scope=(), headers=(), unique=True):
-        counts, barrier = bindings(body)
-        reached = set()
+    def visit(body, start, scope=()):
+        # Count even ineligible definitions toward diff-wide ambiguity.
+        counts = bindings(body)
         for index, node in enumerate(body):
-            if isinstance(node, DEFINITION):
-                name = (*scope, node.name)
-                single = unique and counts[node.name] == 1
-                if isinstance(node, ast.ClassDef):
-                    header = headers_by_line[node.lineno]
-                    yield from visit(node.body, name, (*headers, header), single)
-                else:
-                    safe = (
-                        single
-                        and node in functions
-                        and index > barrier
-                        and node.name not in globals_
-                        and node.name not in reached
-                        and reached.isdisjoint(DYNAMIC)
-                    )
-                    signature = (headers, ast.dump(node)) if safe else None
-                    yield name, node.lineno, node.end_lineno, signature
-            reach(node, reached, named, functions)
+            if not isinstance(node, DEFINITION):
+                continue
+            name = (*scope, node.name)
+            safe = index >= start and counts[node.name] == 1
+            if isinstance(node, ast.ClassDef):
+                yield from visit(node.body, 0 if safe else len(node.body), name)
+            else:
+                signature = (
+                    (postponed, ast.dump(node))
+                    if safe and node.name not in globals_
+                    else None
+                )
+                yield name, node.lineno, node.end_lineno, signature
 
-    yield from visit(tree.body)
+    yield from visit(tree.body, tail)
 
 
 def definitions(path, lines):
@@ -247,7 +190,7 @@ def definitions(path, lines):
     blob = b"".join(lines)
     if re.search(rb"\r(?!\n)", blob):
         raise ValueError("unpaired carriage return")
-    return python_definitions(ast.parse(blob), lines, blob)
+    return python_definitions(ast.parse(blob))
 
 
 class Source:
@@ -293,16 +236,14 @@ def padding(a, b, x, y, step):
 
 
 def mark_moved(files, blobs):
-    """Match unique qualified names, exact bytes, syntax and class headers."""
+    """Match unique qualified names, exact bytes, syntax and future imports."""
     sources = {}
     groups = defaultdict(lambda: ([], []))
-    invalid = set()
     for i, ((_, hunks), pair) in enumerate(zip(files, blobs, strict=True)):
         for side, (path, blob) in enumerate(pair):
             try:
                 source = Source(path, blob, hunks, side)
             except (SyntaxError, ValueError, UnicodeError):
-                invalid.add(i)
                 continue
             sources[i, side] = source
             for name, lo, hi, signature in source.defs:
@@ -316,9 +257,9 @@ def mark_moved(files, blobs):
         (old, a_signature), (new, b_signature) = left[0], right[0]
         if a_signature is None or a_signature != b_signature:
             continue
-        move = old, new
-        if any(i in invalid for i, _, _ in move):
+        if old[0] != new[0]:
             continue
+        move = old, new
         spans = [
             (sources[i, side], range(lo, hi + 1))
             for side, (i, lo, hi) in enumerate(move)
@@ -443,21 +384,16 @@ def unmoved(patch, blobs=None):
         body = []
         moved = False
         offset = 0
-        retained = not any(
-            row.startswith((b"deleted file mode ", b"new file mode ")) for row in header
-        )
         for hunk in found:
             moved |= any(hunk.moved)
             for j, line in enumerate(hunk.lines):
                 if line[:1] in (b"+", b"-"):
                     total += 1
                     kept += not hunk.moved[j]
-            if retained and moved:
+            if moved:
                 hunk, offset = projected(hunk, offset)
             body += chunks(hunk)
-        if moved and not retained:
-            out.append(PARTIAL)
-        if moved and retained and not body:
+        if moved and not body:
             # Git rejects an ordinary file header with no changes. Retain
             # metadata changes, or just identify the file in a comment.
             if not any(
