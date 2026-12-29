@@ -175,7 +175,7 @@ UNFILED_HOLD = (
     "changing nothing else; then loop.py round."
 )
 UNFILED_FINISH = (
-    "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
+    "STOP: {n} {verb} no issue. Next: {owner}loop.py leftovers --file opens one for "
     "each and adds (#N) to its line; or open each by hand (gh issue create) and "
     "add (#N) to its line in {rel}/{file}{rest}; then loop.py finish."
 )
@@ -1078,6 +1078,7 @@ def check_finish(loop, entries):
         raise Exit(
             3,
             UNFILED_FINISH.format(
+                owner=owner_next(loop.st),
                 n=count(k, "left-out line" if plan else "followup: row"),
                 verb=verb(k),
                 rel=loop.rel,
@@ -1123,7 +1124,7 @@ def check_finish(loop, entries):
         raise Exit(
             3,
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "
-            f"{'; '.join(steps)}; then loop.py finish.",
+            f"{owner_next(loop.st)}{'; '.join(steps)}; then loop.py finish.",
         )
 
 

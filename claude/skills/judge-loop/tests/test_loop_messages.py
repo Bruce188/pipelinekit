@@ -29,6 +29,9 @@ def test_a_finish_that_stops_names_the_owners_item_and_its_kind(sb):
     assert run.code == 3, run
     assert "No issue yet: open item [general I1]" in run.lines
     assert WAITS in run.lines, run
+    assert (
+        "Next: ask the owner (the question tool) before anything is filed" in run.last
+    )
 
 
 def test_accept_names_the_owners_item_and_its_kind(sb):
