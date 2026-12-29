@@ -565,6 +565,9 @@ def hold(st, entry, held, key):
             item["judge"] = entry["judge"]
     elif item["settled"] and "key" not in held:
         item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
+    # A repeat advances last without replacing the original text.
+    if item.get("last", n) != n:
+        item.setdefault("text_round", item["last"])
     strengthen(item, held)
     item.update(last=n, open=True)
     held["key"] = key
@@ -594,6 +597,7 @@ def record_counted(st, role, key, entry, n):
         # Kept once given: a later round's "none" does not clear it.
         item["owner_kind"] = entry["owner_kind"]
     item.pop("refused", None)
+    item.pop("text_round", None)
     if "about" in entry:
         item["about"] = entry["about"]
     if "pr" in entry:

@@ -81,3 +81,25 @@ def test_still_open_is_not_a_default(sb):
     assert run.code == 3 and "questions.md line 2" in run.out
     questions.write_text("Q: Mode?\nA: default: open, because anyone can join\n")
     assert sb.run("brief").code == 0
+
+
+def second_brief(sb, **fields):
+    sb.start_build()
+    old = item("B1", evidence="app.py:1", about="security", **fields)
+    assert sb.judge({"general": result(9, blocking=[old])}).code == 1
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    return old
+
+
+def test_cut_repeat_points_to_counted_text(sb):
+    old = second_brief(sb, fix="original " * 50)
+    assert sb.save("general", result(10, blocking=[dict(old, fix="short")])).code == 3
+    assert sb.save("general", result()).code == 0
+    run = sb.run("round")
+    assert run.code == 1
+    assert "judge/r1_general.json" in run.out
+    assert sb.state()["items"]["general:B1"]["last"] == 2
+    sb.change("app.py", 6, tag="r3")
+    run = sb.judge({"general": result(9, blocking=[old])})
+    assert "judge/r3_general.json" in run.out
