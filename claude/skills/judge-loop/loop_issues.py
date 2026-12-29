@@ -28,7 +28,11 @@ COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
-DEFAULT = re.compile(r"default:\s*(.*)", re.I)
+DEFAULT = re.compile(r"default:\s*(.*?)[\s,.\u2026]*(because\b.*)?", re.I)
+NO_CHOICE = (
+    "this default names no choice; write A: default: <choice>, because <reason>, or "
+    "leave out the A: line to ask the user"
+)
 # A status left while waiting for the question tool is not the owner's reply.
 PENDING_ANSWER = re.compile(
     r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
@@ -95,9 +99,10 @@ def question_entries(text):
             entry["laters"].append(i)
         elif answer := A_LINE.fullmatch(line):
             value = " ".join(COMMENT.sub("", answer[1]).split())
-            entry["answered"] = bool(
-                value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
-            )
+            default = DEFAULT.fullmatch(value)
+            given = default[1] if default else value.rstrip(".…")
+            entry["answered"] = bool(given and not PENDING_ANSWER.fullmatch(given))
+            entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:
         entries.insert(0, loose)
     for n, entry in enumerate(entries, 1):
@@ -114,12 +119,11 @@ def defaults_of(text):
         own = [line.strip() for line in lines[entry["line"] - 1 : entry["end"]]]
         given = [hit[1] for line in own if (hit := A_LINE.fullmatch(line))]
         taken = DEFAULT.fullmatch(given[-1]) if given else None
-        if not taken or not Q_LINE.fullmatch(own[0]):
+        if not taken or not entry["answered"] or not Q_LINE.fullmatch(own[0]):
             continue
-        question, choice = own[0].partition(":")[2].strip(), taken[1]
-        if not choice:
-            choice = "(no choice given)"
-        elif ", because " not in choice:
+        question = own[0].partition(":")[2].strip()
+        choice = given[-1].partition(":")[2].strip()
+        if not taken[2]:
             choice += " (no reason given)"
         out.append(clean(f"{question} {choice}"))
     return out
@@ -559,6 +563,8 @@ def brief_check(loop):
         return
     for entry in waiting:
         say(f"waits for the user: {entry['what']}")
+        if line := entry.get("entry", {}).get("no_choice"):
+            say(f"{QUESTIONS} line {line}: {NO_CHOICE}")
     k = len(waiting)
     raise Exit(
         3,
