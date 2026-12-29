@@ -186,3 +186,61 @@ def test_a_default_without_a_choice_is_refused(sb, answer):
     # a choice lets the loop go on
     ask(sb, KEPT + "\nQ: Which log level?\nA: default: info, because it is cheap\n")
     assert sb.run("brief").code == 0
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "default",
+        "default.",
+        "**default**",
+        "__default__",
+        'default: "<choice>", because cheap',
+        "default: pending!",
+        "default: **<choice>**, because cheap",
+        "**default:**",
+        "default : -",
+        "**default**: ?",
+        "default: <choice>, because <reason>",
+        "default: **pending**",
+        "default: — because cheap",
+        "default: <choice>, because cheap",
+        "default: \u3164",
+        "default: \u200b",
+        "default: _",
+        "default: ½",
+        *[
+            f"default: {mark}"
+            for mark in ("-", "--", "?", "!", ";", ":", '""', "()", "*")
+        ],
+    ],
+)
+def test_empty_choice_stops_brief(sb, answer):
+    sb.start_build()
+    ask(sb, f"Q: Which status?\nA: {answer}\n")
+    run = sb.run("brief")
+    assert run.code == 3 and "this default names no choice" in run.out, run
+    assert json.loads(sb.run("status", "--json").out)["defaults"] == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        ("**default:** x", "x (no reason given)"),
+        ("**default**: ٢", "٢ (no reason given)"),
+        ("default : 待機, because usual", "待機, because usual"),
+        ("default: 0", "0 (no reason given)"),
+        ("default: **on**, because cheap", "**on**, because cheap"),
+    ],
+)
+def test_default_choice_is_listed(sb, answer, shown):
+    sb.start_build()
+    ask(sb, f"Q: Which status?\nA: {answer}\n")
+    run = sb.run("brief")
+    assert run.code == 0 and f"  Which status? {shown}" in run.lines, run
+
+
+@pytest.mark.parametrize("answer", ["**pending**", "-", "\u200b", "…"])
+def test_marks_do_not_supply_an_answer(answer):
+    entry = loop.question_entries(f"Q: Which status?\nA: {answer}")[0]
+    assert not entry["answered"]

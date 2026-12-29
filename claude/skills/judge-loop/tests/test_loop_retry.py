@@ -409,6 +409,8 @@ UNCLEAN_FORMS = {
 WORDS_FORMS = {
     **UNCLEAN_FORMS,
     "a plain line": PLAIN,
+    "other language": b"Le calcul est faux.",
+    "broken JSON": b'{"overall":10,,}',
     "markdown": b"## Review\n\n- **Blocking** the token is logged, `app.py:3`\n",
     "capitals": b"SECURITY: THE TOKEN IS LOGGED",
     "data loss": "The retry can cause data\u2011loss in app.py:9.".encode(),
@@ -757,5 +759,37 @@ def test_the_page_on_refused_answers_says_what_the_helper_does():
         "It stays open whatever a later answer says",
         "`Refused answers:`",
         "towards the token budget",
+        "empty or whitespace-only",
+        "loop.py accept --note",
     ):
         assert words in text, words
+
+
+def test_brief_names_the_way_to_end_after_a_false_alarm(sb):
+    briefed(sb)
+    assert sb.save("general", PLAIN).code == 3
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert (
+        sb.run(
+            "settle", "general", "Refused1", "--note", "x", "--done", "--user-ok"
+        ).code
+        == 0
+    )
+    run = sb.run("brief")
+    assert "loop.py accept --note" in run.last.partition("Next: ")[2], run
+    assert sb.run("accept", "--note", "false alarm").code == 0
+    assert sb.state()["outcome"] == "accepted"
+    assert len(sb.state()["rounds"]) == 1
+
+
+@pytest.mark.parametrize("data", [b"", b"   ", b" \n\t"])
+def test_empty_answer_needs_a_valid_retry_but_holds_no_item(sb, data):
+    briefed(sb)
+    assert sb.save("general", data).code == 3
+    assert sb.run("round").code == 3
+    assert sb.state()["rounds"] == []
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 0
+    assert sb.state()["outcome"] == "done"
+    assert sb.state()["items"] == {}

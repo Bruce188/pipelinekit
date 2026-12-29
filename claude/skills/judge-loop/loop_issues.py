@@ -28,7 +28,12 @@ COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
-DEFAULT = re.compile(r"default:\s*(.*?)[\s,.\u2026]*(because\b.*)?", re.I)
+DEFAULT = re.compile(
+    r"(?:(`+|\*{1,3}|_{1,3})default:\1|[`*_]*default[`*_]*\s*:|"
+    r"[`*_]*default[\W_]*\Z)\s*",
+    re.I,
+)
+BECAUSE = re.compile(r"because\b", re.I)
 NO_CHOICE = (
     "this default names no choice; write A: default: <choice>, because <reason>, or "
     "leave out the A: line to ask the user"
@@ -70,13 +75,7 @@ ITEM_HEAD = (
 
 
 def question_entries(text):
-    """The entries of questions.md, each {n, line, end, answered, laters, issues}.
-
-    An entry starts at a Q: line and holds the lines up to the next one: A: is
-    the answer, each Later: a decision to build later (its line number), each
-    Issue: #N an issue, matched to the decisions in order. Text
-    before the first Q: line that is not a heading is one entry too; it has
-    no answer unless it holds an A: line."""
+    """Group lines by Q:, keeping the last answer and all Later: and Issue: rows."""
     entries = []
     loose = None
     for i, raw in enumerate(text.split("\n"), 1):
@@ -99,9 +98,20 @@ def question_entries(text):
             entry["laters"].append(i)
         elif answer := A_LINE.fullmatch(line):
             value = " ".join(COMMENT.sub("", answer[1]).split())
-            default = DEFAULT.fullmatch(value)
-            given = default[1] if default else value.rstrip(".…")
-            entry["answered"] = bool(given and not PENDING_ANSWER.fullmatch(given))
+            default = DEFAULT.match(value)
+            entry["default"] = ""
+            if default:
+                value = value[default.end() :]
+                reason = BECAUSE.search(value)
+                entry["default"] = value if reason else value + " (no reason given)"
+                if reason:
+                    value = value[: reason.start()]
+            given = clean(value, len(value)).strip(" *_`.,!?…:;'\"()")
+            entry["answered"] = (
+                any(c.isalpha() or c.isdigit() for c in given)
+                and given.lower() != "<choice>"
+                and not PENDING_ANSWER.fullmatch(given)
+            )
             entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:
         entries.insert(0, loose)
@@ -116,16 +126,11 @@ def defaults_of(text):
     out = []
     lines = COMMENT.sub("", text).split("\n")
     for entry in question_entries("\n".join(lines)):
-        own = [line.strip() for line in lines[entry["line"] - 1 : entry["end"]]]
-        given = [hit[1] for line in own if (hit := A_LINE.fullmatch(line))]
-        taken = DEFAULT.fullmatch(given[-1]) if given else None
-        if not taken or not entry["answered"] or not Q_LINE.fullmatch(own[0]):
-            continue
-        question = own[0].partition(":")[2].strip()
-        choice = given[-1].partition(":")[2].strip()
-        if not taken[2]:
-            choice += " (no reason given)"
-        out.append(clean(f"{question} {choice}"))
+        line = lines[entry["line"] - 1].strip()
+        choice = entry.get("default")
+        if choice and entry["answered"] and Q_LINE.fullmatch(line):
+            question = line.partition(":")[2].strip()
+            out.append(clean(f"{question} {choice}"))
     return out
 
 

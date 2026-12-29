@@ -266,6 +266,13 @@ def decide_modes(loop, n, moved, work, areas, judges):
         else:
             modes[judge] = "changes"
     if all(mode == "skipped" for mode in modes.values()):
+        if judges and not open_counts(st)[0]:
+            raise Exit(
+                2,
+                "Refused: every judge is at 10 and no item is open. "
+                "Next: ask the user to accept the work, then with their yes, "
+                "loop.py accept --note <summary>.",
+            )
         raise Exit(
             2,
             "Refused: no judge has anything to read. "
