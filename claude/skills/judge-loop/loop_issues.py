@@ -1051,6 +1051,30 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
         raise
 
 
+def branch_steps(branches, unchecked=False):
+    """Only recommend repairs for problems we could verify."""
+    actions = []
+    reasons = [line.partition(": ")[2] for line in branches]
+    if any(reason.endswith("not pushed") for reason in reasons):
+        actions.append("push each branch")
+    if any(
+        reason.startswith(("no pull request", "pull request #"))
+        and " is missing " not in reason
+        for reason in reasons
+    ):
+        actions.append("open its pull request or reopen it")
+    if any(" is missing follow-ups " in reason for reason in reasons):
+        actions.append("list the missing issue numbers in the pull request body")
+    if any(reason.startswith("cannot verify the push") for reason in reasons):
+        actions.append("verify the push against the merged pull request")
+    steps = [", ".join(actions)] if actions else []
+    if unchecked or any(
+        reason.startswith("cannot check its pull request") for reason in reasons
+    ):
+        steps.append("fix gh (gh auth status)")
+    return steps
+
+
 def check_abandon(loop, entries):
     branches = branch_problems(loop, issue_numbers(entries))
     for line in branches:
@@ -1060,13 +1084,10 @@ def check_abandon(loop, entries):
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
     if branches:
-        fix_gh = any("cannot check its pull request" in line for line in branches)
         raise Exit(
             3,
             f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
-            "Next: push each branch, open its pull request or reopen it, and list "
-            "the missing issue numbers in its body"
-            f"{'; fix gh (gh auth status)' if fix_gh else ''}; then the same command.",
+            f"Next: {'; '.join(branch_steps(branches))}; then the same command.",
         )
 
 
@@ -1110,11 +1131,7 @@ def check_finish(loop, entries):
             )
         if problems:
             parts.append(count(len(problems), "problem"))
-        if branches:
-            steps.append(
-                "push each branch, open its pull request or reopen it, and list "
-                "the missing issue numbers in its body"
-            )
+        steps.extend(branch_steps(branches, unchecked))
         if unassigned:
             steps.append("assign each owner question to the repository owner")
         if wrong:
@@ -1122,8 +1139,6 @@ def check_finish(loop, entries):
                 "correct each issue number named above (loop.py settle <role> <id> "
                 "--issue N --note <why>, or the Issue: line of a question)"
             )
-        if unchecked:
-            steps.append("fix gh (gh auth status)")
         raise Exit(
             3,
             f"STOP: the loop cannot end with {' and '.join(parts)}. Next: "

@@ -369,3 +369,19 @@ def test_hidden_checkout_finish(sb):
         in run.last
     )
     assert "é" not in run.out and "ø" not in run.out
+
+
+@pytest.mark.parametrize("pushed", [True, False])
+@pytest.mark.parametrize("command", ["finish", "abandon"])
+def test_branch_steps_when_gh_fails(sb, command, pushed):
+    sb.start_build()
+    if command == "finish":
+        assert sb.judge({"general": 10}).code == 0
+    if pushed:
+        sb.git("push", "-q", "-u", "origin", BRANCH)
+    fake_gh(sb, fail=True)
+    run = sb.run(command, *([] if command == "finish" else ["--note", "stop"]))
+    assert run.code == 3 and "cannot check its pull request" in run.out
+    assert ("push each branch" in run.last) == (not pushed), run.last
+    assert "open its pull request" not in run.last
+    assert run.last.count("fix gh (gh auth status)") == 1
