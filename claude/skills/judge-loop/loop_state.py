@@ -1201,6 +1201,43 @@ def qualify(line):
     return f"{head} Next: {qualify_next(tail)}"
 
 
+def checkout_steps(loop, target):
+    """Use only local refs and commits. Never carry another branch's edits."""
+    ctx, st = loop.ctx, loop.st
+    branch = st["branch"]
+    steps = []
+    try:
+        if ctx.dirty():
+            steps.append("git stash")
+        if not ctx.resolve(f"refs/heads/{branch}"):
+            remote = f"refs/remotes/{ctx.remote}/{branch}"
+            if ctx.resolve(remote):
+                steps.append(
+                    f"git branch {target} {remote}"
+                    if target == branch
+                    else f"restore {target} from its remote-tracking branch"
+                )
+            elif st.get("stack"):
+                number = st["stack"]["prs"][-1]["pr"]
+                steps.append(f"restore {target} from pull request #{number}")
+            else:
+                records = [st["pending"], st, *reversed(st["rounds"])]
+                for record in records:
+                    sha = record.get("commit")
+                    if sha and ctx.resolve(sha):
+                        steps.append(
+                            f"git branch {target} {sha}"
+                            if target == branch
+                            else f"restore {target} at {sha}"
+                        )
+                        break
+                else:
+                    steps.append(f"restore {target}")
+    except (GitFailed, OSError, Exit):
+        steps.append(f"put aside any edits and make sure {target} exists locally")
+    return ", then ".join([*steps, f"check out {target}"])
+
+
 def checkout_problem(loop):
     st = loop.st
     if loop.kind == "build" and loop.ctx.branch != st["branch"]:
@@ -1216,7 +1253,7 @@ def checkout_problem(loop):
         )
         return (
             f"this loop is for {mine}, {other} is checked out",
-            f"check out {target}",
+            checkout_steps(loop, target),
         )
     return None
 

@@ -685,7 +685,7 @@ def test_follow_checkout_steps(sb, checkout):
     status = sb.run("status", *which)
     step = json.loads(sb.run("status", "--json", *which).out)["next"]
     assert status.last.endswith(step)
-    back, command = step.rstrip(".").split(", then ")
+    back, command = step.rstrip(".").rsplit(", then ", 1)
     for args in (("save", "general"), ("round",), ("brief",)):
         run = sb.run(*args, *which)
         assert run.code == 2
@@ -694,7 +694,11 @@ def test_follow_checkout_steps(sb, checkout):
         assert ("loop.py start build here" in advice) == (checkout == "work"), advice
     if checkout == "work":
         assert sb.run("start", "build").code == 0
+    if checkout == "dirty":
+        assert back.startswith("git stash, then ")
+        sb.git("stash")
     sb.git("switch", back.split()[-1])
+    assert not sb.git("status", "--porcelain", "--untracked-files=no")
     assert sb.run(*command.split()[1:]).code == 0
 
 
