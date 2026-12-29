@@ -196,7 +196,7 @@ def test_a_file_whose_lines_all_moved_keeps_its_header(tmp_path):
         {"g.py": BETA, "h.py": HEAD + GAMMA},
         {"h.py": HEAD + GAMMA + "\n\n" + BETA},
     )
-    assert kept == 0 and changed(text) == []
+    assert kept == 2 and changed(text) == ["+", "+"]  # New separators.
     assert "g.py" in text and "deleted file mode" in text
     assert "joined_names" not in text
 
@@ -548,3 +548,122 @@ def test_empty_side_header_applies(tmp_path, create):
         cwd=tmp_path / "old",
         check=True,
     )
+
+
+def test_opposite_indent_edits(tmp_path):
+    def function(name, indent):
+        return (
+            f"def {name}(x):\n    a = {name}_start(x)\n    b = {name}_next(a)\n"
+            f"    c = {name}_end(b)\n    if c:\n" + " " * indent + "return c\n"
+        )
+
+    old = function("first", 4) + function("second", 8)
+    new = function("first", 8) + function("second", 4)
+    patch, _, total = unmoved(tmp_path, {"a": old}, {"b": new})
+    assert total == 24
+    assert [row for row in changed(patch) if "return" in row] == [
+        "-    return c",
+        "-        return c",
+        "+        return c",
+        "+    return c",
+    ]
+
+
+def test_neighbours_swap_in_one_hunk(tmp_path):
+    other = (
+        BETA.replace("beta", "other")
+        .replace("names", "items")
+        .replace("message_text", "other_text")
+    )
+    _, kept, total = unmoved(tmp_path, {"a": BETA + other}, {"a": other + BETA})
+    assert (kept, total) == (0, 10)
+
+
+def test_reorder_in_move(tmp_path):
+    old = ALPHA.replace("    return", "    print(values)\n    return")
+    new = ALPHA.replace("    total", "    print(values)\n    total")
+    patch, _, _ = unmoved(tmp_path, {"a": old}, {"b": new})
+    for sign in "+-":
+        for row in old.splitlines()[1:3]:
+            assert sign + row in changed(patch)
+
+
+def test_random_function_moves():
+    """Track edited source positions directly, independently of the filter."""
+    import difflib
+
+    rng = random.Random(273334)
+    for trial in range(2000):
+        size = rng.randint(5, 16)
+
+        def function(name, size=size):
+            return [
+                f"def {name}():",
+                *[f"    {name}_step({i})" for i in range(size - 2)],
+                f"    return {name}_result",
+            ]
+
+        original = function("work")
+        moved = original.copy()
+        operation = rng.choice(
+            ["move", "swap", "reindent", "reorder", "edit", "duplicate"]
+        )
+        edits = set()
+        i = rng.randrange(1, size)
+        if operation == "reorder":
+            j = rng.choice([k for k in range(1, size) if k != i])
+            moved[i], moved[j] = moved[j], moved[i]
+            edits.update([i, j])
+        elif operation in ("reindent", "edit"):
+            moved[i] = (
+                "    " + moved[i] if operation == "reindent" else moved[i] + " # edited"
+            )
+            edits.add(i)
+        same = rng.choice([True, False])
+        dest = "a" if same else "b"
+        # A longer stationary span keeps the diff aligned to the known move.
+        anchor = [f"# anchor {k}" for k in range(size * 3)]
+        other = function("other") if operation == "swap" else []
+        old = {"a": original + anchor, "b": []}
+        old[dest] += other
+        new = {"a": other + anchor, "b": []}
+        start = len(new[dest])
+        new[dest] += moved
+        if operation == "duplicate":
+            new[dest] += moved
+        raw = []
+        for name in old:
+            if old[name] != new[name]:
+                raw.append(f"diff --git a/{name} b/{name}")
+                raw.extend(
+                    difflib.unified_diff(
+                        old[name], new[name], name, name, n=5, lineterm=""
+                    )
+                )
+        body, kept, _ = loop.unmoved(("\n".join(raw) + "\n").encode())
+        patch = body.decode()
+        headers_hold(patch)
+        seen = set()
+        for row in patch.splitlines():
+            if row.startswith("diff --git "):
+                name = row[-1]
+            elif row.startswith("@@"):
+                a, ac, b, bc = map(int, re.findall(r"\d+", row))
+                a -= bool(ac)
+                b -= bool(bc)
+                assert 0 <= a <= len(old[name]) and 0 <= b <= len(new[name])
+            elif not row.startswith(("--- ", "+++ ")):
+                if row[0] != "+":
+                    assert old[name][a] == row[1:]
+                    if row[0] == "-":
+                        seen.add(("-", name, a))
+                    a += 1
+                if row[0] != "-":
+                    assert new[name][b] == row[1:]
+                    if row[0] == "+":
+                        seen.add(("+", name, b))
+                    b += 1
+        for k in edits:
+            assert {("-", "a", k), ("+", dest, start + k)} <= seen, (trial, patch)
+        if not edits:
+            assert kept == (size if operation == "duplicate" else 0), (trial, patch)

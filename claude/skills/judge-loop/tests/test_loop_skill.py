@@ -563,7 +563,7 @@ def test_what_a_judge_reads():
         'stops at about 30 tool calls and answers `"read": "part"`',
         "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
-        "removed in one hunk and added unchanged in another",
+        "contiguous blocks removed and added unchanged elsewhere, even in one hunk",
     ):
         assert words in text, words
 

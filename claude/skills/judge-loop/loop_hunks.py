@@ -1,18 +1,9 @@
-"""The move filter of hunks.patch: a diff without the lines that only moved.
-
-A line only moved when its exact text and line ending were removed in one hunk
-and added in another, inside a block of at least MIN_BLOCK letters or digits. A
-text removed and added in the same hunk is an edit in place (indentation, line
-ends, the newline at the end of a file), never a move.
-Short lines (a lone `}` or `pass`) are found in many places, so they count as
-moved only inside such a block. Blank lines between, before or after moved
-lines go with them. Stdlib only; it works on bytes, as git gives them.
-"""
+"""Filter exact, contiguous moves from hunks.patch, preserving line endings."""
 
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import defaultdict, deque
 
 CONTEXT = 5
 MIN_BLOCK = 20
@@ -94,63 +85,90 @@ def runs(hunk):
     return out
 
 
+def substantial(block):
+    return (
+        sum(bool(line.strip()) for line in block) >= 2
+        and len(ALNUM.findall(b"".join(block))) >= MIN_BLOCK
+    )
+
+
+def windows(runs_on_side, width):
+    """Index exact blocks. Short pairs need corroboration across an edit."""
+    for hunk, start, text in runs_on_side:
+        for i in range(len(text) - width + 1):
+            block = text[i : i + width]
+            if width < 5 and not substantial(block):
+                continue
+            if 2 < width < 5 and sum(bool(line.strip()) for line in block) < 3:
+                continue
+            if width == 2:
+                # Match only when another substantial pair follows the edit
+                # at the same distance on both sides.
+                support = text[i + 3 : i + 5]
+                if not substantial(support):
+                    continue
+                block += support
+            yield block, (hunk, start, text, i)
+
+
+def mark_block(left, right, width):
+    """Extend in lockstep up to an edit, run boundary or previously used line."""
+    old, start, text, i = left
+    new, offset, other, j = right
+    lo, hi = 0, width
+    while (
+        i + lo > 0
+        and j + lo > 0
+        and text[i + lo - 1] == other[j + lo - 1]
+        and not old.moved[start + i + lo - 1]
+        and not new.moved[offset + j + lo - 1]
+    ):
+        lo -= 1
+    while (
+        i + hi < len(text)
+        and j + hi < len(other)
+        and text[i + hi] == other[j + hi]
+        and not old.moved[start + i + hi]
+        and not new.moved[offset + j + hi]
+    ):
+        hi += 1
+    old.moved[start + i + lo : start + i + hi] = [True] * (hi - lo)
+    new.moved[offset + j + lo : offset + j + hi] = [True] * (hi - lo)
+
+
 def mark_moved(files):
-    """Mark the lines that only moved."""
-    hunks = [hunk for _, found in files for hunk in found]
-    seen = {b"-": Counter(), b"+": Counter()}
-    in_place = []
-    for hunk in hunks:
-        sides = {b"-": set(), b"+": set()}
-        for j, line in enumerate(hunk.lines):
-            if line[:1] in sides:
-                sides[line[:1]].add(key(hunk, j))
-        here = sides[b"-"] & sides[b"+"]
-        in_place.append(here)
-        for j, line in enumerate(hunk.lines):
-            k = key(hunk, j)
-            if line[:1] in seen and k and k not in here:
-                seen[line[:1]][k] += 1
-    pool = {k: min(n, seen[b"+"][k]) for k, n in seen[b"-"].items() if k in seen[b"+"]}
-    left = {b"-": Counter(pool), b"+": Counter(pool)}
-    for hunk, here in zip(hunks, in_place, strict=True):
-        for j, line in enumerate(hunk.lines):
-            tag, k = line[:1], key(hunk, j)
-            if tag in left and k and k not in here and left[tag][k] > 0:
-                left[tag][k] -= 1
-                hunk.moved[j] = True
-        for run in runs(hunk):
-            keep_blocks(hunk, run)
+    """Match longer blocks first. Each side spends each line at most once."""
+    sides = {b"-": [], b"+": []}
+    for _, hunks in files:
+        for hunk in hunks:
+            for run in runs(hunk):
+                text = tuple(key(hunk, j) for j in run)
+                sides[hunk.lines[run[0]][:1]].append((hunk, run[0], text))
 
+    if not all(sides.values()):
+        return
+    for width in (5, 4, 3, 2):
+        span = 5 if width == 2 else width
 
-def keep_blocks(hunk, run):
-    """Unmark moved lines in blocks of fewer than MIN_BLOCK letters or digits;
-    mark blank lines whose non-blank neighbours in the run all moved."""
-    filled = [j for j in run if hunk.lines[j][1:]]
-    block: list[int] = []
-    for j in [*filled, None]:
-        if j is not None and hunk.moved[j]:
-            block.append(j)
-            continue
-        size = sum(len(ALNUM.findall(hunk.lines[b])) for b in block)
-        if size < MIN_BLOCK:
-            for b in block:
-                hunk.moved[b] = False
-        block = []
-    near: dict[int, list[int]] = {}
-    for order in (run, run[::-1]):
-        last = None
-        for j in order:
-            if hunk.lines[j][1:]:
-                last = j
-            else:
-                near.setdefault(j, [])
-                if last is not None:
-                    near[j].append(last)
-    for j, found in near.items():
-        # Separator lines at a block boundary go with the block. Inside it,
-        # only omit an empty line if the other side also had one.
-        matched = hunk.moved[j] or len(found) == 1
-        hunk.moved[j] = matched and bool(found) and all(hunk.moved[b] for b in found)
+        def available(position, span=span):
+            hunk, start, _, i = position
+            return not any(hunk.moved[start + i : start + i + span])
+
+        added = defaultdict(deque)
+        for block, right in windows(sides[b"+"], width):
+            added[block].append(right)
+        for block, left in windows(sides[b"-"], width):
+            matches = added.get(block)
+            if not matches or not available(left):
+                continue
+            while matches:
+                right = matches.popleft()
+                if available(right):
+                    mark_block(left, right, width)
+                    if width == 2:
+                        for hunk, start, _, i in (left, right):
+                            hunk.moved[start + i + 3 : start + i + 5] = [True, True]
+                    break
 
 
 def kept_lines(hunk):
