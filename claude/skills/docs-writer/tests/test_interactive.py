@@ -593,6 +593,11 @@ def check_terminal(page, settle):
         )
         btn("restart").click()
         assert screen.text_content() == ""
+        # Step would invalidate a leaked playback token itself. Give the
+        # interrupted command enough virtual time to reach the next output.
+        page.clock.run_for(1500)
+        assert screen.text_content() == "", "old playback survived Restart"
+        assert btn("play").is_enabled() and btn("pause").is_disabled()
         btn("step").click()
         btn("step").click()
         clock.expect(
