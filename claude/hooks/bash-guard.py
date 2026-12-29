@@ -18,11 +18,8 @@ that is printed with the reason and written to the kit's event log through
 kitlog.py; `/kit` reads that log. The command text is not logged. A block ends
 with a `Next:` line that names the step to take (NEXT_STEP).
 
-The command is read as the shell reads it: quotes, escapes, comments and
-substitutions (`$(...)`, backticks, `<(...)`) are taken apart, and what runs
-inside a substitution, `bash -c`, `eval`, `su -c`, a git alias or a git config
-value that holds a command is checked too. shellwords.py and shellrun.py,
-next to this file, do that reading; waitloop.py has the wait group.
+shellwords.py and shellrun.py read shell syntax and nested commands.
+waitloop.py checks waiting loops.
 
 Groups:
   git    --no-verify / commit -n (and any prefix git takes of a long option),
@@ -108,7 +105,11 @@ from shellrun import (  # noqa: E402
     add_words,
     aliases_set,
     as_word,
+    config_call,
+    dynamic_setter,
     fed_code,
+    functions,
+    git_fields,
     inner_command,
     keyword_mode,
     names_changed,
@@ -259,7 +260,7 @@ def _match_one(path: str, pat: str) -> bool:
     """gitignore-style match of a repo-relative path against one pattern."""
     dir_only = pat.endswith("/")
     pat = pat.rstrip("/")
-    parts = path.split("/")
+    parts = path.rstrip("/").split("/")
     if pat.startswith("**/"):
         pat, anchored = pat[3:], False
     else:
@@ -270,8 +271,8 @@ def _match_one(path: str, pat: str) -> bool:
     for i in starts:
         # The pattern may match the path or any parent directory of it.
         for k in range(i + width, len(parts) + 1):
-            if dir_only and k == len(parts):
-                break  # dir pattern: something must live under the match
+            if dir_only and k == len(parts) and not path.endswith("/"):
+                break
             if fnmatch.fnmatchcase("/".join(parts[i:k]), pat):
                 return True
             if not anchored:
@@ -312,22 +313,23 @@ def staged_paths() -> list[str]:
     hook the index the commit is made from (GIT_INDEX_FILE), so `commit -a`
     and `commit <paths>` are covered."""
     p = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "-z", "--no-renames"]
-        + ["--diff-filter=d"],
+        ["git", "diff", "--cached", "--raw", "-z", "--no-renames"]
+        + ["--diff-filter=d", "--ignore-submodules=none"],
         capture_output=True,
         timeout=60,
         check=True,
     )
-    return [os.fsdecode(n) for n in p.stdout.split(b"\0") if n]
+    fields = iter(p.stdout.split(b"\0"))
+    return [
+        os.fsdecode(next(fields)) + ("/" if meta.split()[1] == b"160000" else "")
+        for meta in fields
+        if meta
+    ]
 
 
 def pre_commit(hook: str = "pre-commit") -> int:
-    """`bash-guard.py pre-commit`: refuse a commit that adds or changes a path
-    on the never-stage list, however it was staged. `bash-guard.py
-    pre-merge-commit` does the same for a merge git made without conflicts,
-    which skips pre-commit; the index then holds the merge. Exit 0 = nothing
-    listed is staged, 3 = refused; anything else means the paths were not
-    checked, and the hook lets the commit or merge through with a warning."""
+    """Check the commit or clean merge index. Exit 3 refuses the commit,
+    0 allows it, and other exits let it through with a warning."""
     with contextlib.suppress(AttributeError):  # None: no stream
         sys.stderr.reconfigure(errors="backslashreplace")
     merge = hook == "pre-merge-commit"
@@ -335,7 +337,9 @@ def pre_commit(hook: str = "pre-commit") -> int:
         patterns = load_patterns(HOOK_LIST)
         fold = ignores_case(os.getcwd())
         hits = [
-            (p, pat) for p in staged_paths() if (pat := never_stage(p, patterns, fold))
+            (p.rstrip("/"), pat)
+            for p in staged_paths()
+            if (pat := never_stage(p, patterns, fold))
         ]
     except Block as exc:
         say(f"{hook}: {str(exc).removesuffix(DENY)}")
@@ -445,6 +449,7 @@ def check_git(
         import gitconfigguard
 
         sub, args, gcwd = gitconfigguard.split_git(argv, cwd, ctx, defs, check_setting)
+    args = git_fields(args, ctx["vars"], cwd)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
     if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
@@ -549,8 +554,8 @@ def repo_rel(cwd: str, path: str) -> str:
     if rc == 0 and top.strip():
         rel = os.path.relpath(absp, top.strip())
         if not rel.startswith(".."):
-            return rel
-    return path
+            path = rel
+    return path + "/" if os.path.isdir(absp) and not os.path.islink(absp) else path
 
 
 def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
@@ -1017,7 +1022,7 @@ def check_shell_env(
             f"{hit} is a human-only override", "git.override-variable", step=step
         )
     built = argv[:1] and "=" in argv[0] and re.search(r"[$`]", var_name(argv[0]))
-    if built or (gitrun and any(re.search(r"[$`{]", n) for n in setters)):
+    if built or dynamic_setter(setters, gitrun, ctx):
         raise Block(
             "a variable name built at run time cannot be checked",
             "git.override-variable",
@@ -1029,13 +1034,13 @@ def check_shell_env(
             "git.config-hookspath",
         )
     keyword = keyword_mode(argv, keyword)
-    if not gitrun:
-        return keyword
     why = ""
     config = [n for n in named if CONFIG_NAME.fullmatch(n)]
     changed = [n for n in setters if CONFIG_NAME.fullmatch(n)]
-    if isgit and config:
+    if config and ((isgit and gitrun) or (argv and config_call(argv, ctx, cwd))):
         why = f"{config[0]} is set for git"
+    elif not gitrun:
+        return keyword
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "HOME is cleared or unset for git"
     elif (
@@ -1086,6 +1091,8 @@ def walk(
     )
     # Text that only names a download, as in grep "bash <(curl x)", runs none.
     fetched = any(name_of(strip_wrappers(s)) in FETCHERS for p in pipes for s in p)
+    if "(" in raw or "function" in raw:
+        ctx.setdefault("functions", {}).update(functions(raw))
     keyword = False
     run_cwd = cwd
     for pipe in pipes:
@@ -1135,7 +1142,8 @@ def walk(
                 text = ctx["aliases"].pop(argv[0], None) if argv else None
                 if text is not None:  # an alias does not stand for itself
                     with deeper(ctx, alias=False):
-                        walk(with_args(text, argv), run_cwd, ctx, text, gitrun)
+                        calls = with_args(text, argv, ctx["aliases"])
+                        walk(calls, run_cwd, ctx, text, gitrun)
                     ctx["aliases"].setdefault(argv[0], text)
             if argv and runtime(argv[0]) >= 0 and name_checked(ctx, argv):
                 raise Block(

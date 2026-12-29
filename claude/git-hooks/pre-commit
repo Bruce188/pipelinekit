@@ -23,8 +23,28 @@
 set -u
 
 committed() {
-  local file=$1 mode type sha rest actual next parent
-  [[ "${file}" == "${dir}/"* ]] || return 1
+  local file=$1 mode type sha rest actual next suffix
+  # Walk from the root so a directory link also has to match HEAD.
+  [[ "${file}" == "${top}/"* ]] || return 1
+  next=${file#"${top}/"}
+  file=${top}
+  while [[ "${next}" == */* ]]; do
+    case "${next%%/*}" in
+      ''|.) ;;
+      ..) [ "${file}" != "${top}" ] || return 1; file=${file%/*} ;;
+      *)
+        file="${file}/${next%%/*}"
+        [ ! -L "${file}" ] || break
+        [ -d "${file}" ] || return 1 ;;
+    esac
+    next=${next#*/}
+  done
+  suffix=
+  if [[ "${next}" == */* ]]; then
+    suffix="/${next#*/}"
+  else
+    file="${file}/${next}"
+  fi
   read -r mode type sha rest < <(git --literal-pathspecs ls-tree --full-tree HEAD -- "${file#"${top}/"}" 2>/dev/null) || return 1
   [ "${type}" = blob ] || return 1
   if [ -L "${file}" ]; then
@@ -35,12 +55,10 @@ committed() {
     actual=$(printf %s "${next}" | git hash-object --stdin) || return 1
     [ "${sha}" = "${actual}" ] || return 1
     [[ "${next}" = /* ]] || next="${file%/*}/${next}"
-    parent=$(realpath "${next%/*}") || return 1
-    next="${parent}/${next##*/}"
-    [ "${file}" -ef "${next}" ] && committed "${next}"
+    committed "${next}${suffix}"
     return $?
   else
-    [ "${mode}" = 100755 ] && [ -f "${file}" ] || return 1
+    [ "${mode}" = 100755 ] && [ -f "${file}" ] && [ "${file}" -ef "${h}" ] || return 1
     actual=$(git hash-object --no-filters -- "${file}") || return 1
   fi
   [ "${sha}" = "${actual}" ]
@@ -58,9 +76,9 @@ chain() {
   for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
     [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
     if [ "${name}" = pre-merge-commit ] && [ "${h}" = "${dir}/${name}" ]; then
-      if [ -L "${dir}" ] || ! committed "${h}"; then
+      if ! committed "${h}"; then
         if [ -L "${h}" ] || [ -L "${dir}" ]; then
-          echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside .githooks. Commit the link and its executable target, or restore both from HEAD." >&2
+          echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside the repository. Commit the link and its executable target, or restore both from HEAD." >&2
         else
           echo "${name}: warning: .githooks/${name} is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/${name}\`, then \`git commit\`)." >&2
         fi

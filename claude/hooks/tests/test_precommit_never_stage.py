@@ -397,6 +397,7 @@ def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
         "clean",
         "changed",
         "untracked",
+        "elsewhere",
         "outside",
         "retargeted",
         "nonexec",
@@ -410,8 +411,11 @@ def test_repository_hook_link(repo, name, case):
     folder.mkdir()
     link = folder / name
     target = folder / ("pre-commit" if name == "pre-merge-commit" else "check")
+    if case == "elsewhere":
+        target = repo.root / "scripts" / "pm"
+        target.parent.mkdir()
     if case == "outside":
-        target = repo.root / "check"
+        target = repo.root.parent / "check"
     target.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
     target.chmod(0o755)
     if case in ("untracked-link", "changed-link"):
@@ -428,7 +432,7 @@ def test_repository_hook_link(repo, name, case):
     else:
         link.symlink_to(os.path.relpath(target, folder))
     repo.add(".githooks/" + name)
-    if case != "untracked":
+    if case not in ("untracked", "outside"):
         repo.add(str(target))
     if case == "nonexec":
         repo.git("update-index", "--chmod=-x", str(target))
@@ -443,7 +447,7 @@ def test_repository_hook_link(repo, name, case):
         link.symlink_to("./" + target.name)
     p = repo.git("hook", "run", name)
     # pre-commit runs the hook as it stands; a merge only the committed one.
-    runs = case == "clean" or name == "pre-commit"
+    runs = case in ("clean", "elsewhere") or name == "pre-commit"
     assert (repo.root / "ran").exists() == runs
     assert (p.returncode != 0) == runs
     if not runs:
@@ -472,3 +476,54 @@ def test_uncommitted_pre_commit_runs(repo):
     hook.chmod(0o755)
     assert repo.git("hook", "run", "pre-commit").returncode != 0
     assert (repo.root / "ran").exists()
+
+
+@pytest.mark.parametrize("case", ["clean", "changed", "untracked", "retargeted"])
+def test_merge_hook_directory_link(repo, case):
+    folder = repo.root / "scripts"
+    folder.mkdir()
+    link = repo.root / ".githooks"
+    link.symlink_to(folder.name)
+    hook = folder / "pre-merge-commit"
+    hook.write_text("#!/bin/sh\ntouch ran\n")
+    hook.chmod(0o755)
+    repo.add(".githooks")
+    if case != "untracked":
+        repo.add("scripts")
+    assert repo.commit("--no-verify").returncode == 0
+    if case == "changed":
+        hook.write_text(hook.read_text() + "# changed\n")
+    if case == "retargeted":
+        link.unlink()
+        link.symlink_to("./scripts")
+    p = repo.git("hook", "run", hook.name)
+    assert (repo.root / "ran").exists() == (case == "clean")
+    assert ("is not run" in p.stderr) == (case != "clean")
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit", "add"])
+def test_gitlink_directory_pattern(tmp_path, hook):
+    kit = copied_kit(tmp_path)
+    (kit / "config").mkdir()
+    (kit / "config" / "never-stage.txt").write_text("docs/loops/\n")
+    repo = make_repo(tmp_path, kit)
+    repo.unchecked("base")
+    path = "docs/loops"
+    if hook == "add":
+        (repo.root / path).mkdir(parents=True)
+        p = subprocess.run(
+            ["python3", str(kit / "hooks" / "bash-guard.py"), "git"],
+            cwd=repo.root,
+            env=dict(repo.env, CLAUDE_HOME=str(kit)),
+            input=json.dumps({"tool_input": {"command": f"git add {path}"}}),
+            capture_output=True,
+            text=True,
+        )
+        assert "[git.never-stage]" in p.stderr
+    else:
+        sha = repo.git("rev-parse", "HEAD").stdout.strip()
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{sha},{path}")
+        assert "160000" in repo.git("ls-files", "-s").stdout
+        p = repo.git("hook", "run", hook)
+        assert RULE in p.stderr
+    assert p.returncode != 0 and "docs/loops/" in p.stderr

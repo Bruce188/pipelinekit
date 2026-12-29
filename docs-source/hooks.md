@@ -42,7 +42,8 @@ A command name known only at run time, such as `$X`, is refused, unless the line
 It reads the command line, not what the programs on it do. On that line it also checks:
 
 - the text of `bash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
-- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, also where the same line sets and then uses it
+- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word
+- Bash 5.3 command substitutions such as `${ cmd; }`, and the config variables a function or alias passes to git
 - what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach`, `git rebase --exec` and `git difftool --extcmd` run
 - the commands git takes from its config or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
 - a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
@@ -52,14 +53,13 @@ It does not see:
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`), except a pull request merge in it
 - a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes. Those are refused unless the value belongs to an option such as `-m`. The guard still needs to see commands, remote destinations and pathspec files
-- an unquoted `$M` after `-m` that splits into more options
+- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, the guard checks the words that splitting and wildcard expansion can add. Quote `"$M"` to pass one message
 - text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
 - the callbacks of `mapfile -C` and `complete -C`
-- the bash 5.3 form `${ cmd; }`
 
 ### The never-stage list
 
-`config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. Two layers hold it:
+`config/never-stage.txt` is the single list of paths that must not be committed. It is gitignore-style, with `!` negation, and covers env files, credentials, keys, and the local `docs/` workflow notes. A pattern ending in `/` matches a directory, including a nested repository staged as a gitlink. Two layers hold it:
 
 - `bash-guard.py` refuses Claude's `git add` of a listed path (also with `-f`), a `git update-index --add` or `--cacheinfo` of one, and a `git commit -a` or `git commit <path>` that would stage one (`[git.never-stage]`).
 - The global `pre-commit` git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (`[pre-commit.never-stage]`). The refusal names each path and the pattern it matches, and ends with a `Next: git reset -q -- <path>` line (`:/<path>` in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records `[pre-commit.never-stage-failed]` and lets the commit through, as the file size check does; `/kit` reports the missing list. A `git merge` without conflicts runs `pre-merge-commit` instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a `Next: git merge --abort` line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.
@@ -70,7 +70,7 @@ Edit the copy in `~/.claude/config/` to change it for your machine. The installe
 
 ## Git hooks
 
-`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.
+`claude/git-hooks/` is installed to `~/.claude/git-hooks` and, if you agree, set as the global `core.hooksPath`. Each hook runs the repository's own `.git/hooks/<name>` or `.githooks/<name>` afterwards. `pre-merge-commit` runs `.githooks/pre-merge-commit` only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in. The hook or its folder may be a symbolic link within the repository. Each link and the executable it leads to must match the current commit.
 
 | Hook | What it does |
 |------|--------------|
@@ -100,14 +100,14 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character or nests more than 100 levels deep, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text, or a `gh api` call the `gh` group cannot read in full (a flag before `api`, an endpoint, method or GraphQL query known only at run time, words `xargs` adds); for the merge rule, code fed to a shell that is made at run time (a printf format, `$(...)`, `base64 -d`, an unquoted heredoc with `$`), a gh command word with a glob or one `xargs` fills in, `gh alias import`, a write to gh's `config.yml` other than through `gh alias set`, and a curl or wget call to GitHub's API whose URL or body is known only at run time |
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character or an unpaired surrogate or nests more than 100 levels deep, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text, or a `gh api` call the `gh` group cannot read in full (a flag before `api`, an endpoint, method or GraphQL query known only at run time, words `xargs` adds); for the merge rule, code fed to a shell that is made at run time (a printf format, `$(...)`, `base64 -d`, an unquoted heredoc with `$`), a gh command word with a glob or one `xargs` fills in, `gh alias import`, a write to gh's `config.yml` other than through `gh alias set`, and a curl or wget call to GitHub's API whose URL or body is known only at run time |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable or a git alias |
 | `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
 | `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `exec -c`, `sudo` or `su`: git would read another config |
 | `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, writing one that hides `core.hooksPath` in a `-c` or `--config-env` option or has an `--exec-path`, an `include` setting, `git config --edit` or `--rename-section`, aliases nested too deeply |
-| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git (the message of a commit may), or a variable name built at run time |
+| `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as `ALLOW_MAIN_` |
 | `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
 | `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin`, or one that a `-c` or `--config-env` setting (`remote.origin.pushurl`, `url.<x>.insteadOf`, `remote.pushDefault`, ...) sends elsewhere; `git send-pack` and `git http-push`, which skip the `pre-push` hook |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master`, or one that deletes it (`:main`, `--delete main`) |

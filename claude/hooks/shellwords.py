@@ -36,7 +36,7 @@ UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(c): None for c in QUOTE + D
 PRIVATE = re.compile("[\ue000-\ue0ff]")
 PUNCT = set("();<>|&\n")
 SEPS = set(";&|\n()")
-WORD_END = set(" \t\r\n;&|()<>")
+WORD_END = set(" \t\n;&|()<>")
 # A word the shell may still replace with file names: an unquoted wildcard,
 # bracket expression or extglob. `$*`, `$?` and a lone `[` are not.
 GLOBBED = re.compile(r"(?<!\$)[*?]|\[.*\]|(?<!\$)[@!+]" + MASK["("])
@@ -92,6 +92,10 @@ class Glob(str):
         word = super().__new__(cls, raw.translate(UNMASK))
         word.raw = raw
         return word
+
+
+class Quoted(str):
+    """A quoted literal is ineligible for alias expansion."""
 
 
 class Expands(str):
@@ -152,7 +156,10 @@ def word_of(w: str) -> str:
     word = Glob(w) if GLOBBED.search(w) else w.translate(UNMASK)
     if DYN in w:
         word = word if isinstance(word, Glob) else Expands(word)
+        word.raw = w
         word.at = len(w[: w.index(DYN)].translate(UNMASK))
+    elif QUOTE in w and not isinstance(word, Glob):
+        return Quoted(word)
     return word
 
 
@@ -175,7 +182,7 @@ class Match(str):
 
 def tokenize(cmd: str) -> list[str]:
     lex = shlex.shlex(cmd, posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
+    lex.whitespace = " \t"
     lex.whitespace_split = True
     lex.commenters = ""  # prepare() has dropped what the shell reads as comments
     return list(lex)
@@ -358,18 +365,31 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and c == "("
             and out
             and out[-1] == "="
-            and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
+            and re.search(r"(?:^|[ \t\n;|&(])\w+\+?=$", cmd[:i])
             and (end := closing(cmd, i + 1)) < n
         ):
             if not start:
                 subs += prepare(cmd[i + 1 : end])[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
-        elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
+        elif (
+            c == "$"
+            and nxt == "{"
+            and (
+                (end := closing(cmd, i + 2, "{}")) < n
+                or cmd.startswith((" ", "\t", "\n", "|"), i + 2)
+            )
+        ):
             # Offsets and subscripts may contain blanks and shell operators.
             if not start:
-                subs += prepare(cmd[i + 2 : end], here=True)[1]
-            out.append(DYN + masked(cmd[i : end + 1]))
+                body = cmd[i + 2 : end]
+                if continued:
+                    body = splice(body, 0)
+                if body.startswith((" ", "\t", "\n", "|")):  # Bash 5.3
+                    subs.append(body.removeprefix("|"))
+                else:
+                    subs += prepare(body, here=True)[1]
+            out.append(DYN + (MASK["$"] if dq else "$") + masked(cmd[i + 1 : end + 1]))
             i = end + 1
         elif (
             not dq
@@ -378,7 +398,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and re.search(r"\w$", out[-1])
             and (end := closing(cmd, i + 1, "[]")) < n
             and cmd.startswith(("=", "+="), end + 1)
-            and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
+            and re.search(r"(?:^|[ \t\n;|&(])[a-zA-Z_]\w*$", cmd[:i])
         ):
             if not start:
                 subs += prepare(cmd[i + 1 : end], here=True)[1]
@@ -485,6 +505,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     """Split a command line into pipelines of segments (argv lists). The
     commands inside substitutions and here-documents come back as extra
     pipelines. Raises ParseError if the text can't be read."""
+    if not cmd.isascii() and re.search(r"[\ud800-\udfff]", cmd):
+        raise ParseError("the command contains an unpaired surrogate")
     if PRIVATE.search(cmd):
         raise ParseError(PRIVATE_MSG, PRIVATE_STEP)
     text, subs, docs = prepare(cmd)

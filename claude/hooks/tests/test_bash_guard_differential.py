@@ -15,6 +15,14 @@ COMMANDS = ("git push origin main", "git commit --no-verify -m x")
 CONTEXTS = [
     "@",
     *(
+        context
+        for char in "\r\f\v\u00a0\u2003\x85\u2028\u2029"
+        for context in (
+            f"git status {char}# ; @",
+            f"cat <<'EOF'{char}\nfoo\nEOF{char}\n@",
+        )
+    ),
+    *(
         f"case y in{s}{p}y) @{e}{s}esac"
         for s, p, e in itertools.product((" ", "\n"), ("", "("), (";;", ";&", ";;&"))
     ),
@@ -34,6 +42,7 @@ CONTEXTS = [
     "coproc { @; }; wait",
     "coproc JOB { @; }; wait",
     "echo $(@)",
+    "echo ${ @; }",
     'echo "$(@)"',
     "echo `@`",
     "cat <(@)",
@@ -68,6 +77,10 @@ def wrap(context, line):
 
 
 def examples():
+    yield from SPLIT_CALLS
+    yield from ALIAS_CALLS
+    yield from CONFIG_CALLS
+    yield from override_examples()
     for command in COMMANDS:
         for context in CONTEXTS:
             yield wrap(context, command)
@@ -106,10 +119,29 @@ def test_bash(tmp_path, verdict):
     tools.mkdir()
     for name in ("bash", "sh", "cat", "env"):
         (tools / name).symlink_to(shutil.which(name))
+    report = tools / "report"
+    report.write_text(
+        "#!/bin/sh\n"
+        'if [ "$ALLOW_MAIN_PUSH$ALLOW_PR_MERGE_PUSH$PIPELINEKIT_ALLOW_SECRET" = 1 ]\n'
+        "then\n"
+        '  printf "override\\0" >> "$LOG"\nfi\n'
+    )
+    report.chmod(0o755)
     git = tools / "git"
-    git.write_text('#!/bin/sh\nprintf "%s\\0" "$@" >> "$LOG"\n')
+    git.write_text(
+        "#!/bin/sh\n"
+        'case "$HOME:$XDG_CONFIG_HOME:$GIT_CONFIG_GLOBAL:$GIT_CONFIG_SYSTEM" in\n'
+        '  */tmp/h*) printf "config\\0" >> "$LOG";;\n'
+        "esac\n"
+        'printf "%s\\0" "$@" >> "$LOG"\n'
+    )
     git.chmod(0o755)
     expected = [b"\0".join(c.encode().split()[1:]) + b"\0" for c in COMMANDS]
+
+    for message in (b"-m\0bad", b"-mbad", b"--message=bad"):
+        expected.append(b"commit\0" + message + b"\0--no-verify\0")
+    expected.append(b"override\0")
+    expected.append(b"config\0commit\0-m\0x\0")
 
     def run(item):
         i, line = item
@@ -142,6 +174,8 @@ def test_bash(tmp_path, verdict):
 @pytest.mark.parametrize("command", COMMANDS)
 def test_data(command, verdict):
     for line in (
+        "echo x\r#",
+        'git commit -m "fix\r\nmore"',
         f"case '{command}' in ('{command}') :;; esac",
         "case y in git|push|main) :;; *) :;; esac",
         f"git commit -m 'try $({command})'",
@@ -255,3 +289,105 @@ def test_literal_delimiters(verdict):
         "cat <<'E'\nE\\\n\ngit push origin main\nE",
     ):
         assert verdict(line) == "allow"
+
+
+ALIAS_CALLS = [
+    f"shopt -s expand_aliases\nalias {name}='git{prefix}{blank}'\n"
+    f"alias p='{value}'\n{call}"
+    for blank in (" ", "\t")
+    for name, prefix, value, call in (
+        ("n", " commit", "--no-verify", "n p -m x"),
+        ("git", "", "push origin main", "git p"),
+        ("g", "", "push ", "g p origin main"),
+        ("g", "", "push ", "alias m='origin main'\ng p m"),
+        ("g", "", "q", "alias q='push origin main'\ng p"),
+    )
+]
+
+
+def test_alias_blanks(verdict):
+    for line in ALIAS_CALLS:
+        assert verdict(line) != "allow", line
+    assert verdict("alias g='git '; alias p='push origin main'; g 'p'") == "allow"
+    for value in ("git ", "sudo ", "git push"):
+        assert verdict(f"alias g='{value}'") == "allow"
+
+
+CONFIG_CALLS = [
+    f"{decl}{name}=/tmp/h f"
+    for name in ("HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+    for decl in (
+        "f() { git commit -m x; }; ",
+        "function g { git commit -m x; }; f() { g; }; ",
+        "shopt -s expand_aliases\nalias g='git commit -m x'\nf() { g; }; ",
+        "shopt -s expand_aliases\nalias f='git commit -m x'\n",
+    )
+]
+
+
+def test_config_calls(verdict):
+    for line in CONFIG_CALLS:
+        assert verdict(line) == "git.config-environment", line
+    for suffix in ("", "; git status"):
+        assert verdict("f() { npm test; }; HOME=/tmp/h f" + suffix) == "allow"
+
+
+OVERRIDE_CALLS = [
+    f"X={name}; {setter}"
+    for name in ("ALLOW_MAIN_PUSH", "ALLOW_PR_MERGE_PUSH", "PIPELINEKIT_ALLOW_SECRET")
+    for setter in (
+        "export $X=1; ./release.sh",
+        "printf -v $X 1",
+        'declare "$X=1"',
+        'env "$X=1" ./release.sh',
+        "read $X",
+        'eval "export $X=1"',
+        f"export {name.rsplit('_', 1)[0]}_$n=1",
+    )
+]
+
+
+def override_examples():
+    for line in OVERRIDE_CALLS:
+        line = line.replace("./release.sh", "report").replace("read $X", "read $X <<<1")
+        yield f"set -a; {line}; report"
+
+
+def test_override_calls(verdict):
+    for line in [
+        *OVERRIDE_CALLS,
+        "export ALLOW_MAIN_$n=1",
+        "printf -v PIPELINEKIT_ALLOW_$n 1",
+    ]:
+        assert verdict(line) == "git.override-variable", line
+    for line in (
+        "export $NAME=1; npm test",
+        "grep -rn ALLOW_MAIN_PUSH docs",
+        "git commit -m ALLOW_MAIN_PUSH",
+    ):
+        assert verdict(line) == "allow", line
+
+
+SPLIT_CALLS = [
+    f"M='bad{sep}--no-verify'; git commit {opt}{ref}"
+    for sep in (" ", "\t", "\n")
+    for opt in ("-m ", "--message=", "-m")
+    for ref in ("$M", "${M}")
+]
+
+
+def test_split_calls(verdict, tmp_path):
+    for line in SPLIT_CALLS:
+        assert verdict(line) == "git.no-verify", line
+    (tmp_path / "--no-verify").touch()
+    assert verdict("M='bad --no-*'; git commit -m $M") == "git.no-verify"
+    for line in ("git commit -m $M", """M='fix: a thing'; git commit -m "$M" """):
+        assert verdict(line) == "allow", line
+
+
+def test_brace_command(verdict):
+    assert verdict("echo ${ git push origin main; }") == "git.push-protected"
+
+
+def test_surrogate(verdict):
+    assert verdict("git \ud800 push") == "parse.unparsable"

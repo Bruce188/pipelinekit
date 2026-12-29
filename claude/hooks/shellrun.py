@@ -38,6 +38,8 @@ from shellwords import (  # noqa: E402
     Command,
     Filled,
     ParseError,
+    Quoted,
+    closing,
     expand,
     fill,
     joined,
@@ -488,12 +490,29 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
 SHELL_ARGS = "<arguments>"
 
 
-def with_args(text: str, argv: list[str]) -> list[list[list[str]]]:
+def with_args(
+    text: str, argv: list[str], aliases: dict[str, str]
+) -> list[list[list[str]]]:
     """The pipelines of the alias text `text`, called as `argv`: its arguments
     go behind the last command."""
+    # A final blank makes the next argument eligible for alias expansion.
+    i = 1
+    while text.endswith((" ", "\t")) and i < len(argv) and argv[i] in aliases:
+        if isinstance(argv[i], Quoted):
+            break
+        value = argv[i]
+        seen = set()
+        while first := re.match(r"[^ \t\n;&|()<>]+", value):
+            key = first[0]
+            if key in seen or key not in aliases:
+                break
+            seen.add(key)
+            value = aliases[key] + value[first.end() :]
+        text += value
+        i += 1
     pipes = pipelines(joined([text, shlex.quote(SHELL_ARGS)]))
     for seg in (s for p in pipes for s in p if s[-1:] == [SHELL_ARGS]):
-        seg[-1:] = argv[1:]
+        seg[-1:] = argv[i:]
         seg.fed = seg.fed or getattr(argv, "fed", "")
     return pipes
 
@@ -1086,3 +1105,67 @@ def repository_settings(sub: str, args: list[str]):
                     "a clone setting known only at run time cannot be checked"
                 )
             yield value
+
+
+def functions(raw: str) -> dict[str, str]:
+    """Bodies of named functions in either Bash syntax."""
+    bodies = {}
+    for m in re.finditer(
+        r"(?<![\w.-])(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?"
+        r"|([\w.-]+)[ \t]*\([ \t]*\))[ \t\n]*([{(])",
+        raw,
+    ):
+        pair = "{}" if m[3] == "{" else "()"
+        bodies[m[1] or m[2]] = raw[m.end() : closing(raw, m.end(), pair)]
+    return bodies
+
+
+def config_call(argv: list[str], ctx: dict, cwd: str) -> bool:
+    """Follow calls that inherit a config assignment, stopping at cycles."""
+    pending = [argv[0]]
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        body = ctx["aliases"].get(name, ctx.get("functions", {}).get(name))
+        if not body:
+            continue
+        for pipe in pipelines(body):
+            for seg in pipe:
+                call = Command(expand(seg, cwd)).argv
+                if runs(call, {"git"}, cwd):
+                    return True
+                pending.extend(call[:1])
+    return False
+
+
+def dynamic_setter(names: list[str], gitrun: bool, ctx: dict) -> bool:
+    """A computed target can assemble an override even without a git call."""
+    return any(re.search(r"[$`{]", n) for n in names) and (
+        gitrun or "ALLOW_" in ctx["raw"] or "PIPELINEKIT_" in ctx["raw"]
+    )
+
+
+def git_fields(args: list[str], values: dict[str, str], cwd: str) -> list[str]:
+    """Split unquoted variable values before expanding their wildcards.
+    A quoted dollar is masked, so only bare references match."""
+    if not values:
+        return args
+    from shellwords import DYN, MASK, word_of
+
+    def replace(m: re.Match[str]) -> str:
+        value = values.get(m[1] or m[2], "")
+        return value if re.search(r"[ \t\n*?\[]", value) else m[0]
+
+    ref = DYN + r"\$(?:(\w+)|" + MASK["{"] + r"(\w+)" + MASK["}"] + ")"
+    out = []
+    for arg in args:
+        raw = getattr(arg, "raw", "")
+        if DYN + "$" in raw and (text := re.sub(ref, replace, raw)) != raw:
+            fields = [word_of(w) for w in re.split(r"[ \t\n]+", text) if w]
+            out.extend(expand(fields, cwd))
+        else:
+            out.append(arg)
+    return out
