@@ -143,9 +143,10 @@ def check_settings(c: Check) -> None:
                     if cut or (in_kit and os.path.basename(first) in HOOKS):
                         bad.append(f"hook command not found: {shown}")
                     else:
-                        theirs.append(
-                            f"a hook of your own runs a file that is not there: {shown}"
-                        )
+                        label = "a hook of your own"
+                        if cmd and ("'" in cmd or '"' in cmd):
+                            label = "a hook"
+                        theirs.append(f"{label} runs a file that is not there: {shown}")
     if hook_command:
         hooks = c.settings.get("hooks")
         for event, name, n in hook_command.wired_twice(hooks, c.path("hooks"), HOOKS):

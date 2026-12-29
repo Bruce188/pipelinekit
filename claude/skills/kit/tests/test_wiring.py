@@ -138,6 +138,16 @@ def test_disable_all_hooks_is_a_warning(kit):
     assert rc == 0 and "Result: healthy" in out, out
 
 
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_project_disables_hooks(kit, tmp_path, name):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=kit["env"])
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    (folder / name).write_text('{"disableAllHooks": true}')
+    _, out = check(kit, "--quick", cwd=folder)
+    assert f"[warn] .claude/{name}: disableAllHooks is set" in out
+
+
 def test_healthy_install_has_no_repair_line(kit):
     rc, out = check(kit, "--quick")
     assert rc == 0 and "Repair:" not in out, out
@@ -160,6 +170,8 @@ def test_a_missing_hook_path_is_shown_plainly(kit, command, shown):
     rc, out = check(kit, "--quick")
     assert rc == 0, out
     line = next(x for x in out.splitlines() if "runs a file that is not there" in x)
+    if '"' in command or "'" in command:
+        assert "a hook of your own" not in line
     assert line.endswith(f"not there: {shown}"), line
     assert '"' not in line and "'" not in line, line
 

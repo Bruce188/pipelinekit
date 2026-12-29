@@ -118,9 +118,9 @@ def installed_kit(home: str) -> dict:
     problem = check.checkout_problem(kit["checkout"], installer=True)
     if problem:
         # A checkout that lost its installer gets it back with a pull.
-        broken = check.checkout_problem(kit["checkout"])
-        broken = broken or check.branch_problem(kit["branch"])
-        raise Stop(problem, None if broken else by_hand(manifest, home))
+        reason, why = problem
+        broken = reason != "no-installer" or check.branch_problem(kit["branch"])
+        raise Stop(why, None if broken else by_hand(manifest, home))
     if not check.COMMIT.fullmatch(kit["commit"]):
         raise Stop("the install manifest names no commit")
     if check.branch_problem(kit["branch"]):
@@ -368,7 +368,7 @@ def run_installer(
         raise
     # A child the installer left running can hold the pipe open: it is ended,
     # so nothing it says comes after the result line.
-    reader.join(timeout=5)
+    reader.join(timeout=1)
     if reader.is_alive():
         end_group()
         reader.join(timeout=5)
@@ -420,7 +420,24 @@ def apply(home: str, target: str) -> int:
         rc, _ = git(checkout, "merge", "--ff-only", "--quiet", remote)
         if rc != 0:
             raise Stop("the checkout could not be fast-forwarded")
+    span = f"{kit['commit'][:7]} -> {remote[:7]}"
     script = os.path.join(checkout, "scripts", "install.sh")
+    rc, listing = git(checkout, "ls-tree", remote, "--", "scripts/install.sh")
+    if rc != 0:
+        trouble = "could not read the new commit to find scripts/install.sh"
+    elif not listing.startswith(("100644 blob ", "100755 blob ")):
+        trouble = f"commit {remote[:7]} has no scripts/install.sh"
+    elif not os.path.isfile(script) or not os.access(script, os.R_OK):
+        trouble = "cannot read scripts/install.sh in the checkout"
+    else:
+        trouble = ""
+    if trouble:
+        print(f"By hand: {trouble}. Use a checkout with a readable installer.")
+        print(
+            f"Partly updated {span}: the checkout is at {remote[:7]} but the "
+            f"install did not finish. {trouble}."
+        )
+        return 1
     command = ["bash", script, *installer_args(kit, home)]
     rc, said = run_installer(command, home, checkout)
     warned = installer_warnings(said)
@@ -433,7 +450,8 @@ def apply(home: str, target: str) -> int:
                 ).rstrip(".")
                 break
     result, ok = self_check(home)
-    span = f"{kit['commit'][:7]} -> {remote[:7]}"
+    if trouble and result == "healthy" and installed_commit(home) != remote:
+        result = "only the previous install passed"
     if trouble or ok is None:
         # The checkout moved and the install did not finish. However far the
         # installer got, the way on is to run it again.
@@ -556,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("plan", help="list what origin has that this install lacks")
     ap_apply = sub.add_parser("apply", help="update to the commit the plan named")
-    ap_apply.add_argument("--to", required=True, metavar="SHA")
+    ap_apply.add_argument("--to", required=True, nargs="?", const="", metavar="SHA")
     args = ap.parse_args(argv)
     word = "Cannot update" if args.command == "plan" else "Not updated"
     if args.command == "apply" and not FULL_ID.fullmatch(args.to):

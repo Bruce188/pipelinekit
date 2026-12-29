@@ -31,6 +31,32 @@ install() {
 }
 seed() { mkdir -p "$T/$1/.claude/skills"; }
 
+# Shell wrappers, duplicates and edited arguments are named on replacement.
+seed wiring
+hooks="$T/wiring/.claude/hooks"
+cat >"$T/wiring/.claude/settings.json" <<EOF
+{"hooks":{"PreToolUse":[{"hooks":[
+  {"command":"$hooks/bash-guard.py git git"},
+  {"command":"bash -c \\"$hooks/bash-guard.py\\""},
+  {"command":"$hooks/bash-guard.py","args":["custom","git"]}
+]}],"SessionStart":[{"hooks":[
+  {"command":"$hooks/session-check.py","args":[]},
+  {"command":"python3 $hooks/session-check.py"}
+]}]}}
+EOF
+printf '%080d  \n%081d\n' 0 1 >"$T/wiring/.claude/CLAUDE.md"
+install wiring
+[ "$RC" -eq 0 ] || fail "hook reinstall failed" "$H/out"
+grep -qF "bash -c \"$hooks/bash-guard.py\"" "$H/out" || fail "unnamed bash wrapper" "$H/out"
+grep -qE 'bash-guard.py.*custom.*git' "$H/out" || fail "unnamed edited args" "$H/out"
+grep -qE 'duplicate.*session-check.py' "$H/out" || fail "unnamed duplicate" "$H/out"
+grep -qF "python3 $hooks/session-check.py" "$H/out" || fail "unnamed edit" "$H/out"
+if grep -E 'removed.*bash-guard.py git git|-0 stale hook' "$H/out"; then
+  fail "wrong hook summary" "$H/out"
+fi
+grep -qF "$(printf "'%080d', '%077d...'" 0 0)" "$H/err" || fail "80 character limit" "$H/err"
+grep -qxF "$(printf '%080d  ' 0)" "$H/.claude/CLAUDE.md" || fail "lost spaces"
+
 # A json.py in the folder the installer starts from is not imported by its
 # Python steps: the install succeeds and the planted module never runs.
 mkdir -p "$T/cwd"

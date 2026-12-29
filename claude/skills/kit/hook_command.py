@@ -24,7 +24,10 @@ BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
 VALUE = {"env": {"-u", "-C"}, "python": {"-W", "-X"}, "bash": {"-o", "-O"}}
 VALUE["sh"] = {"-o"}
 # Options whose next word is a command line of its own: bash -c, sh -lc, env -S.
-COMMAND = {"bash": re.compile(r"-[A-Za-z]*c[A-Za-z]*"), "env": re.compile(r"-S")}
+COMMAND = {
+    "bash": re.compile(r"-[A-Za-z]*c[A-Za-z]*"),
+    "env": re.compile(r"-S|--split-string"),
+}
 COMMAND["sh"] = COMMAND["bash"]
 # A group matcher that takes every call: every tool, or every SessionStart source.
 EVERY = ("", "*", ".*")
@@ -42,18 +45,30 @@ def words(command: str) -> list[str]:
     try:
         lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
-        found = list(lexer)
+        # shlex also starts comments in the middle of a word. Check the
+        # original text before each word so quoted hashes stay literal.
+        lexer.commenters = ""
+        found = []
+        while True:
+            start = lexer.instream.tell()
+            while start < len(text) and text[start] == " ":
+                start += 1
+            if text.startswith("#", start):
+                break
+            w = lexer.get_token()
+            if w is None or OPERATOR.fullmatch(w):
+                break
+            found.append(w)
     except ValueError:
         return [w.strip("'\"") for w in text.split()]
-    for i, w in enumerate(found):
-        if OPERATOR.fullmatch(w):
-            return found[:i]
     return found
 
 
 def split(command: str) -> tuple[str, list[str]]:
     """(the file the command runs, the words after it in its first part)."""
     found = words(command)
+    while found and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", found[0]):
+        found.pop(0)
     if not found:
         return "", []
     kind, value, inner = "", False, False
@@ -61,15 +76,19 @@ def split(command: str) -> tuple[str, list[str]]:
         name = os.path.basename(w)
         if value:
             value = False
+        elif inner and not w.startswith("-"):
+            return split(w)
+        elif kind == "env" and re.match(r"(-S|--split-string=).+", w):
+            return split(w[2:] if w.startswith("-S") else w.partition("=")[2])
         elif INTERPRETER.fullmatch(name) and (i == 0 or kind):
             kind = name.rstrip("0123456789.")
         elif not kind:
             break
         elif BEFORE_SCRIPT.fullmatch(w):
-            value = w in VALUE.get(kind, ())
+            value = w in VALUE.get(kind, ()) or (
+                kind in ("bash", "sh") and bool(re.fullmatch(r"-[A-Za-z]+[oO]", w))
+            )
             inner = inner or bool(kind in COMMAND and COMMAND[kind].fullmatch(w))
-        elif inner:
-            return split(w)
         else:
             return w, found[i + 1 :]
     return found[0], found[1:]

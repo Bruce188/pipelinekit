@@ -613,6 +613,7 @@ for text, base in ((template, home), (previous, installed_home(previous))):
 # The warning names what is inside a block, not its fence lines.
 have = {l.rstrip() for l in old[:local_at]}
 kit = "# User-Level Instructions" in have
+count = 0
 plain, headed, named, last = [], [], [], None
 moved, top = plain, 6  # top: the highest rank among the moved headings
 for at, end, level in units(old[:local_at]):
@@ -625,7 +626,8 @@ for at, end, level in units(old[:local_at]):
     if mine:
         if moved and last != (id(moved), at):
             moved.append("")
-        moved.extend(l.rstrip() for l in lines)
+        moved.extend(lines)
+        count += len(lines)
         named.extend([l for l in lines[1:-1] if l.strip()] or lines[:1])
         last = (id(moved), end)
 
@@ -654,7 +656,7 @@ if named:
         return "'" + (line if len(line) <= 80 else line[:77] + "...") + "'"
     names = ", ".join(shown(line) for line in named[:5])
     more = f" and {len(named) - 5} more" if len(named) > 5 else ""
-    many = len(named) != 1
+    many = count != 1
     back = (" The kit lines your file lacked are back in their sections; where a kept line "
             "is your edit of one, delete the version you do not want.") if edited else ""
     under = (" Lines that were under a heading of your own moved with it and are still "
@@ -662,7 +664,7 @@ if named:
     older = (" Some may be rules of an older kit release: this checkout has no history "
              "to tell them apart.") if guessed else ""
     kind = "the kit cannot place" if guessed else "of yours that the kit's template does not have"
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} {kind}; "
+    print(f"CLAUDE.md: kept {count} line{'s' * many} {kind}; "
           f"{'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
           f"the file (the old file is in {bak}): {names}{more}.{under}{back}{older}")
 PY
@@ -685,12 +687,12 @@ SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
-import json, os, re, shlex, sys
+import json, os, re, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
 from check import home_rules  # as the self-check reads rules
-from hook_command import entry, program, split, words  # read as a shell reads a command
+from hook_command import entry  # read as a shell reads a command
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
@@ -722,20 +724,16 @@ def script(h):
     name = next((first[len(p):] for p in prefixes if first.startswith(p)), None)
     return name if name and re.fullmatch(r"[\w./-]+", name) else None
 
-def extended(h):
-    # Words after the script, a second command after ; && | and the like, or
-    # a script inside a command string (bash -c "..."). An entry with "args"
-    # runs its command whole, without a shell: nothing more.
-    if "args" in h:
-        return False
-    cmd = h["command"]
-    lexer = shlex.shlex(" ".join(cmd.split()), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        return bool(split(cmd)[1]) or len(list(lexer)) != len(words(cmd)) or program(cmd) not in words(cmd)
-    except ValueError:
-        return True
+# Compare each command and its arguments with the forms the kit ships.
+# Older installers wrote shell commands with the same arguments.
+expected = {}
+for event, groups in tmpl["hooks"].items():
+    for g in groups:
+        for h in g["hooks"]:
+            expected.setdefault((event, script(h)), []).append(h)
 
+sessions = 0
+edited = []
 hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
 removed = []
 for event in list(hooks):
@@ -747,9 +745,22 @@ for event in list(hooks):
             if name is None:
                 kept.append(h)
             elif name in KIT_SCRIPTS:
-                # Re-added from the template below; named when it did more.
-                if extended(h):
-                    removed.append(h["command"])
+                cmd = h["command"]
+                first, rest = entry(h)
+                args = h.get("args", rest)
+                if event == "SessionStart" and name == "session-check.py":
+                    sessions += 1
+                matches = any(
+                    args == item["args"] and ("if" not in h or h["if"] == item.get("if"))
+                    for item in expected.get((event, name), [])
+                )
+                if "args" in h:
+                    if not matches:
+                        removed.append(f"{cmd} args: {json.dumps(args)}")
+                elif not rest and cmd.endswith(" " + first):
+                    edited.append(cmd)
+                elif not matches or cmd != " ".join([first, *rest]):
+                    removed.append(cmd)
             elif name in REMOVED or not os.path.isfile(os.path.join(hooks_dir, name)):
                 removed.append(h.get("command"))
             else:
@@ -805,9 +816,13 @@ with open(tmp, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
 os.replace(tmp, path)
-print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook entries, "
+print(f"[install] settings.json: {added} kit hooks, "
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "
       "attribution off")
+if sessions > 1:
+    print(f"[install]   removed duplicate SessionStart entries for session-check.py: {sessions - 1}")
+for c in edited:
+    print(f"[install]   replaced edited hook command in settings.json: {c}")
 for c in removed:
     print(f"[install]   removed hook entry from settings.json: {c}")
 for r, new in replaced:

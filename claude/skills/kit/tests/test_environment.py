@@ -99,6 +99,33 @@ def gh(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_gh_version_timeout_ends_the_process_group(gh, monkeypatch):
+    from check_fixtures import check_py
+
+    note = gh / "pid"
+    stub(gh / "bin", "gh", f'cat "{gh}/pipe" & echo $! > "{note}"; wait\n')
+    os.mkfifo(gh / "pipe")
+    communicate = subprocess.Popen.communicate
+
+    def fast(proc, *args, **kwargs):
+        if proc.args == ["gh", "--version"] and kwargs.get("timeout"):
+            kwargs["timeout"] = 0.5
+        return communicate(proc, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", fast)
+    monkeypatch.chdir(gh)
+    c = check_py.Check(str(gh), False)
+    check_py.check_environment(c)
+    assert any("gh --version did not run" in i["msg"] for i in c.items)
+    pid = int(note.read_text())
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    if state and not state.startswith("Z"):
+        os.kill(pid, 9)
+        pytest.fail("gh left its child running")
+
+
 def test_gh_logged_in(gh):
     r = Report()
     tools.check_gh_login(r)
@@ -233,11 +260,12 @@ def node_modules(folder, tmp_path, version="1.2.3"):
     stub(folder / "node_modules" / ".bin", "playwright", f'touch "{tmp_path}/ran"\n')
 
 
-def test_node_project_reports_its_playwright_without_running_it(tmp_path):
+@pytest.mark.parametrize("git", [True, False])
+def test_node_project_reports_its_playwright_without_running_it(tmp_path, git):
     root = project(tmp_path)
     node_modules(root, tmp_path)
     r = Report()
-    tools.check_node_playwright(r, str(root / "src" / "deep"), str(root))
+    tools.check_node_playwright(r, str(root / "src" / "deep"), str(root) if git else "")
     assert r.lines() == ["[pass] playwright: 1.2.3 (this Node project)"]
     assert not (tmp_path / "ran").exists()
 
@@ -287,7 +315,7 @@ def test_package_json_above_the_repository_does_not_count(tmp_path):
     repo = tmp_path / "repo" / "sub"
     repo.mkdir(parents=True)
     assert tools.node_project(str(repo), str(tmp_path / "repo")) == ""
-    assert tools.node_project(str(repo), "") == ""
+    assert tools.node_project(str(repo), "") == str(tmp_path)
     assert tools.node_project(str(repo), str(tmp_path)) == str(tmp_path)
 
 

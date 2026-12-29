@@ -377,6 +377,8 @@ def test_a_folder_that_is_no_git_checkout_is_named_so(tracked):
         "[info] not checked: the folder this install was made from is not a git "
         "checkout"
     ) in out
+    data = json.loads(check(kit, "--json", env=ON)[1])
+    assert data["update"]["reason"] == "not-git"
 
 
 def test_a_checkout_without_the_installer_is_named_so(tracked):
@@ -390,6 +392,8 @@ def test_a_checkout_without_the_installer_is_named_so(tracked):
     )
     assert said in out and "no recent answer" not in out, out
     assert "fix: git pull --ff-only in the checkout, then the installer" in out, out
+    data = json.loads(check(kit, "--json", env=ON)[1])
+    assert data["update"]["reason"] == "no-installer"
 
 
 def test_origin_is_asked_while_the_other_checks_run(tracked, monkeypatch, tmp_path):

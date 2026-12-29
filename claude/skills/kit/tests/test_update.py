@@ -1,5 +1,6 @@
 """update.py: lists what origin has, and updates only to what it listed."""
 
+import errno
 import importlib.util
 import json
 import os
@@ -337,13 +338,20 @@ def test_a_timeout_ends_all_the_installer_started(monkeypatch, tmp_path):
     assert gone(pid), "a child of the installer outlived the timeout"
 
 
-def test_nothing_a_left_child_says_comes_after_the_result(monkeypatch, capsys):
+def test_nothing_a_left_child_says_comes_after_the_result(tmp_path, capsys):
+    fifo = tmp_path / "input"
+    os.mkfifo(fifo)
     started = time.monotonic()
     rc, said = update_py.run_installer(
-        ["sh", "-c", "echo done; (sleep 8; echo late) &"], "/nonexistent-home"
+        ["bash", "-c", 'echo done; (read -t 3 x <>"$1"; echo late) &', "_", str(fifo)],
+        "/nonexistent-home",
     )
+    assert time.monotonic() - started < 4
+    # The reader is gone, so it cannot print "late" after the result.
+    with pytest.raises(OSError) as exc:
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+    assert exc.value.errno == errno.ENXIO
     assert rc == 0 and said == "done\n"
-    time.sleep(max(0.0, 9 - (time.monotonic() - started)))
     assert capsys.readouterr().out == "done\n"
 
 
@@ -493,6 +501,9 @@ def test_an_update_that_deleted_the_installer_says_how_to_recover(kit):
     dropped = kit.push("chore: drop the installer", drop_installer)
     rc, out, last = kit.update("apply", "--to", dropped)
     assert rc == 1 and last.startswith(f"Partly updated {old[:7]} -> "), out
+    assert "has no scripts/install.sh" in last
+    assert "By hand:" in out and "has no scripts/install.sh" in out.splitlines()[-2]
+    assert "By hand: bash" not in out
     restored = kit.push("fix: bring the installer back", restore_installer)
     by_hand = (
         f"By hand: git -C {kit.work} pull --ff-only origin main && "
@@ -669,6 +680,7 @@ def test_failed_installer_is_reported(kit):
     rc, out, last = kit.update("apply", "--to", new)
     assert rc == 1, out
     assert kit.head() == new
+    assert "Self-check: healthy" not in last
     assert re.fullmatch(partly(old, new, "failed (exit 7)", ".+"), last), last
     # The command keeps what was chosen at install time and pastes as it is.
     assert BY_HAND.format(work=kit.work) in out.splitlines()
@@ -841,6 +853,10 @@ def test_apply_wants_a_full_commit_id(kit, to):
         "Not updated: --to takes the full commit id the plan printed: 40 "
         "characters 0-9 and a-f (64 in a SHA-256 checkout)."
     ), out
+
+
+def test_apply_without_a_value(kit):
+    assert kit.update("apply", "--to") == kit.update("apply", "--to=")
 
 
 def test_apply_wants_an_id_as_long_as_the_checkout_uses(kit):

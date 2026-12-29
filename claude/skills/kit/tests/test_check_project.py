@@ -21,7 +21,9 @@ def git(cwd, *args):
 def report(monkeypatch, cwd):
     monkeypatch.chdir(cwd)
     items = []
-    c = SimpleNamespace(add=lambda s, level, msg, fix="": items.append((s, level, msg)))
+    c = SimpleNamespace(
+        quick=True, add=lambda s, level, msg, fix="": items.append((s, level, msg))
+    )
     check_project.check_project(c)
     assert all(s == "project" and level == "info" for s, level, _ in items)
     return [msg for _, _, msg in items]
@@ -74,6 +76,23 @@ def test_the_working_tree_without_a_remote(repo, monkeypatch):
     assert report(monkeypatch, repo) == [
         "acceptance test is off (CLAUDE.md:1 (working tree))"
     ]
+
+
+def test_slow_base_read_does_not_claim_all_checks_are_on(repo, monkeypatch):
+    commit(repo, "CLAUDE.md", "Green base: off")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+    def timeout(argv, timeout):
+        assert timeout <= 1
+        if "ls-tree" in argv:
+            return 0, "CLAUDE.md\n", ""
+        assert "show" in argv
+        return None, "", "timed out"
+
+    monkeypatch.setattr(check_project, "run", timeout)
+    items = report(monkeypatch, repo)
+    assert check_project.ALL_ON not in items
+    assert "CLAUDE.md" in items[0] and "could not" in items[0]
 
 
 def test_no_off_line(repo, monkeypatch):
