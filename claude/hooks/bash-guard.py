@@ -18,11 +18,8 @@ that is printed with the reason and written to the kit's event log through
 kitlog.py; `/kit` reads that log. The command text is not logged. A block ends
 with a `Next:` line that names the step to take (NEXT_STEP).
 
-The command is read as the shell reads it: quotes, escapes, comments and
-substitutions (`$(...)`, backticks, `<(...)`) are taken apart, and what runs
-inside a substitution, `bash -c`, `eval`, `su -c`, a git alias or a git config
-value that holds a command is checked too. shellwords.py and shellrun.py,
-next to this file, do that reading; waitloop.py has the wait group.
+shellwords.py and shellrun.py read shell syntax and nested commands.
+waitloop.py checks waiting loops.
 
 Groups:
   git    --no-verify / commit -n (and any prefix git takes of a long option),
@@ -84,6 +81,8 @@ from shellrun import (  # noqa: E402
     aliases_set,
     as_word,
     config_args,
+    config_call,
+    functions,
     inner_command,
     keyword_mode,
     names_changed,
@@ -1127,12 +1126,12 @@ def check_shell_env(
             "git.config-hookspath",
         )
     keyword = keyword_mode(argv, keyword)
-    if not gitrun:
+    if not gitrun and name not in ctx["aliases"]:
         return keyword
     why = ""
     config = [n for n in named if CONFIG_NAME.fullmatch(n)]
     changed = [n for n in setters if CONFIG_NAME.fullmatch(n)]
-    if isgit and config:
+    if config and (isgit or config_call(argv, ctx, cwd, gitrun)):
         why = f"{config[0]} is set for git"
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "HOME is cleared or unset for git"
@@ -1179,6 +1178,8 @@ def walk(
     gitrun = gitrun or any(
         runs(Command(expand(s, cwd)).argv, {"git"}, cwd) for p in pipes for s in p
     )
+    if "(" in raw or "function" in raw:
+        ctx.setdefault("functions", set()).update(functions(raw))
     keyword = False
     run_cwd = cwd
     for pipe in pipes:

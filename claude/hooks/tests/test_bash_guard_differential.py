@@ -77,6 +77,7 @@ def wrap(context, line):
 
 def examples():
     yield from ALIAS_CALLS
+    yield from CONFIG_CALLS
     for command in COMMANDS:
         for context in CONTEXTS:
             yield wrap(context, command)
@@ -116,9 +117,17 @@ def test_bash(tmp_path, verdict):
     for name in ("bash", "sh", "cat", "env"):
         (tools / name).symlink_to(shutil.which(name))
     git = tools / "git"
-    git.write_text('#!/bin/sh\nprintf "%s\\0" "$@" >> "$LOG"\n')
+    git.write_text(
+        "#!/bin/sh\n"
+        'case "$HOME:$XDG_CONFIG_HOME:$GIT_CONFIG_GLOBAL:$GIT_CONFIG_SYSTEM" in\n'
+        '  */tmp/h*) printf "config\\0" >> "$LOG";;\n'
+        "esac\n"
+        'printf "%s\\0" "$@" >> "$LOG"\n'
+    )
     git.chmod(0o755)
     expected = [b"\0".join(c.encode().split()[1:]) + b"\0" for c in COMMANDS]
+
+    expected.append(b"config\0commit\0-m\0x\0")
 
     def run(item):
         i, line = item
@@ -284,3 +293,20 @@ def test_alias_blanks(verdict):
         assert verdict(line) != "allow", line
     for value in ("git ", "sudo ", "git push"):
         assert verdict(f"alias g='{value}'") == "allow"
+
+
+CONFIG_CALLS = [
+    f"{decl}{name}=/tmp/h f"
+    for name in ("HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+    for decl in (
+        "f() { git commit -m x; }; ",
+        "function g { git commit -m x; }; f() { g; }; ",
+        "shopt -s expand_aliases\nalias f='git commit -m x'\n",
+    )
+]
+
+
+def test_config_calls(verdict):
+    for line in CONFIG_CALLS:
+        assert verdict(line) == "git.config-environment", line
+    assert verdict("f() { npm test; }; HOME=/tmp/h f") == "allow"

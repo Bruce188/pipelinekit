@@ -1053,3 +1053,31 @@ def repository_settings(sub: str, args: list[str]):
                     "a clone setting known only at run time cannot be checked"
                 )
             yield value
+
+
+def functions(raw: str) -> list[str]:
+    """Names declared by either Bash function syntax."""
+    return re.findall(
+        r"(?<![\w.-])(?:function[ \t]+|(?=[\w.-]+[ \t]*\([ \t]*\)))([\w.-]+)", raw
+    )
+
+
+def config_call(argv: list[str], ctx: dict, cwd: str, gitrun: bool) -> bool:
+    """A function inherits its call's assignments. Its body is in the same
+    walk as its call. An alias instead supplies new commands at the call."""
+    pending = [argv[0]]
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if gitrun and name in ctx.get("functions", ()):
+            return True
+        if name in seen or name not in ctx["aliases"]:
+            continue
+        seen.add(name)
+        for pipe in pipelines(ctx["aliases"][name]):
+            for seg in pipe:
+                call = Command(expand(seg, cwd)).argv
+                if runs(call, {"git"}, cwd):
+                    return True
+                pending.extend(call[:1])
+    return False
