@@ -23,7 +23,7 @@ from ship_rest import Failed
         ("deleted", "inspect"),
         ("unreadable", "inspect"),
         ("incomplete", "inspect"),
-        ("off-base", "inspect"),
+        ("off-base", "expiry"),
     ],
 )
 def test_lock_table(monkeypatch, phase, age, status, recovery):
@@ -94,3 +94,34 @@ def test_bare_host(host):
     text = f"curl {host}:8000/home/a/b"
     assert ship_private.Hider().hide(text) == text
     assert not ship_private.left("note", text.encode())
+
+
+def owner_lock(monkeypatch, tip, made):
+    repo = ship_cloud.Repo()
+    lock = ship_cloud.MergeLock(repo, "main", 7, tip)
+    lock.rest.one = Mock(
+        return_value={
+            "number": 8,
+            "base": {"ref": "main"},
+            "head": {"sha": "b" * 40},
+            "state": "closed",
+            "merged": True,
+            "merged_at": "now",
+            "merge_commit_sha": made,
+        }
+    )
+    monkeypatch.setattr(ship_cloud, "base_now", lambda *_: tip)
+    return lock
+
+
+def test_rewound_base(sb, monkeypatch):
+    monkeypatch.chdir(sb.work)
+    tip = sb.git("rev-parse", "main")
+    for made in (sb.head(), "e" * 40):  # removed commit may be absent locally
+        lock = owner_lock(monkeypatch, tip, made)
+        with pytest.raises(Failed):
+            lock.check_owner("8", 1)
+        lock.check_owner("8", -300)
+        lock.repo.remote = "missing"
+        with pytest.raises(Failed):
+            lock.check_owner("8", -300)

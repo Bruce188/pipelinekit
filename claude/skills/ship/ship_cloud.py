@@ -186,8 +186,22 @@ def on_base(repo, base, made, tip):
         return True
     # Another writer may already have advanced the base beyond the merge.
     if repo.try_git("fetch", "-q", repo.remote, f"refs/heads/{base}")[0]:
+        raise Failed(f"cannot fetch {base}")
+    if repo.try_git("rev-parse", "--verify", "FETCH_HEAD")[:2] != (0, tip):
+        raise Failed(f"{base} changed during fetch")
+    rc = repo.try_git("merge-base", "--is-ancestor", made, tip)[0]
+    if rc == 0:
+        return True
+    if repo.try_git("rev-parse", "--is-shallow-repository")[:2] != (0, "false"):
+        raise Failed(f"cannot verify the history of {base}")
+    if rc == 1:
         return False
-    return repo.try_git("merge-base", "--is-ancestor", made, tip)[0] == 0
+    # A fresh clone may never have seen the discarded merge. Only a
+    # successful walk of the fetched history can then prove its absence.
+    rc, history, _ = repo.try_git("rev-list", tip)
+    if rc:
+        raise Failed(f"cannot read the history of {base}")
+    return made in history.splitlines()
 
 
 def confirmed(repo, number, base, checked, answer=None):
@@ -370,8 +384,13 @@ class MergeLock:
             made = commit_id(pr.get("merge_commit_sha"))
             if base == self.base:
                 # The PR may have landed at a newer head after the owner died.
-                if not on_base(self.repo, self.base, made, tip):
-                    raise Failed(f"cannot confirm #{owner} on {self.base}")
+                if on_base(self.repo, self.base, made, tip):
+                    return
+                if left > 0:
+                    raise Failed(
+                        f"cannot confirm #{owner} on {self.base}. "
+                        f"Wait {left} seconds for its lock to expire"
+                    )
                 return
         elif not (
             state in ("open", "closed")
