@@ -9,17 +9,12 @@ import re
 from collections import Counter
 
 from ship_base import *
-from ship_blocks import visible_lines
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
 from ship_links import (
-    CLOSING,
-    COVERAGE_MARKER,
-    PART,
+    BRANCH_ISSUE,
     closing_issues,
     links,
-    partial_problem,
     prose,
-    wanted,
 )
 
 # `Green base: off`, `Acceptance test: off`, `Combined test: off`: on its own
@@ -212,83 +207,25 @@ def checklist_items(body):
     return found
 
 
-COVERS = re.compile(
-    r"(?:covers:|(?P<bold>\*\*|__)(?:covers:(?P=bold)|covers(?P=bold):))\s*(?P<name>.*)",
-    re.I,
-)
-LOOKS_LIKE_COVERS = re.compile(
-    r"^[\W\d_]*?(?:<[^>\n]+>\s*)?covers(?:\*\*|__)?\s*:", re.I
-)
-
-
-def coverage_lines(body):
-    """Apply the declaration boundary rule only to ordinary paragraph text."""
-    boundary = True
-    for number, raw, label, reason, shown in visible_lines(body):
-        text = shown.strip(" \t")
-        if not raw.strip(" \t"):
-            boundary = True
-            continue
-        if (
-            (not reason or reason.startswith("ambiguous"))
-            and (prefix := LOOKS_LIKE_COVERS.search(raw))
-            and "\x00" in shown[: prefix.end()]
-        ):
-            reason = "hidden in inline markup"
-        if not reason and not boundary:
-            reason = "missing block break"
-        match = COVERS.fullmatch(label.strip())
-        if (
-            not match
-            and label.startswith(("**", "__"))
-            and label.rstrip().endswith(label[:2])
-        ):
-            match = COVERS.fullmatch(label.rstrip()[2:-2])
-        if (
-            match
-            or LOOKS_LIKE_COVERS.search(raw)
-            or (reason.startswith("ambiguous") and COVERAGE_MARKER.search(shown))
-        ):
-            yield number, raw, match, reason
-        # A standalone issue declaration can introduce a coverage block.
-        boundary = not reason and (
-            bool(match)
-            or PART.fullmatch(text.strip())
-            or CLOSING.fullmatch(text.strip())
-        )
-
-
-def covered_names(body, found, errors=None):
-    for number, raw, match, reason in coverage_lines(body):
-        if reason or not match:
-            if errors is not None:
-                errors.append(
-                    f"line {number} ({reason or 'invalid prefix'}): {raw.strip()}"
-                )
-            continue
-        name = match["name"].strip()
-        if name not in found and name.startswith("`") and name.endswith("`"):
-            name = name[1:-1].strip()
-        yield name
-
-
 def current_criteria(repo, pr):
     """(required items, error, count left for later) for the issues the work is for."""
-    body = ""
+    head = (pr or {}).get("headRefName") or repo.branch
     closing = set()
     if pr:
         data, error = links(repo, pr.get("number"))
         if error:
             return [], f"cannot read the PR body and closing issues: {error}", None
-        body = data.get("body")
-        problem = partial_problem(body)
+        found_pr = data["declarations"]
+        problem = found_pr.partial_problem()
         if problem:
             return [], problem, None
         closing = closing_issues(data, repo.info().get("nameWithOwner") or "")
         if closing is None:
             return [], "cannot read GitHub's closing issues list", None
-    head = (pr or {}).get("headRefName") or repo.branch
-    numbers, _, part = wanted(head, body)
+        numbers, _, part = found_pr.wanted(head)
+    else:
+        branch = BRANCH_ISSUE.match(head or "")
+        numbers, part = [int(branch[1])] if branch else [], None
     issues = [("", n) for n in numbers]
     issues += sorted(closing.difference(issues))
     if ("", part) in closing:
@@ -308,7 +245,7 @@ def current_criteria(repo, pr):
             return [], f"issue {name}#{n} has no acceptance criteria checklist", None
         if not name and n == part:
             errors = []
-            names = set(covered_names(body, found, errors))
+            names = set(found_pr.covered_names(found, errors))
             if errors:
                 fix = (
                     "put Covers: lines after a blank line outside quotes, code and HTML"

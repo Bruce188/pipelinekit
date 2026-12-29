@@ -3,15 +3,15 @@
 import random
 from pathlib import Path
 
+import parser_cases
 import pytest
-import ship_checks
 
 LABEL = "Covers: alpha"
 
 
 def check(body, accepted, reason=""):
     errors = []
-    names = list(ship_checks.covered_names(body, [], errors))
+    names = list(parser_cases.covered_names(body, [], errors))
     assert bool(names) == accepted, (body, names, errors)
     if not accepted:
         number = body[: body.index(LABEL)].count("\n") + 1
@@ -233,7 +233,7 @@ def test_complete_tag_can_end_a_list():
 
 def test_random_hidden_keywords():
     """Optional differential check, with no runtime parser dependencies."""
-    from ship_links import closed_by, partial_issues
+    from parser_cases import closed_by, partial_issues
 
     md = pytest.importorskip("markdown_it").MarkdownIt("commonmark")
     render = pytest.importorskip("cmarkgfm").markdown_to_html

@@ -3,8 +3,13 @@
 from pathlib import Path
 
 import pytest
-from ship_checks import coverage_lines
-from ship_links import closed_by, partial_issues, partial_problem, wanted
+from parser_cases import (
+    closed_by,
+    coverage_lines,
+    partial_issues,
+    partial_problem,
+    wanted,
+)
 
 
 def test_attributes():

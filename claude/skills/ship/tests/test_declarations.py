@@ -1,8 +1,7 @@
 """Ambiguous declarations must stop every gate that reads them."""
 
 import pytest
-from ship_checks import covered_names
-from ship_links import closed_by, partial_issues, partial_problem
+from parser_cases import closed_by, covered_names, partial_issues, partial_problem
 
 CASES = {
     "open": '[r]: ( "{}"',
@@ -55,10 +54,11 @@ def test_no_declaration():
 
 def test_release_carry(monkeypatch):
     import ship_links
+    from test_ship_links import fake_repo
 
     other = {"number": 2, "body": "Closes #1\n[^1]: note"}
     monkeypatch.setattr(ship_links, "release_pr", lambda *_: (other, ""))
-    assert "line 1" in ship_links.carry(None, "release", "main", [1])[0]
+    assert "line 1" in ship_links.carry(fake_repo(), "release", "main", [1])[0]
 
 
 @pytest.mark.parametrize("case", ["open", "footnote", "nested_table", "overflow"])

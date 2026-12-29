@@ -462,7 +462,11 @@ def recheck(repo, pr, args):
         name, detail = "linked", repo.pr_change
         if (fresh.branch, fresh.head) != (repo.branch, repo.head):
             name, detail = "current", "local branch or HEAD changed during the wait"
-        elif not detail and not error and before != after:
+        elif (
+            not detail
+            and not error
+            and any(before[k] != after[k] for k in ("body", "closingIssuesReferences"))
+        ):
             change = "body" if before["body"] != after["body"] else "closing issues"
             detail = f"pull request #{number} {change} changed"
         if detail:
