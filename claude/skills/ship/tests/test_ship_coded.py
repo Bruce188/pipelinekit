@@ -179,6 +179,19 @@ def test_plain_lines_with_a_short_escape_stay(hider):
     assert not ship_private.left("note", text.encode(), hider=hider)
 
 
+def test_a_method_on_the_line_before_a_home_folder(hider):
+    # As \\G and ET it is no method, so the folder below can be a home.
+    for gap in ("\n", "\n\n", "\n \n\n"):
+        for lead in ("x\\GET", "\\GET", "x \\\\post"):
+            assert hider.hide(f"{lead}{gap}/home/zork/a") == f"{lead}{gap}~/a"
+        for lead in ("GET", "x **POST**", r"a\"b PUT"):
+            text = f"{lead}{gap}/home/zork/a"
+            assert hider.hide(text) == text
+    # The last line has escapes, the route above it has none.
+    text = "GET\n\n/home/zork/a\n\n\\e[31mred"
+    assert hider.hide(text) == text
+
+
 LEADS = r"\n \t \r \b \f \v \a \e \E \d \w \s \0 \9"
 
 
@@ -421,17 +434,25 @@ def big(kind):
         prose = "see the notes in docs/guide.md for `x` - zoe, and it"
         words = [*prose.split(), LOGIN, "src/home/index.tsx"]
         words += [r"{\"a\":\"b\/c\"}"] * (kind != "prose")
+        if kind == "dense":
+            words += [
+                r"C:\Users\other\x",
+                "/home/zork/src",
+                "/tmp/run/x",
+                "a@b.example",
+            ]
+            words += [f"/home/{LOGIN}/x", "/root/x", "zoë —", "l’été", "one\u2013two"]
         end = " " if kind == "one line" else "\n"
         rows = (" ".join(rng.choices(words, k=12)) for _ in range(size // 60))
         text = end.join(rows)
-    return text[:size]
+    return text.encode()[:size].decode("utf-8", "ignore")
 
 
-@pytest.mark.parametrize("kind", ["nested", "lines", "prose", "one line"])
+@pytest.mark.parametrize("kind", ["nested", "lines", "prose", "one line", "dense"])
 def test_the_time_of_a_large_export(two, kind):
     two.cloud.judged()
     text = big(kind)
-    assert len(text) == 2**20
+    assert 2**20 - 4 < len(text.encode()) <= 2**20
     (two.cloud.state_file.parent / "changes.md").write_text(text)
     start = monotonic()
     two.export()
@@ -441,3 +462,7 @@ def test_the_time_of_a_large_export(two, kind):
     if kind in ("prose", "one line"):
         expected = text.replace(LOGIN, "***").strip()
         assert two.files()["changes.md"] == expected
+    if kind == "dense":
+        sent = two.files()["changes.md"]
+        assert not re.search(r"tavrik|zork|other|root|/tmp|@", sent)
+        assert sent.count("one\u2013two") > 1000
