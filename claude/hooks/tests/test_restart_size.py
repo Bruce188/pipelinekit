@@ -898,3 +898,16 @@ def test_null_parent_after_linked_summary(home, tmp_path, broken):
     row = read(path)[0]
     assert not row["restart"] and not row["parts"]
     assert "start near 22k" in run(home, path)["systemMessage"]
+
+
+@pytest.mark.parametrize("escaped", [True, False])
+def test_damaged_marker_after_restart(home, tmp_path, escaped):
+    folder = tmp_path / "projects/project"
+    folder.mkdir(parents=True)
+    path = transcript(folder, *compacted(90000, pre=100000))
+    with path.open("ab") as stream:
+        stream.write(
+            br'{"text":"say \"compactMetadata\"' if escaped else b'{"compactMetadata":'
+        )
+    assert bool(run(home, path)) is escaped
+    assert bool(kit_lines(tmp_path)) is escaped

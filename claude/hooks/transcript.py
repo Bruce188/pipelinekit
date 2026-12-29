@@ -32,7 +32,7 @@ MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
 CHUNK = 1024 * 1024  # bytes read at a time
 SCHEMA_KEYS = ("schema", "input_schema", "inputSchema")
-# Match even a truncated key or subtype, but ignore escaped quotes in prose.
+# Even a cut compaction has an unescaped key, so an escaped mention is prose.
 MARKER = re.compile(rb'"compact(?<!\\"compact)')
 # What an attachment row puts back: its type, the part it counts for, the field.
 PARTS = {
