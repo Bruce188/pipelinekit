@@ -42,6 +42,7 @@ CONTEXTS = [
     "coproc { @; }; wait",
     "coproc JOB { @; }; wait",
     "echo $(@)",
+    "echo ${ @; }",
     'echo "$(@)"',
     "echo `@`",
     "cat <(@)",
@@ -375,3 +376,11 @@ def test_split_calls(verdict, tmp_path):
     assert verdict("M='bad --no-*'; git commit -m $M") == "git.no-verify"
     for line in ("git commit -m $M", """M='fix: a thing'; git commit -m "$M" """):
         assert verdict(line) == "allow", line
+
+
+def test_brace_command(verdict):
+    assert verdict("echo ${ git push origin main; }") == "git.push-protected"
+
+
+def test_surrogate(verdict):
+    assert verdict("git \ud800 push") == "parse.unparsable"
