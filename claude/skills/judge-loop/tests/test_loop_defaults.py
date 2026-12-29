@@ -415,3 +415,9 @@ def test_literal_default_text():
         assert loop.defaults_of(f"Q: Which?\nA: default: {answer}") == [
             f"Which? {answer}"
         ]
+
+
+@pytest.mark.parametrize("choice", ["<main>", "<b>", "`<main>`"])
+def test_angle_choice(choice):
+    text = f"Q: Which?\nA: default: {choice}, because cheap"
+    assert loop.defaults_of(text) == [f"Which? {choice}, because cheap"]
