@@ -41,19 +41,20 @@ A command name known only at run time, such as `$X`, is refused, unless the line
 
 It reads the command line, not what the programs on it do. On that line it also checks:
 
-- the text of `bash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
-- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word
+- the text of `bash -c`, `rbash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
+- a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, `-C`, `--git-dir` and `GIT_DIR` to look up git aliases. When the repository is unknown, it accepts git commands, installed `git-<name>` programs and aliases it can resolve and check
 - Bash 5.3 command substitutions such as `${ cmd; }`, and the config variables a function or alias passes to git
 - what `xargs`, `find -exec`, `parallel`, `git bisect run`, `git submodule foreach`, `git rebase --exec` and `git difftool --extcmd` run
-- the commands git takes from its config or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
+- the pager in `git grep -O`, filters in `git filter-branch`, and the commands given to `--upload-pack`, `push --receive-pack` or `push --exec`
+- the commands git takes from its config (including `--config-env`) or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
 - a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
 
 It does not see:
 
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`), except a pull request merge in it
-- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes. Those are refused unless the value belongs to an option such as `-m`. The guard still needs to see commands, remote destinations and pathspec files
-- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, the guard checks the words that splitting and wildcard expansion can add. Quote `"$M"` to pass one message
+- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes. Those are refused unless the value is a single word for an option such as `-m`. Even quoted, `"$@"` and `"${A[@]}"` can supply more words. The guard checks lists set on the line and refuses lists it cannot resolve. The guard still needs to see commands, remote destinations and pathspec files
+- the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, including by a `for` list or `read` with a here-string, the guard checks the words that splitting on `IFS` and wildcard expansion can add. Quote `"$M"` to pass one message
 - text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
 - the callbacks of `mapfile -C` and `complete -C`
 
@@ -64,7 +65,7 @@ It does not see:
 - `bash-guard.py` refuses Claude's `git add` of a listed path (also with `-f`), a `git update-index --add` or `--cacheinfo` of one, and a `git commit -a` or `git commit <path>` that would stage one (`[git.never-stage]`).
 - The global `pre-commit` git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (`[pre-commit.never-stage]`). The refusal names each path and the pattern it matches, and ends with a `Next: git reset -q -- <path>` line (`:/<path>` in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records `[pre-commit.never-stage-failed]` and lets the commit through, as the file size check does; `/kit` reports the missing list. A `git merge` without conflicts runs `pre-merge-commit` instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a `Next: git merge --abort` line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.
 
-Where `core.ignorecase` is set, as git does on Windows and macOS, both layers match a path in any case, so `.ENV` counts as `.env`.
+Both layers ignore case when `core.ignorecase` is true, so `.ENV` counts as `.env`. Git commonly enables this setting on Windows and macOS. The guard also honors `git -c core.ignorecase=true` for a single command.
 
 Edit the copy in `~/.claude/config/` to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's `claude/config/never-stage.txt`.
 
@@ -78,6 +79,12 @@ Edit the copy in `~/.claude/config/` to change it for your machine. The installe
 | `pre-commit` | Refuses a commit that adds or changes a path on the [never-stage list](#the-never-stage-list). Then a `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan; the scan still runs. Then the [file size limit](#file-size-limit) |
 | `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts, which skips `pre-commit`: the same never-stage list (through `bash-guard.py pre-merge-commit`), the same `gitleaks` scan of what the merge brings in, with the same `PIPELINEKIT_ALLOW_SECRET=1` override for one merge, and the same [file size limit](#file-size-limit) on the merged files. A refused merge is left unfinished. `git merge --no-verify` skips it, as `git commit --no-verify` skips `pre-commit` |
 | `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
+
+On a merge, including one finished with `git commit`, gitleaks checks both the staged changes and incoming commits on no remote-tracking branch. If Git cannot name the commits, the hook warns and checks the staged changes. Remove any secret from the branch's history before merging again.
+
+Both hooks use `HEAD`'s `.gitleaks.toml` and `.gitleaksignore` for merges, except for files merged unchanged from an [origin base](file-size.html#how-merges-count-existing-files). An ordinary commit uses the working tree. A user-set `GITLEAKS_CONFIG` still takes precedence.
+
+Both secret scans request a plain staged diff with standard prefixes and Git's default large-file threshold. Other command-line settings stay in effect. On Git 2.43 and later the scans use an empty tree for attributes, so a repository's `.gitattributes` cannot hide text by marking a file binary or selecting a text converter. Git still skips binary content and honors local attributes in `.git/info/attributes`.
 
 A repo with its own local `core.hooksPath` (husky, the pre-commit framework, or a manual setting) bypasses these. Run `git config --show-origin core.hooksPath` inside it to check.
 
@@ -148,6 +155,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `commit-msg.check-failed` | `commit-msg` | error | The message could not be checked, because `python3` is missing or failed; the commit is refused. Nothing is logged without `python3` |
 | `pre-commit.never-stage` | `pre-commit`, `pre-merge-commit` | block | The commit, or a merge without conflicts, adds or changes a path on the never-stage list, however it was staged |
 | `pre-commit.never-stage-failed` | `pre-commit`, `pre-merge-commit` | error | The never-stage check failed, for example because the list is missing, so staged or merged paths were not checked |
+| `pre-commit.missing` | `pre-merge-commit` | error | The kit's shared `pre-commit` hook is missing or unreadable, so the merge is refused |
 | `pre-commit.secret` | `pre-commit`, `pre-merge-commit` | block | gitleaks found a secret in the staged changes or in what a merge brings in |
 | `pre-commit.gitleaks-failed` | `pre-commit`, `pre-merge-commit` | error | gitleaks itself failed |
 | `pre-commit.allow-secret` | `pre-commit`, `pre-merge-commit` | override | `PIPELINEKIT_ALLOW_SECRET=1` let a finding or a failed scan through. A clean scan logs nothing |
