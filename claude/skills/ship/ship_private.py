@@ -712,6 +712,7 @@ class Hider:
         self.plus = any(" " in p for p in paths)
         self.withheld = []  # (field, line, reason) of each line not sent
         self.read = {}  # what `misread` found for each path
+        self.possible_word = lru_cache(maxsize=4096)(self.possible)
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -889,7 +890,7 @@ class Hider:
             if not hyphen.search(line):
                 continue
             words = [line] if self.spaced else line.split()
-            if any(hyphen.search(w) and self.possible(w) for w in words):
+            if any(hyphen.search(w) and self.possible_word(w) for w in words):
                 plain = HYPHEN.sub("-", line)
                 for pattern in (self.login, self.home):
                     edits = [
