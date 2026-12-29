@@ -332,3 +332,29 @@ def test_isolate_non_utf8_object_path(box):  # noqa: F811
         ["git", "cat-file", "blob", "HEAD:README.md"], cwd=main, env=env
     )
     assert data == b"readme\n"
+
+
+@pytest.mark.parametrize("alternates", ["single", "quoted", "empty"])
+def test_inherited_alternates(box, monkeypatch, alternates):  # noqa: F811
+    wt = box["wt"]
+    track(wt, ".claude/a")
+    value = ""
+    if alternates != "empty":
+        objects = box["main"] / ".git/objects"
+        moved = box["tmp"] / ("old:objects" if alternates == "quoted" else "old")
+        objects.rename(moved)
+        objects.mkdir()
+        value = str(moved)
+        if alternates == "quoted":
+            first = box["tmp"] / "first"
+            first.mkdir()
+            value = f'{first}{os.pathsep}"{moved}"'
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", value)
+
+    code, out = build(box, FAKE_SCRIPT='write(".claude/a", "changed")')
+    status, report = run(box, "status")
+    assert (code, status) == (0, 0), out + report
+    assert git(wt, "show", "HEAD:hello.txt") == "hello"
+    assert git(wt, "show", "HEAD:.claude/a") == "original"
+    (patch,) = (wt / ".astra").glob("held-*.patch")
+    assert ".claude/a" in patch.read_text()
