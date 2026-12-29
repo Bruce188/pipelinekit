@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 from test_ship_links import TEAM, onto, passed, release
 
-PAIRS = json.loads(Path(__file__).with_name("places.json").read_text())
+PAIRS = {}
+for filename in ("twins.json", "places.json"):
+    PAIRS.update(json.loads(Path(__file__).with_name(filename).read_text()))
 
 
 @pytest.mark.parametrize(
@@ -33,7 +35,7 @@ def test_merge_rejects_twins(sb, body):
     message = done.stdout + done.stderr
     declaration = body.splitlines()[-1].split(",")[0]
     assert "Not merged: linked:" in message and "left margin" in message
-    assert declaration in message
+    assert declaration in message and "Remove any hidden copies" in message
     assert not sb.edits() and not sb.calls("pr merge")
     from ship_links import declarations
 
@@ -56,11 +58,16 @@ def test_visible_and_hidden_places():
             "> <!-- note",
             "<div>\n<!-- note",
             '<div title="',
+            "<!-- note",
         ):
             for key in ("Closes #4", "Part of #1", "Covers: one"):
                 body = f"{place.format(key)}\n\n{hidden}\n\n{key}"
+                closed = hidden == "<!-- note"
+                if closed:
+                    body += "\n-->"
                 found, error = declarations(body, PAIRS[body], "Bruce188/pipelinekit")
                 if error:
+                    assert place != "{}" or not closed, body
                     continue
                 assert place == "{}", body
                 assert found.closed_by() == ({4} if key == "Closes #4" else set())
