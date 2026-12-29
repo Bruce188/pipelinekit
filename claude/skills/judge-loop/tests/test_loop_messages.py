@@ -385,3 +385,31 @@ def test_branch_steps_when_gh_fails(sb, command, pushed):
     assert ("push each branch" in run.last) == (not pushed), run.last
     assert "open its pull request" not in run.last
     assert run.last.count("fix gh (gh auth status)") == 1
+
+
+@pytest.mark.parametrize("budget", [1, 4])
+def test_owner_comes_before_every_filing_offer(sb, budget):
+    sb.on_base("CLAUDE.md", LINE)
+    sb.start_build()
+    sb.set_state(budget=budget)
+    money = item("I1", label="should", owner_kind="money")
+    counted = sb.judge({"general": result(8, improvements=[money])})
+    if budget == 1:
+        assert sb.state()["outcome"] == "budget"
+        offers = [
+            sb.run("leftovers"),
+            sb.run("leftovers", "--dir"),
+            counted,
+            sb.run("status"),
+            sb.run("finish"),
+        ]
+        (sb.loopdir() / "changes.md").write_text("- followup: the export\n")
+        offers.append(sb.run("finish"))
+    else:
+        offers = [sb.run("abandon", "--note", "stop")]
+    offers.append(sb.run("leftovers", "--one"))
+    for run in offers:
+        assert "loop.py leftovers --file" in run.last, run
+        assert "ask the owner" in run.last.split("loop.py leftovers --file")[0], (
+            run.last
+        )

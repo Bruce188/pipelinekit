@@ -541,7 +541,7 @@ def gaps_exit(loop, gaps, command):
         say(f"No issue yet: {entry['what']}")
     return Exit(
         3,
-        f"STOP: {count(len(gaps), 'follow-up')} without an issue. Next: loop.py "
+        f"STOP: {count(len(gaps), 'follow-up')} without an issue. Next: {owner_next(loop.st)}loop.py "
         "leftovers --file opens an issue for each (loop.py settle <role> <id> "
         "--issue N --note <why> records one filed by hand; Issue: #N under a "
         "question in questions.md), then the same command.",

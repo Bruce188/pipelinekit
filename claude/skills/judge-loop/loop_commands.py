@@ -515,7 +515,8 @@ def cmd_leftovers(args):
     todo = missing(entries)
     if args.one and not args.file:
         raise Exit(
-            2, "Refused: --one goes with --file. Next: loop.py leftovers --file --one."
+            2,
+            f"Refused: --one goes with --file. Next: {owner_next(st)}loop.py leftovers --file --one.",
         )
     if args.file:
         check_branch(loop)
@@ -561,7 +562,7 @@ def cmd_leftovers(args):
     if todo:
         raise Exit(
             0 if args.dir else 3,
-            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: loop.py "
+            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: {owner_next(st)}loop.py "
             f"leftovers --file opens an issue for each, then {end_step(st)}.",
         )
     raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")
