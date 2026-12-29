@@ -51,6 +51,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: shellwords.py",
         "[pass] hook helper: shellrun.py",
+        "[pass] hook helper: gitconfigguard.py",
         "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",

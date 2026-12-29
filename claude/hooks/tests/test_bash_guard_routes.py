@@ -185,6 +185,58 @@ INDIRECT = [
     ("git config --rename-section foo alias", "git.config-indirect"),
 ]
 
+GLOBAL = "git.config-global"
+REMOTE = "git.remote-change"
+# A write to the global config through --file, by any path to it, and one that
+# keeps a changed push destination for later pushes.
+CONFIG_WRITE = [
+    ("git config -f ~/.gitconfig user.name x", GLOBAL),
+    ("git config -f~/.gitconfig user.name x", GLOBAL),
+    ("git config set -f ~/.gitconfig user.name x", GLOBAL),
+    ("git config --file=$HOME/.gitconfig --remove-section core", GLOBAL),
+    ("git config -f ~/.gitconfig --unset core.hooksPath", "git.config-hookspath"),
+    ("git config --fil ~/.config/git/config user.name x", GLOBAL),
+    ("git config --file /etc/../etc/gitconfig user.name x", GLOBAL),
+    ("git config -f ~/.gitconfi? user.name x", GLOBAL),
+    ("cd ~ && git config -f .gitconfig user.name x", GLOBAL),
+    ('cd "$HOME" && git config -f .gitconfig user.name x', GLOBAL),
+    ('git -C "$D" config -f .gitconfig user.name x', GLOBAL),
+    ("F=~/.gitconfig; git config -f $F user.name x", GLOBAL),
+    ("ls | xargs -I{} git config --file={} user.name x", GLOBAL),
+    ("ls | xargs git config user.name x -f", GLOBAL),
+    ("git config --remove-section core", "git.config-hookspath"),
+    ("git config remove-section CORE", "git.config-hookspath"),
+    ("git config -f .git/config --remove-section core", "git.config-hookspath"),
+    ("git config remote.origin.pushurl elsewhere", REMOTE),
+    ("git config --add remote.origin.url elsewhere", REMOTE),
+    ("git config --replace-all Remote.origin.PushURL elsewhere", REMOTE),
+    ("git config set url.elsewhere.pushInsteadOf origin", REMOTE),
+    ("git config url.elsewhere.insteadOf origin", REMOTE),
+    ("git config --unset remote.origin.pushurl", REMOTE),
+    ('git config "remote.$R.pushurl" elsewhere', REMOTE),
+    ("git config remote.origin.push HEAD:main", "git.push-all"),
+    ("git config remote.origin.push '+refs/heads/*'", "git.push-all"),
+    ("git config remote.origin.push HEAD:feat", "git.push-remote"),
+    ("git config remote.origin.mirror true", "git.push-all"),
+    ("git config branch.feat.pushRemote up", "git.push-remote"),
+    ("git config remote.pushDefault up", "git.push-remote"),
+    ("git config push.default matching", "git.push-all"),
+    ('git config push.default "$P"', "git.push-all"),
+    ("echo matching | xargs git config push.default", "git.push-all"),
+    ("git config push.default simple", "allow"),
+    ("git config --unset push.default", "allow"),
+    ("git config remote.origin.url", "allow"),
+    ("git config --get remote.origin.url", "allow"),
+    ("git config get remote.origin.pushurl", "allow"),
+    ("git config --get-all -f ~/.gitconfig user.name", "allow"),
+    ("git config --add remote.origin.fetch '+refs/x/*:refs/y/*'", "allow"),
+    ("git config -f .gitmodules submodule.a.url x", "allow"),
+    ('git -C "$D" config -f .gitmodules submodule.a.url x', "allow"),
+    ("git config --remove-section branch.feat", "allow"),
+    ("git ls-files -o", "allow"),
+    ("git commit -m 'git config remote.origin.pushurl x'", "allow"),
+]
+
 # Plumbing: commits made without `git commit` run no hooks, and an index
 # entry is staging.
 PLUMBING = [
@@ -454,6 +506,7 @@ ALLOWED = [
     + WRAPPED
     + CONFIG_ENV
     + INDIRECT
+    + CONFIG_WRITE
     + PLUMBING
     + OVERRIDES
     + NESTED
@@ -466,6 +519,16 @@ ALLOWED = [
 )
 def test_route(env, cmd, want):
     assert verdict(env, cmd) == want
+
+
+def test_a_link_to_the_global_config_is_the_global_config(env, tmp_path, monkeypatch):
+    (tmp_path / "dotfiles").write_text("")
+    (tmp_path / ".gitconfig").symlink_to("dotfiles")
+    monkeypatch.setitem(GIT_ENV, "HOME", str(tmp_path))
+    monkeypatch.setitem(GIT_ENV, "XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for name in ("dotfiles", ".gitconfig", "xdg/git/config"):
+        assert verdict(env, f"git config -f {tmp_path / name} a.b c") == GLOBAL, name
+    assert verdict(env, f"git config -f {tmp_path / 'other'} a.b c") == "allow"
 
 
 def test_an_alias_that_calls_itself_is_refused(env):

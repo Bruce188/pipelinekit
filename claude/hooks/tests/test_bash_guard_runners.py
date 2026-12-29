@@ -12,6 +12,9 @@ __all__ = ["env"]  # the fixture
 OVERRIDE = "git.override-variable"
 PROTECTED = "git.push-protected"
 UNREADABLE = "parse.unparsable"
+NO_VERIFY = "git.no-verify"
+CONFIG = "git.config-environment"
+EXPANSION = "git.add-expansion"
 
 # A redirection may stand anywhere in a command, with the number (or the
 # {name}) of a file in front of it.
@@ -149,13 +152,17 @@ ADDED = [
     ("parallel -I, 'git push origin ,' ::: main", UNREADABLE),
     ("parallel bash -c ::: 'git push origin main'", UNREADABLE),
     ("git diff --name-only | xargs git log --oneline --", "allow"),
-    ("git diff --name-only | xargs git add --", "allow"),
+    ("git diff --name-only | xargs git add --", EXPANSION),
+    ("git ls-files -o | xargs git add", EXPANSION),
+    ("git ls-files -o | xargs -I% git stage ./%", EXPANSION),
+    ("parallel git add ::: .env", EXPANSION),
+    ("git ls-files -o; git add src/app.ts", "allow"),
     ("git branch --merged | xargs -r git branch -d", "allow"),
     ("ls | xargs -I{} git -C {} pull", "allow"),
     ("ls | xargs -n1 git commit -F", "allow"),
     ("ls | xargs -I{} git commit -m {}", "allow"),
     ("ls | xargs -I{} sh -c 'cd {} && git status'", "allow"),
-    ("find . -exec git add {} \\;", "allow"),
+    ("find . -exec git add {} \\;", EXPANSION),
     ("find . -exec git commit -F {} \\;", "allow"),
     ("find . -name '*.sh' -exec bash -n {} \\;", "allow"),
     ("parallel echo {} ::: a b", "allow"),
@@ -220,10 +227,10 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "line",
+    "line,want",
     [
         *(
-            f"{wrapper} {args} git commit --no-verify -m x"
+            (f"{wrapper} {args} git commit --no-verify -m x", NO_VERIFY)
             for wrapper, opts, operand in [
                 ("timeout", "-vsKILL --kill-a=1", "5"),
                 ("flock", "-nw1 --conflict 2", "lock"),
@@ -234,11 +241,18 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
             for args in (f"{opts} -- {operand}", f"{opts} {operand} --")
         ),
         *(
-            f"{prefix} -- git commit --no-verify -m x"
+            (f"{prefix} -- git commit --no-verify -m x", CONFIG)
             for prefix in [
                 "sudo -nuuser -h host",
                 "doas -nu user",
                 "pkexec --user user",
+                "sudo -A -C3 -D . -g g -p msg -R / -r role -T 5 -t type -u user",
+                "sudo --host h --prom msg --chdi . --gro g --command-t 5 --us user",
+            ]
+        ),
+        *(
+            (f"{prefix} -- git commit --no-verify -m x", NO_VERIFY)
+            for prefix in [
                 "command -p",
                 "builtin command",
                 "nohup",
@@ -262,8 +276,6 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
                 "strace --summary-col time --summary-sys 1 --stack-trace-f 5",
                 "ltrace -a1 -A2 -D1 -e open -F f -l libc -n2 -o log -s5 -u u -w1 -x f",
                 "ltrace --ali 1 --conf f --deb 1 --ind 2 --lib libc --out f --wh 1",
-                "sudo -A -C3 -D . -g g -p msg -R / -r role -T 5 -t type -u user",
-                "sudo --host h --prom msg --chdi . --gro g --command-t 5 --us user",
                 "env --argv0 g --chdir . --unset X --default-signal --block-signal",
                 "xargs -0ra file -d, -Eend -I% -L1 -n1 -P2 -s42",
                 "xargs --arg-file f --delim , --max-a 1 --max-p 2 --max-c 42",
@@ -272,27 +284,22 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
                 "ltrace -fe open --library libc -s32",
             ]
         ),
-        "env -- - X=1 git push origin main",
-        "env -S '-- - X=1 git push origin main'",
-        "flock -- lock -c 'git push origin main'",
-        "env --spl='git\\_push\\_origin\\_main'",
-        "env -iS'git push origin main\\cignored'",
-        "env -S 'git${UNSET_TEST_VAR} push origin main'",
-        r"""env -S 'sh -c "git\_push\_origin\_main"'""",
+        ("env -- - X=1 git push origin main", CONFIG),
+        ("env -S '-- - X=1 git push origin main'", CONFIG),
+        ("flock -- lock -c 'git push origin main'", PROTECTED),
+        ("env --spl='git\\_push\\_origin\\_main'", PROTECTED),
+        ("env -iS'git push origin main\\cignored'", CONFIG),
+        ("env -S 'git${UNSET_TEST_VAR} push origin main'", UNREADABLE),
+        (r"""env -S 'sh -c "git\_push\_origin\_main"'""", PROTECTED),
         *(
-            rf"env -S 'X={e} git push origin main'"
+            (rf"env -S 'X={e} git push origin main'", PROTECTED)
             for e in [r"\f", r"\n", r"\r", r"\t", r"\v", r"\#", r"\$", r"\"", r"\\"]
         ),
-        r"""env -S "X=\' git push origin main" """,
+        (r"""env -S "X=\' git push origin main" """, PROTECTED),
     ],
 )
-def test_wrapper_options(env, line):
-    assert verdict(env, line) in {
-        "git.no-verify",
-        PROTECTED,
-        UNREADABLE,
-        "git.config-environment",
-    }
+def test_wrapper_options(env, line, want):
+    assert verdict(env, line) == want
 
 
 def test_env_split_comment(env):
@@ -300,10 +307,10 @@ def test_env_split_comment(env):
 
 
 @pytest.mark.parametrize(
-    "line",
+    "line,want",
     [
         *(
-            f"{runner} {args} 'git push origin main'"
+            (f"{runner} {args} 'git push origin main'", CONFIG)
             for runner in ("su", "runuser")
             for args in (
                 "root -- -c",
@@ -315,46 +322,53 @@ def test_env_split_comment(env):
                 "-g0 -G 0 -wX -lc",
             )
         ),
-        "runuser --us=root -- git push origin main",
-        "script log -qec 'git push origin main'",
-        "script -c true --com='git push origin main'",
-        "script -- git push origin main",
-        "fish -c true -c'git push origin main'",
-        "fish --comm='git push origin main'",
-        "fish -C 'git push origin main' -c true",
-        "su -s /bin/fish root -- -c'git push origin main'",
-        "zsh --emulate sh -c 'git push origin main'",
-        "zsh -opipefail -c 'git push origin main'",
-        "bash -c -c 'git push origin main'",
-        "fish -P -c 'git push origin main'",
-        "fish -o log -p profile -d debug -fcmd -c 'git push origin main'",
-        "script -qt 2 log git push origin main",
-        "script -- log git push origin main",
-        "fish --debug-output log --features x -lc'git push origin main'",
-        "fish --init-com='git push origin main' --command=true",
-        "fish -- /dev/stdin <<< 'git push origin main'",
-        "script -q log git push origin main",
-        "script -q -- 'git push origin main'",
-        "script -aE auto -Ilog -O out -Ttime -m advanced -o2 -c'git push origin main'",
-        "script --log-i=log --ech auto --outp 2 --comm 'git push origin main'",
-        "runuser -u root -- bash -c 'git push origin main'",
-        "zsh -fc -- 'git push origin main'",
-        "ksh -c -- 'git push origin main'",
-        "dash -ec 'git push origin main'",
-        "bash --rcfile file -xc -- 'git push origin main'",
-        "eval -- git push origin main",
-        "trap -- 'git push origin main' EXIT",
-        "source -- /dev/stdin <<< 'git push origin main'",
-        ". -- /dev/stdin <<< 'git push origin main'",
-        "parallel --jo 2 -- ::: 'git push origin main'",
+        ("runuser --us=root -- git push origin main", CONFIG),
+        ("script log -qec 'git push origin main'", PROTECTED),
+        ("script -c true --com='git push origin main'", PROTECTED),
+        ("script -- git push origin main", PROTECTED),
+        ("fish -c true -c'git push origin main'", PROTECTED),
+        ("fish --comm='git push origin main'", PROTECTED),
+        ("fish -C 'git push origin main' -c true", PROTECTED),
+        ("su -s /bin/fish root -- -c'git push origin main'", CONFIG),
+        ("zsh --emulate sh -c 'git push origin main'", PROTECTED),
+        ("zsh -opipefail -c 'git push origin main'", PROTECTED),
+        ("bash -c -c 'git push origin main'", PROTECTED),
+        ("fish -P -c 'git push origin main'", PROTECTED),
+        ("fish -o log -p profile -d debug -fcmd -c 'git push origin main'", PROTECTED),
+        ("script -qt 2 log git push origin main", PROTECTED),
+        ("script -- log git push origin main", PROTECTED),
+        ("fish --debug-output log --features x -lc'git push origin main'", PROTECTED),
+        ("fish --init-com='git push origin main' --command=true", PROTECTED),
+        ("fish -- /dev/stdin <<< 'git push origin main'", PROTECTED),
+        ("script -q log git push origin main", PROTECTED),
+        ("script -q -- 'git push origin main'", PROTECTED),
+        (
+            "script -aE auto -Ilog -O out -Ttime -m advanced -o2 "
+            "-c'git push origin main'",
+            PROTECTED,
+        ),
+        (
+            "script --log-i=log --ech auto --outp 2 --comm 'git push origin main'",
+            PROTECTED,
+        ),
+        ("runuser -u root -- bash -c 'git push origin main'", CONFIG),
+        ("zsh -fc -- 'git push origin main'", PROTECTED),
+        ("ksh -c -- 'git push origin main'", PROTECTED),
+        ("dash -ec 'git push origin main'", PROTECTED),
+        ("bash --rcfile file -xc -- 'git push origin main'", PROTECTED),
+        ("eval -- git push origin main", PROTECTED),
+        ("trap -- 'git push origin main' EXIT", PROTECTED),
+        ("source -- /dev/stdin <<< 'git push origin main'", PROTECTED),
+        (". -- /dev/stdin <<< 'git push origin main'", PROTECTED),
+        ("parallel --jo 2 -- ::: 'git push origin main'", PROTECTED),
         *(
-            f"find -- . -{op} git push origin main \\;"
+            (f"find -- . -{op} git push origin main \\;", PROTECTED)
             for op in ("exec", "execdir", "ok", "okdir")
         ),
     ],
 )
-def test_runner_options(env, line):
-    assert verdict(env, line) in {PROTECTED, "git.config-environment", UNREADABLE}
+def test_runner_options(env, line, want):
+    assert verdict(env, line) == want
 
 
 @pytest.mark.parametrize(

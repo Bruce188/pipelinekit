@@ -39,6 +39,8 @@ for _k in ("PIPELINEKIT_ALLOW_SECRET", "ALLOW_MAIN_PUSH", "GIT_DIR", "GIT_INDEX_
 
 FETCH = "download to a file (curl -fsSLo file <url>), read it, then run it."
 PUSH = "git switch -c <branch>, git push -u origin <branch>, then open a PR."
+DELETE = "ask the user to delete it, or name another branch."
+TEMPLATE = "run it without --template (and without init.templateDir)."
 COMMIT_NAMED = (
     "git add the files by name, then git commit without -a or a bulk pathspec."
 )
@@ -111,6 +113,16 @@ GUARD_CASES = [
         "push to origin: git push origin <branch>.",
     ),
     ("git push origin main", "git.push-protected", PUSH),
+    ("git push origin :main", "git.push-protected", DELETE),
+    ("git push origin +:refs/heads/master", "git.push-protected", DELETE),
+    ("git push --delete origin main", "git.push-protected", DELETE),
+    ("git push origin main -fd", "git.push-protected", DELETE),
+    ("git push -od origin main", "git.push-protected", PUSH),
+    (
+        "git config remote.origin.pushurl elsewhere",
+        "git.remote-change",
+        "ask the user to change the remotes.",
+    ),
     (
         "git push --all origin",
         "git.push-all",
@@ -175,6 +187,14 @@ GUARD_CASES = [
         "run the git command itself instead of an alias or include; if one is "
         "needed, ask the user to add it.",
     ),
+    ("git clone --template=x https://h.example/r", "git.config-indirect", TEMPLATE),
+    ("git init --template=x", "git.config-indirect", TEMPLATE),
+    (
+        "git config --rename-section foo core",
+        "git.config-indirect",
+        "set the one key you need with git config <key> <value>, or ask the user "
+        "to rename the section.",
+    ),
     (
         "HOME=/tmp/h git commit -m x",
         "git.config-environment",
@@ -219,6 +239,11 @@ def test_a_guard_block_ends_with_its_next_step(guard_env, cmd, rule, step):
     lines = p.stderr.splitlines()
     assert len(lines) == 2 and lines[0].startswith("BLOCKED: "), p.stderr
     ends_with_next(p.stderr, rule, step)
+
+
+def test_a_refused_delete_names_the_branch(guard_env):
+    p = guard(guard_env, "git push origin :main")
+    assert "deleting main on the remote is not allowed" in p.stderr
 
 
 def test_a_missing_never_stage_list_names_the_next_step(guard_env):
@@ -805,9 +830,10 @@ def test_every_refusing_rule_has_a_next_case():
 def test_every_block_in_the_guard_has_a_next_step():
     """A Block without its own step falls back to NEXT_STEP[rule]; a rule
     missing there would turn the refusal into a crash."""
-    tree = ast.parse(GUARD.read_text())
+    trees = [ast.parse(f.read_text()) for f in (GUARD, HOOKS / "gitconfigguard.py")]
     rules = {
         call.args[1].value
+        for tree in trees
         for node in ast.walk(tree)
         if isinstance(node, ast.Raise)
         and isinstance(call := node.exc, ast.Call)

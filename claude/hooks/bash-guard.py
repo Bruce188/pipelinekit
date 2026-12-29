@@ -18,8 +18,8 @@ that is printed with the reason and written to the kit's event log through
 kitlog.py; `/kit` reads that log. The command text is not logged. A block ends
 with a `Next:` line that names the step to take (NEXT_STEP).
 
-shellwords.py and shellrun.py read shell syntax and nested commands.
-waitloop.py checks waiting loops.
+shellwords.py and shellrun.py read shell syntax and nested commands,
+gitconfigguard.py checks git settings and aliases, waitloop.py waiting loops.
 
 The git group checks hook and configuration changes, protected pushes,
 hookless commits and staging against the never-stage list. The git hooks
@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import importlib
 import json
 import os
 import re
@@ -49,68 +50,79 @@ from collections.abc import Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from shellrun import (  # noqa: E402
-    CONFIG_COMMAND,
-    GIT_RUNS,
-    PUSH_SETTING,
-    IndexPaths,
-    add_words,
-    aliases_set,
-    as_word,
-    command_context,
-    config_args,
-    config_call,
-    directories,
-    dynamic_setter,
-    functions,
-    git_fields,
-    inner_command,
-    keyword_mode,
-    names_changed,
-    repository_settings,
-    resolve_path,
-    run_by_git,
-    runs,
-    shell_values,
-    shown,
-    split_words,
-    with_args,
-    written,
-)
-from shellwords import (  # noqa: E402
-    ADD_SAFE,
-    ASSIGN,
-    COMMIT_LONG,
-    COMMIT_VALUE,
-    COMMIT_WITH_ARG,
-    CONFIG_READS,
-    CONFIG_WRITES,
-    GIT_COMMON,
-    PUSH_LONG,
-    PUSH_VALUE,
-    RUNTIME_VALUES,
-    SETTERS,
-    SHELLS,
-    SU,
-    UNCLOSED,
-    Command,
-    Expands,
-    Filled,
-    Glob,
-    ParseError,
-    bulk_spec,
-    expand,
-    globbed_option,
-    name_of,
-    pick,
-    pipelines,
-    reads_stdin_code,
-    runtime,
-    runtime_arg,
-    skips_hooks,
-    strip_wrappers,
-    var_name,
-)
+LOAD_ERROR = helper = ""  # the file that did not load
+try:
+    for helper in ("shellwords", "shellrun", "gitconfigguard"):
+        importlib.import_module(helper)
+    from gitconfigguard import (
+        check_alias,
+        check_alias_def,
+        check_push_settings,
+        check_value,
+        read_config,
+        read_setting,
+        split_git,
+    )
+    from shellrun import (
+        CONFIG_COMMAND,
+        GIT_RUNS,
+        PUSH_SETTING,
+        IndexPaths,
+        add_words,
+        aliases_set,
+        as_word,
+        command_context,
+        config_call,
+        directories,
+        dynamic_setter,
+        functions,
+        git_fields,
+        inner_command,
+        keyword_mode,
+        names_changed,
+        repository_settings,
+        run_by_git,
+        runs,
+        shell_values,
+        shown,
+        with_args,
+        written,
+    )
+    from shellwords import (
+        ADD_SAFE,
+        ASSIGN,
+        COMMIT_LONG,
+        COMMIT_VALUE,
+        COMMIT_WITH_ARG,
+        GIT_COMMON,
+        PUSH_LONG,
+        PUSH_VALUE,
+        RUNTIME_VALUES,
+        SETTERS,
+        SHELLS,
+        SU,
+        Command,
+        Expands,
+        Filled,
+        Glob,
+        ParseError,
+        bulk_spec,
+        expand,
+        globbed_option,
+        name_of,
+        pick,
+        pipelines,
+        reads_stdin_code,
+        runtime,
+        runtime_arg,
+        skips_hooks,
+        strip_wrappers,
+        var_name,
+    )
+except Exception as exc:
+    # A half-written file loads, but lacks the names another one asks it for.
+    named = exc.name if isinstance(exc, ImportError) else ""
+    LOAD_ERROR = f"{named or helper}.py"
 
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_HOME", os.path.join(HOME, ".claude"))
@@ -335,27 +347,6 @@ def pre_commit(hook: str = "pre-commit") -> int:
 
 # ---------------------------------------------------------------- git
 
-GIT_GLOBAL_WITH_ARG = {
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-    "--attr-source",
-    "--shallow-file",
-}
-GIT_QUERY = {
-    "-v",
-    "-h",
-    "--version",
-    "--help",
-    "--html-path",
-    "--man-path",
-    "--info-path",
-    "--exec-path",
-}
-
 
 def run_git(cwd: str, *args: str) -> tuple[int, str]:
     try:
@@ -391,30 +382,6 @@ def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
         ctx["depth"] -= 1
 
 
-def split_git(
-    argv: list[str], cwd: str, ctx: dict, defs: dict[str, str]
-) -> tuple[str, list[str], str]:
-    """Check global settings and return the subcommand, arguments and cwd."""
-    i = 1
-    while i < len(argv) and argv[i].startswith("-"):
-        key, eq, val = argv[i].partition("=")
-        if argv[i] in GIT_QUERY or key == "--list-cmds":
-            return "", [], cwd
-        if key in GIT_GLOBAL_WITH_ARG and not eq:
-            val = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 1
-        if key in ("-c", "--config-env"):
-            check_setting(key, val, cwd, ctx, defs)
-        elif key == "--git-dir":
-            ctx["git_dir"] = resolve_path(val, ctx)
-        elif key == "-C" and val:
-            val = resolve_path(val, ctx)
-            cwd = os.path.join(cwd, os.path.expanduser(val))
-        i += 1
-    sub = argv[i] if i < len(argv) else ""
-    return sub, argv[i + 1 :], cwd
-
-
 def check_setting(
     how: str, setting: str, cwd: str, ctx: dict, defs: dict[str, str]
 ) -> None:
@@ -423,28 +390,7 @@ def check_setting(
         raise Block(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
-    key, _, value = (
-        setting.rpartition("=")
-        if how == "--config-env" and "=" in setting
-        else setting.partition("=")
-    )
-    if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
-        raise Block(
-            "a git config setting named at run time cannot be checked",
-            "parse.unparsable",
-            step="write the setting out literally.",
-        )
-    key = key.strip().lower()
-    by_name = how == "--config-env"
-    if key.startswith(("include.", "includeif.")) or (
-        by_name and key.startswith("alias.")
-    ):
-        raise Block(
-            "a git include, or an alias read from a variable, cannot be checked",
-            "git.config-indirect",
-        )
-    if by_name:
-        value = ctx["vars"].get(value, "$" + value)
+    key, value = read_setting(how, setting, ctx["vars"], Block)
     if key == "core.ignorecase":
         ctx["ignorecase"] = "=" not in setting or value.lower() not in (
             "false",
@@ -455,86 +401,18 @@ def check_setting(
         )
     if PUSH_SETTING.fullmatch(key):
         ctx.setdefault("push_settings", []).append((key, value))
-    elif key.startswith("alias."):
+        return
+    if key.startswith("alias."):
         defs[key[6:]] = value
-        check_alias_def(value, cwd, ctx)
+    check_config_value(key, value, cwd, ctx)
+
+
+def check_config_value(key: str, value: str, cwd: str, ctx: dict) -> None:
+    """Check a value that git runs: an alias, or a command such as core.editor."""
+    if key.startswith("alias."):
+        check_alias_def(value, cwd, ctx, deeper, check_setting, read_commit, Block)
     elif CONFIG_COMMAND.fullmatch(key):
-        check_value(value, cwd, ctx)
-
-
-def check_value(value: str, cwd: str, ctx: dict) -> None:
-    """Check a command-valued setting such as core.editor or credential.helper."""
-    value = value.lstrip()
-    value = value[1:] if value.startswith("!") else value  # run in a shell
-    try:
-        pipes = pipelines(value)
-    except ParseError as exc:
-        if str(exc) == UNCLOSED:
-            return
-        raise
-    with deeper(ctx):
-        walk(pipes, cwd, ctx, value)
-
-
-def check_alias_def(value: str, cwd: str, ctx: dict) -> None:
-    """A git alias being set: refuse one that runs a shell command or that
-    skips the hooks."""
-    if value.lstrip().startswith("!"):
-        raise Block(
-            "a git alias that runs a shell command cannot be checked",
-            "git.config-indirect",
-        )
-    try:
-        words = split_words(value)
-    except ParseError:
-        return
-    with deeper(ctx):
-        sub, args, _ = split_git(["git", *words], cwd, ctx, {})
-    if skips_hooks(args):
-        raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if sub == "commit":
-        read_commit(args)
-
-
-def check_alias(
-    sub: str, args: list[str], cwd: str, ctx: dict, defs: dict[str, str]
-) -> None:
-    """A subcommand git does not have may be an alias: check what it runs."""
-    cache = ctx["lookups"]
-    if "commands" not in cache:
-        cache["commands"] = set(
-            run_git(".", "--list-cmds=builtins,main,others")[1].split()
-        )
-    if sub in cache["commands"]:
-        return
-    value = defs.get(sub.lower())
-    if value is None:
-        directory = ctx.get("git_dir")
-        opts = ["--git-dir=" + directory] if directory else []
-        unknown = bool(re.search(r"[$`]", os.path.join(cwd, directory or "")))
-        if unknown:
-            cwd, opts = ".", ["config", "--global"]
-        else:
-            opts.append("config")
-        lookup = (cwd, *opts, "--get", f"alias.{sub}")
-        if lookup not in cache:
-            cache[lookup] = run_git(*lookup)
-        rc, out = cache[lookup]
-        if rc:
-            if unknown or rc != 1:
-                raise ParseError("cannot locate the repository for a git alias")
-            return
-        value = out.removesuffix("\n")
-    with deeper(ctx):
-        if value.lstrip().startswith("!"):
-            text = value.lstrip()[1:]
-            walk(with_args(text, [sub, *args], {}), cwd, ctx, text)
-            return
-        try:
-            words = split_words(value)
-        except ParseError:
-            return
-        check_git(["git", *words, *args], cwd, ctx, defs)
+        check_value(value, cwd, ctx, deeper, walk)
 
 
 def check_git(
@@ -542,7 +420,7 @@ def check_git(
 ) -> None:
     ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
     defs = dict(ctx["defs"]) if defs is None else defs
-    sub, args, gcwd = split_git(argv, cwd, ctx, defs)
+    sub, args, gcwd = split_git(argv, cwd, ctx, defs, check_setting)
     calls = git_fields(args, ctx, cwd, sub)
     for fields in calls:
         check_args(argv, sub, fields, gcwd, ctx, defs)
@@ -592,23 +470,14 @@ def check_subcommand(
                 raise Block(
                     "a repository template can install hooks or config",
                     "git.config-indirect",
+                    step="run it without --template (and without init.templateDir).",
                 )
             check_setting("-c", setting, gcwd, ctx, defs)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
         settings = ctx.get("push_settings", [])
-        for key, value in settings:
-            if key.endswith(".push"):
-                check_push(["origin", "--", value], gcwd)
-        if settings:
-            many = any(
-                k.endswith(".mirror") or (k == "push.default" and v == "matching")
-                for k, v in settings
-            )
-            if many:
-                raise Block("git config may push multiple branches", "git.push-all")
-            raise Block("git config overrides the push destination", "git.push-remote")
+        check_push_settings(settings, gcwd, PROTECTED_BRANCHES, check_push, Block)
         check_push(args, gcwd)
     elif sub in ("send-pack", "http-push"):
         raise Block(f"git {sub} skips the pre-push hook", "git.push-remote")
@@ -624,7 +493,7 @@ def check_subcommand(
             "git.hookless-commit",
         )
     elif sub and sub not in GIT_COMMON | {"difftool", "filter-branch"}:
-        check_alias(sub, args, gcwd, ctx, defs)
+        check_alias(sub, args, gcwd, ctx, defs, run_git, deeper, walk, check_git)
 
 
 def in_worktree(cwd: str) -> bool:
@@ -671,9 +540,9 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
 def check_add(args: list[str], cwd: str, ctx: dict) -> None:
     flags, specs = add_words(args)
     for s in specs:
-        if "$" in s or "`" in s:
+        if runtime(s) >= 0 or "$" in s or "`" in s:
             raise Block(
-                f"git add path '{s}' uses shell expansion",
+                f"git add path '{s}' is known only at run time",
                 "git.add-expansion",
             )
     if "--pathspec-from-file" in flags:
@@ -816,51 +685,17 @@ def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
 
 
 def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
-    mode, opts, positional = config_args(args)
-    if opts & CONFIG_READS:
-        return
-    if "edit" in opts:
+    global_write, setting = read_config(args, PROTECTED_BRANCHES, Block, cwd)
+    if global_write:
         raise Block(
-            "git config --edit can change any setting",
-            "git.config-indirect",
-            step="use git config <key> <value> for the one setting instead of "
-            "the editor.",
-        )
-    if "rename-section" in opts and not all(
-        p.lower().startswith("branch.") for p in positional
-    ):
-        raise Block(
-            "renaming this section can turn one setting into another",
-            "git.config-indirect",
-        )
-    if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
-        return
-    if any(p.lower() == "core.hookspath" for p in positional):
-        raise Block(
-            "changing core.hooksPath bypasses the git hooks",
-            "git.config-hookspath",
-        )
-    if opts & {"global", "system"}:
-        raise Block(
-            "git config --global/--system writes are not allowed",
+            "writes to the global or system git config are not allowed",
             "git.config-global",
         )
-    if len(positional) < 2 or opts & {"unset", "unset-all", "remove-section"}:
-        return
-    key, value = positional[0].lower(), positional[1]
-    if key.startswith("alias."):
-        if re.search(r"[$`]", key):
-            raise Block(
-                "a git alias named at run time cannot be checked",
-                "parse.unparsable",
-                step="write the name of the alias out literally.",
-            )
-        ctx["defs"][key[6:].removesuffix(".command")] = value  # for a later use
-        check_alias_def(value, cwd, ctx)
-    elif key.startswith(("include.", "includeif.")):
-        raise Block("a git include cannot be checked", "git.config-indirect")
-    elif CONFIG_COMMAND.fullmatch(key):
-        check_value(value, cwd, ctx)
+    if setting:
+        key, value = setting
+        if key.startswith("alias."):  # for a later use
+            ctx["defs"][key[6:].removesuffix(".command")] = value
+        check_config_value(key, value, cwd, ctx)
 
 
 REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -869,6 +704,7 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 def check_push(args: list[str], cwd: str) -> None:
     positional: list[str] = []
     remote = None
+    delete = False
     i = 0
     while i < len(args):
         a = args[i]
@@ -888,7 +724,9 @@ def check_push(args: list[str], cwd: str) -> None:
                 i += 1
             if name == "repo":
                 remote = val
+            delete = delete or name == "delete"
         elif a.startswith("-") and len(a) > 1:
+            delete = delete or "d" in a.partition("o")[0]
             if a.find("o") == len(a) - 1:  # -o takes the next word
                 i += 1
         else:
@@ -918,6 +756,12 @@ def check_push(args: list[str], cwd: str) -> None:
             dst = out.strip()
         if dst.startswith(("refs/heads/", "heads/")):
             dst = dst.split("heads/", 1)[1]
+        if dst in PROTECTED_BRANCHES and (delete or spec.lstrip("+")[:1] == ":"):
+            raise Block(
+                f"deleting {dst} on the remote is not allowed",
+                "git.push-protected",
+                step="ask the user to delete it, or name another branch.",
+            )
         if dst in PROTECTED_BRANCHES:
             raise Block(
                 f"direct push to {dst} is not allowed",
@@ -1171,7 +1015,7 @@ def check_git_runs(value: str, cwd: str, ctx: dict, gitrun: bool) -> None:
     """The value of a variable such as GIT_EDITOR, which git runs, is checked
     as core.editor is. On a line without git, one it cannot read is left."""
     try:
-        check_value(value, cwd, ctx)
+        check_value(value, cwd, ctx, deeper, walk)
     except (Block, ParseError) as exc:
         if gitrun or getattr(exc, "rule", "parse.unparsable") != "parse.unparsable":
             raise
@@ -1315,7 +1159,12 @@ def utf8_io() -> None:
 
 def main() -> int:
     if sys.argv[1:] in (["pre-commit"], ["pre-merge-commit"]):
-        return pre_commit(sys.argv[1])
+        hook = sys.argv[1]
+        if not LOAD_ERROR:
+            return pre_commit(hook)
+        record("error", "internal.crash", f"cannot load {LOAD_ERROR}", hook=hook)
+        say(f"{hook}: bash-guard cannot load {LOAD_ERROR} [internal.crash]")
+        return 2
     utf8_io()
     groups = set(sys.argv[1:]) & ALL_GROUPS or ALL_GROUPS
     cmd = ""
@@ -1329,6 +1178,11 @@ def main() -> int:
             "BLOCKED: bash-guard got invalid hook input [input.invalid]\n"
             f"Next: {CHECK_STEP}"
         )
+        return 2
+    if LOAD_ERROR:
+        reason = f"bash-guard cannot load {LOAD_ERROR}"
+        record("error", "internal.crash", reason, data)
+        say(f"BLOCKED: {reason} [internal.crash]\nNext: {CHECK_STEP}")
         return 2
     try:
         tool_input = data.get("tool_input")

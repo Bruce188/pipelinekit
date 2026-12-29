@@ -343,7 +343,7 @@ def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
     names = ("filesize.py", "kitlog.py", "bash-guard.py", "shellwords.py")
-    for name in (*names, "shellrun.py"):
+    for name in (*names, "shellrun.py", "gitconfigguard.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     repo = make_repo(tmp_path, kit / "git-hooks")

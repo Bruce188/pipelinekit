@@ -33,6 +33,7 @@ HELPERS = (
     "filesize.py",
     "shellwords.py",
     "shellrun.py",
+    "gitconfigguard.py",
     "waitloop.py",
     "openwork.py",
     "pr_merge_guard.py",
@@ -52,6 +53,10 @@ HELPER_LOSS = {
         "and commits and merges are not checked against the never-stage list"
     ),
     "shellrun.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "gitconfigguard.py": (
         "bash-guard.py cannot start, so the commands it checks are refused, "
         "and commits and merges are not checked against the never-stage list"
     ),

@@ -12,6 +12,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -99,7 +100,7 @@ def copied_kit(tmp_path: Path) -> Path:
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
     names = ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py")
-    for name in (*names, "shellrun.py"):
+    for name in (*names, "shellrun.py", "gitconfigguard.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -244,6 +245,31 @@ def test_the_next_line_unstages_a_path_with_control_characters(repo):
     assert repo.git("diff", "--cached", "--name-only").stdout == ""
 
 
+def test_a_path_with_direction_marks_is_shown_escaped(repo):
+    repo.write("a\u202eb\x9bc.pem")
+    repo.add("-A")
+    p = repo.commit()
+    assert p.returncode != 0
+    assert "\u202e" not in p.stderr and "\x9b" not in p.stderr
+    name = r"a\xe2\x80\xaeb\xc2\x9bc.pem"
+    assert f"  {name} (pattern " in p.stderr
+    step = p.stderr.split("Next: ")[1].split(", then commit")[0]
+    assert step.endswith(f"$'{name}'")
+    subprocess.run(["bash", "-c", step], cwd=repo.root, env=repo.env, check=True)
+    assert repo.git("diff", "--cached", "--name-only").stdout == ""
+
+
+def test_the_guard_escapes_what_the_event_log_takes_out():
+    sys.path.insert(0, str(HOOKS))
+    import kitlog
+    import shellrun
+
+    assert shellrun.CONTROL.pattern + "+" == kitlog.CONTROL.pattern
+    assert shellrun.shown("a\u202e\x9b\x1b\ud800b") == (
+        r"a\xe2\x80\xae\xc2\x9b\x1b\xed\xa0\x80b"
+    )
+
+
 def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = copied_kit(tmp_path)
     shutil.copytree(KIT / "config", kit / "config")
@@ -377,6 +403,29 @@ def test_a_named_pipe_as_list_warns_without_waiting(tmp_path):
     assert p.returncode == 0, p.stderr
     assert "is not a regular file" in p.stderr
     assert "[pre-commit.never-stage-failed]" in p.stderr
+
+
+@pytest.mark.parametrize("name", ["shellrun.py", "gitconfigguard.py"])
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])
+def test_a_missing_helper_warns_and_lets_the_commit_through(tmp_path, hook, name):
+    kit = copied_kit(tmp_path)
+    shutil.copytree(KIT / "config", kit / "config")
+    repo = make_repo(tmp_path, kit)
+    if hook == "pre-merge-commit":
+        branch_with(repo, ".env")
+        (kit / "hooks" / name).unlink()
+        p = merge(repo)
+    else:
+        repo.write(".env")
+        repo.add(".env")
+        (kit / "hooks" / name).unlink()
+        p = repo.commit()
+    assert p.returncode == 0, p.stderr
+    assert f"{hook}: bash-guard cannot load {name} [internal.crash]" in p.stderr
+    assert "[pre-commit.never-stage-failed]" in p.stderr
+    assert "Traceback" not in p.stderr
+    events = [(e["hook"], e["rule"]) for e in repo.events()]
+    assert events.count((hook, "internal.crash")) == 1
 
 
 def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
