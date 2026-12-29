@@ -153,8 +153,21 @@ def ordinary_paragraph(md, body):
     tokens = md.parse(body)
     if len(lines) > 1 and lines[-2].strip():
         return False
-    quoted = 0
+    quoted = items = 0
     for token in tokens:
+        if token.tag == "li":
+            items += token.nesting
+        # A complete tag at column zero inside a lazy list paragraph
+        # starts a new top-level HTML block in cmark-gfm. Reparse from
+        # that boundary to check indentation under both readings.
+        if items and token.type == "paragraph_open":
+            start, end = token.map
+            for i in range(start + 1, end):
+                if (
+                    lines[i].startswith("<")
+                    and md.parse(lines[i])[0].type == "html_block"
+                ) and not ordinary_paragraph(md, "\n".join(lines[i:])):
+                    return False
         if token.tag == "blockquote":
             quoted += token.nesting
         if token.type == "paragraph_open" and token.map[0] == len(lines) - 1:
@@ -199,3 +212,70 @@ def test_merge_window(doc):
 @pytest.mark.parametrize("suffix", ["---", "==="])
 def test_dedented_underline(suffix):
     check(f"- {LABEL}\n{suffix}", True)
+
+
+def test_disputed_html_after_lazy_quote():
+    check(f"> q\n    - deep\n<br>\n<!X\n\n{LABEL}\n>", False)
+
+
+def test_empty_item_blank():
+    check(f"- \n  \n\n    {LABEL}", False)
+    check(f"- > *\n\n    code\n<br>\n```\n\n{LABEL}", False)
+
+
+def test_complete_tag_can_end_a_list():
+    check(f"1. item\n</pre>\n\n\t{LABEL}", False, "indented code")
+
+
+def test_random_hidden_keywords():
+    """Optional differential check, with no runtime parser dependencies."""
+    from ship_links import closed_by, partial_issues
+
+    md = pytest.importorskip("markdown_it").MarkdownIt("commonmark")
+    render = pytest.importorskip("cmarkgfm").markdown_to_html
+    rng = random.Random(522)
+    prefixes = ["", "  ", "\t", "    ", "- ", "> ", "- > "]
+    fragments = [
+        "text",
+        "- item",
+        "2. more",
+        ">",
+        "> q",
+        "# Note",
+        "---",
+        "===",
+        "~~~",
+        "```sh",
+        "<br>",
+        "<div>",
+        "<!--",
+        "-->",
+        "<!X",
+        "",
+        "    code",
+    ]
+    for _ in range(5000):
+        lines = [
+            rng.choice(prefixes) + rng.choice(fragments)
+            for _ in range(rng.randrange(1, 9))
+        ]
+        if rng.randrange(2):
+            lines.append("")
+        lines.append(rng.choice(prefixes) + LABEL)
+        body = "\n".join(lines)
+        html, seen, _ = render(body).partition(LABEL)
+        # cmark-gfm omits raw HTML by default. markdown-it exposes leaf
+        # blocks and quote source ranges directly.
+        hidden = not seen or any(
+            html.count(f"<{tag}>") > html.count(f"</{tag}>")
+            for tag in ("blockquote", "pre")
+        )
+        for token in md.parse(body):
+            if token.type in ("code_block", "fence", "html_block"):
+                hidden |= LABEL in token.content
+            if token.type == "blockquote_open":
+                hidden |= token.map[1] == len(lines)
+        if hidden:
+            check(body, False)
+            assert not partial_issues(body.replace(LABEL, "Part of #1")), body
+            assert not closed_by(body.replace(LABEL, "Closes #1")), body
