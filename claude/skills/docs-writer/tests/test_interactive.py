@@ -388,7 +388,7 @@ class ReactionClock:
             "() => ({now: performance.now.bind(performance), Date})"
         )
         page.clock.install(time=0)
-        self.now = page.evaluate_handle("() => Date.now.bind(Date)")
+        page.evaluate("window.widgetTime = Date.now.bind(Date); void 0")
         page.evaluate(
             "native => { performance.now = native.now; window.Date = native.Date; }",
             native,
@@ -397,7 +397,9 @@ class ReactionClock:
     def __enter__(self):
         # pause_at takes epoch seconds. Jump forward before the user action,
         # never between dispatch and the assertion.
-        self.page.clock.pause_at(self.now.evaluate("now => now()") / 1000 + 60)
+        self.page.clock.pause_at(
+            self.page.evaluate("(window.widgetTime || Date.now)()") / 1000 + 60
+        )
         return self
 
     def __exit__(self, *exc):
@@ -497,21 +499,22 @@ def check_quiz(page, settle):
     q = page.locator(".pkit-chooser")
     assert q.locator(".pkit-cq-title").inner_text() == "Which target fits?"
     assert "1 of 2" in q.locator("[data-cq-progress]").inner_text()
-    q.locator(".pkit-cq-option", has_text="Spiky").click()
-    assert "2 of 2" in q.locator("[data-cq-progress]").inner_text()
-    q.locator('[data-act="back"]').click()
-    assert "1 of 2" in q.locator("[data-cq-progress]").inner_text()
-    q.locator(".pkit-cq-option", has_text="Spiky").click()
-    q.locator(".pkit-cq-option", has_text="No").click()
-    assert "Functions" in q.locator(".pkit-cq-r-pick").inner_text()
-    assert "traffic=spiky" in q.locator(".pkit-cq-trail").inner_text()
-    q.locator('[data-act="restart"]').click()
-    q.locator(".pkit-cq-option", has_text="Steady").click()
-    q.locator(".pkit-cq-option", has_text="No").click()
-    settle(
-        "() => document.querySelector('.pkit-cq-r-pick')"
-        ".innerText.includes('Virtual machine')"
-    )
+    fallback = """() => document.querySelector('.pkit-cq-r-pick')
+        ?.innerText.includes('Virtual machine')"""
+    with ReactionClock(page) as clock:
+        q.locator(".pkit-cq-option", has_text="Spiky").click()
+        assert "2 of 2" in q.locator("[data-cq-progress]").inner_text()
+        q.locator('[data-act="back"]').click()
+        assert "1 of 2" in q.locator("[data-cq-progress]").inner_text()
+        q.locator(".pkit-cq-option", has_text="Spiky").click()
+        q.locator(".pkit-cq-option", has_text="No").click()
+        assert "Functions" in q.locator(".pkit-cq-r-pick").inner_text()
+        assert "traffic=spiky" in q.locator(".pkit-cq-trail").inner_text()
+        q.locator('[data-act="restart"]').click()
+        q.locator(".pkit-cq-option", has_text="Steady").click()
+        q.locator(".pkit-cq-option", has_text="No").click()
+        clock.expect(fallback)
+    settle(fallback)
 
 
 def wait_for_stable(page, errors, condition, arg=None, *, ms=220, watch=None):
@@ -816,17 +819,30 @@ def check_theme(page, settle):
         && getComputedStyle(document.body).backgroundColor === color
     """
     assert page.locator("#theme-label").inner_text() == "Auto"
-    page.locator("#theme-toggle").click()
-    settle(theme, {"mode": "light", "label": "Light", "color": "rgb(255, 255, 255)"})
-    page.locator("#theme-toggle").click()
+    clock = ReactionClock(page)
+    selected = """({mode, label}) =>
+        document.documentElement.dataset.theme === mode
+        && document.querySelector('#theme-label').textContent === label"""
+    light = {"mode": "light", "label": "Light", "color": "rgb(255, 255, 255)"}
     dark = {"mode": "dark", "label": "Dark", "color": "rgb(11, 15, 26)"}
-    settle(theme, dark, ms=300)
-    page.reload()
+    for state in (light, dark):
+        with clock:
+            page.locator("#theme-toggle").click()
+            clock.expect(selected, state)
+            # CSS runs on Chromium's timeline. Bound the requested transition,
+            # then allow real frames to paint the final color under load.
+            clock.expect("""() => document.body.getAnimations().every(a =>
+                a.transitionProperty !== 'background-color'
+                || a.effect.getComputedTiming().endTime <= 300)""")
+        settle(theme, state, ms=300)
+    with clock:
+        page.reload()
+        clock.expect(selected, dark)
     settle(theme, dark)
-    page.locator("#theme-toggle").click()
-    assert page.locator("#theme-label").inner_text() == "Auto"
-    settle("""() => document.documentElement.dataset.theme === undefined
-        && document.querySelector('#theme-label').textContent === 'Auto'""")
+    with clock:
+        page.locator("#theme-toggle").click()
+        clock.expect(selected, {"label": "Auto"})
+    settle(selected, {"label": "Auto"})
 
 
 def check_copy_code(page, settle):
