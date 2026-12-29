@@ -168,7 +168,8 @@ COVERAGE_MARKER = re.compile(r"(?<!\w)(?:__)?covers(?:\*\*|__)?\s*:", re.I)
 
 MOVE = (
     "Move the declaration to its own line between blank lines at the left margin, "
-    "outside quotes, headings, tables, code, HTML, footnotes and link definitions."
+    "outside quotes, headings, tables, code, HTML, footnotes and link definitions. "
+    "Remove any hidden copies."
 )
 HIDDEN = "Remove the line or close the comment or HTML element opened above it."
 PLAIN_NAME = (
