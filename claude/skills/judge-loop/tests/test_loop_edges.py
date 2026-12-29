@@ -251,7 +251,7 @@ def test_a_ten_with_an_unmarked_improvement_is_no_score(sb):
     text = " ".join(loop.SCHEMA_TEXT.split())
     assert "without the mark it counts as needed" not in text
     assert (
-        "A 10 is refused for a read that is not full, a blocking item or an "
+        "A 10 is refused for a blocking item or an "
         'improvement that is not marked "needed_for_10": false.'
     ) in text
     sb.start_build()
