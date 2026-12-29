@@ -52,7 +52,7 @@ try:
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge
+    from ship_links import after_merge, clear_links_cache
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -499,6 +499,9 @@ def finish(args, repo, pr, head_due=False):
     again = base_gate(repo, pr)
     if again["state"] == "pass" and head_due:
         again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
+    if again["state"] == "pass":
+        clear_links_cache(repo)
+        again = tested_gate(repo, repo.head, pr, base)
     if again["state"] != "pass":
         for hint in again["hints"]:
             print(f"  {hint}")
@@ -540,8 +543,10 @@ def cmd_merge(args, repo):
             # draft whose jobs were all skipped, finish checks the head's run.
             base = pr.get("baseRefName") or ""
             head = (pr.get("headRefName") or "", pr.get("headRefOid") or "")
+            clear_links_cache(repo)
             fresh = (
                 base_gate(repo, pr),
+                tested_gate(repo, repo.head, pr, base),
                 green_gate(repo, base, *(() if ci.get("coming") else head)),
             )
             by_name = {g["gate"]: g for g in fresh}
