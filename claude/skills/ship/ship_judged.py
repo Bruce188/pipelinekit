@@ -926,15 +926,15 @@ def record_problem_at(repo, root, name):
 
 
 def retarget_problem(repo, below, judged_sha, base, head):
-    """Compare the top PR alone, excluding work merged into the release."""
+    """Compare one PR alone, excluding work merged into its base."""
     if not isinstance(below, str) or not COMMIT.fullmatch(below):
-        return "the judged round has no valid commit below the top pull request"
+        return "the judged round has no valid commit below the pull request"
     ref = f"refs/remotes/{repo.remote}/{base}"
     rc, common, _ = repo.try_git("merge-base", "--all", judged_sha, ref)
     if rc:
-        return "git cannot compare the judged stack with the release branch"
+        return "git cannot compare the judged stack with the base branch"
     if common != below:
-        return "the release does not share the judged base of the top pull request"
+        return "the base branch does not share the judged base of the pull request"
     # Keep raw path bytes, modes and full object IDs, including submodules.
     changes = []
     for start, end in ((below, judged_sha), (ref, head)):
@@ -1048,14 +1048,14 @@ def judged_gate(repo, head, base, pr_number=None, stack_record=None):
             and last.get("commit") == heads.get(str(numbers[-1])) == st["commit"]
         ):
             return judged("fail", f"inconsistent stack judge record ({record})")
-        if pr_number != numbers[-1]:
+        index = numbers.index(pr_number)
+        lower = index < len(numbers) - 1
+        if lower:
             st = {**st, "commit": heads[str(pr_number)]}
-        elif why and RELEASE_LINE.match(base.lower()):
-            below = (
-                heads.get(str(numbers[-2]))
-                if len(numbers) > 1
-                else last.get("base_sha")
-            )
+        if (lower and head != st["commit"] and not why) or (
+            why and RELEASE_LINE.match(base.lower())
+        ):
+            below = heads[str(numbers[index - 1])] if index else last.get("base_sha")
             why = retarget_problem(repo, below, st["commit"], base, head)
         if root != repo.root:
             folder = (root / folder).as_posix()

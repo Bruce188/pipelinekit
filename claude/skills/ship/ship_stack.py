@@ -233,14 +233,7 @@ def stack_gate(repo, pr, gate):
     if not found:
         return gate(NAME, "pass", "not in a judged stack"), None
     result = member_gate(repo, pr, gate, states, *found)
-    if result["state"] != "pass":
-        return result, None
-    st = found[1]
-    top = st["stack"]["prs"][-1]["pr"] == number
-    judged = st["rounds"][-1]["heads"][str(number)]
-    # A lower branch that only took in its base passes this gate, but the
-    # stack's record stands for the exact head it judged and no other.
-    return result, found if top or judged == pr.get("headRefOid") else None
+    return result, found if result["state"] == "pass" else None
 
 
 def member_gate(repo, pr, gate, states, path, st):
