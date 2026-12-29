@@ -457,37 +457,40 @@ def check_slider(page, settle):
     rng = root.locator(".pkit-bas__range")
     assert rng.input_value() == "50" and "50%" in clip()
     # Keyboard
-    rng.focus()
-    for _ in range(5):
-        page.keyboard.press("ArrowRight")
-    assert rng.input_value() == "55", rng.input_value()
-    page.wait_for_function(
-        "getComputedStyle(document.querySelector('.pkit-bas__layer--after')).clipPath.includes('45%')"
-    )
-    # Drag the range thumb
-    box = rng.bounding_box()
-    y = box["y"] + box["height"] / 2
-    page.mouse.move(box["x"] + box["width"] * 0.55, y)
-    page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] * 0.85, y, steps=5)
-    page.mouse.up()
-    assert int(rng.input_value()) >= 80, f"thumb drag: value {rng.input_value()}"
-    # Drag the handle on the picture itself
-    vp = root.locator(".pkit-bas__viewport").bounding_box()
-    hy = vp["y"] + vp["height"] / 2
-    page.mouse.move(vp["x"] + vp["width"] * 0.85, hy)
-    page.mouse.down()
-    page.mouse.move(vp["x"] + vp["width"] * 0.2, hy, steps=5)
-    page.mouse.up()
-    v = int(rng.input_value())
-    assert 15 <= v <= 25, (
-        f"dragging the handle in the picture did not move the slider (value {v})"
-    )
-    settle(
-        """v => document.querySelector('.pkit-bas__range').value === v
-        && document.querySelector('.pkit-bas__handle').style.left === v + '%'""",
-        str(v),
-    )
+    aligned = """v => document.querySelector('.pkit-bas__range').value === v
+        && document.querySelector('.pkit-bas__handle').style.left === v + '%'"""
+    with ReactionClock(page) as clock:
+        rng.focus()
+        for _ in range(5):
+            page.keyboard.press("ArrowRight")
+        assert rng.input_value() == "55", rng.input_value()
+        clock.expect(
+            "getComputedStyle(document.querySelector('.pkit-bas__layer--after')).clipPath"
+            ".includes('45%')",
+            budget=5000,
+            step=100,
+        )
+        # Drag the range thumb
+        box = rng.bounding_box()
+        y = box["y"] + box["height"] / 2
+        page.mouse.move(box["x"] + box["width"] * 0.55, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * 0.85, y, steps=5)
+        page.mouse.up()
+        assert int(rng.input_value()) >= 80, f"thumb drag: value {rng.input_value()}"
+        # Drag the handle on the picture itself
+        vp = root.locator(".pkit-bas__viewport").bounding_box()
+        hy = vp["y"] + vp["height"] / 2
+        page.mouse.move(vp["x"] + vp["width"] * 0.85, hy)
+        page.mouse.down()
+        page.mouse.move(vp["x"] + vp["width"] * 0.2, hy, steps=5)
+        page.mouse.up()
+        v = int(rng.input_value())
+        assert 15 <= v <= 25, (
+            f"dragging the handle in the picture did not move the slider (value {v})"
+        )
+        clock.expect(aligned, str(v))
+    settle(aligned, str(v))
 
 
 def check_quiz(page, settle):
