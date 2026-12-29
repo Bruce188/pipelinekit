@@ -106,7 +106,7 @@ def test_a_flagged_folder_keeps_your_own_hooks(box):
     script += f"os.chmod({str(hooks)!r}, 0)\n"
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert code == 5 and "still active" in out, out
-    assert "open the folder and read them" in out
+    assert "chmod u+rwx" in out
     hooks.chmod(0o755)
     assert run(box, "status")[0] == 5
     assert os.access(hooks / "pre-push", os.X_OK)

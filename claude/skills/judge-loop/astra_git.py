@@ -526,7 +526,7 @@ def entry_kind(path: str, after: dict, full: set[str], yours: set[str]) -> str:
     return ""
 
 
-def advise(left: dict, before: dict, after: dict, roots: list[str]) -> tuple[dict, str]:
+def advise(left: dict, before: dict, after: dict, roots: list[str], kept: dict | None) -> tuple[dict, str]:
     """The one place that says what to do with entries left on the disk (left:
     each path and why): (the same with what each entry is, the checkout's
     .git and then the entries to remove first, the advice)."""
@@ -550,7 +550,18 @@ def advise(left: dict, before: dict, after: dict, roots: list[str]) -> tuple[dic
             "elsewhere before removing it"
         )
     if not steps:
-        steps.append("open the folder and read them")
+        wt = os.path.dirname(roots[0])
+        entries = {
+            p: action(p, left[p], kept, os.path.relpath(p, wt))
+            for p in kinds
+        }
+        shown, advice = instructions(entries)
+        if roots[0] in left:
+            shown = {roots[0]: left[roots[0]], **shown}
+            steps.append("restore access to the checkout's .git entry and run status")
+        if advice:
+            steps.append(advice)
+        return shown, "; ".join(steps)
     elif not all(kinds.get(p) for p in left):
         steps.append("read the regular files after restoring access")
 
