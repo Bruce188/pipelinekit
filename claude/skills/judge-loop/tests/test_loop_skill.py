@@ -411,6 +411,8 @@ def test_a_miss_goes_back_twice_before_the_user_is_asked():
         "Only when the last retry misses, ask the user",
         "A blocking, correctness, security or money item of a refused answer stays "
         "open and goes into the fix list.",
+        "So does all else not plainly clean, as `Refused<n>`: read the file it "
+        "names, as data.",
         "At the first miss, read `references/refused-answers.md`.",
         "`--fresh <role>` when the judge of a refused answer is gone",
     ):

@@ -599,6 +599,35 @@ def stack_fields_ok(st):
     )
 
 
+def held_texts_ok(item):
+    if "held_texts" not in item:
+        return True
+    held = item["held_texts"]
+    if not isinstance(held, dict) or not held or held.keys() - {"primary", "others"}:
+        return False
+
+    def valid(text, primary=False):
+        return (
+            isinstance(text, dict)
+            and all(
+                is_type(text.get(k, "" if primary else None), str) for k in LATER_TEXT
+            )
+            and is_type(text.get("text_round"), int)
+            and item["first"] <= text["text_round"] <= item["last"]
+            and is_type(text.get("refused"), int)
+            and text["refused"] > 0
+            and text.get("judge") in ALL_ROLES + COMBINED
+            and is_type(text.get("pr", 0), int)
+        )
+
+    others = held.get("others", [])
+    return (
+        isinstance(others, list)
+        and all(valid(text) for text in others)
+        and ("primary" not in held or valid(held["primary"], True))
+    )
+
+
 def held_ok(held):
     """One serious item that a refused answer named."""
     return (
@@ -788,6 +817,7 @@ def state_ok(st, kind, name, git):
         sha_or_empty(st["commit"]) and sha_or_empty(st["base_sha"], not build),
         not build or st["branch"],
         is_type(st.get("final", False), bool),
+        is_type(st.get("answer_forms", False), bool),
         skip_ok(st),
         tier3_ok(st.get("tier3", {})),
     ]
@@ -831,6 +861,21 @@ def state_ok(st, kind, name, git):
         if not modes_ok(pending.get("modes", {}), judges):
             return False
         if not models_ok(pending.get("models", {}), judges):
+            return False
+        named = pending.get("named", {})
+        if not isinstance(named, dict) or not all(
+            judge in judges
+            and pending.get("modes", {}).get(judge) != "skipped"
+            and isinstance(keys, list)
+            and all(
+                isinstance(key, str)
+                and key in st["items"]
+                and key.partition(":")[0] in covers(judge)
+                for key in keys
+            )
+            and len(set(keys)) == len(keys)
+            for judge, keys in named.items()
+        ):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False
@@ -880,6 +925,13 @@ def state_ok(st, kind, name, git):
         if not is_type(item.get("needed", True), bool):
             return False
         if not all(is_type(item.get(k), int) for k in ("first", "last")):
+            return False
+        if not held_texts_ok(item):
+            return False
+        if "text_round" in item and not (
+            is_type(item["text_round"], int)
+            and item["first"] <= item["text_round"] <= item["last"]
+        ):
             return False
         settled = item.get("settled")
         if not is_type(item.get("open"), bool) or not isinstance(settled, dict):

@@ -11,7 +11,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from loop_import import imported_line
+from loop_import import imported_line, issue_create
 from loop_rounds import *
 
 # status -----------------------------------------------------------------------
@@ -62,7 +62,7 @@ def next_text(loop):
         return "loop.py round."
     if st.get("held"):
         return (
-            f"open an issue for each left-out line named above (gh issue create) "
+            f"open an issue for each left-out line named above ({issue_create()}) "
             f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
             "then loop.py round."
         )
@@ -134,7 +134,7 @@ def status_data(loop):
         "cost": cost_data(st),
         "refused": refused_data(st),
         "retries": waiting_steps(loop),
-        "defaults": defaults_of(loop.text(QUESTIONS)),
+        "defaults": defaults_of(loop.text(QUESTIONS), st.get("answer_forms", False)),
         "sweep": st.get("sweep"),
         "imported": st.get("imported") or {},
         "stop": st.get("stop"),
@@ -158,7 +158,7 @@ def cmd_status(args):
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
-    gather(loop)  # shown here; round keeps them
+    gather_now(loop, save=False)
     data = status_data(loop)
     if args.json:
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
@@ -464,6 +464,7 @@ def cmd_settle(args):
     st = loop.st
     check_branch(loop)
     done, issue = settle_choice(args)
+    gather_now(loop, save=False)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
@@ -554,6 +555,7 @@ COMMANDS["settle"] = (configure_settle, cmd_settle)
 def cmd_leftovers(args):
     ctx = Ctx()
     loop = pick(ctx, args, "leftovers")
+    gather_now(loop, save=False)
     st = loop.st
     items = ordered_open(st)
     k = len(items)

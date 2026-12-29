@@ -13,7 +13,8 @@
    either, read their `SKILL.md` under `~/.claude/skills/` and follow it.
 3. `gh pr` and `gh issue` do not work there. The helpers read the same facts
    with `gh api` by themselves; `loop.py leftovers --file` opens its issues that
-   way too. Do it yourself with `gh api` where a step names `gh issue edit`.
+   way too. Hints for creating issues and reading pull requests use `gh api`.
+   Use `gh api` yourself where a step names `gh issue edit`.
 
 ## The loop
 
@@ -33,6 +34,8 @@ head: `python3 ~/.claude/skills/ship/ship.py export`. On the machine that
 merges, with the branch checked out and up to date: `ship.py import`, then
 `loop.py status` (the same rounds, scores, models and tokens, and an `Imported:`
 line) and `ship.py merge`.
+Write findings without coded characters such as `\u0069`, `%69` or `&lt;`: a line
+that holds one is not sent. A code with an empty line in it is not recognised.
 
 The judges' answers stay where they were written, and a new round needs them. So
 the user can answer an imported loop (`accept`, `settle`, `leftovers --file`,

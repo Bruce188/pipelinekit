@@ -41,7 +41,7 @@ It checks [every gate](shipping.html#the-merge-gates) it checks on your computer
 
 **Two sessions, one base.** The base is read once more right before the merge. When it moved since the gates were read, every gate is checked again; mostly the branch is then behind, and the merge stops until the base is merged in and the test ran again. GitHub's REST API cannot tie a merge to a commit of the base, so a gap of about a second is left between that read and the merge. The helper reads afterwards what the merge was made on. When something came in between, the last line says that the two were not tested together, and the exit code is 1: the merge stands, so read CI on the base before anything else merges. Only GitHub can close the gap: with the branch rule "Require branches to be up to date before merging" it refuses the second merge.
 
-**A session that may not merge** ends on one line, `Not merged: this session may not merge #N: <reason>`, and changes nothing else: no label, no comment, no switch of branch. A draft it had marked ready is a draft again. [Send the records](#send-the-records-and-merge) and merge on a machine that may.
+**A session that may not merge** ends on one line, `Not merged: this session may not merge #N: <reason>`, and changes nothing else: no label, no comment, no switch of branch. If GitHub refuses permission to take the lock or merge, the helper restores a draft it marked ready and reports if that failed. [Send the records](#send-the-records-and-merge) and merge on a machine that may.
 
 **What stays with you** is the same as on your computer: releases, `Release files:` and `Release branches:`, `Merges: ask first`, required reviews, protected branches and pull requests somebody else opened. Three things are stricter here:
 
@@ -50,6 +50,36 @@ It checks [every gate](shipping.html#the-merge-gates) it checks on your computer
 - An issue linked by hand in the sidebar of a pull request stops the merge: the REST API does not say which issue it is. Name it in the body instead.
 
 One thing the cloud cannot see: a `Merges: ask first` that is only in the `~/.claude/CLAUDE.md` or `CLAUDE.local.md` on your computer. Put the line in the project's `CLAUDE.md`, or set `PIPELINEKIT_MERGE=ask` in the variables of the cloud environment.
+
+In cloud mode the final CI check accepts an empty result when no workflow applies or you passed `--allow-no-checks`. A missing required check, a check that disappeared, or an incomplete GitHub response still stops the merge.
+
+## Merge locks
+
+Cloud sessions take turns merging into each base branch. The remote ref
+`refs/ship-locks/<base>` records the phase and pull request number in its
+latest commit. Percent-encode the base as one component. For example,
+`release/x` uses `refs/ship-locks/release%2Fx`. **Never delete a lock by hand during a merge.** An old ref
+can be normal. Check its latest commit message.
+
+- `idle` stays in place so a delayed session cannot reuse an earlier lock.
+- `checking` expires after 600 seconds. Wait for the remaining time shown by
+  the helper and run `ship.py merge` again. It can take over an expired check.
+- `merging` records the tested head. If GitHub confirms the pull request
+  merged into this base and its merge commit is on the base, another session
+  can take over immediately. This also covers a newer head merged elsewhere
+  into the same base.
+- If the pull request is open, closed without merging, or moved to another
+  base (even if merged there), wait until the `merging` lock is 600 seconds
+  old. Run `ship.py merge` again after the wait shown by the helper.
+
+An unreadable, missing or inconsistent answer keeps the lock in place.
+Ask a maintainer to check access to the pull request and verify the base
+history. If the pull request is permanently unavailable, stop all merging
+sessions, wait for outstanding requests to finish and confirm the lock has
+expired. A maintainer can then advance the unchanged lock tip by fast-forward
+to a child commit with the same tree and message
+`ship idle <PR number> <Unix seconds> <32 fresh lowercase hex digits>`.
+If the tip changes, stop and inspect the new owner.
 
 ## Send the records and merge
 
@@ -100,7 +130,25 @@ An imported record proves as much as a local one: for this commit, the judge loo
 
 ## What stays private
 
-Before a record leaves, home folders, temporary and mounted folders, e-mail addresses, tokens and the login and host name of the machine are replaced by short marks, and the export stops if one is left. The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.
+The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.
+
+The export does not send a line that holds a coded character, whatever the line says. It writes `[withheld]` in its place, or up to three asterisks for a line of fewer than ten characters. A coded character is one of these:
+
+- A backslash code with digits or braces: `\x69`, `\u0069` (also with more than one `u`), `\u{69}`, `\N{...}`, `\o{151}`, octal `\151` or CSS `\69`. The PowerShell form, a backtick with `u{69}`, counts too.
+- A CSS code that starts with a letter, such as `\eb` or `\ff0d`, when it stands for a character that names, hosts or paths are made of: a Latin letter, a digit, a hyphen, an invisible character or one of `. _ @ / \`. It stays when it is only the start of hidden text, such as `\b` before a login.
+- A percent code: `%69` or `%u0069`.
+- An HTML entity, by number or by name, with or without its semicolon: `&#105;`, `&#x69;`, `&period;` or `&lt`.
+- Characters that together are the bytes of one UTF-8 character, such as `Ã«`.
+
+When a code is cut over two or more lines, all of them are left out, unless an empty line lies between its parts. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
+
+In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. A final scan stops the export and names the file and field if private text remains.
+
+The rule does not find private text in base64, hex dumps, lists of character codes, quoted-printable text (`=69`), `U+0069` notation or look-alike letters. Do not put such text in a record.
+
+Ordinary text and clear API routes such as `GET "/home/a/b"`, `/api/home/x/y` and `/v1/Users/42/home` stay unchanged. When a route could also be a home folder, privacy comes first. For example, the export hides the home prefix in a bare `/home/quux/report` and hides a known local login even inside a route.
+
+The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.
 
 ## The full test run
 

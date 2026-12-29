@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,11 @@ METHODS = {
 }
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FAILING = {"FAILURE", "ERROR"}
+
+
+def gh_name(command):
+    """Report the interface actually used when a GitHub command failed."""
+    return "gh api" if ship_rest.rest_only() else f"gh {command}"
 
 
 def wordset(text):
@@ -496,7 +502,7 @@ class Repo:
 
     def gh_json(self, *args):
         rc, out, err = self.gh(*args)
-        what = "gh " + " ".join(args[:2])
+        what = gh_name(" ".join(args[:2]))
         if rc:
             raise ToolError(f"{what}: {said(err or out, rc)}")
         try:
@@ -513,13 +519,13 @@ class Repo:
         if rc and "no pull requests found" in err.lower():
             return None
         if rc:
-            raise ToolError(f"gh pr view: {said(err or out, rc)}")
+            raise ToolError(f"{gh_name('pr view')}: {said(err or out, rc)}")
         try:
             data = json.loads(out)
         except ValueError as exc:
-            raise ToolError("gh pr view: unreadable answer") from exc
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer") from exc
         if not isinstance(data, dict):
-            raise ToolError("gh pr view: unreadable answer")
+            raise ToolError(f"{gh_name('pr view')}: unreadable answer")
         return data
 
     def default_branch(self):
@@ -686,6 +692,11 @@ def stop_reason(rounds):
     return ""
 
 
+def criteria_digest(items):
+    """Bind the entire ordered checklist, including issue numbers, before hiding."""
+    return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode()).hexdigest()
+
+
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
@@ -732,6 +743,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     )
     if covered:
         rounds[-1]["criteria"] = covered
+        if data.get("imported"):
+            rounds[-1]["criteria_sha256"] = criteria_digest(covered)
     data.update(schema=SCHEMA, branch=repo.branch)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

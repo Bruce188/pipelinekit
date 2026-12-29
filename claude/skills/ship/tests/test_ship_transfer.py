@@ -3,6 +3,9 @@ gates accept the records, `status` shows the same loop, nothing private leaves."
 
 import getpass
 import json
+import random
+import re
+import string
 
 import pytest
 import ship_private
@@ -464,3 +467,402 @@ def test_login_matching_the_tester_role_only_hides_private_text(two):
     record = json.loads(two.files()["uat.json"])
     assert record["rounds"][0]["tester"] == "agent"
     assert record["rounds"][0]["notes"] == "***"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/home/o'brien/x",
+        '/Users/Jan "Peters"/x',
+        "/home/Jan (Peters)/x",
+        "/home/Jan,Peters/x",
+        "/Users/Jan O'Brien/x",
+        r"/home/jan\ peters/x",
+        r"C:\Documents and Settings\Jan Peters\x",
+        "/home/fixture login/x",
+        r"C:\Users\Zoë Müller there",
+    ],
+)
+def test_private_home(path):
+    hidden = ship_private.Hider(names=[]).hide(path + "\nnext")
+    assert hidden in ("~/x\nnext", "~\\x\nnext", "~\nnext")
+
+
+def test_private_exact_home(monkeypatch):
+    monkeypatch.setenv("HOME", "/custom/Jan O'Brien")
+    monkeypatch.setattr(getpass, "getuser", lambda: "Jan O'Brien")
+    hide = ship_private.Hider().hide
+    assert hide(r"/custom/Jan\ O\'Brien/x and Jan\ O\'Brien") == "~/x and ***"
+    assert hide(r"\custom\Jan O'Brien\x") == r"~\x"
+    assert hide("/custom/Jan O'Brien for it") == "~ for it"
+
+
+def test_private_prefix_is_not_a_complete_name(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/jan")
+    hide = ship_private.Hider().hide
+    assert hide(r"/home/jan\ peters/x") == "~/x"
+
+
+def test_private_export(two):
+    two.cloud.env["LOGNAME"] = "Jan O'Brien"
+    notes = "\n".join(
+        [
+            r"/home/jan\ peters/x",
+            "/Users/Jan O'Brien/x",
+            r"C:\Users\Zoë Müller there",
+            r"Jan\ O\'Brien",
+            r"C:\Documents and Settings\Jan Peters\x",
+            "see docs/guide.md",
+        ]
+    )
+    two.cloud.tested(notes=notes)
+    two.export()
+    data = two.files()["uat.json"]
+    assert "docs/guide.md" in data
+    assert all(word not in data.lower() for word in ("peters", "brien", "müller"))
+
+
+def test_private_login_in_a_criterion_is_hidden(two):
+    two.cloud.env["LOGNAME"] = "Jan O'Brien"
+    two.cloud.tested(criteria=[r"#1 Jan\ O\'Brien checked"])
+    two.export()
+    record = json.loads(two.files()["uat.json"])
+    assert record["rounds"][0]["criteria"] == ["#1 *** checked"]
+
+
+def test_private_login_cannot_break_a_home_prefix():
+    assert ship_private.Hider(names=["Users"]).hide("/Users/Jan Peters/x") == "~/x"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_exact_imported_criteria(two, legacy):
+    text = "write /home/fixture.one/out"
+    two.cloud.judged()
+    two.cloud.tested(criteria=[f"#1 {text}"])
+    two.refresh(two.cloud, bodies={"1": f"- [x] {text}"})
+    two.export()
+    two.bring()
+    if legacy:
+        data = two.home.tests()
+        data["rounds"][-1].pop("criteria_sha256", None)
+        two.home.test_file.write_text(json.dumps(data))
+    else:
+        two.refresh(two.cloud, bodies={"1": "- [x] write /home/fixture.two/out"})
+    found = gates(two.home.ship("status", "--json"))["tested"]
+    assert found["state"] == "fail"
+    assert "repeat the acceptance test" in found["detail"]
+    assert (
+        two.home.ship("record", "--result", "pass", "--release", "no").returncode == 0
+    )
+    assert gates(two.home.ship("status", "--json"))["tested"]["state"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-home-fixture-login-repo",
+        "C--Users-fixture-login-repo",
+        "%2Fhome%2Ffixture%2Elogin",
+        r"\u002Fhome\u002Ffixture\u002elogin",
+        "fixture%2elogin",
+        r"fixture\u002elogin",
+    ],
+)
+def test_private_spelling(text):
+    hider = ship_private.Hider(names=["fixture", "fixture.login"])
+    hidden = hider.hide(text)
+    assert "login" not in hidden and "fixture" not in hidden
+
+
+def test_route_and_common_login():
+    text = "test root user GET /users/42 returns 404"
+    assert ship_private.Hider(names=text.split()[:3]).hide(text) == text
+
+
+def test_export_scans_fields(two):
+    two.cloud.env["LOGNAME"] = "fixture.login"
+    two.cloud.tested(extra={"fixture.login": 1})
+    out = two.export(code=1).stdout
+    assert "uat.json" in out and "extra" in out and "fixture" not in out
+
+
+def test_export_preserves_routes_and_hides_encoded_names(two):
+    two.cloud.env["LOGNAME"] = "fixture.login"
+    route = "GET /users/42 returns 404"
+    notes = (
+        "-home-fixture-login-repo C--Users-fixture-login-repo\n"
+        r"%2Fhome%2Ffixture%2Elogin \u002Fhome\u002Ffixture\u002elogin"
+    )
+    two.cloud.tested(criteria=[f"#1 {route}"], notes=notes)
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["criteria"] == [f"#1 {route}"]
+    assert record["notes"] == "~-repo ~-repo\n[withheld]"
+
+
+def test_home_aliases_and_name_boundaries(monkeypatch):
+    monkeypatch.setenv("HOME", "/custom/fixture.login")
+    monkeypatch.setenv("USERPROFILE", r"D:\Users\other.profile")
+    hide = ship_private.Hider().hide
+    assert (
+        hide("-custom-fixture-login-repo D--Users-other-profile-repo")
+        == "~-repo ~-repo"
+    )
+    text = "prefixture.login fixture.login2 GET /users/42 returns 404"
+    assert hide(text) == text
+    assert hide("GET %2Fusers%2F42 returns 404") == "[withheld]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "GET /home/42/posts returns 404",
+        "https://example.test/home/42/profile",
+        "GET /home/42 returns 404 and docs/readme",
+    ],
+)
+def test_keep_routes_with_more_segments(text):
+    assert ship_private.Hider(names=[]).hide(text) == text
+    assert not ship_private.left("changes.md", text.encode())
+
+
+def test_nested_escapes_hide_only_private_text():
+    hider = ship_private.Hider(names=["quux.nimbo"])
+    routes = "GET /home/a/b localhost:8000/home/a/b api.example:80/home/a/b"
+    text = routes + "\nquux%25252Enimbo%252520end"
+    assert hider.hide(text) == routes + "\n[withheld]"
+    assert hider.hide(routes + "%25252Fb") == "[withheld]"
+
+
+def test_final_scan_sees_nested_escapes():
+    hider = ship_private.Hider(names=["quux.nimbo"])
+    assert ship_private.left("note", b"quux%2525252Enimbo", hider=hider)
+
+
+def test_too_many_escape_layers_withheld(two):
+    two.cloud.judged()
+    two.cloud.tested(notes="quux%" + "25" * 20 + "2Enimbo")
+    done = two.export()
+    said = "Withheld from uat.json: 1 line, a coded character in rounds[0].notes line 1"
+    assert said in done.stdout.splitlines()
+    assert "[withheld]" in two.files()["uat.json"]
+    assert "quux" not in done.stdout
+
+
+def test_html_entities_in_export(two):
+    two.cloud.env["LOGNAME"] = "fix.ture"
+    notes = []
+    for slash in ("&#47;", "&#x2F;", "&sol;", "&sol", "&#47", "&#x2F"):
+        path = f"{slash}home{slash}quux{slash}x fix&#46;ture"
+        for _ in range(6):
+            notes.append(path)
+            path = path.replace("&", "&amp;")
+    two.cloud.tested(notes="\n".join(notes))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"].splitlines() == ["[withheld]"] * len(notes)
+
+
+def test_escaped_login_boundaries(two):
+    two.cloud.env["LOGNAME"] = "zorbel"
+    lines, expected = [], []
+    for code in ("n", "r", "t", "b", "f", "v", "u0020", "x20", "U00000020", "040"):
+        for level in range(10):
+            sep = "\\" * (2**level) + code
+            lines.append(f"ran{sep}zorbel here and zorbel{sep}again")
+            plain = lines[-1].replace("zorbel", "***")
+            expected.append(plain if len(code) == 1 else "[withheld]")
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"].splitlines() == expected
+    two.bring()
+
+
+def surround(rng, text):
+    def words():
+        return "".join(rng.choices(string.ascii_letters + " .,!?-:012", k=24))
+
+    return f"{words()} [{text}] {words()}"
+
+
+def layered(rng, char, depth):
+    """Wrap the leading escape marker to grow linearly even at depth ten."""
+    named = {"/": "sol", ".": "period", "&": "amp", "%": "percnt", "\\": "bsol"}
+    value = char
+    for _ in range(depth):
+        head, tail = value[0], value[1:]
+        n = ord(head)
+        forms = [
+            f"%{n:02X}",
+            rf"\u{n:04X}",
+            rf"\x{n:02X}",
+            rf"\{n:03o}",
+            f"&#{n}",
+            f"&#x{n:x}",
+            "&" + named[head],
+        ]
+        if head in "/\\":
+            forms.append("\\" + head)
+        prefix = rng.choice(forms)
+        if prefix.startswith("&") and (
+            rng.getrandbits(1) or tail[:1] in string.hexdigits
+        ):
+            prefix += ";"
+        value = prefix + tail
+    return value
+
+
+@pytest.mark.parametrize("depth", range(1, 11))
+def test_random_private_export(two, depth):
+    rng = random.Random(518 + depth)
+    lines = []
+    login = "".join(rng.choices(string.ascii_lowercase, k=9))
+    two.cloud.env["LOGNAME"] = login + ".nimbo"
+    for _ in range(24):
+        leaf = "".join(rng.choices(string.ascii_lowercase, k=9))
+        path = layered(rng, "/", depth) + "home/" + leaf + "/out"
+        name = login + layered(rng, ".", depth) + "nimbo"
+        line = surround(rng, path + " " + name)
+        lines.append(line)
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"].splitlines() == ["[withheld]"] * 24
+
+
+def test_random_ordinary_export(two):
+    rng = random.Random(519)
+    notes = "\n".join(
+        surround(rng, layered(rng, ".", rng.randint(1, 10))) for _ in range(100)
+    )
+    two.cloud.tested(notes=notes)
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"].splitlines() == ["[withheld]"] * 100
+
+
+def test_private_only_in_an_intermediate_view():
+    hider = ship_private.Hider(names=["zorbel"])
+    text = "ran%20zorbel%2561"
+    assert ship_private.left("note", text.encode(), hider=hider)
+    assert hider.hide(text) == "[withheld]"
+
+
+def test_api_routes_and_ambiguous_homes(two):
+    two.cloud.env["LOGNAME"] = "zorbel"
+    routes = (
+        '/api/home/x/y /v1/Users/42/home GET "/home/a/b" '
+        "POST '/Users/z/q' /users/x/home"
+    )
+    notes = routes + " /home/quux/y /api/home/zorbel/y"
+    two.cloud.tested(notes=notes)
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"] == routes + " ~/y /api~/y"
+    two.bring()
+
+
+def test_export_grep_codes(two):
+    two.cloud.env["LOGNAME"] = "zorbel.vim"
+    lines = [
+        f"{esc}[01;31m{esc}[Kzorbel.vim{esc}[m{esc}[K"
+        for esc in ("", "?", "\ufffd", "\u241b")
+    ]
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
+    assert notes.splitlines() == [v.replace("zorbel.vim", "***") for v in lines]
+
+
+def test_export_mixed_utf8(two):
+    two.cloud.env["LOGNAME"] = "zoëbel"
+    lines = [r"zo\0303\0253bel", r"zo\u00c3\u00abbel", "zo&#195;&#171;bel", "zoÃ«bel"]
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
+    # A mark is never longer than the line it stands for.
+    assert notes.splitlines() == ["[withheld]"] * 3 + ["***"]
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_varied_export(two, index):
+    from time import monotonic
+
+    from test_ship_growth import VARIED, varied
+
+    two.cloud.env["LOGNAME"] = "Quilla van Zorbel"
+    two.cloud.judged()
+    value = varied(VARIED[index])
+    (two.cloud.state_file.parent / "changes.md").write_text(value)
+    start = monotonic()
+    two.export()
+    elapsed = monotonic() - start
+    print(f"export {index} took {elapsed:.3f}s")
+    assert elapsed < 10
+    expected = value.strip()
+    if "&amp;" in value:
+        expected = re.sub(".*&.*", "[withheld]", expected)
+    assert two.files()["changes.md"] == expected
+
+
+def test_export_line_boundaries(two):
+    two.cloud.env.update(LOGNAME="Quilla van Zorbel", USER="zorbel.vim")
+    public = r"{\"path\":\"src\/a\/b.py\",\"line\":202,\"ok\":\"a\nb\"}"
+    route = "**POST** `/home/list`"
+    text = "\n".join([route, public, "zorbel&#46%3Bvim", public])
+    two.cloud.tested(notes=text)
+    two.export()
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"] == text.replace(
+        "zorbel&#46%3Bvim", "[withheld]"
+    )
+
+
+def test_deep_line_export(two):
+    two.cloud.judged()
+    (two.cloud.state_file.parent / "changes.md").write_text(
+        "before\n%" + "25" * 500000 + "zorbel.vim\nafter"
+    )
+    done = two.export()
+    assert two.files()["changes.md"] == "before\n[withheld]\nafter"
+    assert (
+        "Withheld from changes.md: 1 line, a coded character in line 2" in done.stdout
+    )
+    assert "zorbel" not in done.stdout
+    two.bring()
+
+
+def test_repeated_and_hostile_exports(two):
+    two.cloud.env["LOGNAME"] = "zorbel.vim"
+    two.cloud.judged()
+    folder = two.cloud.state_file.parent
+    size = 2**20
+    unit = r"{\"path\":\"src\/a\/b.py\",\"line\":202,\"ok\":\"a\nb\"}" + "\n"
+    json_lines = (unit * (size // len(unit) + 1))[:size]
+    escapes = "%41" * (size // 3)
+    noise = "".join(random.Random(518015).choices("%&#\\0123456789", k=size - 11))
+    (folder / "changes.md").write_text(json_lines)
+    (folder / "questions.md").write_text(escapes)
+    (folder / "followups.md").write_text(noise + " zorbel.vim")
+    done = two.export()
+    files = two.files()
+    assert files["changes.md"] == json_lines.strip()
+    assert files["questions.md"] == "[withheld]"
+    assert files["followups.md"] == "[withheld]"
+    for name in ("questions.md", "followups.md"):
+        said = f"Withheld from {name}: 1 line, a coded character in line 1"
+        assert said in done.stdout.splitlines()
+    assert "zorbel" not in done.stdout
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_export_encoded_octal_digit(two, index):
+    from test_ship_privacy import F1, PRIVATE
+
+    login = PRIVATE[index]
+    two.cloud.env["LOGNAME"] = login
+    two.cloud.tested(notes="\n".join(login.replace("i", part) for part in F1))
+    two.export()
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"].splitlines() == [
+        "[withheld]"
+    ] * len(F1)

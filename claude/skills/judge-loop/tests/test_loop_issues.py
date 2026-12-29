@@ -164,7 +164,7 @@ def test_finish_reads_an_owner_row_of_an_item_the_judges_dropped(sb):
 def test_brief_stops_on_a_question_without_an_answer_or_issue(sb):
     sb.start_build()
     (sb.loopdir() / "questions.md").write_text(
-        "Q: which way?\n\nQ: how fast?\nA: fast\n"
+        "Q: which way?\n\nQ: how fast?\nA: user: fast\n"
     )
     run = sb.run("brief")
     assert run.code == 3, run
@@ -176,7 +176,7 @@ def test_brief_stops_on_a_question_without_an_answer_or_issue(sb):
 def test_a_question_with_an_issue_or_an_answer_passes_brief(sb):
     sb.start_build()
     fake_gh(sb)
-    text = "Q: which way?\nIssue: #4\n- Q2: how fast?\n- A2: fast\n"
+    text = "Q: which way?\nIssue: #4\n- Q2: how fast?\n- A2: user: fast\n"
     (sb.loopdir() / "questions.md").write_text(text)
     assert sb.run("brief").code == 0
 
@@ -240,12 +240,12 @@ def test_a_build_after_a_plan_loop_gets_its_settled_and_questions_files(sb):
     plan_stage(sb, "p1")
     folder = sb.loopdir("plan", "p1")
     (folder / "settled.md").write_text("- [general I9] raised in round 1: x\n")
-    (folder / "questions.md").write_text("Q: which way?\nA: left\n")
+    (folder / "questions.md").write_text("Q: which way?\nA: user: left\n")
     sb.change("app.py", 3)
     run = sb.run("start", "build", "--plan-loop", "p1")
     assert run.code == 0, run
     build = sb.loopdir()
-    assert (build / "questions.md").read_text() == "Q: which way?\nA: left\n"
+    assert (build / "questions.md").read_text() == "Q: which way?\nA: user: left\n"
     assert "[general I9]" in (build / "settled.md").read_text()
     sb.criteria()
     assert sb.run("brief").code == 0
@@ -770,6 +770,10 @@ def test_a_pending_owner_response_is_not_an_answer(sb, command):
     run = sb.run(command, *args)
     assert run.code == 3 and "question 1" in run.out, run
     questions.write_text(questions.read_text() + "Issue: #19\n")
+    if command == "brief":
+        run = sb.run(command, *args)
+        assert run.code == 3 and "questions.md line 2" in run.out
+        questions.write_text("Q: What delimiter?\nIssue: #19\n")
     (sb.bin / "gh.assignees").write_text("other")
     run = sb.run(command, *args)
     assert run.code == 3 and "not assigned" in run.out, run
@@ -1101,7 +1105,7 @@ def test_every_issue_of_one_question_is_in_the_pr_and_the_report(sb):
     done_build(sb)
     pushed_with_pr(sb, "Follow-up #505")
     questions = sb.loopdir() / "questions.md"
-    questions.write_text("Q: export?\nA: yes\nIssue1: #504\nIssue2: #505\n")
+    questions.write_text("Q: export?\nA: user: yes\nIssue1: #504\nIssue2: #505\n")
     run = sb.run("finish")
     assert run.code == 3 and "#504" in run.out, run
     fake_gh(sb, prs=[pr(7, body="Follow-ups #504 #505")])

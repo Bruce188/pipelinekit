@@ -33,7 +33,7 @@ from ship_base import *
 from ship_behind import is_branch_name, pick_base
 from ship_judged import clean as show
 from ship_judged import show_branch, tracked_loops
-from ship_private import Hider, left
+from ship_private import Hider, left, report
 from ship_records import (
     COMBINED,
     COMMIT,
@@ -405,13 +405,21 @@ def export(args, repo):
             f"{show(repo.remote, 40)}: push the branch first"
         )
     hider = Hider(repo.root, keep=(login, *hub.identity["name"].split("/")))
-    files, manifest = pack(repo, hider, hub.identity, base, login, now(), in_cloud())
-    # The same reading the other machine does: what it would refuse stays here.
-    m, st, tests, combined = unpack(files, hub.identity, repo.branch)
-    fits(repo, m, st, tests, base)
+    try:
+        files, _ = pack(repo, hider, hub.identity, base, login, now(), in_cloud())
+        # The same reading the other machine does: what it would refuse stays here.
+        m, st, tests, combined = unpack(files, hub.identity, repo.branch)
+        fits(repo, m, st, tests, base)
+    except Refused as exc:
+        if hider.withheld:
+            named = ", ".join(dict.fromkeys(field for field, *_ in hider.withheld))
+            raise Refused(f"{exc} (withheld fields: {named})") from None
+        raise
+    for line in report(hider.withheld, files):
+        print(line)
     public = fixed_texts(repo, st, combined) | {base}
     for name, data in files.items():
-        what = left(name, data, public)
+        what = left(name, data, public, hider)
         if what:
             raise Refused(f"{name} would still hold {what}: nothing was sent")
     ref, old = fetch(repo, repo.branch)

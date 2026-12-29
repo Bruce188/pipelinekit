@@ -7,6 +7,7 @@ stamp in its state: who exported it, from what, when and for which commit.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -64,4 +65,18 @@ def over_rest(args, cwd, timeout, code, said):
     found = rest() if code else None
     if not found or not found.refused(said) or list(args[:2]) not in found.FORMS:
         return None
+    found.SEEN["refused"] = True
     return found.over_rest([str(a) for a in args], cwd, timeout, found.run_gh)
+
+
+def cloud_advice():
+    module = _loaded.get("module")
+    return os.environ.get("CLAUDE_CODE_REMOTE", "").lower() == "true" or (
+        module and module.rest_only()
+    )
+
+
+def issue_create():
+    if cloud_advice():
+        return 'gh api -X POST repos/{owner}/{repo}/issues -f title="<title>"'
+    return "gh issue create"

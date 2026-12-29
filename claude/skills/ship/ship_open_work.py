@@ -114,7 +114,7 @@ def follow_up_state(repo, m):
     except (ValueError, AttributeError):
         state = None
     if not isinstance(state, str):
-        return "", "unreadable answer from gh issue view"
+        return "", f"unreadable answer from {gh_name('issue view')}"
     return state.upper(), ""
 
 
@@ -289,7 +289,7 @@ def owner_issues(repo):
     except ValueError:
         found = None
     if not isinstance(found, list):
-        return [], "unreadable answer from gh issue list"
+        return [], f"unreadable answer from {gh_name('issue list')}"
     return [i for i in found if isinstance(i, dict)], ""
 
 
@@ -543,7 +543,7 @@ def waiting(repo, pr=None):
     except ValueError:
         found = None
     if not isinstance(found, list):
-        why = "unreadable answer from gh pr list"
+        why = f"unreadable answer from {gh_name('pr list')}"
         if rc:
             why = answer(err or out, rc).rstrip(".")
         line = f"Could not list the pull requests that wait for the owner: {why}."

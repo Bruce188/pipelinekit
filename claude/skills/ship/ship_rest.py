@@ -218,7 +218,7 @@ class Rest:
                         raise Failed("commit status changed while reading it")
                     combined = data["state"]
             rows = data.get(key) if key else data
-            if not isinstance(rows, list):
+            if not isinstance(rows, list) or len(rows) > PER_PAGE:
                 raise Failed("unreadable answer from gh api")
             if not all(isinstance(row, dict) for row in rows):
                 raise Failed("unreadable entry from gh api")
@@ -267,6 +267,31 @@ def pr_state(data):
     return "OPEN" if data.get("state") == "open" else "CLOSED"
 
 
+def validate_pull(data, number):
+    """Missing fields must never look like a ready PR with no reviewers."""
+    if (
+        data["number"] != int(number)
+        or data["state"] not in ("open", "closed")
+        or type(data["draft"]) is not bool
+        or not data["title"]
+        or not data["head"]["ref"]
+        or not data["base"]["ref"]
+        or not data["base"]["repo"]["full_name"]
+        or not login_of(data["user"])
+        or (data["mergeable"] is not None and type(data["mergeable"]) is not bool)
+        or not data["head"]["sha"]
+        or not data["head"]["repo"]["full_name"]
+        or "body" not in data
+        or "merged_at" not in data
+    ):
+        raise Failed("invalid pull request")
+    for field in ("requested_reviewers", "requested_teams", "labels"):
+        if not isinstance(data[field], list):
+            raise Failed(f"missing {field}")
+    if any(not label["name"] for label in data["labels"]):
+        raise Failed("unreadable label")
+
+
 def pr_fields(rest, data):
     head, base = data["head"], data["base"]
     of = (head.get("repo") or {}).get("full_name")
@@ -274,7 +299,7 @@ def pr_fields(rest, data):
         "number": data["number"],
         "url": data.get("html_url"),
         "title": data.get("title"),
-        "body": data.get("body") or "",
+        "body": lambda: data["body"] or "",
         "state": pr_state(data),
         "isDraft": bool(data.get("draft")),
         "isCrossRepository": of != (base.get("repo") or {}).get("full_name"),
@@ -313,8 +338,8 @@ CLOSES = re.compile(
 )
 BY_HAND = (
     "an issue was linked by hand in the sidebar of #{}, and GitHub's REST API does "
-    "not say which one: unlink it there and name it in the body, or merge where "
-    "gh pr works"
+    "not say which one: unlink it there and name it in the body, or merge on "
+    "a desktop"
 )
 
 
@@ -328,7 +353,7 @@ def closing(rest, data):
 
     number, base = data["number"], data["base"]
     events = [
-        row.get("event")
+        row["event"]
         for row in rest.pages(f"repos/{rest.repo}/issues/{number}/timeline")
     ]
     if events.count("connected") > events.count("disconnected"):
@@ -338,7 +363,7 @@ def closing(rest, data):
     if base["ref"] != default:
         return []
     here, found = base["repo"]["full_name"].lower(), []
-    for m in CLOSES.finditer(prose(data.get("body"))):
+    for m in CLOSES.finditer(prose(data["body"])):
         n = int(m["n"])
         named = m["repo"] or m["url"] or here
         if named.lower() == here and n not in found and is_issue(rest, n):
@@ -419,10 +444,32 @@ def needs_review(rest, base):
     )
 
 
+CHECK_STATES = {"completed", "in_progress", "queued", "pending", "requested", "waiting"}
+
+
 def rollup(rest, sha):
     """The check runs and the commit statuses of a commit, as gh lists them."""
     runs = rest.pages(f"repos/{rest.repo}/commits/{sha}/check-runs", "check_runs")
     states = rest.pages(f"repos/{rest.repo}/commits/{sha}/status", "statuses", head=sha)
+    for run in runs:
+        if (
+            not isinstance(run.get("name"), str)
+            or not run["name"].strip()
+            or run.get("status") not in CHECK_STATES
+            or "conclusion" not in run
+            or (run["status"] == "completed") != bool(run["conclusion"])
+            or (
+                run["conclusion"] is not None and not isinstance(run["conclusion"], str)
+            )
+        ):
+            raise Failed("unreadable check run")
+    for state in states:
+        if (
+            not isinstance(state.get("context"), str)
+            or not state["context"].strip()
+            or state["state"] not in ("pending", "success", "failure", "error")
+        ):
+            raise Failed("unreadable commit status")
     if any(run.get("head_sha") != sha for run in runs):
         raise Failed("check runs for the wrong commit")
     return [
@@ -461,6 +508,8 @@ def pr_view(rest):
             raise Failed(f'no pull requests found for branch "{branch}"')
         number = found[-1]["number"]
     data = rest.one(f"repos/{rest.repo}/pulls/{number}")
+    if "mergeable" in rest.fields or "reviewRequests" in rest.fields:
+        validate_pull(data, number)
     return shape(rest, rest.pick(pr_fields(rest, data)))
 
 
@@ -513,6 +562,8 @@ def who(rest):
 
 
 def issue_state(data):
+    if data["state"] not in ("open", "closed"):
+        raise Failed("missing issue state")
     if (data.get("pull_request") or {}).get("merged_at"):
         return "MERGED"
     return "OPEN" if data.get("state") == "open" else "CLOSED"
@@ -524,8 +575,8 @@ def issue_fields(rest, data):
         "number": data["number"],
         "title": data.get("title"),
         "url": data.get("html_url"),
-        "body": data.get("body") or "",
-        "state": issue_state(data),
+        "body": lambda: data["body"] or "",
+        "state": lambda: issue_state(data),
         "labels": names(data.get("labels")),
         "assignees": [{"login": login_of(u)} for u in data.get("assignees") or []],
         "comments": lambda: [{"body": c.get("body")} for c in rest.pages(path)],
@@ -643,6 +694,12 @@ def pr_ready(rest):
 # ---------------------------------------------------------------- the repository
 
 
+def allowed(data, key):
+    if type(data.get(key)) is not bool:
+        raise Failed(f"missing or invalid {key}")
+    return data[key]
+
+
 def repo_view(rest):
     data = rest.one(f"repos/{rest.repo}")
     can = data.get("permissions") or {}
@@ -650,9 +707,9 @@ def repo_view(rest):
         {
             "nameWithOwner": data["full_name"],
             "defaultBranchRef": {"name": data["default_branch"]},
-            "mergeCommitAllowed": bool(data.get("allow_merge_commit")),
-            "squashMergeAllowed": bool(data.get("allow_squash_merge")),
-            "rebaseMergeAllowed": bool(data.get("allow_rebase_merge")),
+            "mergeCommitAllowed": lambda: allowed(data, "allow_merge_commit"),
+            "squashMergeAllowed": lambda: allowed(data, "allow_squash_merge"),
+            "rebaseMergeAllowed": lambda: allowed(data, "allow_rebase_merge"),
             "viewerPermission": next((w for k, w in PERMISSIONS if can.get(k)), ""),
         }
     )

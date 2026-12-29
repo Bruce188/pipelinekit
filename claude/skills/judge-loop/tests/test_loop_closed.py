@@ -323,3 +323,12 @@ def test_scope_lines_in_code_are_not_read():
         "README",
         "tests",
     ]
+
+
+def test_first_round_later(sb):
+    sb.old_loop = False
+    sb.start_build()
+    run = sb.judge({"general": result(later=[item("L1")])})
+    assert run.code == 0 and run.last.startswith("Done: 10"), run
+    assert "No issue yet: later item [general L1]" in sb.run("leftovers").out
+    assert "problem L1" in (sb.loopdir() / "followups.md").read_text()

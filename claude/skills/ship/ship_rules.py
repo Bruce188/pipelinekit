@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
+from ship_gates import sort_checks
 from ship_judged import clean
 from ship_rest import Failed, protected, review_count, reviews_of, rollup
 
@@ -29,7 +30,6 @@ FREE_SETTINGS = {
 }
 COUNT = "required_approving_review_count"
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")
-PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
 
 
 class Asks:
@@ -42,6 +42,8 @@ class Asks:
     def reviews(self, asks):
         self.approvals = max(self.approvals, review_count(asks))
         allowed = asks.get("allowed_merge_methods")
+        if allowed is not None and (not isinstance(allowed, list) or not allowed):
+            raise Failed("unreadable allowed merge methods")
         if allowed:
             old = set(allowed) if self.methods is None else self.methods
             self.methods = old & set(allowed)
@@ -53,7 +55,10 @@ class Asks:
         if kind == "pull_request":
             self.reviews(asks)
         elif kind == "required_status_checks":
-            self.contexts |= {c["context"] for c in asks["required_status_checks"]}
+            checks = asks["required_status_checks"]
+            if not isinstance(checks, list) or not checks:
+                raise Failed("missing required checks")
+            self.contexts.update(c["context"] for c in checks)
         elif kind == "required_linear_history":
             self.linear = True
         elif kind not in FREE_RULES:
@@ -71,6 +76,8 @@ class Asks:
             contexts, checks = value.get("contexts", []), value.get("checks", [])
             if not isinstance(contexts, list) or not isinstance(checks, list):
                 raise Failed("unreadable required checks")
+            if not contexts and not checks:
+                raise Failed("empty required checks")
             self.contexts.update(contexts)
             self.contexts.update(c["context"] for c in checks)
         elif (
@@ -114,13 +121,13 @@ def approvals(rest, number, head):
     )
 
 
-def passed(rest, head):
-    """The names of the checks that passed on the commit."""
-    return {
-        check.get("name") or check.get("context")
-        for check in rollup(rest, head)
-        if (check.get("conclusion") or check.get("state")) in PASSED
-    }
+def missing_checks(rest, head, required):
+    passed, _, pending = sort_checks(rollup(rest, head))
+    for check in pending:
+        name = check.get("name") or check.get("context")
+        if name in required:
+            raise Failed(f"check {name} is still running")
+    return required - {c.get("name") or c.get("context") for c in passed}
 
 
 def unmet(rest, base, method, number="", head="", required=None):
@@ -149,7 +156,7 @@ def unmet(rest, base, method, number="", head="", required=None):
             )
     if required is not None:
         required.update(asks.contexts)
-    missing = asks.contexts - passed(rest, head) if asks.contexts else ()
+    missing = missing_checks(rest, head, asks.contexts) if asks.contexts else ()
     if missing:
         names = clean(", ".join(sorted(missing)))
         return f"{where} asks for checks that did not pass: {names}"
