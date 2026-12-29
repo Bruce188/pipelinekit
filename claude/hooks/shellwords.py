@@ -372,10 +372,19 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
                 subs += prepare(cmd[i + 1 : end])[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
-        elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
+        elif (
+            c == "$"
+            and nxt == "{"
+            and (
+                (end := closing(cmd, i + 2, "{}")) < n
+                or cmd.startswith((" ", "\t", "\n", "|"), i + 2)
+            )
+        ):
             # Offsets and subscripts may contain blanks and shell operators.
             if not start:
                 body = cmd[i + 2 : end]
+                if continued:
+                    body = splice(body, 0)
                 if body.startswith((" ", "\t", "\n", "|")):  # Bash 5.3
                     subs.append(body.removeprefix("|"))
                 else:
