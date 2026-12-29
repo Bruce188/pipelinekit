@@ -5,7 +5,9 @@ fixes since round 1 changed much of it."""
 from __future__ import annotations
 
 import json
+import random
 
+import pytest
 from loop_fixtures import HERE, ends, loop, result
 from test_loop_stack import CRITERIA, build_stack
 
@@ -351,7 +353,9 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     assert f"{root}/stack.md" in text
     assert "between the pull requests of the stack" in text
     assert "against the top of the stack (feat/12-b)" in text
-    sweep_file(sb, ITEMS[:1])
+    assert "N. file:line | kind | pr N | problem | fix" in text
+    items = ["a.py:1 | bug | pr 21 | broken | repair"]
+    sweep_file(sb, items)
     run = sb.run("sweep", "save")
     ends(run, 1, "Fix: 1 sweep item.")
     assert run.last.endswith(
@@ -364,7 +368,7 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "above>; never rebase) before the next fixer starts; then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last
-    sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])
+    sweep_file(sb, items, ["1. Not changed: a.py says so"])
     run = sb.run("brief")
     assert run.code == 0, run
     assert f"----- brief {loop.FULL_PANEL[0]} r1 -----" in run.lines
@@ -428,3 +432,74 @@ def test_the_docs_describe_the_sweep():
         assert words in page, words
     log = (REPO / "CHANGELOG.md").read_text()
     assert "sweep.md" in log
+
+
+@pytest.mark.parametrize("prefix", ["1)", "-"])
+def test_refuse_unread_item(sb, prefix):
+    start_swept(sb)
+    row = f"{prefix} app.py:1 | bug"
+    (sb.loopdir("build") / "sweep.md").write_text(f"## Items\n{row}\n")
+    run = sb.run("sweep", "save")
+    assert run.code == 2 and row in run.last, run
+    assert steps(sb)[0]["state"] == "waiting"
+
+
+def test_random_sweep_rows(sb):
+    start_swept(sb)
+    rng = random.Random(334)
+    for _ in range(60):
+        rows = ["1. first"]
+        for i in range(2, rng.randrange(3, 10)):
+            prefix = rng.choice([f"{i}.", f"{i})", "-", "*", "", f"{i}."])
+            rows.append(f"{prefix} file.py:{i} | bug")
+        path = sb.loopdir("build") / "sweep.md"
+        path.write_text("## Items\n\n" + "\n".join(rows))
+        run = sb.run("sweep", "save")
+        if run.code == 2:
+            assert any(row in run.last for row in rows), run
+        else:
+            assert run.code == 1 and steps(sb)[0]["items"] == len(rows), run
+            assert all(f"  {row}" in run.lines for row in rows), run
+
+
+@pytest.mark.parametrize("fixes", [75, 76])
+def test_exact_sweep_boundary(sb, fixes):
+    to_final(sb, 250 - fixes, fixes)
+    run = sb.run("brief")
+    assert (MARK in run.lines) == (fixes > 75), run
+
+
+def test_shared_file_base_growth(sb):
+    original = "".join(f"line {i}\n" for i in range(10, 40))
+    sb.on_base("app.py", original)
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    to_final(sb, 40, 1)
+    sb.on_base("app.py", original + "".join(f"base {i}\n" for i in range(200)))
+    sb.git("merge", "-q", "--no-edit", "origin/main")
+    run = sb.run("brief")
+    assert MARK not in run.lines, run
+    assert steps(sb)[1]["changed"] == 9
+
+
+@pytest.mark.parametrize("row", [ITEMS[0], "a.py:1 | bug | pr 99 | wrong | fix"])
+def test_stack_requires_member_pr(sb, row):
+    sb.sweep = True
+    assert sb.run("start", "build", "--stack", build_stack(sb)).code == 0
+    sweep_file(sb, [row])
+    run = sb.run("sweep", "save")
+    assert run.code == 2 and "pr N" in run.last, run
+    assert steps(sb)[0]["state"] == "waiting"
+
+
+def test_saved_stack_from_before_pr_validation(sb):
+    sb.sweep = True
+    assert sb.run("start", "build", "--stack", build_stack(sb)).code == 0
+    sb.criteria(text=CRITERIA)
+    sweep_file(sb, ITEMS[:1], ["1. Not changed: already fixed"])
+    state = sb.state()
+    state["sweep"]["steps"][0].update(
+        state="saved", items=1, sha256=loop.sha256(f"1. {ITEMS[0]}".encode())
+    )
+    sb.put_state(state)
+    run = sb.run("brief")
+    assert run.code == 0 and MARK not in run.lines, run
