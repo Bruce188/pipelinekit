@@ -827,3 +827,19 @@ def test_part_after_list_fence(sb, marker, fence):
     )
     assert record_pass(sb).returncode == 0
     assert rounds(sb)[-1]["criteria"] == ["#1 one"]
+
+
+@pytest.mark.parametrize("leaf", ["# Note", "---"])
+@pytest.mark.parametrize(
+    ("opener", "reason"),
+    [
+        ("    ", "indented code"),
+        ("  ~~~\n\n", "code fence"),
+        ("  <!--\n\n", "HTML comment"),
+    ],
+)
+def test_closed_quote_leaf_ends_item(sb, leaf, opener, reason):
+    part(sb, f"- > {leaf}\ntext\n\n{opener}Covers: one")
+    done = record_pass(sb)
+    assert done.returncode == 1 and reason in done.stderr
+    assert acceptance_gate(sb)["state"] == "fail"

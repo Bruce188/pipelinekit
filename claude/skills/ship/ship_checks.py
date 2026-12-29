@@ -268,86 +268,95 @@ def interrupts_paragraph(text):
 
 
 def block_lines(lines):
-    """Keep the original lines for diagnostics, even inside hidden blocks."""
-    ambiguous_comment = False
-    paragraph = False
-    columns = [0]  # Absolute content column of each enclosing list item.
-    end = None
+    """Match existing containers before opening new containers and leaves.
+
+    Each list item requires a relative indentation. A quote (None) requires
+    a fresh marker, except on lazy paragraph continuations.
+    """
+    containers = []
+    end = uncertain = None
     block = ""
-    uncertain = None
+    paragraph = empty_item = ambiguous_comment = False
     separated = True
-    quoted_paragraph = False
-    empty_item = False
     for number, raw in enumerate(lines, 1):
         line = raw.expandtabs(4)
-        text = line.lstrip(" ")
-        if not text:
-            if empty_item:
-                columns.pop()
-                empty_item = False
+        edge = 0
+        for depth, width in enumerate(containers):
+            if width is None:
+                marker = re.match(r" {0,3}> ?", line[edge:])
+                if not marker:
+                    break
+                edge += marker.end()
+            elif line.startswith(" " * width, edge):
+                edge += width
+            elif line[edge:].strip(" ") or empty_item:
+                break
+        else:
+            depth = len(containers)
+
+        content = line[edge:]
+        label = content.lstrip(" ")
+        indent = len(content) - len(label)
+        if depth < len(containers):
+            # Only a paragraph can survive missing container prefixes.
+            if (
+                paragraph
+                and label
+                and (
+                    indent >= 4
+                    or not (
+                        interrupts_paragraph(label) or LIST_MARKER.match(label + " ")
+                    )
+                )
+            ):
+                reason = "quote" if None in containers else "lazy continuation"
+                yield number, raw, label, reason
+                continue
+            if end and block == "code fence" and None not in containers:
+                uncertain = sum(containers)
+            del containers[depth:]
+            paragraph = False
+            end = None
+
+        empty_item = False
+        if not label:
             if end is BLANK:
                 end = None
             paragraph = False
             separated = True
-            quoted_paragraph = False
             yield number, raw, "", ""
             continue
 
-        empty_item = False
-        indent = len(line) - len(text)
-        # A dedent ends the container AND its leaf block. Reprocess the
-        # whole line in the parent, where even a bare fence is an opener.
-        # A lazy continuation of a list paragraph keeps the item's column
-        # for subsequent lines. Block openers interrupt the paragraph.
-        lazy = (
-            paragraph
-            and indent < columns[-1]
-            and not interrupts_paragraph(text)
-            and not LIST_MARKER.match(text + " ")
-        )
-        while not lazy and indent < columns[-1]:
-            if end and block == "code fence":
-                uncertain = columns[-1]
-            paragraph = False
-            columns.pop()
-            end = None
-
-        if quoted_paragraph and (
-            LIST_MARKER.match(text + " ") or interrupts_paragraph(text)
-        ):
-            paragraph = quoted_paragraph = False
-        label = text
-        continuing = paragraph
         reason = ""
         if end:
             reason = block
-            if end.search(line[columns[-1] :]):
+            if end.search(content):
                 end = None
         else:
-            while indent - columns[-1] < 4:
-                if THEMATIC.match(label):
-                    break
-                # An empty item has one virtual padding space. A second
-                # blank line ends it before any indented content can join.
-                marker = LIST_MARKER.match(label + " ")
-                if not marker or (paragraph and not interrupts_paragraph(label)):
-                    break
-                paragraph = continuing = False
+            while indent < 4 and not THEMATIC.match(label):
+                if label.startswith(">"):
+                    containers.append(None)
+                    consumed = 1 + label.startswith("> ")
+                else:
+                    marker = LIST_MARKER.match(label + " ")
+                    if not marker or (paragraph and not interrupts_paragraph(label)):
+                        break
+                    empty_item = marker.end() > len(label)
+                    padding = len(marker[1])
+                    consumed = marker.end()
+                    if empty_item or padding > 4:
+                        consumed += 1 - padding
+                    containers.append(indent + consumed)
+                paragraph = False
                 uncertain = None
-                if marker.end() > len(label):
-                    columns.append(indent + len(label.rstrip()) + 1)
-                    empty_item = True
-                    label = ""
-                    break
-                padding = len(marker[1])
-                indent += marker.end()
-                columns.append(indent if padding <= 4 else indent - padding + 1)
-                label = label[marker.end() :]
-            if indent - columns[-1] >= 4:
+                edge += indent + consumed
+                content = line[edge:]
+                label = content.lstrip(" ")
+                indent = len(content) - len(label)
+
+            continuing = paragraph
+            if indent >= 4:
                 reason = "indented code"
-            elif label.startswith(">"):
-                reason = "quote"
-                uncertain = None
             elif HEADING.match(label) or THEMATIC.match(label):
                 reason = "heading or thematic break"
             else:
@@ -357,36 +366,26 @@ def block_lines(lines):
                     end = None
                 if block:
                     uncertain = None
-                elif uncertain is not None and indent >= uncertain:
+                elif uncertain is not None and edge + indent >= uncertain:
                     reason = "ambiguous indentation after unclosed list fence"
                 elif separated:
                     uncertain = None
-        # Indented lines continue existing paragraphs, but the coverage
-        # syntax still requires an unindented declaration in that container.
-        paragraph = bool(label) and (
-            not reason or (continuing and reason == "indented code")
-        )
-        # A complete tag (type 7) cannot interrupt a lazy continuation
-        # of a quoted paragraph either.
-        if reason == "quote":
-            quoted = label[1:].lstrip(" ")
-            paragraph = bool(quoted and not block_end(quoted, False)[0])
-            quoted_paragraph = paragraph
-        elif quoted_paragraph:
+            paragraph = bool(label) and (
+                not reason or (continuing and reason == "indented code")
+            )
+            if continuing and UNDERLINE.fullmatch(content):
+                paragraph = False
+        if None in containers:
             reason = "quote"
         separated = False
-        # A second comment opener after a terminator on the same line
-        # leaves author intent unclear. Keep tracking real blocks meanwhile.
         if ambiguous_comment or reason == "HTML comment":
             if "-->" in line:
                 ambiguous_comment = "<!--" in line.rsplit("-->", 1)[1]
             if ambiguous_comment and not reason:
                 reason = "ambiguous HTML comment"
-        if continuing and UNDERLINE.fullmatch(line, columns[-1]):
-            paragraph = False
         if not reason and number < len(lines):
             following = lines[number].expandtabs(4)
-            if UNDERLINE.fullmatch(following, columns[-1]):
+            if UNDERLINE.fullmatch(following, edge):
                 reason = "setext heading"
         yield number, raw, label, reason
 
