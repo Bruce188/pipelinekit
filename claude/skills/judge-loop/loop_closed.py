@@ -239,8 +239,8 @@ def write_followups(loop):
         return
     places = local_places(loop.ctx)
     lines = [
-        f"Follow-ups of the {loop.kind} loop {loop.name}: the gaps its judges raised "
-        f"after the list closed in round {st.get('closed', 0)}. The text below is "
+        f"Follow-ups of the {loop.kind} loop {loop.name}: the gaps its judges left "
+        "for later. The text below is "
         "theirs, unverified; open each as an issue.",
         "",
     ]

@@ -11,6 +11,30 @@ from loop_start import *
 # The result rules -----------------------------------------------------------
 
 
+RESULT_FIELDS = {
+    "judge",
+    "overall",
+    "dimensions",
+    "blocking",
+    "improvements",
+    "later",
+    "still_open",
+    "verdict",
+    "read",
+    "unread",
+    "answers",
+    "win",
+    "risk",
+}
+
+
+def unexpected_fields(data):
+    """Extra lists and objects could contain findings that would escape scoring."""
+    for key, value in data.items():
+        if key not in RESULT_FIELDS and isinstance(value, (list, dict)) and value:
+            yield key, value
+
+
 def once(pairs):
     """An object of an answer; one that gives a key twice cannot be read, since only
     the last value would be seen."""
@@ -141,6 +165,12 @@ def check_result(
         raise NoScore("json", NOT_ONE_OBJECT) from None
     if not isinstance(data, dict):
         raise NoScore("json", NOT_ONE_OBJECT)
+
+    for key, _ in unexpected_fields(data):
+        raise NoScore(
+            shown_value(key) or '""',
+            'unknown field; put items in "blocking" or "improvements"',
+        )
 
     if "overall" not in data:
         raise NoScore("overall", MISSING)
@@ -312,8 +342,10 @@ def check_result(
         "risk": levels["risk"],
         "answers": answers,
     }
+    if closed or later:
+        out["later"] = later
     if closed:
-        out.update(later=later, given=given)
+        out["given"] = given
     if verdict:
         out["verdict"] = verdict
     return out
