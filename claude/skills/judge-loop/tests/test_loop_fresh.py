@@ -315,7 +315,8 @@ def play(sb, seed, counts):
     return failures
 
 
-def test_random_fresh_briefs(sb, monkeypatch):
+@pytest.fixture
+def reset_plan(sb, monkeypatch):
     # Reuse the unchanged checkout and parser across commands in this plan loop.
     import loop_commands
     import loop_rounds
@@ -330,11 +331,19 @@ def test_random_fresh_briefs(sb, monkeypatch):
     folder = sb.loopdir(*PLAN)
     initial = sb.tmp / "initial"
     shutil.copytree(folder, initial)
+
+    def reset():
+        shutil.rmtree(folder)
+        shutil.copytree(initial, folder)
+
+    return reset
+
+
+def test_random_fresh_briefs(sb, reset_plan):
     counts = Counter()
     failed = []
     for seed in range(300):
-        shutil.rmtree(folder)
-        shutil.copytree(initial, folder)
+        reset_plan()
         errors = play(sb, seed, counts)
         if errors:
             failed.append(errors[0])
@@ -352,3 +361,130 @@ def test_random_fresh_briefs(sb, monkeypatch):
     ):
         assert counts[path], path
     assert not failed, (len(failed), failed[:3])
+
+
+MISSING = "the login handler"
+PLACE = "log.py:4"
+
+
+@pytest.mark.parametrize("places", [(MISSING, PLACE), (PLACE, MISSING)])
+@pytest.mark.parametrize("score", [9, 10])
+def test_retry_place(sb, places, score):
+    start(sb)
+    for evidence in places:
+        run = sb.save("general", result(10, [item("B2", evidence=evidence)]))
+        assert run.code == 3
+    listed(run, "general", 1, "B2")
+    assert loop.serious_open(sb.state()) == ["general:B2"]
+    assert sb.state()["items"]["general:B2"]["evidence"] == PLACE
+    answer = (
+        result(9, [item("B2", evidence=PLACE)], read="full") if score == 9 else result()
+    )
+    assert sb.save("general", answer).code == 0
+    assert sb.run("round").code == 1
+    st = sb.state()
+    assert loop.serious_open(st) == ["general:B2"]
+    assert st["items"]["general:B2"]["evidence"] == PLACE
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_retry_place_conflict(sb, closed):
+    sb.start_build()
+    if closed:
+        assert sb.judge({"general": result(7, ["B2", "B1"])}).code == 1
+        sb.change("app.py", 4, tag="close")
+        assert sb.judge({"general": result(8, ["B1"], read="full")}).code == 1
+        sb.change("app.py", 7, tag="reuse")
+    assert sb.run("brief").code == 0
+    for evidence in (MISSING, "a.py:4", "b.py:4"):
+        data = result(10, [item("B2", evidence=evidence)])
+        assert sb.save("general", data).code == 3
+    assert sb.run("brief").code == 0
+    st = sb.state()
+    assert sorted(
+        st["items"][k]["evidence"] for k in loop.serious_open(st) if "B2" in k
+    ) == ["a.py:4", "b.py:4"]
+
+
+@pytest.mark.parametrize("changes", [1, 2])
+def test_changed_wording(sb, changes):
+    start(sb)
+    refuse(sb)
+    listed(sb.run("brief", "--fresh", "general"), "general", 1, "B2")
+    data = result(10, [item("B2", problem="new wording")])
+    assert sb.save("general", data).code == 3
+    for i in range(changes):
+        sb.change("app.py", 6 + i, tag=f"change{i}")
+        run = sb.run("brief")
+        listed(run, "general", 1, "B2")
+        assert "  problem: new wording" in brief_of(run, "general", 1)[1]
+        assert loop.serious_open(sb.state()) == ["general:B2"]
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    st = sb.state()
+    assert loop.serious_open(st) == ["general:B2"]
+    assert {t["problem"] for t in loop.item_texts(st["items"]["general:B2"])} == {
+        "problem B2",
+        "new wording",
+    }
+
+
+def test_changed_seeds(sb, reset_plan):
+    failures = Counter()
+    failed = []
+    for seed in range(300):
+        reset_plan()
+        rng = random.Random(seed)
+        names = [f"B{i}" for i in range(1, rng.randint(2, 5))]
+        assert sb.run("brief").code == 0
+        for _ in range(2):
+            reports = [
+                item(name, evidence=MISSING if rng.random() < 0.4 else f"{name}.py:4")
+                for name in names
+            ]
+            assert sb.save("general", result(10, reports), *PLAN).code == 3
+        expected = {f"problem {name}" for name in names}
+        if rng.randrange(2):
+            expected.update(f"reworded {name}" for name in names)
+            reports = [
+                item(name, problem=f"reworded {name}", evidence=f"{name}.py:4")
+                for name in names
+            ]
+            assert sb.save("general", result(10, reports), *PLAN).code == 3
+        for revision in range(rng.randint(1, 2)):
+            (sb.loopdir(*PLAN) / "plan.md").write_text(f"# Changed {revision}\n")
+            assert sb.run("brief").code == 0
+        assert sb.save("general", 10, *PLAN).code == 0
+        run = sb.run("round")
+        st = sb.state(*PLAN)
+        actual = Counter()
+        texts = set()
+        for key in loop.serious_open(st):
+            words = {t["problem"] for t in loop.item_texts(st["items"][key])}
+            texts.update(words)
+            ids = {word.split()[-1] for word in words}
+            assert len(ids) == 1, (seed, key, words)
+            actual.update(ids)
+        lost = bool(expected - texts)
+        double = bool(actual - Counter(names))
+        done = st["outcome"] == "done"
+        failures.update(lost=int(lost), double=int(double), done=int(done))
+        if lost or double or done or run.code != 1:
+            failed.append(seed)
+    print(f"{len(failed)}/300 failing loops, {failures}")
+    assert not failed, failed[:3]
+
+
+def test_retry_place_other_text(sb):
+    start(sb, previous=True)
+    for evidence in (MISSING, "app.py:4", "b.py:4"):
+        data = result(10, [item("B1", problem="alternate", evidence=evidence)])
+        assert sb.save("general", data).code == 3
+    assert sb.run("brief").code == 0
+    st = sb.state()
+    assert sorted(
+        t["evidence"]
+        for key in loop.serious_open(st)
+        for t in loop.item_texts(st["items"][key])
+        if t["problem"] == "alternate"
+    ) == ["app.py:4", "b.py:4"]
