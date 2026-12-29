@@ -111,6 +111,7 @@ KEYS = {
 # A kind of item an "Owner decides:" line names: one word, as money or
 # public-text; "none" is what a judge tags any other item with.
 OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
+MAX_OWNER_KINDS = 16
 # A Judge budget line: weighted tokens as 2.5M, 800k or 3000000, from 10k to
 # 1000M, read as parse_tokens in the judge loop's loop_budget.py reads it.
 BUDGET_TOKENS = re.compile(r"(\d{1,10})(?:\.(\d{1,3}))?([kKmM]?)", re.A)
@@ -182,6 +183,8 @@ def switch_value(key, value):
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
+            if key == "Owner decides" and len(kept) > MAX_OWNER_KINDS:
+                break  # Keep one extra so the caller can refuse the line.
     return (kept or None), dropped
 
 
@@ -490,6 +493,15 @@ def load_state(data):
             raise Unreadable
     if st["kind"] not in ("plan", "build"):
         raise Unreadable
+    later = st.get("later", [])
+    if not isinstance(later, list) or not all(
+        isinstance(e, dict)
+        and isinstance(e.get("owner_kind", ""), str)
+        and isinstance(e.get("done", False), bool)
+        and isinstance(e.get("decided", False), bool)
+        for e in later
+    ):
+        raise Unreadable
     if not (items_ok(st["items"]) and skip_ok(st)):
         raise Unreadable
     if not all(isinstance(entry, dict) for entry in st["switches"]):
@@ -519,7 +531,14 @@ def loop_owner_kinds(st):
     for entry in st["switches"]:
         if entry.get("key") == "Owner decides":
             value = entry.get("value")
-            ok = isinstance(value, list) and all(isinstance(k, str) for k in value)
+            ok = (
+                isinstance(value, list)
+                and value
+                and all(
+                    isinstance(k, str) and OWNER_KIND.fullmatch(k) and k != "none"
+                    for k in value
+                )
+            )
             return value if ok else None
     return []
 
@@ -999,9 +1018,12 @@ def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):
     kinds = loop_owner_kinds(st) if outcome in ("done", "budget") else []
     if kinds is None:
         return judged("fail", unreadable)
-    stale = outcome in ("done", "budget") and any(
-        k not in kinds for k in base_owner_kinds(repo, base)
-    )
+    current = base_owner_kinds(repo, base) if outcome in ("done", "budget") else []
+    if max(len(current), len(kinds)) > MAX_OWNER_KINDS:
+        return judged(
+            "fail", f"Owner decides allows at most {MAX_OWNER_KINDS} categories"
+        )
+    stale = any(k not in kinds for k in current)
     waits = owner_waits(st, kinds, every=stale) if kinds or stale else []
     if waits:
         why = " and this loop started before it" if stale else ""

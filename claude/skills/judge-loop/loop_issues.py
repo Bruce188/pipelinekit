@@ -416,6 +416,8 @@ def follow_ups(loop):
     each {what, kind, issue, done} and where it is kept."""
     st = loop.st
     owners = owner_keys(loop)
+    # An open item and a later finding can share a role and ID.
+    waiting = {id(it): it["owner_kind"] for _, it in owner_waits(st)}
     out = []
     for key, item in st["items"].items():
         role, _, item_id = key.partition(":")
@@ -434,6 +436,7 @@ def follow_ups(loop):
         out.append(
             {
                 "what": what,
+                "waiting": waiting.get(id(item)),
                 "kind": "item",
                 "key": key,
                 "owner": key in owners,
@@ -445,6 +448,7 @@ def follow_ups(loop):
         out.append(
             {
                 "what": f"later item [{entry['role']} {entry['id']}]",
+                "waiting": waiting.get(id(entry)),
                 "kind": "later",
                 "index": i,
                 "issue": entry.get("issue", 0),
@@ -872,6 +876,8 @@ def hide_places(text, places):
 def issue_body(loop, entry, parent, places):
     st = loop.st
     lines = [f"Follow-up of #{parent}." if parent else "Follow-up of a judge loop.", ""]
+    if entry.get("waiting"):
+        lines += [f"This item waits for the owner ({entry['waiting']}).", ""]
     if entry["kind"] == "item":
         item = st["items"][entry["key"]]
         role = entry["key"].partition(":")[0]
@@ -981,7 +987,10 @@ def file_follow_ups(loop, todo, one=False):
     if one:
         lines = [f"Follow-ups of #{parent}, one box each:", ""]
         for e in todo:
-            lines.append(f"- [ ] {hide_places(clean(e['what'], MAX_FIELD), places)}")
+            what = hide_places(clean(e["what"], MAX_FIELD), places)
+            if e.get("waiting"):
+                what += f" waits for the owner ({e['waiting']})"
+            lines.append(f"- [ ] {what}")
         rel = "leftovers/checklist.md"
         loop.write(rel, "\n".join(lines) + "\n")
         assign = any(e["kind"] == "question" or e.get("owner") for e in todo)

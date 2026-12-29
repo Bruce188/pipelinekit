@@ -146,7 +146,12 @@ class Ctx:
         return bool(out)
 
     def is_ancestor(self, older, newer):
-        return self.git.code("merge-base", "--is-ancestor", older, newer) == 0
+        """False too when git no longer has the older commit, as after a rebase
+        and a clean-up; any other git error is raised."""
+        if not self.resolve(older):
+            return False
+        proc = self.git.run("merge-base", "--is-ancestor", older, newer, ok=(0, 1))
+        return proc.returncode == 0
 
 
 DIRTY = (
@@ -498,6 +503,8 @@ LATER_TEXT = ("problem", "evidence", "fix", "check")
 def later_ok(entry, rounds):
     return (
         isinstance(entry, dict)
+        and isinstance(entry.get("owner_kind", ""), str)
+        and isinstance(entry.get("decided", False), bool)
         and is_type(entry.get("round"), int)
         and 1 <= entry["round"] <= rounds
         and isinstance(entry.get("judge"), str)
@@ -809,6 +816,8 @@ def state_ok(st, kind, name, git):
         if item.get("kind") not in ("blocking", "improvement"):
             return False
         if not all(is_type(item.get(k), str) for k in ("problem", "evidence", "fix")):
+            return False
+        if not isinstance(item.get("owner_kind", ""), str):
             return False
         if not is_type(item.get("check", ""), str):
             return False

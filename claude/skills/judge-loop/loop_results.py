@@ -346,18 +346,23 @@ def item_tag(key):
     return f"[{role} {item_id}]"
 
 
-def owner_waits(st):
+def owner_waits(st, every=False):
     """The open items, and the later items not settled, of a kind the project's
     Owner decides: line names, as (key, item): the pull request waits for the
-    owner while there is one."""
+    owner while there is one. With every, hold even untagged items when
+    the base has added a category since the loop started."""
     kinds = owner_kinds(st["switches"])
-    if not kinds or st.get("kind") == "plan":
+    if st.get("kind") == "plan" or st.get("outcome") == "accepted":
         return []
-    out = [(k, it) for k, it in ordered_open(st) if it.get("owner_kind") in kinds]
+    if not kinds and not every:
+        return []
+    out = [
+        (k, it) for k, it in ordered_open(st) if every or it.get("owner_kind") in kinds
+    ]
     for entry in st.get("later") or []:
         if entry.get("done") or entry.get("decided"):
             continue
-        if entry.get("owner_kind") in kinds:
+        if every or entry.get("owner_kind") in kinds:
             out.append((f"{entry['role']}:{entry['id']}", entry))
     return out
 

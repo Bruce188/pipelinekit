@@ -162,13 +162,35 @@ def rules_off(switches):
     return set()
 
 
-def owner_kinds(switches):
+# A kind of item an "Owner decides:" line names: one word, as money or
+# public-text; "none" is what a judge tags any other item with.
+OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
+MAX_OWNER_KINDS = 16
+
+
+def owner_kinds(switches, loop_kind="build"):
     """The kinds of item an "Owner decides:" line names, in its order: switch
     entries as a dict by key or as the list a state keeps."""
     entries = switches.values() if isinstance(switches, dict) else switches
     for entry in entries:
         if isinstance(entry, dict) and entry.get("key") == "Owner decides":
-            return list(entry.get("value") or [])
+            value = entry.get("value")
+            if (
+                not isinstance(value, list)
+                or not value
+                or not all(
+                    isinstance(k, str) and OWNER_KIND.fullmatch(k) and k != "none"
+                    for k in value
+                )
+            ):
+                raise Exit(2, "Refused: unreadable Owner decides list in loop state.")
+            if len(value) > MAX_OWNER_KINDS:
+                raise Exit(
+                    2,
+                    f"Refused: use at most {MAX_OWNER_KINDS} categories "
+                    "on the Owner decides line.",
+                )
+            return [] if loop_kind == "plan" else list(value)
     return []
 
 

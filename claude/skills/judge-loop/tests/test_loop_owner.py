@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from loop_fixtures import brief_of, item, loop, result
-from test_loop_issues import pushed_with_pr
+from test_loop_issues import creates, later_entry, pushed_with_pr
 
 LINE = "Owner decides: money\n"
 KINDS_RULE = (
@@ -130,6 +132,8 @@ def test_finish_names_and_records_what_waits(sb):
     assert run.last.count("Next:") == 1
     assert "loop.py settle <role> <id> --note <why>" in run.last
     assert sb.state()["finished"]["waits"] == ["general:I1"]
+    assert sb.run("settle", "general", "I1", "--done", "--note", "fixed").code == 0
+    assert "finished" not in sb.state()
 
 
 def test_a_settled_item_no_longer_waits(sb):
@@ -188,11 +192,12 @@ def test_a_plan_loop_holds_nothing_for_the_owner(sb):
     sb.on_base("CLAUDE.md", LINE)
     sb.start_plan()
     run = sb.judge(
-        {"general": result(9, improvements=[nit("I1", "money")])},
+        {"general": result(9, improvements=[nit("I1")])},
         kind="plan",
         name="p1",
     )
     assert run.last.startswith("Stopped early"), run
+    assert "owner_kind" not in sb.briefs[-1]
     assert "owner" not in run.last, run
 
 
@@ -221,3 +226,87 @@ def test_a_new_problem_under_a_reused_later_id_gets_its_own_id(sb):
         ("L1-2", "second"),
     ]
     assert st["later"][1]["owner_kind"] == "money"
+
+
+@pytest.mark.parametrize("value", ["money", [1], None])
+def test_bad_owner_categories_refuse_status(sb, value):
+    stopped(sb, "money")
+    sb.set_state(switches=[{"key": "Owner decides", "value": value}])
+    run = sb.run("status")
+    assert run.code == 2 and "Owner decides" in run.out
+    assert "No open item waits" not in run.out
+
+
+def test_first_valid_owner_line_wins(sb):
+    run = stopped(sb, "money", "Owner decides: none, bad kind!\n" + LINE)
+    assert WAITS in run.last
+
+
+def test_too_many_owner_categories_refuse_start(sb):
+    sb.on_base("CLAUDE.md", "Owner decides: " + ",".join(f"k{i}" for i in range(17)))
+    sb.change("app.py", 3)
+    run = sb.run("start", "build")
+    assert run.code == 2 and "at most 16" in run.out
+
+
+@pytest.mark.parametrize("flags", [(), ("--one",)])
+def test_filed_item_waits_for_owner(sb, flags):
+    stopped(sb, "money")
+    sb.set_state(later=[dict(later_entry(), owner_kind="money")])
+    pushed_with_pr(sb)
+    assert sb.run("leftovers", "--file", *flags).code == 0
+    bodies = [
+        Path(call[call.index("--body-file") + 1]).read_text() for call in creates(sb)
+    ]
+    assert "\n".join(bodies).count("waits for the owner (money)") == 2
+
+
+def test_skip_after_rewrite_keeps_owner_items(sb):
+    stopped(sb, "money")
+    sb.git("commit", "--amend", "-qm", "rewrite")
+    run = sb.run("skip", "--reason", "small", "--user-ok")
+    assert run.code == 2 and "owner" in run.out
+    assert sb.state()["outcome"] == "budget"
+    assert sb.run("settle", "general", "I1", "--done", "--note", "fixed").code == 0
+    assert sb.run("skip", "--reason", "small", "--user-ok").code == 0
+
+
+@pytest.mark.parametrize("kind, code", [("none", 0), ("money", 2)])
+def test_skip_when_git_lost_the_judged_commit(sb, kind, code):
+    stopped(sb, kind)
+    sb.set_state(commit="a" * 40)
+    run = sb.run("skip", "--reason", "small", "--user-ok")
+    assert run.code == code
+    assert ("wait for the owner" in run.out) == bool(code)
+
+
+def test_skip_after_owner_line_added_holds_untagged_item(sb):
+    stopped(sb, None, line="")
+    sb.on_base("CLAUDE.md", LINE)
+    sb.git("commit", "--amend", "-qm", "rewrite")
+    run = sb.run("skip", "--reason", "small", "--user-ok")
+    assert run.code == 2 and "owner" in run.out
+
+
+def test_skip_refuses_unreadable_later_decision(sb):
+    stopped(sb, "none")
+    sb.set_state(later=[dict(later_entry(), owner_kind="money", decided="false")])
+    sb.git("commit", "--amend", "-qm", "rewrite")
+    run = sb.run("skip", "--reason", "small", "--user-ok")
+    assert run.code == 2 and "not a readable loop state" in run.out
+
+
+def test_owner_limit_counts_distinct_categories(sb):
+    names = [f"k{i}" for i in range(16)]
+    line = "Owner decides: " + ", ".join(names + ["K0", "none"]) + "\n"
+    assert "Waits for the owner: [general I1] (k15)" in stopped(sb, "k15", line).last
+
+
+def test_accepted_build_issue_does_not_claim_to_wait(sb):
+    stopped(sb, "money")
+    sb.set_state(outcome="accepted")
+    pushed_with_pr(sb)
+    assert sb.run("leftovers", "--file").code == 0
+    call = creates(sb)[0]
+    body = Path(call[call.index("--body-file") + 1]).read_text()
+    assert "waits for the owner" not in body
