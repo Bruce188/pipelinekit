@@ -1123,3 +1123,84 @@ def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
             if it["open"]
         ]
         assert set(actual) == expected and len(actual) == len(expected)
+
+
+def test_counted_old_id_does_not_swallow_an_unrelated_refusal(sb):
+    sb.start_build()
+    old = result(9, blocking=[item("B1", evidence="old.py:1")])
+    assert sb.judge({"general": old}).code == 1
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    new = result(10, blocking=[item("B1", evidence="a.py:1")])
+    assert sb.save("general", new).code == 3
+    assert sb.save("general", old).code == 0
+    assert sb.run("round").code == 1
+    assert {k: v["evidence"] for k, v in sb.state()["items"].items() if v["open"]} == {
+        "general:B1": "old.py:1",
+        "general:B1-2": "a.py:1",
+    }
+
+
+def test_refused_problems_against_set_model():
+    rng = random.Random(508)
+    for sequence in range(1000):
+        st = dict(
+            schema=loop.SCHEMA, items={}, refused=[], rounds=[], panel=["general"]
+        )
+        expected = set()
+        for n in range(1, 6):
+            # Each later round follows a fix. Only a complete read can
+            # retire omitted problems from earlier rounds.
+            partial = rng.choice([True, False])
+            before = {k for k, v in st["items"].items() if v["open"]}
+            if not partial:
+                expected.clear()
+            for attempt in range(rng.randrange(4)):
+                problems = []
+                for _ in range(rng.randrange(1, 4)):
+                    path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
+                    name = rng.choice(["leak", "loss"])
+                    expected.add((path, name))
+                    data = item(
+                        "B1",
+                        id=rng.choice(["B1", "B2"]),
+                        evidence=path,
+                        problem=name,
+                        pr=None,
+                        owner_kind=None,
+                        about="other",
+                    )
+                    problems.append(
+                        loop.held_item("blocking", data, "general", 1, True, ())
+                    )
+                st["refused"].append(
+                    dict(round=n, judge="general", answer=attempt + 1, items=problems)
+                )
+                if rng.randrange(2):
+                    loop.hold_items(st, n, before)
+            counted = []
+            for key in ("B1", "B2"):
+                if rng.randrange(2):
+                    path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
+                    name = rng.choice(["leak", "loss"])
+                    expected.add((path, name))
+                    counted.append(
+                        item(
+                            "B1",
+                            id=key,
+                            evidence=path,
+                            problem=name,
+                            kind="blocking",
+                            label="blocker",
+                            about="other",
+                        )
+                    )
+            answer = dict(
+                blocking=counted, improvements=[], read="part" if partial else "full"
+            )
+            loop.update_items(st, "general", answer, n)
+            loop.hold_items(st, n, before)
+            actual = [
+                (v["evidence"], v["problem"]) for v in st["items"].values() if v["open"]
+            ]
+            assert sorted(actual) == sorted(expected), (sequence, n)
