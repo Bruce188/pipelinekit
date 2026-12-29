@@ -327,19 +327,49 @@ def switched_off(hook: dict) -> list[str]:
     return [k + "=0" for k in keys if values.get(k) == "0"]
 
 
-def runs(hook: object, script: str, args: list[str]) -> str:
-    """`runs` when the entry starts the script with these arguments, `around`
-    when a redirection or another command around it can change what the script
-    reads or what its answer does, else nothing: it does not surely start it."""
-    if not isinstance(hook, dict) or hook.get("type") != "command":
-        return ""
+class Invocation(NamedTuple):
+    event: str
+    matcher: object
+    condition: object
+    script: str
+    args: tuple[str, ...]
+    runs: bool
+    around: bool
+
+
+def invocation(
+    hook: object, event: str = "", matcher: object = ""
+) -> Invocation | None:
+    """Resolve shell and argv forms without executing any part of the command."""
+    if not isinstance(hook, dict):
+        return None
     found = start(hook)
     if found is None:
-        return ""
+        return None
     path = os.path.join(found.folder, found.script)
-    if UNKNOWN in path or not os.path.isabs(path) or found.args != args:
+    if (
+        UNKNOWN in path
+        or not os.path.isabs(path)
+        or any(UNKNOWN in a for a in found.args)
+    ):
+        return None
+    return Invocation(
+        event,
+        matcher,
+        hook.get("if"),
+        os.path.normpath(path),
+        tuple(found.args),
+        hook.get("type", "command") == "command",
+        found.around,
+    )
+
+
+def runs(hook: object, script: str, args: list[str]) -> str:
+    """Match an invocation, flagging extra commands that can change its answer."""
+    found = invocation(hook)
+    if not found or not found.runs or found.args != tuple(args):
         return ""
-    if os.path.realpath(path) != os.path.realpath(script):
+    if os.path.realpath(found.script) != os.path.realpath(script):
         return ""
     return "around" if found.around else "runs"
 

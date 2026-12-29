@@ -253,3 +253,15 @@ def test_prompt_is_not_a_second_run(kit):
 
     edit_json(kit, "settings.json", edit)
     assert "wired 2 times" not in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize("form", ["{}", "python3 {}", "true && {}"])
+def test_equivalent_duplicate(kit, form):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            wrapped(next(h for h in hooks if h.get("args") == ["git", "git"]), form)
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "bash-guard.py is wired 2 times" in check(kit, "--quick")[1]

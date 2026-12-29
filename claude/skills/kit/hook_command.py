@@ -17,6 +17,8 @@ import os
 import re
 import shlex
 
+import check_runs
+
 INTERPRETER = re.compile(r"python3?(\.\d+)?|bash|sh|env")
 # What comes between an interpreter and the script: options, env's NAME=value.
 BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
@@ -134,16 +136,14 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
-                if not isinstance(h, dict) or h.get("type", "command") != "command":
+                call = check_runs.invocation(h, str(event), g.get("matcher"))
+                if not call or not call.runs:
                     continue
-                script, rest = entry(h)
-                script = os.path.normpath(expand(script)) if script else ""
-                name = os.path.basename(script)
-                if os.path.dirname(script) != where or name not in names:
+                folder, name = os.path.split(call.script)
+                if folder != where or name not in names:
                     continue
-                args = h.get("args") if isinstance(h.get("args"), list) else []
-                how = json.dumps([rest, args, h.get("if")], default=str)
-                key = (str(event), name, how)
-                seen.setdefault(key, []).append(matched(g.get("matcher")))
+                how = json.dumps([call.args, call.condition], default=str)
+                key = (call.event, name, how)
+                seen.setdefault(key, []).append(matched(call.matcher))
     counted = [(event, name, times_run(m)) for (event, name, _), m in seen.items()]
     return [(event, name, n) for event, name, n in counted if n > 1]
