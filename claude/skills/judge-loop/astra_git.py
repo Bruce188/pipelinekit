@@ -462,7 +462,8 @@ def entry_kind(path: str, after: dict, full: set[str], yours: set[str]) -> str:
 
 def advise(left: dict, before: dict, after: dict, roots: list[str]) -> tuple[dict, str]:
     """The one place that says what to do with entries left on the disk (left:
-    each path and why): (the same with what each entry is, the advice)."""
+    each path and why): (the same with what each entry is, the checkout's
+    .git and then the entries to remove first, the advice)."""
     full: set[str] = set()
     for path, state in after.items():
         while state[0] != "dir" and (path := os.path.dirname(path)) not in full:
@@ -486,7 +487,13 @@ def advise(left: dict, before: dict, after: dict, roots: list[str]) -> tuple[dic
         steps.append("open the folder and read them")
     elif not all(kinds.get(p) for p in left):
         steps.append("read the regular files after restoring access")
-    return {p: kinds.get(p) or why for p, why in left.items()}, "; ".join(steps)
+
+    def rank(path: str) -> int:
+        kind = kinds.get(path)
+        return 0 if path == roots[0] else 3 if not kind else 2 if kind in read else 1
+
+    shown = {p: kinds.get(p) or left[p] for p in sorted(left, key=rank)}
+    return shown, "; ".join(steps)
 
 
 def active_hooks(before: dict, after: dict, roots: list[str], why: dict) -> dict:
