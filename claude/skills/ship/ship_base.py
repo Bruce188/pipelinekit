@@ -14,7 +14,7 @@ from ship_ci import runs_for, runs_on_prs, starts_when_ready
 
 SCHEMA = 1
 PR_FIELDS = (
-    "number,url,title,state,isDraft,isCrossRepository,baseRefName,headRefName,"
+    "number,url,title,body,state,isDraft,isCrossRepository,baseRefName,headRefName,"
     "headRefOid,author,reviewDecision,reviewRequests,mergeable,mergeStateStatus,"
     "statusCheckRollup,labels"
 )
@@ -473,6 +473,9 @@ class Repo:
         self.head = self.git("rev-parse", "HEAD")
         remote = self.try_git("config", f"branch.{self.branch}.remote")[1]
         self.remote = remote if remote and remote != "." else "origin"
+        self.issue_states = {}
+        self.merge_pr = None
+        self.pr_change = ""
         self._info = None
         self._user = None
         self._workflows = None
@@ -515,6 +518,23 @@ class Repo:
             raise ToolError("gh pr view: unreadable answer") from exc
         if not isinstance(data, dict):
             raise ToolError("gh pr view: unreadable answer")
+        # Remember edits visible in a CI poll even if reverted before the
+        # next gate check. Draft and check status are expected to change.
+        if self.merge_pr:
+            if type(data.get("number")) is not int or not all(
+                isinstance(data.get(field), str)
+                for field in ("baseRefName", "headRefName", "body")
+            ):
+                raise ToolError("gh pr view: unreadable pull request or body")
+            for field, label in (
+                ("number", "number"),
+                ("baseRefName", "base branch"),
+                ("headRefName", "head branch"),
+                ("body", "body"),
+            ):
+                if data.get(field) != self.merge_pr.get(field):
+                    self.pr_change = f"pull request {label} changed during the wait"
+                    break
         return data
 
     def default_branch(self):

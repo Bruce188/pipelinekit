@@ -504,3 +504,160 @@ def test_same_tree_rechecks_acceptance_scope(sb, change):
     result = acceptance_gate(sb)
     assert result["state"] == "fail"
     assert missing in result["detail"]
+
+
+@pytest.mark.parametrize("line", ["", "Covers: nope", "Covers: one"])
+def test_partial_beside_numbered_closure(sb, line):
+    other_branch(sb, "feat/2-x")
+    pr = sb.pr(
+        headRefName="feat/2-x", body="Closes #2", closingIssuesReferences=[ref(2)]
+    )
+    bodies = {"1": "- [ ] one\n- [ ] later", "2": "- [x] one\n- [x] two"}
+    sb.state(pr=pr, bodies=bodies)
+    sb.passed()
+    sb.state(pr=dict(pr, body=f"Closes #2\nPart of #1\n{line}"), bodies=bodies)
+    result = acceptance_gate(sb)
+    done = record_pass(sb)
+    if line == "Covers: one":
+        assert done.returncode == 0
+        assert rounds(sb, "feat-2-x")[-1]["criteria"] == ["#2 one", "#2 two", "#1 one"]
+        assert "#1 one" in result["detail"]
+        assert "1 left for later" in acceptance_gate(sb)["detail"]
+    else:
+        assert done.returncode == 1
+        merge = sb.ship("merge", "--stay")
+        for message in (done.stderr, result["detail"], merge.stdout):
+            assert "#1" in message and "Covers:" in message
+        assert not sb.calls("pr merge")
+
+
+def test_two_partial_issues_are_refused(sb):
+    other_branch(sb, "feat/x")
+    pr = sb.pr(
+        headRefName="feat/x",
+        body="Closes #2\nPart of #1\nCovers: one\nPart of #3",
+        closingIssuesReferences=[ref(2)],
+    )
+    sb.state(pr=pr, bodies={"1": "- [ ] one"})
+    for message in (record_pass(sb).stderr, acceptance_gate(sb)["detail"]):
+        assert "only one" in message and "#3" in message
+
+
+@pytest.mark.parametrize("mention", ["Refs", "See", "Related to"])
+def test_mentions_do_not_require_checklists(sb, mention):
+    other_branch(sb, "fix/typo")
+    pr = sb.pr(
+        headRefName="fix/typo",
+        body=f"Closes #2\n{mention} #1",
+        closingIssuesReferences=[ref(2)],
+    )
+    sb.state(pr=pr, bodies={"1": "no checklist"}, issues={"2": "CLOSED"})
+    sb.passed()
+    assert rounds(sb, "fix-typo")[-1]["criteria"] == ["#2 it works"]
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 0, done.stdout
+
+
+@pytest.mark.parametrize("when", ["on_view", "on_ready_view"])
+@pytest.mark.parametrize(
+    ("change", "hint"),
+    [
+        ("untick", "unticked"),
+        ("drop", "Closes #1"),
+        ("add", "#1 extra"),
+        ("partial", "part of #1"),
+        ("close", "CLOSED"),
+        ("reopen", "OPEN"),
+        ("bad state", "unreadable answer"),
+        ("bad links", "cannot read"),
+        ("bad issue", "cannot read"),
+    ],
+)
+def test_merge_checks_live_issues(sb, when, change, hint):
+    initial = {"issue_states": {"1": "CLOSED" if change == "reopen" else "OPEN"}}
+    sb.state(**initial)
+    sb.passed()
+    later = {
+        "untick": {"criteria": {"1": {"body": "- [ ] it works"}}},
+        "drop": {"pr": sb.pr(body="", closingIssuesReferences=[])},
+        "add": {"bodies": {"1": "- [x] it works\n- [x] extra"}},
+        "partial": {
+            "pr": sb.pr(body="Part of #1\nCovers: it works", closingIssuesReferences=[])
+        },
+        "close": {"issue_states": {"1": "CLOSED"}},
+        "reopen": {"issue_states": {"1": "OPEN"}},
+        "bad state": {"issue_states": {"1": None}},
+        "bad links": {"pr": sb.pr(closingIssuesReferences=None)},
+        "bad issue": {"bodies": {"1": None}},
+    }
+    sb.state(**later[change])
+    state = sb.fake / "state.json"
+    replacement = sb.fake / "later.json"
+    state.rename(replacement)
+    hook = {"1" if when == "on_view" else "0": ["cp", str(replacement), str(state)]}
+    sb.state(**initial, **{when: hook})
+    done = sb.ship("merge", "--stay")
+    assert not sb.calls("pr merge"), done.stdout
+    if when == "on_view":
+        assert not sb.calls("pr ready")
+    assert done.returncode == 1 and hint in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "> Covers: one",
+        "    Covers: one",
+        "~~~\nCovers: one\n~~~",
+        "<!-- Covers: one -->",
+    ],
+)
+def test_only_visible_covers_count(sb, hidden):
+    part(sb, hidden)
+    assert "Covers:" in record_pass(sb).stderr
+
+
+@pytest.mark.parametrize("text", ["**one**", "[one](target)", "one."])
+def test_covers_preserves_exact_markdown(sb, text):
+    part(sb, f"Covers: {text}", f"- [ ] {text}\n- [ ] one")
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == [f"#1 {text}"]
+
+
+def test_a_temporary_body_change_seen_while_polling_blocks_merge(sb):
+    from ship_fixtures import check
+
+    sb.passed()
+    changed = sb.pr(
+        body="Part of #1\nCovers: it works",
+        closingIssuesReferences=[],
+        statusCheckRollup=[check("lint", "", "QUEUED")],
+    )
+    sb.state(pr_sequence=[sb.pr(), changed, sb.pr()])
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 1 and "body changed" in done.stdout, done.stdout
+    assert not sb.calls("pr merge")
+
+
+def test_foreign_unticked_criterion_is_not_a_local_one(sb):
+    pr = sb.pr(
+        body="Closes #1\nCloses other/repo#1",
+        closingIssuesReferences=[ref(1), ref(1, "other/repo")],
+    )
+    sb.state(pr=pr, criteria={"other/repo#1": {"body": "- [ ] later"}})
+    sb.passed()
+    done = sb.ship("merge", "--stay")
+    assert done.returncode == 1 and "other/repo#1" in last_line(done), done.stdout
+    assert not sb.calls("pr merge")
+
+
+def test_foreign_closure_beside_partial_on_release_base(sb):
+    base = "release/1"
+    pr = sb.pr(
+        baseRefName=base,
+        body="Part of #1\nCovers: it works\nCloses other/repo#1",
+        closingIssuesReferences=[],
+    )
+    sb.state(pr=pr, criteria={"other/repo#1": {"body": "- [ ] later"}})
+    result = gates(sb.ship("status", "--json", "--exit-zero"))["criteria"]
+    assert result["state"] == "fail" and "other/repo#1" in result["detail"]

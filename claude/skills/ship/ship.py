@@ -52,7 +52,7 @@ try:
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge, clear_links_cache
+    from ship_links import after_merge, clear_links_cache, links
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -451,7 +451,25 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr, head_due=False):
+def live_gates(repo, pr, followups):
+    """Use one fresh PR body for all three checks at each merge boundary."""
+    number = pr["number"]
+    before, _ = links(repo, number)
+    clear_links_cache(repo)
+    linked = linked_gate(repo, pr, followups)
+    criteria = criteria_gate(repo, pr)
+    tested = tested_gate(repo, repo.head, pr, pr["baseRefName"])
+    after, error = links(repo, number)
+    if not error and (repo.pr_change or before != after) and all(
+        g["state"] == "pass" for g in (linked, criteria, tested)
+    ):
+        change = "body" if before["body"] != after["body"] else "closing issues"
+        detail = repo.pr_change or f"pull request #{number} {change} changed"
+        linked = gate("linked", "fail", detail)
+    return linked, criteria, tested
+
+
+def finish(args, repo, pr, head_due=False, followups=()):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line.
 
     `head_due`: the CI run on the head only starts once the draft is ready, so
@@ -500,8 +518,9 @@ def finish(args, repo, pr, head_due=False):
     if again["state"] == "pass" and head_due:
         again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
     if again["state"] == "pass":
-        clear_links_cache(repo)
-        again = tested_gate(repo, repo.head, pr, base)
+        for again in live_gates(repo, pr, followups):
+            if again["state"] != "pass":
+                break
     if again["state"] != "pass":
         for hint in again["hints"]:
             print(f"  {hint}")
@@ -528,8 +547,12 @@ def finish(args, repo, pr, head_due=False):
 
 def cmd_merge(args, repo):
     pr = repo.pr()
+    repo.merge_pr = pr
     gates = evaluate(repo, pr, args.allow_no_checks)
     before_ci = gates[:-1]
+    followups = next(
+        (g.get("followups", ()) for g in gates if g["gate"] == "judged"), ()
+    )
     if verdict(before_ci) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
         pr = seen or pr
@@ -543,11 +566,10 @@ def cmd_merge(args, repo):
             # draft whose jobs were all skipped, finish checks the head's run.
             base = pr.get("baseRefName") or ""
             head = (pr.get("headRefName") or "", pr.get("headRefOid") or "")
-            clear_links_cache(repo)
             fresh = (
                 base_gate(repo, pr),
-                tested_gate(repo, repo.head, pr, base),
                 green_gate(repo, base, *(() if ci.get("coming") else head)),
+                *live_gates(repo, pr, followups),
             )
             by_name = {g["gate"]: g for g in fresh}
             before_ci = [by_name.get(g["gate"], g) for g in before_ci]
@@ -563,7 +585,7 @@ def cmd_merge(args, repo):
                 print(line)
         print(refusal(gates))
         return code
-    return finish(args, repo, pr, bool(gates[-1].get("coming")))
+    return finish(args, repo, pr, bool(gates[-1].get("coming")), followups)
 
 
 # ---------------------------------------------------------------- entry
