@@ -221,8 +221,11 @@ def test_lower_needs_the_exact_judged_head(sb, top_record, merge):
     sb.git("push", "-q")
     sb.state()
     done = dry_run(sb)
-    assert done.returncode != 0
-    assert "not judged" in done.stdout, done.stdout
+    assert done.returncode != 0, done.stdout
+    got = gates(sb.ship("status", "--json"))
+    assert got["judged"]["state"] == "fail", got["judged"]
+    # A merge of the base alone still leaves the branch's own record or a skip.
+    assert got["stack"]["state"] == ("pass" if merge else "fail"), got["stack"]
 
 
 def test_stack_notes_and_index_come_from_the_top_worktree(sb, top_record):
