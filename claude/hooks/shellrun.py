@@ -1,7 +1,8 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
 the line writes to the stdin of a shell, and what git runs itself for `git
-rebase --exec`, `git bisect run` and `git submodule foreach`.
+rebase --exec`, `git bisect run` and `git submodule
+foreach`. It also reads the arguments of `git add`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -19,6 +20,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
+    ADD_LONG,
     ADDED,
     BRACES,
     SHELLS,
@@ -334,3 +336,33 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
         args = args[1:]
     # The first word is shell text; the others are its arguments.
     return [joined([args[0], rejoin(args[1:])])] if args else []
+
+
+def keyword_mode(argv: list[str], on: bool) -> bool:
+    """Whether `set -k` is on after `argv`, given whether it was before."""
+    if name_of(argv) == "set":
+        for k, a in enumerate(argv[1:], 2):
+            if len(a) > 1 and a[0] in "-+":
+                word = "o" in a and argv[k : k + 1] == ["keyword"]
+                on = a[0] == "-" if "k" in a or word else on
+    return on
+
+
+def add_words(args: list[str]) -> tuple[list[str], list[str]]:
+    """The options, by their full names, and the pathspecs of git add."""
+    flags: list[str] = []
+    specs: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            return flags, specs + args[i:]
+        if a.startswith("--"):
+            key, eq, _ = a.partition("=")
+            name = pick(key, ADD_LONG) or key[2:]
+            i += name in ("chmod", "pathspec-from-file") and not eq
+            flags.append(f"--{name}")
+        else:
+            (flags if a[:1] == "-" and len(a) > 1 else specs).append(a)
+    return flags, specs

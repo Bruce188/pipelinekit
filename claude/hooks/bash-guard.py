@@ -76,9 +76,14 @@ from collections.abc import Iterator
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from shellrun import inner_command, run_by_git, runs  # noqa: E402
+from shellrun import (  # noqa: E402
+    add_words,
+    inner_command,
+    keyword_mode,
+    run_by_git,
+    runs,
+)
 from shellwords import (  # noqa: E402
-    ADD_LONG,
     ADD_SAFE,
     ARITH,
     ASSIGN,
@@ -632,25 +637,7 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
 
 
 def check_add(args: list[str], cwd: str, ctx: dict) -> None:
-    flags: list[str] = []
-    specs: list[str] = []
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            specs += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, ADD_LONG) or key[2:]
-            if name in ("chmod", "pathspec-from-file") and not eq:
-                i += 1
-            flags.append(f"--{name}")
-        elif a.startswith("-") and len(a) > 1:
-            flags.append(a)
-        else:
-            specs.append(a)
-        i += 1
+    flags, specs = add_words(args)
     for s in specs:
         if "$" in s or "`" in s:
             raise Block(
@@ -1157,14 +1144,7 @@ def check_shell_env(
             "setting core.hooksPath through GIT_CONFIG_* bypasses the git hooks",
             "git.config-hookspath",
         )
-    if name == "set":
-        for k, a in enumerate(argv[1:], 2):
-            if (
-                len(a) > 1
-                and a[0] in "-+"
-                and ("k" in a or ("o" in a and argv[k : k + 1] == ["keyword"]))
-            ):
-                keyword = a[0] == "-"
+    keyword = keyword_mode(argv, keyword)
     if not gitrun:
         return keyword
     why = ""
