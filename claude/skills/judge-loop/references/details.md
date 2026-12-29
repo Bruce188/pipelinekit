@@ -30,6 +30,7 @@ Use `--kind job --name <name>` to select this job alongside other loops.
 Report the findings. For another round on revised work, update the local
 `input.md` and record the changes in `changes.md`. A review alone gives no
 permission to change the original. Each brief keeps its own `input.r<N>.md`.
+Each brief measures the revised input for that round, keeping earlier costs and the original round cap.
 At a budget stop, show the cost, scores and open items before asking. On
 approval use `resume --tokens N --note <summary>`, adding `--rounds N` when
 the round cap also ran out. A finished job leaves the build record alone.
