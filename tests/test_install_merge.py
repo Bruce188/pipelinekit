@@ -70,12 +70,16 @@ class Install(unittest.TestCase):
                 PRE,
             ):
                 check(text, add(text), kit + LOCAL + text + "\n")
-            for block in (PRE, FRONT):
-                check(
-                    "local " + block,
-                    add("mine") + LOCAL + block + "\n",
-                    kit + LOCAL + block + "\n\nmine\n",
-                )
+            check(
+                "local pre",
+                add("mine") + LOCAL + PRE + "\n",
+                kit + LOCAL + PRE + "\n\nmine\n",
+            )
+            check(
+                "local front matter",
+                add("mine") + LOCAL + FRONT + "\n",
+                kit + LOCAL + "mine\n\n" + FRONT + "\n",
+            )
             check("adjacent table", kit + TABLE + "\n", kit + LOCAL + TABLE + "\n")
             check(
                 "later comment",
@@ -228,6 +232,15 @@ class Install(unittest.TestCase):
 
 
 class RandomMerge(unittest.TestCase):
+    def test_rule_before_moved_front_matter(self):
+        kit = (ROOT / "claude/CLAUDE.md.template").read_text().splitlines()
+        old, *_ = merge(FRONT.splitlines() + kit, kit, kit, kit)
+        old.insert(old.index("## Git") + 1, "plain rule")
+        result, *_ = merge(old, kit, kit, kit)
+        expected = ["", "## Local", "", "plain rule", "", *FRONT.splitlines()]
+        self.assertEqual(result[len(kit) :], expected)
+        self.assertEqual(merge(result, kit, kit, kit)[0], result)
+
     def test_sections_and_blocks(self):
         kit = (ROOT / "claude/CLAUDE.md.template").read_text()
         git, dirs, base = map(kit.index, ("## Git", "## Directories", "## Base"))

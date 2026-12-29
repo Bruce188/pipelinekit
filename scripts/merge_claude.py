@@ -263,7 +263,9 @@ def merge(old, installed, raw, kit):
         for k in range(i, j):
             if k in generated:
                 continue
-            dest = front if kind == "front" and group is plain else group
+            dest = group
+            if kind == "front" and (group is plain or group is kept):
+                dest = front
             dest.append(k)
             delimiter = kind == "fence" and j - i > 2 and k in (i, j - 1)
             if not local and old[k].strip() and not delimiter:
