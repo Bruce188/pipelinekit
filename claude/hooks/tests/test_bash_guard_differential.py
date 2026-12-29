@@ -179,3 +179,31 @@ def test_repository_options(verdict):
         "worktree add -b config dir",
     ):
         assert verdict(f"git {args}") == "allow"
+
+
+def test_global_options(verdict):
+    options = [
+        "-C .",
+        "-c a.b=x",
+        "--shallow-file shallow",
+        "--exec-path=bin",
+        "--bare --no-pager --no-lazy-fetch --no-optional-locks --no-advice",
+    ]
+    for key, value in (
+        ("attr-source", "HEAD"),
+        ("namespace", "ns"),
+        ("work-tree", "."),
+        ("git-dir", ".git"),
+        ("config-env", "a.b=V"),
+    ):
+        options.extend(f"--{key}{sep}{value}" for sep in (" ", "="))
+    for options_text in options:
+        assert verdict(f"git {options_text} push origin main") == "git.push-protected"
+    for query in (
+        "--exec-path",
+        "--html-path",
+        "--info-path",
+        "--man-path",
+        "--list-cmds=builtins",
+    ):
+        assert verdict(f"git {query} push origin main") == "allow"

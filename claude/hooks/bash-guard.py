@@ -352,17 +352,10 @@ def pre_commit(hook: str = "pre-commit") -> int:
 # ---------------------------------------------------------------- git
 
 GIT_GLOBAL_WITH_ARG = set(
-    [
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--config-env",
-        "--exec-path",
-        "--super-prefix",
-        "--list-cmds",
-    ]
+    "-C -c --git-dir --work-tree --namespace --config-env --attr-source --shallow-file".split()
+)
+GIT_QUERY = set(
+    "-v -h --version --help --html-path --man-path --info-path --exec-path".split()
 )
 
 
@@ -383,9 +376,7 @@ def ignores_case(cwd: str) -> bool:
 
 @contextlib.contextmanager
 def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
-    """One level further into a git alias, a config value or a nested shell.
-    Past four levels the command is refused: an alias that calls itself
-    never ends."""
+    """Limit recursion through aliases, config values and nested shells."""
     if ctx["depth"] >= 4:
         if alias:
             raise Block(
@@ -409,6 +400,8 @@ def split_git(
     i = 1
     while i < len(argv) and argv[i].startswith("-"):
         key, eq, val = argv[i].partition("=")
+        if argv[i] in GIT_QUERY or key == "--list-cmds":
+            return "", [], cwd
         if key in GIT_GLOBAL_WITH_ARG and not eq:
             val = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
