@@ -740,7 +740,7 @@ def test_merge_sees_a_check_that_was_skipped_on_the_draft_fail(sb):
     )
     done = sb.ship("merge", "--settle", "5")
     assert done.returncode == 1 and sb.calls("pr merge") == []
-    assert "checks failed: lint" in last_line(done)
+    assert "ci: failed: lint" in last_line(done)
 
 
 def test_merge_does_not_take_a_skipped_check_for_a_run(sb):
@@ -750,7 +750,7 @@ def test_merge_does_not_take_a_skipped_check_for_a_run(sb):
     done = sb.ship("merge", "--settle", "0.5")
     assert done.returncode == 1 and sb.calls("pr merge") == []
     assert last_line(done).startswith("Not merged: no check ran on #7 in the ")
-    assert last_line(done).endswith("--allow-no-checks. #7 is no longer a draft.")
+    assert last_line(done).endswith("--allow-no-checks.")
     done = sb.ship("merge", "--allow-no-checks")
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -771,7 +771,7 @@ def test_merge_gives_up_on_a_check_that_keeps_running(sb):
     done = sb.ship("merge", "--timeout", "1")
     assert done.returncode == 1 and sb.calls("pr merge") == []
     assert last_line(done).startswith("Not merged: checks still running")
-    assert "#7 is no longer a draft." in last_line(done)
+    assert ["pr", "ready", "7", "--undo"] in sb.calls("pr ready")
 
 
 @pytest.mark.parametrize(
@@ -780,7 +780,7 @@ def test_merge_gives_up_on_a_check_that_keeps_running(sb):
         (
             {"statusCheckRollup": [check("owners", "FAILURE")]},
             1,
-            "checks failed: owners",
+            "ci: failed: owners",
         ),
         ({"reviewRequests": [{"login": "owner"}]}, 3, "review requested from owner"),
         ({"reviewDecision": "REVIEW_REQUIRED"}, 3, "requires a review"),
@@ -798,13 +798,13 @@ def test_merge_stops_on_what_shows_up_after_marking_ready(sb, later, code, words
     sb.state(after_ready_sequence=[{}, {}, {}, {}, later])
     done = sb.ship("merge", "--settle", "20")
     gone = "state" in later or "isDraft" in later
-    assert ("no longer a draft" in last_line(done)) != gone
+    assert (["pr", "ready", "7", "--undo"] in sb.calls("pr ready")) != gone
     assert done.returncode == code, done.stdout + done.stderr
     assert sb.calls("pr merge") == []
     assert words in last_line(done)
     if code == 3:
         assert last_line(done).startswith("STOP: ")
-        assert last_line(done).endswith("#7 is no longer a draft. Ask the user.")
+        assert last_line(done).endswith(". Ask the user.")
     else:
         assert last_line(done).startswith("Not merged: ")
     if "FAILURE" in json.dumps(later):

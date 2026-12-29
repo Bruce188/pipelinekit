@@ -189,16 +189,35 @@ def issue_checklist(repo, name, n):
     return found, ""
 
 
-COVERS = re.compile(r"covers:\s*(.*)", re.I)
+COVERS = re.compile(
+    r"(?:covers:|(?P<bold>\*\*|__)(?:covers:(?P=bold)|covers(?P=bold):))\s*(?P<name>.*)",
+    re.I,
+)
+LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])( +)")
+PRE_BLOCK = re.compile(r"<pre\b[^>]*>.*?(?:</pre\s*>|\Z)", re.I | re.S)
 
 
 def covered_names(body, found):
-    for line in prose(body, keep_inline=True).splitlines():
-        if line.startswith(("    ", "\t")) or line.lstrip().startswith(">"):
+    text = prose(body, keep_inline=True)
+    quoted = False
+    for raw in PRE_BLOCK.sub("\n", text).splitlines():
+        line = raw.expandtabs(4)
+        if line.lstrip().startswith(">"):
+            quoted = True
             continue
-        match = COVERS.fullmatch(LINE_LEAD.sub("", line.strip(), count=1))
+        marker = LIST_MARKER.match(line)
+        # A quoted paragraph can continue without another > until a blank
+        # line or the start of another block.
+        if not line.strip() or marker or re.match(r"^ {0,3}#{1,6} ", line):
+            quoted = False
+        if quoted or line.startswith("    ") or (marker and len(marker[1]) >= 5):
+            continue
+        label = LINE_LEAD.sub("", line.strip(), count=1)
+        match = COVERS.fullmatch(label)
+        if not match and label.startswith(("**", "__")) and label.endswith(label[:2]):
+            match = COVERS.fullmatch(label[2:-2])
         if match:
-            name = match[1].strip()
+            name = match["name"].strip()
             if name not in found and name.startswith("`") and name.endswith("`"):
                 name = name[1:-1].strip()
             yield name

@@ -39,20 +39,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     import ship_stack
-    from ship_behind import (
-        base_gate,
-        behind_refusal,
-        branch_name,
-        conflict_detail,
-        github_behind,
-        open_pr,
-    )
+    from ship_behind import behind_refusal, branch_name
     from ship_checks import ci_workflow, current_criteria
     from ship_ci import RUNS_HERE, RUNS_ON_PRS
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge, clear_links_cache, links
+    from ship_links import after_merge, links
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -322,8 +315,8 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
     after `marked` the pull request has to look mergeable for `settle` seconds
     and on two reads at least. With `expected`, a workflow here runs on pull
     requests, so by then a check must have run: one that was skipped on the
-    draft does not count. Returns None when it can be merged, else the gate
-    that does not hold.
+    draft does not count. Return the last view for evaluation and any
+    failure specific to the watch.
     """
     looks = 2 if marked else 1
     start = time.monotonic()
@@ -334,34 +327,33 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
         pr = repo.pr()
         state = (pr or {}).get("state") or "CLOSED"
         if state == "MERGED":
-            return gate("pr", "fail", f"#{number} is already merged, not by this run")
+            return pr, gate(
+                "pr", "fail", f"#{number} is already merged, not by this run"
+            )
         if state != "OPEN":
-            return gate("pr", "fail", f"#{number} was closed")
-        head, base = pr.get("headRefOid") or "", pr.get("baseRefName")
+            return pr, gate("pr", "fail", f"#{number} was closed")
+        head = pr.get("headRefOid") or ""
         if head != repo.head:
             detail = (
                 f"the head of #{number} is now {short(head)}, "
                 f"local HEAD {short(repo.head)}. Pull and check status, "
                 "then test again if the content changed"
             )
-            return gate("current", "fail", detail)
-        review = review_gate(pr)
-        if review["state"] != "pass":
-            return review
+            return pr, gate("current", "fail", detail)
         _, failed, pending = sort_checks(pr.get("statusCheckRollup"))
-        if failed:
-            detail = f"checks failed: {check_names(failed)}"
-            return gate("ci", "fail", detail, hints=log_hints(failed))
         merge_state = pr.get("mergeStateStatus") or "UNKNOWN"
-        if merge_state == "DIRTY" or pr.get("mergeable") == "CONFLICTING":
-            detail = conflict_detail(repo, base, open_pr(number))
-            return gate("up-to-date", "fail", detail)
-        if merge_state == "BEHIND":
-            detail = github_behind(repo, base, open_pr(number))
-            return gate("up-to-date", "fail", detail)
+        # Stop waiting immediately. evaluate supplies the same refusal and
+        # exit code as it would have before the wait.
+        if (
+            failed
+            or review_gate(pr)["state"] != "pass"
+            or merge_state in ("DIRTY", "BEHIND")
+            or pr.get("mergeable") == "CONFLICTING"
+        ):
+            return pr, None
         draft = bool(pr.get("isDraft")) or merge_state == "DRAFT"
         if draft and not marked:
-            return gate("draft", "fail", f"#{number} was turned into a draft")
+            return pr, gate("draft", "fail", f"#{number} was turned into a draft")
         waited = time.monotonic() - start
         step, limit, line = min(poll_seconds(), 3), timeout, shown
         if pending:
@@ -370,7 +362,7 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
             if waited >= timeout:
                 names = check_names(pending)
                 detail = f"checks still running after {int(waited)} s: {names}"
-                return gate("ci", "pending", detail)
+                return pr, gate("ci", "pending", detail)
             step = poll_seconds()
             line = f"waiting for CI: {len(pending)} running"
         elif draft or merge_state == "UNKNOWN":
@@ -381,13 +373,13 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
                     f"GitHub still shows #{number} as a draft after it was "
                     "marked ready: run ship.py merge again"
                 )
-                return gate("draft", "pending", detail)
+                return pr, gate("draft", "pending", detail)
             if unknown >= UNKNOWN_LOOKS:
                 detail = (
                     f"GitHub has not said whether #{number} can be merged: "
                     "run ship.py merge again"
                 )
-                return gate("mergeable", "pending", detail)
+                return pr, gate("mergeable", "pending", detail)
         else:
             calm += 1
             if calm_from is None:
@@ -401,8 +393,8 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
                         "Actions tab; when none of them runs for this change, "
                         "add --allow-no-checks"
                     )
-                    return gate("ci", "fail", detail)
-                return None
+                    return pr, gate("ci", "fail", detail)
+                return pr, None
             if settle >= 1:
                 line = f"watching #{number} for {settle:g} s before the merge"
         if line != shown:
@@ -452,32 +444,39 @@ def login(repo):
         return ""
 
 
-def live_gates(repo, pr, followups):
-    """Use one fresh PR body for all three checks at each merge boundary."""
-    number = pr["number"]
-    before, _ = links(repo, number)
-    clear_links_cache(repo)
-    linked = linked_gate(repo, pr, followups)
-    criteria = criteria_gate(repo, pr)
-    tested = tested_gate(repo, repo.head, pr, pr["baseRefName"])
-    after, error = links(repo, number)
-    if (
-        not error
-        and (repo.pr_change or before != after)
-        and all(g["state"] == "pass" for g in (linked, criteria, tested))
-    ):
-        change = "body" if before["body"] != after["body"] else "closing issues"
-        detail = repo.pr_change or f"pull request #{number} {change} changed"
-        linked = gate("linked", "fail", detail)
-    return linked, criteria, tested
+def recheck(repo, pr, args):
+    """Run the same gates on the latest poll, without waiting for CI again."""
+    fresh = Repo()
+    # Keep evidence of changes across polls, but no cached GitHub answers.
+    fresh.issue_states = repo.issue_states
+    fresh.merge_pr = repo.merge_pr
+    fresh.pr_change = repo.pr_change
+    gates = evaluate(fresh, pr, args.allow_no_checks)
+    if verdict(gates[:-1]) == 0:
+        number = pr["number"]
+        before, _ = links(repo, number)
+        after, error = links(fresh, number)
+        name, detail = "linked", repo.pr_change
+        if (fresh.branch, fresh.head) != (repo.branch, repo.head):
+            name, detail = "current", "local branch or HEAD changed during the wait"
+        elif not detail and not error and before != after:
+            change = "body" if before["body"] != after["body"] else "closing issues"
+            detail = f"pull request #{number} {change} changed"
+        if detail:
+            gates = [
+                gate(name, "fail", detail) if g["gate"] == name else g for g in gates
+            ]
+    return fresh, gates
 
 
-def finish(args, repo, pr, head_due=False, followups=()):
-    """Every gate holds: mark ready, watch, merge. The outcome is the last line.
+def restore_draft(repo, number):
+    rc, out, err = repo.gh("pr", "ready", number, "--undo")
+    if rc:
+        print(f"Could not restore draft #{number}: {said(err or out, rc)}")
 
-    `head_due`: the CI run on the head only starts once the draft is ready, so
-    the green gate still has to read it after the watch.
-    """
+
+def finish(args, repo, pr):
+    """Mark ready, watch, then check every gate once more before merging."""
     number, base = str(pr.get("number")), pr.get("baseRefName")
     draft = bool(pr.get("isDraft"))
     method, subject, problem = merge_plan(repo, pr, args)
@@ -505,30 +504,24 @@ def finish(args, repo, pr, head_due=False, followups=()):
     # Marking the draft ready starts a run only where a workflow runs on pull
     # requests: only there must a check have run by the end of the watch.
     expected = repo.runs_on_prs(base) and not args.allow_no_checks
-    problem = watch(repo, number, args.timeout, settle, draft, expected)
-    if problem:
-        for hint in problem["hints"]:
-            print(f"  {hint}")
-        if problem["gate"] in ("pr", "draft"):
-            undrafted = ""
-        if problem["stop"]:
-            print(f"STOP: {problem['detail']}.{undrafted} Ask the user.")
-            return EXIT_STOP
-        print(f"Not merged: {problem['detail']}.{undrafted}")
-        return EXIT_FAIL
-    # The base may have moved while the pull request was watched.
-    again = base_gate(repo, pr)
-    if again["state"] == "pass" and head_due:
-        again = green_gate(repo, base, pr.get("headRefName") or "", repo.head)
-    if again["state"] == "pass":
-        for again in live_gates(repo, pr, followups):
-            if again["state"] != "pass":
-                break
-    if again["state"] != "pass":
-        for hint in again["hints"]:
-            print(f"  {hint}")
-        print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}")
-        return verdict([again])
+    try:
+        latest, problem = watch(repo, number, args.timeout, settle, draft, expected)
+        if problem:
+            if draft and problem["gate"] not in ("pr", "draft"):
+                restore_draft(repo, number)
+            print(f"Not merged: {problem['detail']}.")
+            return EXIT_FAIL
+        repo, gates = recheck(repo, latest, args)
+    except ToolError:
+        if draft:
+            restore_draft(repo, number)
+        raise
+    if verdict(gates):
+        if draft:
+            restore_draft(repo, number)
+        print(render(repo, latest, gates))
+        return refuse_merge(args, repo, latest, gates)
+    pr = latest
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
         why = said(err or out, rc).rstrip(".")
@@ -552,43 +545,29 @@ def cmd_merge(args, repo):
     pr = repo.pr()
     repo.merge_pr = pr
     gates = evaluate(repo, pr, args.allow_no_checks)
-    before_ci = gates[:-1]
-    followups = next(
-        (g.get("followups", ()) for g in gates if g["gate"] == "judged"), ()
-    )
-    if verdict(before_ci) == 0 and not args.dry_run:
+    if verdict(gates[:-1]) == 0 and not args.dry_run:
         ci, seen = wait_for_ci(repo, args.timeout, args.grace, args.allow_no_checks)
         pr = seen or pr
-        if ci.get("coming"):
-            # Only skipped checks on a draft: go on to mark it ready, which
-            # starts the check that is to come, and say so.
-            ci = {**ci, "state": "pass", "detail": ci["ready"]}
-        if ci["state"] == "pass":
-            # The base may have moved while the checks ran: check it again, and
-            # CI on the head has to have passed as well as on the base; on a
-            # draft whose jobs were all skipped, finish checks the head's run.
-            base = pr.get("baseRefName") or ""
-            head = (pr.get("headRefName") or "", pr.get("headRefOid") or "")
-            fresh = (
-                base_gate(repo, pr),
-                green_gate(repo, base, *(() if ci.get("coming") else head)),
-                *live_gates(repo, pr, followups),
-            )
-            by_name = {g["gate"]: g for g in fresh}
-            before_ci = [by_name.get(g["gate"], g) for g in before_ci]
-        gates = [*before_ci, ci]
-    if args.dry_run and gates[-1].get("coming"):
+        if ci["state"] == "pass" or ci.get("coming"):
+            repo, gates = recheck(repo, pr, args)
+        else:
+            gates[-1] = ci
+    if gates[-1].get("coming"):
         # As the real merge does: marking the draft ready starts the check.
         gates[-1] = {**gates[-1], "state": "pass", "detail": gates[-1]["ready"]}
     print(render(repo, pr, gates))
+    if verdict(gates):
+        return refuse_merge(args, repo, pr, gates)
+    return finish(args, repo, pr)
+
+
+def refuse_merge(args, repo, pr, gates):
     code = verdict(gates)
-    if code:
-        if code == EXIT_STOP and not args.dry_run:
-            for line in park_judge_stop(repo, pr, gates):
-                print(line)
-        print(refusal(gates))
-        return code
-    return finish(args, repo, pr, bool(gates[-1].get("coming")), followups)
+    if code == EXIT_STOP and not args.dry_run:
+        for line in park_judge_stop(repo, pr, gates):
+            print(line)
+    print(refusal(gates))
+    return code
 
 
 # ---------------------------------------------------------------- entry

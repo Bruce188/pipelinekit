@@ -96,7 +96,11 @@ elif kind == ["repo", "view"]:
 elif kind == ["pr", "ready"]:
     if state.get("ready_error"):
         sys.exit(state["ready_error"])
-    open(os.path.join(d, "ready"), "w").close()
+    ready = os.path.join(d, "ready")
+    if "--undo" in args:
+        os.unlink(ready)
+    else:
+        open(ready, "w").close()
 elif kind == ["pr", "merge"]:
     if state.get("merge_error"):
         sys.exit(state["merge_error"])

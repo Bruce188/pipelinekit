@@ -609,6 +609,9 @@ def test_merge_checks_live_issues(sb, when, change, hint):
     "hidden",
     [
         "> Covers: one",
+        "<pre>\nCovers: one\n</pre>",
+        "-     Covers: one",
+        "> text\nCovers: one",
         "    Covers: one",
         "~~~\nCovers: one\n~~~",
         "<!-- Covers: one -->",
@@ -731,3 +734,27 @@ def test_fresh_clone_can_recover_a_missing_tested_commit(sb):
     assert "fetch the missing history" in result["detail"]
     sb.git("fetch", str(source), BRANCH)
     assert acceptance_gate(sb)["state"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["**Covers:** one", "- **Covers:** one", "**Covers: one**", "**Covers**: one"],
+)
+def test_bold_covers(sb, line):
+    part(sb, line)
+    assert record_pass(sb).returncode == 0
+
+
+def test_pruned_commit_cannot_authenticate_a_record(sb):
+    sb.commit("test: temporary")
+    sb.passed()
+    tested = sb.head()
+    sb.git("reset", "--soft", "HEAD^")
+    sb.git("reflog", "expire", "--expire=now", "--all")
+    sb.git("gc", "--prune=now")
+    sb.state()
+    assert rounds(sb)[-1]["tree"] == sb.git("rev-parse", "HEAD^{tree}")
+    assert f"cannot read the tree of {tested[:7]}" in acceptance_gate(sb)["detail"]
+    skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
+    assert "fetch the missing history" in skill
+    assert "hand-edited" in skill

@@ -202,8 +202,10 @@ def test_a_draft_with_a_skipped_run_is_judged_on_the_run_after_ready(sb, ran):
     assert done.returncode == (0 if ran else 1), done.stdout + done.stderr
     assert len(sb.calls("pr merge")) == int(ran)
     if not ran:
-        assert last_line(done).startswith("Not merged: no CI run on"), done.stdout
-        assert "no longer a draft" in last_line(done)
+        assert last_line(done).startswith("Not merged: green: no CI run on"), (
+            done.stdout
+        )
+        assert ["pr", "ready", "7", "--undo"] in sb.calls("pr ready")
 
 
 def test_a_workflow_without_dispatch_says_to_add_it(sb):
@@ -277,3 +279,77 @@ def test_the_green_command_without_a_workflow_passes_before_gh(sb):
     sb.on_main(".github/workflows/ci.yml", "on: [push, pull_request]\n")
     done = sb.ship("green", "--base", "main", FAKE_GH=broken)
     assert done.returncode == 2, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    "change", ["record", "title", "owner", "base", "dirty", "review", "ci"]
+)
+def test_merge_rechecks_after_ready(sb, change):
+    if change == "base":
+        sb.workflow()
+    sb.passed()
+    if change == "record":
+        path = sb.work / "docs/uat/feat-1-thing.json"
+        initial_record = path.read_bytes()
+        sb.passed("yes")
+    elif change == "dirty":
+        path = sb.work / "edit"
+        path.write_text("changed")
+        sb.git("add", "edit")
+    elif change == "base":
+        sb.state(runs={"main": [run("failure", sha=main_tip(sb))]})
+    elif change == "review":
+        sb.state(pr=sb.pr(reviewDecision="REVIEW_REQUIRED"))
+    elif change == "ci":
+        sb.state(pr=sb.pr(statusCheckRollup=[check("lint", "FAILURE")]))
+    elif change == "title":
+        sb.state(pr=sb.pr(title="chore: release 1.2.3"))
+    else:
+        sb.state(pr=sb.pr(labels=[{"name": "needs-owner"}]))
+    before = sb.ship("merge", "--stay")
+    assert before.returncode in (1, 3) and not sb.calls("pr ready")
+    if change == "dirty":
+        hook = ["git", "add", "edit"]
+        sb.git("restore", "--staged", "edit")
+    else:
+        if change != "record":
+            path = sb.fake / "state.json"
+        replacement = sb.fake / "replacement"
+        path.rename(replacement)
+        if change == "record":
+            path.write_bytes(initial_record)
+        hook = ["cp", str(replacement), str(path)]
+    sb.state(on_ready_view={"0": hook})
+    after = sb.ship("merge", "--stay")
+    assert not sb.calls("pr merge"), after.stdout
+    assert after.returncode == before.returncode
+    assert last_line(after) == last_line(before)
+    assert sb.calls("pr ready") == [
+        ["pr", "ready", "7"],
+        ["pr", "ready", "7", "--undo"],
+    ]
+    assert not (sb.fake / "ready").exists()
+
+
+def test_merge_rechecks_every_gate_after_ready(sb, monkeypatch):
+    import ship
+
+    sb.passed()
+    monkeypatch.chdir(sb.work)
+    for name, value in sb.env.items():
+        monkeypatch.setenv(name, value)
+    evaluate = ship.evaluate
+    checks = []
+
+    def observe(*args, **kwargs):
+        gates = evaluate(*args, **kwargs)
+        ready = (sb.fake / "ready").exists()
+        # A future gate must also be enforced, even if it passed before CI.
+        gates.insert(-1, ship.gate("extra", "fail" if ready else "pass", "changed"))
+        checks.append((ready, [g["gate"] for g in gates]))
+        return gates
+
+    monkeypatch.setattr(ship, "evaluate", observe)
+    assert ship.main(["merge", "--stay", "--settle", "0"]) == 1
+    assert not sb.calls("pr merge")
+    assert checks[-1] == (True, checks[0][1])
