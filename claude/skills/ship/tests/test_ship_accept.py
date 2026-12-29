@@ -2,6 +2,7 @@
 tested gate names every criterion no passing round covered."""
 
 import json
+from pathlib import Path
 
 import pytest
 from ship_fixtures import BRANCH, gates, last_line, ref, refused
@@ -200,8 +201,6 @@ def test_part_distinguishes_inline_code(sb):
 
 
 def test_part_instructions():
-    from pathlib import Path
-
     skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
     assert any(
         "Part of #N" in line and "Covers:" in line for line in skill.splitlines()
@@ -392,10 +391,13 @@ def test_tree_changes_need_a_new_pass(sb):
     sb.state()
     assert record_pass(sb).returncode == 0
     original = sb.head()
-    for change in ("file", "mode", "submodule", "rename", "symlink"):
+    for change in ("file", "mode", "submodule", "attributes", "rename", "symlink"):
         if change == "file":
             path.write_text("after")
             sb.git("add", "tool")
+        elif change == "attributes":
+            (sb.work / ".gitattributes").write_text("tool -text\n")
+            sb.git("add", ".gitattributes")
         elif change == "mode":
             sb.git("update-index", "--chmod=+x", "tool")
         elif change == "rename":
@@ -661,3 +663,71 @@ def test_foreign_closure_beside_partial_on_release_base(sb):
     sb.state(pr=pr, criteria={"other/repo#1": {"body": "- [ ] later"}})
     result = gates(sb.ship("status", "--json", "--exit-zero"))["criteria"]
     assert result["state"] == "fail" and "other/repo#1" in result["detail"]
+
+
+@pytest.mark.parametrize("commit", ["1" * 40, "invalid", "tree"])
+def test_unverifiable_commit_explains_recovery(sb, commit):
+    sb.passed()
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    entry = data["rounds"][-1]
+    entry["commit"] = entry["tree"] if commit == "tree" else commit
+    path.write_text(json.dumps(data))
+    detail = refused(sb, "tested", 1).stdout
+    assert "test again" in detail and "ship.py record" in detail
+
+
+def test_new_head_during_wait_names_local_commit(sb):
+    sb.passed()
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state(after_ready_sequence=[{}, {}, {}, {}, {"headRefOid": "1" * 40}])
+    done = sb.ship("merge", "--settle", "20")
+    assert done.returncode == 1 and not sb.calls("pr merge")
+    assert f"local HEAD {sb.head()[:7]}" in last_line(done)
+    assert "content" in last_line(done)
+
+
+def test_revert_restores_pass_and_hook_agrees(sb, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "hooks"))
+    import openwork
+
+    sb.passed()
+    (sb.work / "edit").write_text("change")
+    sb.git("add", "edit")
+    sb.commit("fix: change")
+    sb.git("revert", "--no-edit", "HEAD")
+    sb.git("push", "-q")
+    sb.state()
+    assert acceptance_gate(sb)["state"] == "pass"
+    assert openwork.failed_ships(sb.work) == 0
+    merge = sb.ship("merge", "--dry-run")
+    assert merge.returncode == 0
+    assert f"--match-head-commit {sb.head()}" in merge.stdout
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["tree"] == rounds(sb)[0]["tree"]
+
+
+def test_changed_base_merge_needs_new_pass(sb):
+    sb.passed()
+    sb.on_main("base-file", "changed")
+    assert acceptance_gate(sb)["state"] == "fail"
+    refused(sb, "tested", 1)
+
+
+def test_fresh_clone_can_recover_a_missing_tested_commit(sb):
+    sb.commit("chore: local empty commit")
+    assert record_pass(sb).returncode == 0
+    source = sb.work
+    clone = sb.tmp / "clone"
+    sb.git("clone", "-q", "-b", BRANCH, str(sb.tmp / "origin.git"), str(clone))
+    sb.work = clone
+    sb.state()
+    record = Path("docs/uat/feat-1-thing.json")
+    (clone / record).parent.mkdir(parents=True)
+    (clone / record).write_bytes((source / record).read_bytes())
+    result = acceptance_gate(sb)
+    assert result["state"] == "fail"
+    assert "fetch the missing history" in result["detail"]
+    sb.git("fetch", str(source), BRANCH)
+    assert acceptance_gate(sb)["state"] == "pass"
