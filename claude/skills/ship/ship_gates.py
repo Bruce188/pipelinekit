@@ -819,19 +819,15 @@ def promoted(repo, head):
 
 
 def recorded_release(repo, head):
-    """What the passed round on `head` says: 'yes', 'no', '' or None for no round.
-
-    A `yes` from any round on `head` stands until a new commit: a later `no`
-    on the same commit does not lift it.
-    """
+    """The latest applicable pass answer, retaining earlier yeses for this tree."""
     try:
         rounds = load_record(repo.record_file)["rounds"]
     except RecordError:
         return None
     last = rounds[-1] if rounds else {}
-    if last.get("result") != "pass" or last.get("commit") != head:
+    if last.get("result") != "pass" or record_mismatch(repo, last, head):
         return None
-    if any(r.get("commit") == head and r.get("release") == "yes" for r in rounds):
+    if marked_release(repo, rounds, head):
         return "yes"
     answer = last.get("release")
     return answer if answer in ("yes", "no") else ""
@@ -933,7 +929,7 @@ def tested_gate(repo, head, pr=None, base=""):
         return failed
     summary = f"round {n} passed on {short(last['commit'])}"
     if last["commit"] != head:
-        summary += f", commit differs from {short(head)} but has the same content"
+        summary += f", commit differs from head {short(head)} but has the same content"
     if where:
         return gate("tested", "pass", f"{summary}; off: {where}")
     if (last.get("tester") or "agent") == "session":
@@ -986,26 +982,9 @@ def record_problem(repo, head):
             return gate("tested", "fail", why, stop=True), last, n
         left = ", ".join(open_ids(last).values()) or "not named"
         return gate("tested", "fail", f"round {n} failed, still open: {left}"), last, n
-    commit = last.get("commit")
-    if not isinstance(commit, str) or not re.fullmatch(
-        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit
-    ):
-        return gate("tested", "fail", "cannot read the tested commit"), last, n
-    if "tree" in last:
-        try:
-            if last["tree"] != commit_tree(repo, commit):
-                why = "recorded tree does not match the tested commit, test again"
-                return gate("tested", "fail", why), last, n
-            if commit == head or last["tree"] == commit_tree(repo, head):
-                return None, last, n
-        except ToolError as exc:
-            return gate("tested", "fail", str(exc)), last, n
-    if commit != head:
-        why = (
-            f"round {n} passed on {short(last.get('commit'))}, the head is now "
-            f"{short(head)}: test again"
-        )
-        return gate("tested", "fail", why), last, n
+    why = record_mismatch(repo, last, head)
+    if why:
+        return gate("tested", "fail", f"round {n} {why}"), last, n
     return None, last, n
 
 

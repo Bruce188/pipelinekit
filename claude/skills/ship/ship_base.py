@@ -684,6 +684,37 @@ def commit_tree(repo, commit):
     return tree
 
 
+def record_mismatch(repo, entry, head):
+    """Why a round does not cover head, or '' for a verified match."""
+    commit = entry.get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit
+    ):
+        return "cannot read the tested commit"
+    if "tree" in entry:
+        try:
+            if entry["tree"] != commit_tree(repo, commit):
+                return "recorded tree does not match the tested commit, test again"
+            if commit == head or entry["tree"] == commit_tree(repo, head):
+                return ""
+        except ToolError as exc:
+            return str(exc)
+    # Older records have no tree to verify, so only the exact commit counts.
+    if commit != head:
+        return f"passed on {short(commit)}, the head is now {short(head)}: test again"
+    return ""
+
+
+def marked_release(repo, rounds, head):
+    """A later no cannot lift a yes for the same content."""
+    return any(
+        r.get("release") == "yes"
+        # Damaged tree metadata must never lift a stop on the exact commit.
+        and (r.get("commit") == head or not record_mismatch(repo, r, head))
+        for r in reversed(rounds)
+    )
+
+
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
@@ -713,9 +744,7 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     path = repo.record_file
     data = load_record(path)
     rounds = data["rounds"]
-    said_yes = any(
-        r.get("commit") == repo.head and r.get("release") == "yes" for r in rounds
-    )
+    said_yes = marked_release(repo, rounds, repo.head)
     rounds.append(
         {
             "round": len(rounds) + 1,
@@ -743,8 +772,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     print(f"Record: {path.relative_to(repo.root).as_posix()}")
     if said_yes and args.release != "yes":
         print(
-            f"Note: an earlier round on {short(repo.head)} says this is a release; "
-            "that stays until a new commit."
+            "Note: an earlier round for this content says this is a release; "
+            "that stays until the content changes."
         )
     reason = stop_reason(rounds)
     if reason:
