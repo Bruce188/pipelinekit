@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ast
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
+from itertools import pairwise
 
 PARTIAL = b"# Moved lines were left out of this partial file change."
 CONTEXT = 5
@@ -82,6 +83,7 @@ class Definition:
         self.start = start
         self.end = end
         self.parent = parent
+        self.path = (*parent.path, name) if parent else (name,)
         self.scope = (source.file, parent)
         self.complete = all(i in source.changes for i in range(start, end))
 
@@ -95,7 +97,7 @@ def definitions(lines, offset):
     if not any(HEADER.match(line) for line in lines):
         return
     try:
-        tree = ast.parse(b"".join(lines))
+        tree = ast.parse(b"".join(lines).decode("utf-8"))
     except (SyntaxError, ValueError, RecursionError):
         stack = []
         for i, line in enumerate(lines, offset):
@@ -160,7 +162,7 @@ class Source:
         hunk.moved[j] = True
 
 
-def pair_definitions(old, new):
+def pair_definitions(old, new, protected):
     """Pair whole removals with additions. Never use a shared body to
     infer identity. A copied definition spends only one removal."""
     groups = defaultdict(lambda: ([], []))
@@ -171,6 +173,10 @@ def pair_definitions(old, new):
     for left, right in groups.values():
         if not left or not right:
             continue
+        # Even an ambiguous moved definition must not donate its body
+        # to an unrelated match.
+        if any(d.complete for d in left) and any(d.complete for d in right):
+            protected.update(left + right)
         if len(left) == len(right) == 1:
             a, b = left[0], right[0]
             if a.complete and b.complete:
@@ -184,21 +190,51 @@ def pair_definitions(old, new):
             len(left) == len(right) or len({d.text() for d in left + right}) != 1
         ):
             continue
-        copies = defaultdict(list)
+        copies = defaultdict(deque)
         for d in right:
             if d.complete:
                 copies[d.text()].append(d)
         for d in left:
             if d.complete and (matches := copies.get(d.text())):
-                yield d, matches.pop()
+                yield d, matches.popleft()
+
+
+def equal_lines(left, right):
+    """Match the ends first. In the middle, shared lines must occur in
+    the same order. Any crossing leaves the entire changed span visible."""
+    lo, end, stop = 0, len(left), len(right)
+    while lo < min(end, stop) and left[lo] == right[lo]:
+        yield lo, lo
+        lo += 1
+    while min(end, stop) > lo and left[end - 1] == right[stop - 1]:
+        end -= 1
+        stop -= 1
+        yield end, stop
+    if end == lo or stop == lo:
+        return
+    before, after = set(left[lo:end]), set(right[lo:stop])
+    old = [i for i in range(lo, end) if left[i] in after]
+    new = [i for i in range(lo, stop) if right[i] in before]
+    if [left[i] for i in old] == [right[i] for i in new]:
+        yield from zip(old, new, strict=True)
 
 
 def mark_pair(a, b):
-    left, right = a.text(), b.text()
-    for i, (x, y) in enumerate(zip(left, right, strict=False)):
-        if x == y:
-            a.source.mark(a.start + i)
-            b.source.mark(b.start + i)
+    def own(d):
+        return [i for i in range(d.start, d.end) if d.source.owner[i] is d]
+
+    if a.text() == b.text():
+        for d in (a, b):
+            for i in range(d.start, d.end):
+                d.source.mark(i)
+    else:
+        # Never align a nested definition with its enclosing body.
+        old, new = own(a), own(b)
+        for i, j in equal_lines(
+            [a.source.lines[k] for k in old], [b.source.lines[k] for k in new]
+        ):
+            a.source.mark(old[i])
+            b.source.mark(new[j])
     # Keep unmatched separators, including newly inserted blank lines.
     for step, i, j in ((-1, a.start - 1, b.start - 1), (1, a.end, b.end)):
         while i in a.source.changes and j in b.source.changes:
@@ -209,6 +245,58 @@ def mark_pair(a, b):
             b.source.mark(j)
             i += step
             j += step
+
+
+def unique_blocks(sources):
+    """Index five-line anchors across *all* changes, counting whitespace
+    variants as duplicates. Exact bytes are checked separately."""
+    index = {}
+    for source in sources:
+        recent = deque(maxlen=5)
+        for i in source.changes:
+            recent.append(b"".join(source.lines[i].split()))
+            if len(recent) == 5 and i - 4 in source.changes:
+                block = tuple(recent)
+                index[block] = None if block in index else (source, i - 4)
+    return index
+
+
+def block_place(source, start, protected):
+    owner = source.owner.get(start)
+    if any(source.owner.get(i) is not owner for i in range(start, start + 5)):
+        return None
+    ancestor = owner
+    while ancestor:
+        if ancestor in protected:
+            return None
+        ancestor = ancestor.parent
+    return source.file, owner.path if owner else None
+
+
+def mark_blocks(old, new, protected):
+    removed, added = unique_blocks(old), unique_blocks(new)
+    groups = defaultdict(list)
+    for block, left in removed.items():
+        right = added.get(block)
+        if not left or not right:
+            continue
+        a, i = left
+        b, j = right
+        src, dst = block_place(a, i, protected), block_place(b, j, protected)
+        if not src or not dst:
+            continue
+        if a.file == b.file and (not src[1] or not dst[1] or src == dst):
+            continue
+        if all(a.lines[i + k] == b.lines[j + k] for k in range(5)):
+            groups[src, dst].append((a, i, b, j))
+    for matches in groups.values():
+        # The removal index is in source order, including across hunks.
+        if any(y[3] <= x[3] for x, y in pairwise(matches)):
+            continue
+        for a, i, b, j in matches:
+            for k in range(5):
+                a.mark(i + k)
+                b.mark(j + k)
 
 
 def mark_moved(files, read_blob):
@@ -228,8 +316,10 @@ def mark_moved(files, read_blob):
             if blob is False:
                 return
             side.append(Source(file, hunks, sign, blob))
-    for a, b in pair_definitions(old, new):
+    protected = set()
+    for a, b in pair_definitions(old, new, protected):
         mark_pair(a, b)
+    mark_blocks(old, new, protected)
 
 
 def kept_lines(hunk):
@@ -293,6 +383,26 @@ def chunks(hunk):
     return text
 
 
+def projected(hunk, offset):
+    """For a patch against retained files, omitted removals are still
+    present in the base. Use them as context and skip omitted additions."""
+    result = Hunk(hunk.old, hunk.new + offset, hunk.section)
+    skip_note = False
+    for line, moved in zip(hunk.lines, hunk.moved, strict=True):
+        if line.startswith(b"\\") and skip_note:
+            continue
+        skip_note = moved and line.startswith(b"+")
+        if skip_note:
+            offset -= 1
+            continue
+        if moved:
+            line = b" " + line[1:]
+            offset += 1
+        result.lines.append(line)
+    result.moved = [False] * len(result.lines)
+    return result, offset
+
+
 def unmoved(patch, read_blob=None):
     """(patch without the lines that only moved, changed lines kept, changed
     lines in all). Every file keeps its header (a deleted or new file, binary,
@@ -304,21 +414,29 @@ def unmoved(patch, read_blob=None):
         body = []
         before = kept
         moved = False
+        offset = 0
+        retained = not any(
+            row.startswith((b"deleted file mode ", b"new file mode ")) for row in header
+        )
         for hunk in found:
             moved |= any(hunk.moved)
             for j, line in enumerate(hunk.lines):
                 if line[:1] in (b"+", b"-"):
                     total += 1
                     kept += not hunk.moved[j]
+            if retained and read_blob and moved:
+                hunk, offset = projected(hunk, offset)
             body += chunks(hunk)
-        if (
-            moved
-            and kept > before
-            and any(
-                row.startswith((b"deleted file mode ", b"new file mode "))
-                for row in header
-            )
-        ):
+        if moved and kept > before and not retained:
             out.append(PARTIAL)
+        if moved and retained and read_blob and not body:
+            # Git rejects an ordinary file header with no changes. Retain
+            # metadata changes, or just identify the file in a comment.
+            if not any(
+                row.startswith((b"rename from ", b"old mode ")) for row in header
+            ):
+                out.append(b"# " + header[0] + b" (moved lines only)")
+                continue
+            header = [row for row in header if not row.startswith((b"--- ", b"+++ "))]
         out += header + body
     return (b"\n".join(out) + b"\n" if out else b""), kept, total

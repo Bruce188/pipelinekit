@@ -725,3 +725,190 @@ def test_decorated_class_and_method_moves(tmp_path):
     cls = "@register\nclass Example:\n    @staticmethod\n    def run():\n        pass\n"
     _, kept, total = unmoved(tmp_path, {"a": cls}, {"b": cls})
     assert kept == 0 and total == 10
+
+
+@pytest.mark.parametrize("size", range(3, 6))
+@pytest.mark.parametrize("move", [False, True])
+def test_statement_swap(tmp_path, size, move):
+    def statement(name):
+        return (
+            f"    {name}(\n"
+            + "".join(f"        {name}_{i},\n" for i in range(size - 2))
+            + f"    )  # {name}\n"
+        )
+
+    a, b = statement("first"), statement("second")
+    head = "def task():\n" + "    prepare()\n" * 10
+    tail = "    return result\n"
+    old = head + a + b + tail
+    new = head + b + a + tail
+    _, kept, total = unmoved(tmp_path, {"a": old}, {"b" if move else "a": new})
+    assert kept == (4 * size if move else total)
+
+
+def test_reorder_spans_equal_middle(tmp_path):
+    a, b = "    first_step()\n", "    second_step()\n"
+    middle = "    checkpoint()\n"
+    head = "def work():\n"
+    _, kept, _ = unmoved(
+        tmp_path, {"a": head + a + middle + b}, {"b": head + b + middle + a}
+    )
+    assert kept == 6
+
+
+def test_moved_insertion_keeps_only_the_edit(tmp_path):
+    edited = BETA.replace("    message_text", "    prepare()\n    message_text", 1)
+    text, _, _ = unmoved(tmp_path, {"a": BETA}, {"b": edited})
+    assert changed(text) == ["+    prepare()"]
+
+
+def test_block_between_distant_definitions(sb):
+    block = "".join(f"    action_{i}()\n" for i in range(6))
+    first = "def first():\n" + "    first_step()\n" * 20
+    second = "def second():\n" + "    second_step()\n" * 20
+    sb.write("module.py", first + block + second)
+    base = sb.commit()
+    sb.write("module.py", first + second + block)
+    head = sb.commit()
+    hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    assert hunks.total == 12 and hunks.kept == 0
+
+
+@pytest.mark.parametrize(
+    "reverse,duplicate", [(True, False), (False, True), (False, False)]
+)
+def test_unique_ordered_blocks(tmp_path, reverse, duplicate):
+    a = "".join(f"first_{i}()\n" for i in range(5))
+    b = a if duplicate else a.replace("first", "second")
+    old = a + "gone()\n" + b
+    new = (b if reverse else a) + "added()\n" + (a if reverse else b)
+    _, kept, total = unmoved(tmp_path, {"a": old}, {"b": new})
+    assert kept == (total if reverse or duplicate else 2)
+
+
+def test_statement_swap_with_full_context(sb):
+    head = "def task():\n" + "    prepare()\n" * 10
+    a = "".join(f"    first_{i}()\n" for i in range(6))
+    b = a.replace("first", "second")
+    sb.write("module.py", head + a + b)
+    base = sb.commit()
+    sb.write("module.py", head + b + a)
+    head = sb.commit()
+    hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    assert hunks.total == hunks.kept == 12
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_move_between_kept_files_applies(sb, edit):
+    sb.write("extra.py", "before()\n")
+    sb.write("a.py", HEAD + ALPHA + BETA)
+    sb.write("b.py", HEAD + GAMMA)
+    base = sb.commit()
+    sb.write("extra.py", "after()\n")
+    sb.write("a.py", HEAD + ALPHA)
+    moved = BETA.replace("print(message_text)", "print(0)") if edit else BETA
+    sb.write("b.py", HEAD + GAMMA + moved)
+    head = sb.commit()
+    hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    assert hunks.kept == (4 if edit else 2)
+    sb.git("checkout", "--detach", base)
+    subprocess.run(["git", "apply", "--check"], input=hunks.whole(), check=True)
+
+
+def test_random_definition_ownership():
+    """The generator owns the old and new ranges. Compare signed file
+    coordinates, so identical lines in two functions cannot trade places."""
+    import difflib
+
+    def positions(patch):
+        seen = set()
+        for row in patch.splitlines():
+            if row.startswith("diff --git "):
+                file = row[-1]
+            elif row.startswith("@@"):
+                match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", row)
+                old, new = (int(x) - 1 for x in match.groups())
+            elif not row.startswith(("--- ", "+++ ")):
+                if row[0] == "-":
+                    seen.add(("-", file, old))
+                if row[0] == "+":
+                    seen.add(("+", file, new))
+                old += row[0] != "+"
+                new += row[0] != "-"
+        return seen
+
+    rng = random.Random(27305)
+    for trial in range(2000):
+        width, shared = rng.randint(1, 6), rng.randint(1, 8)
+        op = rng.choice(["edit", "swap", "move", "reorder", "indent", "duplicate"])
+        moving = op in ("swap", "move") or rng.choice([True, False])
+        dst = rng.choice("ab") if moving else "a"
+        anchor = [f"# stationary {i}" for i in range(80)]
+        before, after = {"a": [], "b": []}, {"a": [], "b": []}
+        expected = set()
+        if moving:
+            after["a"].extend(anchor)
+        names = ["left", "right"]
+        bodies = {}
+        for n, name in enumerate(names):
+            head = [f"def {name}():", f"    begin_{name}()"]
+            one, two = [[f"    {name}_{s}_{i}()" for i in range(width)] for s in "xy"]
+            common = [f"    shared_{k}()" for k in range(shared)]
+            tail = [f"    return {name}_value"]
+            old = head + one + two + common + tail
+            new = old.copy()
+            edits = []
+            if op == "indent":
+                start = len(head) + 2 * width
+                edits = range(start, start + shared)
+                for k in edits:
+                    (old if n else new)[k] = "    " + old[k]
+            elif not n and op == "reorder":
+                new = head + two + one + common + tail
+                edits = range(len(head), len(head) + 2 * width)
+            elif not n and op == "edit":
+                k = rng.randrange(1, len(old))
+                new[k] += " # edited"
+                edits = [k]
+            bodies[name] = (old, new, edits)
+            expected.update(("-", "a", len(before["a"]) + k) for k in edits)
+            before["a"].extend(old)
+            if not moving and not n:
+                before["a"].extend(anchor[:12])
+        if moving:
+            before["a"].extend(anchor)
+        if op == "swap":
+            names.reverse()
+        for name in names:
+            _, new, edits = bodies[name]
+            expected.update(("+", dst, len(after[dst]) + k) for k in edits)
+            after[dst].extend(new)
+            if not moving and name == "left":
+                after[dst].extend(anchor[:12])
+        if op == "duplicate":
+            extra = bodies["right"][1]
+            expected.update(("+", dst, len(after[dst]) + k) for k in range(len(extra)))
+            after[dst].extend(extra)
+        rows = []
+        for file in before:
+            if before[file] != after[file]:
+                rows.append(f"diff --git a/{file} b/{file}")
+                rows.extend(
+                    difflib.unified_diff(
+                        before[file], after[file], file, file, n=5, lineterm=""
+                    )
+                )
+        raw = "\n".join(rows) + "\n"
+        if not moving:
+            # Git shows only one half of an in-place swap.
+            expected &= positions(raw)
+        body, _, _ = loop.unmoved(raw.encode())
+        assert positions(body.decode()) == expected, (trial, op, raw, body)
+
+
+def test_block_between_unpaired_definitions(tmp_path):
+    block = "".join(f"    action_{i}()\n" for i in range(6))
+    old = "def retired():\n" + block
+    new = "def replacement():\n" + block
+    text, _, _ = unmoved(tmp_path, {"a": old}, {"b": new})
+    assert changed(text) == ["-def retired():", "+def replacement():"]

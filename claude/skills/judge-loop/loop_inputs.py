@@ -64,7 +64,9 @@ TEST_NAME = re.compile(
     r"(?:test_.+|tests?|.+_tests?|conftest|.+[a-z0-9]Tests?)\.[A-Za-z0-9]+"
     rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
-FILE_START = re.compile(rb"^(?:" + re.escape(PARTIAL) + rb"\n)?diff --git ", re.M)
+FILE_START = re.compile(
+    rb"^(?:" + re.escape(PARTIAL) + rb"\n)?(?:# )?diff --git ", re.M
+)
 NAMES_SHOWN = 20
 HUNKS_HEAD = (
     "# Moved lines are left out: {kept} of {total} changed lines kept. "
