@@ -439,14 +439,13 @@ def disarm(
     return changed, acted, why
 
 
-def active_hooks(before: dict, roots: list[str], why: dict) -> dict:
+def active_hooks(before: dict, after: dict, roots: list[str], why: dict) -> dict:
     """The one check that no hook Codex left can run, now or once its folder
     is opened: each path that is still active or cannot be checked, and why.
-    Harmless: a path that is gone, a folder that could be listed (what is in
-    it is judged by itself), a file without execute bits that no hook of yours
+    Harmless: a path that is gone, a listed folder used only as a container,
+    a file without execute bits that no hook of yours
     beside it could read in, and a link from before that leads to one of
     these."""
-    after = snapshot(roots)
     folders = [
         *roots[1:],
         *([os.path.join(os.path.dirname(roots[0]), ".githooks")] if roots else []),
@@ -464,7 +463,13 @@ def active_hooks(before: dict, roots: list[str], why: dict) -> dict:
             active = not old or not new or old[1:] != new[1:]
         else:
             active = bool(new) and (
-                moved(old, new) or rerouted(old, new) or can_run(new)
+                moved(old, new)
+                or rerouted(old, new)
+                or can_run(new)
+                # Git and hook delegates may try to read these even without
+                # execute bits. Use the snapshot only, never open a FIFO.
+                or new[0] == "other"
+                or (new[0] == "dir" and os.path.basename(path) in HOOK_NAMES)
             )
             helper = bool(new) and (new[0] == "link" or isinstance(new[0], int))
             if helper and not active and os.path.basename(path) not in HOOK_NAMES:
