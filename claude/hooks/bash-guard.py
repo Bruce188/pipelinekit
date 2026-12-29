@@ -1113,8 +1113,9 @@ def check_shell_env(
     isgit = not argv or runs(argv, {"git"}, cwd)
     hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
     step = ""
-    if gitrun and not (argv and isgit):
-        found = (m.group() for w in words if (m := OVERRIDE_NAME.search(w)))
+    if gitrun and (not hit or not isgit):
+        texts = list(words.inputs) + ([] if argv and isgit else words)
+        found = (m.group() for w in texts if (m := OVERRIDE_NAME.search(w)))
         hit, step = hit or next(found, ""), OWN_STEP
     if hit:
         raise Block(

@@ -454,3 +454,22 @@ def test_arithmetic_operators(env, expr):
 )
 def test_plain_values(env, line):
     assert verdict(env, line) == "allow"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "cat > e <<'E'\nexport ALLOW_MAIN_PUSH=1\nE",
+        "tee e <<-E\n\texport ALLOW_MAIN_PUSH=1\nE",
+        "cat > e <<< 'export ALLOW_MAIN_PUSH=1'",
+        "cat > e <<< ALLOW_MAIN_PUSH <<< other",
+        "while read x; do echo x; done <<< ALLOW_MAIN_PUSH",
+    ],
+)
+def test_override_in_input(env, body):
+    assert verdict(env, body) == "allow"
+    for reader in (". ./e", "source e", "bash e", "tee copy < e"):
+        assert (
+            verdict(env, f"{body}\n{reader}; git push origin feat")
+            == "git.override-variable"
+        )
