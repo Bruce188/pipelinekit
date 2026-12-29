@@ -150,7 +150,9 @@ SHORT = dict(zip("nrtbfvaeE", "\n\r\t\b\f\v\a\x1b\x1b", strict=True))
 BYTE = re.compile(r"(?:%|\\[xX])[a-fA-F0-9]{2}|\\[0-3][0-7]{2}")
 LEAD = r"(?:(?:%|\\[xX])[c-fC-F][a-fA-F0-9]|\\3[0-7]{2})"
 CONT = r"(?:(?:%|\\[xX])[89aAbB][a-fA-F0-9]|\\2[0-7]{2})"
+MARKER = re.compile(r"[%&\\^]")
 ESCAPE = re.compile(
+    rf"(?={MARKER.pattern})(?:"
     rf"(?P<utf8>{LEAD}{CONT}{{1,3}})"
     r"|%(?P<percent>[a-fA-F0-9]{2})"
     r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
@@ -158,9 +160,8 @@ ESCAPE = re.compile(
     r"""|(?P<short>[\\/"'nrtbfvaeE]))"""
     r"|(?P<caret>\^\[)"
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
-    rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?"
+    rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?)"
 )
-MARKER = re.compile(r"[%&\\^]")
 DECODE_LIMIT = 12
 
 
@@ -264,7 +265,9 @@ def layers(text):
 # can also produce exponentially many readings at very shallow depths.
 MAX_READINGS = 1024
 MAX_WORK = 524288
-TOKEN = re.compile(r"(\S+)")
+# Only an escape marker can start a token-local decoding step. Anchor
+# the lookahead at the token boundary so a long run is scanned just once.
+TOKEN = re.compile(rf"(?<!\S)(?=\S*{MARKER.pattern})(\S+)")
 METHOD = re.compile(VERB, re.I)
 
 
@@ -313,9 +316,13 @@ def alternatives(text, spans):
                 )
 
 
-def readings(token, offset):
+def readings(token):
     """Deduplicate commuting steps without losing different source ranges."""
-    spans = tuple((i, i + 1) for i in range(offset, offset + len(token)))
+    # The first substitution alone costs the length of the token.
+    if len(token) > MAX_WORK:
+        yield None, None
+        return
+    spans = tuple((i, i + 1) for i in range(len(token)))
     pending = [(token, spans)]
     seen = set(pending)
     budget = MAX_WORK
@@ -571,7 +578,7 @@ class Hider:
             else:
                 hits = []
                 if ESCAPE.search(token):
-                    hits = list(self.inspect(readings(token, 0), names, verify))
+                    hits = list(self.inspect(readings(token), names, verify))
                 if len(cache) < 4096:
                     cache[token] = hits
             for a, b, mark, what in hits:

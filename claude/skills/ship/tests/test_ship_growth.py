@@ -68,3 +68,13 @@ def test_note_growth(unit, monkeypatch):
     large = elapsed(hider.hide, unit * 4096)
     assert large < 3.4 * small + 0.05
     assert calls <= 12
+
+
+def test_repeated_offsets_and_budget():
+    hider = ship_private.Hider(names=["zorbel.vim"])
+    public = "see &lt;docs&gt; "
+    value = public + "zorbel%2evim "
+    assert hider.hide(value * 20) == (public + "*** ") * 20
+    token = "%25" * (ship_private.MAX_WORK // 3 + 1)
+    assert hider.hide(public + token + " end") == public + "*** end"
+    assert ship_private.left("note", token.encode(), hider=hider)
