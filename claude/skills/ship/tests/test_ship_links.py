@@ -884,3 +884,9 @@ def test_carry_says_when_it_cannot_read_back(monkeypatch, reply, why):
         "any of these that are missing:",
         "  Closes #1",
     ]
+
+
+def test_keywords_share_container_boundaries():
+    body = "- ```sh\n  Closes #2\n\nCloses #1\n\n> Part of #3\n\n    Closes #4"
+    assert ship_links.closed_by(body) == {1}
+    assert ship_links.partial_issues(body) == []

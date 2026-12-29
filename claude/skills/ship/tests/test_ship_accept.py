@@ -843,3 +843,14 @@ def test_closed_quote_leaf_ends_item(sb, leaf, opener, reason):
     done = record_pass(sb)
     assert done.returncode == 1 and reason in done.stderr
     assert acceptance_gate(sb)["state"] == "fail"
+
+
+def test_list_fence_ends_before_partial(sb):
+    sb.state(
+        bodies={"1": "- [ ] one\n- [ ] two\n- [ ] three"},
+        pr=sb.pr(
+            body="- ```sh\n\nPart of #1\n\nCovers: one", closingIssuesReferences=[]
+        )
+    )
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one"]
