@@ -406,20 +406,53 @@ class ReactionClock:
         self.page.clock.resume()
 
     def transition(self, selector, prop, budget):
-        # CSS keeps its own timeline. Check the duration and delay requested
-        # by the stylesheet independently of when Chromium paints the frame.
+        # Check requested timing even if frames are dropped. CSS transitions
+        # name the property directly, keyframes use its JavaScript spelling.
         self.expect(
-            """({selector, prop, budget}) =>
-                [...document.querySelectorAll(selector)].every(el =>
-                    el.getAnimations().every(a => a.transitionProperty !== prop
-                        || a.effect.getComputedTiming().endTime <= budget))""",
+            """({selector, prop, budget}) => {
+                const key = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+                return [...document.querySelectorAll(selector)].every(el =>
+                    el.getAnimations().every(a => {
+                        if (a.transitionProperty !== prop &&
+                            !a.effect.getKeyframes().some(frame => key in frame))
+                            return true;
+                        const end = a.effect.getComputedTiming().endTime;
+                        return end <= budget
+                            && end <= budget * Math.abs(a.playbackRate);
+                    }));
+            }""",
             {"selector": selector, "prop": prop, "budget": budget},
         )
 
-    def native(self, condition, arg=None):
-        # Allow native scrolling, intersection delivery, clipboard and CSS
-        # frames to finish, without granting any widget timer extra time.
-        self.page.wait_for_function(condition, arg=arg)
+    def native(self, condition, arg=None, *, budget=5000, transition=None):
+        """Return the unused portion of the release check's response budget."""
+        if transition:
+            self.transition(*transition, budget)
+        if not budget:
+            self.expect(condition, arg)
+            return 0
+
+        # Playwright polls on native frames even with widget timers paused.
+        # Charge at most one normal frame per poll so missed frames on a busy
+        # host don't spend the response budget. Keep the driver timeout as a
+        # backstop if Chromium stops producing frames altogether.
+        state = self.page.evaluate_handle("() => ({})")
+        result = self.page.wait_for_function(
+            """({state, arg, budget}) => {
+                const now = performance.now();
+                state.left ??= budget;
+                state.left -= Math.min(now - (state.last ?? now), 1000 / 60);
+                state.last = now;
+                if (state.left < 0) return {remaining: -1};
+                const value = (CONDITION);
+                const ready = typeof value === 'function' ? value(arg) : value;
+                return ready && {remaining: Math.floor(state.left)};
+            }""".replace("CONDITION", condition),
+            arg={"state": state, "arg": arg, "budget": budget},
+        )
+        remaining = result.json_value()["remaining"]
+        assert remaining >= 0, f"no response within {budget} ms: {condition} {arg!r}"
+        return remaining
 
     def expect(self, condition, arg=None, *, budget=0, step=None):
         remaining = budget
@@ -485,6 +518,7 @@ def check_slider(page, settle):
         for _ in range(5):
             page.keyboard.press("ArrowRight")
         assert rng.input_value() == "55", rng.input_value()
+        clock.transition(".pkit-bas__layer--after", "clip-path", 5000)
         clock.expect(
             "getComputedStyle(document.querySelector('.pkit-bas__layer--after')).clipPath"
             ".includes('45%')",
@@ -600,20 +634,23 @@ def check_terminal(page, settle):
     uploaded = "() => !!document.querySelector('[data-tm-screen] .out-info')"
     with clock:
         t.scroll_into_view_if_needed()
-        # Let Chromium deliver the intersection, however busy the host is.
+        # Share the auto-play budget between intersection and playback.
         # Only then advance timers belonging to the auto-play response.
-        clock.native("""() => new Promise(resolve => {
+        visible = page.evaluate_handle("""() => {
+            const state = {visible: false};
             const io = new IntersectionObserver(entries => {
                 if (entries.some(e => e.isIntersecting)) {
                     io.disconnect();
-                    resolve(true);
+                    state.visible = true;
                 }
             }, {threshold: 0.4});
             io.observe(document.querySelector('.pkit-term'));
-        })""")
+            return state;
+        }""")
+        remaining = clock.native("state => state.visible", visible, budget=3000)
         clock.expect(
             "document.querySelector('[data-tm-screen]').textContent.length > 3",
-            budget=3000,
+            budget=remaining,
             step=100,
         )
         btn("restart").click()
@@ -830,29 +867,27 @@ def check_diagram(page, settle):
         d.locator(".pkit-ad-layer-btn", has_text="API").click()
         dimmed = d.locator(".pkit-ad-layer.dimmed")
         assert dimmed.count() == 2
-        clock.transition(".pkit-ad-layer.dimmed", "opacity", 5000)
         clock.native(
             "parseFloat(getComputedStyle("
-            "document.querySelector('.pkit-ad-layer.dimmed')).opacity) < 0.6"
+            "document.querySelector('.pkit-ad-layer.dimmed')).opacity) < 0.6",
+            transition=(".pkit-ad-layer.dimmed", "opacity"),
         )
         d.locator(".pkit-ad-layer-btn", has_text="All").click()
         assert dimmed.count() == 0
+        tooltip = (".pkit-ad-tooltip", "opacity")
         tip_opacity = (
             "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[2]).opacity"
         )
-        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
-        clock.native(f"{tip_opacity} === '0'")
+        clock.native(f"{tip_opacity} === '0'", transition=tooltip)
         d.locator(".pkit-ad-chip", has_text="gateway").hover()
-        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
-        clock.native(f"{tip_opacity} === '1'")
+        clock.native(f"{tip_opacity} === '1'", transition=tooltip)
         page.mouse.move(0, 0)
         d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
         focused = (
             "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
             " === '1'"
         )
-        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
-        clock.native(focused)
+        clock.native(focused, transition=tooltip)
     settle(focused)
 
 
@@ -868,11 +903,13 @@ def check_toc(page, settle):
             "document.querySelector('.toc a.active')"
             " && document.querySelector('.toc a.active')"
             ".getAttribute('href') === '#command-reference'",
+            budget=3000,
         )
         page.locator('.toc a[href="#architecture"]').click()
         clock.native(
             "document.querySelector('.toc a.active').getAttribute('href')"
             " === '#architecture'",
+            budget=3000,
         )
         # Heading permalink
         page.locator("#rolling-back a.anchor").click()
@@ -910,8 +947,10 @@ def check_theme(page, settle):
         with clock:
             page.locator("#theme-toggle").click()
             clock.expect(selected, state)
-            clock.transition("body", "background-color", 300)
-            clock.native(theme, state)
+            budget = 0 if state is light else 300
+            clock.native(
+                theme, state, budget=budget, transition=("body", "background-color")
+            )
         settle(theme, state, ms=300)
     with clock:
         page.reload()
