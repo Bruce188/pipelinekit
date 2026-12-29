@@ -603,12 +603,17 @@ def question_answer(value):
         ),
         None,
     )
-    if not because or not words[because.end() :].strip():
+    reason = because and words[because.end() :].strip()
+    if not reason:
         shown += " (no reason given)"
     end = because.start() if because else len(words)
     choice = " ".join(words[:end].casefold().split())
     if not choice:
         return True, symbol_choice(text[:end]), shown
+    # Straight quotes and code spans name a literal word when the writer
+    # explains the choice. Typographic emphasis alone is ambiguous.
+    if reason and re.fullmatch(r"""(["']|`+)\w+\1,?""", text[:end].strip()):
+        return True, True, shown
     choice = re.sub(r"^(?:default(?: |$))+", "", choice)
     answered = bool(choice) and not (
         UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)

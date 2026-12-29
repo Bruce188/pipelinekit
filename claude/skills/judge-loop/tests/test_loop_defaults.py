@@ -480,3 +480,13 @@ def test_default_separator(sep):
     assert loop.defaults_of(f"Q: Which?\nA: default {sep} x, because cheap") == [
         "Which? x, because cheap"
     ]
+
+
+@pytest.mark.parametrize("quote", ['"', "'", "`", "``"])
+def test_literal_status_needs_a_reason(quote):
+    choice = f"{quote}pending{quote}"
+    text = f"Q: Which?\nA: default: {choice}"
+    assert loop.question_entries(text)[0]["no_choice"] == 2
+    assert loop.defaults_of(text + ", because cheap") == [
+        f"Which? {choice}, because cheap"
+    ]
