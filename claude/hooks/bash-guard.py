@@ -89,7 +89,9 @@ from shellrun import (  # noqa: E402
     names_changed,
     run_by_git,
     runs,
+    split_words,
     with_args,
+    written,
 )
 from shellwords import (  # noqa: E402
     ADD_SAFE,
@@ -123,7 +125,6 @@ from shellwords import (  # noqa: E402
     runtime,
     runtime_arg,
     skips_hooks,
-    split_words,
     strip_wrappers,
     var_name,
 )
@@ -1108,7 +1109,7 @@ def check_shell_env(
     hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
     step = ""
     if gitrun and (not hit or not isgit):
-        texts = list(words.inputs) + ([] if argv and isgit else words)
+        texts = written(words, argv if isgit else None)
         found = (m.group() for w in texts if (m := OVERRIDE_NAME.search(w)))
         hit, step = hit or next(found, ""), OWN_STEP
     if hit:

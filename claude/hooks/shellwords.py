@@ -461,6 +461,10 @@ def braces(word: str, budget: list[int]) -> list[str]:
     return [word]
 
 
+# A here-document only shown, as in git commit -m "$(cat <<'EOF' ...)".
+CAT = re.compile(r"\s*cat\s*<<-?\s*['\"]?\w+['\"]?[ \t]*\n")
+
+
 def pipelines(cmd: str) -> list[list[list[str]]]:
     """Split a command line into pipelines of segments (argv lists). The
     commands inside substitutions and here-documents come back as extra
@@ -507,7 +511,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 redirect = t
                 if t == "<<":
                     seg.fed = fill(docs.pop(0), repl) if docs else ""
-                    seg.inputs += (seg.fed,)
+                    if out or pipe or not CAT.match(cmd):
+                        seg.inputs += (seg.fed,)
             elif t[:1] == FD_VAR:
                 seg.sets += (t[1:],)
             elif redirect:
@@ -531,14 +536,6 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     if pipe:
         out.append(pipe)
     return out + [p for sub in subs for p in pipelines(fill(sub, repl))]
-
-
-def split_words(text: str) -> list[str]:
-    """The words of a git alias."""
-    try:
-        return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
-    except ValueError as exc:
-        raise ParseError(f"could not parse the command ({exc})") from None
 
 
 # ---------------------------------------------------------------- commands

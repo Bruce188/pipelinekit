@@ -9,6 +9,7 @@ from test_bash_guard_routes import env, git, make_repo, verdict
 
 __all__ = ["env"]  # the fixture
 
+OVERRIDE = "git.override-variable"
 PROTECTED = "git.push-protected"
 UNREADABLE = "parse.unparsable"
 
@@ -473,6 +474,27 @@ def test_override_in_input(env, body):
             verdict(env, f"{body}\n{reader}; git push origin feat")
             == "git.override-variable"
         )
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        ("git commit -F - <<'E'\ndocs: say {}\nE", "allow"),
+        ("git tag -a v1 -F - <<'E'\ndocs: say {}\nE", "allow"),
+        ("git commit -m \"$(cat <<'E'\ndocs: say {}\nE\n)\"", "allow"),
+        ('git commit -m "$(cat <<-E\n\tdocs: say {}\n\tE\n)"', "allow"),
+        ("cat <<'E'\n{}\nE\ngit status", "allow"),
+        (". <(cat <<'E'\nexport {}\nE\n); git push origin feat", OVERRIDE),
+        ("echo \"$(cat <<'E'\nexport {}\nE\n)\" > e; . ./e; git push", OVERRIDE),
+        ("eval \"$(cat <<'E'\nexport {}\nE\n)\"; git push origin feat", OVERRIDE),
+        ("cat <<'E' | tee e\nexport {}\nE\n. ./e; git push origin feat", OVERRIDE),
+        ("cat <<'E' >e\nexport {}\nE\n. ./e; git push origin feat", OVERRIDE),
+        ("{{ cat <<'E'\nexport {}\nE\n}} >e; . ./e; git push origin feat", OVERRIDE),
+        ("x=$(cat <<'E'\nexport {}\nE\n); $x; git push origin feat", OVERRIDE),
+    ],
+)
+def test_override_in_shown_text(env, line, want):
+    assert verdict(env, line.format("ALLOW_MAIN_PUSH=1")) == want
 
 
 @pytest.mark.parametrize(

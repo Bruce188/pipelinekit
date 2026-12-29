@@ -570,6 +570,23 @@ class IndexPaths:
         return next((p for p in paths if runtime(p) >= 0 or re.search("[$`]", p)), "")
 
 
+def split_words(text: str) -> list[str]:
+    """The words of a git alias."""
+    try:
+        return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
+    except ValueError as exc:
+        raise ParseError(f"could not parse the command ({exc})") from None
+
+
+def written(words: list[str], git: list[str] | None) -> list[str]:
+    """The texts of a segment that can end up in a file or name a variable:
+    its words, unless it runs git (`git`: its argv), and what it reads from
+    here-documents, unless that is git's own message (`git commit -F -`)."""
+    if not git:
+        return [*words.inputs, *words]
+    return [] if {"commit", "tag", "merge", "notes"} & set(git) else [*words.inputs]
+
+
 def env_split(text: str) -> list[str]:
     """GNU env -S quoting, escapes and unsplit variable substitutions."""
     from shellwords import ANSI_CHARS, Expands
