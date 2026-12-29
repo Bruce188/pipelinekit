@@ -449,10 +449,10 @@ def gather(loop):
     return bool(new)
 
 
-def free_id(st, role, item_id, reserved=()):
+def free_id(items, role, item_id, reserved=()):
     """item_id, or its next free `<id>-N` when an item has it."""
     shown, k = item_id, 1
-    while f"{role}:{shown}" in st["items"] or f"{role}:{shown}" in reserved:
+    while f"{role}:{shown}" in items or f"{role}:{shown}" in reserved:
         k += 1
         suffix = f"-{k}"
         shown = item_id[: 20 - len(suffix)] + suffix
@@ -471,14 +471,13 @@ def problem_identity(role, item):
     return role, item.get("pr"), " ".join(item["problem"].casefold().split()), files
 
 
-def problem_key(st, role, entry, shown, claimed, *, correcting=False, still=False):
+def problem_key(items, role, entry, shown, claimed, *, correcting=False, still=False):
     """Match one finding, using each destination at most once per answer."""
     if "key" in entry:
         return entry["key"]
     name = entry["id"].rpartition(":")[-1]
     preferred = f"{role}:{name}"
     identity = problem_identity(role, entry)
-    items = st["items"]
     if preferred in items and preferred not in claimed:
         old = items[preferred]
         prior = problem_identity(role, old)
@@ -511,70 +510,39 @@ def problem_key(st, role, entry, shown, claimed, *, correcting=False, still=Fals
         prior = problem_identity(key.partition(":")[0], item)
         if prior == identity:
             return key
-    return f"{role}:{free_id(st, role, name)}"
+    return f"{role}:{free_id(items, role, name)}"
 
 
-def move_hold(st, key, dest):
-    source = st["items"].pop(key)
-    st["items"].setdefault(dest, source)
+def move_item(st, key, dest):
+    """Move the history and every reference to it together."""
+    items = st["items"]
+    if key in items:
+        source = items.pop(key)
+        target = items.setdefault(dest, source)
+        if source is not target:
+            target["first"] = min(target["first"], source["first"])
+            if not target["settled"]:
+                target["settled"] = source["settled"]
+            for field in ("issue", "owner_kind"):
+                if field in source:
+                    target.setdefault(field, source[field])
     accepted = st.get("accepted_open", {})
     if key in accepted:
-        if st["items"][dest] is source:
-            accepted[dest] = accepted[key]
-        del accepted[key]
-    for refusal in st["refused"]:
+        accepted.setdefault(dest, accepted.pop(key))
+    for refusal in st.get("refused", []):
         for held in refusal["items"]:
             if held.get("key") == key:
                 held["key"] = dest
 
+    def replace(record, field):
+        if key in record.get(field, ()):
+            record[field] = list(
+                dict.fromkeys(dest if k == key else k for k in record[field])
+            )
 
-def reserve_counted_ids(st, entries, still_open, n):
-    """Counted ids stay fixed. Move only holds that conflict or change id."""
-    items = st["items"]
-    moved, absorbed = set(), {}
-    if not st.get("refused"):
-        return moved, absorbed
-    for key, entry in entries.items():
-        item = items.get(key)
-        if not item or "refused" not in item:
-            continue
-        role, _, name = key.partition(":")
-        shown = (
-            {key} if item["first"] < n and (item["open"] or item["settled"]) else set()
-        )
-        match = problem_key(
-            st,
-            role,
-            entry,
-            shown,
-            set(),
-            correcting=True,
-            still=entry["id"] in still_open,
-        )
-        if match == key:
-            continue
-        dest = f"{role}:{free_id(st, role, name, entries)}"
-        move_hold(st, key, dest)
-        moved.add(dest)
-    # A counted id can now name a problem held under another id, even
-    # when the counted id already has history. Keep that history intact.
-    unavailable = set(entries) | {k for k, v in items.items() if "refused" not in v}
-    for key, entry in entries.items():
-        role = key.partition(":")[0]
-        source = problem_key(st, role, entry, set(), unavailable)
-        if source not in items:
-            continue
-        if key in items:
-            # Two occurrences in one answer must keep separate destinations.
-            if any(
-                {source, key} <= {h.get("key") for h in refusal["items"]}
-                for refusal in st["refused"]
-            ):
-                continue
-            absorbed[key] = items[source]
-        move_hold(st, source, key)
-        moved.discard(source)
-    return moved, absorbed
+    for rnd in st.get("rounds", []):
+        replace(rnd, "serious")
+    replace(st.get("finished", {}), "waits")
 
 
 def strengthen(item, finding):
@@ -598,46 +566,170 @@ def hold(st, entry, held, key):
     elif item["settled"] and "key" not in held:
         item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
     strengthen(item, held)
-    if "refused" in item:
-        item.update(last=n, open=True)
+    item.update(last=n, open=True)
     held["key"] = key
 
 
-def hold_items(st, n, before, *, bind_only=False):
-    """Only ids visible before this round can identify reworded problems."""
-    shown = {
-        key
-        for key, item in st["items"].items()
-        if item["first"] < n and (key in before or item["settled"])
+def record_counted(st, role, key, entry, n):
+    item = st["items"].get(key)
+    if item is None:
+        item = st["items"][key] = {"first": n, "settled": {}}
+    elif item["settled"] and not item["settled"]["raised_again"]:
+        item["settled"]["raised_again"] = n
+    item.update(
+        kind=entry["kind"],
+        problem=entry["problem"],
+        evidence=entry["evidence"],
+        fix=entry["fix"],
+        check=entry["check"],
+        last=n,
+        open=True,
+        needed=entry["kind"] == "blocking" or entry.get("needed_for_10") is not False,
+    )
+    if "label" in entry:
+        item["label"] = entry["label"]
+    else:
+        item.pop("label", None)
+    if "owner_kind" in entry:
+        # Kept once given: a later round's "none" does not clear it.
+        item["owner_kind"] = entry["owner_kind"]
+    item.pop("refused", None)
+    if "about" in entry:
+        item["about"] = entry["about"]
+    if "pr" in entry:
+        item["pr"] = entry["pr"]
+    if is_combined(role):
+        item["judge"] = role
+    else:
+        item.pop("judge", None)
+
+
+def update_items(st, role, result, n):
+    """Merge a judge's round, returning the final destination of each moved key."""
+    items = st["items"]
+    entries = {
+        (v["id"] if is_combined(role) else f"{role}:{v['id']}"): v
+        for v in (result["blocking"] + result["improvements"] if result else ())
     }
-    for entry in st.get("refused", []):
-        if entry["round"] != n:
+    partial = result and new_loop(st) and result["read"] == "part"
+    serious = set(serious_items(st)) if partial else set()
+    shown = {
+        k for k, v in items.items() if v["first"] < n and (v["open"] or v["settled"])
+    }
+    # Group against the brief, before any counted text can replace it.
+    index = {k: v.copy() for k, v in items.items()}
+    groups = {}
+    aliases = {}
+    for refusal in st.get("refused", []):
+        if refusal["round"] != n or refusal["judge"] != role:
             continue
         claimed = set()
-        for held in entry["items"]:
-            key = problem_key(
-                st, held["role"], held, shown, claimed, correcting=not bind_only
-            )
-            if bind_only and key not in st["items"]:
-                continue
-            # A full read can retire the counted id without accounting for
-            # different text in the refusal. Move that hold off the closed id.
-            known = st["items"].get(key)
+        for held in refusal["items"]:
+            owner = held["role"]
+            key = problem_key(index, owner, held, shown, claimed)
+            identity = problem_identity(owner, held)
+            if key not in index and aliases.get(identity) not in claimed:
+                key = aliases.get(identity, key)
+            # Allocate new holds around counted ids in report order.
             if (
-                not bind_only
-                and known
-                and not known["open"]
-                and not known["settled"]
-                and "refused" not in known
-                and key in before
-                and problem_identity(held["role"], known)
-                != problem_identity(held["role"], held)
+                key not in index
+                and key in entries
+                and problem_key(entries, owner, held, set(), claimed, correcting=True)
+                != key
             ):
-                moved = dict(held)
-                moved.pop("key", None)
-                key = problem_key(st, held["role"], moved, set(), claimed)
-            hold(st, entry, held, key)
+                key = f"{owner}:{free_id(index, owner, held['id'], entries)}"
+            aliases.setdefault(identity, key)
             claimed.add(key)
+            groups.setdefault(key, []).append((refusal, held))
+            index.setdefault(key, dict(held, refused=refusal["answer"]))
+
+    moves = {}
+    origins = {}
+    seen = set(entries)
+    # Reserve the judge's exact ids, even when two of them swap problems.
+    for key, entry in entries.items():
+        old = index.get(key)
+        if not old:
+            continue
+        owner, _, name = key.partition(":")
+        still = entry["id"] in result.get("still_open", ())
+        if "refused" in old or key in groups:
+            split = (
+                problem_key(
+                    index,
+                    owner,
+                    entry,
+                    shown,
+                    set(),
+                    correcting=True,
+                    still=still,
+                )
+                != key
+            )
+        elif key in serious and not still:
+            files = problem_identity(owner, old)[3]
+            new = problem_identity(owner, entry)[3]
+            split = files and new and files.isdisjoint(new)
+        else:
+            split = False
+        if split:
+            dest = f"{owner}:{free_id(index, owner, name, entries)}"
+            index[dest] = index.pop(key)
+            moves[key] = dest
+            origins[dest] = key
+            move_item(st, key, dest)
+            if key in groups:
+                groups[dest] = groups.pop(key)
+            seen.add(dest)
+
+    # Count first, then place each group once, preserving counted wording.
+    for key, entry in entries.items():
+        record_counted(st, role, key, entry, n)
+        if key in index and ("refused" in index[key] or key in groups):
+            strengthen(items[key], index[key])
+    for key, old in index.items():
+        if key in entries or ("refused" not in old and key not in groups):
+            continue
+        owner = key.partition(":")[0]
+        identities = {problem_identity(owner, old)}
+        identities.update(problem_identity(owner, h) for _, h in groups.get(key, ()))
+        for dest, entry in entries.items():
+            if problem_identity(dest.partition(":")[0], entry) not in identities:
+                continue
+            if any(
+                {key, dest} <= {h.get("key") for h in r["items"]}
+                for r in st.get("refused", [])
+            ):
+                continue
+            if dest in groups and {id(r) for r, _ in groups[dest]} & {
+                id(r) for r, _ in groups.get(key, ())
+            }:
+                continue
+            move_item(st, key, dest)
+            strengthen(items[dest], old)
+            settled = items[dest]["settled"]
+            if settled and not settled["raised_again"]:
+                settled["raised_again"] = n
+            if key in groups:
+                groups.setdefault(dest, []).extend(groups.pop(key))
+            moves[origins.get(key, key)] = dest
+            break
+    for key, group in groups.items():
+        for refusal, held in group:
+            hold(st, refusal, held, key)
+        seen.add(key)
+    if result:
+        seen.update(serious)
+        for key, item in items.items():
+            if key.partition(":")[0] in covers(role) and key not in seen:
+                item["open"] = False
+                (st.get("accepted_open") or {}).pop(key, None)
+    return moves
+
+
+def hold_items(st, n, _before=None):
+    for role in {r["judge"] for r in st.get("refused", []) if r["round"] == n}:
+        update_items(st, role, None, n)
 
 
 def gather_now(loop, *, save=True):
@@ -653,8 +745,7 @@ def gather_now(loop, *, save=True):
         if entry["round"] == n
         for item in entry["items"]
     ):
-        before = {key for key, item in st["items"].items() if effective_open(item)}
-        hold_items(st, n, before)
+        hold_items(st, n)
         if save:
             loop.save()
 

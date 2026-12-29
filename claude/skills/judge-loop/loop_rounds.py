@@ -902,66 +902,6 @@ def stored_results(loop, n):
     return out
 
 
-def update_items(st, role, result, n):
-    """Record a judge's items under <role>:<id>; a combined judge names the role
-    in the id and is kept on the item. A partial read cannot clear serious items."""
-    combined = is_combined(role)
-    entries = {
-        (entry["id"] if combined else f"{role}:{entry['id']}"): entry
-        for entry in result["blocking"] + result["improvements"]
-    }
-    before = {k for k, v in st["items"].items() if v["open"]}
-    hold_items(st, n, before, bind_only=True)
-    seen, absorbed = reserve_counted_ids(st, entries, result.get("still_open", ()), n)
-    for key, entry in entries.items():
-        seen.add(key)
-        item = st["items"].get(key)
-        if item is None:
-            item = st["items"][key] = {"first": n, "settled": {}}
-        elif item["settled"] and not item["settled"]["raised_again"]:
-            item["settled"]["raised_again"] = n
-        prior = item.copy() if "refused" in item else None
-        item.update(
-            kind=entry["kind"],
-            problem=entry["problem"],
-            evidence=entry["evidence"],
-            fix=entry["fix"],
-            check=entry["check"],
-            last=n,
-            open=True,
-            needed=entry["kind"] == "blocking"
-            or entry.get("needed_for_10") is not False,
-        )
-        if "label" in entry:
-            item["label"] = entry["label"]
-        else:
-            item.pop("label", None)
-        if "owner_kind" in entry:
-            # Kept once given: a later round's "none" does not clear it.
-            item["owner_kind"] = entry["owner_kind"]
-        item.pop("refused", None)
-        if "about" in entry:
-            item["about"] = entry["about"]
-        if "pr" in entry:
-            item["pr"] = entry["pr"]
-        if prior:
-            strengthen(item, prior)
-        if key in absorbed:
-            strengthen(item, absorbed[key])
-        if combined:
-            item["judge"] = role
-        else:
-            item.pop("judge", None)
-    mine = covers(role)
-    if new_loop(st) and result["read"] == "part":
-        seen.update(serious_items(st))
-    for key, item in st["items"].items():
-        if key.partition(":")[0] in mine and key not in seen:
-            item["open"] = False
-            # a later item under the same id is not the one the user accepted
-            (st.get("accepted_open") or {}).pop(key, None)
-
-
 def lead_on(st, kind, below, earlier):
     """Where a counted round of a loop with a round budget leads, by
     references/last-round.md: sets the outcome; the closing line of a round that
@@ -1032,11 +972,11 @@ def count_round(loop, results):
         scores[role] = result["overall"]
         digests[role] = sha256(results[role][0])
         earlier += result["read"] != "full"
-        update_items(st, role, result, n)
+        moves = update_items(st, role, result, n)
+        was_open = {moves.get(key, key) for key in was_open}
         add_later(st, role, result.get("later", []), n)
         if result.get("given", result["overall"]) != result["overall"]:
             given[role] = result["given"]
-    hold_items(st, n, was_open)
     rnd = {
         "n": n,
         "panel": kind,
