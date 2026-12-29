@@ -25,6 +25,7 @@ KIT_DIR="${HOME}/.local/share/pipelinekit"
 LOG="${HOME}/.local/state/pipelinekit/cloud-setup.log"
 STEP="start"
 SAID=""
+SAVED=""
 STAGING=""
 LOG_READY=""
 DIAGNOSTIC=""
@@ -34,7 +35,7 @@ exec 3>&1
 
 say() {
   SAID=1
-  printf 'pipelinekit setup: %s\n' "$*" >&3
+  printf 'pipelinekit setup: %s%s\n' "$*" "${SAVED:+. Saved possible edits in $SAVED}" >&3
 }
 
 disk_full() {
@@ -200,9 +201,9 @@ interrupted_download() {
 
 # The state directory flock is held. A separate Git invocation can still
 # own index.lock. Check Linux process state before touching a partial tree.
-recover_checkout() {
+checkout_record() {
   local error
-  error="$(python3 - "$KIT_DIR" 2>>"$LOG" <<'PY'
+  error="$(python3 - "$KIT_DIR" "$@" 2>>"$LOG" <<'PY'
 import hashlib
 import os
 from pathlib import Path
@@ -215,14 +216,90 @@ os.chdir(root)
 lock = Path(".git/index.lock")
 journal = Path(".git/pipelinekit-checkout")
 
+saved = False
+
 def refuse(reason="has local changes"):
-    print(reason)
+    print(reason, file=sys.stderr if saved else sys.stdout)
     sys.exit(1)
 
 def inside(path):
     return path == root or root in path.parents
 
-lock_stat = lock.lstat() if lock.exists() else None
+action = sys.argv[2]
+
+def git(*args, data=None):
+    return subprocess.check_output(["git", "--no-optional-locks", *args], input=data)
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def parents(path):
+    while b"/" in path:
+        path = path.rsplit(b"/", 1)[0]
+        yield path
+
+def folded(path):
+    return os.fsdecode(path).casefold()
+
+def guard(paths, others):
+    if not others:
+        return
+    files = {folded(p) for p in paths}
+    dirs = {folded(d) for p in paths for d in parents(p)}
+    occupied = files | dirs
+    for path in others:
+        if (folded(path) in occupied or
+                any(folded(d) in files for d in parents(path))):
+            refuse("ignored files may be overwritten")
+
+def ref_locks(branch):
+    locks = [Path(".git/HEAD.lock"), Path(".git/config.lock")]
+    if branch:
+        ref = "refs/heads/" + os.fsdecode(branch)
+        git("check-ref-format", ref)
+        locks.append(Path(".git", ref + ".lock"))
+    return locks
+
+if action == "begin":
+    branch = os.fsencode(sys.argv[4])
+    if any(os.path.lexists(p) for p in ref_locks(branch)):
+        refuse("git reference or config is locked")
+    old = git("rev-parse", "HEAD").strip()
+    new = git("rev-parse", sys.argv[3] + "^{commit}").strip()
+    others = git("ls-files", "-z", "--others")
+    if others:
+        guard(git("ls-tree", "-rz", "--name-only", new).split(b"\0")[:-1],
+              others.split(b"\0")[:-1])
+    # A leading slash cannot occur in a Git path. Keep the legacy record
+    # readable and reserve a unique sibling for any ambiguous short writes.
+    suffix = b"/" + os.urandom(12).hex().encode()
+    tmp = journal.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    with tmp.open("xb") as stream:
+        stream.write(b"\0".join((old, new, suffix, b"/" + branch, others)))
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.replace(journal)
+    sync_dir(journal.parent)
+    sys.exit(0)
+
+# Snapshot the inode before checking /proc. Never unlink a replacement.
+record = journal.read_bytes().split(b"\0") if journal.exists() else None
+locks = [lock]
+if record:
+    old, new, *protected = record
+    suffix = old
+    if protected[0].startswith(b"/"):
+        suffix = protected.pop(0)[1:]
+        branch = protected.pop(0)
+        if not branch.startswith(b"/"):
+            refuse()
+        locks.extend(ref_locks(branch[1:]))
+stale = {p: p.lstat() for p in locks if os.path.lexists(p)}
 if not Path("/proc/self/fd").is_dir():
     refuse("cannot check for active git processes")
 for process in Path("/proc").glob("[0-9]*"):
@@ -242,12 +319,9 @@ for process in Path("/proc").glob("[0-9]*"):
     except (FileNotFoundError, ProcessLookupError):
         continue
 
-if not journal.exists():
+if not record:
     # An interrupted first clone has its own validation below.
     sys.exit(0)
-
-def git(*args):
-    return subprocess.check_output(["git", "--no-optional-locks", *args])
 
 def tree(commit):
     result = {}
@@ -257,88 +331,139 @@ def tree(commit):
         result[path] = mode, oid
     return result
 
-old, new, *protected = journal.read_bytes().split(b"\0")
 head = git("rev-parse", "HEAD").strip()
 if head not in (old, new):
     refuse()
-if not lock.exists() and head == new:
-    # Git published HEAD. Leave any later edits to the normal status check.
-    journal.unlink()
-    sys.exit(0)
-
-# Git publishes the complete index atomically, just before updating HEAD.
-if lock_stat is None:
-    if git("diff", "--cached", "--name-only", new, "--"):
-        journal.unlink()
-        sys.exit(0)
-    if git("diff", "--name-only", "--"):
-        refuse()
-elif subprocess.call(["git", "diff", "--cached", "--quiet", old, "--"]):
+if not suffix or any(c not in b"0123456789abcdef" for c in suffix):
+    refuse()
+backup = root.with_name(root.name + ".saved." + suffix.decode())
+if backup.is_symlink():
     refuse()
 
+# The index can be either complete tree, regardless of lock presence.
+# Never roll back staged user work or move a ref during repair.
 before, after = tree(old), tree(new)
-changed = set(git("diff", "--no-renames", "--name-only", "-z", old, "--").split(b"\0")[:-1])
-others = set(git("ls-files", "-z", "--others").split(b"\0")[:-1])
-changed.update(others - set(protected))
-added = []
-for path in changed:
-    if before.get(path) == after.get(path) or path in protected:
+index = {}
+for entry in git("ls-files", "--stage", "-z").split(b"\0")[:-1]:
+    info, path = entry.split(b"\t", 1)
+    mode, oid, stage = info.split()
+    if stage != b"0":
         refuse()
-    parent = Path(os.fsdecode(path)).parent
-    if parent.resolve() != root / parent:
-        refuse()
-    if not os.path.lexists(path):
-        # A removal, or the gap between unlink and replacement.
-        if path not in before:
-            refuse()
+    index[path] = mode, oid
+if index not in (before, after):
+    refuse()
+target = before if head == old else after
+changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+guard(changed, set(protected) - {b""})
+remove, missing, ambiguous = [], [], []
+dirs = {d for p in changed for d in parents(p)}
+
+def leaf_mode(path):
+    try:
+        for parent in reversed(list(parents(path))):
+            if not stat.S_ISDIR(os.lstat(parent).st_mode):
+                # Only a validated leaf may stand in for a directory.
+                if parent not in changed:
+                    refuse()
+                return None
+        return os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None
+
+# Inspect leaves, never follow a link at a directory boundary. A directory
+# occupying a former leaf is represented by its children in the other tree.
+for path in sorted(changed):
+    bits = leaf_mode(path)
+    if bits is None or (stat.S_ISDIR(bits) and path in dirs):
+        if path in target:
+            missing.append(path)
         continue
-    if path not in after:
-        refuse()
-    mode, oid = after[path]
-    bits = os.lstat(path).st_mode
-    if stat.S_ISLNK(bits) and mode == b"120000":
-        data = os.readlink(path)
-    elif stat.S_ISREG(bits) and mode == (b"100755" if bits & 0o100 else b"100644"):
+    if stat.S_ISLNK(bits):
+        mode, data = b"120000", os.readlink(path)
+    elif stat.S_ISREG(bits):
+        mode = b"100755" if bits & 0o100 else b"100644"
         with open(path, "rb") as stream:
             data = stream.read()
     else:
         refuse()
-    digest = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest().encode()
-    if digest != oid:
-        if not stat.S_ISREG(bits) or not git("cat-file", "blob", oid).startswith(data):
+    oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest().encode()
+    versions = {t[path] for t in (before, after) if path in t}
+    if (mode, oid) == target.get(path):
+        continue
+    if (mode, oid) not in versions:
+        if not stat.S_ISREG(bits) or not any(
+                m != b"120000" and git("cat-file", "blob", obj).startswith(data)
+                for m, obj in versions):
             refuse()
-    if path not in before:
-        added.append(path)
+        ambiguous.append(path)
+    remove.append(path)
+    if path in target:
+        missing.append(path)
 
-# Only validated checkout output can be rolled back. Retry the requested
-# version through the ordinary checkout, including its ignored-file guard.
-if lock_stat is not None:
-    if not os.path.samestat(lock_stat, lock.lstat()):
+# Save prefixes before unlinking anything. Hard links need no data blocks
+# even on a full disk. A second interruption can reuse the same copies.
+for path in ambiguous:
+    dest = backup / os.fsdecode(path)
+    folder = root.parent
+    for part in dest.relative_to(root.parent).parts[:-1]:
+        folder = folder / part
+        if folder.is_symlink():
+            refuse()
+        folder.mkdir(mode=0o700, exist_ok=True)
+        sync_dir(folder.parent)
+    if os.path.lexists(dest):
+        if not dest.is_symlink() and os.path.samefile(path, dest):
+            sync_dir(dest.parent)
+            continue
+        dest = dest.with_name(dest.name + "." + os.urandom(8).hex())
+    os.link(path, dest)
+    sync_dir(dest.parent)
+if backup.exists():
+    saved = True
+    print(backup, flush=True)
+
+for path, snapshot in stale.items():
+    if not os.path.samestat(snapshot, path.lstat()):
         refuse("git lock changed")
-    lock.unlink()
-    for path in added:
-        os.unlink(path)
-    changed.difference_update(added)
-if changed:
-    subprocess.run(["git", "--literal-pathspecs", "restore", "--source", old,
-                    "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"],
-                   input=b"\0".join(changed), check=True)
+    path.unlink()
+if index != target:
+    git("read-tree", head)
+for path in remove:
+    os.unlink(path)
+# Only remove empty directories blocking a leaf. Unknown children stay.
+for directory in sorted(dirs, reverse=True):
+    if directory in target or any(d in target for d in parents(directory)):
+        bits = leaf_mode(directory)
+        if bits is not None and stat.S_ISDIR(bits):
+            os.rmdir(directory)
+if missing:
+    git("checkout-index", "-z", "--stdin", data=b"\0".join(missing) + b"\0")
+if git("status", "--porcelain", "-uall"):
+    refuse()
 journal.unlink()
+sync_dir(journal.parent)
 PY
-)" || fail "${error:-cannot verify interrupted checkout}; ${advice}"
+)" || {
+    case "$error" in
+      /*) SAVED="$error"; error="" ;;
+    esac
+    fail "${error:-cannot verify interrupted checkout}; ${advice}"
+  }
+  [ -z "$error" ] || SAVED="$error"
 }
 
 checkout() {
-  local journal="$KIT_DIR/.git/pipelinekit-checkout" old new rc=0
+  local journal="$KIT_DIR/.git/pipelinekit-checkout" rc=0
   if [ -z "$STAGING" ]; then
     [ ! -e "$KIT_DIR/.git/index.lock" ] || fail "git index is locked"
-    old="$(kit_git rev-parse HEAD)" && new="$(kit_git rev-parse "${!#}^{commit}")" ||
-      fail "cannot identify checkout commits"
-    { printf '%s\0%s\0' "$old" "$new" && kit_git ls-files -z --others; } 2>>"$LOG" >"$journal.tmp" &&
-      mv -- "$journal.tmp" "$journal" 2>>"$LOG" || fail "cannot record checkout"
+    local branch=""
+    if [ "$1" = -B ]; then branch="$2"; fi
+    checkout_record begin "${!#}" "$branch"
   fi
   capture git -C "${KIT_DIR}" checkout --quiet --no-overwrite-ignore "$@" || rc=$?
-  if [ -z "$STAGING" ] && [ ! -e "$KIT_DIR/.git/index.lock" ]; then
+  if [ -z "$STAGING" ] && [ "$rc" = 0 ]; then
+    [ -z "$(kit_git --no-optional-locks status --porcelain -uall || echo failed)" ] ||
+      fail "checkout incomplete"
     rm -f -- "$journal" 2>>"$LOG" || fail "cannot clear checkout record"
   fi
   return "$rc"
@@ -362,7 +487,7 @@ get_kit() {
         fail "cannot check local commits; ${advice}"
       [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
       if [ -e "$KIT_DIR/.git/index.lock" ] || [ -e "$KIT_DIR/.git/pipelinekit-checkout" ]; then
-        recover_checkout
+        checkout_record recover
       fi
       changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes; ${advice}"
       if [ -n "${changes}" ]; then

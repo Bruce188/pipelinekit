@@ -518,4 +518,5 @@ case "$OUT" in *"main (${NEXT:0:7}) installed"*) ;; *) fail "pasted text: $OUT" 
 OUT="$(NO_NET=1 PATH="$T/fake:$PATH" bash "$T/paste.sh" 2>/dev/null)" || fail "no network: ended with $?"
 failed "download the setup script" ''
 if grep -niE 'token|secret|password|api_?key' "$SETUP" "$T/paste.sh"; then fail "a secret is mentioned"; fi
+python3 "$REPO_ROOT/tests/cloud_recovery.py"
 echo "test_cloud_setup: OK"
