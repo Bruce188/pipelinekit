@@ -1053,41 +1053,34 @@ def save_with_report(loop, entries=None, *, after=None, settling=False):
 
 
 def branch_steps(branches, unchecked=False):
-    """Only recommend repairs for problems we could verify."""
+    """Suggest repairs in order, independently of any text returned by gh."""
     actions = []
-    reasons = [line.partition(": ")[2] for line in branches]
-    if any(reason.endswith("not pushed") for reason in reasons):
+    if "push" in branches.repairs:
         actions.append("push each branch")
-    if any(
-        reason.startswith(("no pull request", "pull request #"))
-        and " is missing " not in reason
-        for reason in reasons
-    ):
+    if "pr" in branches.repairs:
         actions.append("open its pull request or reopen it")
-    if any(" is missing follow-ups " in reason for reason in reasons):
+    if "references" in branches.repairs:
         actions.append("list the missing issue numbers in the pull request body")
-    if any(reason.startswith("cannot verify the push") for reason in reasons):
+    if "verify" in branches.repairs:
         actions.append("verify the push against the merged pull request")
     steps = [", ".join(actions)] if actions else []
-    if unchecked or any(
-        reason.startswith("cannot check its pull request") for reason in reasons
-    ):
+    if unchecked or "gh" in branches.repairs:
         steps.append("fix gh (gh auth status)")
     return steps
 
 
 def check_abandon(loop, entries):
     branches = branch_problems(loop, issue_numbers(entries))
-    for line in branches:
+    for line in branches.lines:
         say(line)
     gaps = missing(entries)
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
-    if branches:
+    if branches.lines:
         raise Exit(
             3,
-            f"STOP: the loop cannot end with {count(len(branches), 'problem')}. "
+            f"STOP: the loop cannot end with {count(len(branches.lines), 'problem')}. "
             f"Next: {'; '.join(branch_steps(branches))}; then the same command.",
         )
 
@@ -1102,7 +1095,7 @@ def check_finish(loop, entries):
     numbers, unassigned = issue_problems(loop, entries)
     unchecked = [line for line in numbers if GH_CANNOT in line]
     wrong = [line for line in numbers if GH_CANNOT not in line]
-    problems = branches + numbers + unassigned
+    problems = branches.lines + numbers + unassigned
     for entry in gaps:
         say(f"No issue yet: {entry['what']}")
     for line in problems:

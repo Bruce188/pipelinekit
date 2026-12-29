@@ -560,3 +560,13 @@ def test_hidden_release_branch_stays_hidden(sb):
     run = sb.start_build()
     assert branch not in run.out
     assert branch not in sb.run("brief").out
+
+
+def test_gh_error_text_cannot_supply_a_branch_step(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.git("push", "-q", "-u", "origin", BRANCH)
+    sb.fake_gh(code=1, err="server is missing follow-ups data")
+    run = sb.run("finish")
+    assert run.code == 3
+    assert run.last.endswith("Next: fix gh (gh auth status); then loop.py finish.")

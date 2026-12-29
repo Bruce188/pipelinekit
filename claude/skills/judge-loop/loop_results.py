@@ -718,7 +718,8 @@ def closing_line(loop, *, waiting=False, check_branches=True):
         }[outcome]
     head, sep, tail = line.partition(" Next: ")
     if check:
-        for problem in branch_problems(loop, issue_numbers(entries), every=False):
+        branches = branch_problems(loop, issue_numbers(entries), every=False)
+        for problem in branches.lines:
             head += f" {problem}."
     if outcome in ("done", "budget") or (
         outcome in ("blocked", "spent", "stalled", "ask") and owner_waits(st)
