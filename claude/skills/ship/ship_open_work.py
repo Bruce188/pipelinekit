@@ -34,6 +34,7 @@ from ship_links import (
     numbers,
     partial_issues,
     prose,
+    visibility_problem,
     wanted,
 )
 
@@ -139,6 +140,8 @@ def criteria_gate(repo, pr):
     if error:
         return criteria("fail", f"cannot read the body of #{number}: {error}")
     here = repo.info().get("nameWithOwner") or ""
+    if problem := visibility_problem(data.get("body")):
+        return criteria("fail", problem)
     closing = closing_issues(data, here)
     parts = partial_issues(data["body"])
     for n in parts:

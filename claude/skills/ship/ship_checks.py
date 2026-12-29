@@ -229,7 +229,7 @@ def coverage_lines(body):
             boundary = True
             continue
         if (
-            not reason
+            (not reason or reason.startswith("ambiguous"))
             and (prefix := LOOKS_LIKE_COVERS.search(raw))
             and "\x00" in shown[: prefix.end()]
         ):
