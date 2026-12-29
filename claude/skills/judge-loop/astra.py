@@ -94,7 +94,7 @@ from astra_git import (  # noqa: E402
     PATCH_FLAGS,
     dirty,
     disarm,
-    display,
+    emit,
     fresh_astra,
     git,
     git_out,
@@ -104,6 +104,7 @@ from astra_git import (  # noqa: E402
     pinned,
     snapshot,
     steering,
+    unchecked,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
@@ -204,10 +205,14 @@ def hooks_changed(
     changed = sorted(
         p for p in set(before) | set(after) if before.get(p) != after.get(p)
     )
-    if not changed:
+    problem = unchecked(after) or unchecked(before)
+    if not changed and not problem:
         return None
     disarm(changed, wt, dotgit)
-    shown = ", ".join(os.path.relpath(p, wt) for p in changed[:5])
+    if problem:
+        kitlog("cannot check git hooks", RULE_HOOK)
+        return f"astra: refused: {problem}; nothing committed [{RULE_HOOK}]"
+    shown = ", ".join(os.path.relpath(p, wt) for p in changed)
     kitlog(f"{who} changed a git hook path", RULE_HOOK)
     return (
         f"astra: refused: {who} changed where git hooks or the secret scan's "
@@ -249,10 +254,10 @@ def leftover(start: str) -> str | None:
             if rest:
                 lines.append(
                     "astra: left uncommitted for review, changed since a stopped "
-                    f"run started (by it or by you): {', '.join(rest[:8])}"
+                    f"run started (by it or by you): {', '.join(rest)}"
                 )
             for ln in lines:  # stderr: status --json prints one object
-                print(display(ln), file=sys.stderr)
+                emit(ln, file=sys.stderr)
         if kept is None:
             retain(path, m)
             line = line or HOLD_REFUSED
@@ -345,18 +350,18 @@ def cmd_run(a: argparse.Namespace) -> int:
     end, so two runs never prepare, run or commit in it at once."""
     top = worktree_of(a.worktree or os.getcwd())
     if top and lock(top) is None:
-        print(STILL_GOING)
+        emit(STILL_GOING)
         return 4
     if line := leftover(a.worktree or os.getcwd()):  # whether Codex is up or not
-        print(line)
+        emit(line)
         return 5
     wt = git_out(a.worktree or os.getcwd(), "rev-parse", "--show-toplevel")
     if not wt:
-        print("astra: not inside a git worktree")
+        emit("astra: not inside a git worktree")
         return 2
     st = status(wt, a.base)
     if st["setting_note"]:
-        print(f"astra: {st['setting_note']}", file=sys.stderr)
+        emit(f"astra: {st['setting_note']}", file=sys.stderr)
     branch = git_out(wt, "branch", "--show-current")
     job = dict(
         worktree=wt,
@@ -366,21 +371,21 @@ def cmd_run(a: argparse.Namespace) -> int:
     )
     if should_wait(st):
         code, line = mark_waiting(job, st)
-        print(line)
+        emit(line)
         return code
     with contextlib.suppress(FileNotFoundError):
         os.unlink(wait_path(job))
     if not st["available"]:
-        print(f"fallback: Opus: {st['reason']}")
+        emit(f"fallback: Opus: {st['reason']}")
         return 3
     if markers(wt, live=True):
-        print(STILL_GOING)
+        emit(STILL_GOING)
         return 4
     try:
         with open(a.prompt_file, encoding="utf-8") as f:
             prompt = f.read()
     except OSError as e:
-        print(f"astra: cannot read the prompt file ({e.strerror})")
+        emit(f"astra: cannot read the prompt file ({e.strerror})")
         return 2
     for src, dst, root in (
         (os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md"), wt),
@@ -388,14 +393,21 @@ def cmd_run(a: argparse.Namespace) -> int:
     ):
         code, word = agents_md(src, dst, root=root)
         if code:
-            print(f"astra: {dst}: {word}")
+            emit(f"astra: {dst}: {word}")
     exclude(wt, ("AGENTS.md", ".astra/"))
-    fresh_astra(wt)
-    tmp = os.path.join(wt, ".astra", "tmp")  # Codex's sandbox leaves /tmp read-only
-    os.makedirs(tmp)
+    tmp = os.path.join(wt, ".astra", "tmp")
+    try:
+        fresh_astra(wt)
+        os.makedirs(tmp, exist_ok=True)
+    except OSError as e:
+        emit(f"astra: cannot prepare .astra/: {e}")
+        return 5
     before = git_out(wt, "rev-parse", "HEAD")
     pin, roots = pinned(wt), hook_roots(wt)
     hooks_before, files_before = snapshot(roots), dirty(wt, pin)
+    if problem := unchecked(hooks_before):
+        emit(f"astra: refused: {problem}")
+        return 5
     pair = os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md")
     # The AGENTS.md the runner just wrote holds no one's edits.
     gen = () if agents_md(*pair, check=True, root=wt)[0] else ("AGENTS.md",)
@@ -418,7 +430,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     keep = tuple(dict.fromkeys(os.path.join(wt, p) for p in ro))
     outer = [st["bwrap"], *astra_mask.outer_args(wt, st["codex"], ch, keep)]
     if why := setup_fails(outer, wt):
-        print(f"fallback: Opus: {why}")
+        emit(f"fallback: Opus: {why}")
         return 3
     marker = marker_path(wt)
     cfg_before = codex_configs(ch)
@@ -463,6 +475,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             input=prompt_for(a.role, prompt),
             capture_output=True,
             text=True,
+            errors="surrogateescape",
             timeout=a.timeout,
             cwd=wt,
             env={
@@ -487,7 +500,15 @@ def cmd_run(a: argparse.Namespace) -> int:
         )
     if used_up:
         limit = record_limit(limits, reset)
-    print(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
+    emit(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
+    msg = os.path.join(wt, ".astra", "commit-msg")
+    if (
+        not os.path.islink(os.path.dirname(msg))
+        and not os.path.islink(msg)
+        and os.path.isfile(msg)
+        and not os.access(msg, os.R_OK)
+    ):
+        emit("astra: cannot read .astra/commit-msg", file=sys.stderr)
     refused = hooks_changed(hooks_before, roots, wt, dotgit, "Codex")
     refused = configs_changed(cfg_before, ch, "Codex") or refused
     others = index_state(wt, pin) != index_before
@@ -508,12 +529,10 @@ def cmd_run(a: argparse.Namespace) -> int:
     if odd:
         lines.append(
             "astra: Codex changed git-ignored files that no commit or diff "
-            "shows; read them before the project's checks run them: "
-            + ", ".join(odd[:8])
-            + (f" and {len(odd) - 8} more" if len(odd) > 8 else "")
+            "shows; read them before the project's checks run them: " + ", ".join(odd)
         )
     for ln in lines:
-        print(display(ln))
+        emit(ln)
     if refused or kept is None:
         code, line = 5, refused or HOLD_REFUSED
     elif others:
@@ -527,11 +546,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     elif used_up and st["at_limit"] == "wait":
         code, line = mark_waiting(job, limit)
     elif used_up:
-        left = (
-            " (its uncommitted changes are in the worktree)"
-            if git_out(wt, "status", "--porcelain", pin=pin)
-            else ""
-        )
+        left = " (its uncommitted changes are in the worktree)" if rest else ""
         code = 75
         line = (
             "fallback: Opus: ChatGPT usage window used up; continue from "
@@ -556,13 +571,13 @@ def cmd_run(a: argparse.Namespace) -> int:
             and any(ln.startswith("astra: held back") for ln in lines)
         ):
             code, line = 0, "astra built: nothing to commit; all of it is held back"
-    if a.role == "planner":  # the plan notes are its work; anything else is not
+    if a.role == "planner" and code == 0:  # the plan notes were named above
         mine = {os.path.realpath(n) for n in notes}
         rest = [p for p in rest if os.path.realpath(os.path.join(wt, p)) not in mine]
     if rest and (code != 0 or a.role == "planner"):  # no later run commits them
-        print(
+        emit(
             "astra: left uncommitted for review, commit or discard them before "
-            f"the next run: {display(', '.join(rest[:8]))}"
+            f"the next run: {', '.join(rest)}"
         )
     row = {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -583,7 +598,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     os.makedirs(os.path.dirname(state_path("x")), exist_ok=True)
     with open(state_path("astra-runs.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
-    print(display(line))
+    emit(line)
     return code
 
 
@@ -608,21 +623,21 @@ def cmd_status(a: argparse.Namespace) -> int:
         time.sleep(min(3600, max(0, st["until"] - time.time())))
         st, refused = probe(a)
     if a.json:
-        print(json.dumps({**st, "refused": refused}))
+        emit(json.dumps({**st, "refused": refused}))
     else:
-        print(refused or status_line(st))
+        emit(refused or status_line(st))
         if not refused:
             if st["setting_note"]:
-                print(f"astra: {st['setting_note']}")
+                emit(f"astra: {st['setting_note']}")
             for line in waiting_lines(st):
-                print(f"astra: {line}")
+                emit(f"astra: {line}")
         if st["setup"] and not refused:
-            print(
+            emit(
                 f"astra: the last run here fell back to Opus: {st['setup']}; "
                 "the next run tries again"
             )
         if st["usage"] and not refused:
-            print(f"astra usage: {st['usage']}")
+            emit(f"astra usage: {st['usage']}")
     if refused:
         return 5
     if should_wait(st):
@@ -632,21 +647,24 @@ def cmd_status(a: argparse.Namespace) -> int:
 
 def cmd_built_by(a: argparse.Namespace) -> int:
     if not git_out(os.getcwd(), "rev-parse", "--verify", "-q", f"{a.base}^{{commit}}"):
-        print(f"astra: no such base: {a.base}")
+        emit(f"astra: no such base: {a.base}")
         return 2
     rows = []
     with contextlib.suppress(OSError), open(state_path("astra-runs.jsonl")) as f:
         for ln in f:
             with contextlib.suppress(ValueError):
                 rows.append(json.loads(ln))
-    print(built_by(os.getcwd(), a.base, [r for r in rows if isinstance(r, dict)]))
+    emit(built_by(os.getcwd(), a.base, [r for r in rows if isinstance(r, dict)]))
     return 0
 
 
 def cmd_hooks(a: argparse.Namespace) -> int:
     wt = git_out(a.worktree or os.getcwd(), "rev-parse", "--show-toplevel")
+    if wt and (problem := unchecked(snapshot(hook_roots(wt)))):
+        emit(f"astra: refused: {problem}")
+        return 5
     code, line = replay_hooks(wt or ".", a.commit)
-    print(line)
+    emit(line)
     return code
 
 
@@ -657,7 +675,7 @@ def cmd_agents(a: argparse.Namespace) -> int:
         d = a.dir or git_out(os.getcwd(), "rev-parse", "--show-toplevel") or "."
         src, dst = os.path.join(d, "CLAUDE.md"), os.path.join(d, "AGENTS.md")
     code, word = agents_md(src, dst, a.check, root=None if a.globally else d)
-    print(f"{dst}: {word}")
+    emit(f"{dst}: {word}")
     return code
 
 

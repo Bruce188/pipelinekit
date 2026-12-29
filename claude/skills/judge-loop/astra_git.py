@@ -16,6 +16,7 @@ import contextlib
 import fnmatch
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -34,6 +35,12 @@ OWNER = "made-by-pipelinekit"  # in .astra/: the runner made the folder
 def git(cwd: str, *args: str, pin: dict | None = None, **kw):
     """git in cwd; with pin, the way git runs once Codex has run (pinned())."""
     env, flags = (pin["env"], pin["flags"]) if pin else (None, [])
+    # Text mode translates carriage returns even inside NUL-delimited names.
+    if "-z" in args and "text" not in kw:
+        result = git(cwd, *args, pin=pin, text=False, **kw)
+        result.stdout = os.fsdecode(result.stdout)
+        result.stderr = os.fsdecode(result.stderr)
+        return result
     if kw.setdefault("text", True):
         kw.setdefault("errors", "surrogateescape")
     return subprocess.run(
@@ -129,6 +136,13 @@ def ineligible(wt: str) -> str:
         return "the repository has submodules"
     if config_in_tree(wt):  # Codex could add a filter the runner's git runs
         return "the git config includes a file in the worktree"
+    top = os.path.join(wt, ".astra")
+    if (
+        not os.path.islink(top)
+        and os.path.isdir(top)
+        and not os.access(top, os.R_OK | os.W_OK | os.X_OK)
+    ):
+        return "cannot access .astra/; check its permissions"
     if not ours(wt):
         return "the worktree has a .astra/ folder the runner did not make"
     return ""
@@ -173,10 +187,19 @@ def snapshot(roots: list[str]) -> dict:
     seen: dict = {}
 
     def note(path: str) -> None:
-        try:
-            st = os.lstat(path)
-        except OSError:
+        # A configured hooksPath may point at scratch or one of its parents.
+        if "/.astra/tmp/" in os.path.abspath(path) + "/":
+            seen[path] = ("unreadable",)
             return
+        try:
+            inspect(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        except OSError:
+            seen[path] = ("unreadable",)
+
+    def inspect(path: str) -> None:
+        st = os.lstat(path)
         if stat.S_ISLNK(st.st_mode):
             seen[path] = ("link", os.readlink(path))
         elif stat.S_ISREG(st.st_mode):
@@ -193,6 +216,13 @@ def snapshot(roots: list[str]) -> dict:
     for root in roots:
         note(root)
     return seen
+
+
+def unchecked(hooks: dict) -> str:
+    paths = [p for p, state in hooks.items() if state[0] == "unreadable"]
+    if paths:
+        return "cannot check git hooks; held back for review: " + ", ".join(paths)
+    return ""
 
 
 def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
@@ -226,10 +256,10 @@ def on_disk(path: str):
             return ["other", st.st_mode]
         with open(path, "rb") as f:
             return [st.st_mode, hashlib.sha256(f.read()).hexdigest()]
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as e:
-        print(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
+        emit(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
         return ["unreadable"]
 
 
@@ -248,27 +278,53 @@ SKIP_TMP = ":(exclude,top).astra/tmp"
 
 
 def display(text: str) -> str:
-    """Show invalid bytes as escapes without changing the path passed to git."""
-    return os.fsencode(text).decode("utf-8", "backslashreplace")
+    """Keep printable Unicode, escape invalid bytes and terminal controls."""
+
+    def escaped(c: str) -> str:
+        if "\udc80" <= c <= "\udcff":
+            return f"\\x{ord(c) - 0xDC00:02x}"
+        return repr(c)[1:-1]
+
+    return "".join(c if c.isprintable() else escaped(c) for c in text)
 
 
-def listed(result, prefix: int = 0) -> list[str]:
-    """Report directories git could not open and paths with invalid UTF-8."""
-    for line in result.stderr.splitlines():
-        if "'.astra/tmp/" not in line:
-            print("astra:", display(line), file=sys.stderr)
+def emit(message: str, *, file=None) -> None:
+    """One physical line per diagnostic, including untrusted Git and Codex text."""
+    print(display(message), file=file)
+
+
+def listed(result, pin: dict, prefix: int = 0) -> list[str]:
+    """Git can warn about the same directory on every scan of a run."""
+    warned = pin.setdefault("warnings", set())
+    for line in re.split(
+        r"\n(?=warning: |error: |fatal: )", result.stderr.rstrip("\n")
+    ):
+        if line and line not in warned:
+            warned.add(line)
+            emit(f"astra: {line}", file=sys.stderr)
     paths = [p[prefix:] for p in result.stdout.split("\0") if p]
     for path in paths:
-        if not path.isascii() and display(path) != path:
-            print("astra: invalid UTF-8 in file name:", display(path), file=sys.stderr)
+        if not path.isascii() and re.search(r"[\udc80-\udcff]", path):
+            emit(f"astra: invalid UTF-8 in file name: {path}", file=sys.stderr)
     return paths
 
 
 def all_ignored(wt: str, pin: dict) -> list[str]:
-    """Every git-ignored file. ponytail: node_modules too; fine at a few
-    hundred thousand names."""
+    """Positive literal pathspecs prune traversal. An exclude alone still
+    lets ls-files --ignored open every directory under .astra/tmp."""
+    names = [n for n in os.listdir(wt) if n not in (".git", ".astra")]
+    top = os.path.join(wt, ".astra")
+    if not os.path.islink(top) and os.path.isdir(top):
+        try:
+            names.extend(f".astra/{n}" for n in os.listdir(top) if n != "tmp")
+        except OSError as e:
+            emit(f"astra: cannot read .astra/: {e.strerror}", file=sys.stderr)
     args = ("ls-files", "-z", "-o", "-i", "--exclude-standard")
-    return listed(git(wt, *args, "--", SKIP_TMP, pin=pin))
+    paths = []
+    for i in range(0, len(names), 512):
+        specs = [f":(literal){n}" for n in names[i : i + 512]]
+        paths.extend(listed(git(wt, *args, "--", *specs, pin=pin), pin))
+    return paths
 
 
 def ignored(wt: str, pin: dict) -> list[str]:
@@ -301,7 +357,7 @@ def dirty(wt: str, pin: dict) -> dict:
         SKIP_TMP,
         pin=pin,
     )
-    paths = listed(p, prefix=3) + ignored(wt, pin)
+    paths = listed(p, pin, prefix=3) + ignored(wt, pin)
     return {p: on_disk(os.path.join(wt, p)) for p in paths}
 
 
@@ -353,8 +409,8 @@ def literal(paths: list[str]) -> str:
 
 
 def fresh_astra(wt: str) -> None:
-    """.astra/ as a real folder with only the held patches of earlier runs:
-    nothing Codex left there (a link, a commit message) outlives a run. Only
+    """.astra/ as a real folder with scratch space and the held patches of earlier runs:
+    Never descend into tmp. Replace links and stale commit messages. Only
     for a folder the runner made (ours(); ineligible() checked it)."""
     top = os.path.join(wt, ".astra")
     if not ours(wt):
@@ -372,7 +428,8 @@ def fresh_astra(wt: str) -> None:
         ):
             continue
         if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path)
+            if name != "tmp":
+                shutil.rmtree(path)
         else:
             os.unlink(path)
     if not os.path.isfile(os.path.join(top, OWNER)):
@@ -414,7 +471,7 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
-    shown = ", ".join(paths[:8]) + (", ..." if len(paths) > 8 else "")
+    shown = ", ".join(paths)
     if not files:
         return f"astra: held back for review, not committed: {shown}", {}
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
@@ -435,7 +492,10 @@ def hold_back(
         p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
     }
     name = f"held-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.patch"
-    patch = write_astra(wt, name, diff.stdout)
+    try:
+        patch = write_astra(wt, name, diff.stdout)
+    except OSError as e:
+        return f"{failed} (cannot write .astra/{name}: {e.strerror})", None
     where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
         return failed + f" (the patch {where} does not match)", None

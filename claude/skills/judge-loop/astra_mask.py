@@ -245,10 +245,10 @@ def mask_args(wt: str, codex: str | None = None, codex_home: str = "") -> list[s
     wt = os.path.realpath(wt)
     pats = patterns(secret=True)
     out: list[str] = []
-    _walk(wt, pats, out, [wt])
+    _walk(wt, pats, out, [wt, os.path.join(wt, ".astra", "tmp")])
     main = main_checkout(wt)
     if main and main != wt:
-        _walk(main, pats, out, [wt])
+        _walk(main, pats, out, [wt, os.path.join(main, ".astra", "tmp")])
     home = os.path.realpath(os.path.expanduser("~"))
     keep = [os.path.realpath(k) for k in (wt, main, codex_home) if k]
     keep += [os.path.realpath(f) for f in NET_FILES if os.path.exists(f)]
