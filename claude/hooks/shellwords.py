@@ -491,7 +491,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
 
 
 def split_words(text: str) -> list[str]:
-    """The words of a git alias or `env -S` string, split as they are."""
+    """The words of a git alias."""
     try:
         return [fill(w, getattr(text, "repl", "")) for w in shlex.split(text)]
     except ValueError as exc:
@@ -532,19 +532,20 @@ WRAPPERS = {
 # long names. A long name may be cut to any prefix the program accepts.
 WRAPPER_ARGS = {
     "sudo": (
-        "aCcDgpRrTtUu",
+        "aCcDghpRrTtUu",
         "close-from login-class chdir group host prompt chroot role type "
         "command-timeout other-user user",
     ),
     "doas": ("uC", ""),
     "pkexec": ("", "user"),
-    "env": ("uCSP", "unset chdir split-string ignore-environment"),
+    "env": ("auCSP", "argv0 unset chdir split-string ignore-environment"),
     "nice": ("n", "adjustment"),
     "timeout": ("sk", "signal kill-after"),
     "stdbuf": ("ioe", "input output error"),
     "xargs": (
         "aEdIJLnPRsS",
-        "arg-file delimiter max-args max-procs max-chars process-slot-var replace",
+        "arg-file delimiter max-args max-lines max-procs "
+        "max-chars process-slot-var replace",
     ),
     "exec": ("a", ""),
     "time": ("fo", "format output"),
@@ -556,9 +557,14 @@ WRAPPER_ARGS = {
         "abeEoOpPsSuUXI",
         "columns detach-on env output attach trace trace-path string-limit user "
         "const-print-style interruptible signal abbrev verbose raw read write "
-        "fault inject status argv0",
+        "fault inject status argv0 trace-fds decode-pids kvm stack-trace-frame-limit "
+        "summary-syscall-overhead summary-sort-by summary-columns syscall-limit "
+        "summary stack-trace",
     ),
-    "ltrace": ("aADeFlnopsuwx", "align library output indent config"),
+    "ltrace": (
+        "aADeFlnopsuwx",
+        "align library output indent config debug where",
+    ),
     "watch": ("nq", "interval equexit"),
 }
 # The words a wrapper reads before the command: timeout's DURATION, flock's
@@ -641,8 +647,17 @@ class Command:
         skip = WRAPPER_POSITIONAL.get(name, 0)
         while i < len(words):
             w = words[i]
+            if name == "flock" and not skip and w in ("-c", "--command"):
+                words[i : i + 1] = ["sh", "-c"]
+                return i
             if w == "--":
-                return self.command(name, words, i + 1)
+                i += 1 + skip
+                skip = 0
+                if name != "flock" and not (
+                    name == "env" and words[i : i + 1] == ["-"]
+                ):
+                    return self.command(name, words, i)
+                continue
             if name in ("env", "sudo") and ASSIGN.match(w):
                 self.prefix.append(w)
             elif name == "env" and w == "-":
@@ -651,15 +666,19 @@ class Command:
                 if not skip:
                     return self.command(name, words, i)
                 skip -= 1
-                if name == "flock" and words[i + 1 : i + 2] in (["-c"], ["--command"]):
-                    words[i + 1 : i + 2] = ["sh", "-c"]  # flock runs it with sh -c
-                    return i + 1
             elif w.startswith("--"):
                 key, eq, val = w[2:].partition("=")
                 if name == "watch" and len(key) > 1 and "exec".startswith(key):
                     self.direct = True
+                if name == "sudo" and key in ("shell", "login"):
+                    self.shell = True
                 key = pick(key, long)
-                if key and key not in ("ignore-environment", "replace") and not eq:
+                if (
+                    key
+                    and key
+                    not in ("ignore-environment", "replace", "summary", "stack-trace")
+                    and not eq
+                ):
                     val = words[i + 1] if i + 1 < len(words) else ""
                     i += 1
                 self.effect(name, key, val, words, i + 1)
@@ -707,7 +726,9 @@ class Command:
         ):
             self.chdir = val
         elif name == "env" and key in ("S", "split-string"):
-            words[at:at] = split_words(val)
+            from shellrun import env_split
+
+            words[at:at] = env_split(val)
         elif name == "strace" and key in ("E", "env"):
             (self.prefix if "=" in val else self.unset).append(val)
         elif name == "xargs" and key in ("I", "i", "J", "replace"):

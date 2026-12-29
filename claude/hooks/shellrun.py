@@ -485,3 +485,51 @@ class IndexPaths:
         """The first path to stage that is known only at run time, or ""."""
         paths = self.named + (self.paths if self.add else [])
         return next((p for p in paths if runtime(p) >= 0 or re.search("[$`]", p)), "")
+
+
+def env_split(text: str) -> list[str]:
+    """GNU env -S quoting, escapes and unsplit variable substitutions."""
+    from shellwords import ANSI_CHARS, Expands
+
+    words = []
+    word = quote = ""
+    started = False
+    at = -1
+    i = 0
+    while i <= len(text):
+        c = text[i : i + 1]
+        i += 1
+        if not quote and not started and c == "#":
+            break
+        if c and c in "'\"" and quote in ("", c):
+            quote = "" if quote else c
+            started = True
+            continue
+        if c == "\\" and i < len(text) and (quote != "'" or text[i] in "'\\"):
+            c = text[i]
+            i += 1
+            if c == "c":
+                i = len(text) + 1
+                c = ""
+            elif c == "_":
+                c = " " if quote else ""
+            else:
+                c = ANSI_CHARS.get(c, c)
+        elif c == "$" and quote != "'" and text[i : i + 1] == "{":
+            # Never read environment values into a refusal or the log.
+            if at < 0:
+                at = len(word)
+        elif not quote and c.isspace():
+            c = ""
+        if c:
+            word += c
+            started = True
+        elif started:
+            if at >= 0:
+                word = Expands(word)
+                word.at = at
+            words.append(fill(word, getattr(text, "repl", "")))
+            word, started, at = "", False, -1
+    if quote:
+        raise ParseError("unclosed quote in env -S")
+    return words

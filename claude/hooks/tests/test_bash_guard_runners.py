@@ -216,3 +216,83 @@ def test_a_wildcard_is_refused_where_nothing_matches_it(env, tmp_path):
     for path in (".env", "src/app.ts", "src", "id_rsa"):
         (repo / path).rmdir() if path == "src" else (repo / path).unlink()
     assert verdict(env, "git push origin *", cwd=repo) == UNREADABLE
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *(
+            f"{wrapper} {args} git commit --no-verify -m x"
+            for wrapper, opts, operand in [
+                ("timeout", "-vsKILL --kill-a=1", "5"),
+                ("flock", "-nw1 --conflict 2", "lock"),
+                ("chroot", "--users=0 --gro 0", "/"),
+                ("taskset", "-c", "0"),
+                ("chrt", "-oT1 --sched-p 2 -D3", "0"),
+            ]
+            for args in (f"{opts} -- {operand}", f"{opts} {operand} --")
+        ),
+        *(
+            f"{prefix} -- git commit --no-verify -m x"
+            for prefix in [
+                "sudo -nuuser -h host",
+                "doas -nu user",
+                "pkexec --user user",
+                "command -p",
+                "builtin command",
+                "nohup",
+                "time -pf fmt --out log",
+                "nice --adj 1",
+                "ionice -tc2 --classd 1",
+                "exec -la name",
+                "noglob",
+                "stdbuf -oL --inp 0 -e 0",
+                "env -va git --uns X",
+                "xargs --max-l 1 -I%",
+                "setsid -fw",
+                "unbuffer -p",
+                "watch -txn1 --equ 2",
+                "strace -fe trace=open --trace-fds 1 --summary-sort-by time"
+                " --syscall-limit 1",
+                "strace --summary --quiet --stack-trace --decode-pids comm",
+                "strace --decode-fds --quiet",
+                "strace -X raw -U time -O1 -S time -I2 -s42 -P path",
+                "strace --argv0 g --const-print-style raw --trace open --kvm vcpu",
+                "strace --summary-col time --summary-sys 1 --stack-trace-f 5",
+                "ltrace -a1 -A2 -D1 -e open -F f -l libc -n2 -o log -s5 -u u -w1 -x f",
+                "ltrace --ali 1 --conf f --deb 1 --ind 2 --lib libc --out f --wh 1",
+                "sudo -A -C3 -D . -g g -p msg -R / -r role -T 5 -t type -u user",
+                "sudo --host h --prom msg --chdi . --gro g --command-t 5 --us user",
+                "env --argv0 g --chdir . --unset X --default-signal --block-signal",
+                "xargs -0ra file -d, -Eend -I% -L1 -n1 -P2 -s42",
+                "xargs --arg-file f --delim , --max-a 1 --max-p 2 --max-c 42",
+                "xargs --process-slot-var SLOT --replace=%",
+                "watch --exec --interval 1 --equexit 2",
+                "ltrace -fe open --library libc -s32",
+            ]
+        ),
+        "env -- - X=1 git push origin main",
+        "env -S '-- - X=1 git push origin main'",
+        "flock -- lock -c 'git push origin main'",
+        "env --spl='git\\_push\\_origin\\_main'",
+        "env -iS'git push origin main\\cignored'",
+        "env -S 'git${UNSET_TEST_VAR} push origin main'",
+        r"""env -S 'sh -c "git\_push\_origin\_main"'""",
+        *(
+            rf"env -S 'X={e} git push origin main'"
+            for e in [r"\f", r"\n", r"\r", r"\t", r"\v", r"\#", r"\$", r"\"", r"\\"]
+        ),
+        r"""env -S "X=\' git push origin main" """,
+    ],
+)
+def test_wrapper_options(env, line):
+    assert verdict(env, line) in {
+        "git.no-verify",
+        PROTECTED,
+        UNREADABLE,
+        "git.config-environment",
+    }
+
+
+def test_env_split_comment(env):
+    assert verdict(env, "env -S 'git status # --no-verify'") == "allow"
