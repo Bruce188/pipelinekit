@@ -665,6 +665,23 @@ def check_terminal(page, settle):
     settle(stopped, paused, ms=1000, watch=watch_stopped)
     finished = {"text": TERM_TRANSCRIPT, "width": "100%"}
     with clock:
+        # CSS can outrun frozen JavaScript between typing ticks. Hold the
+        # final width transition until playback stops, then let it finish
+        # on real frames with any end-of-playback listeners installed.
+        finish_transition = t.locator("[data-tm-progress]").evaluate_handle(
+            """bar => {
+                let transition;
+                const observer = new MutationObserver(() => {
+                    if (bar.style.width !== '100%') return;
+                    transition = bar.getAnimations().find(
+                        a => a.transitionProperty === 'width');
+                    transition?.pause();
+                    observer.disconnect();
+                });
+                observer.observe(bar, {attributeFilter: ['style']});
+                return () => transition?.play();
+            }"""
+        )
         btn("play").click()
         clock.expect(
             "document.querySelector('[data-tm-progress]').style.width === '100%'",
@@ -674,6 +691,7 @@ def check_terminal(page, settle):
         clock.expect(controls_stopped, budget=5000, step=10)
         # The controls' timeout must not extend the transcript deadline.
         clock.expect(stopped, finished)
+        finish_transition.evaluate("play => play()")
     settle(stopped, finished, ms=350, watch=watch_stopped)
 
 
