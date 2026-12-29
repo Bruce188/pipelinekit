@@ -59,6 +59,8 @@ The kit has six layers. Hover a chip for a one-line summary, or use the buttons 
 | [Self-check](self-check.html) | What `/kit` checks, the check when a session starts, and `/kit update` |
 | [Shipping a pull request](shipping.html) | How Claude tests and merges its own pull requests, the gates of `ship.py merge`, and updating a stack |
 
+Every refusal and question of the hooks carries a rule id, such as `git.force-push` or `git.config-indirect`; [the rule id list](hooks.html#rule-ids-and-the-event-log) names them all.
+
 ## CLAUDE.md template
 
 `claude/CLAUDE.md.template` is 102 lines of English with no imported rule files. The installer fills in `${USER_NAME}`, `${USER_EMAIL}` and `${CLAUDE_HOME}` and writes the result to `~/.claude/CLAUDE.md`. It covers:

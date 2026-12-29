@@ -685,7 +685,7 @@ print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook e
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "
       "attribution off")
 for c in removed:
-    print(f"[install]   removed: {c}")
+    print(f"[install]   removed hook entry from settings.json: {c}")
 for r, new in replaced:
     print(f"[install]   replaced: {r} -> {new} (the kit's rules name this CLAUDE_HOME)")
 for r in kept_old:
@@ -799,7 +799,7 @@ elif [[ -n "$CUR" ]]; then
 else
   ans="${PIPELINEKIT_GIT_HOOKS:-}"
   if [[ -z "$ans" && -t 0 ]]; then
-    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg, pre-commit gitleaks and file size, pre-merge-commit gitleaks and file size, pre-push main guard)? [y/N] " ans
+    read -r -p "[install] Set global git core.hooksPath to $GH (commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size, pre-push guards main)? [y/N] " ans
   fi
   if [[ "$ans" =~ ^(1|y|Y|yes)$ ]]; then
     git config --global core.hooksPath "$GH" && log "git: core.hooksPath -> $GH"
