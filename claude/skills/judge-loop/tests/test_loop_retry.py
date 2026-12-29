@@ -1073,3 +1073,48 @@ def test_each_misplaced_text_is_held():
     assert len(held) == 4
     for problem in ("login bypass", "lost updates", "orders lost", "duplicate charges"):
         assert any(problem in e["problem"] for e in held)
+
+
+@pytest.mark.parametrize("fields", [{}, {"problem": "same"}])
+def test_distinct_refused_blockers_survive_a_clean_answer(sb, fields):
+    def refused(path):
+        blocker = dict(label="blocker", evidence=path, **fields)
+        return result(9, improvements=[item("I1", label="nit", pr=blocker)])
+
+    held_after(sb, refused("a.py:1"), refused("b.py:1"), final=result())
+    items = sb.state()["items"]
+    assert sorted(items[k]["evidence"] for k in loop.serious_open(sb.state())) == [
+        "a.py:1",
+        "b.py:1",
+    ]
+
+
+def test_random_refused_sequences_keep_each_distinct_item_once():
+    rng = random.Random(506)
+    fields = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
+    for _ in range(40):
+        st = {"items": {}, "refused": []}
+        expected = set()
+        for n in range(20):
+            data = {
+                k: rng.choice([None, "same", "other"])
+                for k in fields[:4]
+                if rng.randrange(2)
+            }
+            data.update(
+                id="B1",
+                about=rng.choice(["other", "security"]),
+                pr=rng.choice([1, 2, None]),
+            )
+            held = loop.held_item("blocking", data, "general", 1, True, (1, 2))
+            expected.add(tuple(held.get(k) for k in fields))
+            st["refused"].append(
+                dict(round=1, judge="general", answer=str(n), items=[held])
+            )
+        loop.hold_items(st, 1, set())
+        actual = [
+            tuple(it.get(k) for k in fields)
+            for it in st["items"].values()
+            if it["open"]
+        ]
+        assert set(actual) == expected and len(actual) == len(expected)

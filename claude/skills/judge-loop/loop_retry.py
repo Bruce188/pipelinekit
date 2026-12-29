@@ -448,19 +448,24 @@ def free_id(st, role, item_id):
     return shown
 
 
+HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
+
+
 def hold(st, entry, held, before):
     """Keep one serious item of a refused answer open, next to what the counted
     answer says; `before` are the keys open before the round."""
     n = entry["round"]
     key = held.get("key") or f"{held['role']}:{held['id']}"
     item = st["items"].get(key)
-    # An id the helper gave is no judge's: another problem is another item.
+    # A counted correction can refine a judge's item. Refusals with the
+    # same id, especially generated ids, must agree on every saved field.
     ours = "key" not in held and HELPER_ID.fullmatch(held["id"])
     known = item and item["first"] < n and (key in before or item["settled"])
-    known = known and not (ours and item["problem"] != held["problem"])
-    if item and not known and item["problem"] != held["problem"]:
-        key = f"{held['role']}:{free_id(st, held['role'], held['id'])}"
-        item = None
+    if item and (ours or not known):
+        fields = HELD_FIELDS if ours or "refused" in item else ("problem",)
+        if any(item.get(k) != held.get(k) for k in fields):
+            key = f"{held['role']}:{free_id(st, held['role'], held['id'])}"
+            item = None
     raised = item and item["open"] and item["last"] == n
     if item is None:
         item = st["items"][key] = {"first": n, "settled": {}}
@@ -468,8 +473,7 @@ def hold(st, entry, held, before):
         item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
     kind, about = item.get("kind"), item.get("about")
     if not raised:
-        fields = ("problem", "evidence", "fix", "check", "kind", "label", "about", "pr")
-        item.update({name: held[name] for name in fields if name in held})
+        item.update({name: held[name] for name in HELD_FIELDS if name in held})
         item["refused"] = entry["answer"]
         if is_combined(entry["judge"]):
             item["judge"] = entry["judge"]
@@ -486,10 +490,16 @@ def hold(st, entry, held, before):
 
 def hold_items(st, n, before):
     """Every serious item a refused answer of round n named is open."""
+    keys = {}
     for entry in st.get("refused", []):
         if entry["round"] == n:
             for held in entry["items"]:
-                hold(st, entry, held, before)
+                identity = tuple(held.get(k) for k in ("role", "id", *HELD_FIELDS))
+                if identity in keys:
+                    held["key"] = keys[identity]
+                else:
+                    hold(st, entry, held, before)
+                    keys[identity] = held["key"]
 
 
 def gather_now(loop, *, save=True):
