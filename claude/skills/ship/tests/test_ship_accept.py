@@ -475,3 +475,32 @@ def test_same_content_keeps_latest_failure_and_open_ids(sb):
     assert found["state"] == "fail"
     assert "still open: F1" in found["detail"]
     assert "same content" not in found["detail"]
+
+
+@pytest.mark.parametrize("change", ["covers", "checklist", "closing"])
+def test_same_tree_rechecks_acceptance_scope(sb, change):
+    if change == "covers":
+        part(sb, "Covers: one")
+    assert record_pass(sb).returncode == 0
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    if change == "covers":
+        part(sb, "Covers: one")
+    else:
+        sb.state()
+    reused = acceptance_gate(sb)
+    assert reused["state"] == "pass"
+    assert "same content" in reused["detail"]
+
+    if change == "covers":
+        part(sb, "Covers: one\nCovers: two")
+        missing = "#1 two"
+    elif change == "checklist":
+        sb.state(bodies={"1": "- [ ] it works\n- [ ] two"})
+        missing = "#1 two"
+    else:
+        sb.state(pr=sb.pr(closingIssuesReferences=[ref(1), ref(2)]))
+        missing = "#2 it works"
+    result = acceptance_gate(sb)
+    assert result["state"] == "fail"
+    assert missing in result["detail"]
