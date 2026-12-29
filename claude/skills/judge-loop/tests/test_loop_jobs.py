@@ -203,3 +203,37 @@ def test_a_job_accepts_accented_text(sb):
     sb.write("study.md", "Résumé")
     assert sb.run(*START).code == 0
     assert (sb.loopdir(*JOB) / "input.md").read_text() == "Résumé"
+
+
+@pytest.mark.parametrize("replace,number", [(False, True), (True, True), (True, False)])
+def test_job_followup_requires_a_number_and_the_judged_input(sb, replace, number):
+    start_job(sb)
+    folder = sb.loopdir(*JOB)
+    changes = folder / "changes.md"
+    row = "- followup: check the totals"
+    changes.write_text(row + "\n")
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 10, *JOB).code == 0
+
+    def files():
+        return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    before = files()
+    run = sb.run("round")
+    assert run.code == 2, run
+    assert "changes.md" in run.last and "plan.md" not in run.out
+    assert files() == before
+    assert sb.rounds(*JOB) == 0
+    if number:
+        changes.write_text(row + " (#42)\n")
+    if replace:
+        (folder / "input.md").write_text("new totals")
+        run = sb.run("round")
+        assert run.code == 2 and "loop.py brief" in run.last
+        run = sb.run("brief")
+        assert run.code == 0 and "Start: kit-judge" in run.out
+        assert (folder / "input.r1.md").read_text() == "new totals"
+    else:
+        run = sb.run("round")
+        assert run.code == 0 and "Done: 10 from every judge" in run.last
+        assert sb.rounds(*JOB) == 1
