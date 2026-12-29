@@ -23,7 +23,7 @@
 
 ## A serious item stays
 
-A refused answer can still name a *serious* item: a blocking one, or one about correctness, security or money ([last-round.md](last-round.md)). `save` prints it under `Held open from this answer`. It stays open for this round whatever a later answer says:
+A refused answer can still name a *serious* item: a blocking one, or one about correctness, security or money ([last-round.md](last-round.md)). `save` prints it under `Held open from this answer`. It stays open whatever a later answer says in this round.
 
 - `round` puts it in the fix list, also next to a 10, and the loop does not end `done` on it. After the last round the loop is `blocked` and waits for the user.
 - It closes like any item: a fix and a judge that no longer raises it in the next round, or the user's own decision (`settle ... --done --user-ok`).
