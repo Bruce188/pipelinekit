@@ -78,3 +78,27 @@ def test_colour(escape):
     prefix = escape + "[32m"
     check(prefix + "sample@box", prefix + "***@box", "sample")
     check("sam" + prefix + "ple", "***", "sample")
+
+
+def test_repository_paths(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/fixture")
+    hide = ship_private.Hider(names=[]).hide
+    assert hide("src/home/fixture/x") == "src~/x"
+    rng = random.Random(518005)
+    for _ in range(3000):
+        base = rng.choice(
+            [
+                "src",
+                "app",
+                "./lib",
+                "GET ",
+                "https://example.test",
+                "host:3000",
+                "/users/x",
+                "docs/sub-dir",
+            ]
+        )
+        folder = rng.choice(["home", "Users"])
+        leaf = rng.choice(["index.tsx", "page.tsx", "list.py", "docs/readme"])
+        text = f"see {base}/{folder}/{leaf} and docs/guide now"
+        assert hide(text) == text

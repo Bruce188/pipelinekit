@@ -27,6 +27,10 @@ FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
 # Unknown names require a filesystem signal. In particular, lowercase
 # /users/ is common in API routes, and prose after a path is not a name.
 HOME = re.compile(
+    # A compiler include flag and a remote editor authority also introduce
+    # absolute paths. Ordinary repository components never do.
+    r"""(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-I)|vscode-remote://[^/\s]+)"""
+    r"(?P<path>"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
     r"|[\\/]+(?:home|Users))[\\/]+"
@@ -34,6 +38,7 @@ HOME = re.compile(
     r"(?<!\s)(?=/|\\+\w)"
     r"|/(?:home|Users)/[\w.-]+"
     r"|[A-Za-z]:\\+Users\\+[^\\\r\n,;]+"
+    r")"
 )
 ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
 # Folders that name a machine or a session, with all that is below them.
@@ -403,7 +408,7 @@ class Hider:
         for m in self.home.finditer(view):
             yield m.start(), m.end(), "~"
         for m in other_homes(view):
-            yield m.start(), m.end(), "~"
+            yield m.start("path"), m.end(), "~"
         if names:
             for m in self.login.finditer(view):
                 yield m.start(), m.end(), "***"[: len(m[0])]
