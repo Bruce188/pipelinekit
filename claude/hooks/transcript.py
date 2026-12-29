@@ -9,11 +9,12 @@ A compaction is a row of subtype compact_boundary. Each one found is a dict:
   at       seconds since 1970, or None
   offset   where its row starts in the file, which tells one from another
   parts    {name: characters} of what was put back before that call
+  tool_note  coverage of tool definitions when schemas are missing
 
 A transcript can reach hundreds of MB, so it is read from the end in chunks,
 and no line over LINE_CAP is taken in. `end` is a time.monotonic() value. The
 row shapes differ by Claude Code version: a field that is missing or unknown is
-left out. Only numbers come back, never text of the session. Used by
+left out. No session text is returned. Used by
 fresh-session.py and by the kit skill's check_context.py. Stdlib only.
 """
 
@@ -38,13 +39,19 @@ PARTS = {
 }
 
 
-def parse(line):
-    """The main-chain transcript entry on a line, or None."""
+def decode_entry(line):
+    """Keep sidechains distinguishable from unreadable rows."""
     try:
         entry = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(entry, dict) or entry.get("isSidechain"):
+    return entry if isinstance(entry, dict) else None
+
+
+def parse(line):
+    """The main-chain transcript entry on a line, or None."""
+    entry = decode_entry(line)
+    if entry is None or entry.get("isSidechain"):
         return None
     return entry
 
@@ -101,9 +108,9 @@ def in_time(end):
         raise TimeoutError
 
 
-def lines(fh, end):
-    """(number, text) of each line up to LINE_CAP bytes; longer lines are
-    skipped. Raises TimeoutError past end."""
+def lines(fh, end, *, binary=False):
+    """Numbered lines up to LINE_CAP, as bytes if binary, otherwise text.
+    Longer lines leave gaps in the numbering. Raises TimeoutError past end."""
     n = 0
     while True:
         in_time(end)
@@ -116,7 +123,7 @@ def lines(fh, end):
                 raw = fh.readline(LINE_CAP)
             n += 1
             continue
-        yield n, raw.decode("utf-8", "replace")
+        yield n, raw if binary else raw.decode("utf-8", "replace")
         n += 1
 
 
@@ -167,24 +174,44 @@ def characters(value):
     return sum(len(t) for t in texts if isinstance(t, str))
 
 
+def schema_length(item):
+    """Count compact JSON characters, or the supplied schema text."""
+    schema = item.get("input_schema", item.get("inputSchema"))
+    if isinstance(schema, str):
+        return len(schema)
+    if isinstance(schema, dict):
+        return len(json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+    return 0
+
+
 def add_tools(tools, attachment):
-    """Count each name once, preferring the snapshot to a listing."""
+    """Merge descriptions and schemas independently, preferring snapshots."""
     snapshot = attachment["type"] == "prompt_snapshot"
     items = attachment.get("tools" if snapshot else "addedLines")
     if not isinstance(items, list):
         return
     for item in items:
         if isinstance(item, str):
-            name, text = item.partition(": ")[0].strip(), item
+            name, _, description = item.partition(": ")
+            name = name.strip()
+            schema = 0
         elif isinstance(item, dict):
             name = item.get("name")
-            text = item.get("description", item.get("content", name))
+            description = item.get("description", item.get("content"))
+            schema = schema_length(item)
         else:
             continue
-        if not isinstance(name, str) or not name or not isinstance(text, str):
+        if not isinstance(name, str) or not name:
             continue
-        if snapshot or name not in tools:
-            tools[name] = len(text)
+        tool = tools.setdefault(name, {})
+        if (
+            isinstance(description, str)
+            and description
+            and (snapshot or "text" not in tool)
+        ):
+            tool["text"] = len(description)
+        if schema and (snapshot or "schema" not in tool):
+            tool["schema"] = schema
 
 
 def put_back(entry, tools):
@@ -215,14 +242,18 @@ def put_back(entry, tools):
 
 def restart_after(fh, offset, end):
     """(tokens of the first call after the compaction row at offset, parts
-    put back before it); the tokens are 0 when the next compaction or the end
-    of the file comes first."""
+    put back before it, tool coverage note). Zero tokens means unknown."""
     fh.seek(offset)
     parts, tools = {}, {}
     tokens = 0
-    for n, line in lines(fh, end):
-        entry = parse(line)
-        if n == 0 or entry is None:
+    # A gap can hide the first call. Never substitute a later usage record.
+    for expected, (n, line) in enumerate(lines(fh, end, binary=True)):
+        if n != expected:
+            break
+        entry = decode_entry(line)
+        if entry is None or not isinstance(entry.get("type"), str):
+            break
+        if n == 0 or entry.get("isSidechain"):
             continue
         if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
             break
@@ -233,9 +264,22 @@ def restart_after(fh, offset, end):
         part, count = put_back(entry, tools)
         if count:
             parts[part] = parts.get(part, 0) + count
+    note = ""
     if tools:
-        parts["tool definitions"] = sum(tools.values())
-    return tokens or 0, parts
+        parts["tool definitions"] = sum(
+            tool.get("text", 0) + tool.get("schema", 0) or len(name)
+            for name, tool in tools.items()
+        )
+        schemas = sum("schema" in tool for tool in tools.values())
+        if schemas and schemas < len(tools):
+            note = "some input schemas missing"
+        elif not schemas:
+            descriptions = sum("text" in tool for tool in tools.values())
+            if descriptions == len(tools):
+                note = "descriptions only"
+            elif descriptions:
+                note = "descriptions and names only"
+    return tokens or 0, parts, note
 
 
 def compactions(path, want, end):
@@ -252,7 +296,7 @@ def newest_first(path, end):
             return
         try:
             for offset, entry in boundaries(fh, size, end):
-                restart, parts = restart_after(fh, offset, end)
+                restart, parts, note = restart_after(fh, offset, end)
                 data = entry.get("compactMetadata")
                 pre = data.get("preTokens") if isinstance(data, dict) else None
                 yield {
@@ -261,6 +305,7 @@ def newest_first(path, end):
                     "at": epoch(entry.get("timestamp")),
                     "offset": offset,
                     "parts": parts,
+                    "tool_note": note,
                 }
         except TimeoutError:
             pass

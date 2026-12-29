@@ -374,10 +374,10 @@ def suggestion(tokens, first):
 
 
 def no_room(path, end, warned):
-    """Find the newest qualifying restart since the last warning."""
+    """Only the latest boundary can trigger a warning."""
     rows = transcript.newest_first(path, end)
     now = next(rows, None)
-    while now and now["offset"] > warned:
+    if now and now["offset"] > warned and now["pre"] and now["restart"]:
         previous = next(rows, None)
         twice = (
             previous is not None
@@ -385,13 +385,8 @@ def no_room(path, end, warned):
             and now["at"] is not None
             and 0 <= now["at"] - previous["at"] <= CLOSE_SECONDS
         )
-        if (
-            now["pre"]
-            and now["restart"]
-            and (twice or now["restart"] > FULL_SHARE * now["pre"])
-        ):
+        if twice or now["restart"] > FULL_SHARE * now["pre"]:
             return warning(now, twice)
-        now = previous
     return None
 
 
@@ -424,6 +419,9 @@ def notify(state, seen, line, offer, path):
     asked = seen.get("asked") is True
     try:
         remember(state, **dict(seen, asked=True))
+    except OSError:
+        return
+    try:
         with open(state + ".asked", "x"):
             pass
     except OSError:
