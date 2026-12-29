@@ -676,6 +676,14 @@ def stop_reason(rounds):
     return ""
 
 
+def commit_tree(repo, commit):
+    """Read the root tree, including file modes and submodule commits."""
+    rc, tree, _ = repo.try_git("rev-parse", "--verify", f"{commit}^{{tree}}")
+    if rc or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tree):
+        raise ToolError(f"cannot read the tree of {short(commit)}")
+    return tree
+
+
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
     """Store one round. `behind`: returns why a pass cannot be recorded (the
     branch is not up to date with its base, or that could not be checked), or
@@ -712,6 +720,7 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
         {
             "round": len(rounds) + 1,
             "commit": repo.head,
+            "tree": commit_tree(repo, repo.head),
             "result": args.result,
             "tester": args.tester,
             "open": args.open,
