@@ -329,6 +329,10 @@ def dashed(name):
 
 def other_homes(text):
     """Infer a foreign home only outside URLs and HTTP request targets."""
+    if "/" not in text and "\\" not in text:
+        return
+    if not HOME.search(text):
+        return
     start = 0
     for route in WEB.finditer(text):
         yield from HOME.finditer(text, start, route.start())
@@ -372,16 +376,26 @@ class Hider:
         paths = homes()
         for login in logins:
             paths.update(("/home/" + login, "/Users/" + login))
-        forms = []
+        # Factor shared parent directories out of the alternatives. Otherwise
+        # every slash retries the same parent once per machine identifier.
+        folders = {}
         for path in sorted(paths, key=len, reverse=True):
             parts = re.split(r"[\\/]", path)
             leaf = spelling(parts[-1])
             quoted = rf"""(?:'{leaf}'|"{leaf}"|{leaf})"""
-            forms.append(spelling("/".join(parts[:-1]) + "/") + quoted)
+            directory = "/".join(parts[:-1]) + "/"
+            parent = spelling(directory)
+            folders.setdefault(parent, []).append(quoted)
             drive = r"(?:[a-z]-)?" if path.startswith("/Users/") else ""
-            forms.append(drive + re.escape(dashed(path)))
+            alias = drive + re.escape(dashed(directory))
+            folders.setdefault(alias, []).append(re.escape(dashed(parts[-1])))
+        forms = [
+            prefix + "(?:" + "|".join(leaves) + ")"
+            for prefix, leaves in folders.items()
+        ]
         home = "|".join(forms) or "(?!)"
-        self.home = re.compile(rf"(?:{home})(?!\w|\\+ )", re.I)
+        starts = re.escape("".join(sorted({p[0] for p in paths})))
+        self.home = re.compile(rf"(?=[{starts}/\\-]|[a-z]-)(?:{home})(?!\w|\\+ )", re.I)
         variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
         variants.update(re.sub(r"[._]", sep, n) for n in logins for sep in "._")
         private = "|".join(spelling(n) for n in sorted(variants, key=len, reverse=True))
