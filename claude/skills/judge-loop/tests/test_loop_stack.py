@@ -479,3 +479,21 @@ def test_a_damaged_stack_field_is_a_damaged_state(sb):
     sb.set_state(stack={"base": "main", "prs": "x"})
     run = sb.run("brief")
     assert run.code != 0, run
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_stack_patch_limits(sb, final):
+    start_stack(sb)
+    sb.write("big.py", ("x" * 2499 + "\n") * 1000)
+    sb.commit()
+    sb.set_state(final=final)
+    run = sb.run("brief")
+    assert run.code == 0, run
+    assert b"cut here at 2 MB" in (sb.loopdir() / "judge/r1.diff").read_bytes()
+    for path in ("hunks.patch", "stack/pr22.patch"):
+        data = (sb.loopdir() / path).read_bytes()
+        assert (b"cut here at 2 MB" if final else b"cut here at 240 kB") in data
+    assert "Past 240 kB a hunks file is cut" not in run.out
+    assert "hunks.patch and new or rewritten stack/pr<N>.patch" in run.out
+    assert ("no 240 kB cap" in run.out) == final
+    assert "2 MB" in run.out

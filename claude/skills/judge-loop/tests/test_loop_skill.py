@@ -553,11 +553,12 @@ def test_the_stated_limits():
 def test_what_a_judge_reads():
     text = flat(section(skill(), "What a judge reads"))
     for words in (
-        "A final full read keeps `hunks.patch` whole",
+        "A final full read skips the 240 kB cap",
+        "Both diffs are limited to 2 MB",
         "`brief` writes `<loop>/hunks.patch`",
         "five lines of context, without the lines that only moved",
         "A changed line inside a moved block stays.",
-        "Its first line names the full diff, `<loop>/judge/r<N>.diff`.",
+        "Its first line names `<loop>/judge/r<N>.diff`.",
         "in this order: `hunks.patch`, `map.md`",
         "its last counted result and `criteria.md`",
         "only for a fact the hunks do not show",
@@ -573,7 +574,8 @@ def test_what_a_judge_reads():
 def test_the_skills_page_names_the_hunks_and_the_cap(rel):
     text = plain(rel)
     for words in (
-        "A final full read keeps hunks.patch whole",
+        "A final full read skips the 240 kB cap",
+        "Both diffs are limited to 2 MB",
         "reads the change from hunks.patch",
         "without the lines that only moved",
         "stops at about 30 tool calls",

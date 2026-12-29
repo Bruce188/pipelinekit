@@ -48,8 +48,17 @@ STACK_READ = (
     "branch and its hunks file; for a pull request judged before, that file holds "
     "only its own changes since then. A full brief reads the whole change all "
     "the same, from the hunks file it names, against the base of the stack. "
-    "Past 240 kB a hunks file is cut, and the test files' hunks stand apart in "
-    "the files its first lines name."
+    "The diff or log for each file is limited to 2 MB. {limits}"
+)
+STACK_LIMITS = (
+    "For hunks.patch and new or rewritten stack/pr<N>.patch files, the cap is "
+    "240 kB. Past it, test hunks stand apart in the files the header names. "
+    "Logs of changes since the last round have only the 2 MB limit."
+)
+STACK_FINAL = (
+    "In this final full read, hunks.patch and new or rewritten stack/pr<N>.patch "
+    "files have no 240 kB cap or test split. Logs of changes since the last "
+    "round also have only the 2 MB limit."
 )
 STACK_ITEMS = (
     'Every item names the pull request it belongs to: "pr", its number as a '
@@ -536,7 +545,8 @@ def write_stack(loop, n, work):
 def stack_prompt(loop):
     """The lines a judge of a stack loop reads before the usual ones."""
     prs = ", ".join(str(pr) for pr in stack_prs(loop.st))
-    return [STACK_READ.format(rel=loop.rel), STACK_ITEMS.format(prs=prs)]
+    limits = STACK_FINAL if loop.st.get("final") else STACK_LIMITS
+    return [STACK_READ.format(rel=loop.rel, limits=limits), STACK_ITEMS.format(prs=prs)]
 
 
 # Waiting for the judges ----------------------------------------------------------
