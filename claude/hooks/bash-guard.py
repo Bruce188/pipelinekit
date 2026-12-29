@@ -82,6 +82,7 @@ from shellrun import (  # noqa: E402
     as_word,
     config_args,
     config_call,
+    dynamic_setter,
     functions,
     inner_command,
     keyword_mode,
@@ -1114,7 +1115,7 @@ def check_shell_env(
             f"{hit} is a human-only override", "git.override-variable", step=step
         )
     built = argv[:1] and "=" in argv[0] and re.search(r"[$`]", var_name(argv[0]))
-    if built or (gitrun and any(re.search(r"[$`{]", n) for n in setters)):
+    if built or dynamic_setter(setters, gitrun, ctx):
         raise Block(
             "a variable name built at run time cannot be checked",
             "git.override-variable",
@@ -1240,6 +1241,7 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         )
     ctx: dict = {"groups": groups, "vars": {}, "depth": 0, "defs": {}, "aliases": {}}
     try:
+        ctx["line"] = cmd
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
         raise Block(str(exc), "parse.unparsable", step=exc.step) from None

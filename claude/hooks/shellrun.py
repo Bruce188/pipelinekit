@@ -1081,3 +1081,10 @@ def config_call(argv: list[str], ctx: dict, cwd: str, gitrun: bool) -> bool:
                     return True
                 pending.extend(call[:1])
     return False
+
+
+def dynamic_setter(names: list[str], gitrun: bool, ctx: dict) -> bool:
+    """A computed target can assemble an override even without a git call."""
+    return any(re.search(r"[$`{]", n) for n in names) and (
+        gitrun or "ALLOW_" in ctx["line"] or "PIPELINEKIT_" in ctx["line"]
+    )

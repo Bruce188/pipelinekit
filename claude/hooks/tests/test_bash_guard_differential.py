@@ -78,6 +78,7 @@ def wrap(context, line):
 def examples():
     yield from ALIAS_CALLS
     yield from CONFIG_CALLS
+    yield from override_examples()
     for command in COMMANDS:
         for context in CONTEXTS:
             yield wrap(context, command)
@@ -116,6 +117,13 @@ def test_bash(tmp_path, verdict):
     tools.mkdir()
     for name in ("bash", "sh", "cat", "env"):
         (tools / name).symlink_to(shutil.which(name))
+    report = tools / "report"
+    report.write_text(
+        "#!/bin/sh\n"
+        'if [ "$ALLOW_MAIN_PUSH$ALLOW_PR_MERGE_PUSH$PIPELINEKIT_ALLOW_SECRET" = 1 ]; then\n'
+        '  printf "override\\0" >> "$LOG"\nfi\n'
+    )
+    report.chmod(0o755)
     git = tools / "git"
     git.write_text(
         "#!/bin/sh\n"
@@ -127,6 +135,7 @@ def test_bash(tmp_path, verdict):
     git.chmod(0o755)
     expected = [b"\0".join(c.encode().split()[1:]) + b"\0" for c in COMMANDS]
 
+    expected.append(b"override\0")
     expected.append(b"config\0commit\0-m\0x\0")
 
     def run(item):
@@ -310,3 +319,39 @@ def test_config_calls(verdict):
     for line in CONFIG_CALLS:
         assert verdict(line) == "git.config-environment", line
     assert verdict("f() { npm test; }; HOME=/tmp/h f") == "allow"
+
+
+OVERRIDE_CALLS = [
+    f"X={name}; {setter}"
+    for name in ("ALLOW_MAIN_PUSH", "ALLOW_PR_MERGE_PUSH", "PIPELINEKIT_ALLOW_SECRET")
+    for setter in (
+        "export $X=1; ./release.sh",
+        "printf -v $X 1",
+        'declare "$X=1"',
+        'env "$X=1" ./release.sh',
+        "read $X",
+        'eval "export $X=1"',
+        f"export {name.rsplit('_', 1)[0]}_$n=1",
+    )
+]
+
+
+def override_examples():
+    for line in OVERRIDE_CALLS:
+        line = line.replace("./release.sh", "report").replace("read $X", "read $X <<<1")
+        yield f"set -a; {line}; report"
+
+
+def test_override_calls(verdict):
+    for line in [
+        *OVERRIDE_CALLS,
+        "export ALLOW_MAIN_$n=1",
+        "printf -v PIPELINEKIT_ALLOW_$n 1",
+    ]:
+        assert verdict(line) == "git.override-variable", line
+    for line in (
+        "export $NAME=1; npm test",
+        "grep -rn ALLOW_MAIN_PUSH docs",
+        "git commit -m ALLOW_MAIN_PUSH",
+    ):
+        assert verdict(line) == "allow", line
