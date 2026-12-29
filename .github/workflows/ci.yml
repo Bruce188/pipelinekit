@@ -75,6 +75,22 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
+      - name: Install gitleaks
+        # Pinned, and checked against the release's own checksums: without it
+        # the tests of the secret scan cannot show that a secret is found.
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) file=linux_x64 sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+            Linux-aarch64) file=linux_arm64 sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+            Darwin-arm64) file=darwin_arm64 sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+            Darwin-x86_64) file=darwin_x64 sum=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+            *) echo "no pinned gitleaks for this machine"; exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_$file.tar.gz"
+          echo "$sum  gitleaks.tar.gz" | shasum -a 256 -c -
+          mkdir -p gitleaks-bin && tar -xzf gitleaks.tar.gz -C gitleaks-bin gitleaks
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: Run git-hook and installer tests
         run: |
           for t in claude/hooks/tests/test_*.sh tests/test_*.sh; do
@@ -88,6 +104,20 @@ jobs:
           python -m playwright install --with-deps chromium  # test_interactive.py; prints SKIP without it
           bash claude/skills/docs-writer/tests/test_render.sh
           bash claude/skills/docs-writer/tests/test_richness_threshold.sh
+
+  hooks-python39:
+    name: hooks-python39
+    # The hooks start with the machine's python3, which is 3.9 on macOS.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.9'
+      - name: Run the hook and self-check tests on Python 3.9
+        run: python3 -m pip install pytest && python3 -c 'import sys; assert sys.version_info[:2] == (3, 9)' && python3 -m pytest -q claude/hooks/tests claude/skills/kit/tests
 
   install-smoke:
     name: install-smoke
@@ -119,7 +149,7 @@ jobs:
 
   report:
     name: report
-    needs: [lint, selftests, install-smoke]
+    needs: [lint, selftests, hooks-python39, install-smoke]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
