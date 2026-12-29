@@ -65,11 +65,12 @@ CODE_START = re.compile(r"[\\%&`\xc2-\xf4]")
 BREAK = re.compile(r"(\r\n|\r|\n)")
 
 # What a line can hold before its own words: marks of a diff, a quote, a comment,
-# a list or a table, several in a row too. Every check that reads over a line
-# break, or at the start of a line, takes it from here.
+# a list or a table, several in a row too. A ; is none, since it ends a code. Every
+# check that reads over a line break, or at the start of a line, takes it from here.
 BLANK = r"[ \t\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]"
 LEAD = (
-    rf"""(?:{BLANK}|[+\-<>#/*|"'•‣◦▪·–—]|[0-9]{{1,4}}[.)]{BLANK}|\[[ xX]\]{BLANK})*"""
+    rf"""(?:{BLANK}|[+\-<>#/*|"':!~$•‣◦▪·–—]|[0-9]{{1,4}}[.)]{BLANK}"""
+    rf"""|\[[ xX]\]{BLANK})*"""
 )
 LINE_LEAD = re.compile(LEAD)
 # And behind them: the end of a quote or of a table row.

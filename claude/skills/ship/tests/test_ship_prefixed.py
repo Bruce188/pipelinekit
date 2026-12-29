@@ -10,7 +10,7 @@ from records_fixtures import Two
 GONE = "[withheld]"
 LOGIN = "jan.kwist"
 LEADS = ["+", "-", "> ", "# ", "// ", '"', "* ", "| ", "1. ", "12) ", "   ", "- [x] "]
-LEADS += ["+  # ", "> > ", "| - ", "-# > ", "+//", "\t* - "]
+LEADS += ["+  # ", "> > ", "| - ", "-# > ", "+//", "\t* - ", "<!-- ", "$ "]
 
 
 @pytest.fixture
