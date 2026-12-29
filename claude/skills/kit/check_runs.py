@@ -371,7 +371,7 @@ def invocation(
         hook.get("if"),
         os.path.normpath(path),
         tuple(found.args),
-        not found.blocked and hook.get("type", "command") == "command",
+        not found.blocked and hook.get("type") == "command",
         found.around,
     )
 

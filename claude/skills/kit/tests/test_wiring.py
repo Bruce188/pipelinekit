@@ -367,3 +367,14 @@ def test_blocked_leftover_is_reported(kit):
     edit_json(kit, "settings.json", edit)
     rc, out = check(kit, "--quick")
     assert rc == 0 and "[warn]" in out and "wired 2 times" not in out, out
+
+
+def test_missing_type_does_not_count_as_another_run(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        copy = next(h for h in hooks if h.get("args") == ["git", "git"]).copy()
+        del copy["type"]
+        hooks.append(copy)
+
+    edit_json(kit, "settings.json", edit)
+    assert "wired 2 times" not in check(kit, "--quick")[1]

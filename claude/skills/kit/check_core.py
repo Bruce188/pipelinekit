@@ -195,7 +195,9 @@ def check_settings(c: Check) -> None:
                         )
     if hook_command:
         hooks = c.settings.get("hooks")
-        for event, name, n in hook_command.wired_twice(hooks, c.path("hooks"), HOOKS):
+        for event, name, n in hook_command.wired_twice(
+            hooks, c.path("hooks"), HOOKS, require_type=True
+        ):
             c.add(
                 "install",
                 "warn",
