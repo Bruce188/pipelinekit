@@ -751,6 +751,54 @@ install headings
 [ "$RC" -eq 0 ] || fail "the install over an open code block failed" "$H/err"
 printf 'Old rule\n\nNew rule\n\n```\n# open\n' | local_is "a moved line is inside an open code block"
 
+# Compare the entire file, including hard breaks and repeated template rows.
+row='| Render | `render` | user installs |'
+errors=0
+for scenario in underline comment rows whitespace; do
+  cp "$T/kit.md" "$md"
+  case "$scenario" in
+    underline)
+      prefix=$'- List\n---\n\n| Key |\n| --- |\n\n---\ntitle: Example\n---'
+      printf '\nLocal\n-----\n\n%s\n\nNotes\n=====\nBody\n' "$prefix" >>"$md"
+      add '## Git' 'New rule'
+      printf '%s\n\nNew rule\n\nNotes\n=====\nBody\n' "$prefix" >"$T/local"
+      ;;
+    comment)
+      block=$'Text <!--\n# Hidden\nExample\n---\n-->'
+      printf '\n## Local\n\n%s\n\n## Notes <!-- visible -->\n' "$block" >>"$md"
+      add '## Git' $'<!--\n## Local\n-->\nNew rule'
+      printf '%s\n\n<!--\n## Local\n-->\nNew rule\n\n## Notes <!-- visible -->\n' "$block" >"$T/local"
+      ;;
+    rows)
+      section="$(printf 'Tools\n-----\n| Platform | CLI | Install |\n|----------|-----|---------|\n%s\n%s\n\n\nEnd' "$row" "$row")"
+      add '## Git' "$section"
+      add '## Directories' 'New rule'
+      printf 'New rule\n\n%s\n' "$section" >"$T/local"
+      ;;
+    whitespace)
+      printf 'Hard break  \r\nTab\t\r\n' >>"$md"
+      printf 'Hard break  \nTab\t\n' >"$T/local"
+      ;;
+  esac
+  install headings
+  [ "$RC" -eq 0 ] || fail "$scenario install failed" "$H/err"
+  { cat "$T/kit.md"; printf '\n## Local\n\n'; cat "$T/local"; } >"$T/want.md"
+  diff -u "$T/want.md" "$md" || errors=$((errors + 1))
+done
+[ "$errors" -eq 0 ] || fail "$errors merge cases failed"
+rm -f "$md".bak-*
+for _ in 1 2 3; do
+  install headings
+  [ "$RC" -eq 0 ] && cmp "$T/want.md" "$md" || fail "unchanged install failed" "$H/err"
+  [ -z "$(find "$H/.claude" -name 'CLAUDE.md.bak-*')" ] || fail "unchanged file backed up"
+done
+
+# Removing a local line must also survive a reinstall.
+sed '/^Tab/d' "$md" >"$T/without-tab"
+cp "$T/without-tab" "$md"
+install headings
+[ "$RC" -eq 0 ] && cmp "$T/without-tab" "$md" || fail "deleted line returned" "$H/err"
+
 # The skills' path rewrite follows the copy at once: an install that stops later
 # (here on a settings.json that is not JSON) leaves a skill that already names
 # its home.

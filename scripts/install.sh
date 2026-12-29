@@ -396,6 +396,7 @@ CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
 # No heredoc inside $(...): bash 3.2 (macOS) cannot parse that.
 if ! CLAUDE_HOME="$CLAUDE_HOME" USER_NAME="$USER_NAME" USER_EMAIL="$USER_EMAIL" \
   python3 -I - "$CLAUDE_MD" "$RENDERED" "$REPO_ROOT" "$CLAUDE_MD.bak-$TS" >"$MOVED_FILE" <<'PY'
+from difflib import SequenceMatcher
 import json, os, re, subprocess, sys
 
 # A moved line the locale cannot encode must not stop the install.
@@ -428,28 +429,60 @@ old = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
 if old[-1] == "":
     old.pop()
 
+def underline(title, line):
+    mark = re.fullmatch(r" {0,3}(=+|-+)[ \t]*", line)
+    if not mark or not title.strip() or title.startswith(("    ", "\t")):
+        return 0
+    # Lists, rules, table rows and front matter cannot supply the title.
+    text = title.strip()
+    if (re.match(r"(?:[-+*]|[0-9]+[.)])(?:\s|$)|>|\||[\w.-]+:\s", text)
+            or re.fullmatch(r"[-=*_ :|\t]+", text) or text.endswith("|")):
+        return 0
+    return 1 if mark[1][0] == "=" else 2
+
 def units(lines):
-    # (start, end, heading level) of each unit: a fenced code block is one, so
-    # what looks like a heading inside it is none. A fence closes only on a run
-    # of its mark at least as long as the opener; one that is never closed is a
-    # line of its own, with level None.
+    # Yield (start, end, heading level). Never split a fence, a comment or
+    # an underlined heading. None marks the start of an unfinished block.
     at = 0
     while at < len(lines):
         end, level = at + 1, 0
+        heading = re.match(r" {0,3}(#{1,6})(\s|$)", lines[at])
         fence = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[at])
         if fence:
             size, mark = len(fence[1]), {fence[1][0]}
             while end < len(lines) and not (len(lines[end].strip()) >= size and set(lines[end].strip()) == mark):
                 end += 1
+            # An unmatched opener above the kit must not take it along.
             end, level = (end + 1, 0) if end < len(lines) else (at + 1, None)
-        else:
-            heading = re.match(r" {0,3}(#{1,6})(\s|$)", lines[at])
+        elif "<!--" in lines[at]:
+            # A comment can start after text or reopen on its closing line.
             level = len(heading[1]) if heading else 0
+            rest = lines[at]
+            while "<!--" in rest:
+                rest = rest.split("<!--", 1)[1]
+                while "-->" not in rest and end < len(lines):
+                    rest = lines[end]
+                    end += 1
+                if "-->" not in rest:
+                    level = None
+                    break
+                rest = rest.split("-->", 1)[1]
+        elif heading:
+            level = len(heading[1])
+        elif end < len(lines):
+            level = underline(lines[at], lines[end])
+            if level:
+                end += 1
         yield at, end, level
         at = end
 
-local_at = next((at for at, end, level in units(old) if level and old[at].rstrip() == LOCAL), len(old))
-kept = old[local_at + 1:]
+local_at = local_end = len(old)
+for at, end, level in units(old):
+    if level == 2 and (old[at].rstrip() == LOCAL or
+                       (end == at + 2 and old[at].strip() == "Local")):
+        local_at, local_end = at, end
+        break
+kept = old[local_end:]
 while kept and not kept[0].strip():
     kept.pop(0)
 while kept and not kept[-1].strip():
@@ -567,7 +600,15 @@ for text, base in ((template, home), (previous, installed_home(previous))):
 # The warning names what is inside a block, not its fence lines.
 have = {l.rstrip() for l in old[:local_at]}
 kit = "# User-Level Instructions" in have
-plain, headed, named, last = [], [], [], None
+# A user heading can interrupt a kit section. Match the installed template
+# in order so its remaining lines stay behind, but extra copies move too.
+installed = render(previous, installed_home(previous)).splitlines()
+matches = SequenceMatcher(None, [l.rstrip() for l in installed],
+                          [l.rstrip() for l in old[:local_at]], autojunk=False)
+in_place = {i for _, start, size in matches.get_matching_blocks()
+            for i in range(start, start + size)}
+plain, headed, named = [], [], []
+last_group, last_end = None, 0
 moved, top = plain, 6  # top: the highest rank among the moved headings
 for at, end, level in units(old[:local_at]):
     lines = old[at:end]
@@ -575,12 +616,16 @@ for at, end, level in units(old[:local_at]):
     if level:
         moved = headed if mine else plain
         top = min(top, level) if mine else top
-    if mine:
-        if moved and last != (id(moved), at):
-            moved.append("")
-        moved.extend(l.rstrip() for l in lines)
+    if mine or (moved is headed and lines[0].strip() and at not in in_place and at not in fields):
+        if moved and (last_group is not moved or last_end != at):
+            gap = old[last_end:at]
+            if moved is headed and last_group is headed and not any(l.strip() for l in gap):
+                moved.extend(gap)
+            else:
+                moved.append("")
+        moved.extend(lines)
         named.extend([l for l in lines[1:-1] if l.strip()] or lines[:1])
-        last = (id(moved), end)
+        last_group, last_end = moved, end
 
 def insert(new, before):
     # Put new lines into what is under "## Local", before that line of it.
@@ -590,8 +635,8 @@ def insert(new, before):
 
 # A moved heading goes before the first one of its rank or higher, so that no
 # line comes under another heading. The other lines go before any heading, and
-# before a fence that is never closed. Insert from the bottom up.
-by_rank = next((at for at, end, level in units(kept) if level and level <= top), len(kept))
+# before an unclosed fence or comment. Insert from the bottom up.
+by_rank = next((at for at, end, level in units(kept) if level is None or 0 < level <= top), len(kept))
 by_place = next((at for at, end, level in units(kept) if level != 0), len(kept))
 insert(headed, by_rank)
 insert(plain, by_place)
