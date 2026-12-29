@@ -266,7 +266,7 @@ def plan_source(loop):
 
 def unfiled_work(loop):
     """What the loop leaves out without an issue: the plan's left-out lines of
-    a plan loop, the followup: rows of a build loop."""
+    a plan loop, the followup: rows of a build loop or job."""
     if loop.kind == "plan":
         return left_out_lines(plan_source(loop)[1])
     return followup_lines(loop.text("changes.md"))
@@ -274,7 +274,7 @@ def unfiled_work(loop):
 
 def work_follow_ups(loop):
     """One follow-up per issue number on the plan's left-out entries (a plan
-    loop) or on the followup: rows of changes.md (a build loop), and one with
+    loop) or on the followup: rows of changes.md (a build loop or job), and one with
     no issue for each entry or row without a number."""
     if loop.kind == "plan":
         source, text = plan_source(loop)
@@ -307,9 +307,9 @@ def say_unfiled(loop, lines):
 
 
 def hold_unfiled(loop, lines):
-    """A build loop stops here, before its round is counted; a plan loop's
-    round names the lines once it is saved."""
-    if loop.kind == "build":
+    """A build or job stops before its round is counted. A plan names the
+    lines once its round is saved."""
+    if loop.kind != "plan":
         say_unfiled(loop, lines)
         rows = count(len(lines), "followup: row")
         raise Exit(2, FOLLOWUP_HOLD.format(n=rows, rel=loop.rel, verb=verb(len(lines))))

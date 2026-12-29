@@ -325,14 +325,26 @@ FED = [
     "python3 <<'EOF'\nimport os; os.system('gh pr merge 7')\nEOF",
     "bash /dev/stdin <<< 'gh pr merge 7'",
     "bash /dev/fd/3 3<<< 'gh pr merge 7'",
+    # printf fills in the word, but the gh command it stands in is readable
+    "printf 'gh pr m%sge 7' er | bash",
+    "bash <(printf 'gh pr m%sge' er)",
 ]
 # Code fed to a shell that is made at run time: the guard cannot read it.
 FED_MADE = [
-    "printf 'gh pr m%sge 7' er | bash",
     "bash <<< \"$(printf 'gh pr m%sge 7' er)\"",
     "echo Z2ggcHIgbWVyZ2UgNw== | base64 -d | bash",
     "bash <<EOF\n$(printf x)\nEOF",
-    "bash <(printf 'gh pr m%sge' er)",
+]
+# The same beside a command that has its own answer: a refusal that names the
+# command is the one shown; a question never replaces the refusal.
+FED_MADE_BESIDE = [
+    ("base64 -d x | sh; git push origin main", "block git.push-protected"),
+    ("base64 -d x | sh; git push -f origin feat", UNPARSABLE),
+    ("git push -f origin feat; base64 -d x | sh", UNPARSABLE),
+    ("base64 -d x | sh; git status", UNPARSABLE),
+    ("bash -c 'base64 -d x | sh'; git status", UNPARSABLE),
+    ("GIT_EDITOR='base64 -d x | sh' npm test", "allow"),
+    ("GIT_EDITOR='base64 -d x | sh' git commit", UNPARSABLE),
 ]
 FED_FINE = [
     "bash <<'EOF'\ngh pr view 7\nEOF",
@@ -351,6 +363,11 @@ def test_a_merge_fed_to_a_shell_is_refused(cmd, tmp_path):
 @pytest.mark.parametrize("cmd", FED_MADE)
 def test_code_made_at_run_time_for_a_shell_is_refused(cmd, tmp_path):
     assert verdict(cmd, ["merge"], tmp_path) == UNPARSABLE
+
+
+@pytest.mark.parametrize("cmd,expected", FED_MADE_BESIDE)
+def test_the_clearest_refusal_beside_code_made_at_run_time(cmd, expected, tmp_path):
+    assert verdict(cmd, [], tmp_path) == expected
 
 
 @pytest.mark.parametrize("cmd", EVERYDAY)
@@ -373,22 +390,6 @@ def test_the_merge_group_alone_refuses_each_form(cmd, expected, tmp_path):
 @pytest.mark.parametrize("cmd", ALLOWED)
 def test_the_merge_group_alone_passes_look_alikes(cmd, tmp_path):
     assert verdict(cmd, ["merge"], tmp_path) == "allow"
-
-
-def test_settings_run_the_merge_group_on_every_bash_command():
-    settings = json.loads(
-        (HOOKS.parent / "config" / "settings.template.json").read_text()
-    )
-    entries = [
-        h
-        for m in settings["hooks"]["PreToolUse"]
-        if m.get("matcher") == "Bash"
-        for h in m["hooks"]
-        if h.get("args") == ["merge"]
-    ]
-    assert len(entries) == 1 and "if" not in entries[0], entries
-    assert entries[0]["command"].endswith("/bash-guard.py")
-    assert entries[0]["onFailure"] == "block"
 
 
 def test_an_alias_that_ends_in_a_merge_is_refused(tmp_path):

@@ -64,7 +64,7 @@ def check_report(path: str, cwd: str, tool_input: dict) -> str | None:
     target = Path(os.path.abspath(os.path.join(cwd, path)))
     if (
         target.parts[-5:-3] != ("docs", "loops")
-        or target.parent.name not in ("plan", "build")
+        or target.parent.name not in ("plan", "build", "job")
         or target.name not in REPORTS
     ):
         return None

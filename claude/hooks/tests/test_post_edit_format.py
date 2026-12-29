@@ -70,12 +70,17 @@ def run_hook(tmp_path, stdin):
 
 
 def gone(pid, wait=2.0):
-    """Has process `pid` ended (and been reaped) within `wait` seconds?"""
+    """Has the process stopped, including an unreaped zombie?"""
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
+            return True
+        state = subprocess.run(
+            ["/bin/ps", "-p", str(pid), "-o", "stat="], capture_output=True
+        )
+        if state.stdout.lstrip().startswith(b"Z"):
             return True
         time.sleep(0.05)
     return False
@@ -250,3 +255,20 @@ def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
     out, err = hook.stdout.read(), hook.stderr.read()
     assert hook.returncode == 0 and out == b"" and err == b""
     assert gone(pid)
+
+
+def test_utf8_path_in_ascii_locale(tmp_path, root, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    fake_prettier(root)
+    src = source(root, "src/é.ts")
+    calls, out, err, _ = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"]
+    assert out == err == ""
+
+
+@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs waitid")
+def test_unreaped_child_has_stopped():
+    with subprocess.Popen(["true"]) as child:
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        assert gone(child.pid, wait=0.1)

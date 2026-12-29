@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -97,7 +98,8 @@ def copied_kit(tmp_path: Path) -> Path:
     kit = tmp_path / "kit"
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py"):
+    names = ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py")
+    for name in (*names, "shellrun.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -135,10 +137,37 @@ def test_a_listed_path_is_refused_on_the_first_commit(repo):
     p = repo.commit()
     refused(repo, p, ".env")
     assert "src/app.py" not in p.stderr
-    assert "Next: git restore --staged -- .env" in p.stderr
+    assert "Next: git reset -q -- .env" in p.stderr
     assert repo.git("rev-parse", "-q", "--verify", "HEAD").returncode != 0
     reason = repo.events()[0]["reason"]
     assert ".env" in reason and "'.env'" in reason
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_the_next_line_works_from_a_subfolder(repo, first):
+    if not first:
+        repo.write("README.md")
+        repo.add("README.md")
+        assert repo.commit().returncode == 0
+    repo.write(".env")
+    repo.write("src/app.py")
+    repo.add("--", ".env", "src/app.py")
+    sub = repo.root / "src"
+    p = subprocess.run(
+        ["git", "commit", "-q", "-m", "feat: change"],
+        cwd=sub,
+        env=repo.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    refused(repo, p, ".env")
+    assert "Next: git reset -q -- :/.env, then commit" in p.stderr
+    step = p.stderr.split("Next: ")[1].split(", then")[0]
+    done = subprocess.run(shlex.split(step), cwd=sub, env=repo.env, check=False)
+    assert done.returncode == 0
+    assert repo.git("diff", "--cached", "--name-only").stdout == "src/app.py\n"
+    assert repo.commit().returncode == 0
 
 
 def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(repo):
@@ -184,8 +213,7 @@ def test_commit_all_of_a_tracked_listed_path_is_refused(repo):
     refused(repo, p, ".npmrc", tracked=True)
     # Committing with -a again would stage the path again.
     assert (
-        "Next: git restore --staged -- .npmrc, then commit without -a or that path."
-        in p.stderr
+        "Next: git reset -q -- .npmrc, then commit without -a or that path." in p.stderr
     )
 
 
@@ -202,7 +230,18 @@ def test_a_path_with_a_space_gets_a_quoted_next_command(repo):
     repo.add("--", "keys/my site.key")
     p = repo.commit()
     refused(repo, p, "keys/my site.key")
-    assert "Next: git restore --staged -- 'keys/my site.key'" in p.stderr
+    assert "Next: git reset -q -- 'keys/my site.key'" in p.stderr
+
+
+def test_the_next_line_unstages_a_path_with_control_characters(repo):
+    repo.write("it's a\nb\\x\x1b1.pem")
+    repo.add("-A")
+    p = repo.commit()
+    assert p.returncode != 0 and "\x1b" not in p.stderr
+    step = p.stderr.split("Next: ")[1].split(", then commit")[0]
+    assert "\n" not in step
+    subprocess.run(["bash", "-c", step], cwd=repo.root, env=repo.env, check=True)
+    assert repo.git("diff", "--cached", "--name-only").stdout == ""
 
 
 def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
@@ -349,3 +388,214 @@ def test_a_missing_list_warns_and_lets_the_merge_through(tmp_path):
     assert "[pre-commit.never-stage-failed]" in p.stderr
     events = [(e["hook"], e["kind"], e["rule"]) for e in repo.events()]
     assert ("pre-merge-commit", "error", "pre-commit.never-stage-failed") in events
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-merge-commit"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "clean",
+        "changed",
+        "untracked",
+        "elsewhere",
+        "outside",
+        "retargeted",
+        "nonexec",
+        "untracked-link",
+        "changed-link",
+        "newline",
+    ],
+)
+def test_repository_hook_link(repo, name, case):
+    folder = repo.root / ".githooks"
+    folder.mkdir()
+    link = folder / name
+    target = folder / ("pre-commit" if name == "pre-merge-commit" else "check")
+    if case == "elsewhere":
+        target = repo.root / "scripts" / "pm"
+        target.parent.mkdir()
+    if case == "outside":
+        target = repo.root.parent / "check"
+    target.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    target.chmod(0o755)
+    if case in ("untracked-link", "changed-link"):
+        via = folder / "via"
+        link.symlink_to(via.name)
+        via.symlink_to(target.name)
+        if case == "changed-link":
+            repo.add(str(via))
+    elif case == "newline":
+        link.symlink_to(target.name + "\n")
+        other = folder / (target.name + "\n")
+        other.write_text(target.read_text())
+        other.chmod(0o755)
+    else:
+        link.symlink_to(os.path.relpath(target, folder))
+    repo.add(".githooks/" + name)
+    if case not in ("untracked", "outside"):
+        repo.add(str(target))
+    if case == "nonexec":
+        repo.git("update-index", "--chmod=-x", str(target))
+    assert repo.commit("--no-verify").returncode == 0
+    if case == "changed":
+        target.write_text(target.read_text() + "# changed\n")
+    if case == "changed-link":
+        via.unlink()
+        via.symlink_to("./" + target.name)
+    if case == "retargeted":
+        link.unlink()
+        link.symlink_to("./" + target.name)
+    p = repo.git("hook", "run", name)
+    # pre-commit runs the hook as it stands; a merge only the committed one.
+    runs = case in ("clean", "elsewhere") or name == "pre-commit"
+    assert (repo.root / "ran").exists() == runs
+    assert (p.returncode != 0) == runs
+    if not runs:
+        assert (
+            "is not run" in p.stderr and "--chmod=+x .githooks/" + name not in p.stderr
+        )
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-merge-commit"])
+def test_own_hook_linked_from_the_git_folder(repo, name):
+    script = repo.root / "scripts" / "check"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    script.chmod(0o755)
+    hooks = repo.root / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / name).symlink_to(os.path.relpath(script, hooks))
+    assert repo.git("hook", "run", name).returncode != 0
+    assert (repo.root / "ran").exists()
+
+
+def test_uncommitted_pre_commit_runs(repo):
+    hook = repo.root / ".githooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\ntouch ran\nexit 1\n")
+    hook.chmod(0o755)
+    assert repo.git("hook", "run", "pre-commit").returncode != 0
+    assert (repo.root / "ran").exists()
+
+
+@pytest.mark.parametrize("case", ["clean", "changed", "untracked", "retargeted"])
+def test_merge_hook_directory_link(repo, case):
+    folder = repo.root / "scripts"
+    folder.mkdir()
+    link = repo.root / ".githooks"
+    link.symlink_to(folder.name)
+    hook = folder / "pre-merge-commit"
+    hook.write_text("#!/bin/sh\ntouch ran\n")
+    hook.chmod(0o755)
+    repo.add(".githooks")
+    if case != "untracked":
+        repo.add("scripts")
+    assert repo.commit("--no-verify").returncode == 0
+    if case == "changed":
+        hook.write_text(hook.read_text() + "# changed\n")
+    if case == "retargeted":
+        link.unlink()
+        link.symlink_to("./scripts")
+    p = repo.git("hook", "run", hook.name)
+    assert (repo.root / "ran").exists() == (case == "clean")
+    assert ("is not run" in p.stderr) == (case != "clean")
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit", "add"])
+def test_gitlink_directory_pattern(tmp_path, hook):
+    kit = copied_kit(tmp_path)
+    (kit / "config").mkdir()
+    (kit / "config" / "never-stage.txt").write_text("docs/loops/\n")
+    repo = make_repo(tmp_path, kit)
+    repo.unchecked("base")
+    path = "docs/loops"
+    if hook == "add":
+        (repo.root / path).mkdir(parents=True)
+        p = subprocess.run(
+            ["python3", str(kit / "hooks" / "bash-guard.py"), "git"],
+            cwd=repo.root,
+            env=dict(repo.env, CLAUDE_HOME=str(kit)),
+            input=json.dumps({"tool_input": {"command": f"git add {path}"}}),
+            capture_output=True,
+            text=True,
+        )
+        assert "[git.never-stage]" in p.stderr
+    else:
+        sha = repo.git("rev-parse", "HEAD").stdout.strip()
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{sha},{path}")
+        assert "160000" in repo.git("ls-files", "-s").stdout
+        p = repo.git("hook", "run", hook)
+        assert RULE in p.stderr
+    assert p.returncode != 0 and "docs/loops/" in p.stderr
+
+
+@pytest.mark.parametrize("merging", [False, True])
+@pytest.mark.parametrize(
+    "setting",
+    ["color.ui", "color.diff", "core.bigFileThreshold", "binary", "driver", "textconv"],
+)
+def test_plain_staged_diff(repo, merging, setting):
+    import random
+
+    if not shutil.which("gitleaks"):
+        pytest.skip("needs gitleaks 8")
+    if merging:
+        repo.unchecked("base")
+        assert repo.git("checkout", "-qb", "other").returncode == 0
+    fake = "".join(
+        random.Random(424).choices(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=36
+        )
+    )
+    repo.write("sample.txt", "token = ghp_" + fake + "\n")
+    repo.add("sample.txt")
+    if setting in ("binary", "driver", "textconv"):
+        if tuple(map(int, repo.git("--version").stdout.split()[2].split(".")[:2])) < (
+            2,
+            43,
+        ):
+            pytest.skip("needs GIT_ATTR_SOURCE")
+        attr = "binary" if setting == "binary" else "diff=sample"
+        repo.write(".gitattributes", "*.txt " + attr + "\n")
+        repo.add(".gitattributes")
+        key = "binary" if setting == "driver" else "textconv"
+        assert repo.git("config", "diff.sample." + key, "true").returncode == 0
+    if merging:
+        assert repo.commit("--no-verify").returncode == 0
+        assert repo.git("checkout", "-q", "feat").returncode == 0
+        repo.unchecked("ours")
+    repo.env.update(
+        PATH=os.environ["PATH"],
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="color.ui",
+        GIT_CONFIG_VALUE_0="never",
+    )
+    if setting.startswith("color"):
+        repo.env["GIT_CONFIG_PARAMETERS"] = f"'{setting}=always'"
+    elif setting.startswith("core"):
+        repo.git("config", setting, "1")
+    p = merge(repo) if merging else repo.commit()
+    assert p.returncode and "[pre-commit.secret]" in p.stderr, p.stderr
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])
+def test_scanner_keeps_inherited_settings(repo, hook):
+    stub = Path(repo.env["PATH"].split(os.pathsep)[0]) / "gitleaks"
+    stub.write_text("""#!/bin/sh
+if [ "$1" = version ]; then echo 8.24.3; exit 0; fi
+test "$(git config example.first)" = one &&
+test "$(git config example.second)" = two &&
+test "$(git config color.diff)" = never
+""")
+    repo.env.update(
+        GIT_CONFIG_COUNT="2",
+        GIT_CONFIG_KEY_0="example.first",
+        GIT_CONFIG_VALUE_0="one",
+        GIT_CONFIG_KEY_1="color.diff",
+        GIT_CONFIG_VALUE_1="always",
+        GIT_CONFIG_PARAMETERS="'example.second'='two' 'color.diff'='always'",
+    )
+    repo.write("sample.txt")
+    repo.add("sample.txt")
+    p = repo.git("hook", "run", hook)
+    assert p.returncode == 0, p.stderr

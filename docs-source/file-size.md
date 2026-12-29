@@ -36,7 +36,7 @@ The `Split the file` paragraph is one line in the terminal; it is wrapped here. 
 
 ## What is not checked
 
-Git runs neither hook for `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so what those commands record is not checked. `git commit --no-verify` skips both hooks too; `bash-guard.py` refuses it for Claude.
+Git runs neither hook for `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so what those commands record is not checked. A merge that only moves the branch forward (a fast-forward) records no commit and runs no hook. `git commit --no-verify` skips both hooks too; `bash-guard.py` refuses it for Claude.
 
 ## What is not counted
 

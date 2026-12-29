@@ -78,7 +78,7 @@ GH_RULES = (
 )
 GUARD_CASES = [
     (
-        "echo 'open",
+        "git log 'open",
         "parse.unparsable",
         "simplify the quoting and run the command again.",
     ),
@@ -440,14 +440,52 @@ def test_a_commit_msg_refusal_ends_with_its_next_step(repo, msg, rule, step):
     assert lines[-3] == "commit-msg: subject: " + msg.splitlines()[0], p.stderr
 
 
+@pytest.mark.parametrize("body", ["", "#!/bin/sh\nexit 1\n"], ids=["none", "broken"])
+def test_a_commit_without_a_working_python_says_so(repo, tmp_path, body):
+    """The other hooks go on without python3; the message check cannot."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("bash", "git", "dirname", "realpath", "cat", "env"):
+        (tools / name).symlink_to(shutil.which(name))
+    if body:
+        (tools / "python3").write_text(body)
+        (tools / "python3").chmod(0o755)
+    repo.write("f.txt", "x\n")
+    p = repo.commit("feat: x", PATH=str(tools))
+    assert p.returncode != 0
+    ends_with_next(
+        p.stderr,
+        "commit-msg.check-failed",
+        "put python3 on PATH, or run /kit to see what is broken, and commit again.",
+    )
+
+
 def test_a_secret_refusal_names_the_next_step(repo):
     repo.write("f.txt", "x\n")
     ends_with_next(
         repo.commit(STUB_EXIT="3").stderr,
         "pre-commit.secret",
-        "git restore --staged -- <file> for each file gitleaks names above, take "
+        "git reset -q -- <file> for each file gitleaks names above, take "
         "the secret out, then commit again.",
     )
+
+
+def test_a_secret_refusal_in_a_subfolder_names_a_step_that_unstages(repo):
+    # gitleaks prints src/f.txt, which git reset would not find from src.
+    repo.write("f.txt", "x\n")
+    assert repo.commit().returncode == 0
+    sub = repo.root / "src"
+    sub.mkdir()
+    repo.write("src/f.txt", "x\n")
+    env = dict(repo.env, STUB_EXIT="3")
+    ends_with_next(
+        git(sub, "commit", "-q", "-m", "feat: change", env=env).stderr,
+        "pre-commit.secret",
+        "git reset -q -- :/<file> for each file gitleaks names above, take "
+        "the secret out, then commit again.",
+    )
+    assert git(sub, "reset", "-q", "--", ":/src/f.txt", env=env).returncode == 0
+    assert repo.git("diff", "--cached", "--name-only").stdout == ""
 
 
 def test_a_gitleaks_failure_names_the_next_step(repo):
@@ -464,7 +502,7 @@ def test_a_never_stage_refusal_names_the_next_step(repo):
     ends_with_next(
         repo.commit().stderr,
         "pre-commit.never-stage",
-        "git restore --staged -- .env, then commit without -a or that path.",
+        "git reset -q -- .env, then commit without -a or that path.",
     )
 
 
@@ -476,7 +514,7 @@ def test_a_never_stage_refusal_of_commit_all_names_a_step_that_gets_out(repo):
     ends_with_next(
         repo.git("commit", "-q", "-a", "-m", "feat: change").stderr,
         "pre-commit.never-stage",
-        "git restore --staged -- .env, then commit without -a or that path.",
+        "git reset -q -- .env, then commit without -a or that path.",
     )
 
 

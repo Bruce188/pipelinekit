@@ -26,27 +26,6 @@
 #     current commit has: a merge never runs a hook it brings in.
 set -u
 
-committed() { # committed <path in repo> <file>: the file is the executable one HEAD has
-  local mode type sha rest
-  read -r mode type sha rest < <(git ls-tree --full-tree HEAD -- "$1" 2>/dev/null) || return 1
-  [ "$mode" = 100755 ] && [ "$type" = blob ] &&
-    [ "$sha" = "$(git hash-object --no-filters -- "$2" 2>/dev/null)" ]
-}
-
-chain() {
-  local name=$1 self h top; shift
-  self=$(realpath "$0")
-  top=$(git rev-parse --show-toplevel 2>/dev/null)
-  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$top/.githooks/$name"; do
-    [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
-    if [ "$h" = "$top/.githooks/$name" ] && ! committed ".githooks/$name" "$h"; then
-      echo "$name: warning: .githooks/$name is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/$name\`, then \`git commit\`)." >&2
-      continue
-    fi
-    "$h" "$@" || return $?
-  done
-}
-
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
   python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-merge-commit "$@" </dev/null >/dev/null 2>&1 || true
 }
@@ -74,7 +53,7 @@ scan() {
   if [ -n "$ver" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
     sub=protect
   fi
-  gitleaks "$sub" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
+  plain_scan "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
   [ "$rc" = 0 ] && return 0
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
@@ -110,6 +89,7 @@ size_check() {
   return 0
 }
 
+source "$(dirname "$(realpath "$0")")/pre-commit" || exit 1
 never_stage || exit 1
 scan || exit 1
 size_check || exit 1

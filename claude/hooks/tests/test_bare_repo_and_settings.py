@@ -13,9 +13,13 @@ BARE = HOOKS / "block-bare-repo-markers.py"
 TEMPLATE = KIT / "config" / "settings.template.json"
 
 
-def bare(cwd, path, tool="Write"):
+def bare(cwd, path, tool="Write", content=""):
     payload = json.dumps(
-        {"tool_name": tool, "tool_input": {"file_path": str(path)}, "cwd": str(cwd)}
+        {
+            "tool_name": tool,
+            "tool_input": {"file_path": str(path), "content": content},
+            "cwd": str(cwd),
+        }
     )
     p = subprocess.run([str(BARE)], input=payload, capture_output=True, text=True)
     assert p.returncode in (0, 2), p.stderr
@@ -104,14 +108,9 @@ def test_template_shape():
                 assert (HOOKS / script).is_file(), script
                 assert "timeout" in h
     pre = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
-    # The warn-only wait entries refuse nothing, not even when they cannot start.
-    warn = [h for h in pre if h.get("args", [])[:1] == ["wait"]]
-    assert warn and not any("onFailure" in h for h in warn)
-    assert all(h.get("onFailure") == "block" for h in pre if h not in warn)
-    # Each bash-guard.py entry runs only for the commands its `if` matches,
-    # except the merge rule: a merge can hide its words from any pattern.
-    guards = [h for h in pre if h["command"].endswith("bash-guard.py")]
-    assert all(h.get("if") for h in guards if h.get("args") != ["merge"])
+    assert all(h.get("onFailure") == "block" for h in pre)
+    # No entry has an `if`: it would not see a command inside `bash -c`.
+    assert not any("if" in h for h in pre)
     handlers = [json.dumps(h, sort_keys=True) for h in pre]
     assert len(handlers) == len(set(handlers))
 
@@ -164,3 +163,26 @@ def test_input_nested_too_deep_is_refused(tmp_path):
     )
     assert p.returncode == 2 and "Traceback" not in p.stderr
     assert p.stderr.splitlines()[0].endswith("[input.invalid]")
+
+
+def test_job_report_requires_finish_and_every_issue_number(tmp_path):
+    folder = tmp_path / "docs" / "loops" / "study" / "job"
+    folder.mkdir(parents=True)
+    report = folder / "stop-report.md"
+    item = {"open": True, "settled": None}
+    state = {
+        "kind": "job",
+        "name": "study",
+        "outcome": "budget",
+        "plan_loop": {},
+        "items": {"general:I1": item, "general:I2": dict(item, issue=22)},
+        "rounds": [],
+    }
+    path = folder / "state.json"
+    path.write_text(json.dumps(state))
+    assert bare(tmp_path, report, content="#21 #22") == "block"
+    item["issue"] = 21
+    state["finished"] = {"issues": [21, 22], "owners": []}
+    path.write_text(json.dumps(state))
+    assert bare(tmp_path, report, content="#21") == "block"
+    assert bare(tmp_path, report, content="#21 #22") == "allow"

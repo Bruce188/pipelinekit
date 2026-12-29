@@ -50,7 +50,7 @@ after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   is worth), each not empty and at most 2000 characters.
 Low risk means the exact diff can ship as it is; green CI alone is never a
 reason for low risk.
-A 10 is refused for a read that is not full, a blocking item or an
+A 10 is refused for a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
 false. The Fix list cuts each field at 300 characters and marks the cut with
@@ -191,11 +191,16 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     closed = bool(st.get("closed"))
     if mode == "changes":
         lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
-        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
+        if delta_ten_allowed(mode, closed):
+            lines += [CLOSED_CHANGES, 'A 10 counts with any read except "part".']
+        else:
+            lines += [START_FROM_LAST, READ_CHANGES]
     elif loop.kind != "build" or final:
         lines.append(READ_FULL)
     else:
         lines += [READ_HUNKS, TEN_READ_WHOLE]
+    if mode == "full":
+        lines.append('A 10 requires "read": "full".')
     if final:
         lines.append(READ_TOUCHED)
     else:
@@ -380,11 +385,13 @@ def cmd_brief(args):
     loop = pick(ctx, args, "brief")
     st = loop.st
     check_branch(loop)
+    if loop.kind == "job" and st["outcome"] == "spent" and not job_needs_answer(st):
+        st["outcome"] = "open"
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
         held_check(loop, briefing=True)
-    if not st["pending"] and stop_at_budget(loop):
+    if loop.kind != "job" and not st["pending"] and stop_at_budget(loop):
         loop.save()
         raise state_exit(loop)
     brief_check(loop)
@@ -394,6 +401,16 @@ def cmd_brief(args):
     document = brief_inputs(loop, agents)
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
+    if loop.kind == "job":
+        pending = st["pending"]
+        if not pending or pending["sha256"] != sha256(document):
+            st["pending"] = {}
+            if stop_at_budget(loop, document):
+                if pending:
+                    move_stale(loop, n)
+                loop.save()
+                raise state_exit(loop)
+            st["pending"] = pending
     moved = False
     if loop.kind == "build":
         work, moved = build_work(loop, n)
@@ -459,6 +476,8 @@ def cmd_brief(args):
         raise
     if not kept:
         st["pending"] = {**work, "modes": modes, "panel": kind}
+        if loop.kind == "job":
+            st["pending"]["input"] = round_input(st, document=document)
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
     # computed at every brief from the state; a judge that saved its result keeps
@@ -505,6 +524,8 @@ def cmd_brief(args):
         marker = ", final round" if final else ""
         panel = briefed if final else judges
         say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
+    if loop.kind == "job":
+        say(cost_line(loop, cost=cost_data(loop, saved_meta(loop))))
     if usage:
         say(usage)
     for role in briefed:
@@ -964,6 +985,8 @@ def count_round(loop, results):
             "new": sum(1 for it in st["items"].values() if it["first"] == n),
         },
     }
+    if loop.kind == "job":
+        rnd["input"] = round_input(st, pending)
     if st.get("final"):
         rnd["final"] = True
     if "fix_tokens" in pending:

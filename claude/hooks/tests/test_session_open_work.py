@@ -488,6 +488,7 @@ def test_the_copied_rules_match_judge_loop(tmp_path):
     assert module.MARK == issues.MARK
     assert module.Q_LINE.pattern == issues.Q_LINE.pattern.replace(r"\S.*", r"(\S.*)")
     assert module.ROW.pattern == modes.ROW.pattern.replace(r"\S.*", r"(\S.*)")
+    assert module.KINDS == text.KINDS
     assert set(module.UNFINISHED) == set(text.UNFINISHED)
     assert module.NAME.pattern == text.NAME.pattern
     for i, questions in enumerate(PARITY_QUESTIONS):
@@ -666,3 +667,23 @@ def test_switched_off_on_its_own(home, repo):
     message, context = said(run(home, repo, PIPELINEKIT_OPEN_WORK="0"))
     assert message.startswith("pipelinekit: the quick check found 1 problem")
     assert "judge loop" not in message + context
+
+
+@pytest.mark.parametrize("kind", ["build", "job"])
+def test_a_spent_loop_waits_for_the_owner(home, repo, kind):
+    loop(repo, "study", kind, "spent")
+    message, _ = said(run(home, repo))
+    assert message == "pipelinekit: 1 judge loop waits for you (loop.py status)."
+
+
+def test_an_open_or_finished_job_needs_no_notice(home, repo):
+    loop(repo, "study", "job", "open")
+    loop(repo, "review", "job", "done", questions="Q: resolved?\n")
+    assert run(home, repo) == ""
+
+
+@pytest.mark.parametrize("kind", ["plan", "job"])
+def test_a_question_without_a_reply_waits(home, repo, kind):
+    loop(repo, "study", kind, "open", questions="Q: which version?\n")
+    message, _ = said(run(home, repo))
+    assert message.startswith("pipelinekit: 1 item waits for your answer")

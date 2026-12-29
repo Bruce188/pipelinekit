@@ -445,6 +445,8 @@ def round_extras_ok(rnd, panel):
         and all(r in rnd["scores"] and tokens_ok(v, False) for r, v in calls.items())
     ):
         return False
+    if "input" in rnd and not tokens_ok(rnd["input"], False):
+        return False
     if not tokens_ok(rnd.get("fix_tokens")):
         return False
     given = rnd.get("given", {})
@@ -766,6 +768,8 @@ def state_ok(st, kind, name, git):
         if not modes_ok(pending.get("modes", {}), judges):
             return False
         if not models_ok(pending.get("models", {}), judges):
+            return False
+        if "input" in pending and not tokens_ok(pending["input"], False):
             return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False

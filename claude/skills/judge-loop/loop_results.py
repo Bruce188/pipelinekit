@@ -80,6 +80,11 @@ def names_a_place(text):
     return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
 
 
+def delta_ten_allowed(mode, closed):
+    """Only a closed changes brief accepts a 10 without a full read."""
+    return closed and mode == "changes"
+
+
 def check_result(
     raw: bytes,
     role: str,
@@ -259,8 +264,7 @@ def check_result(
             raise NoScore("overall", TEN_WITH_BLOCKING)
         if any(e.get("needed_for_10") is not False for e in items["improvements"]):
             raise NoScore("overall", TEN_WITH_OPEN)
-        part = read == "part" or (mode == "full" and read != "full")
-        if read != "full" and (part or not closed):
+        if read != "full" and (read == "part" or not delta_ten_allowed(mode, closed)):
             raise NoScore("overall", TEN_NOT_FULL)
 
     out = {
@@ -674,7 +678,7 @@ def show_stop_details(loop):
     if st["outcome"] == "spent":
         if not k:
             say("Open items: 0")
-        say(cost_line(st, ahead=False))
+        say(cost_line(loop, ahead=False))
 
 
 def state_exit(loop):
@@ -705,10 +709,11 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
-        "spent": spent_line,
         "blocked": blocked_line,
     }
-    if st["outcome"] in lines:
+    if st["outcome"] == "spent":
+        line = spent_line(loop)
+    elif st["outcome"] in lines:
         line = lines[st["outcome"]](st)
     else:
         line = {

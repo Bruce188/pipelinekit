@@ -30,17 +30,13 @@ EMPTY_LIST = (
 )
 CLOSED_CHANGES = (
     "Start from your open items and the delta. Read the delta once and what it "
-    "touches; for a single fact outside it, search first and read those lines. A 10 "
-    "may come from this read: the full read before the loop ends has a final round "
-    "of its own."
+    "touches; for a single fact outside it, search first and read those lines."
 )
 LATER_SCHEMA = (
     '"later" (optional, with the list closed): a list of items with the fields of an '
     "improvement, labelled should or nit, counted in the 50 items. An improvement "
     "whose id is not one of "
-    "your open items is a later item too. A later item never lowers your score; "
-    'with the list closed a 10 from "read": "changes" counts, a 10 from "part" does '
-    "not."
+    "your open items is a later item too. A later item never lowers your score."
 )
 CLOSED_NOW = (
     "List closed in round {n}: no blocking item is open. From now on a judge "

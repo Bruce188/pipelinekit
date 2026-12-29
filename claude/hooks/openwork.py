@@ -4,7 +4,7 @@ session-check.py calls summary() when a session starts. It looks in the
 checkout the session starts in for:
 
 - judge loops that stopped for the owner: a loop folder,
-  docs/loops/<name>/<plan|build>, whose state.json says ask, blocked, stalled
+  docs/loops/<name>/<plan|build|job>, whose state.json says ask, blocked, stalled
   or spent;
 - judge loops on hold: an open loop kept waiting for its judges or a usage
   reset (`loop.py wait` or the usage guard), counted apart, as they wait for
@@ -42,7 +42,7 @@ import subprocess
 import time
 from collections import Counter
 
-KINDS = ("plan", "build")
+KINDS = ("plan", "build", "job")
 WAITING = ("ask", "blocked", "stalled", "spent")  # the loop stopped for the owner
 UNFINISHED = ("open", *WAITING)  # judge-loop's UNFINISHED
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
