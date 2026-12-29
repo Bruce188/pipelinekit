@@ -648,6 +648,15 @@ def cmd_skip(args):
             f"({outcome_text(old)}). "
             "Next: the acceptance test.",
         )
+    if old and old["outcome"] in ("done", "budget"):
+        previous = owner_kinds(old["switches"])
+        stale = any(k not in previous for k in owner_kinds(switches))
+        if owner_waits(old, every=stale):
+            raise Exit(
+                2,
+                "Refused: items still wait for the owner. Next: ask the owner "
+                "and record the answer with loop.py settle before skipping.",
+            )
     if not size.exempt and not args.user_ok:
         cause = f", {size.cause}" if size.cause else ""
         raise Exit(

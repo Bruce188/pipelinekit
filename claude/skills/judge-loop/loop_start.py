@@ -36,9 +36,6 @@ KEYS = {
     "owner decides": "Owner decides",
     "final round": "Final round",
 }
-# A kind of item an "Owner decides:" line names: one word, as money or
-# public-text; "none" is what a judge tags any other item with.
-OWNER_KIND = re.compile(r"[a-z][a-z0-9-]{0,29}")
 FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(r"( {0,3})([-*+]|\d{1,9}\.)( +)(.*)")
 HTML_OPEN = re.compile(r" {0,3}<([A-Za-z][A-Za-z0-9-]*)(\s[^>]*)?>")
@@ -92,6 +89,8 @@ def switch_value(key, value):
             dropped.append(name)
         elif name not in kept:
             kept.append(name)
+            if key == "Owner decides" and len(kept) > MAX_OWNER_KINDS:
+                break  # Keep one extra so the caller can refuse the line.
     return (kept or None), dropped
 
 
@@ -794,6 +793,7 @@ def prepare(args, stack=None, starting=False):
             0,
             f"Off: judge loop switched off by {entry['where']}. Next: work without it.",
         )
+    owner_kinds(switches)
     if kind == "build" and not base_ref and source == "--base":
         raise Exit(
             2,

@@ -209,7 +209,7 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     if n >= 3:
         lines.append(REAL_DEFECT)
     lines.append(SCHEMA_TEXT)
-    kinds = owner_kinds(st["switches"])
+    kinds = owner_kinds(st["switches"], st["kind"])
     if kinds:
         lines.append(OWNER_KIND_RULE.format(kinds=", ".join(kinds)))
     if closed:
@@ -695,7 +695,7 @@ def cmd_save(args):
     try:
         closed = bool(st.get("closed"))
         ids = open_ids(st, role)
-        kinds = owner_kinds(st["switches"])
+        kinds = owner_kinds(st["switches"], st["kind"])
         result = check_result(data, role, ids, mode, stack_prs(st), closed, kinds=kinds)
         reason = why = ""
     except NoScore as err:
@@ -845,7 +845,7 @@ def stored_results(loop, n):
                     prs,
                     closed,
                     legacy=old,
-                    kinds=owner_kinds(st["switches"]),
+                    kinds=owner_kinds(st["switches"], st["kind"]),
                 ),
             )
         except NoScore as err:

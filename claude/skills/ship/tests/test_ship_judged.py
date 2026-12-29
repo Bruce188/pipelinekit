@@ -1393,7 +1393,8 @@ def test_a_later_item_of_an_owner_kind_waits_until_it_is_settled(sb):
 
 
 def test_a_loop_started_before_the_line_holds_its_open_items(sb):
-    sb.change("CLAUDE.md", "Owner decides: money\n", "Owner decides: money\nMore.\n")
+    line = "Owner decides: bad kind!, none\nOwner decides: money\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
     sb.judged(outcome="budget", items={"general:I1": item("improvement")})
     gate = judged(sb)
     assert gate["state"] == "fail"
@@ -1442,3 +1443,16 @@ def test_what_does_not_wait_for_the_owner(sb, fields):
 def test_an_owner_kind_that_is_not_text_is_unreadable(sb):
     sb.judged(outcome="budget", items={"general:I1": owned(kind=3)})
     assert detail(sb) == UNREADABLE
+
+
+@pytest.mark.parametrize("later", ["money", {}, None, [42], [{"decided": "false"}]])
+def test_malformed_later_is_unreadable(sb, later):
+    sb.judged(outcome="done", switches=OWNER, later=later)
+    assert detail(sb) == UNREADABLE
+
+
+def test_excess_owner_categories_block_shipping(sb):
+    line = "Owner decides: " + ",".join(f"k{i}" for i in range(17)) + "\n"
+    sb.change("CLAUDE.md", line, line + "More.\n")
+    sb.judged(outcome="done")
+    assert "at most 16" in detail(sb)

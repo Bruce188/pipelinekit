@@ -115,7 +115,7 @@ sets its own terms with one of these lines, on a line of its own, in its `CLAUDE
 | `Final round: full` | A full-panel loop ends with a final round of the six roles, as with `start --full-final`; `combined` keeps the combined judges |
 | `Judge to 10: <paths or kinds>` | Work that must reach 10, past the round budget |
 | `Judge to the cap: <paths or kinds>` | Work that follows the round budget (the default) |
-| `Owner decides: money` | An open money item keeps the pull request open for the owner. If only other items remain, list their follow-up issues in the closing report and pull request body before merging |
+| `Owner decides: money, security` | Name up to 16 categories of findings for the owner. Build judges tag each finding with a category or `none`. An unresolved money or security finding keeps the pull request open for the owner. List follow-up issues for other open findings in the closing report and pull request body before merging |
 | `Merges: ask first` | Ask before merging any pull request. This setting also counts in the checkout |
 
 Judge and stack settings count on the branch pull requests go to. The same
