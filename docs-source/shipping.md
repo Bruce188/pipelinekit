@@ -16,7 +16,7 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 6. A finding from a pattern rather than a slip also gets its root cause fixed (the rule, hook, check or test that would have stopped it): in the same pull request when small, else as a new issue.
 7. `ship.py record` notes the result and the items covered for the tested commit, and with a pass whether it is a release. A pass is refused while the tester's report holds a finding of `note` severity, or one called out of scope, that is neither fixed nor filed: a line of its own in the report says `F3: fixed` or `F3: filed as #N`.
 8. The build is judged until it reaches 10 ([Plan, build, judge](skills.html#plan-build-judge)), or a small fix is recorded with `loop.py skip --reason`; a judge fix that changes the head is tested again.
-9. `ship.py merge` waits for CI and merges if every gate below holds.
+9. `ship.py merge` waits for CI and merges if every gate below holds. A number (`ship.py merge 7`) must be the pull request of the checked-out branch; for another one it merges nothing.
 
 ## The merge gates
 

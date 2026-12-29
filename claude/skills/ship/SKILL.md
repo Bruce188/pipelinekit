@@ -107,7 +107,7 @@ Run it through Bash in these forms only. The only text you add is finding ids an
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" green` | did the latest CI run on the base and on the head pass; `--base BRANCH` names the base before there is a pull request |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" combined` | merge the open stack on a throwaway local branch and run the checks; `--release BRANCH` names the release branch, `--include-others` takes in other people's pull requests; run it in the background |
 | `python3 "${CLAUDE_SKILL_DIR}/ship.py" wait` | wait until every CI check has a conclusion |
-| `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge; `--dry-run` checks the same and shows the command instead of running it |
+| `python3 "${CLAUDE_SKILL_DIR}/ship.py" merge` | check every gate, wait for CI, merge the checked-out branch's pull request; `merge 7` does so only when that is #7, and else merges nothing; `--dry-run` checks the same and shows the command instead of running it |
 
 The judge loop has its own skill and helper. From here run the helper only in the form `python3 ~/.claude/skills/judge-loop/loop.py <command>`, for `status` and `skip --reason "..."`; `start`, `abandon` and the rounds go through `/judge-loop`, which is how the `judged` gate names them: `/judge-loop (loop.py start build)`.
 
