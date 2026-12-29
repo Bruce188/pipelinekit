@@ -99,6 +99,8 @@ from astra_commit import (  # noqa: E402
 )
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
+    action,
+    instructions,
     active_hooks,
     advise,
     baseline,
@@ -302,11 +304,18 @@ def secure(
         kitlog(f"{who} changed a git hook path", RULE_HOOK)
     if settings or kept is None:
         kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
+        if kept is None:
+            for path in pin.get("hold_paths", ()):
+                settings.setdefault(path, "")
+        shown, advice = instructions({
+            p: action(os.path.join(wt, p), why, kept, p)
+            for p, why in settings.items()
+        })
         refusals.append(
             "astra: refused: a path to hold back for review could not be taken "
             "off the disk and is still active: "
-            f"{reasons_of(settings) or 'see the line above'}; nothing committed; "
-            f"read and remove it, the next status checks again [{RULE_HOLD}]"
+            f"{reasons_of(shown) or 'see the line above'}; nothing committed; "
+            f"{advice} [{RULE_HOLD}]"
         )
 
     left = {k: m.get(k) for k in ("worktree", "pid", "started")}
