@@ -207,3 +207,16 @@ def test_global_options(verdict):
         "--list-cmds=builtins",
     ):
         assert verdict(f"git {query} push origin main") == "allow"
+
+
+def test_environment_and_renames(verdict):
+    for option in ("-v", "-k"):
+        assert verdict(f"sudo {option}; git status") == "allow"
+    assert verdict("sudo -k git status") == "git.config-environment"
+    for mode in ("rename-section", "--rename-section"):
+        cmd = f"git config {mode}"
+        assert verdict(f"{cmd} branch.a branch.b") == "allow"
+        for name in ("alias", "CORE", "include", "includeIf.gitdir:x", "$section"):
+            for pair in (f"{name} foo", f"foo {name}"):
+                assert verdict(f"{cmd} {pair}") == "git.config-indirect"
+    assert verdict("git config --global --rename-section a b") == "git.config-global"

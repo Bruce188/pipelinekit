@@ -799,11 +799,13 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
             step="use git config <key> <value> for the one setting instead of "
             "the editor.",
         )
-    if "rename-section" in opts:
+    if "rename-section" in opts and any(
+        runtime(p) >= 0
+        or p.lower().split(".")[0] in {"alias", "core", "include", "includeif"}
+        for p in positional
+    ):
         raise Block(
-            "git config --rename-section can turn one setting into another, so "
-            "it cannot be checked",
-            "git.config-indirect",
+            "renaming this section can change hooks or aliases", "git.config-indirect"
         )
     if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
         return
@@ -1063,10 +1065,7 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
 def check_shell_env(
     words: list[str], cmd: Command, cwd: str, ctx: dict, gitrun: bool, keyword: bool
 ) -> bool:
-    """Variables a segment sets: the human-only overrides, and those that
-    change which git config git reads (`gitrun`: the command runs git). Returns
-    whether `set -k` is on after it, which makes NAME=value words anywhere in a
-    command assignments."""
+    """Check overrides and git config variables. Return the new set -k state."""
     argv = cmd.argv
     name = name_of(argv)
     extra = [w for w in argv[1:] if ASSIGN.match(w)] if keyword else []
@@ -1124,7 +1123,11 @@ def check_shell_env(
         why = f"{config[0]} is set for git"
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "HOME is cleared or unset for git"
-    elif isgit and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU):
+    elif (
+        argv
+        and isgit
+        and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU)
+    ):
         why = "git runs as another user"
     elif changed:
         why = f"{changed[0]} is changed in a command that runs git"
