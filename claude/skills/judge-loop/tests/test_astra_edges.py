@@ -123,6 +123,22 @@ os.mkdir("scripts/update")
         assert "a1 (" in line and "a2 (" not in line, out  # 5 of the 10 entries
 
 
+def test_folder_left_for_review_has_advice(box):  # noqa: F811
+    hooks = box["main"] / ".git/hooks"
+    git(box["wt"], "config", "core.hooksPath", "scripts")
+    script = f"os.makedirs({str(hooks / 'mything')!r})\n"
+    code, out = build(box, FAKE_SCRIPT=script)
+    line = next(ln for ln in out.splitlines() if "left for review: " in ln)
+    assert code == 5 and "hooks/mything (empty folder); remove each" in line, out
+    assert run(box, "status")[0] == 0
+    script = 'write("scripts/a/main.py", "work")\nos.makedirs("scripts/b/c")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    line = next(ln for ln in out.splitlines() if "folder left for review: " in ln)
+    assert "scripts/b (empty folder), scripts/a (folder with content); remove" in line
+    assert "open and read each folder with content and keep what you need" in line
+    assert run(box, "status")[0] == 0
+
+
 def test_other_hook_folder_is_named(box):  # noqa: F811
     code, out = build(box, FAKE_SCRIPT='os.makedirs(".githooks/helpers")')
     assert ".githooks/helpers" in out, out
