@@ -290,3 +290,127 @@ def test_other_loops_keep_the_start_estimate(sb, kind):
     before = json.loads(sb.run("status", "--json").out)["cost"]
     assert sb.run("brief").code == 0
     assert json.loads(sb.run("status", "--json").out)["cost"] == before
+
+
+def job_cost(sb):
+    return json.loads(sb.run("status", "--json").out)["cost"]
+
+
+def job_sizes(sb):
+    st = sb.state(*JOB)
+    return (
+        st["token_budget"]["input"],
+        st["pending"].get("input"),
+        [rnd.get("input") for rnd in st["rounds"]],
+    )
+
+
+WAIT = ("--usage-left", "10k", "--usage-reset", "2099-01-01T18:00Z")
+
+
+@pytest.mark.parametrize(
+    "original,changed,price", [(900000, 4000, 660000), (4000, 900000, 64000)]
+)
+@pytest.mark.parametrize("flags,code", [(WAIT, 3), (WAIT[:2], 2)])
+def test_unsent_brief_keeps_the_saved_judges_price(
+    sb, original, changed, price, flags, code
+):
+    sb.write("study.md", "a" * original)
+    assert sb.run(*START, "--tokens", "700k").code == 0
+    sb.criteria(*JOB)
+    path = sb.loopdir(*JOB) / "input.md"
+    assert sb.run("brief").code == 0
+    assert sb.save("general", 9, *JOB).code == 0
+    before = job_sizes(sb)
+    path.write_bytes(b"b" * changed)
+    run = sb.run("brief", *flags)
+    assert run.code == code and "Start: kit-judge" not in run.out
+    path.write_bytes(b"a" * original)
+    saved = job_cost(sb)["spent"]
+    after = job_sizes(sb)
+    run = sb.run("round")
+    assert (saved, job_cost(sb)["spent"]) == (price, price)
+    assert after == before == (original // 4, original // 4, [])
+    assert job_sizes(sb) == (original // 4, None, [original // 4])
+    if original == 900000:
+        assert run.code == 3 and sb.state(*JOB)["outcome"] == "spent"
+    else:
+        assert run.code == 1
+
+
+@pytest.mark.parametrize("size", [4000, 500000])
+def test_spent_job_rechecks_the_current_input(sb, size):
+    start_job(sb, "--tokens", "200k")
+    assert sb.judge({"general": 9}, *JOB).code == 1
+    path = sb.loopdir(*JOB) / "input.md"
+    path.write_bytes(b"b" * 900000)
+    assert sb.run("brief").code == 3
+    path.write_bytes(b"c" * size)
+    expected = loop.run_cost(size // 4, first=False)
+    status = job_cost(sb)
+    run = sb.run("brief")
+    if size == 4000:
+        assert run.code == 0 and "Start: kit-judge" in run.out
+    else:
+        assert run.code == 3 and "resume --tokens" in run.last
+        assert f"about {loop.amount_text(expected)}" in run.last
+    assert status["next_round"] == expected
+
+
+@pytest.mark.parametrize("stop", ["flat", "cap", "blocker"])
+def test_smaller_job_does_not_answer_another_question(sb, stop):
+    start_job(sb, "--tokens", "310k" if stop == "flat" else "125k")
+    path = sb.loopdir(*JOB) / "input.md"
+    if stop == "flat":
+        for size in (4000, 4000, 120000):
+            path.write_text(str(sb.rounds(*JOB)) * size)
+            run = sb.judge({"general": 9}, *JOB)
+        assert sb.state(*JOB)["streak"] == 2
+        assert sb.state(*JOB)["budget"] == 4
+    else:
+        run = sb.judge({"general": scored(9, blocking=stop == "blocker")}, *JOB)
+        assert sb.state(*JOB)["budget"] == 1
+    assert run.code == 3 and sb.state(*JOB)["outcome"] == "spent"
+    path.write_bytes(b"x" * 400)
+    run = sb.run("brief")
+    assert run.code == 3 and "resume" in run.last
+    assert job_cost(sb)["next_round"] == loop.run_cost(100, first=False)
+    extra = () if stop == "flat" else ("--rounds", "1")
+    assert sb.run("resume", "--note", "continue", *extra).code == 0
+
+
+@pytest.mark.parametrize("size", [4000, 500000])
+def test_budget_stop_and_resume_save_no_input_size(sb, size):
+    start_job(sb, "--tokens", "200k")
+    assert sb.judge({"general": 9}, *JOB).code == 1
+    path = sb.loopdir(*JOB) / "input.md"
+    before = job_sizes(sb)
+    path.write_bytes(b"b" * 900000)
+    assert sb.run("brief").code == 3
+    grown = job_sizes(sb)
+    path.write_bytes(b"c" * size)
+    if size == 500000:
+        assert sb.run("brief").code == 3
+        assert job_sizes(sb) == before
+    assert sb.run("resume", "--tokens", "300k", "--note", "more").code == 0
+    assert job_sizes(sb) == grown == before
+
+
+def test_only_the_brief_that_goes_out_records_its_input(sb):
+    start_job(sb)
+    path = sb.loopdir(*JOB) / "input.md"
+    path.write_bytes(b"b" * 900000)
+    assert sb.run("brief", *WAIT).code == 3
+    assert job_sizes(sb) == (1000, None, [])
+    path.write_bytes(b"c" * 8000)
+    assert sb.run("brief", "--usage-left", "1M", *WAIT[2:]).code == 0
+    assert job_sizes(sb) == (1000, 2000, [])
+    path.write_bytes(b"d" * 4000)
+    assert job_cost(sb)["next_round"] == loop.run_cost(2000)
+    path.write_bytes(b"c" * 8000)
+    assert sb.save("general", 9, *JOB).code == 0
+    assert job_cost(sb)["spent"] == loop.run_cost(2000)
+    assert sb.run("round").code == 1
+    assert job_sizes(sb) == (1000, None, [2000])
+    path.unlink()
+    assert job_cost(sb)["next_round"] == loop.run_cost(2000, first=False)
