@@ -749,8 +749,9 @@ unmodified copies), and asks whether to enable the global git hooks.</p>
 alone. It renders <code>~/.claude/CLAUDE.md</code> from the kit's template again. A
 <code>Judge loop:</code>, <code>Judge rounds:</code>, <code>Judges:</code>, <code>Second family:</code>, <code>High risk:</code>, <code>Stacks:</code> or <code>Final round:</code> line you kept there, like any
 other line of yours, moves under <code>## Local</code> at the end of the file, unless
-it is there already. The installer names the backup and up to five moved
-lines, then counts the rest. Plain rules go before your first heading,
+it is there already. Before replacing a changed file, the installer saves it
+as <code>CLAUDE.md.bak-&lt;timestamp&gt;</code>. The warning names the backup and up to five
+moved lines, then counts the rest. Plain rules go before your first heading,
 including a heading underlined with dashes or equals signs. Your sections
 may move as a group to keep their original nesting. A kit line you edited
 appears in both versions, so delete the one you do not want. A line meant
