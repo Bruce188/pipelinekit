@@ -654,11 +654,30 @@ def check_terminal(page, settle):
         clock.expect(
             "!!document.querySelector('[data-tm-screen] .cmd')", budget=120, step=25
         )
+        # ScriptDuration includes unrelated scripts around a Playwright
+        # click. Only flag blocking work if the click handler itself also
+        # took that long. Frozen timers independently reject deferred Pause.
+        pause = btn("pause")
+        duration = pause.evaluate_handle("""button => {
+            let start, elapsed;
+            button.addEventListener('click', () => { start = performance.now(); },
+                {capture: true, once: true});
+            button.addEventListener('click', () => {
+                elapsed = performance.now() - start;
+            }, {once: true});
+            return () => elapsed;
+        }""")
+        pause.hover()
+        page.mouse.down()
         start = cpu_ms()
-        btn("pause").click()
+        page.mouse.up()
+        cpu = cpu_ms() - start
         clock.expect(controls_stopped)
-        elapsed = cpu_ms() - start
-        assert elapsed < 15, f"Pause consumed {elapsed:.1f} ms of script CPU"
+        elapsed = duration.evaluate("read => read()")
+        assert elapsed is not None, "Pause did not receive a click"
+        assert elapsed < 40 or cpu < 15, (
+            f"Pause blocked for {elapsed:.1f} ms ({cpu:.1f} ms of script CPU)"
+        )
         page.clock.run_for(10)
         paused = {"text": paused_at, "width": "25%"}
         clock.expect(stopped, paused, budget=140, step=10)
