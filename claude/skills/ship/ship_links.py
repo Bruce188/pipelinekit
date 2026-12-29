@@ -105,7 +105,7 @@ def prose(body, *, keep_inline=False):
     text = body if isinstance(body, str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = "\n".join(
-        raw if not reason or reason == "lazy continuation" else ""
+        raw if not reason or (keep_inline and reason == "quote") else ""
         for _, raw, _, reason in block_lines(text.split("\n"))
     )
     if keep_inline:

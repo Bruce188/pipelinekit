@@ -80,7 +80,7 @@ def block_lines(lines):
     )
     for rows in zip(*readings, strict=True):
         for row in rows:
-            if row[3] not in ("", "lazy continuation"):
+            if row[3]:
                 yield row
                 break
         else:
@@ -151,7 +151,7 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
                     )
                 )
             ):
-                reason = "quote" if None in containers else "lazy continuation"
+                reason = "quote" if None in containers else ""
                 yield number, raw, label, reason
                 continue
             if end and block == "code fence" and None not in containers:
@@ -218,7 +218,7 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
             )
             if continuing and UNDERLINE.fullmatch(content):
                 paragraph = False
-        if None in containers or disputed_quote:
+        if (None in containers or disputed_quote) and not reason:
             reason = "quote"
         separated = False
         if ambiguous_comment or reason == "HTML comment":

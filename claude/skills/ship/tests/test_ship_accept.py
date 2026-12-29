@@ -850,7 +850,7 @@ def test_list_fence_ends_before_partial(sb):
         bodies={"1": "- [ ] one\n- [ ] two\n- [ ] three"},
         pr=sb.pr(
             body="- ```sh\n\nPart of #1\n\nCovers: one", closingIssuesReferences=[]
-        )
+        ),
     )
     assert record_pass(sb).returncode == 0
     assert rounds(sb)[-1]["criteria"] == ["#1 one"]
