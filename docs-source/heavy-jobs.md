@@ -33,6 +33,8 @@ Claude Code's permission rules match the start of the command, which for a gated
 
 ## Power modes
 
+To set the limit with or without G-Helper, export `PIPELINEKIT_HEAVY_SLOTS=2` in the shell that starts the gate. Use `0` for light only, `1` for one heavy slot or `2` for full. Other values stop new jobs with an error. This selects the power tier, including its agent cap. Set the same value in every session sharing the pool. Unset it to resume automatic selection.
+
 The gate reads G-Helper's `config.json` before each admission and on each retry. It looks in `$APPDATA/GHelper/` or, from WSL, under `/mnt/c/Users/<user>/AppData/Roaming/GHelper/`. Where several Windows accounts have a config, or the file lives elsewhere, set `PIPELINEKIT_GHELPER_CONFIG` to the full file path in your shell environment. Missing or unreadable settings give one heavy slot.
 
 For the active `performance_mode` N, the sustained power limit (SPL) is `limit_total_N` in watts. The firmware profile is `mode_base_N`. Built-in modes default to their own id if the base is absent, and to a stock limit if G-Helper stores none: 30 W for Balanced, 45 W for Turbo and 15 W for Silent. Custom modes use their own numbered fields; one without a limit gets one heavy slot. You can rename a mode freely.
@@ -67,6 +69,8 @@ The gate looks up from the working directory to the repository root and uses the
 ```bash
 python3 ~/.claude/hooks/heavy_gate.py status
 ```
+
+If another process holds the pool lock for five seconds, the gate reports a timeout. A new job exits without starting. Retry after the lock holder resumes.
 
 This shows the same tier, slot use and queue as `/kit status`. A waiting job prints `heavy_gate.py: waiting (<reason>)` on standard error when its wait starts or the reason changes: `quiet window`, `light only`, `slots full`, `memory`, `load`, or `queue` when an earlier job of the same kind is waiting. Waiting jobs of each kind start in arrival order. A job held by its own project's quiet window does not hold up the others. A waiting job consumes no slot.
 

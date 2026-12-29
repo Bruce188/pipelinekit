@@ -31,6 +31,7 @@ def config(tmp_path, monkeypatch):
     # The user's own settings must not change what a test expects.
     for name in (
         "PIPELINEKIT_HEAVY_ACTIVE",
+        "PIPELINEKIT_HEAVY_SLOTS",
         "PIPELINEKIT_AGENT_SLOTS",
         "PIPELINEKIT_AGENT_MEMORY_GB",
         "PIPELINEKIT_HEAVY_PAUSE",
@@ -107,6 +108,39 @@ def test_unreadable_or_bad_config_is_one_slot(gate, config, contents):
     if contents is not None:
         config.write_text(contents)
     assert gate.capacity() == 1
+
+
+def test_heavy_slot_override(gate, config, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_HEAVY_SLOTS", "2")
+    simulate(gate, monkeypatch, iter([]))
+    with gate.acquire()[0], gate.acquire()[0]:
+        assert "slots in use 2/2" in gate.status()
+    mode(config, 1, 45)
+    monkeypatch.setenv("PIPELINEKIT_HEAVY_SLOTS", "0")
+    assert "slots in use 0/0" in gate.status()
+    monkeypatch.setenv("PIPELINEKIT_HEAVY_SLOTS", "1")
+    assert gate.capacity() == 1
+    monkeypatch.setenv("PIPELINEKIT_HEAVY_SLOTS", "3")
+    assert "PIPELINEKIT_HEAVY_SLOTS" in gate.status()
+    monkeypatch.delenv("PIPELINEKIT_HEAVY_SLOTS")
+    assert gate.capacity() == 2
+
+
+def test_pool_lock_timeout_never_bypasses_slots(gate, monkeypatch, capsys):
+    with ticket("pool", ""):
+        real = fcntl.flock
+
+        def nonblocking(file, flags):
+            assert flags & fcntl.LOCK_NB
+            real(file, flags)
+
+        monkeypatch.setattr(fcntl, "flock", nonblocking)
+        monkeypatch.setattr(gate, "run", lambda *args: pytest.fail("ran without slot"))
+        simulate(gate, monkeypatch, iter([(60, lambda: None), (60, lambda: None)]))
+        assert gate.main(["--", "make"]) != 0
+        assert "pool lock" in capsys.readouterr().err
+        assert "pool lock" in gate.status()
+    assert "slots in use 0/1" in gate.status()
 
 
 def test_discovery_and_override(gate, config, monkeypatch, tmp_path):
