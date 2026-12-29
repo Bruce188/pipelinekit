@@ -196,18 +196,45 @@ class Rest:
             raise Failed("unreadable answer from gh api")
         return data
 
-    def pages(self, path, key="", most=MAX_PAGES):
+    def pages(self, path, key="", most=MAX_PAGES, *, head=None):
         """Every entry of a listing, page by page. A listing longer than the
         pages read is a failure: half a list must not pass for the whole."""
         out = []
+        total = combined = None
         sign = "&" if "?" in path else "?"
         for page in range(1, most + 1):
             data = self.api(f"{path}{sign}per_page={PER_PAGE}&page={page}")
-            rows = data.get(key) if key and isinstance(data, dict) else data
+            if key:
+                if not isinstance(data, dict):
+                    raise Failed("missing listing from gh api")
+                count = data.get("total_count")
+                if type(count) is not int or (total is not None and total != count):
+                    raise Failed("missing or inconsistent count from gh api")
+                total = count
+                if key == "statuses":
+                    if data.get("sha") != head:
+                        raise Failed("commit statuses for the wrong commit")
+                    if combined is not None and data.get("state") != combined:
+                        raise Failed("commit status changed while reading it")
+                    combined = data["state"]
+            rows = data.get(key) if key else data
             if not isinstance(rows, list):
                 raise Failed("unreadable answer from gh api")
-            out += [row for row in rows if isinstance(row, dict)]
+            if not all(isinstance(row, dict) for row in rows):
+                raise Failed("unreadable entry from gh api")
+            out.extend(rows)
             if len(rows) < PER_PAGE:
+                if total is not None and len(out) != total:
+                    raise Failed("incomplete listing from gh api")
+                if key == "statuses":
+                    states = {row["state"] for row in out}
+                    expected = "success"
+                    if states & {"error", "failure"}:
+                        expected = "failure"
+                    elif not states or "pending" in states:
+                        expected = "pending"
+                    if combined != expected:
+                        raise Failed("inconsistent commit status")
                 return out
         raise Failed(f"gh api: more than {most * PER_PAGE} entries")
 
@@ -328,15 +355,42 @@ def is_issue(rest, number):
         raise
 
 
+def reviews_of(rest, number):
+    for review in rest.pages(f"repos/{rest.repo}/pulls/{number}/reviews"):
+        state = review.get("state")
+        if state in ("COMMENTED", "PENDING"):
+            continue
+        who = login_of(review.get("user"))
+        if not who or state not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            raise Failed("unreadable review")
+        yield who, review
+
+
+def review_count(asks):
+    count = asks.get("required_approving_review_count")
+    if type(count) is not int or count < 0:
+        raise Failed("missing or unreadable review count")
+    return count
+
+
+def protected(rest, name):
+    value = rest.one(f"repos/{rest.repo}/branches/{name}").get("protected")
+    if type(value) is not bool:
+        raise Failed("cannot tell whether the branch is protected")
+    return value
+
+
 def review_decision(rest, data):
     """What the reviews and the rules of the base branch add up to."""
-    last = {}
-    for review in rest.pages(f"repos/{rest.repo}/pulls/{data['number']}/reviews"):
-        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            last[login_of(review.get("user"))] = review["state"]
+    last = {who: r["state"] for who, r in reviews_of(rest, data["number"])}
     if "CHANGES_REQUESTED" in last.values():
         return "CHANGES_REQUESTED"
-    if not needs_review(rest, data["base"]["ref"]):
+    required = needs_review(rest, data["base"]["ref"])
+    if required is None:
+        if "APPROVED" in last.values():
+            raise Failed("cannot read branch protection")
+        return "REVIEW_REQUIRED"
+    if not required:
         return ""
     ready = data.get("mergeable_state") in ("clean", "unstable", "has_hooks")
     if ready and "APPROVED" in last.values():
@@ -349,26 +403,28 @@ def needs_review(rest, base):
     protection that cannot be read counts as one that does."""
     name = quote(base, safe="")
     for rule in rest.pages(f"repos/{rest.repo}/rules/branches/{name}"):
-        asks = (rule.get("parameters") or {}).get("required_approving_review_count")
-        if rule.get("type") == "pull_request" and asks:
+        if rule["type"] == "pull_request" and review_count(rule["parameters"]):
             return True
-    if not rest.one(f"repos/{rest.repo}/branches/{name}").get("protected"):
+    if not protected(rest, name):
         return False
     try:
         found = rest.one(f"repos/{rest.repo}/branches/{name}/protection")
     except Failed:
-        return True
-    asks = found.get("required_pull_request_reviews") or {}
-    return bool(
-        asks.get("required_approving_review_count")
-        or asks.get("require_code_owner_reviews")
+        return None
+    if not found:
+        raise Failed("empty branch protection")
+    asks = found.get("required_pull_request_reviews")
+    return asks is not None and bool(
+        review_count(asks) or asks.get("require_code_owner_reviews")
     )
 
 
 def rollup(rest, sha):
     """The check runs and the commit statuses of a commit, as gh lists them."""
     runs = rest.pages(f"repos/{rest.repo}/commits/{sha}/check-runs", "check_runs")
-    states = rest.pages(f"repos/{rest.repo}/commits/{sha}/status", "statuses")
+    states = rest.pages(f"repos/{rest.repo}/commits/{sha}/status", "statuses", head=sha)
+    if any(run.get("head_sha") != sha for run in runs):
+        raise Failed("check runs for the wrong commit")
     return [
         {
             "__typename": "CheckRun",

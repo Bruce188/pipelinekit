@@ -28,6 +28,7 @@ import time
 
 from ship_base import *
 from ship_judged import clean
+from ship_rest import rest_only
 
 KEYWORDS = (
     "close",
@@ -428,12 +429,17 @@ def check_closed(repo, issues):
             break
     closed = [n for n in issues if n not in left]
     lines = [f"Closed: {numbers(closed)}."] if closed else []
-    lines += [
-        f"#{n} was not closed within {sum(waits):g} s of the merge; check again with "
-        f"gh issue view {n}, and close it with gh issue close {n} if GitHub does not."
-        for n in left
-        if n not in failed
-    ]
+    for n in left:
+        if n in failed:
+            continue
+        view, close = f"gh issue view {n}", f"gh issue close {n}"
+        if rest_only():
+            path = f"repos/{{owner}}/{{repo}}/issues/{n}"
+            view, close = f"gh api {path}", f"gh api -X PATCH {path} -f state=closed"
+        lines.append(
+            f"#{n} was not closed within {sum(waits):g} s of the merge; check again "
+            f"with {view}, and close it with {close} if GitHub does not."
+        )
     lines += [f"Could not read #{n}: {why}." for n, why in failed.items()]
     return lines
 

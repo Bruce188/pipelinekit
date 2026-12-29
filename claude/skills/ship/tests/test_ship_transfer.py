@@ -450,3 +450,17 @@ def test_a_judges_text_is_never_part_of_a_command(two):
 
 def test_the_url_of_the_tests_is_the_one_a_clone_shows(two):
     assert two.home.git("config", "--get", "remote.origin.url") == URL
+
+
+def test_a_home_folder_with_spaces_does_not_leak_a_surname():
+    text = r"C:\Users\Jane Example\notes"
+    assert "Example" not in ship_private.Hider(names=[]).hide(text)
+
+
+def test_login_matching_the_tester_role_only_hides_private_text(two):
+    two.cloud.env["LOGNAME"] = "agent"
+    two.cloud.tested(notes="agent")
+    two.export()
+    record = json.loads(two.files()["uat.json"])
+    assert record["rounds"][0]["tester"] == "agent"
+    assert record["rounds"][0]["notes"] == "***"

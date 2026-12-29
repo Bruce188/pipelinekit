@@ -12,7 +12,7 @@ from __future__ import annotations
 from urllib.parse import quote
 
 from ship_judged import clean
-from ship_rest import login_of, rollup
+from ship_rest import Failed, protected, review_count, reviews_of, rollup
 
 # These say nothing about a merge of a pull request.
 FREE_RULES = {"deletion", "non_fast_forward", "creation", "branch_name_pattern"}
@@ -40,7 +40,7 @@ class Asks:
         self.methods, self.linear, self.other = None, False, []
 
     def reviews(self, asks):
-        self.approvals = max(self.approvals, int(asks.get(COUNT) or 0))
+        self.approvals = max(self.approvals, review_count(asks))
         allowed = asks.get("allowed_merge_methods")
         if allowed:
             old = set(allowed) if self.methods is None else self.methods
@@ -61,14 +61,28 @@ class Asks:
 
     def setting(self, name, value):
         """One key of the classic branch protection."""
-        on = value.get("enabled", True) if isinstance(value, dict) else value
-        if not on or name in FREE_SETTINGS:
+        if name in FREE_SETTINGS or value is None:
             return
         if name == "required_pull_request_reviews":
             self.reviews(value)
         elif name == "required_status_checks":
-            self.contexts |= set(value.get("contexts") or [])
-            self.contexts |= {c["context"] for c in value.get("checks") or []}
+            if not {"contexts", "checks"}.intersection(value):
+                raise Failed("missing required checks")
+            contexts, checks = value.get("contexts", []), value.get("checks", [])
+            if not isinstance(contexts, list) or not isinstance(checks, list):
+                raise Failed("unreadable required checks")
+            self.contexts.update(contexts)
+            self.contexts.update(c["context"] for c in checks)
+        elif (
+            isinstance(value, dict)
+            and "enabled" in value
+            and type(value["enabled"]) is not bool
+        ):
+            raise Failed("unreadable branch protection setting")
+        elif (
+            value is False or isinstance(value, dict) and value.get("enabled") is False
+        ):
+            return
         elif name == "required_linear_history":
             self.linear = True
         else:
@@ -80,8 +94,10 @@ def asks_of(rest, base):
     asks, name = Asks(), quote(base, safe="")
     for rule in rest.pages(f"repos/{rest.repo}/rules/branches/{name}"):
         asks.rule(rule)
-    if rest.one(f"repos/{rest.repo}/branches/{name}")["protected"] is not False:
+    if protected(rest, name):
         found = rest.one(f"repos/{rest.repo}/branches/{name}/protection")
+        if not found.keys() - FREE_SETTINGS:
+            raise Failed("empty branch protection")
         for key, value in found.items():
             asks.setting(key, value)
     return asks
@@ -89,10 +105,7 @@ def asks_of(rest, base):
 
 def approvals(rest, number, head):
     """How many people who can write here approve exactly this commit."""
-    last = {}
-    for review in rest.pages(f"repos/{rest.repo}/pulls/{number}/reviews"):
-        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            last[login_of(review.get("user"))] = review
+    last = dict(reviews_of(rest, number))
     return sum(
         review["state"] == "APPROVED"
         and review.get("commit_id") == head
@@ -110,7 +123,7 @@ def passed(rest, head):
     }
 
 
-def unmet(rest, base, method, number="", head=""):
+def unmet(rest, base, method, number="", head="", required=None):
     """Why the rules of `base` keep the merge with the user, or ''.
 
     Reviews and checks are read with `number` and `head`: right before the
@@ -134,6 +147,8 @@ def unmet(rest, base, method, number="", head=""):
                 f"{where} asks for {asks.approvals} approving review(s), and "
                 f"{there} on this commit count"
             )
+    if required is not None:
+        required.update(asks.contexts)
     missing = asks.contexts - passed(rest, head) if asks.contexts else ()
     if missing:
         names = clean(", ".join(sorted(missing)))
