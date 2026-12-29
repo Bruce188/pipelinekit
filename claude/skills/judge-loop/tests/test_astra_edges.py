@@ -2,6 +2,7 @@
 
 import os
 
+import pytest
 from test_astra import box, build, git, run  # noqa: F401
 
 ASCII = dict(
@@ -44,3 +45,32 @@ with open(os.path.join(wt, ".astra", "commit-msg"), "wb") as f:
     )
     code, out = build(box, mode="none", FAKE_SCRIPT=refusal, **ASCII)
     assert code == 5 and r"left-café-\xff" in out and "Traceback" not in out, out
+
+
+@pytest.mark.parametrize(
+    "create",
+    [
+        "os.mkfifo(path)",
+        "os.mkdir(path)",
+        "import socket; socket.socket(socket.AF_UNIX).bind(path)",
+    ],
+)
+def test_special_hook(box, create):  # noqa: F811
+    script = f"""
+write("done", "ok")
+msg("fix: done")
+os.mkdir(".githooks")
+path = ".githooks/pre-commit"
+{create}
+"""
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and ".githooks/pre-commit" in out and "done" in out, out
+    assert run(box, "status")[0] == 5
+    hook = box["wt"] / ".githooks/pre-commit"
+    hook.rmdir() if hook.is_dir() else hook.unlink()
+    assert run(box, "status")[0] == 0
+
+
+def test_other_hook_folder_is_named(box):  # noqa: F811
+    code, out = build(box, FAKE_SCRIPT='os.makedirs(".githooks/helpers")')
+    assert ".githooks/helpers" in out, out

@@ -257,7 +257,20 @@ def secure(
         settings = active_settings(wt, pin, *mine, known)
         fresh = pin.get("incomplete", set()).difference(known)
     _, also, why_not = disarm(before, roots, dotgit)
-    hooks = active_hooks(before, roots, {**why, **why_not})
+    after = snapshot(roots)
+    hooks = active_hooks(before, after, roots, {**why, **why_not})
+    # Git cannot put empty folders in the held patch. Name new subtrees
+    # even when none of their entries can run as a hook.
+    folders = {
+        p
+        for p, state in after.items()
+        if state == ("dir",) and p not in before and p not in roots and p != local
+    }
+    for path in sorted(folders):
+        if path not in hooks and os.path.dirname(path) not in folders:
+            lines.append(
+                f"astra: hook folder left for review: {os.path.relpath(path, wt)}"
+            )
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
@@ -289,7 +302,7 @@ def secure(
 
     left = {k: m.get(k) for k in ("worktree", "pid", "started")}
     if hooks:
-        now = baseline(before, snapshot(roots), hooks)
+        now = baseline(before, after, hooks)
         left.update(roots=roots, hooks=now, dotgit=m.get("dotgit"))
     if config:
         now = baseline(m["codex_cfg"], codex_configs(m["codex_home"]), config)
@@ -761,9 +774,10 @@ def cmd_built_by(a: argparse.Namespace) -> int:
         return 2
     rows = []
     history = state_path("astra-runs.jsonl")
-    with contextlib.suppress(OSError), open(
-        history, encoding="utf-8", errors="surrogateescape"
-    ) as f:
+    with (
+        contextlib.suppress(OSError),
+        open(history, encoding="utf-8", errors="surrogateescape") as f,
+    ):
         for ln in f:
             with contextlib.suppress(ValueError):
                 rows.append(json.loads(ln))
