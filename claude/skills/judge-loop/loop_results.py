@@ -232,6 +232,9 @@ def check_result(
             field = f"{name}[{i}]"
             if not isinstance(item, dict):
                 raise NoScore(field, WRONG_TYPE)
+            for optional, required in (("pr", prs), ("owner_kind", kinds)):
+                if not required and item.get(optional) is None:
+                    item.pop(optional, None)
             check_fields(item, "item", field + ".")
             if "id" not in item:
                 raise NoScore(f"{field}.id", MISSING)

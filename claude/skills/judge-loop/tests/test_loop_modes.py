@@ -598,3 +598,11 @@ def test_loop_py_finds_its_modules_from_another_folder(tmp_path, safe):
     assert "Traceback" not in proc.stderr, proc.stderr
     assert proc.returncode == 2, proc
     assert proc.stdout.splitlines()[-1] == loop.NOT_A_REPO, proc
+
+
+@pytest.mark.parametrize("field", ["pr", "owner_kind"])
+def test_save_accepts_null_for_an_unused_item_field(sb, field):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    data = result(9, blocking=[item("B1", **{field: None})])
+    assert sb.save("general", data).code == 0
