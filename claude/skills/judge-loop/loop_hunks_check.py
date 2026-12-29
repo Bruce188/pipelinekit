@@ -53,7 +53,11 @@ def scan(patch):
 def verify(raw, patch, moves, blobs):
     expected, _ = scan(raw)
     actual, notes = scan(patch)
-    require(len(expected) == len(actual) == len(blobs))
+    require(len(expected) == len(actual))
+    if blobs is None:
+        require(not moves)
+    else:
+        require(len(expected) == len(blobs))
     seen, lines, labels = set(), {}, []
     for move in moves:
         places, contents = [], []

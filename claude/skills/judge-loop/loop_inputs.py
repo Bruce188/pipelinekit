@@ -233,10 +233,16 @@ class Hunks:
         self.fallback = self.over
         if not self.over:
             try:
-                blobs = [
-                    tuple((path, context_blob(ctx, oid)) for path, oid in pair)
-                    for pair in pairs
-                ]
+                # A diff consisting only of creations or only of deletions
+                # cannot contain a move. Still audit every rendered change.
+                blobs = None
+                if all(
+                    any(pair[side][1].strip(b"0") for pair in pairs) for side in (0, 1)
+                ):
+                    blobs = [
+                        tuple((path, context_blob(ctx, oid)) for path, oid in pair)
+                        for pair in pairs
+                    ]
                 patch, self.kept, self.total, moves = unmoved(raw, blobs)
                 verify(raw, patch, moves, blobs)
             except Exception:
