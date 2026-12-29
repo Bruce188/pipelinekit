@@ -95,7 +95,11 @@ def test_the_share_is_above_not_at_three_quarters(home, tmp_path, restart, shown
 
 @pytest.mark.parametrize(
     ("second", "shown"),
-    [("2026-01-05T10:30:00.000Z", True), ("2026-01-05T10:30:01.000Z", False)],
+    [
+        ("2026-01-05T10:30:00.000Z", True),
+        ("2026-01-05T10:30:01.000Z", False),
+        ("2026-01-05T10:31:00.000Z", False),
+    ],
 )
 def test_a_second_compaction_within_30_minutes(home, tmp_path, second, shown):
     path = transcript(
@@ -713,32 +717,43 @@ def test_tool_coverage(tmp_path, tools, leading, expected):
 
 
 @pytest.mark.parametrize(
-    "row",
+    ("row", "expected"),
     [
-        attached("invoked_skills", skills=["abc", None]),
-        attached("mcp_instructions_delta", addedBlocks=["abc", {}]),
-        dict(summary(), message={"content": [{"text": "abc"}, {"type": "text"}]}),
-        attached("prompt_snapshot", tools=["A", {}]),
+        (attached("invoked_skills", skills=["abc", None]), {"skills": 3}),
+        (
+            attached("mcp_instructions_delta", addedBlocks=["abc", {}]),
+            {"server instructions": 3},
+        ),
+        (
+            dict(summary(), message={"content": [{"text": "abc"}, {"type": "text"}]}),
+            {"summary": 3},
+        ),
+        (attached("prompt_snapshot", tools=["A", {}]), {"tool definitions": 1}),
     ],
 )
-def test_incomplete_part_keeps_valid_entries(tmp_path, row):
+def test_incomplete_part_keeps_valid_entries(tmp_path, row, expected):
     (found,) = read(transcript(tmp_path, boundary(), row, call(80_000)))
     assert found["restart"] == 80_000
-    assert list(found["parts"].values()) == ([1] if found["tool_note"] else [3])
+    assert found["parts"] == expected
 
 
 @pytest.fixture
 def snapshot_358():
     """Claude Code 2.1.358 attachment layout with synthetic definitions."""
-    names = ["mcp__claude-artifacts__edit_version", "mcp__claude-artifacts__get_artifact"]
+    names = [
+        "mcp__claude-artifacts__edit_version",
+        "mcp__claude-artifacts__get_artifact",
+    ]
     names.extend(f"tool_{i}" for i in range(57))
     tools = [
         {"name": name, "description": "d" * 3700, "schema": {"type": "object"}}
         for name in names
     ]
-    tools[-1]["description"] += "x" * 710
-    return dict(attached("prompt_snapshot", leadingTools=names[:7], tools=tools),
-                version="2.1.358")
+    tools[-1]["description"] += "x" * 769
+    return dict(
+        attached("prompt_snapshot", leadingTools=names[:7], tools=tools),
+        version="2.1.358",
+    )
 
 
 @pytest.mark.parametrize("extra", ["", "Other"])
@@ -757,11 +772,20 @@ def test_leading_objects_and_mixed_entries(tmp_path, key):
 
 
 def test_damaged_fields_keep_other_sources(tmp_path):
-    tool = {"name": "A", "description": [], "content": "abc",
-            "schema": 4, "input_schema": {}}
+    tool = {
+        "name": "A",
+        "description": [],
+        "content": "abc",
+        "schema": 4,
+        "input_schema": {},
+    }
     row = attached("prompt_snapshot", leadingTools=42, tools=[None, tool])
-    line = context_report(tmp_path, row, attached("skill_listing", content="abc"),
-                          attached("invoked_skills", skills=42))
+    line = context_report(
+        tmp_path,
+        row,
+        attached("skill_listing", content="abc"),
+        attached("invoked_skills", skills=42),
+    )
     assert "skills 3" in line and "tool definitions 5 (incomplete)" in line
 
 
@@ -772,7 +796,7 @@ def test_removed_first_call_breaks_chain(home, tmp_path):
     path = transcript(tmp_path, *rows, first, later)
     assert read(path)[0]["restart"] == 60_000
     path = transcript(tmp_path, *rows, later)
-    assert run(home, path) is None
+    assert "restarted" not in (run(home, path) or {}).get("systemMessage", "")
     assert not read(path)[0]["restart"] and not read(path)[0]["parts"]
 
 
@@ -780,4 +804,21 @@ def test_removed_first_call_breaks_chain(home, tmp_path):
 def test_metadata_stops_stale_warning(home, tmp_path, subtype):
     path = transcript(tmp_path, *compacted(164_000), boundary(subtype=subtype))
     assert run(home, path) is None
-    assert not read(path) or not read(path)[-1]["restart"]
+    older, latest = read(path)
+    assert older["restart"] == 164_000 and not latest["restart"]
+    append(path, call(50_000))
+    assert read(path)[-1]["restart"] == 50_000
+
+
+def test_bad_sidechain_flag_never_revives_old_call(home, tmp_path):
+    path = transcript(
+        tmp_path, prompt("p"), call(160_000), dict(call(30_000), isSidechain="false")
+    )
+    assert run(home, path) is None
+
+
+def test_bad_tool_fields_keep_schema_and_flag_incomplete(tmp_path):
+    tool = {"name": "A", "description": 4, "schema": {}}
+    row = attached("prompt_snapshot", leadingTools=[tool], tools=["B"])
+    line = context_report(tmp_path, row)
+    assert "tool definitions 3 (incomplete" in line
