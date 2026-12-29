@@ -467,7 +467,7 @@ def clean(text: object, limit: int = LIMIT, *, marks=False) -> str:
 
 # A status left while waiting for the question tool is not the owner's reply.
 PENDING_ANSWER = re.compile(
-    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?: s)?)?"
     r"(?: (?:answer|response|reply|decision|input))?"
     r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
     r"|unanswered"
@@ -505,24 +505,107 @@ def is_dash(c):
     }
 
 
-def has_answer(value, *, default, reason):
-    """Compare the choice without its formatting, keeping the original for display."""
-    text = clean(value, len(value)).casefold().replace("’", "'")
-    text = re.sub(r"""[*_`~"“”‘\[\](){}#]|(?<!\w)'|'(?!\w)|>(?=\s)""", " ", text)
-    text = "".join("-" if is_dash(c) else c for c in text)
-    choice = " ".join(text.strip(" .,!?:;…-").split())
-    if not any(
-        c.isalpha() or c.isdigit() or unicodedata.category(c) == "Sm" for c in choice
-    ):
-        return choice == "/"
-    if default:
-        if choice in ("pending", "unknown", "todo"):
-            return reason
-        if choice in UNDECIDED:
-            return False
-    elif choice in ("tbd", "todo", "to be decided", "to be determined"):
-        return False
-    return not PENDING_ANSWER.fullmatch(choice)
+TAG = re.compile(r"""</?[a-zA-Z][\w:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^'"><])*)?/?>""")
+
+
+def is_colon(ch):
+    return ch in "∶ː׃ꓽ" or "COLON" in unicodedata.name(ch, "").split()
+
+
+def word_line(text):
+    """Keep offsets in the normalized line so separators can still be inspected."""
+    chars = []
+    letter = False
+    for ch in text:
+        if letter and unicodedata.category(ch).startswith("M"):
+            chars.append(ch)
+            continue
+        letter = ch.isalpha() and not is_dash(ch) and not is_colon(ch)
+        chars.append(ch if letter or ch.isdigit() else " ")
+    return "".join(chars)
+
+
+UNDECIDED_WORDS = re.compile(
+    "(?:(?:"
+    + "|".join(
+        re.escape(" ".join(word_line(phrase).split()))
+        for phrase in sorted(UNDECIDED | {"pending", "unknown", "todo"})
+        if phrase != "<choice>"
+    )
+    + ")(?: |$))+"
+)
+
+
+def normalized_answer(value):
+    # Fractions are not digits, even when compatibility expansion contains digits.
+    text = "".join(
+        " " if unicodedata.category(c) == "No" and not c.isdigit() else c for c in value
+    )
+    text = TAG.sub("", unicodedata.normalize("NFKC", text))
+    return clean(text, len(text), marks=True)
+
+
+def question_answer(value):
+    """Return whether this is a default, whether it answers, and what to list."""
+    value = TAG.sub("", value)
+    # Ignore punctuation before the first word, including leading colons.
+    start = re.search(r"\S", word_line(value))
+    at = next(
+        (
+            i
+            for i in range(start.start() if start else 0, len(value))
+            if is_colon(value[i])
+        ),
+        len(value),
+    )
+    head = value[:at]
+    if word_line(normalized_answer(head)).strip().casefold() != "default":
+        text = normalized_answer(value)
+        reply = " ".join(word_line(text).casefold().split())
+        if not reply:
+            return False, symbol_choice(text), ""
+        answered = reply not in ("tbd", "todo", "to be decided", "to be determined")
+        return False, answered and not PENDING_ANSWER.fullmatch(reply), ""
+
+    shown = value[at + 1 :]
+    opening = re.match(r"[`*_~]+", head)
+    if opening:
+        shown = shown.removeprefix(opening[0])
+    shown = shown.strip()
+    text = normalized_answer(shown)
+    words = word_line(text)
+    # A filename such as because.py is a choice.
+    because = next(
+        (
+            m
+            for m in re.finditer(r"(?<!\S)because(?!\S)", words, re.I)
+            if not re.match(r"\.\w", text[m.end() :])
+        ),
+        None,
+    )
+    if not because or not words[because.end() :].strip():
+        shown += " (no reason given)"
+    end = because.start() if because else len(words)
+    choice = " ".join(words[:end].casefold().split())
+    if not choice:
+        return True, symbol_choice(text[:end]), shown
+    answered = not (
+        UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)
+    )
+    return True, answered, shown
+
+
+def symbol_choice(text):
+    """Operators and the root path can stand alone."""
+    return (
+        "/" in text
+        or any(
+            unicodedata.category(c) == "Sm" and not is_dash(c) and c not in "=|~>"
+            for c in text
+        )
+        or ">=" in text
+        or text.strip() in {"=", ">"}
+    )
 
 
 def show_path(rel) -> str:
