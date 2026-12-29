@@ -1,27 +1,69 @@
 """What an exported record may not hold: the places and names of one computer.
 
 An export can land in a public repository. Every text in it goes through
-`hide`: home folders, temporary and mounted folders, e-mail addresses, tokens,
-and the login and host name of the machine become short marks. No mark is
-longer than what it stands for, so a text stays within the length the judge
-loop reads back. `left` names what is still there; the export stops on it.
+`hide`: a line that holds a coded character is left out, whatever it says, so
+nothing here has to read codes. In the other lines home folders, temporary and
+mounted folders, e-mail addresses, tokens, and the login and host name of the
+machine become short marks. No mark is longer than what it stands for, so a
+text stays within the length the judge loop reads back. `left` names what is
+still there; the export stops on it.
 """
 
 from __future__ import annotations
 
 import contextlib
 import getpass
+import html.entities
 import json
 import os
 import re
 import socket
 import unicodedata
-from array import array
+from bisect import bisect_right
 from functools import lru_cache
 
 from ship_records import Refused
-from ship_scan import DECODE_LIMIT as DECODE_LIMIT
-from ship_scan import MARKER, Odd, chart_for, projection
+
+
+def tree(words):
+    """One pattern for all the words, the longest first, with shared starts."""
+    heads = {}
+    for word in words:
+        if word:
+            heads.setdefault(word[0], set()).add(word[1:])
+    if not heads:
+        return ""
+    body = "|".join(head + tree(rest) for head, rest in sorted(heads.items()))
+    return f"(?:{body})" + "?" * ("" in words)
+
+
+H = "[0-9a-fA-F]"
+ENTITY = tree({name.rstrip(";") for name in html.entities.html5})
+# One character written as a code. Each form runs on to the end of its code, so
+# that `split_codes` sees one that goes on after a line break.
+CODED = re.compile(
+    rf"(?<!\\)\\+(?:[xX]{H}{{1,2}}|u{H}{{1,4}}|U{H}{{1,8}}"
+    r"|[xXuUNo]\{(?:[^{}]*\})?"
+    # Octal, and CSS with its zeros in front.
+    rf"|(?:0{{2,4}}{H}{{1,2}}|[0-9]{H})[0-9]{{0,3}})"
+    r"|`u\{(?:[^{}]*\})?"
+    rf"|%(?:{H}{{2}}|u{H}{{4}})"
+    rf"|&(?:#(?:[0-9]+|[xX]0*{H}{{1,2}}(?:{H}*(?=;)|[0-9]*))|{ENTITY});?"
+    # The bytes of one UTF-8 character, each read as a character of its own.
+    r"|[\xc2-\xdf][\x80-\xbf]"
+    r"|(?:\xe0[\xa0-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]|\xed[\x80-\x9f])[\x80-\xbf]"
+    r"|(?:\xf0[\x90-\xbf]|[\xf1-\xf3][\x80-\xbf]|\xf4[\x80-\x8f])[\x80-\xbf]{2}"
+)
+CODE_START = re.compile(r"[\\%&`\xc2-\xf4]")
+BREAK = re.compile(r"(\r\n|\r|\n)")
+MAX_PLACES = 100  # named in one line of the report
+MARKS = 256  # combining marks in a row: no word has more, and they are slow to compose
+# \n, \t or \w: the letter sticks to what follows it.
+SHORT = re.compile(r"(?<!\\)\\+[A-Za-z0-9]")
+# Every hyphen and dash that can stand for "-" in a name.
+HYPHENS = dict.fromkeys(
+    [*range(0x2010, 0x2016), 0x2212, 0xFE58, 0xFE63, 0xFF0D], ord("-")
+)
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
@@ -61,8 +103,11 @@ LOCAL = (
     "run/user",
 )
 LOCAL_NAMES = "|".join(name.replace("/", r"[\\/]+") for name in LOCAL)
-LOCAL_START = re.compile(r"(?<![\\/][\\/])(?<![A-Za-z0-9_.~-])")
-LOCAL_TAIL = re.compile(PART + REST)
+# The same before a path only, so that \U in C:\Users stays.
+SHORT_BEFORE_PATH = re.compile(
+    r"(?<!\\)\\+[A-Za-z0-9](?=[A-Za-z]:[\\/]"
+    rf"|[\\/]+(?:home|Users|root|wsl[$.]|private|{LOCAL_NAMES}))"
+)
 PLACE = re.compile(
     rf"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.~-].)[\\/]*(?:private[\\/]+)?"
     rf"(?:{LOCAL_NAMES})[\\/]+{PART}{REST}"
@@ -129,89 +174,66 @@ COMMON = frozenset(
 
 
 def spelling(value):
-    """Match literal, shell-escaped and quoted names on either platform."""
+    """Match a name with quotes and backslashes in it, on either platform."""
     parts = []
-    for char in value:
+    for i, char in enumerate(value):
         if char in "/\\":
             parts.append(r"[\\/]+")
         elif char == "'":
             parts.append(r"""(?:'"'"'|'\\''|\\*')""")
-        elif not char.isalnum():
-            parts.append(r"\\*" + re.escape(char))
-        else:
+        elif char.isalnum() and (not i or value[i - 1] in "/\\"):
             parts.append(char)
+        else:
+            parts.append(r"\\*" + re.escape(char))
     return "".join(parts)
 
 
-# The escaped-boundary export took 37 steps per character to mask
-# including the retry. Allow 48 for hiding and another 48 for verification.
-STEPS_PER_CHAR = 96
-WORK_LIMIT = 128 * 1024 * 1024
-
-
-class Source:
-    """Map offsets lazily, using the same edges that built the view."""
-
-    def __init__(self, text, outer, chart=None, charge=None):
-        self.charge = charge
-        self.text, self.outer, self.chart = text, outer, chart
-        self.starts, self.ends = array("I"), array("I")
-
-    def __getitem__(self, index):
-        if self.charge:
-            self.charge(1)
-        if not self.starts:
-            self.charge(2 * len(self.text) + len(self.chart))
-            end = 0
-            for pos in reversed(self.chart):
-                if pos < end:
-                    continue
-                self.starts.extend(range(end, pos))
-                self.ends.extend(range(end + 1, pos + 1))
-                word, width, _ = max(self.chart[pos], key=lambda edge: edge[1])
-                end = pos + width
-                self.starts.extend([pos] * len(word))
-                self.ends.extend([end] * len(word))
-            self.starts.extend(range(end, len(self.text)))
-            self.ends.extend(range(end + 1, len(self.text) + 1))
-        a, b = self.starts[index], self.ends[index]
-        if self.outer is None:
-            return a, b
-        return self.outer[a][0], self.outer[b - 1][1]
-
-
-# CSI (including SGR colours), terminal strings and two-byte ESC commands.
-TERMINAL = re.compile(r"[\x1b\x90\x98\x9b\x9d-\x9f]")
-CONTROL = re.compile(
-    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
-    r"|(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
+# CSI (including SGR colours), terminal strings and two-byte ESC commands. The
+# ESC of a CSI can also be written ^[, \e or \E.
+SEEN_THROUGH = re.compile(
+    r"(?:(?:\x1b|\^\[|\\[eE])\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x90\x98\x9c-\x9f]*(?:\x07|\x1b\\|\x9c)"
     r"|\x1b[ -/]*[@-Z\\-_]"
+    r"""|(?<!\\)\\+([/"'])"""
 )
 
 
 COLOUR = re.compile(r"\[[0-?]*[ -/]*[A-Za-z]")
-SPACE = re.compile(r"\s+")
-NONSTANDARD = re.compile(r"  |[^\S ]")
+SPACE = re.compile(r"\s{2,}|[^\S ]")
 
 
-def rewrite(text, spans, edits, charge):
-    """Apply ordered replacements. A composed letter covers its whole source."""
-    parts, end = [], 0
-    source = Source(text, spans, charge=charge)
+def rewrite(text, layers, edits):
+    """Apply ordered replacements. Each layer says where its text was edited,
+    so that `place` finds a piece of the last text in the first one."""
+    parts, end, size = [], 0, 0
+    at, edited = [], []
     for start, stop, word in edits:
-        if not parts and charge:
-            charge(2 * len(text))
         parts.extend((text[end:start], word))
-        source.starts.extend(range(end, start))
-        source.ends.extend(range(end + 1, start + 1))
-        source.starts.extend([start] * len(word))
-        source.ends.extend([stop] * len(word))
+        size += start - end
+        at.append(size)
+        edited.append((start, stop, len(word)))
+        size += len(word)
         end = stop
     if not parts:
-        return text, spans
-    source.starts.extend(range(end, len(text)))
-    source.ends.extend(range(end + 1, len(text) + 1))
-    return "".join(parts) + text[end:], source
+        return text, layers
+    return "".join(parts) + text[end:], (*layers, (at, edited))
+
+
+def source(at, edited, index):
+    """Start and end of one character before the edits of a layer; a composed
+    letter covers all of its own."""
+    k = bisect_right(at, index) - 1
+    if k < 0:
+        return index, index + 1
+    start, stop, size = edited[k]
+    past = index - at[k] - size
+    return (start, stop) if past < 0 else (stop + past, stop + past + 1)
+
+
+def place(layers, start, stop):
+    for layer in reversed(layers):
+        start, stop = source(*layer, start)[0], source(*layer, stop - 1)[1]
+    return start, stop
 
 
 def compositions(text):
@@ -232,99 +254,68 @@ def compositions(text):
     yield start, len(text), unicodedata.normalize("NFC", text[start:])
 
 
-def visible(text, spans, charge):
-    if TERMINAL.search(text):
-        text, spans = rewrite(
-            text,
-            spans,
-            ((m.start(), m.end(), "") for m in CONTROL.finditer(text)),
-            charge,
-        )
-    return text, spans
+def visible(text):
+    """The text a reader sees: no colour codes, and \\/ or \\" without its \\."""
+    if not SEEN_THROUGH.search(text):
+        return text, ()
+    edits = ((m.start(), m.end(), m[1] or "") for m in SEEN_THROUGH.finditer(text))
+    return rewrite(text, (), edits)
 
 
-def comparable(text, spans=None, plus=False, charge=None):
-    """The same canonical spelling for machine identifiers and decoded views."""
-    text, spans = visible(text, spans, charge)
+def comparable(text, layers=(), plus=False, spaced=True):
+    """The same canonical spelling for machine identifiers and texts."""
     if not text.isascii():
-        text, spans = rewrite(
-            text,
-            spans,
-            (
-                (i, i + 1, "")
-                for i, c in enumerate(text)
-                if unicodedata.category(c) == "Cf"
-            ),
-            charge,
-        )
+        text = text.translate(HYPHENS)
+        formats = {c for c in set(text) if unicodedata.category(c) == "Cf"}
+        if formats:
+            edits = ((i, i + 1, "") for i, c in enumerate(text) if c in formats)
+            text, layers = rewrite(text, layers, edits)
         if not unicodedata.is_normalized("NFC", text):
-            text, spans = rewrite(text, spans, compositions(text), charge)
+            text, layers = rewrite(text, layers, compositions(text))
     if plus:
         text = text.replace("+", " ")
-    if NONSTANDARD.search(text):
-        text, spans = rewrite(
-            text,
-            spans,
-            ((m.start(), m.end(), " ") for m in SPACE.finditer(text)),
-            charge,
-        )
-    return text, spans
+    if not spaced:
+        return text, layers
+    return rewrite(
+        text, layers, ((m.start(), m.end(), " ") for m in SPACE.finditer(text))
+    )
 
 
-class CanonicalSource:
-    """Defer mapping control removals and NFC groups until a match."""
-
-    def __init__(self, text, outer, plus, charge):
-        self.text, self.outer, self.plus, self.charge = text, outer, plus, charge
-        self.mapping = None
-
-    def __getitem__(self, index):
-        if self.mapping is None:
-            if self.plus is None:
-                _, self.mapping = visible(self.text, self.outer, self.charge)
-            else:
-                _, self.mapping = comparable(
-                    self.text, self.outer, self.plus, self.charge
-                )
-        if self.mapping is None:
-            return index, index + 1
-        return self.mapping[index]
+def blanked(text):
+    """The text as it is, and with its short escapes as spaces of equal length."""
+    found = [text]
+    if "\\" in text:
+        for pattern in (SHORT, SHORT_BEFORE_PATH):
+            found.append(pattern.sub(lambda m: " " * len(m[0]), text))
+    return dict.fromkeys(found)
 
 
-def decoded(views, plus, possible, charge):
-    """Keep literal checks as well as the visible, canonical reading."""
-    for view, spans in views:
-        yield view, spans, False
-        shown = view
-        if TERMINAL.search(view):
-            shown, n = CONTROL.subn("", view)
-            charge(n)
-            if n:
-                spans = CanonicalSource(view, spans, None, charge)
-                yield shown, spans, False
-        # Folding line breaks is safe for exact identifiers only.
-        if not possible(shown):
-            continue
-        clean = shown
-        if TERMINAL.search(clean):
-            clean, n = CONTROL.subn("", clean)
-            charge(n)
-        if not clean.isascii():
-            formats = {
-                ord(c): None for c in set(clean) if unicodedata.category(c) == "Cf"
-            }
-            if formats:
-                charge(len(clean))
-                clean = clean.translate(formats)
-            charge(len(clean))
-            clean = unicodedata.normalize("NFC", clean)
-        if plus:
-            clean = clean.replace("+", " ")
-        if NONSTANDARD.search(clean):
-            clean, n = SPACE.subn(" ", clean)
-            charge(n)
-        if clean != shown:
-            yield clean, CanonicalSource(shown, spans, plus, charge), True
+def split_codes(text):
+    """(the lines, the line breaks, {index: reason} of the lines not to send)."""
+    parts = BREAK.split(text)
+    lines, bad = parts[::2], {}
+    if not CODE_START.search(text) and text.isascii():
+        return lines, parts[1::2], bad
+    before = ""
+    for i, line in enumerate(lines):
+        if CODED.search(line):
+            bad[i] = "a coded character"
+        elif not line.isascii():
+            run = 0
+            for char in line:
+                run = run + 1 if unicodedata.combining(char) else 0
+                if run > MARKS:
+                    bad[i] = "too many combining marks"
+                    break
+        if line and CODE_START.search(before):
+            at = len(before)
+            for m in CODED.finditer(before + line):
+                if m.end() > at:
+                    if m.start() < at:
+                        bad[i - 1] = bad[i] = "a coded character"
+                    break
+        before = line
+    return lines, parts[1::2], bad
 
 
 def dashed(name):
@@ -387,11 +378,7 @@ class Hider:
         for login in logins:
             paths.update(("/home/" + login, "/Users/" + login))
         self.plus = any(" " in p for p in paths)
-        self.work = 0
-        self.limit = WORK_LIMIT
-        self.reserved = None
-        self.verified = set()
-        self.withheld = []
+        self.withheld = []  # (field, line, reason) of each line not sent
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -424,6 +411,7 @@ class Hider:
 
         self.paths = paths
         self.variants = variants | paths
+        self.spaced = any(SPACE.search(n) or " " in n for n in self.variants)
         # Every spelling keeps its longest ASCII alphanumeric run intact.
         # A non-ASCII view may still compose or case-fold into a match.
         self.required = {
@@ -443,298 +431,67 @@ class Hider:
                 text = text.translate(formats)
             lower = unicodedata.normalize("NFD", text.replace("İ", "i").lower())
             lower = lower.replace("ı", "i").replace("ſ", "s")
+        lower = lower.replace("\\", "")
         return any(word in lower for word in self.required)
 
     def hide(self, text, names=True, field="text"):
-        """Only edits that can expose another match need a stability check."""
-        self.limit = self.work + len(text) * (STEPS_PER_CHAR // 2)
-        try:
-            for _ in range(4):
-                start = self.work
-                before = text
-                text, retry = self.once(text, names, field)
-                if text == before or not retry:
-                    if self.reserved is not None:
-                        cost = len(text) if text in self.verified else self.work - start
-                        self.limit = WORK_LIMIT
-                        self.require(cost)
-                        self.reserved += cost
-                    return text
-            return self.withhold(field, text, 1, "unstable masking")
-        except Odd as exc:
-            return self.withhold(
-                field,
-                text,
-                text.count("\n", 0, min(len(text), exc.pos)) + 1,
-                exc.reason,
-            )
+        """`text` without its coded lines, and with a mark for each private one."""
+        lines, breaks, bad = split_codes(text)
+        if bad:
+            for i, reason in sorted(bad.items()):
+                self.withheld.append((field, i + 1, reason))
+                lines[i] = withheld(lines[i])
+            text = "".join(a + b for a, b in zip(lines, [*breaks, ""], strict=True))
+        # One mark can expose another match.
+        for _ in range(4):
+            before = text
+            text = self.once(text, names)
+            if text == before:
+                return text
+        self.withheld.extend(
+            (field, i, "unstable masking") for i in range(1, len(lines) + 1)
+        )
+        return withheld(text)
 
-    def withhold(self, field, text, line, reason):
-        self.withheld.append(field)
-        print(f"{field} line {line}: {reason}")
-        return "[withheld]" if len(text) >= 10 else "***"[: len(text)]
-
-    def once(self, text, names, field):
-        original = text
+    def once(self, text, names):
         text = FILE_URL.sub("", text)
         for root in self.roots:
-            text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        retry = text != original
-        text, chart = self.prepare(text, field)
-        matches = sorted(
-            self.scan(text, names, chart=chart), key=lambda x: (x[0], -x[1])
-        )
-        if not matches:
-            # The exact immutable string passed all of left's checks.
-            # Never cache partial scans, keys or a pre-edit spelling.
-            if names and self.reserved is not None:
-                self.verified.add(text)
-            return text, retry
+            whole = r"\\?/" * root.startswith("/") + spelling(root.lstrip("/"))
+            text = re.sub(rf"{whole}(?:\\*/(?=\S)|(?![\w.-]))", "./", text)
+        matches = sorted(self.scan(text, names), key=lambda x: (x[0], -x[1]))
         out, end = [], 0
         for start, stop, mark, _ in matches:
             if start >= end:
                 out.extend((text[end:start], mark[: stop - start]))
             end = max(stop, end)
-        return "".join(out) + text[end:], True
+        return "".join(out) + text[end:]
 
-    @contextlib.contextmanager
-    def reserve_verification(self):
-        """Reserve comparison or rescan costs before fixing manifest sizes."""
-        self.verified.clear()
-        self.reserved = 0
-        try:
-            yield
-        finally:
-            self.reserved = None
-
-    def require(self, size):
-        remaining = min(self.limit, WORK_LIMIT - (self.reserved or 0)) - self.work
-        if size > remaining:
-            raise Odd(remaining, "work limit reached")
-
-    def charge(self, size):
-        self.require(size)
-        self.work += size
-
-    def prepare(self, text, field):
-        """Drop unknown lines before matching. An unknown can spell a
-        whole identifier. Rebase surviving offsets without reparsing.
-        """
-        bad = {}
-
-        def odd(i, reason):
-            if field is None:
-                raise Odd(i, reason)
-            start = text.rfind("\n", 0, i) + 1
-            end = text.find("\n", i)
-            bad[start] = (len(text) if end < 0 else end, reason)
-            return start
-
-        self.charge(len(text))
-        chart = chart_for(text, self.charge, odd)
-        if not bad:
-            return text, chart
-        self.charge(len(chart) + len(bad))
-        line = 1
-        last = removed = 0
-        parts = []
-        kept = []
-        positions = iter(reversed(chart))
-        pos = next(positions, None)
-        for start, (end, reason) in sorted(bad.items()):
-            while pos is not None and pos < end:
-                if pos < start:
-                    kept.append((pos - removed, chart[pos]))
-                pos = next(positions, None)
-            line += text.count("\n", last, start)
-            mark = self.withhold(field, text[start:end], line, reason)
-            parts.extend((text[last:start], mark))
-            removed += end - start - len(mark)
-            last = end
-        while pos is not None:
-            kept.append((pos - removed, chart[pos]))
-            pos = next(positions, None)
-        return "".join(parts) + text[last:], dict(reversed(kept))
-
-    def scan(self, text, names=True, verify=False, chart=None):
-        try:
-            if chart is None:
-                self.limit = self.work + len(text) * (STEPS_PER_CHAR // 2)
-                if verify and text in self.verified:
-                    self.charge(len(text))
-                    return
-                text, chart = self.prepare(text, None)
-            views = [(text, None)]
-            if chart:
-                self.charge(len(chart) + sum(map(len, chart.values())))
-                views.append(
-                    (projection(text, chart), Source(text, None, chart, self.charge))
-                )
-            yield from self.inspect(views, names, verify)
-            if chart:
-                yield from self.local_names(text, chart, names)
-        except Odd as exc:
-            if not verify:
-                raise
-            yield 0, len(text), "***", exc.reason
-
-    def local_names(self, text, chart, names):
-        """Intersect the source graph with the identifier language.
-
-        Equal states at the same offset need only the earliest start.
-        A raw edge can always be taken, even inside another escape.
-        """
-        self.charge(len(chart) + sum(map(len, chart.values())))
-        letters = set(text.lower())
-        symbols = {word for edges in chart.values() for word, _, _ in edges}
-        for word in symbols:
-            letters.update(word.lower())
-        letters.update(unicodedata.normalize("NFD", "".join(letters)))
-
-        def fold(word):
-            return unicodedata.normalize("NFD", word.lower()).replace("\\", "/")
-
-        # Intern shared prefixes, including the leading path separator.
-        # The node number is the matcher state, independent of how the
-        # prefix was spelled in the source.
-        initial = {}
-        nodes = [initial]
-        final = {}
-
-        def include(name, mark):
-            value = fold(name)
-            if not letters.issuperset(c for c in value if c.isalnum()):
-                return
-            node = 0
-            for char in value:
-                if char not in nodes[node]:
-                    nodes[node][char] = len(nodes)
-                    nodes.append({})
-                node = nodes[node][char]
-            final[node] = mark
-
-        for name in self.variants:
-            if name in self.paths:
-                include(name, "~")
-            elif names:
-                include(name, "***")
-        for root in self.roots:
-            include(root.rstrip("/\\") + "/", "./")
-        for name in LOCAL:
-            for prefix in ("/", "/private/"):
-                include(prefix + name + "/", "[path]")
-        if not initial:
-            return
-        first = {word for word in symbols if fold(word)[0] in initial}
-        boundaries = {hit.end() for hit in COLOUR.finditer(text)}
-        starts = set()
-        for i, edges in chart.items():
-            for word, width, _ in edges:
-                end = i + width
-                if not word[-1].isalnum():
-                    boundaries.add(end)
-                if word in first:
-                    starts.add(i)
-        # For a raw separator the following edge must be able to
-        # start the next symbol. A marker can supply any such symbol.
-        heads = set(initial)
-        patterns = [r"[^\x00-\x7f]"] if not text.isascii() else []
-        if "/" in heads:
-            heads.remove("/")
-            tails = nodes[initial["/"]]
-            guard = ""
-            if initial["/"] not in final and all(t.isalnum() for t in tails):
-                second = re.escape("".join(tails))
-                guard = rf"(?=[{second}]|[^\x00-\x7f]|{MARKER.pattern})"
-            patterns.append(r"[\\/]" + guard)
-        if heads:
-            patterns.append("[" + re.escape("".join(heads)) + "]")
-        candidates = re.compile("|".join(patterns), re.I)
-        starts.update(m.start() for m in candidates.finditer(text))
-        self.charge(len(starts) + len(boundaries))
-        seen = set()
-        steps = 0
-        for start in sorted(starts):
-            boundary = not start or not text[start - 1].isalnum() or start in boundaries
-            pending = [(start, 0)]
-            while pending:
-                i, node = pending.pop()
-                steps += 1
-                if steps >= 128:
-                    self.charge(steps)
-                    steps = 0
-                if i >= len(text) or (i, node, boundary) in seen:
-                    continue
-                seen.add((i, node, boundary))
-                for word, width, _ in ((text[i], 1, 0), *chart.get(i, ())):
-                    end = i + width
-                    value = fold(word)
-                    if word.isspace() or (word == "+" and self.plus):
-                        value = " "
-                    if node and (
-                        unicodedata.category(word[0]) == "Cf"
-                        or (
-                            value == " "
-                            and " " not in nodes[node]
-                            and text[i - 1].isspace()
-                        )
-                    ):
-                        pending.append((end, node))
-                    dest = node
-                    for char in value:
-                        steps += 1
-                        dest = nodes[dest].get(char)
-                        if dest is None:
-                            break
-                    if dest is None:
-                        continue
-                    if nodes[dest]:
-                        pending.append((end, dest))
-                    mark = final.get(dest)
-                    if mark is None or (mark == "***" and not boundary):
-                        continue
-                    # left() may stop at the very first yield.
-                    self.charge(steps)
-                    steps = 0
-                    if mark == "[path]":
-                        if LOCAL_START.match(text, start):
-                            tail = LOCAL_TAIL.match(text, end)
-                            if tail:
-                                self.charge(tail.end() - end)
-                                yield start, tail.end(), mark, "a local folder"
-                    elif mark == "./":
-                        yield start, end, mark, "a local folder"
-                    elif (
-                        end == len(text)
-                        or not text[end].isalnum()
-                        or any(not w[0].isalnum() for w, _, _ in chart.get(end, ()))
-                    ):
-                        a = start
-                        if (
-                            mark == "***"
-                            and a
-                            and text[a - 1] == "\\"
-                            and a - 1 in chart
-                        ):
-                            a -= 1
-                        yield a, end, mark, "a private name"
-
-        self.charge(steps)
-
-    def inspect(self, views, names, verify):
+    def scan(self, text, names=True):
+        """(start, end, mark, what) of each private piece, in any view of it."""
         possible = lru_cache(maxsize=4)(self.possible)
-        for view, spans, exact in decoded(views, self.plus, possible, self.charge):
-            self.charge(len(view))
-            matches = (
-                self.identifiers(view, names, possible)
-                if exact
-                else self.matches(view, names, possible)
-            )
-            for start, stop, mark, what in matches:
-                self.charge(1)
-                if spans is not None and not verify:
-                    start, stop = spans[start][0], spans[stop - 1][1]
-                yield start, stop, mark, what
+        for shown, layers in dict([(text, ()), visible(text)]).items():
+            for view in blanked(shown):
+                view = self.hyphens(view)
+                for start, stop, mark, what in self.matches(view, names, possible):
+                    yield *place(layers, start, stop), mark, what
+                # Folding line breaks is safe for exact identifiers only.
+                if not possible(view):
+                    continue
+                clean, below = comparable(view, layers, self.plus, self.spaced)
+                if clean != view:
+                    for start, stop, mark, what in self.identifiers(
+                        clean, names, possible
+                    ):
+                        yield *place(below, start, stop), mark, what
+
+    def hyphens(self, text):
+        """A known name with other hyphens becomes the plain one; the rest stays."""
+        plain = text if text.isascii() else text.translate(HYPHENS)
+        if plain == text:
+            return text
+        for pattern in (self.login, self.home):
+            text = "".join(edit(text, plain, pattern))
+        return text
 
     def matches(self, view, names, possible):
         for what, pattern, mark in CREDENTIALS + FOLDERS:
@@ -789,13 +546,54 @@ class Hider:
             for i, (key, item) in enumerate(value.items()):
                 label = f"{path}.key[{i}]"
                 hidden = self.walk(key, fixed, False, label)
-                if hidden in result or (self.withheld and self.withheld[-1] == label):
+                if hidden in result or label in (w[0] for w in self.withheld[-1:]):
                     raise Refused(f"{label} cannot be preserved")
                 result[hidden] = self.walk(
                     item, fixed, names, f"{path}.{field_name(key, i)}"
                 )
             return result
         return value
+
+
+def withheld(text):
+    return "[withheld]" if len(text) >= 10 else "***"[: len(text)]
+
+
+def report(lines, names):
+    """One line for each file of `names` with what was withheld from it."""
+    for name in names:
+        fields, count = {}, 0
+        for field, line, reason in lines:
+            if field == name or field.startswith((name + ".", name + "[")):
+                where = fields.setdefault(reason, {}).setdefault(field, [])
+                if where and where[-1][1] == line - 1:
+                    where[-1][1] = line
+                else:
+                    where.append([line, line])
+                count += 1
+        if not count:
+            continue
+        said = []
+        for reason, found in fields.items():
+            places = [
+                f"{field[len(name) :].lstrip('.')} "
+                f"{f'line {a}' if a == b else f'lines {a}-{b}'}".strip()
+                for field, where in found.items()
+                for a, b in where
+            ]
+            more = len(places) - MAX_PLACES
+            tail = f" and {more} more places" if more > 0 else ""
+            said.append(f"{reason} in {', '.join(places[:MAX_PLACES])}{tail}")
+        noun = "line" if count == 1 else "lines"
+        yield f"Withheld from {name}: {count} {noun}, {'; '.join(said)}"
+
+
+def edit(text, plain, pattern):
+    end = 0
+    for m in pattern.finditer(plain):
+        yield text[end : m.start()] + m[0]
+        end = m.end()
+    yield text[end:]
 
 
 def field_name(key, i):
@@ -840,6 +638,8 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        for _, _, _, what in hider.scan(one, verify=True):
+        for what in split_codes(one)[2].values():
+            return f"{what} in {path}"
+        for _, _, _, what in hider.scan(one):
             return f"{what} in {path}"
     return ""

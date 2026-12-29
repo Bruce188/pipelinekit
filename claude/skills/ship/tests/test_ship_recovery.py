@@ -84,7 +84,7 @@ def test_private_variants(name, text):
     hidden = hider.hide(text)
     assert "quux" not in hidden
     if text.startswith("prefix"):
-        assert hidden == "prefix%20***%20suffix"
+        assert hidden == "[withheld]"
     assert ship_private.left("note", text.encode(), hider=hider)
     assert not ship_private.left("note", hidden.encode(), hider=hider)
 
