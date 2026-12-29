@@ -3,6 +3,7 @@ reader in transcript.py behind it. Every transcript here is made up."""
 
 import json
 import re
+import runpy
 import shutil
 import sys
 import time
@@ -822,3 +823,45 @@ def test_bad_tool_fields_keep_schema_and_flag_incomplete(tmp_path):
     row = attached("prompt_snapshot", leadingTools=[tool], tools=["B"])
     line = context_report(tmp_path, row)
     assert "tool definitions 3 (incomplete" in line
+
+
+@pytest.mark.parametrize("width", [300, 4096])
+def test_large_session_skips_irrelevant_history(home, tmp_path, monkeypatch, width):
+    filler = dict(call(40_000), padding="x" * (width - 200))
+    path = transcript(
+        tmp_path,
+        prompt("start"),
+        call(20_000),
+        *([filler] * (8 * reader.CHUNK // width)),
+        prompt("last"),
+        call(150_000),
+    )
+    processed = 0
+    original = reader.lines
+
+    def counted(*args, **kwargs):
+        nonlocal processed
+        for n, line in original(*args, **kwargs):
+            processed += len(line)
+            yield n, line
+
+    monkeypatch.setattr(reader, "lines", counted)
+    hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
+    assert hook["scan"](path, float("inf")) == (20_000, "last", set())
+    assert processed < path.stat().st_size // 2
+    assert "150k" in run(home, path)["systemMessage"]
+
+
+def test_scan_keeps_line_numbers_and_launches_across_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(reader, "CHUNK", 64)
+    monkeypatch.setattr(reader, "LINE_CAP", 1024)
+    hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
+    path = transcript(
+        tmp_path,
+        call(20_000),
+        call(30_000),
+        prompt("oversized", "x" * 3000),
+        prompt(None),
+        call(150_000, background("job")),
+    )
+    assert hook["scan"](path, float("inf")) == (20_000, "3", {"job"})

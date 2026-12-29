@@ -33,6 +33,7 @@ transcript.py, next to this file, reads the transcript.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
@@ -61,6 +62,7 @@ STALE_HOURS = 6  # a background task with no notification after this is over
 KEEP_DAYS = 30  # state files older than this are removed
 LAUNCHED = ("Async agent launched", "Command running in background")
 LATER = " Ask Claude for a hand-off to move to a fresh session."
+SCAN_MARKER = re.compile(rb'"(?:user|queued_command|run_in_background)"')
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 MOVE = (
@@ -192,6 +194,30 @@ def result_text(block):
     return content.lstrip()[:100] if isinstance(content, str) else ""
 
 
+def scan_lines(fh, end, seen):
+    """Skip blocks without possible prompts, launches or notifications.
+    Keep whole rows together and preserve line numbers for prompts without ids.
+    """
+    base = 0
+    while True:
+        transcript.in_time(end)
+        data = fh.read(transcript.CHUNK)
+        if not data:
+            return
+        if not data.endswith(b"\n"):
+            data += fh.readline(transcript.LINE_CAP)
+            # If the last row exceeds the cap, lines skips its prefix. Discard
+            # the rest here so the next block still starts on a row boundary.
+            tail = data
+            while tail and not tail.endswith(b"\n"):
+                transcript.in_time(end)
+                tail = fh.readline(transcript.LINE_CAP)
+        if not seen["first"] or SCAN_MARKER.search(data):
+            for n, line in lines(io.BytesIO(data), end):
+                yield base + n, line
+        base += data.count(b"\n") + (not data.endswith(b"\n"))
+
+
 def scan(path, end):
     """(first call's tokens, id of the last prompt, background
     tasks still running); None when the transcript is too long to scan in
@@ -202,7 +228,7 @@ def scan(path, end):
     started, failed, done = {}, set(), set()
     with open(path, "rb") as fh:
         try:
-            read_lines(lines(fh, end), seen, started, failed, done)
+            read_lines(scan_lines(fh, end, seen), seen, started, failed, done)
         except TimeoutError:
             return None
     since = time.time() - STALE_HOURS * 3600
