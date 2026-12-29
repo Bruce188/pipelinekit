@@ -776,3 +776,12 @@ def test_export_grep_codes(two):
     two.export()
     notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
     assert notes.splitlines() == [v.replace("zorbel.vim", "***") for v in lines]
+
+
+def test_export_mixed_utf8(two):
+    two.cloud.env["LOGNAME"] = "zoëbel"
+    lines = [r"zo\0303\0253bel", r"zo\u00c3\u00abbel", "zo&#195;&#171;bel", "zoÃ«bel"]
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
+    assert notes.splitlines() == ["***" for v in lines]

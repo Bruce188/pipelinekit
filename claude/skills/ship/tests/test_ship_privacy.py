@@ -229,3 +229,10 @@ def test_ordinary_notes():
 )
 def test_grep_codes(value):
     check(value, value.replace("zorbel.vim", "***"), "zorbel.vim")
+
+
+@pytest.mark.parametrize(
+    "value", [r"zo\0303\0253bel", r"zo\u00c3\u00abbel", "zo&#195;&#171;bel", "zoÃ«bel"]
+)
+def test_mixed_utf8(value):
+    check(value, "***", "zoëbel")

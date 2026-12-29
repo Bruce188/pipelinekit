@@ -156,7 +156,7 @@ ESCAPE = re.compile(
     rf"(?P<utf8>{LEAD}{CONT}{{1,3}})"
     r"|%(?P<percent>[a-fA-F0-9]{2})"
     r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
-    r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>[0-7]{1,3})"
+    r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>0[0-7]{3}|[0-7]{1,3})"
     r"""|(?P<short>[\\/"'nrtbfvaeE]))"""
     r"|(?P<caret>\^\[)"
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
@@ -421,9 +421,28 @@ def comparable(text, spans=None, plus=False):
     return text, spans
 
 
+UTF8 = re.compile(
+    r"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
+)
+
+
+def joined_bytes(text):
+    """Byte spellings can differ even within one character."""
+    for hit in UTF8.finditer(text):
+        with contextlib.suppress(UnicodeDecodeError):
+            yield hit.start(), hit.end(), hit[0].encode("latin1").decode("utf8")
+
+
+def byte_views(views):
+    for text, spans in views:
+        yield text, spans
+        if text and not text.isascii() and UTF8.search(text):
+            yield rewrite(text, spans, joined_bytes(text))
+
+
 def decoded(views, plus):
     """Keep literal checks as well as the visible, canonical reading."""
-    for view, spans in views:
+    for view, spans in byte_views(views):
         yield view, spans, False
         if view is None:
             continue
