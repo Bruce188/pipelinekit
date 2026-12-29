@@ -530,3 +530,33 @@ def test_unreadable_plan_does_not_block_status_or_save(sb):
     assert sb.run("status").code == 0
     assert sb.save("general", 10, "plan", "p1").code == 0
     assert sb.run("round").code == 2
+
+
+def test_hidden_branch_elsewhere_in_abandon(sb):
+    sb.git("checkout", "-qb", "fix/é-ß/x")
+    sb.start_build()
+    name = sb.loopdir().parent.name
+    sb.git("checkout", "-qb", "fix/ø")
+    run = sb.run("abandon", "--kind", "build", "--name", name, "--note", "stop")
+    assert run.code == 3, run
+    assert "another branch: not pushed" in run.lines
+
+
+def test_pending_on_other_hidden_checkout(sb):
+    sb.git("checkout", "-qb", "fix/é-ß/x")
+    sb.start_build()
+    name = sb.loopdir().parent.name
+    assert sb.run("brief").code == 0
+    sb.git("checkout", "-qb", "fix/ø")
+    sb.change("app.py", 5)
+    run = sb.run("status", "--kind", "build", "--name", name)
+    assert "this branch moved" not in run.out
+    assert f"docs/loops/{name}/build/state.json" in run.last
+
+
+def test_hidden_release_branch_stays_hidden(sb):
+    branch = "release/é-ß/x"
+    sb.git("checkout", "-qb", branch)
+    run = sb.start_build()
+    assert branch not in run.out
+    assert branch not in sb.run("brief").out

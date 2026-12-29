@@ -436,6 +436,11 @@ def show_branch(name, other="another branch", *, prefix="") -> str:
     return prefix + name if PLAIN_BRANCH.fullmatch(name or "") else other
 
 
+def show_relative_branch(name, checkout, *, prefix=""):
+    other = "this branch" if name == checkout else "another branch"
+    return show_branch(name, other, prefix=prefix)
+
+
 def show_name(name, other="a file") -> str:
     return name if NAME.fullmatch(name or "") else other
 

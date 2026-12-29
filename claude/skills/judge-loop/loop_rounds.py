@@ -851,6 +851,10 @@ def pending_step(work, missing):
 
 def pending_advice(loop, missing=None):
     """Extra reads for status and save must not turn a warning into a refusal."""
+    problem = checkout_problem(loop)
+    if problem:
+        why, fix = problem
+        return PendingStep(f"{fix}, then loop.py status", (f"Warning: {why}.",))
     try:
         work = inspect_work(loop)
     except (Exit, GitFailed, OSError):

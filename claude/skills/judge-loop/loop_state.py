@@ -1201,7 +1201,7 @@ def qualify(line):
     return f"{head} Next: {qualify_next(tail)}"
 
 
-def check_branch(loop):
+def checkout_problem(loop):
     st = loop.st
     if loop.kind == "build" and loop.ctx.branch != st["branch"]:
         mine = show_branch(st["branch"])
@@ -1214,8 +1214,15 @@ def check_branch(loop):
             st["branch"],
             f"the branch named in the branch field of {loop.rel}/state.json",
         )
-        raise Exit(
-            2,
-            f"Refused: this loop is for {mine}, {other} is checked out. "
-            f"Next: check out {target}, or loop.py start build here.",
+        return (
+            f"this loop is for {mine}, {other} is checked out",
+            f"check out {target}",
         )
+    return None
+
+
+def check_branch(loop):
+    problem = checkout_problem(loop)
+    if problem:
+        why, fix = problem
+        raise Exit(2, f"Refused: {why}. Next: {fix}, or loop.py start build here.")

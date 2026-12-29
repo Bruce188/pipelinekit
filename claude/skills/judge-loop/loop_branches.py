@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from loop_text import GH_TIMEOUT, SHA, clean, count, say, show_branch
+from loop_text import GH_TIMEOUT, SHA, clean, count, say, show_relative_branch
 
 ISSUE_REF = re.compile(r"(?<![\w/#])#([1-9][0-9]{0,8})\b")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
@@ -110,7 +110,7 @@ def branch_problems(loop, numbers, every=True):
         say("note: the remote is not on GitHub, so no pull request is checked")
     out = []
     for name, designated in loop_branches(loop.st).items():
-        shown = show_branch(name, "this branch", prefix="branch ")
+        shown = show_relative_branch(name, ctx.branch, prefix="branch ")
         prs, why = None, ""
         if github:
             prs, why = gh_json(
