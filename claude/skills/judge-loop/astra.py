@@ -283,7 +283,9 @@ def secure(
             f"[{RULE_HOOK}]",
         )
     elif named:
-        shown = ", ".join(os.path.relpath(p, wt) for p in named)
+        shown = ", ".join(os.path.relpath(p, wt) for p in named[:5])
+        if len(named) > 5:
+            shown += f", and {len(named) - 5} more"
         refusals.insert(
             0,
             f"astra: refused: {who} changed where git hooks or the secret scan's "
