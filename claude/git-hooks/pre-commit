@@ -14,20 +14,83 @@
 #   - gitleaks >= 8.19: `gitleaks git --staged`; older: `gitleaks protect --staged`.
 #   - A finding, a gitleaks failure and a use of the override (a finding or a
 #     failure it lets through) each leave one line in the kit's event log.
-#   - File size limit (../hooks/filesize.py): a commit that adds a hand-written
-#     file over 1,500 lines or 50,000 bytes, or takes one past that, is refused;
-#     a file that was over before only warns. A check that fails warns and
-#     lets the commit through.
+#   - File size limit (../hooks/filesize.py): refuse a new hand-written file
+#     over 1,500 lines or 50,000 bytes or a change that takes one past that.
+#     On a merge, only warn for files already in HEAD (including renames)
+#     and over in any parent, or for files brought in unchanged from a base
+#     branch on origin. The secret scan has no such exceptions. A failed
+#     size check warns and lets the commit through.
 set -u
 
+committed() {
+  local file=$1 mode type sha rest actual next suffix
+  # Walk from the root so a directory link also has to match HEAD.
+  [[ "${file}" == "${top}/"* ]] || return 1
+  next=${file#"${top}/"}
+  file=${top}
+  while [[ "${next}" == */* ]]; do
+    case "${next%%/*}" in
+      ''|.) ;;
+      ..) [ "${file}" != "${top}" ] || return 1; file=${file%/*} ;;
+      *)
+        file="${file}/${next%%/*}"
+        [ ! -L "${file}" ] || break
+        [ -d "${file}" ] || return 1 ;;
+    esac
+    next=${next#*/}
+  done
+  suffix=
+  if [[ "${next}" == */* ]]; then
+    suffix="/${next#*/}"
+  else
+    file="${file}/${next}"
+  fi
+  read -r mode type sha rest < <(git --literal-pathspecs ls-tree --full-tree HEAD -- "${file#"${top}/"}" 2>/dev/null) || return 1
+  [ "${type}" = blob ] || return 1
+  if [ -L "${file}" ]; then
+    [ "${mode}" = 120000 ] || return 1
+    # Keep trailing newlines in the link text through command substitution.
+    next=$(readlink -n "${file}" && printf .) || return 1
+    next=${next%.}
+    actual=$(printf %s "${next}" | git hash-object --stdin) || return 1
+    [ "${sha}" = "${actual}" ] || return 1
+    [[ "${next}" = /* ]] || next="${file%/*}/${next}"
+    committed "${next}${suffix}"
+    return $?
+  else
+    [ "${mode}" = 100755 ] && [ -f "${file}" ] && [ "${file}" -ef "${h}" ] || return 1
+    actual=$(git hash-object --no-filters -- "${file}") || return 1
+  fi
+  [ "${sha}" = "${actual}" ]
+}
+
+# A merge never runs a .githooks hook it brings in: pre-merge-commit checks the
+# link and the file that would run. The person's own .git/hooks run as they are.
 chain() {
-  local name=$1 self h; shift
+  local name top dir self h
+  name=$1
+  shift
+  top=$(git rev-parse --show-toplevel) || return 1
+  dir="${top}/.githooks"
   self=$(realpath "$0")
-  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$(git rev-parse --show-toplevel 2>/dev/null)/.githooks/$name"; do
-    [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
-    printf '%s' "${HOOK_STDIN:-}" | "$h" "$@" || return $?
+  for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
+    [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
+    if [ "${name}" = pre-merge-commit ] && [ "${h}" = "${dir}/${name}" ]; then
+      if ! committed "${h}"; then
+        if [ -L "${h}" ] || [ -L "${dir}" ]; then
+          echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside the repository. Commit the link and its executable target, or restore both from HEAD." >&2
+        else
+          echo "${name}: warning: .githooks/${name} is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/${name}\`, then \`git commit\`)." >&2
+        fi
+        continue
+      fi
+    fi
+    "${h}" "$@" </dev/null || return $?
   done
 }
+
+# pre-merge-commit sources just the shared checks above.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
   python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-commit "$@" </dev/null >/dev/null 2>&1 || true
@@ -69,9 +132,12 @@ scan() {
     fi
     return 0
   fi
+  local file='<file>'
+  # gitleaks prints paths from the top; git runs the commit in a subfolder.
+  [ -n "${GIT_PREFIX:-}" ] && file=':/<file>'
   case $rc in
     3) echo "pre-commit: gitleaks found secret(s) in staged changes (values redacted above); PIPELINEKIT_ALLOW_SECRET=1 overrides one commit. [pre-commit.secret]" >&2
-       echo "Next: git restore --staged -- <file> for each file gitleaks names above, take the secret out, then commit again." >&2
+       echo "Next: git reset -q -- $file for each file gitleaks names above, take the secret out, then commit again." >&2
        kitlog block pre-commit.secret "gitleaks found secrets in staged changes" ;;
     *) echo "pre-commit: gitleaks $sub failed (exit $rc); commit refused. PIPELINEKIT_ALLOW_SECRET=1 lets one commit through unscanned. [pre-commit.gitleaks-failed]" >&2
        echo "Next: fix gitleaks (gitleaks version shows whether it runs), then commit again." >&2
