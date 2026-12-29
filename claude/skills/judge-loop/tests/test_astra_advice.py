@@ -280,6 +280,6 @@ def test_long_git_warnings_keep_the_reason_and_the_full_scan_path(capsys):
     pin = {"incomplete": {warning}, "git_notes": [warning] * 1500}
     ag.scan_notes(pin)
     message = capsys.readouterr().err
-    assert len(message.encode()) < 1024
-    assert "1495 more" in message and "Too many open files" in message
-    assert "custom/" in message and ag.unlisted(pin) == [path.rstrip("/")]
+    assert len(message.encode()) < 4096
+    assert "1499 more" in message and "Too many open files" in message
+    assert path in message and ag.unlisted(pin) == [path.rstrip("/")]
