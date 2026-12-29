@@ -133,7 +133,7 @@ gone=()
 while read -r f; do
   [ -e "$REPO_ROOT/$f" ] || [[ " ${gone[*]-} " == *" $f "* ]] || gone+=("$f")
 done < <(git -C "$REPO_ROOT" log --diff-filter=D --name-only --format= -- claude/skills/docs-writer/)
-if [ "${#gone[@]}" -ge 2 ]; then
+if [ -n "${gone[1]-}" ]; then
   seed gonefile
   own="$T/gonefile/.claude/skills/docs-writer"
   for i in 0 1; do
@@ -150,6 +150,8 @@ if [ "${#gone[@]}" -ge 2 ]; then
   grep -qxF "[install] kept 1 file of your own from skills/docs-writer in ${B[0]}" "$H/out" &&
     grep -qxF "[install]   $edited" "$H/out" || fail "no lines naming the edited file" "$H/out"
   ! grep -qF "${gone[0]#claude/skills/docs-writer/}" "$H/out" || fail "the committed version was named" "$H/out"
+else
+  fail "need two removed docs-writer files in git history"
 fi
 
 # CLAUDE_HOME a link to a folder: the kit's path rules name both the link and
@@ -188,10 +190,11 @@ HOME="$H" CLAUDE_HOME="$T/space home" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONF
 # be pasted as it is printed. A second install with an email doubles no hook,
 # every hook starts from its path, the self-check is healthy, and a line the
 # user added to CLAUDE.md is kept under "## Local".
-EMAIL='' install "space user"
+EMAIL='' install "space user" "$T/space user/.claude/"
 [ "$RC" -eq 0 ] || fail "the install into a HOME with a space failed" "$H/err"
 grep -qxF "[install][warn] no email for CLAUDE.md: set USER_EMAIL or git config --global user.email, then run the installer again" "$H/err" ||
   fail "no warning about the missing email" "$H/err"
+grep -qxF 'Identity: Test User.' "$H/.claude/CLAUDE.md" || fail "empty email brackets"
 cmd="$(sed -n 's/^\[install\] git: global hooks not enabled (enable later: \(.*\))$/\1/p' "$H/out")"
 [ -n "$cmd" ] || fail "no line saying how to enable the git hooks" "$H/out"
 GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
@@ -274,6 +277,18 @@ echo "my edit" >>"$FH/.claude/skills/frontend-design/SKILL.md"
 fd_install
 [ "$(fd_backups)" -eq 0 ]
 fd_is_kit
+
+# A listed file with no usable digest cannot be compared safely.
+echo "another edit" >>"$FH/.claude/skills/deploy/SKILL.md"
+python3 - "$FH/.claude/pipelinekit/manifest.json" <<'PYTHON'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["files"]["skills/deploy/SKILL.md"] = ""
+json.dump(m, open(sys.argv[1], "w"))
+PYTHON
+if fd_install; then fail "accepted an unusable skill digest"; fi
+grep -qF 'cannot compare skills/deploy/SKILL.md' "$FH/out" || fail "missing comparison error" "$FH/out"
+grep -qxF 'another edit' "$FH/.claude/skills/deploy/SKILL.md" || fail "lost the edit"
 
 # (c) A byte-identical copy and no manifest: replaced, no backup.
 fd_home c
@@ -510,12 +525,14 @@ cp -R "$REPO_ROOT/claude/skills/kit/tests" "$S/kit/tests"
 echo "my own case" >"$S/kit/tests/my_case.md"
 echo "old helper" >"$S/ship/old_helper.py"
 python3 - "$FH/.claude/pipelinekit/manifest.json" <<'PY'
-import json, sys
+import hashlib, json, sys
 m = json.load(open(sys.argv[1]))
-m["files"]["skills/ship/old_helper.py"] = ""  # as if the last install put it there
+m["files"]["skills/ship/old_helper.py"] = hashlib.sha256(b"old helper\n").hexdigest()
 json.dump(m, open(sys.argv[1], "w"))
 PY
 fd_install || { echo "test_install_edges: install failed with own files in kit skills" >&2; cat "$FH/out" >&2; exit 1; }
+grep -qxF "[install][warn] will replace edited skills/docs-writer/SKILL.md without a backup" "$FH/out" ||
+  fail "missing warning for docs-writer" "$FH/out"
 [ "$(fd_backups)" -eq 3 ] ||
   { echo "test_install_edges: expected 3 backups of own skill files" >&2; ls "$FH/.claude/pipelinekit/backup" >&2; exit 1; }
 own_files() { (cd "$1" && find . \( -type f -o -type l \) | sort | tr '\n' ' '); }
@@ -585,6 +602,8 @@ mkdir "$FH/.claude/skills/frontend-design"
 echo "my own, put back" >"$FH/.claude/skills/frontend-design/SKILL.md"
 echo "my extra" >"$FH/.claude/skills/frontend-design/extra.md"
 fd_install || { echo "test_install_edges: install failed with an own folder put back" >&2; cat "$FH/out" >&2; exit 1; }
+grep -qxF "[install][warn] will replace edited skills/frontend-design/SKILL.md without a backup" "$FH/out" ||
+  fail "missing warning for frontend-design" "$FH/out"
 fd_is_kit
 [ "$(fd_backups)" -eq 1 ]
 B=("$FH"/.claude/pipelinekit/backup/skills-frontend-design-*)
