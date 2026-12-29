@@ -93,10 +93,10 @@ from astra_commit import (  # noqa: E402
     configs_changed,
     kitlog,
     reasons_of,
+    refuse_secret,
     replay_hooks,
     repo_id,
     settle,
-    refuse_secret,
 )
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
@@ -121,8 +121,8 @@ from astra_git import (  # noqa: E402
     snapshot,
     steering,
     unchecked,
-    unsure,
     under,
+    unsure,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
 from astra_status import (  # noqa: E402
@@ -262,7 +262,7 @@ def secure(
         mine = (m["files"], tuple(m.get("runners") or ()), was)
         rest, lines, kept = settle(wt, pin, *mine)
         settings = active_settings(wt, pin, *mine, known)
-        blocked = pin.get("blocked", {})
+        blocked = dict.fromkeys(pin.get("blocked", {}), "unsafe replacement")
         settings = {
             **blocked,
             **{
@@ -303,6 +303,9 @@ def secure(
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
     if hooks:
+        for path in hooks:
+            if os.path.relpath(path, wt) in pin.get("blocked", {}):
+                hooks[path] = "unsafe replacement"
         shown, advice = advise(hooks, after, wt, kept, patch_access)
         details = reasons_of(shown, wt)
         refusals.insert(
@@ -321,9 +324,8 @@ def secure(
         )
     if hooks or named:
         kitlog(f"{who} changed a git hook path", RULE_HOOK)
-    if refusals or settings or kept is None:
-        if reason := refuse_secret(rest):
-            refusals.append(reason)
+    if (refusals or settings or kept is None) and (reason := refuse_secret(rest)):
+        refusals.append(reason)
     if settings or kept is None:
         kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
         if kept is None:

@@ -347,7 +347,8 @@ def unchecked(hooks: dict) -> str:
         return (
             "cannot check git hooks; held back for review: "
             + show_paths(paths)
-            + "; restore access (chmod u+rwx for a folder, chmod u+rw for a file) and run status"
+            + "; restore access (chmod u+rwx for a folder, chmod u+rw for a file)"
+            " and run status"
         )
     return ""
 
@@ -495,6 +496,8 @@ def action(
             os.strerror(errno.EPERM),
         ) or not os.access(parent, os.W_OK | os.X_OK):
             return Action.ACCESS, "blocked entry (grant write access to the parent)"
+        if reason == "unsafe replacement":
+            return Action.MOVE, kind or "unsaved path"
         if patch_access:
             return Action.ACCESS, patch_access
         if kept is None:

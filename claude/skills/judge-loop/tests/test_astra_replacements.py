@@ -24,7 +24,10 @@ def replace(name, kind):
     if kind in ("repo", "unborn"):
         script += 'subprocess.run(["git", "init", "-q", p], check=True)\n'
         if kind == "repo":
-            script += 'subprocess.run(["git", "-C", p, "commit", "--allow-empty", "-qm", "start"], check=True)\n'
+            script += (
+                'subprocess.run(["git", "-C", p, "commit", "--allow-empty", '
+                '"-qm", "start"], check=True)\n'
+            )
     if kind in ("secret", "ignored"):
         script += f'write(p + "/.env", {SECRET!r})\n'
         if kind == "ignored":
@@ -32,7 +35,7 @@ def replace(name, kind):
     return script + 'write(p + "/work", "payload")\n'
 
 
-def private(box, out):
+def private(box, out):  # noqa: F811
     assert SECRET not in out
     for folder in ("wt/.astra", "state", "home"):
         for path in (box["tmp"] / folder).rglob("*"):
@@ -52,7 +55,7 @@ def test_directory(box, root, kind):  # noqa: F811
     head = track(wt, name)
     code, out = build(box, FAKE_SCRIPT=replace(name, kind))
     private(box, out)
-    assert code == 5 and name in out and "move each" in out, out
+    assert code == 5 and name in out and " move each" in out, out
     assert git(wt, "rev-parse", "HEAD") == head
     away = box["tmp"] / "away"
     follow(Action.MOVE, wt / name, away)
@@ -84,7 +87,7 @@ def test_conversion(box, conversion):  # noqa: F811
     if conversion == "true":
         assert code == 0 and list((wt / ".astra").glob("held-*.patch")), out
         return
-    assert code == 5 and "move each" in out and name in out, out
+    assert code == 5 and " move each" in out and name in out, out
     assert git(wt, "rev-parse", "HEAD") == head
     assert not list((wt / ".astra").glob("held-*.patch"))
     assert (wt / name).read_bytes() == data.encode()
@@ -110,7 +113,7 @@ def test_hook_access_first(box):  # noqa: F811
     assert code == 5 and "chmod u+rw" in out and "move each" not in out, out
     follow(Action.ACCESS, item, None)
     code, out = run(box, "status")
-    assert "scripts/p" in out and "move each" in out, out
+    assert "scripts/p" in out and " move each" in out, out
     away = box["tmp"] / "away"
     follow(Action.MOVE, folder, away)
     assert run(box, "status")[0] == 0
@@ -134,7 +137,8 @@ def test_ordinary_directory(box, kind):  # noqa: F811
     script = replace("conf", kind)
     if around:
         script = (
-            'import subprocess\nsubprocess.run(["git", "init", "-q", "conf"], check=True)\n'
+            'import subprocess\n'
+            'subprocess.run(["git", "init", "-q", "conf"], check=True)\n'
             'write("conf/a", "payload")'
         )
     code, out = build(box, FAKE_SCRIPT=script)
@@ -165,3 +169,117 @@ def test_closed_source(box):  # noqa: F811
         path.chmod(0o700)
     assert run(box, "status")[0] == 0
     assert (path / "x").read_text() == "work"
+
+
+def switch(name, kind):
+    if kind == "around":
+        return (
+            'import subprocess\n'
+            f'subprocess.run(["git","init","-q","{name}"],check=True)\n'
+            f'write("{name}/child","payload")\n'
+        )
+    prefix = f"p = {name!r}\n"
+    if kind.startswith("tree"):
+        prefix += 'os.unlink(p+"/child")\nos.rmdir(p)\n'
+    else:
+        prefix += "os.unlink(p)\n"
+    return (
+        prefix
+        + {
+            "tree-file": 'write(p,"payload")\n',
+            "tree-link": 'os.symlink("payload",p)\n',
+            "link": 'os.symlink("payload",p)\n',
+            "pipe": "os.mkfifo(p)\n",
+            "closed": 'write(p,"payload",0)\n',
+            "locked": 'write(p+"/work","payload")\nos.chmod(p,0)\n',
+        }[kind]
+    )
+
+
+@pytest.mark.parametrize("root", [".claude", ".github", ".githooks", "src"])
+@pytest.mark.parametrize(
+    "kind", ["link", "pipe", "tree-file", "tree-link", "around", "closed", "locked"]
+)
+def test_switch(box, root, kind):  # noqa: F811
+    if kind in ("closed", "locked") and os.geteuid() == 0:
+        pytest.skip("requires ordinary permissions")
+    wt = box["wt"]
+    name = root + "/a"
+    tracked = name + "/child" if kind.startswith("tree") or kind == "around" else name
+    head = track(wt, tracked)
+    path = wt / name
+    code, out = build(box, FAKE_SCRIPT=switch(name, kind))
+    if root == "src":
+        assert name in out or code == 0, out
+        if kind in ("closed", "locked"):
+            follow(Action.ACCESS, path, None)
+        assert run(box, "status")[0] == 0
+        if kind == "pipe":
+            assert path.is_fifo()
+        elif "link" in kind:
+            assert os.readlink(path) == "payload"
+        else:
+            assert (
+                {"around": path / "child", "locked": path / "work"}.get(kind, path)
+            ).read_text() == "payload"
+        return
+    assert code == 5 and name in out and git(wt, "rev-parse", "HEAD") == head, out
+    if kind in ("closed", "locked"):
+        assert "chmod" in out, out
+        follow(Action.ACCESS, path, None)
+        code, out = run(box, "status")
+    away = box["tmp"] / "away"
+    if kind == "closed":
+        (patch,) = (wt / ".astra").glob("held-*.patch")
+        assert b"+payload" in patch.read_bytes()
+    elif "link" in kind and root == ".githooks":
+        assert not path.is_symlink()
+        code, out = run(box, "status")
+    else:
+        assert " move each" in out and name in out, out
+        follow(Action.MOVE, path, away)
+        code, out = run(box, "status")
+        if "link" in kind:
+            assert os.readlink(away) == "payload"
+        elif kind == "pipe":
+            assert away.is_fifo()
+        else:
+            assert (
+                {"around": away / "child", "locked": away / "work"}.get(kind, away)
+            ).read_text() == "payload"
+        away.rename(wt / "recovered")
+        assert run(box, "status")[0] == 0
+    assert code == 0 and (wt / tracked).read_text() == "original\n", out
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_mixed_replacements(box, seed):  # noqa: F811
+    import random
+
+    rng = random.Random(seed)
+    wt = box["wt"]
+    names = [".github/a", ".claude/b", ".githooks/c"]
+    kinds = rng.sample(["folder", "repo", "unborn", "secret", "ignored"], 3)
+    script = 'write(".github/kept", "held work")\n'
+    for name, kind in zip(names, kinds, strict=True):
+        head = track(wt, name)
+        script += replace(name, kind)
+    code, out = build(box, FAKE_SCRIPT=script)
+    private(box, out)
+    assert code == 5 and git(wt, "rev-parse", "HEAD") == head, out
+    assert (wt / "hello.txt").read_text() == "hello\n"
+    assert any(
+        b"+held work" in p.read_bytes() for p in (wt / ".astra").glob("held-*.patch")
+    )
+    for name in names:
+        assert any(name in ln and " move each" in ln for ln in out.splitlines()), out
+        away = box["tmp"] / name[-1]
+        follow(Action.MOVE, wt / name, away)
+        assert (away / "work").read_text() == "payload"
+    code, out = run(box, "status")
+    assert code == 0, out
+    for name in names:
+        assert (wt / name).read_text() == "original\n"
+        (box["tmp"] / name[-1]).rename(wt / name[-1])
+    assert run(box, "status")[0] == 0
+    private(box, out)
