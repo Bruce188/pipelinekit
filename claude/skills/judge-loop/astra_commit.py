@@ -6,9 +6,9 @@ built a branch. Stdlib only.
 from __future__ import annotations
 
 import base64
-import contextlib
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -17,14 +17,20 @@ from astra_git import (
     PATCH_FLAGS,
     SPEC,
     changed_since,
+    dirty,
     emit,
     git,
     git_out,
     held,
     hold_back,
+    linked_settings,
     literal,
     read_msg,
     repo_hooks,
+    side_index,
+    steering,
+    under,
+    unlisted,
 )
 from astra_mask import claude_home, never_stage, patterns
 
@@ -35,11 +41,6 @@ RULE_ALLOW = "astra.gitleaks-allow"
 RULE_CODEX = "astra.codex-config"
 RULE_HOLD = "astra.hold-back"
 NO_CHANGE = "astra: no change"
-HOLD_REFUSED = (
-    "astra: refused: a path to hold back for review could not be taken off the "
-    "disk and is still in place; nothing committed; read and remove it, the "
-    f"next status checks again [{RULE_HOLD}]"
-)
 # What Codex reads from its home besides the *.toml files: instructions,
 # execpolicy rules (commands run outside its sandbox), skills and prompts.
 CODEX_STEER = ("AGENTS.md", "AGENTS.override.md", "rules", "skills", "prompts")
@@ -75,14 +76,17 @@ def settle(
     runners are paths the runner wrote itself before the run (a generated
     AGENTS.md), held back like new files. (the paths to commit, the lines to
     print, the files held in a patch with their blobs; None when the hold
-    failed: the caller refuses the run, HOLD_REFUSED)."""
+    failed). Whether it worked is for active_settings() to say."""
     changed = changed_since(wt, pin, before)
     old = {p for p in changed if p in was_ignored and p not in before}
-    hold = [p for p in changed if held(p) and not secret(p) and p not in old]
+    behind = linked_settings(wt)
+    hold = [
+        p
+        for p in changed
+        if (held(p) or p in behind) and not secret(p) and p not in old
+    ]
     users = {p: v for p, v in before.items() if p not in runners}
     line, kept = hold_back(wt, pin, hold, users) if hold else ("", {})
-    if kept is None:
-        kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
     rest = [p for p in changed if p not in hold]
     mine = [p for p in rest if p in before or p in old]
     lines = [line] if line else []
@@ -92,6 +96,39 @@ def settle(
             "the run: " + ", ".join(mine)
         )
     return [p for p in rest if p not in mine], lines, kept
+
+
+def active_settings(
+    wt: str,
+    pin: dict,
+    before: dict,
+    runners: tuple[str, ...] = (),
+    was_ignored: set | dict = frozenset(),
+    known: set | list = frozenset(),
+) -> dict:
+    """The one check that settle() left no file of Codex's that something
+    reads as settings: each path that is still on the disk, or in a folder
+    that cannot be searched, and why. .githooks/ is active_hooks()'s, .astra/
+    the runner's. known: git's warnings from before the run."""
+    left, behind = {}, linked_settings(wt)
+    for path, now in dirty(wt, pin).items():
+        if now is None or before.get(path, "") == now or secret(path):
+            continue
+        if any(under(path.rstrip("/"), d) for d in (".githooks", ".astra")):
+            continue
+        if path.endswith("/") or (path in before and path not in runners):
+            # A nested repository, or your own file.
+            active = steering(path) or path in behind
+        else:
+            old = path in was_ignored and path not in before
+            active = (held(path) or path in behind) and not old
+        if active:
+            left[path] = pin.get("stuck", {}).get(path, "")
+    for folder in unlisted(pin, known):
+        path = os.path.join(wt, folder)
+        if steering(folder) and os.path.isdir(path) and not os.access(path, os.X_OK):
+            left[folder] = "cannot be checked"
+    return left
 
 
 def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
@@ -105,9 +142,11 @@ def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
     paths = [p for p in changed if not never_stage(p, patterns())]  # notes, caches
     if not paths:
         return 4, NO_CHANGE
-    with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
-        side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
-        code, line = commit_from(wt, side, paths)
+    try:
+        with side_index(pin) as side:
+            code, line = commit_from(wt, side, paths)
+    except OSError as e:
+        return 4, f"astra: cannot make an index ({e.strerror}); nothing committed"
     if code == 0:  # the user's index follows HEAD for these paths, and only these
         p = git(wt, "reset", "-q", *SPEC, pin=pin, input=literal(paths))
         if p.returncode:
@@ -178,75 +217,130 @@ def codex_configs(home: str) -> dict:
     """What the next codex run reads from Codex's home, which Codex can write:
     each top-level *.toml (notify, mcp_servers, a provider's base_url) and
     CODEX_STEER, folders walked. Path: bytes in base64, 'link:<target>',
-    'dir' or 'other'."""
+    'dir', 'other' or 'unreadable'; '.' for a home that cannot be listed."""
     seen: dict = {}
 
-    def note(rel: str) -> None:
+    def note(rel: str) -> list[str]:
         path = os.path.join(home, rel)
-        if os.path.islink(path):
+        mode = os.lstat(path).st_mode
+        if stat.S_ISLNK(mode):
             seen[rel] = "link:" + os.readlink(path)
-        elif os.path.isfile(path):
+        elif stat.S_ISREG(mode):
             with open(path, "rb") as f:
                 seen[rel] = base64.b64encode(f.read()).decode()
-        elif os.path.isdir(path):
+        elif stat.S_ISDIR(mode):
+            names = os.listdir(path)
             seen[rel] = "dir"
-            for name in sorted(os.listdir(path)):
-                note(f"{rel}/{name}")
-        elif os.path.lexists(path):
+            return [f"{rel}/{n}" for n in names]
+        else:
             seen[rel] = "other"
+        return []
 
-    with contextlib.suppress(OSError):
-        for name in sorted(os.listdir(home)):
-            if name.endswith(".toml") or name in CODEX_STEER:
-                note(name)
+    try:
+        names = os.listdir(home)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return {".": "unreadable"}
+    todo = [n for n in names if n.endswith(".toml") or n in CODEX_STEER]
+    while todo:  # no recursion: Codex chooses how deep the folders go
+        rel = todo.pop()
+        try:
+            todo += note(rel)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            seen[rel] = "unreadable"
     return seen
 
 
-def configs_changed(before: dict, home: str, who: str) -> str | None:
-    """Put Codex's config back as it was before the run; the refusal line
-    when some of it changed. What is there now is copied first to a folder
-    under ~/.claude/state that the line names: after a killed run it may be
-    a change you made since."""
+def configs_changed(before: dict, home: str, who: str) -> tuple[str | None, dict]:
+    """Put Codex's config back as it was before the run: the refusal line
+    when some of it changed, and what could not be put back with the reason.
+    What is there now is copied first to a folder under ~/.claude/state that
+    the line names: after a killed run it may be a change you made since."""
     after = codex_configs(home)
-    changed = sorted(n for n in {*before, *after} if before.get(n) != after.get(n))
+
+    def differ(now: dict) -> list[str]:
+        return sorted(n for n in {*before, *now} if before.get(n) != now.get(n))
+
+    changed = differ(after)
     if not changed:
-        return None
+        return None, {}
+    why: dict = {}
+
+    def step(name: str, do) -> None:
+        try:
+            do()
+        except (OSError, RecursionError) as e:
+            why.setdefault(name, getattr(e, "strerror", None) or str(e))
+
+    def blocked(name: str) -> bool:  # what cannot be read is not removed
+        return any(name == n or name.startswith(n + "/") or n == "." for n in why)
+
     stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     keep = os.path.join(claude_home(), "state", f"astra-codex-config-{stamp}")
+
+    def copy(name: str, data: str) -> None:
+        os.makedirs(os.path.dirname(os.path.join(keep, name)), exist_ok=True)
+        with open(os.path.join(keep, name), "wb") as f:
+            f.write(base64.b64decode(data))
+
+    def remove(name: str) -> None:
+        path = os.path.join(home, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            os.unlink(path)
+
+    def put(name: str, old: str) -> None:
+        path = os.path.join(home, name)
+        if old == "dir":
+            os.makedirs(path, exist_ok=True)
+        elif old.startswith("link:"):
+            os.symlink(old[5:], path)
+        else:
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(old))
+
     for name in changed:
         now = after.get(name)
-        if now and now not in ("dir", "other") and not now.startswith("link:"):
-            with contextlib.suppress(OSError):
-                os.makedirs(os.path.dirname(os.path.join(keep, name)), exist_ok=True)
-                with open(os.path.join(keep, name), "wb") as f:
-                    f.write(base64.b64decode(now))
+        if now == "unreadable":
+            why[name] = "cannot be read"
+        elif now and now not in ("dir", "other") and not now.startswith("link:"):
+            step(name, lambda name=name, now=now: copy(name, now))
     # The top-most changed paths go first (a folder takes what is in it),
     # then the old ones come back, parents before what is in them.
     for name in changed:
-        if any(name.startswith(c + "/") for c in changed):
-            continue
-        path = os.path.join(home, name)
-        with contextlib.suppress(OSError):
-            if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path)
-            elif os.path.lexists(path):
-                os.unlink(path)
+        inside = any(name.startswith(c + "/") for c in changed)
+        holds = any(n.startswith(name + "/") for n in why)
+        if not inside and not holds and not blocked(name):
+            step(name, lambda name=name: remove(name))
     for name in changed:
-        path, old = os.path.join(home, name), before.get(name)
-        with contextlib.suppress(OSError):
-            if old == "dir":
-                os.makedirs(path, exist_ok=True)
-            elif old and old.startswith("link:"):
-                os.symlink(old[5:], path)
-            elif old and old != "other":
-                with open(path, "wb") as f:
-                    f.write(base64.b64decode(old))
+        old = before.get(name)
+        if old and old not in ("other", "unreadable") and not blocked(name):
+            step(name, lambda name=name, old=old: put(name, old))
     kitlog(f"{who} changed Codex's config", RULE_CODEX)
-    shown = ", ".join(changed)
-    saved = f"; what was there is kept in {keep}" if os.path.isdir(keep) else ""
+    left = {}
+    for name in differ(codex_configs(home)):
+        reasons = [w for n, w in why.items() if n == "." or under(name, n)]
+        left[name] = reasons[0] if reasons else ""
+    saved = f"what was there is kept in {keep}" if os.path.isdir(keep) else ""
+    if left:
+        result = f"could not be put back and is still active: {reasons_of(left)}"
+    else:
+        result = "put back as it was"
     return (
-        f"astra: refused: {who} changed Codex's config ({shown}); put back as it "
-        f"was{saved}; nothing committed [{RULE_CODEX}]"
+        f"astra: refused: {who} changed Codex's config ({', '.join(changed)}); "
+        f"{result}{'; ' + saved if saved else ''}; nothing committed [{RULE_CODEX}]"
+    ), left
+
+
+def reasons_of(left: dict, top: str = "") -> str:
+    """Paths with why each is left: 'a (Permission denied), b'."""
+    return ", ".join(
+        (os.path.relpath(p, top) if top else p) + (f" ({w})" if w else "")
+        for p, w in left.items()
     )
 
 
