@@ -4,6 +4,8 @@
 # with exit code 0, so the session still starts. No network: the kit comes from
 # a local repository made of this checkout's files.
 set -euo pipefail
+# The script is for Linux containers: it needs flock and /proc.
+[ "$(uname -s)" = Linux ] || { echo "SKIP test_cloud_setup: needs Linux"; exit 0; }
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SETUP="$REPO_ROOT/scripts/cloud/setup.sh"
 T="$(mktemp -d)"
