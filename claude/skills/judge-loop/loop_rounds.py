@@ -905,15 +905,13 @@ def stored_results(loop, n):
 def update_items(st, role, result, n):
     """Record a judge's items under <role>:<id>; a combined judge names the role
     in the id and is kept on the item. A partial read cannot clear serious items."""
-    seen = set()
     combined = is_combined(role)
-    for entry in result["blocking"] + result["improvements"]:
-        key = entry["id"] if combined else f"{role}:{entry['id']}"
-        # A counted answer can otherwise overwrite an earlier hold before
-        # hold_items sees it. Ordinary reviews keep their judge-assigned ids.
-        if st.get("refused"):
-            owner, _, name = key.partition(":")
-            key = problem_key(st, owner, dict(entry, id=name))
+    entries = {
+        (entry["id"] if combined else f"{role}:{entry['id']}"): entry
+        for entry in result["blocking"] + result["improvements"]
+    }
+    seen = reserve_counted_ids(st, entries, result.get("still_open", ()), n)
+    for key, entry in entries.items():
         seen.add(key)
         item = st["items"].get(key)
         if item is None:
@@ -950,6 +948,18 @@ def update_items(st, role, result, n):
     mine = covers(role)
     if new_loop(st) and result["read"] == "part":
         seen.update(serious_items(st))
+    # A counted judge may give the exact held finding another id.
+    if st.get("refused"):
+        raised = {
+            problem_identity(key.partition(":")[0], st["items"][key]) for key in entries
+        }
+        for key in seen - entries.keys():
+            item = st["items"][key]
+            if (
+                "refused" in item
+                and problem_identity(key.partition(":")[0], item) in raised
+            ):
+                seen.remove(key)
     for key, item in st["items"].items():
         if key.partition(":")[0] in mine and key not in seen:
             item["open"] = False
