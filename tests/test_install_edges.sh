@@ -47,6 +47,16 @@ chmod +x "$T/order-bin/cp"
   fail "bash-guard.py is not the last hook copied" "$T/cp.log"
 grep -qF gitconfigguard.py "$T/cp.log" || fail "gitconfigguard.py was not copied" "$T/cp.log"
 
+# A helper hook that cannot be copied stops the install: the old bash-guard.py
+# stays, so none runs beside an old or missing helper.
+mkdir -p "$T/fail-bin" "$T/helper/.claude/hooks"
+printf '#!/bin/sh\ncase "$*" in *hooks/gitconfigguard.py*) echo "cp: no space" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v cp)" >"$T/fail-bin/cp"
+chmod +x "$T/fail-bin/cp"
+echo "old guard" >"$T/helper/.claude/hooks/bash-guard.py"
+(PATH="$T/fail-bin:$PATH" && install helper && [ "$RC" -ne 0 ]) || fail "the install went on without a helper hook" "$T/helper/out"
+[ "$(cat "$T/helper/.claude/hooks/bash-guard.py")" = "old guard" ] || fail "bash-guard.py was replaced without its helper"
+
 # A kit skill that is a link to a folder of the user's: the link goes, named
 # with its target, and the target is left as it was.
 seed link
