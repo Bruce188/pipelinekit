@@ -721,7 +721,8 @@ def cmd_record_current(args, repo):
         base = pick_base(repo, pr, asked, "record")[0]
         if off_checks(repo, base).get("acceptance test"):
             return [], ""
-        return current_criteria(repo, pr)
+        items, error, _ = current_criteria(repo, pr)
+        return items, error
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
