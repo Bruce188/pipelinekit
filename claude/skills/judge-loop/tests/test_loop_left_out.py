@@ -33,7 +33,8 @@ def test_a_plan_with_a_left_out_line_without_an_issue_does_not_end_done(sb):
     assert "importer (#12)" not in run.out
     assert run.last == (
         "Refused: 1 line of docs/loops/p1/plan/plan.md has no issue, so the loop "
-        "cannot end done. Next: open an issue for each (gh issue create) and add "
+        "cannot end done. Next: open an issue for each (gh issue create "
+        "or GitHub Issues) and add "
         "(#N) to its line, changing nothing else; then loop.py round."
     )
     st = sb.state("plan", "p1")
@@ -98,9 +99,10 @@ def test_a_build_with_a_followup_row_without_an_issue_does_not_end_done(sb, pref
     assert run.code == 2, run
     assert f"Follow-up without an issue: {row}" in run.out
     assert run.last == (
-        "Refused: 1 line of docs/loops/feat-1-x/build/changes.md has no issue, so "
-        "the loop cannot end done. Next: open an issue for each (gh issue create) "
-        "and add (#N) to its line, changing nothing else; then loop.py round."
+        "Refused: 1 row of docs/loops/feat-1-x/build/changes.md has no issue, so "
+        "the loop cannot end done. Next: open an issue for each (gh issue create "
+        "or GitHub Issues) "
+        "and add (#N) to its row, changing nothing else; then loop.py round."
     )
     assert sb.state()["outcome"] == "open"
     changes.write_text(f"{row} (#21)\n")
@@ -152,6 +154,8 @@ def test_the_scope_role_and_the_builder_ask_for_filed_work():
     assert "`## Left out`" in planner
     skill = (HERE.parent / "SKILL.md").read_text()
     row = "Side findings: a row - followup: <what> (#N) in "
+    finish = next(line for line in skill.splitlines() if "loop.py finish` |" in line)
+    assert "left-out" in finish and "followup:" in finish and "exit 3" in finish
     assert skill.count(row) == 2
     assert f"{row}docs/loops/<branch>/build/changes.md" in skill
     assert f"{row}<loop>/changes.md" in skill
@@ -188,6 +192,7 @@ def test_finish_refuses_a_loop_that_ended_at_its_budget_with_an_unfiled_row(sb):
     run = sb.run("finish")
     assert run.code == 3, run
     assert "Follow-up without an issue: - followup: blank rows vanish" in run.out
+    assert "1 follow-up row" in run.last and "GitHub Issues" in run.last
     assert "then loop.py finish" in run.last
 
 
@@ -246,6 +251,7 @@ def test_status_asks_to_finish_a_plan_first(sb):
     nit = item("I1", label="nit")
     assert sb.judge({"general": result(9, improvements=[nit])}, "plan", "p1").code == 0
     out = sb.run("status", "--kind", "plan", "--name", "p1").out
+    assert out.index("Stopped early (") < out.index("plan p1: judged, not built")
     assert "Next: loop.py finish --kind plan --name p1" in out
 
 
@@ -255,7 +261,7 @@ def test_two_unfiled_rows_are_counted(sb):
     (sb.loopdir() / "changes.md").write_text(rows)
     run = sb.judge({"general": 10})
     assert run.code == 2, run
-    assert run.last.startswith("Refused: 2 lines of docs/loops/feat-1-x/build/")
+    assert run.last.startswith("Refused: 2 rows of docs/loops/feat-1-x/build/")
     assert " have no issue" in run.last
 
 
@@ -462,7 +468,8 @@ def test_a_plan_ended_with_an_unfiled_line_finishes_once_it_has_its_number(sb, e
     assert run.last == (
         "STOP: 1 left-out line has no issue. Next: loop.py leftovers --file opens "
         "one for each and adds (#N) to its line; or open each by hand (gh issue "
-        "create) and add (#N) to its line in docs/loops/p1/plan/plan.md, changing "
+        "create or GitHub Issues) and add (#N) to its line in "
+        "docs/loops/p1/plan/plan.md, changing "
         "nothing else; then loop.py finish."
     )
     plan = sb.loopdir("plan", "p1") / "plan.md"
@@ -526,3 +533,96 @@ def test_status_reads_each_loop_state_once(sb):
     run = sb.run("status", "--kind", "plan", "--name", "p1")
     assert "plan p1: judged, not built" in run.out
     assert seen and len(seen) == len(set(seen)), seen
+
+
+def test_left_out_heading_and_trailing_marks(sb):
+    from test_loop_issues import fake_gh
+
+    plan = "# Plan\n\n## Left out: export (#8) needs a retry\n- import (#11) (#12)\n"
+    sb.start_plan("p1", plan=plan)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 2 and "Left out without an issue: export" in run.out
+    path = sb.loopdir("plan", "p1") / "plan.md"
+    path.write_text(plan.replace("retry", "retry (#13, #14)"))
+    which = ("--kind", "plan", "--name", "p1")
+    assert sb.run("round", *which).code == 0
+    sb.fake_gh('{"number": 99}')
+    run = sb.run("finish", *which)
+    assert run.code == 3 and "issue #13" in run.out
+    fake_gh(sb)
+    assert sb.run("finish", *which).code == 0
+    assert sb.state("plan", "p1")["finished"]["issues"] == [13, 14, 11, 12]
+
+
+def test_empty_entries_and_builder_examples():
+    import loop_issues
+
+    for empty in ("none", "N/A", "Nothing left out."):
+        assert not loop_issues.left_out_lines(f"## Left out\n- {empty}")
+        assert not loop_issues.followup_rows(f"- followup: {empty}")
+    row = "- [ ] followups: compare (#12) again"
+    assert loop_issues.followup_lines(
+        f"~~~\nfollowup: example\n~~~\n{row}\nfollowups: real (#13, #14)"
+    ) == [row]
+
+
+def test_large_hold_keeps_every_entry_in_json(sb):
+    plan = "# Plan\n## Left out\n" + "".join(f"- task {n}\n" for n in range(1001))
+    sb.start_plan("p1", plan=plan)
+    run = sb.judge({"general": 10}, "plan", "p1")
+    assert run.code == 2 and run.out.count("Left out without an issue:") == 20
+    assert "- task 19\n" in run.out and "981 more" in run.out
+    assert len(json.loads(sb.run("status", "--json").out)["unfiled"]) == 1001
+    run = sb.run("leftovers")
+    assert run.out.count("No issue yet:") == 20 and "981 more" in run.out
+
+
+def test_a_held_plan_needs_the_original_judged_copy(sb):
+    sb.start_plan("p1", plan=PLAN)
+    assert sb.judge({"general": 10}, "plan", "p1").code == 2
+    folder = sb.loopdir("plan", "p1")
+    (folder / "plan.md").write_text("# Changed")
+    (folder / "plan.r1.md").unlink()
+    run = sb.run("round", "--kind", "plan", "--name", "p1")
+    assert run.code == 2 and "plan.r1.md" in run.last
+    assert sb.state("plan", "p1")["outcome"] == "open"
+
+
+@pytest.mark.parametrize("file", ["plan.md", "plan.r1.md"])
+def test_a_number_retry_requires_readable_plans(sb, file):
+    sb.start_plan("p1", plan=PLAN)
+    assert sb.judge({"general": 10}, "plan", "p1").code == 2
+    path = sb.loopdir("plan", "p1") / file
+    path.write_bytes(b"\xff")
+    run = sb.run("round", "--kind", "plan", "--name", "p1")
+    assert run.code == 2 and file in run.last
+
+
+def test_bad_row_encoding_cannot_hide_work(sb):
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_bytes(b"\xfffollowup: check")
+    run = sb.run("brief")
+    assert run.code == 2 and "changes.md" in run.last and "UTF-8" in run.last
+
+
+def test_unverified_work_cannot_be_abandoned(sb):
+    sb.start_plan("p1", plan="# Plan\n## Left out: later (#32)\n")
+    sb.fake_gh("{}", code=0)
+    run = sb.run("abandon", "--note", "cancelled")
+    assert run.code == 3 and "issue #32" in run.out
+
+
+def test_a_work_number_needs_a_remote_for_verification(sb):
+    sb.start_plan("p1", plan="# Plan\n## Left out: later (#32)\n")
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    sb.git("remote", "remove", "origin")
+    run = sb.run("finish", "--kind", "plan", "--name", "p1")
+    assert run.code == 3 and "issue #32" in run.out and "GitHub remote" in run.out
+
+
+def test_only_trailing_issue_marks_can_change_on_retry():
+    import loop_issues
+
+    assert loop_issues.marks_only("export\r\n", "export (#12, #13)\r\n")
+    assert not loop_issues.marks_only("a  \nb", "a\nb (#12)")
+    assert not loop_issues.marks_only("  - page", "- page (#12)")

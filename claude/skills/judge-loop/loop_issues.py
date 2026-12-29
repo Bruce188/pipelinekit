@@ -153,31 +153,34 @@ def write_settled(loop):
 
 LEFT_OUT = re.compile(r"left out\b.*", re.I)
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
-FILED = re.compile(r"\(#([1-9][0-9]*)\)")
+ISSUE_MARK = r"\(#[1-9][0-9]{0,8}(?:,[ \t]*#[1-9][0-9]{0,8})*\)"
+FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+$", re.M)
 # "None.", "Nothing is left out.", "None for this change.": an empty section,
 # when it is the section's only entry.
 NOTHING = re.compile(
-    r"(?:[-*+]\s+)?(?:none|nothing)"
+    r"(?:[-*+]\s+)?(?:none|nothing|n/a)"
     r"(?:\s+(?:is\s+)?left\s+out|\s+yet|\s+for\s+this\s+change)?\.?",
     re.I,
 )
 LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
 FOLLOWUP_ROW = re.compile(
     rf"\s*(?:{LIST_MARK})?"
-    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?ups?\**:\**\s*(\S.*)",
     re.I,
 )
 LEFT_OUT_LINE = "Left out without an issue: {line}"
 FOLLOWUP_LINE = "Follow-up without an issue: {line}"
 UNFILED_HOLD = (
     "Refused: {n} of {rel}/{file} {verb} no issue, so the loop cannot end done. "
-    "Next: open an issue for each (gh issue create) and add (#N) to its line, "
+    "Next: open an issue for each (gh issue create "
+    "or GitHub Issues) and add (#N) to its {unit}, "
     "changing nothing else; then loop.py round."
 )
 UNFILED_FINISH = (
     "STOP: {n} {verb} no issue. Next: loop.py leftovers --file opens one for "
-    "each and adds (#N) to its line; or open each by hand (gh issue create) and "
-    "add (#N) to its line in {rel}/{file}{rest}; then loop.py finish."
+    "each and adds (#N) to its {unit}; or open each by hand "
+    "(gh issue create or GitHub Issues) and "
+    "add (#N) to its {unit} in {rel}/{file}{rest}; then loop.py finish."
 )
 NOT_BUILT = (
     "plan {name}: judged, not built. Next: {step} Or, when it will not be built: "
@@ -190,28 +193,42 @@ def verb(n):
     return "has" if n == 1 else "have"
 
 
+def outside_fences(lines):
+    """Keep original line numbers for filing, skipping Markdown examples."""
+    fence = ""
+    for i, line in enumerate(lines):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        else:
+            yield i, line
+
+
 def left_out_entries(text):
     """The entries under the plan's `## Left out` heading that are not an empty
     section's "None.": each (index of its first line, first line, whole entry).
     Indented list items start new entries; fenced code blocks are skipped."""
-    entries, inside, level, fence = [], False, 0, False
-    for i, raw in enumerate(text.split("\n")):
-        line = raw.rstrip("\r")
-        if line.strip().startswith(("```", "~~~")):
-            fence = not fence
-            continue
-        if fence:
-            continue
+    entries, inside, level = [], False, 0
+    for i, line in outside_fences(text.split("\n")):
         head = HEADING.fullmatch(line)
-        if head and not (inside and len(head[1]) > level):
-            inside = bool(LEFT_OUT.fullmatch(head[2].strip()))
-            level = len(head[1])
+        if head:
+            title = head[2].strip()
+            left = LEFT_OUT.fullmatch(title)
+            if not inside or len(head[1]) <= level:
+                inside, level = bool(left), len(head[1])
+            if left:
+                inline = title.partition(":")[2].strip()
+                if inline:
+                    entries.append([i, inline, inline])
             continue
         entry = line.strip()
-        if not inside or not entry or head:
+        if not inside or not entry:
             continue
         if entries and line[0] in " \t" and not re.match(LIST_MARK, entry):
-            entries[-1][2] += " " + entry
+            entries[-1][2] += "\n" + entry
         else:
             entries.append([i, entry, entry])
     if len(entries) == 1 and NOTHING.fullmatch(entries[0][2]):
@@ -227,8 +244,12 @@ def left_out_lines(text):
 
 def followup_rows(text):
     """The followup: rows of changes.md: each (index of its line, the row)."""
-    rows = (line.rstrip("\r") for line in text.split("\n"))
-    return [(i, r.strip()) for i, r in enumerate(rows) if FOLLOWUP_ROW.fullmatch(r)]
+    rows = []
+    for i, line in outside_fences(text.split("\n")):
+        row = FOLLOWUP_ROW.fullmatch(line.rstrip())
+        if row and not NOTHING.fullmatch(row[1]):
+            rows.append((i, line.strip()))
+    return rows
 
 
 def followup_lines(text):
@@ -240,22 +261,42 @@ def marks_only(judged, live):
     """True when live differs from judged at most by (#N) marks."""
 
     def bare(text):
-        return [" ".join(FILED.sub(" ", line).split()) for line in text.split("\n")]
+        return FILED.sub("", text.replace("\r\n", "\n"))
 
     return bare(judged) == bare(live)
 
 
+def work_text(loop, name, digest=None):
+    """Do not lose a row to decoding errors or trust a changed judged copy."""
+    data = loop.read(name)
+    if digest is not None and (not data or sha256(data) != digest):
+        raise Exit(
+            2,
+            f"Refused: plan loop {loop.name} has no judged plan ({name} is not "
+            "the plan that was judged). Next: finish that loop, or start without "
+            "--plan-loop.",
+        )
+    if name == "plan.md" and loop.st.get("rounds") and not data:
+        raise Exit(
+            2, f"Refused: {loop.rel}/plan.md is missing or empty. Next: restore it."
+        )
+    try:
+        return (data or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        raise Exit(
+            2, f"Refused: {loop.rel}/{name} is not UTF-8. Next: restore valid UTF-8."
+        ) from None
+
+
 def plan_source(loop):
-    """(file, text) a plan loop's left-out work is read from: the judged copy
-    plan.r<N>.md, or plan.md once it differs from that copy only by the (#N)
-    marks added to it, so a number can be added without a new judge wave."""
+    """Use plan.md only when it differs from the judged copy by marks alone."""
     rounds = loop.st.get("rounds") or []
-    live = loop.text("plan.md")
+    live = work_text(loop, "plan.md")
     if not rounds:
         return "plan.md", live
     name = f"plan.r{rounds[-1]['n']}.md"
-    judged = loop.text(name)
-    if not judged or marks_only(judged, live):
+    judged = work_text(loop, name, rounds[-1]["plan_sha256"])
+    if marks_only(judged, live):
         return "plan.md", live
     return name, judged
 
@@ -265,7 +306,7 @@ def unfiled_work(loop):
     a plan loop, the followup: rows of a build loop."""
     if loop.kind == "plan":
         return left_out_lines(plan_source(loop)[1])
-    return followup_lines(loop.text("changes.md"))
+    return followup_lines(work_text(loop, "changes.md"))
 
 
 def work_follow_ups(loop):
@@ -277,11 +318,16 @@ def work_follow_ups(loop):
         rows, kind, label = left_out_entries(text), "left-out", "left-out work"
     else:
         source, kind, label = "changes.md", "followup", "followup row"
-        rows = [(i, r, r) for i, r in followup_rows(loop.text(source))]
+        rows = [(i, r, r) for i, r in followup_rows(work_text(loop, source))]
     out, places = [], local_places(loop.ctx)
     for i, first, whole in rows:
         first = hide_places(first, places)
-        for number in [int(n) for n in FILED.findall(whole)] or [0]:
+        numbers = [
+            int(n)
+            for marks in FILED.findall(whole)
+            for n in re.findall(r"#([0-9]+)", marks)
+        ]
+        for number in numbers or [0]:
             out.append(
                 {
                     "what": f"{label} ({source} line {i + 1}): {clean(first, 80)}",
@@ -296,10 +342,25 @@ def work_follow_ups(loop):
     return out
 
 
+def visible_entries(entries):
+    """Limit only unfiled work in human output. Filing still sees every entry."""
+    seen = 0
+    for entry in entries:
+        if entry["kind"] in WORK_KINDS and not entry["issue"]:
+            seen += 1
+            if seen > 20:
+                continue
+        yield entry
+    if seen > 20:
+        say(f"{seen - 20} more without an issue. See loop.py status --json.")
+
+
 def say_unfiled(loop, lines):
     form = LEFT_OUT_LINE if loop.kind == "plan" else FOLLOWUP_LINE
-    for line in lines:
+    for line in lines[:20]:
         say(form.format(line=clean(line)))
+    if len(lines) > 20:
+        say(f"{len(lines) - 20} more without an issue. See loop.py status --json.")
 
 
 def hold_unfiled(loop, lines):
@@ -313,11 +374,16 @@ def unfiled_hold(loop, lines):
     """The Exit of a round that cannot end the loop done: a line of plan.md or a
     followup: row of changes.md has no issue."""
     say_unfiled(loop, lines)
-    n, file = count(len(lines), "line"), "plan.md"
-    if loop.kind == "build":
-        file = "changes.md"
+    unit, file = ("row", "changes.md") if loop.kind == "build" else ("line", "plan.md")
     return Exit(
-        2, UNFILED_HOLD.format(n=n, rel=loop.rel, file=file, verb=verb(len(lines)))
+        2,
+        UNFILED_HOLD.format(
+            n=count(len(lines), unit),
+            unit=unit,
+            rel=loop.rel,
+            file=file,
+            verb=verb(len(lines)),
+        ),
     )
 
 
@@ -352,7 +418,8 @@ def held_check(loop, briefing):
             2,
             f"Refused: the plan passed round {hold['round']} and waits only for "
             f"issue numbers ({count(len(lines), 'line')} without one). Next: open "
-            f"an issue for each (gh issue create) and add (#N) to its line in "
+            "an issue for each (gh issue create or GitHub Issues) and add (#N) "
+            "to its line in "
             f"{loop.rel}/plan.md, changing nothing else; then loop.py round.",
         )
     if briefing:
@@ -537,7 +604,7 @@ def brief_check(loop):
 
 
 def gaps_exit(loop, gaps, command):
-    for entry in gaps:
+    for entry in visible_entries(gaps):
         say(f"No issue yet: {entry['what']}")
     return Exit(
         3,
@@ -668,6 +735,7 @@ def issue_problems(loop, entries):
     if not numbers:
         return [], []
     github = ctx.has_remote and on_github(ctx)
+    work = {e["issue"] for e in entries if e["kind"] in WORK_KINDS}
     login, error = "", ""
     if owners and github:
         login, error = owner_login(ctx)
@@ -675,6 +743,8 @@ def issue_problems(loop, entries):
     for number in numbers:
         owner = number in owners
         if not github:
+            if number in work:
+                unknown.append(f"issue #{number}: {GH_CANNOT} without a GitHub remote")
             if owner:
                 unassigned.append(
                     f"issue #{number}: cannot check assignment off GitHub"
@@ -686,6 +756,12 @@ def issue_problems(loop, entries):
             unknown.append(f"issue #{number}: not found ({why})")
         elif why or (owner and error):
             unknown.append(f"issue #{number}: {GH_CANNOT} ({why or error})")
+        elif (
+            not isinstance(data, dict)
+            or type(data.get("number")) is not int
+            or data["number"] != number
+        ):
+            unknown.append(f"issue #{number}: {GH_CANNOT} (unexpected issue number)")
         elif owner:
             users = data.get("assignees") if isinstance(data, dict) else None
             if not isinstance(users, list) or not any(
@@ -801,7 +877,9 @@ def add_work_mark(loop, entry, number):
     """Append (#N) to the left-out line of plan.md or the followup: row of
     changes.md the entry was read from."""
     lines = loop.text(entry["file"]).split("\n")
-    lines[entry["line"]] = f"{lines[entry['line']].rstrip()} (#{number})"
+    i = entry["line"]
+    line = lines[i].removesuffix("\r")
+    lines[i] = f"{line} (#{number})" + lines[i][len(line) :]
     loop.write(entry["file"], "\n".join(lines))
 
 
@@ -924,7 +1002,7 @@ def fresh_question(loop, entry):
 
 
 def filing_failed(todo, why, created=False):
-    for entry in todo:
+    for entry in visible_entries(todo):
         say(f"No issue yet: {entry['what']}")
     if created:
         return Exit(
@@ -1059,6 +1137,16 @@ def check_abandon(loop, entries):
     if gaps:
         raise gaps_exit(loop, gaps, "abandon")
     check_owners(loop, entries)
+    work = [e for e in entries if e["kind"] in WORK_KINDS]
+    unknown, _ = issue_problems(loop, work)
+    if unknown:
+        for line in unknown:
+            say(line)
+        raise Exit(
+            3,
+            "STOP: cannot verify left-out work. Next: check the numbers and gh, "
+            "then retry.",
+        )
     if branches:
         fix_gh = any("cannot check its pull request" in line for line in branches)
         raise Exit(
@@ -1078,7 +1166,8 @@ def check_finish(loop, entries):
         raise Exit(
             3,
             UNFILED_FINISH.format(
-                n=count(k, "left-out line" if plan else "followup: row"),
+                n=count(k, "left-out line" if plan else "follow-up row"),
+                unit="line" if plan else "row",
                 verb=verb(k),
                 rel=loop.rel,
                 file="plan.md" if plan else "changes.md",
@@ -1092,7 +1181,7 @@ def check_finish(loop, entries):
     unchecked = [line for line in numbers if GH_CANNOT in line]
     wrong = [line for line in numbers if GH_CANNOT not in line]
     problems = branches + numbers + unassigned
-    for entry in gaps:
+    for entry in visible_entries(gaps):
         say(f"No issue yet: {entry['what']}")
     for line in problems:
         say(line)
