@@ -211,6 +211,23 @@ def test_removed_skill_file(kit):
     assert "[fail] missing: skills/kit/check.py" in out
 
 
+def test_extra_skill_files(kit):
+    skill = kit["home"] / "skills" / "deploy"
+    (skill / "tests").mkdir()
+    (skill / "tests" / "note.md").write_text("mine")
+    (skill / "link").symlink_to(kit["home"], target_is_directory=True)
+    (skill / "cache.pyc").touch()
+    rc, out = check(kit)
+    assert rc == 0, out
+    assert "[warn] extra file since install: skills/deploy/tests/note.md" in out
+    assert "[warn] extra file since install: skills/deploy/link" in out
+    assert "cache.pyc" not in out
+    assert "extra file" not in check(kit, "--quick")[1]
+    (skill / "SKILL.md").unlink()
+    rc, out = check(kit)
+    assert rc == 1 and "extra file since install: skills/deploy/tests/note.md" in out
+
+
 def test_edited_skill_file_is_only_a_warning(kit):
     with open(kit["home"] / "skills" / "deploy" / "SKILL.md", "a") as f:
         f.write("\nmy own note\n")

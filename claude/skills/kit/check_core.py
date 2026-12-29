@@ -419,6 +419,25 @@ def drift_files(c: Check, files: dict) -> None:
             changed.append(rel)
         elif not mode_changed:
             same += 1
+    if not c.quick:
+
+        def unreadable(exc: OSError) -> None:
+            c.add("drift", "fail", f"cannot inspect {exc.filename}: {exc.strerror}")
+
+        caches = SKIP_DIRS - {"tests"}
+        for skill in as_list(as_dict(c.manifest).get("skills")) or KIT_SKILLS:
+            if not plain(skill, PLAIN_NAME):
+                continue
+            top = c.path(f"skills/{skill}")
+            if os.path.islink(top) or not os.path.isdir(top):
+                continue
+            for root, dirs, entries in os.walk(top, onerror=unreadable):
+                links = [d for d in dirs if os.path.islink(os.path.join(root, d))]
+                dirs[:] = sorted(d for d in dirs if d not in caches and d not in links)
+                for name in sorted(entries + links):
+                    rel = os.path.relpath(os.path.join(root, name), c.home)
+                    if rel not in files and not name.endswith(".pyc"):
+                        c.add("drift", "warn", f"extra file since install: {rel}")
     for group, rels in missing.items():
         if len(rels) == 1:
             c.add("drift", "fail", f"missing: {rels[0]}")

@@ -204,8 +204,8 @@ grep -qxF "[install] kept your own kit-judge.md in $1" "$T/install1.out"
 if grep -qF 'kept your own' "$T/install2.out"; then
   echo "test_install: a second install backed up the kit's own agent" >&2; exit 1
 fi
-if grep -qF 'replaced edited agents/' "$T/install2.out"; then
-  echo "test_install: a clean reinstall reported an edited agent" >&2; exit 1
+if grep -qE '(replaced edited agents|will replace edited skills)/' "$T/install2.out"; then
+  echo "test_install: a clean reinstall reported an edited agent or skill" >&2; exit 1
 fi
 test ! -e "$CLAUDE_HOME/hooks/tests"
 # Skill tests stay in the repo as the hook tests do, no SKILL.md is executable,
@@ -357,13 +357,13 @@ EOF
   }
   cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
   reinstall
-  grep -qxF "Identity: $USER_NAME <>." "$md"
+  grep -qxF "Identity: $USER_NAME." "$md"
   if grep -qxF '## Local' "$md"; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
 
   { printf 'Merges: ask first\n\n'; cat "$md"; printf '\n- Email:\n@~/.claude/rules/workflow.md\n'; } >"$T/edited"
   mv "$T/edited" "$md"
   USER_NAME="New Name" reinstall
-  grep -qxF 'Identity: New Name <>.' "$md"
+  grep -qxF 'Identity: New Name.' "$md"
   cat >"$T/want-local" <<'EOF'
 ## Local
 
@@ -443,7 +443,7 @@ EOF
   printf '#!/bin/sh\nexit 1\n' >"$T/noid-merge/id"
   chmod +x "$T/noid-merge/id"
   for _ in 1 2 3; do PATH="$T/noid-merge:$PATH" USER='' USER_NAME='' USER_EMAIL='' reinstall; done
-  grep -qxF 'Identity:  <>.' "$md"
+  grep -qxF 'Identity: .' "$md"
   if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept as a user line" >&2; exit 1
   fi
@@ -819,7 +819,7 @@ no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or iden
     { echo "test_install: the self-check after the install without USER ($1) failed" >&2; cat "$T/$1-check.out" >&2; exit 1; }
 }
 no_user no-user
-grep -qxF "Identity: $(id -un) <>." "$T/no-user/.claude/CLAUDE.md" ||
+grep -qxF "Identity: $(id -un)." "$T/no-user/.claude/CLAUDE.md" ||
   { echo "test_install: CLAUDE.md does not name the login name" >&2; grep Identity "$T/no-user/.claude/CLAUDE.md" >&2; exit 1; }
 if grep -qF 'no name for CLAUDE.md' "$T/no-user.out"; then
   echo "test_install: a missing-name warning with a login name" >&2; exit 1

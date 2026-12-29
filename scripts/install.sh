@@ -18,6 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null || echo unknown)"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
+while [[ "$CLAUDE_HOME" == */ && "$CLAUDE_HOME" != / ]]; do CLAUDE_HOME="${CLAUDE_HOME%/}"; done
 TS="$(date +%Y%m%d-%H%M%S)"
 # serena 2.1.0. Keep in sync with .mcp.json / .mcp.json.template.
 SERENA_PIN=5e4f5cd173c7ff3eed37ee3f1de6c266b937c5dc
@@ -147,16 +148,21 @@ fi
 # a file in place of a skill folder is kept as it is. All skills are looked at
 # before any is replaced, so a copy that fails leaves every skill as it was.
 python3 -I - "$REPO_ROOT/claude" "$CLAUDE_HOME" "$TS" "$BACKUPS" "${KIT_SKILLS[@]}" <<'PY' || stop
-import filecmp, json, os, shutil, subprocess, sys
+import filecmp, json, os, re, shutil, subprocess, sys
 
 src, home, ts, backups, skills = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(src, "skills/kit"))
+from check_base import sha256
 CACHES = {"__pycache__", ".pytest_cache", ".ruff_cache"}
 try:
     with open(os.path.join(home, "pipelinekit", "manifest.json"), encoding="utf-8") as f:
         listed = json.load(f).get("files")
-except (OSError, ValueError, AttributeError):
+except (FileNotFoundError, ValueError, AttributeError):
     listed = None
-listed = set(listed) if isinstance(listed, dict) else set()
+except OSError as exc:
+    sys.exit(f"[install][error] cannot read the install manifest ({exc.strerror})")
+listed = listed if isinstance(listed, dict) else {}
 
 
 def fail(skill):
@@ -192,6 +198,15 @@ def own(skill):
     def kit(p, rel):
         nonlocal committed
         if rel in listed:
+            digest = listed[rel]
+            if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+                sys.exit(f"[install][error] cannot compare {shown(rel)}: invalid hash in the install manifest")
+            try:
+                current = sha256(p)
+                if current != digest and current != sha256(os.path.join(src, rel)):
+                    print(f"[install][warn] will replace edited {shown(rel)} without a backup", file=sys.stderr)
+            except OSError as exc:
+                sys.exit(f"[install][error] cannot compare {shown(rel)} ({exc.strerror})")
             return True
         if os.path.isfile(os.path.join(src, rel)) and filecmp.cmp(p, os.path.join(src, rel), shallow=False):
             return True
@@ -405,6 +420,8 @@ LOCAL = "## Local"
 TEMPLATE = "claude/CLAUDE.md.template"
 
 def render(text, home):
+    if not os.environ["USER_EMAIL"]:
+        text = text.replace(" <${USER_EMAIL}>", "")
     text = text.replace("${CLAUDE_HOME}", home)
     for key in ("USER_NAME", "USER_EMAIL"):
         # A Git identity occupies one line, even with a multiline override.
@@ -568,7 +585,7 @@ identity = pair = False
 for i in range(local_at):
     if (not identity and old[i:i+2] == ["# User-Level Instructions", ""]
             and old[i+3:i+5] == ["", "## Git"]
-            and re.fullmatch(r"Identity: [^<>]* <[^<>\s]*>\.", old[i+2])):
+            and re.fullmatch(r"Identity: [^<>]*(?: <[^<>\s]*>)?\.", old[i+2])):
         fields.add(i + 2)
         identity = True
     if not pair and old[i:i+2] == ["## User Identity", ""] and i + 3 < local_at:

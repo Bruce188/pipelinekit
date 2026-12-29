@@ -233,7 +233,7 @@ has no `win`, `risk` or `answers` and is no score.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CLAUDE_HOME` | `~/.claude` | Install target. Another target is written into the `judge-loop` and `ship` skills so that they find `loop.py`; use an absolute path of letters, digits and `._/@+-` |
-| `USER_NAME` / `USER_EMAIL` | git config | Identity written into `CLAUDE.md` |
+| `USER_NAME` / `USER_EMAIL` | global git config, falling back to the login name and no email | Identity written into `CLAUDE.md` |
 | `SERENA_REF` | pinned SHA | serena commit the installer installs when it installs or upgrades serena. It keeps a serena on `PATH` that takes `--agent-interface`; move that one to another commit with `uv tool install --force git+https://github.com/oraios/serena@<sha>` |
 | `CLAUDE_INSTALL_SKIP_SERENA=1` | unset | Same as `--no-serena` |
 | `PIPELINEKIT_GIT_HOOKS=1` / `0` | ask (no if not a terminal) | Same as `--git-hooks` / `--no-git-hooks` |
