@@ -26,6 +26,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -215,6 +216,10 @@ def check_environment(c: Check) -> None:
             # What a crashing program prints is not a version: do not echo it.
             command = " ".join([prog, *args])
             how = "did not run to the end" if rc is None else f"failed (exit {rc})"
+            if rc is not None and rc < 0:
+                how = f"killed by signal {-rc}"
+                with contextlib.suppress(ValueError):
+                    how += f" ({signal.Signals(-rc).name})"
             c.add(
                 "environment",
                 "warn",

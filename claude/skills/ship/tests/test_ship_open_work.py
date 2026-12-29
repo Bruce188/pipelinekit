@@ -476,6 +476,7 @@ def test_a_listed_note_blocks_recording_until_resolved(sb, note, resolution):
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 1 and "F3" in done.stderr
     assert not record.exists()
+    sb.state(issues={"12": "OPEN"})
     report(sb, f"{note}\n{resolution}\n")
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 0, done.stderr
@@ -487,6 +488,7 @@ def test_a_listed_note_blocks_recording_until_resolved(sb, note, resolution):
     ["F3: fixed", "F3: filed as #12", "- **F3:** fixed in 1a2b3c4", "f3: Fixed."],
 )
 def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
+    sb.state(issues={"12": "OPEN"})
     sb.judged()
     report(sb, PARKED + line + "\n")
     done = sb.ship("record", "--result", "pass", "--release", "no")
@@ -496,6 +498,9 @@ def test_a_fixed_or_filed_finding_lets_the_pass_through(sb, line):
 @pytest.mark.parametrize(
     ("line", "state", "why"),
     [
+        ("F3: filed as #12", {}, "not found"),
+        ("F3: filed as #12", {"issues": {"12": "CLOSED"}}, "closed"),
+        ("F3: filed as #12", {"issue_error": "HTTP 502"}, "HTTP 502"),
         ("F3: fixed in #12", {}, "not found"),
         ("- [x] `F3`: fixed by #12", {"issue_error": "HTTP 502"}, "HTTP 502"),
         ("F3: fixed in #12", {"issues": {"12": {}}}, "unreadable"),
@@ -701,3 +706,64 @@ def test_status_lists_the_pull_requests_that_wait(sb):
 
 def test_status_is_quiet_when_nothing_waits(sb):
     assert "Waiting for the owner" not in sb.ship("status").stdout
+
+
+@pytest.mark.parametrize("name", ["1-plan", "feat-1-thing"])
+def test_plan_followups(sb, name):
+    build = sb.judged(plan_loop={"name": name} if name == "1-plan" else {})
+    folder = sb.work / "docs" / "loops" / name / "plan"
+    folder.mkdir(parents=True)
+    state = json.loads(build.read_text())
+    state.update(kind="plan", name=name, items={"general:G2": item()})
+    path = folder / "state.json"
+    path.write_text(json.dumps(state))
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "[general G2]" in found["detail"]
+    assert f"loop.py leftovers --kind plan --name {name} --file" in found["detail"]
+    (folder / "changes.md").write_text("- general G2 #31\n")
+    assert gate(sb, "judged")["state"] == "pass"
+    for damaged in ("{", json.dumps({**state, "later": 1})):
+        path.write_text(damaged)
+        found = gate(sb, "judged")
+        assert found["state"] == "fail" and "/plan" in found["detail"]
+
+
+@pytest.mark.parametrize("reason", ["still open", "HTTP 502", "unreadable"])
+def test_new_issue_during_watch_blocks_merge(sb, reason):
+    sb.passed()
+    state = sb.fake / "state.json"
+    changed = json.loads(state.read_text())
+    changed["links"] = {
+        "body": "Closes #1\nCloses #2",
+        "closingIssuesReferences": [ref(1), ref(2)],
+    }
+    changed["criteria"] = {"2": {"body": "- [ ] still open"}}
+    if reason == "HTTP 502":
+        changed["links_error"] = reason
+    elif reason == "unreadable":
+        changed["links"]["closingIssuesReferences"] = 1
+    edited = sb.fake / "edited.json"
+    edited.write_text(json.dumps(changed))
+    sb.state(on_ready_view={"0": ["cp", str(edited), str(state)]})
+    done = sb.ship("merge", "--stay", "--settle", "0")
+    assert done.returncode == 1 and reason in done.stdout
+    assert not sb.calls("pr merge")
+
+
+def test_disabled_issues_hold_merge(sb):
+    sb.passed()
+    sb.state(owner_list_error="the repository has disabled issues")
+    done = refused(sb, "review", 1)
+    assert "enable Issues" in done.stdout
+
+
+def test_missing_record_names_prepare(sb):
+    assert "ship.py prepare" in gate(sb, "tested")["detail"]
+
+
+def test_release_patterns_in_hints(sb):
+    sb.on_main("CLAUDE.md", "Release files: Deploy/., ops/*.yml, infra/**/*.yml\n")
+    hints = gate(sb, "release")["hints"]
+    assert "Release files: Deploy/. matches no tracked file" in hints
+    assert any("ops/*.yml" in h and "**" in h and "nested" in h for h in hints)
+    assert not any("infra" in h and "nested" in h for h in hints)

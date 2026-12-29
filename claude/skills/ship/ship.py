@@ -52,7 +52,7 @@ try:
     from ship_combined import cmd_combined
     from ship_gates import *
     from ship_judged import clean
-    from ship_links import after_merge
+    from ship_links import after_merge, links
     from ship_open_work import (
         park,
         park_judge_stop,
@@ -468,7 +468,7 @@ def login(repo):
         return ""
 
 
-def finish(args, repo, pr, head_due=False):
+def finish(args, repo, pr, head_due=False, followups=()):
     """Every gate holds: mark ready, watch, merge. The outcome is the last line.
 
     `head_due`: the CI run on the head only starts once the draft is ready, so
@@ -527,6 +527,19 @@ def finish(args, repo, pr, head_due=False):
         retry = " Run ship.py merge again." if again["state"] == "pending" else ""
         print(f"Not merged: {again['detail'].rstrip('.')}.{undrafted}{retry}")
         return verdict([again])
+    # The body can change during either wait without moving the head.
+    before, _ = links(repo, number)
+    repo.__dict__.pop("_links", None)
+    now, error = links(repo, number)
+    if error or now != before:
+        for check in (
+            linked_gate(repo, pr, followups),
+            criteria_gate(repo, pr),
+            tested_gate(repo, repo.head, pr, base),
+        ):
+            if check["state"] != "pass":
+                print(refusal([check], False) + undrafted)
+                return verdict([check])
     if command_timeout(repo, MERGE_TIMEOUT) < MERGE_TIMEOUT:
         print(f"Not merged: too little time left. Run ship.py merge again.{undrafted}")
         return EXIT_FAIL
@@ -587,7 +600,10 @@ def cmd_merge(args, repo):
                 print(line)
         print(refusal(gates, args.dry_run))
         return code
-    return finish(args, repo, pr, bool(gates[-1].get("coming")))
+    judged = next(g for g in gates if g["gate"] == "judged")
+    return finish(
+        args, repo, pr, bool(gates[-1].get("coming")), judged.get("followups", ())
+    )
 
 
 # ---------------------------------------------------------------- entry

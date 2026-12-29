@@ -107,7 +107,7 @@ def numbers(issues):
 
 
 def prose(body, *, keep_inline=False):
-    """Drop code and HTML comments, keeping inline code for checklist text."""
+    """Drop code and HTML comments, keeping inline code only with keep_inline=True."""
     text = body if isinstance(body, str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if keep_inline:
@@ -198,7 +198,7 @@ def github_closes(data, name_with_owner):
 def links(repo, number):
     """(data, error): the body of a pull request and the issues GitHub links.
 
-    Read once for all the gates that need it; `after_merge` reads it afresh.
+    The gates share one read. Refresh after the wait and again after merging.
     """
     cache = repo.__dict__.setdefault("_links", {})
     if str(number) not in cache:
@@ -216,7 +216,9 @@ def read_links(repo, number):
         data = json.loads(out)
     except ValueError:
         data = None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(
+        data.get("closingIssuesReferences", []), list
+    ):
         return {}, "unreadable answer from gh pr view"
     return data, ""
 

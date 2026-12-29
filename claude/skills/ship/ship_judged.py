@@ -496,6 +496,14 @@ def checked_state(st):
         raise Unreadable
     if not (items_ok(st["items"]) and skip_ok(st)):
         raise Unreadable
+    later = st.get("later", [])
+    if not isinstance(later, list) or not all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("role"), str)
+        and isinstance(entry.get("id"), str)
+        for entry in later
+    ):
+        raise Unreadable
     if not all(isinstance(entry, dict) for entry in st["switches"]):
         raise Unreadable
     return st
@@ -588,10 +596,10 @@ def settled_counts(st):
     return len(settled), sum(1 for it in settled if it["kind"] == "blocking")
 
 
-def linked(root, name):
+def linked(root, name, kind="build"):
     """True when a level of the record's path, the record included, is a link."""
     path = root
-    for part in ("docs", "loops", name, "build", "state.json"):
+    for part in ("docs", "loops", name, kind, "state.json"):
         path = path / part
         try:
             if stat.S_ISLNK(os.lstat(path).st_mode):
@@ -805,9 +813,8 @@ def unfiled(root, folder, st, skip=()):
     an issue number; an owner row settled with `--done`, and a later item done,
     need none; a followup: row carries its `(#N)`, a decision for later an
     `Issue: #N` line under its question. Left out: a question still without an
-    answer (the loop asks it before a brief), and the plan loop's issues, which
-    are filed already. The numbers in `skip` (the branch's issue, the pull
-    request) do not file anything: a row that names them is not a filing.
+    answer (the loop asks it before a brief). The numbers in `skip` (the branch's
+    issue and the pull request) do not file anything.
     """
     texts = {}
     for name in NOTES:
@@ -864,11 +871,39 @@ def unfiled(root, folder, st, skip=()):
     return left, ""
 
 
+def plan_problem(root, name, st, skip):
+    """Check the build's named plan, or its sibling plan when present."""
+    source = st.get("plan_loop", {})
+    if not isinstance(source, dict):
+        return "invalid plan loop reference in the build record"
+    if source:
+        name = source.get("name")
+        if not isinstance(name, str) or not NAME.fullmatch(name):
+            return "invalid plan loop name in the build record"
+    folder = f"docs/loops/{name}/plan"
+    if linked(root, name, "plan"):
+        return f"the plan record is reached through a link ({folder})"
+    data = read_plain(root / folder / "state.json", MAX_STATE)
+    if data is None and not source and not (root / folder).exists():
+        return ""
+    try:
+        plan = load_state(data) if isinstance(data, bytes) else None
+    except Unreadable:
+        plan = None
+    if not plan or plan["kind"] != "plan" or plan.get("name", name) != name:
+        return f"cannot read the plan loop record {folder}/state.json"
+    left, problem = unfiled(root, folder, plan, skip)
+    return problem or (unfiled_detail(folder, left) if left else "")
+
+
 def unfiled_detail(folder, left):
+    target = ""
+    if folder.endswith("/plan"):
+        target = f" --kind plan --name {Path(folder).parent.name}"
     return (
         f"the judge loop {folder} ended with {count(len(left), 'item')} that "
         f"{'has' if len(left) == 1 else 'have'} no issue ({', '.join(left)}): "
-        "file them with /judge-loop (loop.py leftovers --file), or write each "
+        f"file them with /judge-loop (loop.py leftovers{target} --file), or write each "
         f"number (#N) next to it in {folder}/changes.md or leftovers/all.md "
         "(for a decision for later, an `Issue: #N` line under it in questions.md)"
     )
@@ -1065,7 +1100,12 @@ def judged_gate(repo, head, base, pr_number=None, stack_record=None):
     m = BRANCH_ISSUE.match(repo.branch)
     if m:
         skip.add(int(m.group(1)))
-    return outcome_gate(repo, st, head, base, unreadable, folder, skip)
+    result = outcome_gate(repo, st, head, base, unreadable, folder, skip)
+    if result["state"] == "pass":
+        problem = plan_problem(root, name, st, skip)
+        if problem:
+            return judged("fail", problem)
+    return result
 
 
 def outcome_gate(repo, st, head, base, unreadable, folder, skip=()):

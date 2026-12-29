@@ -1,9 +1,9 @@
 """What a merge must not leave behind: criteria, parked findings, owner stops.
 
-The `criteria` gate reads the issues a pull request is for. Each `- [ ]` line
-of an issue's body, the checklist the `tested` gate reads too, is ticked, or
-names the open follow-up issue or pull request that holds it (`#M`); otherwise
-the merge would close the issue with that criterion unbuilt.
+The `criteria` gate checks each box in the issues a pull request closes.
+Each must be ticked or name the open follow-up issue or pull request that
+holds it (`#M`). Only `criteria` counts numbered and quoted boxes. The
+`tested` gate reads bullet lists.
 
 A passed test is not recorded while the tester's report holds a finding of
 `note` severity, or one called out of scope, that is neither fixed nor filed.
@@ -65,7 +65,7 @@ PARKED = re.compile(
 CLEARED = re.compile(
     rf"\W{{0,6}}{FINDING_ID}[*_]{{0,2}}[ \t]*:[*_]{{0,2}}[ \t]*"
     r"(?:fixed(?:[ \t]+(?:in|by)[ \t]+(?:[0-9a-f]{7,40}|#(?P<issue>\d{1,9}))\b)?"
-    r"|filed as #\d{1,9}\b)"
+    r"|filed as #(?P<filed>\d{1,9})\b)"
     r"[\W]*$",
     re.I,
 )
@@ -193,7 +193,7 @@ def report_file(repo):
 
 
 def parked_findings(text):
-    """Map each parked finding to the issue numbers that could clear it.
+    """Map each parked finding to (number, must be open) pairs.
 
     A finding runs from the line that starts with its id (a heading, a list
     item, a bold line or a table row) to the next finding, or to the next
@@ -213,8 +213,9 @@ def parked_findings(text):
         done = CLEARED.match(line, prefix.end() if task else 0)
         if done and task != " ":  # an unchecked task is still pending
             finding = done[1].strip("`").upper()
-            if done["issue"]:
-                fixes.setdefault(finding, []).append(done["issue"])
+            if done["issue"] or done["filed"]:
+                number = done["issue"] or done["filed"]
+                fixes.setdefault(finding, []).append((number, bool(done["filed"])))
             else:
                 cleared.add(finding)
             continue
@@ -230,7 +231,7 @@ def parked_findings(text):
                 start = cut.end()
             pieces.append(line[start:])
             ids = [current] + [FINDING_START.match(p)[1].strip("`") for p in pieces[1:]]
-            pieces = list(zip(ids, pieces, strict=True))
+            pieces = list(zip(ids, pieces))  # noqa: B905
             for i, _ in pieces:
                 if i not in sections:
                     order.append(i)
@@ -266,15 +267,20 @@ def parked_refusal(repo):
             left.append(finding)
             continue
         # A fix can be in a closed issue or merged pull request.
-        for n in refs:
+        for n, filed in refs:
             if n not in checked:
                 checked[n] = follow_up_state(repo, n)
             state, error = checked[n]
-            if state in ("OPEN", "CLOSED", "MERGED"):
+            if state == "OPEN" or (not filed and state in ("CLOSED", "MERGED")):
                 break
         else:
-            why = error or ("not found" if state == "NOT FOUND" else "unreadable state")
-            return f"cannot verify the fix for {finding} in {rel}: #{n}: {why}"
+            why = error or (
+                state.lower()
+                if state in ("NOT FOUND", "CLOSED", "MERGED")
+                else "unreadable state"
+            )
+            what = "open follow-up" if filed else "fix"
+            return f"cannot verify the {what} for {finding} in {rel}: #{n}: {why}"
     if not left:
         return ""
     return (
@@ -309,7 +315,14 @@ def owner_issues(repo):
         "--json", "number,title", "--limit", "200",
     )  # fmt: skip
     if rc:
-        return [], answer(err or out, rc).rstrip(".")
+        why = answer(err or out, rc)
+        if re.search(
+            r"disabled issues|issues (?:are |have been )?(?:disabled|turned off)",
+            why,
+            re.I,
+        ):
+            why += ". Ask an admin to enable Issues in repository settings and retry"
+        return [], why
     try:
         found = json.loads(out)
     except ValueError:
