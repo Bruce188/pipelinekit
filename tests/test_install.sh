@@ -600,12 +600,15 @@ grep -qE "^\[install\]\[warn\] CLAUDE.md: kept 2 lines of yours that the kit's t
   { echo "test_install: the kept switch lines were not named" >&2; exit 1; }
 # Every switch key the judge loop reads (KEYS in loop_start.py), and the ship
 # skill's Merges:, survives a reinstall under "## Local".
-python3 - "$REPO_ROOT/claude/skills/judge-loop/loop_start.py" >"$CLAUDE_HOME/CLAUDE.md" <<'PY'
+python3 - "$REPO_ROOT/claude/skills/judge-loop/loop_start.py" "$REPO_ROOT/docs-source/installation.md" >"$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
 keys = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
             and any(getattr(t, "id", "") == "KEYS" for t in n.targets))
 assert keys, "KEYS is gone from loop_start.py"
+switches = next(line for line in open(sys.argv[2], encoding="utf-8") if "**Switch lines.**" in line)
+for key in keys.values():
+    assert f"`{key}:" in switches, key
 for key in [*keys.values(), "Merges"]:
     print(f"{key}: x")
 PY
@@ -613,6 +616,8 @@ cp "$CLAUDE_HOME/CLAUDE.md" "$T/keys.md"
 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install7k.out" 2>&1
 [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | tail -n +3)" = "$(cat "$T/keys.md")" ] ||
   { echo "test_install: a switch line the judge loop or ship reads was not kept" >&2; exit 1; }
+grep -qE "^\[install\]\[warn\] CLAUDE.md: kept .*the old file is in .*CLAUDE.md.bak-.*'Judge budget: x'" "$T/install7k.out" ||
+  { echo "test_install: missing Judge budget backup warning" >&2; exit 1; }
 # A line that is not UTF-8, or that holds a form feed or U+2028, keeps its
 # bytes; the warning shows them as '?'. A locale that cannot write an em dash
 # does not stop the install.
