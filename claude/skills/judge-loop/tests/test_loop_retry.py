@@ -783,7 +783,7 @@ def test_brief_names_the_way_to_end_after_a_false_alarm(sb):
     assert len(sb.state()["rounds"]) == 1
 
 
-@pytest.mark.parametrize("data", [b"", b"   ", b" \n\t"])
+@pytest.mark.parametrize("data", ["\u00a0\u3000".encode(), b"", b"   ", b" \n\t"])
 def test_empty_answer_needs_a_valid_retry_but_holds_no_item(sb, data):
     briefed(sb)
     assert sb.save("general", data).code == 3
@@ -793,3 +793,103 @@ def test_empty_answer_needs_a_valid_retry_but_holds_no_item(sb, data):
     assert sb.run("round").code == 0
     assert sb.state()["outcome"] == "done"
     assert sb.state()["items"] == {}
+
+
+@pytest.mark.parametrize("plan", [False, True])
+def test_pending_refusal(sb, plan):
+    which = ("plan", "p1") if plan else ("build", None)
+    if plan:
+        sb.start_plan()
+    else:
+        sb.start_build()
+    assert sb.run("brief").code == 0
+    assert sb.save("general", PLAIN, *which).code == 3
+    before = sb.state(*which)
+    assert "Open items: 1 (" in sb.run("status").out
+    assert json.loads(sb.run("status", "--json").out)["open"] == ["general:Refused1"]
+    assert "1 item open (1 blocking)" in sb.run("leftovers").out
+    args = ("settle", "general", "Refused1", "--done", "--note", "false alarm")
+    assert sb.run(*args).code == 3
+    assert sb.state(*which) == before
+    assert sb.run(*args, "--user-ok").code == 0
+    assert json.loads(sb.run("status", "--json").out)["open"] == []
+    assert sb.save("general", 10, *which).code == 0
+    assert sb.run("round").code == 0
+    assert not loop.serious_open(sb.state(*which))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        result(later=[item("L1", label="blocker")]),
+        *[
+            result(later=[item("L1", about=a)])
+            for a in ("security", "money", "correctness", "data loss")
+        ],
+        result(blocking=["B1"]).replace(
+            b'"improvements":', b'"blocking": [], "improvements":'
+        ),
+    ],
+    ids=["blocker", "security", "money", "correctness", "data loss", "duplicate"],
+)
+def test_hidden_serious_item(sb, data):
+    briefed(sb)
+    run = sb.save("general", data)
+    assert run.code == 3 and "Held open from this answer" in run.out, run
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state())
+
+
+@pytest.mark.parametrize("label", ["nit", "should"])
+def test_honest_later_item(sb, label):
+    briefed(sb)
+    assert sb.save("general", result(later=[item("L1", label=label)])).code == 0
+
+
+@pytest.mark.parametrize("plan", [False, True])
+def test_refusals_across_changed_work_and_rounds(sb, plan):
+    which = ("plan", "p1") if plan else ("build", None)
+    if plan:
+        sb.start_plan()
+    else:
+        sb.start_build()
+    assert sb.run("brief").code == 0
+    assert sb.save("general", PLAIN, *which).code == 3
+    assert sb.save("general", b"Another problem", *which).code == 3
+
+    def check_open():
+        assert "Open items: 2 (" in sb.run("status").out
+        assert "2 items open (2 blocking)" in sb.run("leftovers").out
+        assert set(json.loads(sb.run("status", "--json").out)["open"]) == {
+            "general:Refused1",
+            "general:Refused1-2",
+        }
+        for key in ("Refused1", "Refused1-2"):
+            assert sb.run("settle", "general", key, "--done", "--note", "x").code == 3
+
+    check_open()
+    if plan:
+        (sb.loopdir(*which) / "plan.md").write_text("# Plan\nChanged step")
+    else:
+        sb.git("push", "origin", "HEAD:main")
+        sb.change("app.py", 6)
+    run = sb.run("brief")
+    assert run.code == 0 and (plan or "base moved" in run.out), run
+    check_open()
+    assert sb.save("general", 10, *which).code == 0
+    assert sb.run("round").code == 1
+    check_open()
+    if plan:
+        (sb.loopdir(*which) / "plan.md").write_text("# Plan\nOne more step")
+    else:
+        sb.change("app.py", 9)
+    assert sb.run("brief").code == 0
+    assert sb.save("general", result(9, read="part", blocking=["B1"]), *which).code == 0
+    sb.run("round")
+    assert len(sb.state(*which)["rounds"]) == 2
+    assert "Open items: 3 (" in sb.run("status").out
+    assert "3 items open (3 blocking)" in sb.run("leftovers").out
+    assert len(json.loads(sb.run("status", "--json").out)["open"]) == 3
+    run = sb.run("accept", "--note", "x")
+    assert run.code == 3 and "3 items" in run.out, run
