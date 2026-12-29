@@ -119,21 +119,23 @@ def is_serious(entry, about):
 
 
 def recover_items(data, about):
-    """Recover recognizable findings for a refusal only. Leave anything unclear
-    in its original field so the answer itself is also held for review."""
-    for key, value in list(unexpected_fields(data)):
-        rest = []
-        for entry in entries_of(value):
+    """Move recognizable findings to their lists. Flag any unclear remainder
+    so the kept answer itself stays open for review."""
+    clean = True
+    for _, obj, key, value in list(unexpected_fields(data)):
+        del obj[key]
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
             if key.casefold() == "blocking":
                 name = "blocking"
             elif is_serious(entry, about):
                 name = "improvements"
             else:
-                rest.append(entry)
+                clean = False
                 continue
             data[name] = entries_of(data.get(name))
             data[name].append(entry)
-        data[key] = rest
+    return clean
 
 
 def named_serious(data, about):
@@ -178,9 +180,8 @@ WORDS_OF = {
     "risk": LEVELS,
     "judge": ALL_ROLES + COMBINED,
 }
-ANSWERS = {"win", "risk", "complexity"}
+ANSWERS = set(ANSWER_FIELDS)
 MAX_TRIES = 1000  # a failed try reads the text up to its place
-ITEM_LISTS = ("blocking", "improvements", "later")
 # The same form in a text that is not one object, its items and scores taken out.
 SCORES = re.compile(
     r"[\"']dimensions[\"']\s*:\s*\{\s*(?:\"[^\"]*\"\s*:\s*[\d.]+[\s,]*)*\}"
@@ -236,7 +237,11 @@ def is_plain_field(key, value, raised):
     if key == "dimensions":
         return isinstance(value, dict) and all(map(is_number, value.values()))
     if key == "answers":
-        return isinstance(value, dict) and set(value) <= ANSWERS
+        return (
+            isinstance(value, dict)
+            and set(value) <= ANSWERS
+            and all(isinstance(answer, str) for answer in value.values())
+        )
     if key == "still_open":
         return isinstance(value, list) and all(x in raised for x in value)
     if key == "unread":
@@ -343,8 +348,9 @@ def serious_of(raw, judge, about, prs, rel):
     except (ValueError, RecursionError):
         data = None
     if isinstance(data, dict):
-        recover_items(data, about)
-        found, is_clean = named_serious(data, about), is_clean_answer(data, about)
+        recovered = recover_items(data, about)
+        found = named_serious(data, about)
+        is_clean = recovered and is_clean_answer(data, about)
     else:
         found, is_clean = salvage(text, about)
     if len(found) > MAX_ITEMS:
