@@ -3,6 +3,7 @@
 import os
 
 import pytest
+from os_limits import need_non_utf8_names
 from test_astra import box, build, git, run  # noqa: F401
 
 ASCII = dict(
@@ -17,8 +18,14 @@ def test_accented_commit(box):  # noqa: F811
     assert git(box["wt"], "log", "-1", "--format=%s") == "fix: café"
 
 
-def test_ascii_locale_round_trip(box):  # noqa: F811
-    raw = b"caf\xc3\xa9-\xff"
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(b"caf\xc3\xa9", r"caf\xe9"), (b"caf\xc3\xa9-\xff", r"caf\xe9-\xff")],
+)
+def test_ascii_locale_round_trip(box, raw, expected):  # noqa: F811
+    if b"\xff" in raw:
+        need_non_utf8_names(box["tmp"])
+    content = b"caf\xc3\xa9-\xff"
     name = os.fsdecode(raw)
     wt = box["tmp"] / name
     git(box["main"], "worktree", "move", str(box["wt"]), str(wt))
@@ -26,25 +33,26 @@ def test_ascii_locale_round_trip(box):  # noqa: F811
     status = run(box, "status", **ASCII)
     script = f"""
 raw = {raw!r}
+content = {content!r}
 for prefix in (b"", b".config/"):
     path = os.path.join(os.fsencode(wt), prefix + raw)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
-        f.write(raw)
+        f.write(content)
 with open(os.path.join(wt, ".astra", "commit-msg"), "wb") as f:
-    f.write(b"fix: caf\\xc3\\xa9\\n\\n" + raw)
+    f.write(b"fix: caf\\xc3\\xa9\\n\\n" + content)
 """
     code, out = build(box, mode="none", FAKE_SCRIPT=script, **ASCII)
     assert status[0] == 0 and code == 0, status[1] + out
-    assert (wt / name).read_bytes() == raw
+    assert (wt / name).read_bytes() == content
     assert git(wt, "log", "-1", "--format=%s") == "fix: café"
     assert not (wt / ".config" / name).exists()
-    assert r".config/caf\xe9-\xff" in out and r"fix: caf\xe9" in out
+    assert f".config/{expected}" in out and r"fix: caf\xe9" in out
     refusal = script.replace('b"", b".config/"', 'b"left-",').replace(
-        "f.write(raw)", 'f.write(b"gitleaks:allow")'
+        "f.write(content)", 'f.write(b"gitleaks:allow")'
     )
     code, out = build(box, mode="none", FAKE_SCRIPT=refusal, **ASCII)
-    assert code == 5 and r"left-caf\xe9-\xff" in out and "Traceback" not in out, out
+    assert code == 5 and f"left-{expected}" in out and "Traceback" not in out, out
 
 
 @pytest.mark.parametrize(

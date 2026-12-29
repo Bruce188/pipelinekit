@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from os_limits import need_non_utf8_names
 from test_astra import ASTRA_PY, astra, box, build, git, run, state  # noqa: F401
 from test_astra_after import (  # noqa: F401
     commit_ignore,
@@ -473,6 +474,7 @@ def test_a_git_file_that_cannot_be_put_back_runs_no_git(box, monkeypatch, capsys
 
 
 def test_one_note_per_file_name_that_is_not_utf8(box):
+    need_non_utf8_names(box["wt"])
     commit_ignore(box["wt"], "cache/\n")
     for name in (b"cache/a-\xff.txt", b"cache/c-\xff/CLAUDE.md", b"b-\xff"):
         path = box["wt"] / os.fsdecode(name)

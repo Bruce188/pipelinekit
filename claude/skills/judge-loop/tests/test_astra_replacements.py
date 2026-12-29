@@ -4,6 +4,7 @@ import os
 import subprocess
 
 import pytest
+from os_limits import need_non_utf8_names
 from test_astra import box, build, git, run  # noqa: F401
 from test_astra_advice import Action, follow
 
@@ -322,10 +323,13 @@ def test_hold_object_path(box, name):  # noqa: F811
     assert code == 0, out
 
 
-def test_isolate_non_utf8_object_path(box):  # noqa: F811
+@pytest.mark.parametrize("raw", [b"a:\xc3\xa9", b"a:\xff"])
+def test_isolate_non_utf8_object_path(box, raw):  # noqa: F811
     from astra_hold import isolate
 
-    main = box["main"].rename(box["tmp"] / os.fsdecode(b"a:\xff"))
+    if b"\xff" in raw:
+        need_non_utf8_names(box["tmp"])
+    main = box["main"].rename(box["tmp"] / os.fsdecode(raw))
     env = dict(os.environ, GIT_INDEX_FILE=str(box["tmp"] / "index"))
     isolate(main, {"env": env, "flags": []})
     data = subprocess.check_output(

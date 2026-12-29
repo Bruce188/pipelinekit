@@ -15,6 +15,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from os_limits import need_non_utf8_names
 from test_astra import (  # noqa: F401
     ASTRA_PY,
     LIVE,
@@ -516,21 +517,35 @@ def test_files_under_astra_tmp_stay_out_of_review(box):
 write(".astra/tmp/CLAUDE.md", "private", 0)
 write(".astra/tmp/locked/AGENTS.md", "hidden")
 os.chmod(os.path.join(wt, ".astra/tmp/locked"), 0)
-write(os.fsdecode(b".astra/tmp/bad-\xff"), "x")
 write(".astra/tmp/.claude/settings.json", "{}")
 write("hello.txt", "hello")
 msg("feat: add hello")
 """
     try:
-        code, out = build(box, mode="none", FAKE_SCRIPT=script)
-        assert code == 0, out
-        assert files_in_head(wt) == ["hello.txt"]
-        assert ".astra/tmp" not in out
-        assert not list((wt / ".astra").glob("held-*.patch"))
-        code, out = build(box)
-        assert code == 0 and ".astra/tmp" not in out, out
+        check_tmp_stays_out_of_review(box, script)
     finally:
         (wt / ".astra/tmp/locked").chmod(0o700)
+
+
+def test_non_utf8_name_under_astra_tmp_stays_out_of_review(box):
+    need_non_utf8_names(box["wt"])
+    script = r"""
+write(os.fsdecode(b".astra/tmp/bad-\xff"), "x")
+write("hello.txt", "hello")
+msg("feat: add hello")
+"""
+    check_tmp_stays_out_of_review(box, script)
+
+
+def check_tmp_stays_out_of_review(box, script):
+    wt = box["wt"]
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 0, out
+    assert files_in_head(wt) == ["hello.txt"]
+    assert ".astra/tmp" not in out
+    assert not list((wt / ".astra").glob("held-*.patch"))
+    code, out = build(box)
+    assert code == 0 and ".astra/tmp" not in out, out
 
 
 @pytest.mark.usefixtures("enforce_permissions")
@@ -546,6 +561,8 @@ msg("feat: add hello")
 )
 def test_problem_outside_astra_tmp_names_path_and_accounts_for_work(box, step, name):
     wt = box["wt"]
+    if name.endswith(r"bad-\xff"):
+        need_non_utf8_names(wt)
     commit_ignore(wt, "cache/\n")
     script = 'write("hello.txt", "hello")\nmsg("feat: add hello")\n' + step
     try:
