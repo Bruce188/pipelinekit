@@ -31,9 +31,11 @@ An entry in `settings.json` may start a kit hook in another way than the install
 | `python3 <path>; true`, `<path> 2>/dev/null`, `<path> &` | `[warn]`: what is around the script can change its input or drop its answer, so a guard may not block |
 | `echo <path>`, `false && <path>`, `python3 -m py_compile <path>`, a comment, another script or other arguments, no entry | `[fail]`: `kit hook no longer wired` |
 
-The check reads the command and starts nothing. It follows `python3`, `env`, `exec`, `command`, `nohup` and `bash -c` (also `sh -c`), `NAME=value` in front, and a `cd` to a full path before the script. A command it cannot follow, such as a condition or another wrapper, counts as not running the script.
+The check reads the command and starts nothing. It follows `python3`, `env`, `exec`, `command`, `nohup` and `bash -c` (also `sh -c`), `NAME=value` in front, and `cd` or `env -C` to an accessible absolute directory. A missing directory gives a `[fail]`. It accepts `true && <hook>` and a single command in `{ <hook>; }`. It reports `timeout 5 <hook>` as a `[fail]` because the timer can cut the hook short and replace its exit status. A command it cannot follow, such as a condition or another wrapper, counts as not running the script.
 
-An entry with `"args"` is started without a shell, so `~`, `$HOME` and a space in its `command` stay as they are: `"command": "python3 ~/.claude/hooks/session-check.py", "args": []` starts nothing. It is a `[fail]` whose fix says to remove `"args"`.
+An entry with `"args"` is started without a shell, so `~`, `$HOME` and a space in its `command` stay as they are: `"command": "python3 ~/.claude/hooks/session-check.py", "args": []` starts nothing. The fix suggests removing `"args"` only if that change alone restores the expected invocation. A missing entry gets the ordinary repair command.
+
+A command prefix such as `PIPELINEKIT_SESSION_CHECK=0` or `env PIPELINEKIT_LOG=0` gives a `[warn]` naming the feature switched off. The check also recognizes `PIPELINEKIT_OPEN_WORK=0` and `PIPELINEKIT_GARDEN=0` on the session hook. It reports these switches in the environment or the settings file’s `env` block, along with Git hook overrides `ALLOW_MAIN_PUSH=1`, `ALLOW_PR_MERGE_PUSH=1` and `PIPELINEKIT_ALLOW_SECRET=1`.
 
 Running the installer again replaces an edited entry that starts the script directly or through an interpreter in its `command`. One that starts with `exec`, `command`, `nohup`, `NAME=value` or `cd`, or names the script in `"args"`, it keeps as yours and adds its own next to it, so the hook runs twice: remove yours first.
 
