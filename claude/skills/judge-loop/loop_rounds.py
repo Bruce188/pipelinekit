@@ -385,6 +385,8 @@ def cmd_brief(args):
     loop = pick(ctx, args, "brief")
     st = loop.st
     check_branch(loop)
+    if loop.kind == "job" and st["outcome"] == "spent" and not job_needs_answer(st):
+        st["outcome"] = "open"
     if st["outcome"] != "open":
         raise state_exit(loop)
     if not st["pending"] and st.get("held"):
@@ -400,11 +402,10 @@ def cmd_brief(args):
     counted_results_ok(loop)
     n = len(st["rounds"]) + 1
     if loop.kind == "job":
-        job_input_size(st, document)
         pending = st["pending"]
         if not pending or pending["sha256"] != sha256(document):
             st["pending"] = {}
-            if stop_at_budget(loop):
+            if stop_at_budget(loop, document):
                 if pending:
                     move_stale(loop, n)
                 loop.save()
@@ -475,6 +476,8 @@ def cmd_brief(args):
         raise
     if not kept:
         st["pending"] = {**work, "modes": modes, "panel": kind}
+        if loop.kind == "job":
+            st["pending"]["input"] = round_input(st, document=document)
         if fix_tokens is not None:
             st["pending"]["fix_tokens"] = fix_tokens
     # computed at every brief from the state; a judge that saved its result keeps
@@ -522,7 +525,7 @@ def cmd_brief(args):
         panel = briefed if final else judges
         say(f"Panel of round {n}: {kind}{marker} ({', '.join(panel)})")
     if loop.kind == "job":
-        say(cost_line(st, cost=cost_data(st, saved_meta(loop))))
+        say(cost_line(loop, cost=cost_data(loop, saved_meta(loop))))
     if usage:
         say(usage)
     for role in briefed:
@@ -973,7 +976,7 @@ def count_round(loop, results):
         },
     }
     if loop.kind == "job":
-        rnd["input"] = st["token_budget"]["input"]
+        rnd["input"] = round_input(st, pending)
     if st.get("final"):
         rnd["final"] = True
     if "fix_tokens" in pending:

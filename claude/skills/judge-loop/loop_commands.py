@@ -104,7 +104,7 @@ def status_data(loop):
             if it["settled"] and not it["settled"]["raised_again"]
         ],
         "next": qualify_next(next_text(loop)),
-        "cost": cost_data(st, meta),
+        "cost": cost_data(loop, meta),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),
@@ -148,7 +148,7 @@ def cmd_status(args):
         say(f"Panel: {', '.join(st['panel'])} ({clean(st['panel_reason'])})")
         say(f"Agents: {st['agents']}")
         if st.get("token_budget"):
-            say(cost_line(st, cost=data["cost"]))
+            say(cost_line(loop, cost=data["cost"]))
         if st.get("sweep"):
             say(sweep_text(st))
     for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
@@ -274,7 +274,11 @@ def cmd_resume(args):
             "Refused: this loop has no token budget. Next: the same command without "
             "--tokens.",
         )
-    if st["outcome"] == "spent" and not more:
+    if (
+        st["outcome"] == "spent"
+        and not more
+        and (loop.kind != "job" or over_budget(loop))
+    ):
         raise Exit(
             2,
             "Refused: the token budget is reached. Next: the same command with "
@@ -298,30 +302,28 @@ def cmd_resume(args):
         budget["limit"] = min(budget["limit"] + more, int(MAX_TOKENS))
     if st["outcome"] == "spent":
         st["outcome"] = "open"
+        if loop.kind == "job" and st["streak"] >= 2:
+            st["streak"] = 0
     else:
         st["outcome"], st["streak"], st["final"] = "open", 0, False
     if stopped:
         passed = st.setdefault("passed_stops", [])
         if stopped["rule"] not in passed:
             passed.append(stopped["rule"])
-    if loop.kind == "job" and not st["pending"]:
-        document = loop.read(loop.work_file())
-        if document:
-            job_input_size(st, document)
-    if over_budget(st):
+    if over_budget(loop):
         larger = "a larger --tokens N" if more else "--tokens N, the weighted tokens "
         raise Exit(
             2,
             f"Refused: {limit_text(st['token_budget']['limit'])} weighted tokens do "
             f"not cover the next round: {amount_text(spent(st)[0])} used, the next "
-            f"round about {amount_text(next_cost(st))}. Next: the same command with "
+            f"round about {amount_text(next_cost(loop))}. Next: the same command with "
             + (larger if more else larger + "the user adds")
             + ".",
         )
     add_note(st, "resume", note)
     save_with_report(loop)
     if more:
-        say(cost_line(st))
+        say(cost_line(loop))
     left = st["budget"] - len(st["rounds"])
     raise Exit(
         0,

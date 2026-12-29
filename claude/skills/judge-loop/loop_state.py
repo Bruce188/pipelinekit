@@ -763,6 +763,8 @@ def state_ok(st, kind, name, git):
             return False
         if not models_ok(pending.get("models", {}), judges):
             return False
+        if "input" in pending and not tokens_ok(pending["input"], False):
+            return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False
     for i, rnd in enumerate(st["rounds"], 1):

@@ -678,7 +678,7 @@ def show_stop_details(loop):
     if st["outcome"] == "spent":
         if not k:
             say("Open items: 0")
-        say(cost_line(st, ahead=False))
+        say(cost_line(loop, ahead=False))
 
 
 def state_exit(loop):
@@ -709,10 +709,11 @@ def closing_line(loop):
         "budget": budget_line,
         "accepted": accepted_line,
         "skip": skipped_line,
-        "spent": spent_line,
         "blocked": blocked_line,
     }
-    if st["outcome"] in lines:
+    if st["outcome"] == "spent":
+        line = spent_line(loop)
+    elif st["outcome"] in lines:
         line = lines[st["outcome"]](st)
     else:
         line = {
