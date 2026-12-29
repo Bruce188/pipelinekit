@@ -174,7 +174,9 @@ def test_walk_advice(box, states, monkeypatch):  # noqa: F811
             continue
         if kind == "socket":
             with socket.socket(socket.AF_UNIX) as sock:
-                sock.bind(str(path))
+                with monkeypatch.context() as m:
+                    m.chdir(path.parent)
+                    sock.bind(path.name)
             continue
         if kind == "empty":
             path.mkdir()
