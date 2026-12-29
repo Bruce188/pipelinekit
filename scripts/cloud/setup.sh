@@ -27,6 +27,8 @@ STEP="start"
 SAID=""
 STAGING=""
 LOG_READY=""
+DIAGNOSTIC=""
+shopt -s lastpipe
 # A signal can arrive while limited has redirected stdout into the log.
 exec 3>&1
 
@@ -36,7 +38,7 @@ say() {
 }
 
 disk_full() {
-  df -Pk "${HOME}" 2>/dev/null | awk 'END {exit ! (NF && $4 == "0")}' 2>/dev/null
+  df -Pk "${HOME}" 2>/dev/null | awk 'END {exit ! (NF && $4 ~ /^-?[0-9]+$/ && $4 <= 16)}' 2>/dev/null
 }
 
 # fail <reason>: the one line of a failed step.
@@ -66,24 +68,35 @@ finish() {
 # limited <seconds> <command...>: its output goes to the log, its input is empty.
 limited() {
   local seconds=$1
-  local -a status
   shift
   if command -v timeout >/dev/null 2>&1; then
     set -- timeout -k 5 "${seconds}" "$@"
   fi
-  # Git may free the space again before df runs. Drain the stream even
-  # when the log itself cannot be written, including tee's own diagnostic.
-  "$@" </dev/null 2>&1 | tee -a "${LOG}" 2>&1 | grep -ai 'No space left on device' >/dev/null
+  capture "$@"
+}
+
+# Drain the pipe even when tee cannot write. Keep the most useful line
+# in this shell (lastpipe), with disk errors taking priority over later errors.
+capture() {
+  local line last=""
+  local -a status
+  DIAGNOSTIC=""
+  "$@" </dev/null 2>&1 | tee -a "${LOG}" 2>&1 | while IFS= read -r line || [[ -n $line ]]; do
+    last=$line
+    case "$line" in
+      *"No space left on device"*) DIAGNOSTIC="No space left on device" ;;
+      *) if [[ $DIAGNOSTIC != "No space left on device" && $line =~ ^(fatal:|error:|\[install\]\[error\]|[[:space:]]*\[fail\]) ]]; then
+           DIAGNOSTIC=$line
+         fi ;;
+    esac
+  done
   status=("${PIPESTATUS[@]}")
-  if [ "${status[2]}" = 0 ]; then
-    fail "No space left on device"
-  fi
+  [[ $DIAGNOSTIC != "No space left on device" ]] || fail "$DIAGNOSTIC"
+  DIAGNOSTIC=${DIAGNOSTIC:-$last}
   return "${status[0]}"
 }
 
-# why <exit code> <seconds>: the reason of a failed command, from the log.
 why() {
-  local line
   if [ "$1" = 137 ]; then
     echo "the command was killed"
     return
@@ -92,9 +105,7 @@ why() {
     echo "it took longer than $2 seconds"
     return
   fi
-  line="$(sed -n -e 's/^\[install\]\[error\] //p' -e 's/^ *\[fail\] //p' -e 's/^fatal: //p' -e 's/^error: //p' "${LOG}" | tail -n 1)"
-  [ -n "${line}" ] || line="$(tail -n 1 "${LOG}")"
-  echo "${line:-exit code $1}"
+  echo "${DIAGNOSTIC:-exit code $1}"
 }
 
 kit_git() { git -C "${KIT_DIR}" "$@" 2>>"${LOG}"; }
@@ -170,6 +181,10 @@ interrupted_clone() {
   done <"${STAGING}/changed"
 }
 
+checkout() {
+  capture git -C "${KIT_DIR}" checkout --quiet --no-overwrite-ignore "$@"
+}
+
 get_kit() {
   local rc=0 backup changes commits target="${KIT_DIR}" repair=""
   local advice="save your work and move the folder aside before retrying"
@@ -202,11 +217,11 @@ get_kit() {
 
   # A branch is checked out as a branch, so that /kit can look for updates.
   if kit_git show-ref --verify --quiet "refs/remotes/origin/${REF}"; then
-    kit_git checkout --quiet --no-overwrite-ignore -B "${REF}" "origin/${REF}" || rc=$?
+    checkout -B "${REF}" "origin/${REF}" || rc=$?
   elif kit_git show-ref --verify --quiet "refs/tags/${REF}"; then
-    kit_git checkout --quiet --no-overwrite-ignore --detach "refs/tags/${REF}" || rc=$?
+    checkout --detach "refs/tags/${REF}" || rc=$?
   elif [[ "${REF}" =~ ^[0-9a-f]{40}$ ]] && kit_git cat-file -e "${REF}^{commit}"; then
-    kit_git checkout --quiet --no-overwrite-ignore --detach "${REF}" || rc=$?
+    checkout --detach "${REF}" || rc=$?
   else
     fail "${REPO} has no branch, tag or full commit id named ${REF}"
   fi

@@ -92,13 +92,29 @@ disk_error() {
 # A second run must detect the full disk before truncating the previous log.
 full_again() {
   local log="$HOME/.local/state/pipelinekit/cloud-setup.log"
-  echo previous >"$log"
-  printf '%s\n' '#!/bin/sh' 'echo "disk 100 100 0 100% /"' >"$T/signals/df"
-  chmod +x "$T/signals/df"
-  PATH="$T/signals:$PATH" run main
-  failed "write the log" 'No space left'
-  [ "$(cat "$log")" = previous ] || fail "lost the previous log"
+  local free
+  for free in 0 4 16; do
+    echo previous >"$log"
+    printf '%s\n' '#!/bin/sh' "echo disk 100 100 $free 100% /" >"$T/signals/df"
+    chmod +x "$T/signals/df"
+    PATH="$T/signals:$PATH" run main
+    failed "write the log" 'No space left'
+    [ "$(cat "$log")" = previous ] || fail "lost the previous log"
+  done
   rm "$T/signals/df"
+  ln -sf /dev/null "$log"
+  cat >"$T/signals/git" <<'SH'
+#!/bin/bash
+if [[ $3 == checkout ]]; then
+  echo 'fatal: No space left on device' >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+SH
+  chmod +x "$T/signals/git"
+  REAL_GIT="$(command -v git)" PATH="$T/signals:$PATH" run main
+  failed "get the kit" 'No space left'
+  rm "$T/signals/git"
 }
 
 wait_for() {
