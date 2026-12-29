@@ -1,7 +1,7 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
 `bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
-the line writes to the stdin of a shell, and what git runs itself for `git
-rebase --exec`, `git bisect run` and `git submodule
+the line writes to the stdin of a shell, what an alias stands for, and what git
+runs itself for `git rebase --exec`, `git bisect run` and `git submodule
 foreach`. It also reads the arguments of `git add` and `git update-index`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADDED,
+    ASSIGN,
     BRACES,
     SHELLS,
     SU,
@@ -39,6 +40,7 @@ from shellwords import (  # noqa: E402
     rejoin,
     runtime,
     shown_by,
+    var_name,
 )
 
 SU_VALUE = "command session-command user group supp-group shell whitelist-environment"
@@ -348,6 +350,32 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
         args = args[1:]
     # The first word is shell text; the others are its arguments.
     return [joined([args[0], rejoin(args[1:])])] if args else []
+
+
+SHELL_ARGS = "<arguments>"
+
+
+def with_args(text: str, argv: list[str]) -> list[list[list[str]]]:
+    """The pipelines of the alias text `text`, called as `argv`: its arguments
+    go behind the last command."""
+    pipes = pipelines(joined([text, shlex.quote(SHELL_ARGS)]))
+    for seg in (s for p in pipes for s in p if s[-1:] == [SHELL_ARGS]):
+        seg[-1:] = argv[1:]
+        seg.fed = seg.fed or getattr(argv, "fed", "")
+    return pipes
+
+
+def aliases_set(assigned: list[str], old: dict[str, str]) -> list[tuple[str, str]]:
+    """The (name, text) of each shell alias that an assignment to an element
+    of BASH_ALIASES sets; the name is "" when the line does not show it."""
+    out = []
+    for w in assigned:
+        if var_name(w) == "BASH_ALIASES":
+            end = ASSIGN.match(w).end()
+            name = w[:end].partition("[")[2].rpartition("]")[0].strip("'\"")
+            before = old.get(name, "") if w[end - 2] == "+" else ""
+            out.append((name, before + w[end:]))
+    return out
 
 
 def keyword_mode(argv: list[str], on: bool) -> bool:

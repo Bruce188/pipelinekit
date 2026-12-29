@@ -18,6 +18,41 @@ OVERRIDE = "git.override-variable"
 EXPANSION = "git.add-expansion"
 CORE = "/usr/lib/git-core"
 
+SHELL_ALIASES = [
+    ("BASH_ALIASES[g]='git push origin main'", PROTECTED),
+    ('BASH_ALIASES["g"]="git push origin main"', PROTECTED),
+    ("declare BASH_ALIASES[g]='git push origin main'", PROTECTED),
+    ("BASH_ALIASES[g]='git push'; BASH_ALIASES[g]+=' origin main'", PROTECTED),
+    ("BASH_ALIASES=(g 'git push origin main')", UNREADABLE),
+    ("BASH_ALIASES[$n]='git push'", UNREADABLE),
+    ("printf -v 'BASH_ALIASES[g]' 'git push origin main'", UNREADABLE),
+    ("read 'BASH_ALIASES[g]' <<< 'git push origin main'", UNREADABLE),
+    ("alias g='git push'; g origin main", PROTECTED),
+    ("alias g='git push'; eval 'g origin main'", PROTECTED),
+    ("BASH_ALIASES[g]='git commit'; g -n -m x", NO_VERIFY),
+    ("alias git='git commit'; git -n -m x", NO_VERIFY),
+    ("alias gc='git commit'; gc $OPT -m x", UNREADABLE),
+    ("BASH_ALIASES[g]='git push'", "allow"),
+    ('echo "${!BASH_ALIASES[@]}"; unset "BASH_ALIASES[g]"', "allow"),
+    ("alias gs='git status' gp='git push'; gs -s; gp origin feat", "allow"),
+    ("alias gc='git commit'; gc -m \"fix: use $M here\"", "allow"),
+    ("alias ls='ls --color=auto'; ls -a", "allow"),
+    ("alias a=b b=a; a", "allow"),
+]
+
+GIT_ALIASES = [
+    ("git config alias.q push; git q origin main", PROTECTED),
+    ("git config --global alias.q commit && git q -n -m x", "git.config-global"),
+    ("git config set alias.q commit; git q -n -m x", NO_VERIFY),
+    ("git config --add alias.Q commit; git q -n -m x", NO_VERIFY),
+    ("git config --local alias.q commit; bash -c 'git q -n -m x'", NO_VERIFY),
+    ('git config alias.q "$V"; git q -m x', UNREADABLE),
+    ('git config "alias.$n" commit; git q -n -m x', UNREADABLE),
+    ("git config alias.q commit; git q -m x", "allow"),
+    ("git config alias.lg 'log --oneline' && git lg -5", "allow"),
+    ('git config "branch.$b.remote" origin', "allow"),
+]
+
 # Whatever sets a variable by its name: {0} is the name.
 SETS = [
     "exec {{{0}}}>f",
@@ -123,7 +158,7 @@ TRAPS = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    NAMED + ARITHMETIC + INDEX + TRAPS,
+    SHELL_ALIASES + GIT_ALIASES + NAMED + ARITHMETIC + INDEX + TRAPS,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

@@ -79,10 +79,12 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellrun import (  # noqa: E402
     IndexPaths,
     add_words,
+    aliases_set,
     inner_command,
     keyword_mode,
     run_by_git,
     runs,
+    with_args,
 )
 from shellwords import (  # noqa: E402
     ADD_SAFE,
@@ -534,7 +536,7 @@ def check_alias(
 def check_git(
     argv: list[str], cwd: str, ctx: dict, defs: dict[str, str] | None = None
 ) -> None:
-    defs = {} if defs is None else defs
+    defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = split_git(argv, cwd, ctx, defs)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
@@ -837,6 +839,14 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
     if len(positional) < 2 or opts & {"unset", "unset-all", "remove-section"}:
         return
     key, value = positional[0].lower(), positional[1]
+    if key.startswith("alias."):
+        if re.search(r"[$`]", key):
+            raise Block(
+                "a git alias named at run time cannot be checked",
+                "parse.unparsable",
+                step="write the name of the alias out literally.",
+            )
+        ctx["defs"][key[6:].removesuffix(".command")] = value  # for a later use
     if key.startswith(("include.", "includeif.")):
         raise Block(
             "a git include, or an alias read from a variable, cannot be checked",
@@ -1085,11 +1095,22 @@ def check_shell_env(
     extra = [w for w in argv[1:] if ASSIGN.match(w)] if keyword else []
     assigned = cmd.prefix + extra
     if name in SETTERS:
-        assigned += [w for w in argv[1:] if "=" in w and w[:1] not in "-+"]
+        assigned += [w for w in argv[1:] if ASSIGN.match(w)]
     for w in assigned:
         ctx["vars"][var_name(w)] = w.partition("=")[2]
     named = [var_name(w) for w in cmd.prefix + extra]
     setters = names_changed(words, cmd)
+    aliases = aliases_set(assigned, ctx["aliases"])
+    if any(not alias or re.search(r"[$`]", alias) for alias, _ in aliases) or (
+        "BASH_ALIASES" in setters and name not in ("declare", "typeset", "unset")
+    ):
+        raise Block(
+            "a shell alias set this way cannot be checked",
+            "parse.unparsable",
+            step="run the command itself instead of an alias.",
+        )
+    for alias, text in aliases:
+        check_shell_alias(alias, text, cwd, ctx)
     isgit = not argv or runs(argv, {"git"}, cwd)
     hit = next((n for n in named + setters if OVERRIDE_NAME.fullmatch(n)), "")
     step = ""
@@ -1134,13 +1155,12 @@ def check_shell_env(
     return keyword
 
 
-def check_shell_alias(argv: list[str], cwd: str, ctx: dict) -> None:
-    """alias name='text': the text is checked as the command it stands for."""
-    for a in argv[1:]:
-        _, eq, text = a.partition("=")
-        if eq and not a.startswith("-"):
-            with deeper(ctx, alias=False):
-                walk(pipelines(text), cwd, ctx, text, gitrun=True)
+def check_shell_alias(alias: str, text: str, cwd: str, ctx: dict) -> None:
+    """alias name='text' or BASH_ALIASES[name]='text': the text is checked as
+    the command it stands for, and again with the arguments of each use."""
+    with deeper(ctx, alias=False):
+        walk(pipelines(text), cwd, ctx, text, gitrun=True)
+    ctx["aliases"][alias] = text
 
 
 def walk(
@@ -1170,8 +1190,15 @@ def walk(
             name = name_of(argv)
             if "git" in groups:
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
-                if name == "alias":
-                    check_shell_alias(argv, run_cwd, ctx)
+                for word in argv[1:] if name == "alias" else []:
+                    alias, eq, text = word.partition("=")
+                    if eq and alias[:1] != "-":
+                        check_shell_alias(alias, text, run_cwd, ctx)
+                text = ctx["aliases"].pop(argv[0], None) if argv else None
+                if text is not None:  # an alias does not stand for itself
+                    with deeper(ctx, alias=False):
+                        walk(with_args(text, argv), run_cwd, ctx, text, gitrun)
+                    ctx["aliases"].setdefault(argv[0], text)
             if argv and runtime(argv[0]) >= 0:
                 raise Block(
                     "a command name known only at run time cannot be checked",
@@ -1202,7 +1229,7 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
             "parse.unparsable",
             step="take the NUL character out and run the command again.",
         )
-    ctx: dict = {"groups": groups, "vars": {}, "depth": 0}
+    ctx: dict = {"groups": groups, "vars": {}, "depth": 0, "defs": {}, "aliases": {}}
     try:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
