@@ -9,7 +9,7 @@ import difflib
 import os
 import re
 
-from loop_hunks import unmoved
+from loop_hunks import PARTIAL, unmoved
 from loop_modes import *
 
 # docs-writer renders documentation/ from docs-source/: a judge reads the source,
@@ -64,7 +64,7 @@ TEST_NAME = re.compile(
     r"(?:test_.+|tests?|.+_tests?|conftest|.+[a-z0-9]Tests?)\.[A-Za-z0-9]+"
     rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
-FILE_START = re.compile(rb"^diff --git ", re.M)
+FILE_START = re.compile(rb"^(?:" + re.escape(PARTIAL) + rb"\n)?diff --git ", re.M)
 NAMES_SHOWN = 20
 HUNKS_HEAD = (
     "# Moved lines are left out: {kept} of {total} changed lines kept. "
@@ -118,9 +118,9 @@ def names_text(names):
     return f"{shown} and {more} more" if more > 0 else shown
 
 
-def diff_names(ctx, base, head, specs):
+def diff_names(ctx, base, head, specs, flags=MEASURE_FLAGS):
     out = ctx.git.run(
-        "diff", "--name-only", "-z", *MEASURE_FLAGS, base, head, "--", *specs
+        "diff", "--name-only", "-z", *flags, base, head, "--", *specs
     ).stdout
     return [os.fsdecode(name) for name in out.split(b"\0") if name]
 
@@ -182,12 +182,14 @@ class Hunks:
         self.full = full
         self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
+        # Match the patch sections and their paths with the same rename policy.
+        flags = (*DIFF_FLAGS, "--find-renames")
         body = ctx.git.capped(
-            "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
+            "diff", *flags, "-U5", base, head, "--", *specs, limit=MAX_DIFF
         )
         self.over = len(body) > MAX_DIFF
         patch, self.kept, self.total = unmoved(body[:MAX_DIFF])
-        names = diff_names(ctx, base, head, specs)
+        names = diff_names(ctx, base, head, specs, flags)
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
         ends = [*starts[1:], len(patch)]
         self.blocks = [

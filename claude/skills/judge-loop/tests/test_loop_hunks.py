@@ -667,3 +667,25 @@ def test_random_function_moves():
             assert {("-", "a", k), ("+", dest, start + k)} <= seen, (trial, patch)
         if not edits:
             assert kept == (size if operation == "duplicate" else 0), (trial, patch)
+
+
+def test_edited_rename_applies_and_keeps_paths_aligned(sb):
+    sb.write("before.py", BETA + ALPHA)
+    base = sb.commit()
+    sb.git("mv", "before.py", "after.py")
+    sb.write("after.py", BETA.replace("return message_text", "return 0") + ALPHA)
+    sb.write("tests/test_after.py", "pass\n")
+    head = sb.commit()
+    hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    sb.git("checkout", "--detach", base)
+    subprocess.run(["git", "apply", "--check"], input=hunks.whole(), check=True)
+    assert [name for name, _ in hunks.blocks] == ["after.py", "tests/test_after.py"]
+    assert b"rename from before.py" in hunks.blocks[0][1]
+    assert hunks.kept == 2 + 1
+
+
+def test_partial_creation_and_deletion_are_labelled(tmp_path):
+    text, _, _ = unmoved(tmp_path, {"a": ALPHA + BETA}, {"b": ALPHA + GAMMA})
+    assert text.count("# Moved lines were left out") == 2
+    assert "deleted file mode" in text and "new file mode" in text
+    assert "@@ -4,5 +0,0 @@" in text and "@@ -0,0 +4,3 @@" in text

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict, deque
 
+PARTIAL = b"# Moved lines were left out of this partial file change."
 CONTEXT = 5
 MIN_BLOCK = 20
 HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
@@ -241,11 +242,23 @@ def unmoved(patch):
     out, kept, total = [], 0, 0
     for header, found in files:
         body = []
+        before = kept
+        moved = False
         for hunk in found:
+            moved |= any(hunk.moved)
             for j, line in enumerate(hunk.lines):
                 if line[:1] in (b"+", b"-"):
                     total += 1
                     kept += not hunk.moved[j]
             body += chunks(hunk)
+        if (
+            moved
+            and kept > before
+            and any(
+                row.startswith((b"deleted file mode ", b"new file mode "))
+                for row in header
+            )
+        ):
+            out.append(PARTIAL)
         out += header + body
     return (b"\n".join(out) + b"\n" if out else b""), kept, total
