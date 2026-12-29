@@ -48,14 +48,14 @@ with open(os.path.join(wt, ".astra", "commit-msg"), "wb") as f:
 
 
 @pytest.mark.parametrize(
-    "create",
+    "create, kind",
     [
-        "os.mkfifo(path)",
-        "os.mkdir(path)",
-        "import socket; socket.socket(socket.AF_UNIX).bind(path)",
+        ("os.mkfifo(path)", "named pipe"),
+        ("os.mkdir(path)", "folder"),
+        ("import socket; socket.socket(socket.AF_UNIX).bind(path)", "socket"),
     ],
 )
-def test_special_hook(box, create):  # noqa: F811
+def test_special_hook(box, create, kind):  # noqa: F811
     script = f"""
 write("done", "ok")
 msg("fix: done")
@@ -65,7 +65,9 @@ path = ".githooks/pre-commit"
 """
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert code == 5 and ".githooks/pre-commit" in out and "done" in out, out
-    assert run(box, "status")[0] == 5
+    for rc, text in [(code, out), run(box, "status")]:
+        assert rc == 5 and ".githooks/pre-commit" in text
+        assert kind in text and "remove" in text and "read them" not in text
     hook = box["wt"] / ".githooks/pre-commit"
     hook.rmdir() if hook.is_dir() else hook.unlink()
     assert run(box, "status")[0] == 0
