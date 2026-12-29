@@ -929,7 +929,7 @@ def tested_gate(repo, head, pr=None, base=""):
             "tested", "pass", f"round {n} passed on {short(head)}; off: {where}"
         )
     if failed:
-        criteria, error = current_criteria(repo, pr)
+        criteria, error, left = current_criteria(repo, pr)
         if criteria:
             failed["detail"] += f"; not yet accepted: {show_criteria(criteria)}"
         elif error:
@@ -942,17 +942,20 @@ def tested_gate(repo, head, pr=None, base=""):
             f"round {n} was a session test; an acceptance result comes from a "
             "fresh tester agent",
         )
-    criteria, error = current_criteria(repo, pr)
+    criteria, error, left = current_criteria(repo, pr)
     if error:
         return gate("tested", "fail", error)
-    missing = missing_criteria(last.get("criteria"), criteria)
+    missing = missing_criteria(
+        last.get("criteria"), criteria, partial=left is not None
+    )
     if missing:
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
     word = "criterion" if len(criteria) == 1 else "criteria"
-    return gate(
-        "tested", "pass", f"round {n} passed on {short(head)} ({len(criteria)} {word})"
-    )
+    detail = f"round {n} passed on {short(head)} ({len(criteria)} {word})"
+    if left is not None:
+        detail += f", {left} left for later"
+    return gate("tested", "pass", detail)
 
 
 def record_problem(repo, head):

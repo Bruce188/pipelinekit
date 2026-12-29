@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 from ship_base import *
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
@@ -180,7 +181,7 @@ def issue_checklist(repo, n):
     if not isinstance(body, str):
         return [], f"cannot read issue #{n}: unreadable answer from gh issue view"
     found = []
-    for line in prose(body).splitlines():
+    for line in prose(body, keep_inline=True).splitlines():
         m = CRITERION.match(line)
         if m:
             found.append(m.group(1))
@@ -188,28 +189,48 @@ def issue_checklist(repo, n):
 
 
 def current_criteria(repo, pr):
-    """(["#<issue> <criterion>", ...], error) for the issues the work is for."""
+    """(required items, error, count left for later) for the issues the work is for."""
     body = ""
     if pr:
         data, error = links(repo, pr.get("number"))
         if error:
-            return [], f"cannot read the pull request body: {error}"
-        body = data.get("body") or ""
+            return [], f"cannot read the pull request body: {error}", None
+        body = data.get("body")
+        if not isinstance(body, str):
+            return [], "cannot read the pull request body", None
     head = (pr or {}).get("headRefName") or repo.branch
     issues, _, part = wanted(head, body)
     if part and part not in issues:
         issues.append(part)  # part of an issue is tested against that issue
     if not issues:
-        return [], NO_ISSUE
+        return [], NO_ISSUE, None
+    left = None
     out = []
     for n in issues:
         found, error = issue_checklist(repo, n)
         if error:
-            return [], error
+            return [], error, None
         if not found:
-            return [], f"issue #{n} has no acceptance criteria checklist"
+            return [], f"issue #{n} has no acceptance criteria checklist", None
+        if n == part:
+            names = {
+                line.removeprefix("Covers:").strip()
+                for line in prose(body, keep_inline=True).splitlines()
+                if line.startswith("Covers:")
+            }
+            if not names or "" in names:
+                hint = f"add 'Covers: <criterion text>' for each tested item of #{n}"
+                return [], hint, None
+            unknown = names.difference(found)
+            if unknown:
+                return [], f"no matching criterion in #{n}: {min(unknown)}", None
+            selected = [item for item in found if item in names]
+            if len(selected) != len(names):
+                return [], f"give duplicate criteria in #{n} distinct names", None
+            left = len(found) - len(selected)
+            found = selected
         out += [f"#{n} {text}" for text in found]
-    return out, ""
+    return out, "", left
 
 
 def clip(text):
@@ -229,19 +250,17 @@ def show_criteria(items):
     return f"{shown}; and {more} more" if more > 0 else shown
 
 
-# An issue number written on a criterion line, as the criteria gate asks for a
-# follow-up: it does not change what the criterion asks.
-ISSUE_REF = re.compile(r"(?<![\w&])#\d{1,9}\b")
-
-
-def criterion_key(text):
-    """A stored criterion "#<issue> <text>" without the issue numbers in its text."""
-    head, _, rest = str(text).partition(" ")
-    return f"{head} {' '.join(ISSUE_REF.sub(' ', rest).split())}"
-
-
-def missing_criteria(stored, current):
-    """The current criteria a passed round did not cover."""
+def missing_criteria(stored, current, *, partial=False):
+    """Match each recorded item once. A closing issue can add a follow-up."""
     stored = stored if isinstance(stored, list) else []
-    covered = {criterion_key(c) for c in stored}
-    return [c for c in current if criterion_key(c) not in covered]
+    covered = Counter(c for c in stored if isinstance(c, str))
+    missing = []
+    for item in current:
+        key = item
+        if not partial and not covered[key]:
+            key = re.sub(r"\s+#\d{1,9}$", "", item)
+        if covered[key]:
+            covered[key] -= 1
+        else:
+            missing.append(item)
+    return missing

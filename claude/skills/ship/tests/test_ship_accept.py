@@ -144,3 +144,71 @@ def test_the_off_line_on_the_base_switches_the_check_off(sb):
     found = tested_now(sb)
     assert found["state"] == "pass", found
     assert found["detail"].endswith("; off: CLAUDE.md:3 on main")
+
+
+def part(sb, lines="", body="- [ ] one\n- [ ] two\n- [ ] three"):
+    pr = sb.pr(body="Part of #1\n" + lines, closingIssuesReferences=[])
+    sb.state(pr=pr, bodies={"1": body})
+
+
+def test_part_records_only_named_items(sb):
+    part(sb, "Covers: one\nCovers: three")
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one", "#1 three"]
+
+
+def test_part_counts_remaining_and_rechecks_names(sb):
+    part(sb, "Covers: one")
+    assert record_pass(sb).returncode == 0
+    result = tested_now(sb)
+    assert result["state"] == "pass"
+    assert "2 left for later" in result["detail"]
+    part(sb, "Covers: one\nCovers: two")
+    assert tested_now(sb)["state"] == "fail"
+
+
+def test_part_needs_names_even_after_a_pass(sb):
+    assert record_pass(sb).returncode == 0
+    part(sb, "```\nCovers: one\n```", "- [ ] it works")
+    result = tested_now(sb)
+    assert result["state"] == "fail"
+    assert "Covers:" in result["detail"]
+    assert record_pass(sb).returncode == 1
+
+
+def test_part_refuses_any_unknown_name(sb):
+    part(sb, "Covers: one\nCovers: four")
+    done = record_pass(sb)
+    assert done.returncode == 1
+    assert "four" in done.stderr
+
+
+def test_closing_after_a_part_requires_the_rest(sb):
+    part(sb, "Covers: one")
+    assert record_pass(sb).returncode == 0
+    sb.state(pr=sb.pr(body="Closes #1\nCovers: one"),
+             bodies={"1": "- [ ] one\n- [ ] two"})
+    assert tested_now(sb)["state"] == "fail"
+
+
+def test_part_distinguishes_inline_code(sb):
+    part(sb, "Covers: run `a`", "- [ ] run `a`\n- [ ] run `b`")
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 run `a`"]
+
+
+def test_part_instructions():
+    from pathlib import Path
+
+    skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
+    assert any("Part of #N" in line and "Covers:" in line for line in skill.splitlines())
+
+
+def test_part_cannot_swap_issue_numbers(sb):
+    body = "- [ ] check #12\n- [ ] check #13"
+    part(sb, "Covers: check #12", body)
+    assert record_pass(sb).returncode == 0
+    part(sb, "Covers: check #13", body)
+    assert tested_now(sb)["state"] == "fail"
+    sb.state(bodies={"1": body})
+    assert tested_now(sb)["state"] == "fail"

@@ -531,7 +531,9 @@ def test_linked_into_another_branch_for_part_of_the_issue(sb):
 
 
 def test_merge_carries_no_line_for_part_of_the_issue(sb):
-    out = merged(sb, {"body": "Part of #1"}, base=TEAM, release_prs=[release()])
+    out = merged(
+        sb, {"body": "Part of #1\nCovers: it works"}, base=TEAM, release_prs=[release()]
+    )
     assert sb.calls("pr edit") == [] and states(sb) == []
     assert not [line for line in out if "Closes" in line]
 
