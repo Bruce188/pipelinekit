@@ -74,3 +74,10 @@ path = ".githooks/pre-commit"
 def test_other_hook_folder_is_named(box):  # noqa: F811
     code, out = build(box, FAKE_SCRIPT='os.makedirs(".githooks/helpers")')
     assert ".githooks/helpers" in out, out
+
+
+def test_invalid_brief(box):  # noqa: F811
+    box["brief"].write_bytes(b"brief\xff")
+    code, out = build(box)
+    assert code == 2 and "brief.md" in out and "Traceback" not in out, out
+    assert not (box["tmp"] / "argv.json").exists()
