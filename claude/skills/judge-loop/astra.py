@@ -189,7 +189,7 @@ def exclude(wt: str, names: tuple[str, ...]) -> None:
     common = git_out(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
     path = os.path.join(common, "info", "exclude")
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
             have = f.read().splitlines()
     except OSError:
         have = []
@@ -200,7 +200,7 @@ def exclude(wt: str, names: tuple[str, ...]) -> None:
     ]
     if add:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8", errors="surrogateescape") as f:
             f.write("".join(f"{line}\n" for line in add))
 
 
@@ -357,7 +357,11 @@ def prompt_for(role: str, brief: str) -> str:
     without the fallback's line that sends it to read them."""
     agent = "kit-planner" if role == "planner" else "kit-builder"
     try:
-        with open(os.path.join(KIT, "agents", f"{agent}.md"), encoding="utf-8") as f:
+        with open(
+            os.path.join(KIT, "agents", f"{agent}.md"),
+            encoding="utf-8",
+            errors="surrogateescape",
+        ) as f:
             text = f.read()
     except OSError:
         text = ""
@@ -390,7 +394,11 @@ def setup_fails(outer: list[str], wt: str) -> str:
     worktree only; the next run probes again."""
     try:
         p = subprocess.run(
-            [*outer, "--", "true"], capture_output=True, text=True, timeout=120
+            [*outer, "--", "true"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=120,
         )
         why = "" if p.returncode == 0 else (p.stderr.strip().splitlines() or [""])[0]
         why = why or (f"exit {p.returncode}" if p.returncode else "")
@@ -535,7 +543,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         "started": started(os.getpid()),
         "roots": roots,
         "hooks": hooks_before,
-        "dotgit": base64.b64encode(dotgit).decode() if dotgit else None,
+        "dotgit": base64.b64encode(dotgit).decode("ascii") if dotgit else None,
         "files": files_before,
         "codex_home": ch,
         "codex_cfg": cfg_before,
@@ -583,7 +591,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     except subprocess.TimeoutExpired as e:
 
         def text(b):
-            return b.decode(errors="replace") if isinstance(b, bytes) else b or ""
+            return (
+                b.decode("utf-8", "surrogateescape")
+                if isinstance(b, bytes)
+                else b or ""
+            )
 
         out, err, rc, timed_out = text(e.stdout), text(e.stderr), -1, True
     tokens, limits, used_up, reset = parse_events(out)
@@ -691,7 +703,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         "exit": code,
     }
     os.makedirs(os.path.dirname(state_path("x")), exist_ok=True)
-    with open(state_path("astra-runs.jsonl"), "a", encoding="utf-8") as f:
+    with open(
+        state_path("astra-runs.jsonl"), "a", encoding="utf-8", errors="surrogateescape"
+    ) as f:
         f.write(json.dumps(row) + "\n")
     emit(line)
     return code
@@ -746,7 +760,10 @@ def cmd_built_by(a: argparse.Namespace) -> int:
         emit(f"astra: no such base: {a.base}")
         return 2
     rows = []
-    with contextlib.suppress(OSError), open(state_path("astra-runs.jsonl")) as f:
+    history = state_path("astra-runs.jsonl")
+    with contextlib.suppress(OSError), open(
+        history, encoding="utf-8", errors="surrogateescape"
+    ) as f:
         for ln in f:
             with contextlib.suppress(ValueError):
                 rows.append(json.loads(ln))
@@ -783,7 +800,7 @@ class Parser(argparse.ArgumentParser):
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # a name the encoding cannot hold
-            stream.reconfigure(errors="backslashreplace")
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     ap = Parser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="can Codex take the work")
@@ -828,4 +845,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Python chooses the codec for argv, environment and filesystem paths
+    # at startup. Keep those paths consistent with UTF-8 from Git and JSON.
+    if not sys.flags.utf8_mode and sys.getfilesystemencoding() != "utf-8":
+        os.execv(sys.executable, [sys.executable, "-X", "utf8", *sys.argv])
     raise SystemExit(main())

@@ -701,7 +701,7 @@ def read_msg(wt: str) -> str:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return ""
-            return f.read(65536).decode("utf-8", "replace")
+            return f.read(65536).decode("utf-8", "surrogateescape")
     except OSError:
         return ""
 
