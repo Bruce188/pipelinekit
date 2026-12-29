@@ -97,3 +97,13 @@ for depth in range(1, 1501):
     finally:
         for depth in range(1500, 0, -1):
             os.rmdir(str(box["wt"] / "custom") + "/d" * depth)
+
+
+def test_review_hook_dependencies(box):  # noqa: F811
+    hook = box["main"] / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\n. lib/x.sh\n")
+    hook.chmod(0o755)
+    code, out = build(box, FAKE_SCRIPT='write("lib/x.sh", "exit 1")')
+    assert code == 0, out
+    notice = next(line for line in out.splitlines() if "hooks were not run" in line)
+    assert "files they load" in notice and "astra.py hooks --commit" in notice
