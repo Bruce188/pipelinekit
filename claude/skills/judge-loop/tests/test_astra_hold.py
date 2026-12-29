@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 import pytest
-from os_limits import need_non_utf8_names
+from os_limits import need_non_utf8_names, need_path_length
 from test_astra import ASTRA_PY, astra, box, build, git, run, state  # noqa: F401
 from test_astra_after import (  # noqa: F401
     commit_ignore,
@@ -217,9 +217,11 @@ def test_loops_of_links_in_a_hook_folder_end(box):
     assert not os.path.lexists(box["wt"] / ".githooks/a")
 
 
-@pytest.mark.parametrize("depth", [520, 1500])
+@pytest.mark.parametrize("depth", [400, 520, 1500])
 def test_deeply_nested_hook_folders(box, depth):
-    """1500 levels: past any recursion limit, under the longest path."""
+    """Up to 1500 levels, past any recursion limit, where the path length allows."""
+    deepest = os.fsencode(box["wt"] / ".githooks") + b"/d" * depth
+    need_path_length(box["wt"], len(deepest))
     body = f"#!/bin/sh\ntouch {box['tmp'] / 'ran'}\n"
     script = DONE + f'write(".githooks/pre-commit", {body!r}, 0o755)\n'
     script += f'for n in range({depth}): os.mkdir(wt + "/.githooks" + "/d" * (n + 1))\n'
