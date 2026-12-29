@@ -15,36 +15,16 @@
 #     allow. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through a finding or a
 #     failed scan (humans only); it is logged only when it does.
 #     A refused merge is left unfinished, like one with a conflict.
-#   - File size limit (../hooks/filesize.py): a merge that takes a hand-written
-#     file past 1,500 lines or 50,000 bytes is refused and left unfinished;
-#     `git commit` concludes it after the file is split, and pre-commit checks
-#     it again. A file over the limit in either parent only warns. A check
-#     that fails warns and lets the merge through.
+#   - File size limit (../hooks/filesize.py): refuse a new hand-written file
+#     over 1,500 lines or 50,000 bytes or a change that takes one past that.
+#     On a merge, only warn for files already in HEAD (including renames)
+#     and over in any parent, or for files brought in unchanged from a base
+#     branch on origin. The secret scan has no such exceptions. A failed
+#     size check warns and lets the merge through.
 #   - The merge has already written the merged files to the working tree, so
 #     .githooks/pre-merge-commit runs only when it is the executable file the
 #     current commit has: a merge never runs a hook it brings in.
 set -u
-
-committed() { # committed <path in repo> <file>: the file is the executable one HEAD has
-  local mode type sha rest
-  read -r mode type sha rest < <(git ls-tree --full-tree HEAD -- "$1" 2>/dev/null) || return 1
-  [ "$mode" = 100755 ] && [ "$type" = blob ] &&
-    [ "$sha" = "$(git hash-object --no-filters -- "$2" 2>/dev/null)" ]
-}
-
-chain() {
-  local name=$1 self h top; shift
-  self=$(realpath "$0")
-  top=$(git rev-parse --show-toplevel 2>/dev/null)
-  for h in "$(git rev-parse --git-common-dir)/hooks/$name" "$top/.githooks/$name"; do
-    [ -x "$h" ] && [ "$(realpath "$h")" != "$self" ] || continue
-    if [ "$h" = "$top/.githooks/$name" ] && ! committed ".githooks/$name" "$h"; then
-      echo "$name: warning: .githooks/$name is not run: it is not the executable file the current commit has. To run it, check it and commit it as executable (\`git add --chmod=+x .githooks/$name\`, then \`git commit\`)." >&2
-      continue
-    fi
-    "$h" "$@" || return $?
-  done
-}
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
   python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-merge-commit "$@" </dev/null >/dev/null 2>&1 || true
@@ -112,5 +92,6 @@ size_check() {
 never_stage || exit 1
 scan || exit 1
 size_check || exit 1
+source "$(dirname "$(realpath "$0")")/pre-commit" || exit 1
 chain pre-merge-commit "$@" || exit $?
 exit 0
