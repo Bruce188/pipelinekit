@@ -616,9 +616,10 @@ def test_an_open_item_of_an_earlier_round_keeps_its_id(sb):
     assert sb.save("general", 10).code == 0
     assert sb.run("round").code == 1
     st = sb.state()
-    assert not st["items"]["general:B1"]["open"]
-    assert st["items"]["general:B1-2"]["problem"] == worded["problem"]
-    assert loop.serious_open(st) == ["general:B1-2"]
+    assert list(st["items"]) == ["general:B1"]
+    assert st["items"]["general:B1"]["problem"] == "problem B1"
+    assert st["items"]["general:B1"]["last"] == 2
+    assert loop.serious_open(st) == ["general:B1"]
 
 
 def test_a_combined_judge_holds_the_item_of_its_role(sb):
@@ -1208,8 +1209,8 @@ def test_refused_problems_against_set_model():
                         "blocking" if data["kind"] == "blocking" else "improvements"
                     )
                     answer[bucket].append(data)
-            # Distinct counted ids may name identical text. A re-raised id
-            # replaces its earlier wording even on a partial read.
+            # Every generated item is serious. On a partial read another
+            # file under its id cannot retire it.
             raised = {
                 "general:" + v["id"]: v
                 for v in answer["blocking"] + answer["improvements"]
@@ -1218,7 +1219,7 @@ def test_refused_problems_against_set_model():
                 new = raised.get(key)
                 split = (
                     new
-                    and "refused" in old
+                    and ("refused" in old or partial)
                     and (
                         old["kind"] != new["kind"] or old["evidence"] != new["evidence"]
                     )
