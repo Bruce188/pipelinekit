@@ -137,8 +137,13 @@ def pr_answers(data, **over):
         f"{R}/pulls/{number}/reviews": [],
         f"{R}/rules/branches/main": [],
         f"{R}/branches/main": {"protected": False},
-        f"{R}/commits/{HEAD}/check-runs": {"check_runs": []},
-        f"{R}/commits/{HEAD}/status": {"statuses": []},
+        f"{R}/commits/{HEAD}/check-runs": {"check_runs": [], "total_count": 0},
+        f"{R}/commits/{HEAD}/status": {
+            "statuses": [],
+            "total_count": 0,
+            "sha": HEAD,
+            "state": "pending",
+        },
         **over,
     }
 
@@ -170,7 +175,7 @@ def test_a_review_decision_leans_towards_a_review():
     # a protection that cannot be read may ask for one
     assert decision(detail(), **locked) == "REVIEW_REQUIRED"
     path = f"{R}/branches/main/protection"
-    assert decision(detail(), **locked, **{path: {}}) == ""
+    assert Gh(pr_answers(detail(), **locked, **{path: {}})).ask(*REVIEW)[0] != 0
     assert decision(detail(), **locked, **{path: wants}) == "REVIEW_REQUIRED"
 
 
@@ -181,7 +186,14 @@ def test_the_checks_of_a_pull_request_are_all_read():
     gh = Gh(
         pr_answers(
             detail(),
-            **{f"{R}/commits/{HEAD}/status": {"statuses": [{"state": "pending"}]}},
+            **{
+                f"{R}/commits/{HEAD}/status": {
+                    "statuses": [{"state": "pending", "context": "ci"}],
+                    "total_count": 1,
+                    "sha": HEAD,
+                    "state": "pending",
+                }
+            },
         )
     )
     pages = {1: runs[:100], 2: runs[100:]}
@@ -190,7 +202,16 @@ def test_the_checks_of_a_pull_request_are_all_read():
     def ask(args, cwd, timeout):
         if args[0] == "api" and args[1].startswith(path):
             page = int(args[1].rpartition("=")[2])
-            return 0, json.dumps({"check_runs": pages[page]}), ""
+            return (
+                0,
+                json.dumps(
+                    {
+                        "check_runs": [dict(r, head_sha=HEAD) for r in pages[page]],
+                        "total_count": 101,
+                    }
+                ),
+                "",
+            )
         return plain(args, cwd, timeout)
 
     out = ship_rest.call(
@@ -319,3 +340,67 @@ def test_an_issue_is_opened_with_its_text_from_a_file(tmp_path):
             },
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "path,data",
+    [
+        ("branches/main", {}),
+        ("rules/branches/main", [None]),
+        ("rules/branches/main", [{"type": "pull_request"}]),
+        ("pulls/7/reviews", [{}]),
+    ],
+)
+def test_incomplete_review_data_refuses(path, data):
+    gh = Gh(pr_answers(detail(), **{f"{R}/{path}": data}))
+    assert gh.ask(*REVIEW)[0] != 0
+
+
+def test_an_approval_does_not_replace_unreadable_protection():
+    gh = Gh(
+        pr_answers(
+            detail(),
+            **{
+                f"{R}/branches/main": {"protected": True},
+                f"{R}/pulls/7/reviews": [YES],
+            },
+        )
+    )
+    assert gh.ask(*REVIEW)[0] != 0
+
+
+def test_a_short_check_page_never_hides_a_failure():
+    gh = Gh(
+        pr_answers(
+            detail(),
+            **{
+                f"{R}/commits/{HEAD}/check-runs": {"total_count": 1, "check_runs": []},
+            },
+        )
+    )
+    assert gh.ask("pr", "view", "7", "--json", "statusCheckRollup")[0] != 0
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "answer"),
+    [
+        ("status", {"sha": "b" * 40, "statuses": [], "total_count": 0}),
+        ("check-runs", {"check_runs": [{"head_sha": "b" * 40}], "total_count": 1}),
+        ("check-runs", {"check_runs": []}),
+        ("status", {"statuses": [], "total_count": 0, "sha": HEAD, "state": "failure"}),
+    ],
+)
+def test_unverified_check_results_refuse(endpoint, answer):
+    gh = Gh(pr_answers(detail(), **{f"{R}/commits/{HEAD}/{endpoint}": answer}))
+    assert gh.ask("pr", "view", "7", "--json", "statusCheckRollup")[0] != 0
+
+
+def test_a_red_combined_status_cannot_pass_as_green():
+    status = {
+        "sha": HEAD,
+        "state": "failure",
+        "total_count": 1,
+        "statuses": [{"context": "build", "state": "success"}],
+    }
+    gh = Gh(pr_answers(detail(), **{f"{R}/commits/{HEAD}/status": status}))
+    assert gh.ask("pr", "view", "7", "--json", "statusCheckRollup")[0] != 0

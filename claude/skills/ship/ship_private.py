@@ -23,7 +23,8 @@ FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
 # A home folder on Linux, macOS, WSL or Windows, whatever stands before it.
 HOME = re.compile(
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
-    rf"(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])?[\\/]+(?:home|Users)[\\/]+{PART}",
+    rf"(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])?[\\/]+(?:home|Users)[\\/]+{PART}"
+    rf"(?:(?: +{PART})+(?=[\\/]|$))?",
     re.I,
 )
 ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")

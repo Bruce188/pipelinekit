@@ -32,13 +32,12 @@ args = sys.argv[1:]
 with open(os.path.join(d, "calls.jsonl"), "a") as f:
     f.write(json.dumps(args) + "\n")
 store = os.path.join(d, "state.json")
+held = open(os.path.join(d, "lock"), "w")
+fcntl.flock(held, fcntl.LOCK_EX)
 with open(store) as f:
     state = json.load(f)
-if not state.get("hooks"):  # GitHub answers one request at a time
-    held = open(os.path.join(d, "lock"), "w")
-    fcntl.flock(held, fcntl.LOCK_EX)
-    with open(store) as f:
-        state = json.load(f)
+if state.get("hooks"):
+    held.close()
 
 
 def save():
@@ -108,8 +107,13 @@ seen[f"{method} {key}"] = n = seen.get(f"{method} {key}", 0) + 1
 save()
 for hook in state.get("hooks", []):  # another session, at this very moment
     if hook["at"] == f"{method} {key}" and hook.get("n", 1) == n:
-        subprocess.run(hook["run"], check=True, cwd=hook.get("cwd"),
-                       stdout=subprocess.DEVNULL)
+        done = subprocess.run(hook["run"], cwd=hook.get("cwd"),
+                              stdout=subprocess.PIPE, text=True)
+        if "capture" in hook:
+            with open(hook["capture"], "w") as out:
+                json.dump([done.returncode, done.stdout], out)
+        else:
+            done.check_returncode()
         with open(store) as f:
             state = json.load(f)
 for rule in state.get("answers", []):  # what GitHub says instead
@@ -230,8 +234,10 @@ m = re.fullmatch(r"commits/([0-9a-f]{40})/(check-runs|status)", key)
 if m:
     runs = state.get("checks", [["lint", "completed", "success"]])
     names = ("name", "status", "conclusion")
-    answer({"check_runs": [dict(zip(names, r)) for r in runs]}
-           if m[2] == "check-runs" else {"statuses": []})
+    answer({"check_runs": [dict(zip(names, r), head_sha=m[1]) for r in runs],
+            "total_count": len(runs)}
+           if m[2] == "check-runs" else
+           {"statuses": [], "sha": m[1], "state": "pending", "total_count": 0})
 if key.startswith("rules/branches/"):
     answer(state.get("rules", []))
 m = re.fullmatch(r"branches/([^/]+)(/protection)?", key)
@@ -242,6 +248,33 @@ if m:
     if isinstance(found, dict):
         answer(found)
     refuse(403, "Resource not accessible by integration")
+locks = state.setdefault("locks", {})
+objects = state.setdefault("objects", {})
+if key == "git/commits" and method == "POST":
+    import hashlib
+    sha = hashlib.sha1(json.dumps(fields).encode()).hexdigest()
+    objects[sha] = {**fields, "sha": sha, "tree": {"sha": fields["tree"]}}
+    save()
+    answer(objects[sha])
+if key.startswith("git/commits/"):
+    sha = key.split("/")[-1]
+    if sha in objects:
+        answer(objects[sha])
+    answer({"sha": sha, "tree": {"sha": git("rev-parse", sha + "^{tree}")}})
+if key == "git/refs" or key.startswith(("git/ref/ship-locks/", "git/refs/ship-locks/")):
+    ref = fields.get("ref") or "refs/" + key.split("/", 2)[2]
+    if method == "POST" and ref in locks:
+        refuse(422, "Reference already exists")
+    if method == "PATCH":
+        assert not fields.get("force")
+        if objects[fields["sha"]]["parents"] != [locks[ref]]:
+            refuse(422, "Not a fast forward")
+    if method != "GET":
+        locks[ref] = fields["sha"]
+        save()
+    if ref not in locks:
+        refuse(404, "Not Found")
+    answer({"ref": ref, "object": {"sha": locks[ref], "type": "commit"}})
 if key.startswith("git/ref/heads/"):
     sha = tip(unquote(key.removeprefix("git/ref/heads/")))
     if sha:
@@ -313,8 +346,12 @@ class Cloud(Sandbox):
         return [json.loads(line) for line in log.read_text().splitlines()]
 
     def writes(self):
-        """What was sent to change something on GitHub: ["PUT pulls/7/merge"]."""
-        return [f"{how} {key}" for how, key, _ in self.rest() if how != "GET"]
+        """Changes to pull requests and issues, excluding lock operations."""
+        return [
+            f"{how} {key}"
+            for how, key, _ in self.rest()
+            if how != "GET" and not key.startswith("git/")
+        ]
 
     def merges(self):
         """The fields of each merge that was asked for."""

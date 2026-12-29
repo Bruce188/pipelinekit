@@ -8,11 +8,8 @@ request once more before it merges, and GitHub's REST API does not: so
 names the commit that was checked, and GitHub refuses it when the pull request
 has a newer one.
 
-GitHub cannot tie a merge to a commit of the base. Two sessions may merge into
-one base, so the base is read last, right before the merge: when it is not the
-commit the gates were checked against, every gate is checked again. What is left
-is the moment between that read and GitHub's merge, so `landed` reads afterwards
-what the merge was made on, and says so when something came in between.
+A separate ref serializes cloud merges into each base. Other writers can
+still move the base, so check it before the merge and inspect the result.
 """
 
 # ruff: noqa: F403, F405
@@ -22,11 +19,12 @@ import contextlib
 import json
 import re
 import time
+import uuid
 from urllib.parse import quote
 
 from ship_base import *
 from ship_judged import clean
-from ship_rest import Failed, Rest
+from ship_rest import Failed, Rest, rollup
 from ship_rules import unmet
 
 READY = ("clean", "unstable", "has_hooks")
@@ -138,7 +136,7 @@ def base_now(repo, base):
     return rest.one(f"repos/{rest.repo}/git/ref/heads/{quote(base)}")["object"]["sha"]
 
 
-def last_look(repo, pr, method):
+def last_look(repo, pr, method, required):
     """The pull request as GitHub has it now, or the gate that does not hold."""
     rest, number = rest_of(repo), pr.get("number")
     for look in range(UNKNOWN_LOOKS):
@@ -157,11 +155,11 @@ def last_look(repo, pr, method):
         if base != pr.get("baseRefName"):
             detail = f"#{number} now goes into {clean(base)}: run ship.py merge again"
             return problem("pr", detail)
-        if data["draft"]:
+        if data["draft"] is not False:
             return problem("draft", f"#{number} is a draft")
         ready = data["mergeable_state"]
         if ready in READY:
-            why = unmet(rest, base, method, number, head)
+            why = unmet(rest, base, method, number, head, required)
             return problem("rules", why, stop=True) if why else None
         if ready not in (None, "", "unknown"):
             detail = f"GitHub says #{number} cannot be merged now: {clean(str(ready))}"
@@ -178,8 +176,8 @@ def merged_here(repo, number):
     """The merge commit when the pull request is merged at the checked commit."""
     rest = rest_of(repo)
     data = rest.one(f"repos/{rest.repo}/pulls/{number}")
-    same = data["merged"] and data["head"]["sha"] == repo.head
-    return data["merge_commit_sha"] if same else ""
+    same = data["merged"] is True and data["head"]["sha"] == repo.head
+    return commit_id(data["merge_commit_sha"]) if same else ""
 
 
 def ask(repo, number, method, subject, base, checked):
@@ -188,8 +186,8 @@ def ask(repo, number, method, subject, base, checked):
     try:
         answer = json.loads(out)
         if not rc and answer["merged"] is True:
-            return str(answer["sha"])
-    except ODD:
+            return commit_id(answer["sha"])
+    except (Failed, *ODD):
         pass
     why = clean(said(err or out, rc)).rstrip(".")
     code = HTTP.search(err or "")
@@ -212,7 +210,7 @@ def ask(repo, number, method, subject, base, checked):
         raise Stopped(line, EXIT_TOOL) from None
     if made:
         return str(made)
-    raise Stopped(f"Not merged: the merge of #{number} failed: {why}.")
+    raise Stopped(f"Merge of #{number} uncertain: {why}. Check GitHub.", EXIT_TOOL)
 
 
 def landed(repo, base, made, checked, method):
@@ -249,27 +247,166 @@ def landed(repo, base, made, checked, method):
     )
 
 
+def commit_id(value):
+    if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
+        raise Failed("missing or unreadable commit id")
+    return value
+
+
+def now():
+    return int(time.time())
+
+
+class MergeLock:
+    """Each change of owner or phase is a unique child of the observed tip.
+
+    GitHub accepts only fast forwards. Two children of the same commit
+    cannot both win, even if a paused checker wakes after a takeover.
+    Keep the idle tip to prevent an old request from recreating the lock.
+    """
+
+    def __init__(self, repo, base, number, checked):
+        self.rest = rest_of(repo)
+        self.git = f"repos/{self.rest.repo}/git"
+        self.base = base
+        self.ref = "ship-locks/" + quote(base, safe="")
+        self.path = quote(self.ref)
+        self.number, self.tip = number, commit_id(checked)
+
+    def verify(self, data):
+        if data["ref"] != "refs/" + self.ref or data["object"]["type"] != "commit":
+            raise Failed("wrong lock ref")
+        return commit_id(data["object"]["sha"])
+
+    def read(self):
+        return self.verify(self.rest.one(f"{self.git}/ref/{self.path}"))
+
+    def acquire(self):
+        try:
+            self.tip = self.read()
+        except Failed as exc:
+            if "(HTTP 404)" not in str(exc):
+                raise
+            create = True
+        else:
+            create = False
+        previous = self.rest.one(f"{self.git}/commits/{self.tip}")
+        if previous["sha"] != self.tip:
+            raise Failed("wrong lock commit")
+        self.tree = commit_id(previous["tree"]["sha"])
+        if not create:
+            match = re.fullmatch(
+                r"ship (idle|checking|merging) (\d+) (\d+) [0-9a-f]{32}",
+                previous["message"],
+            )
+            if not match:
+                raise Failed("unrecognized merge lock")
+            phase, owner, since = match.groups()
+            if phase == "checking" and now() - int(since) < 600:
+                raise Failed(f"another session is checking #{owner}")
+            if phase == "merging":
+                pr = self.rest.one(f"repos/{self.rest.repo}/pulls/{owner}")
+                if (
+                    pr.get("merged") is not True
+                    or pr.get("number") != int(owner)
+                    or pr.get("state") != "closed"
+                    or (pr.get("base") or {}).get("ref") != self.base
+                ):
+                    raise Failed(
+                        f"confirm the merge of #{owner} has stopped before "
+                        f"clearing refs/{self.ref} at {self.tip}"
+                    )
+                commit_id(pr.get("merge_commit_sha"))
+        self.move("checking", create)
+
+    def move(self, phase, create=False):
+        message = f"ship {phase} {self.number} {now()} {uuid.uuid4().hex}"
+        made = self.rest.send(
+            "POST",
+            f"{self.git}/commits",
+            {
+                "message": message,
+                "tree": self.tree,
+                "parents": [self.tip],
+            },
+        )
+        sha = commit_id(made["sha"])
+        path = f"{self.git}/refs"
+        if create:
+            data = self.rest.send("POST", path, {"ref": "refs/" + self.ref, "sha": sha})
+        else:
+            data = self.rest.send("PATCH", f"{path}/{self.path}", {"sha": sha})
+        if self.verify(data) != sha or self.read() != sha:
+            raise Failed("merge lock changed")
+        self.tip = sha
+
+
+def final_checks(rest, head, earlier, required):
+    checks = rollup(rest, head)
+
+    def key(item):
+        return item["__typename"], item.get("name") or item.get("context")
+
+    remaining = [key(item) for item in checks]
+    if required - {name for _, name in remaining}:
+        raise Failed("a required check disappeared")
+    for item in earlier:
+        if key(item) not in remaining:
+            raise Failed("a check disappeared")
+        remaining.remove(key(item))
+    for item in checks:
+        name = key(item)[1]
+        if item["__typename"] == "CheckRun":
+            passed = item["status"] == "COMPLETED" and item["conclusion"] == "SUCCESS"
+        else:
+            passed = item["state"] == "SUCCESS"
+        if not name or not passed:
+            raise Failed(f"check {name or 'unknown'} did not pass")
+
+
+def attempt(repo, pr, method, subject, checked):
+    number, base = pr["number"], pr["baseRefName"]
+    lock = MergeLock(repo, base, number, checked)
+    lock.acquire()
+    release = True
+    try:
+        required = set()
+        found = last_look(repo, pr, method, required)
+        if found:
+            raise stopped(found)
+        if base_now(repo, base) != checked:
+            return None
+        lock.move("merging")
+        final_checks(lock.rest, repo.head, pr["statusCheckRollup"], required)
+        release = False
+        try:
+            made = ask(repo, number, method, subject, base, checked)
+        except Stopped as exc:
+            release = exc.code != EXIT_TOOL
+            raise
+        release = True
+        return made
+    finally:
+        if release:
+            try:
+                lock.move("idle")
+            except (Failed, OSError, *ODD) as exc:
+                print(f"Could not release the merge lock for {clean(base)}: {exc}")
+
+
 def merge(repo, pr, method, subject, checked, again):
     """Merge the pull request at the checked commit; '' or a warning about it.
 
     `checked`: the commit of the base the gates were read against. `again`
     checks every gate once more and raises Stopped when one does not hold.
     """
-    number, base = pr.get("number"), pr.get("baseRefName") or ""
+    base = pr.get("baseRefName") or ""
     for _ in range(TRIES):
         try:
-            found = last_look(repo, pr, method)
-            tip = "" if found else base_now(repo, base)
-        except (Failed, *ODD) as exc:
-            why = f"cannot read #{number} right before the merge: {clean(str(exc))}"
-            raise Stopped(f"Not merged: {why}.") from None
-        if found:
-            raise stopped(found)
-        made = (
-            ask(repo, number, method, subject, base, checked)
-            if tip == checked
-            else None
-        )
+            made = attempt(repo, pr, method, subject, checked)
+        except (Failed, OSError, *ODD) as exc:
+            why = f"merge lock or final checks for {clean(base)}: {clean(str(exc))}"
+            raise Stopped(f"Not merged: {why}. Run ship.py merge again.") from None
         if made:
             return landed(repo, base, made, checked, method)
         print(f"{clean(base)} moved since the gates were read: checking them again.")

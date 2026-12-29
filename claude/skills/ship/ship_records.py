@@ -279,6 +279,9 @@ def pack(repo, hider, identity, base, account, now, cloud):
         kept = {k: v for k, v in tests.items() if k in ("schema", "branch", "rounds")}
         hidden = hider.walk(kept, {repo.branch})
         for n, own in enumerate(tests["rounds"]):
+            # check_rounds limits this role to agent or session, even on a
+            # machine whose login happens to be the same word.
+            hidden["rounds"][n]["tester"] = own["tester"]
             if "criteria" in own:  # the tested gate compares these: see same_items
                 items = [public_item(c) for c in own["criteria"]]
                 hidden["rounds"][n]["criteria"] = items
