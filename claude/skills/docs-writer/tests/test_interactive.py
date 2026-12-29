@@ -459,6 +459,15 @@ def check_quiz(page):
     )
 
 
+def wait_for_paint(page):
+    """Let the browser paint the last change and report any errors."""
+    page.wait_for_function(
+        "() => new Promise(done => requestAnimationFrame(() => "
+        "requestAnimationFrame(() => done(true))))",
+        timeout=10000,
+    )
+
+
 def check_terminal(page):
     t = page.locator(".pkit-term")
     screen = t.locator("[data-tm-screen]")
@@ -485,21 +494,25 @@ def check_terminal(page):
     )
     # Restart + immediate Play must not run two playbacks at once (duplicated output)
     btn("play").click()
-    page.wait_for_timeout(150)
+    screen.locator(".out-info").wait_for(timeout=10000)
     btn("restart").click()
     btn("speed").click()
     btn("speed").click()  # 4x
     assert btn("speed").inner_text() == "4×"
     btn("play").click()
     # Pause mid-way, then resume: no characters may be lost
-    page.wait_for_timeout(120)
+    screen.locator(".cmd").wait_for(timeout=10000)
     btn("pause").click()
     assert btn("play").is_enabled() and btn("pause").is_disabled()
     # A pause in the middle of a command completes that line on the next typing
     # tick, so let it land before taking the reference text.
-    page.wait_for_timeout(150)
-    paused_at = screen.text_content()
-    page.wait_for_timeout(200)
+    paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
+    page.wait_for_function(
+        "line => document.querySelector('[data-tm-screen]').textContent === line",
+        arg=paused_at,
+        timeout=10000,
+    )
+    wait_for_paint(page)
     assert screen.text_content() == paused_at, "output kept changing while paused"
     btn("play").click()
     page.wait_for_function(
@@ -510,7 +523,11 @@ def check_terminal(page):
         "!document.querySelector('.pkit-term [data-act=\"play\"]').disabled",
         timeout=5000,
     )
-    page.wait_for_timeout(300)
+    page.wait_for_function(
+        "text => document.querySelector('[data-tm-screen]').textContent === text",
+        arg=TERM_TRANSCRIPT,
+        timeout=10000,
+    )
     assert screen.text_content() == TERM_TRANSCRIPT, (
         f"transcript mismatch:\n{screen.text_content()!r}"
     )
@@ -551,11 +568,10 @@ def check_linter(page):
     assert "Start with feat:" in lt.locator("[data-ll-rows]").inner_text()
     # Same verdict on every keystroke, even with a /g rule (stateful lastIndex)
     for text in ["fix: a.", "fix: ab.", "fix: abc."]:
+        # Each render replaces the rows, even when the grade stays the same.
+        previous = lt.locator(".pkit-ll-row").first.element_handle()
         ta.fill(text)
-        page.wait_for_function(
-            f"document.querySelector('[data-ll-input]').value === {text!r}"
-        )
-        page.wait_for_timeout(200)
+        page.wait_for_function("row => !row.isConnected", arg=previous, timeout=10000)
         assert grade.text_content() == "warnings only", (
             f"{text!r}: {grade.text_content()}"
         )
@@ -675,7 +691,11 @@ def check_theme(page):
         label.inner_text() == "Dark"
         and page.evaluate("document.documentElement.dataset.theme") == "dark"
     )
-    page.wait_for_timeout(300)  # background may transition
+    page.wait_for_function(
+        "light => getComputedStyle(document.body).backgroundColor !== light",
+        arg=light,
+        timeout=10000,
+    )
     assert bg() != light, "dark theme did not change the background"
     page.reload()
     assert page.locator("#theme-label").inner_text() == "Dark", (
@@ -858,7 +878,7 @@ def main() -> int:
                 try:
                     page.goto((docs / f"{pg}.html").as_uri())
                     fn(page)
-                    page.wait_for_timeout(50)
+                    wait_for_paint(page)
                     assert not errors, "; ".join(errors)
                     print(f"  PASS  {name}")
                 except Exception as exc:
