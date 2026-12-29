@@ -57,8 +57,6 @@ ANSI_CHARS = {
     "t": "\t",
     "v": "\v",
 }
-# The delimiter word after << or <<-.
-DELIM = re.compile(r"<<(-?)[ \t]*((?:[^\s;&|()<>'\"\\]|\\.|'[^']*'|\"[^\"]*\")+)")
 SEQ = re.compile(
     r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?"
 )
@@ -187,54 +185,9 @@ def masked(text: str) -> str:
     return "".join(MASK.get(ch, ch) for ch in text)
 
 
-def heredoc(
-    cmd: str, i: int, pending: list[tuple[str, bool, bool, int]], docs: list[str]
-) -> None:
-    """Note the here-document whose << is at cmd[i]: its delimiter, whether
-    the delimiter is quoted (the body is then plain text), whether it is <<-
-    (tabs before a line are ignored) and its place in `docs`, where the
-    body goes."""
-    m = DELIM.match(cmd, i)
-    if m:
-        delim = re.sub(r"\\(.)|['\"]", r"\1", m[2])
-        pending.append((delim, delim != m[2], bool(m[1]), len(docs)))
-    docs.append("")
-
-
-def bodies(
-    cmd: str,
-    i: int,
-    pending: list[tuple[str, bool, bool, int]],
-    subs: list[str] | None,
-    docs: list[str],
-) -> int:
-    """Read the bodies of the pending here-documents from the line after the
-    newline at cmd[i] into `docs`. The substitutions in an unquoted body go to
-    `subs`. Returns the index of the newline that ends the last delimiter
-    line."""
-    for delim, quoted, dash, at in pending:
-        lines = []
-        while i < len(cmd):
-            end = cmd.find("\n", i + 1)
-            end = len(cmd) if end < 0 else end
-            line, i = cmd[i + 1 : end], end
-            line = line.lstrip("\t") if dash else line
-            if line == delim:
-                break
-            lines.append(line)
-        docs[at] = "\n".join(lines)
-        if not quoted and subs is not None:
-            subs += prepare(docs[at], here=True)[1]
-            docs[at] = re.sub(r"\\(?:\n|([\\$`]))", r"\1", docs[at])
-    pending.clear()
-    return i
-
-
 def closing(cmd: str, i: int, pair: str = "()") -> int:
     """Index of the bracket that closes the one just before cmd[i], or len(cmd)."""
     depth, quote = 1, ""
-    pending: list[tuple[str, bool, bool, int]] = []
-    docs: list[str] = []
     while i < len(cmd):
         c = cmd[i]
         if c == "\\" and quote != "'":
@@ -245,14 +198,8 @@ def closing(cmd: str, i: int, pair: str = "()") -> int:
             quote, i = "$'", i + 1
         elif c in "'\"`":
             quote = c
-        elif cmd.startswith("<<<", i):
-            i += 2
-        elif cmd.startswith("<<", i):
-            heredoc(cmd, i, pending, docs)
-            i += 1
-        elif c == "\n" and pending:
-            i = bodies(cmd, i, pending, None, docs)
-            continue
+        elif cmd.startswith(("$(", "<(", ">("), i):
+            i = command_end(cmd, i + 2)
         elif c == pair[0]:
             depth += 1
         elif c == pair[1]:
@@ -332,8 +279,24 @@ def limited(read: Callable) -> Callable:
     return wrapped
 
 
-@limited
+def backtick_end(cmd: str, i: int) -> int:
+    i += 1
+    while i < len(cmd) and cmd[i] != "`":
+        i += 2 if cmd[i] == "\\" else 1
+    return i
+
+
+def command_end(cmd: str, i: int) -> int:
+    # Only locate the boundary. The inner pipelines are read once as commands.
+    return read(cmd, False, i)[3]
+
+
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
+    return read(cmd, here, 0)[:3]
+
+
+@limited
+def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], int]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, the commands
     inside the substitutions ($(...), `...`, <(...), >(...), $[...]) and
@@ -344,9 +307,27 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
     docs: list[str] = []
     pending: list[tuple[str, bool, bool, int]] = []
     dq = here
-    i, n = 0, len(cmd)
+    cases = None
+    continued = "\\\n" in cmd
+    if continued:
+        from shellrun import splice
+    if not here and ("case" in cmd or continued):
+        from shellrun import Cases
+
+        cases = Cases()
+    depth = 0
+    i, n = start, len(cmd)
+    original = n
     while i < n:
+        if continued:
+            cmd = splice(cmd, i)
+            n = len(cmd)
+            if i == n:
+                break
         c, nxt = cmd[i], cmd[i + 1 : i + 2]
+        if cases and not dq and c in WORD_END and cases.boundary(out, cmd, i):
+            i += 1
+            continue
         if not dq and c in "<>" and nxt != "(":
             drop_descriptor(out)
         if c == "\\":
@@ -354,8 +335,7 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
                 out.append(MASK[c])
                 i += 1
                 continue
-            if nxt != "\n":  # a line continuation is dropped
-                out.append(QUOTE + MASK.get(nxt, nxt) if nxt else MASK[c])
+            out.append(QUOTE + MASK.get(nxt, nxt) if nxt else MASK[c])
             i += 2
         elif c == '"' and not here:
             dq = not dq
@@ -366,7 +346,7 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
         elif not dq and c == "$" and nxt == '"':
             i += 1  # $"..." is read as a plain "..." string
         elif (c == "$" and nxt in ("(", "[")) or (not dq and c in "<>" and nxt == "("):
-            end = closing(cmd, i + 2, "[]" if nxt == "[" else "()")
+            end = closing(cmd, i + 2, "[]") if nxt == "[" else command_end(cmd, i + 2)
             inner = cmd[i + 2 : end]
             if nxt == "[" or (c == "$" and inner.startswith("(")):
                 inner = f"(({inner}))" if nxt == "[" else f"({inner})"
@@ -381,12 +361,14 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
             and (end := closing(cmd, i + 1)) < n
         ):
-            subs += prepare(cmd[i + 1 : end])[1]
+            if not start:
+                subs += prepare(cmd[i + 1 : end])[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
         elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
             # Offsets and subscripts may contain blanks and shell operators.
-            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 2 : end], here=True)[1]
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif (
@@ -398,14 +380,13 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             and cmd.startswith(("=", "+="), end + 1)
             and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
         ):
-            subs += prepare(cmd[i + 1 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 1 : end], here=True)[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
         elif c == "`":
-            end = i + 1
-            while end < n and cmd[end] != "`":
-                end += 2 if cmd[end] == "\\" else 1
-            subs.append(re.sub(r"\\([\\`$])", r"\1", cmd[i + 1 : end]))
+            end = backtick_end(cmd, i)
+            subs.append(re.sub(r"\\(?:\n|([\\`$]))", r"\1", cmd[i + 1 : end]))
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif not dq and c == "#" and (not out or out[-1][-1:] in WORD_END):
@@ -418,26 +399,40 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             i = end + 1
         elif not dq and c == nxt == "(" and (end := arithmetic(cmd, i)):
             # A command of its own, with one word: a << in it is no here-document.
-            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 2 : end], here=True)[1]
             out.append(f"\n{masked('((')} {QUOTE}{masked(cmd[i + 2 : end])}\n")
             i = end + 2
         elif not dq and cmd.startswith("<<", i):
-            here_string = cmd.startswith("<<<", i)
-            if not here_string:
-                heredoc(cmd, i, pending, docs)
-            out.append(cmd[i : i + 2 + here_string])
-            i += 2 + here_string
+            from shellrun import heredoc
+
+            if continued:
+                cmd = splice(cmd, i + 1)
+                n = len(cmd)
+            if not cmd.startswith("<<<", i):
+                i = heredoc(cmd, i, pending, docs, out)
+                continue
+            out.append("<<<")
+            i += 3
         elif not dq and c == "\n" and pending:
             out.append(c)
-            i = bodies(cmd, i, pending, subs, docs)
+            from shellrun import bodies
+
+            i = bodies(cmd, i, pending, None if start else subs, docs)
         else:
+            if start and not dq:
+                if c == ")" and not depth:
+                    break
+                depth += (c == "(") - (c == ")")
             if c == "$" and EXPANDS.match(nxt):
                 out.append(DYN)
             out.append(MASK.get(c, c) if dq else c)
             i += 1
+    if start and i >= n and re.search(r"\bgit\b", cmd):
+        raise ParseError("could not find the end of a shell substitution")
     if dq and not here:
         raise ParseError(UNCLOSED)
-    return "".join(out), subs, docs
+    return "".join(out), subs, docs, i + original - n
 
 
 def sequence(body: str) -> list[str] | None:
@@ -1379,6 +1374,7 @@ RUNTIME_VALUES = {
 
 # The git commands with a rule, for as_git().
 GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
+GIT_RULED |= {"clone", "init", "init-db"}
 GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 

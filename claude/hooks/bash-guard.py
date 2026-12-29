@@ -112,6 +112,7 @@ from shellrun import (  # noqa: E402
     inner_command,
     keyword_mode,
     names_changed,
+    repository_settings,
     run_by_git,
     runs,
     shown,
@@ -389,9 +390,7 @@ def ignores_case(cwd: str) -> bool:
 
 @contextlib.contextmanager
 def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
-    """One level further into a git alias, a config value or a nested shell.
-    Past four levels the command is refused: an alias that calls itself
-    never ends."""
+    """Limit recursion through aliases, config values and nested shells."""
     if ctx["depth"] >= 4:
         if alias:
             raise Block(
@@ -493,6 +492,14 @@ def check_subcommand(
             if key.startswith("alias."):  # for a later use
                 ctx["defs"][key[6:].removesuffix(".command")] = value
             check_config_value(key, value, gcwd, ctx)
+    elif sub in ("clone", "init", "init-db"):
+        for setting in repository_settings(sub, args):
+            if setting is None:
+                raise Block(
+                    "a repository template can install hooks or config",
+                    "git.config-indirect",
+                )
+            check_setting("-c", setting, gcwd, ctx, defs)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
@@ -973,10 +980,7 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
 def check_shell_env(
     words: list[str], cmd: Command, cwd: str, ctx: dict, gitrun: bool, keyword: bool
 ) -> bool:
-    """Variables a segment sets: the human-only overrides, and those that
-    change which git config git reads (`gitrun`: the command runs git). Returns
-    whether `set -k` is on after it, which makes NAME=value words anywhere in a
-    command assignments."""
+    """Check overrides and git config variables. Return the new set -k state."""
     argv = cmd.argv
     name = name_of(argv)
     extra = [w for w in argv[1:] if ASSIGN.match(w)] if keyword else []
@@ -1034,7 +1038,11 @@ def check_shell_env(
         why = f"{config[0]} is set for git"
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "HOME is cleared or unset for git"
-    elif isgit and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU):
+    elif (
+        argv
+        and isgit
+        and (set(cmd.wrappers) & {"sudo", "doas", "pkexec"} or name in SU)
+    ):
         why = "git runs as another user"
     elif changed:
         why = f"{changed[0]} is changed in a command that runs git"

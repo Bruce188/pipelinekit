@@ -861,3 +861,228 @@ PUSH_SETTING = re.compile(
     r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
     r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
 )
+
+
+class Cases:
+    """Track case headers and arms while read() consumes shell words.
+
+    Pattern parentheses and pipes are data. Drop the pattern at its final
+    parenthesis, keeping the substitutions already collected by read().
+    """
+
+    def __init__(self) -> None:
+        self.stack: list[str] = []
+        self.word = self.pattern = 0
+        self.command = True
+        self.name = False
+
+    def boundary(self, out: list[str], cmd: str, i: int) -> bool:
+        word = "".join(out[self.word :])
+        c = cmd[i]
+        state = self.stack[-1] if self.stack else ""
+        if state == "pattern" and word == "esac" and self.word == self.pattern:
+            self.stack.pop()
+        elif state == "pattern":
+            if c == ")":
+                del out[self.pattern :]
+                out.append("\n")
+                self.word = len(out)
+                self.stack[-1] = "body"
+                self.command = True
+                return True
+            if not word and c.isspace() and self.pattern == self.word:
+                self.pattern += 1
+        elif state == "subject" and word:
+            self.stack[-1] = "in"
+        elif state == "in" and word == "in":
+            self.stack[-1] = "pattern"
+            self.pattern = len(out) + 1
+        elif word and self.command:
+            if self.name and word not in ("{", "case"):
+                self.name = False
+                self.word = len(out) + 1
+                return False
+            self.name = word in ("function", "coproc")
+            if word == "case":
+                self.stack.append("subject")
+            elif state == "body" and word == "esac":
+                self.stack.pop()
+            self.command = self.name or word in (
+                "!",
+                "{",
+                "if",
+                "while",
+                "until",
+                "then",
+                "do",
+                "else",
+                "elif",
+                "time",
+                "-p",
+                "--",
+            )
+        if self.stack[-1:] == ["body"] and cmd.startswith((";;", ";&"), i):
+            self.stack[-1] = "pattern"
+            self.pattern = len(out) + (3 if cmd.startswith(";;&", i) else 2)
+        if c in "();&|\n":
+            self.name = False
+            self.command = True
+        self.word = len(out) + 1
+        if (
+            c == "("
+            and self.stack[-1:] == ["pattern"]
+            and self.pattern in (len(out), self.word)
+        ):
+            # The optional opening parenthesis is not a subshell.
+            out.append(" ")
+            return True
+        return False
+
+
+CONTINUATION = re.compile(r"(?:\\\n)+")
+
+
+def splice(cmd: str, i: int) -> str:
+    """Remove continuations before looking at a character and its lookahead.
+    The caller consumes escapes, literal strings and comments in one step."""
+    match = CONTINUATION.match(cmd, i)
+    if match:
+        cmd = cmd[:i] + cmd[match.end() :]
+    if i < len(cmd) and cmd[i] in "$<>(;&|":
+        match = CONTINUATION.match(cmd, i + 1)
+        if match:
+            cmd = cmd[: i + 1] + cmd[match.end() :]
+    return cmd
+
+
+def heredoc(cmd: str, i: int, pending: list, docs: list[str], out: list[str]) -> int:
+    """Read the delimiter as one word, doing quote removal but no expansion."""
+    from shellwords import (
+        QUOTE,
+        UNMASK,
+        WORD_END,
+        backtick_end,
+        command_end,
+        masked,
+        single,
+    )
+
+    original = len(cmd)
+    i += 2
+    cmd = splice(cmd, i)
+    dash = cmd.startswith("-", i)
+    i += dash
+    while i < len(cmd):
+        cmd = splice(cmd, i)
+        if cmd[i : i + 1] not in (" ", "\t"):
+            break
+        i += 1
+    word = []
+    quoted = dq = False
+    while i < len(cmd):
+        cmd = splice(cmd, i)
+        if i >= len(cmd) or (not dq and cmd[i] in WORD_END):
+            break
+        c = cmd[i]
+        if not dq and (cmd.startswith("$(", i) or c == "`"):
+            end = backtick_end(cmd, i) if c == "`" else command_end(cmd, i + 2)
+            word.append(cmd[i : end + 1])
+            i = end + 1
+            continue
+        if not dq and (c == "'" or cmd.startswith("$'", i)):
+            part = []
+            i = single(cmd, i, part)
+            word.append(part[0].translate(UNMASK))
+            quoted = True
+            continue
+        if c == '"':
+            quoted = True
+            dq = not dq
+        elif c == "\\" and i + 1 < len(cmd) and (not dq or cmd[i + 1] in '$`"\\'):
+            quoted = True
+            i += 1
+            word.append(cmd[i])
+        else:
+            word.append(c)
+        i += 1
+    delim = "".join(word)
+    pending.append((delim, quoted, dash, len(docs)))
+    docs.append("")
+    out.extend(["<<", QUOTE + masked(delim)])
+    return i + original - len(cmd)
+
+
+def bodies(
+    cmd: str, i: int, pending: list, subs: list[str] | None, docs: list[str]
+) -> int:
+    """Read pending bodies in order, joining unquoted lines before comparing."""
+    from shellwords import prepare
+
+    original = len(cmd)
+    for delim, quoted, dash, at in pending:
+        lines = []
+        while i < len(cmd):
+            start = i + 1
+            i = start
+            while i < len(cmd) and cmd[i] != "\n":
+                if not quoted and cmd[i] == "\\":
+                    if cmd.startswith("\\\n", i):
+                        cmd = splice(cmd, i)
+                        continue
+                    i += 1
+                i += 1
+            line = cmd[start:i]
+            line = line.lstrip("\t") if dash else line
+            if line == delim:
+                break
+            lines.append(line)
+        else:
+            # Bash can reprint command substitutions in delimiter words,
+            # removing comments and normalizing whitespace before comparison.
+            if "$(" in delim and re.search(r"\bgit\b", cmd):
+                raise ParseError("could not identify the here-document delimiter")
+        docs[at] = "\n".join(lines)
+        if not quoted and subs is not None:
+            subs += prepare(docs[at], here=True)[1]
+            docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
+    pending.clear()
+    return i + original - len(cmd)
+
+
+def repository_settings(sub: str, args: list[str]):
+    """Yield clone config values, or None for a template directory.
+    Submodule add/update and worktree add accept neither option."""
+    values = "template separate-git-dir ref-format initial-branch object-format"
+    if sub == "clone":
+        values = (
+            "config template jobs reference reference-if-able origin branch revision "
+            "upload-pack depth shallow-since shallow-exclude separate-git-dir "
+            "ref-format server-option filter bundle-uri"
+        )
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            break
+        if word.startswith("--"):
+            key, eq, value = word.partition("=")
+            name = pick(key, values.split())
+            if not name:
+                continue
+            offset = len(key) + 1 if eq else 0
+        else:
+            match = re.match(r"-[vqnls46]*([jcobu])", word)
+            if not match:
+                continue
+            name = "config" if match[1] == "c" and sub == "clone" else ""
+            offset = match.end() if match.end() < len(word) else 0
+            value = word[offset:]
+        if not offset:
+            value = next(words, "")
+        if name == "template":
+            yield None
+        elif name == "config":
+            if runtime(word if offset else value) >= 0:
+                raise ParseError(
+                    "a clone setting known only at run time cannot be checked"
+                )
+            yield value

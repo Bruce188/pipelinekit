@@ -23,19 +23,26 @@ from shellwords import (
     skips_hooks,
 )
 
-GIT_GLOBAL_WITH_ARG = set(
-    [
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--config-env",
-        "--exec-path",
-        "--super-prefix",
-        "--list-cmds",
-    ]
-)
+GIT_GLOBAL_WITH_ARG = {
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--attr-source",
+    "--shallow-file",
+}
+GIT_QUERY = {
+    "-v",
+    "-h",
+    "--version",
+    "--help",
+    "--html-path",
+    "--man-path",
+    "--info-path",
+    "--exec-path",
+}
 
 
 def split_git(
@@ -47,6 +54,8 @@ def split_git(
     i = 1
     while i < len(argv) and argv[i].startswith("-"):
         key, eq, val = argv[i].partition("=")
+        if argv[i] in GIT_QUERY or key == "--list-cmds":
+            return "", [], cwd
         if key in GIT_GLOBAL_WITH_ARG and not eq:
             val = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
@@ -257,10 +266,11 @@ def read_config(
             step="use git config <key> <value> for the one setting instead of "
             "the editor.",
         )
-    if "rename-section" in opts:
+    if "rename-section" in opts and not all(
+        p.lower().startswith("branch.") for p in positional
+    ):
         raise Block(
-            "git config --rename-section can turn one setting into another, so "
-            "it cannot be checked",
+            "renaming this section can turn one setting into another",
             "git.config-indirect",
         )
     if not (mode or opts & CONFIG_WRITES or len(positional) >= 2):
