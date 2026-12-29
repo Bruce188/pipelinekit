@@ -50,7 +50,7 @@ after it, UTF-8 without a byte order mark, at most {size_text(MAX_RESULT)}:
   is worth), each not empty and at most 2000 characters.
 Low risk means the exact diff can ship as it is; green CI alone is never a
 reason for low risk.
-A 10 is refused for a read that is not full, a blocking item or an
+A 10 is refused for a blocking item or an
 improvement that is not marked "needed_for_10": false. A score below
 10 needs a blocking item or an improvement that is not marked "needed_for_10":
 false. The Fix list cuts each field at 300 characters and marks the cut with
@@ -186,11 +186,16 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     closed = bool(st.get("closed"))
     if mode == "changes":
         lines.append(f"The delta since round {m}: {rel}/judge/r{n}_{role}.delta.diff")
-        lines += [CLOSED_CHANGES] if closed else [START_FROM_LAST, READ_CHANGES]
+        if delta_ten_allowed(mode, closed):
+            lines += [CLOSED_CHANGES, 'A 10 counts with any read except "part".']
+        else:
+            lines += [START_FROM_LAST, READ_CHANGES]
     elif loop.kind == "plan" or final:
         lines.append(READ_FULL)
     else:
         lines += [READ_HUNKS, TEN_READ_WHOLE]
+    if mode == "full":
+        lines.append('A 10 requires "read": "full".')
     if final:
         lines.append(READ_TOUCHED)
     elif loop.kind == "build":
