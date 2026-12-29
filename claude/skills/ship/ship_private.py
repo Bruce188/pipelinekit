@@ -51,7 +51,8 @@ CREDENTIALS = (
     ("an e-mail address", EMAIL, "[mail]"),
 )
 WEB = re.compile(
-    r"\b(?:https?://|(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+/)\S*", re.I
+    r"(?:\bhttps?://|(?:\b[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+/)\S*",
+    re.I,
 )
 FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
@@ -106,11 +107,22 @@ def spelling(value):
     return "".join(parts)
 
 
-ESCAPE = re.compile(r"(?:%[a-f0-9]{2})+|\\+u([a-f0-9]{4})", re.I)
+ESCAPE = re.compile(r"(?:%[a-f0-9]{2})+|\\+(?:u([a-f0-9]{4})|x([a-f0-9]{2}))", re.I)
 
 
 def decoded(text):
     """Match escaped spellings without rewriting unrelated escapes."""
+    view, offsets = decode_once(text)
+    if offsets is None:
+        return text, None
+    # Compose both maps so replacements still index the original text.
+    view, inner = decode_once(view)
+    if inner is not None:
+        offsets = [offsets[i] for i in inner]
+    return view, offsets
+
+
+def decode_once(text):
     if not ESCAPE.search(text):
         return text, None
     parts, offsets, end = [], [], 0
@@ -118,8 +130,8 @@ def decoded(text):
         parts.append(text[end : hit.start()])
         offsets.extend(range(end, hit.start()))
         pos, end = hit.span()
-        if hit[1]:
-            parts.append(chr(int(hit[1], 16)))
+        if hit[1] or hit[2]:
+            parts.append(chr(int(hit[1] or hit[2], 16)))
             offsets.append(pos)
         else:
             word = unquote(hit[0], errors="surrogateescape")
@@ -191,6 +203,7 @@ class Hider:
         home = "|".join(forms) or "(?!)"
         self.home = re.compile(rf"(?:{home})(?!\w|\\+ )", re.I)
         variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
+        variants.update(re.sub(r"[._]", sep, n) for n in logins for sep in "._")
         private = "|".join(spelling(n) for n in sorted(variants, key=len, reverse=True))
         self.login = re.compile(rf"(?<![^\W_])(?:{private or '(?!)'})(?![^\W_])", re.I)
 

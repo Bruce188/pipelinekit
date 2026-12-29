@@ -619,6 +619,7 @@ footer {
     <ul>
       <li class="lvl-2"><a href="#install-the-kit-in-a-cloud-session">Install the kit in a cloud session</a></li>
       <li class="lvl-2"><a href="#merge-in-the-cloud-session">Merge in the cloud session</a></li>
+      <li class="lvl-2"><a href="#merge-locks">Merge locks</a></li>
       <li class="lvl-2"><a href="#send-the-records-and-merge">Send the records and merge</a></li>
       <li class="lvl-2"><a href="#what-is-refused">What is refused</a></li>
       <li class="lvl-2"><a href="#what-a-record-proves">What a record proves</a></li>
@@ -655,7 +656,7 @@ python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </s
 
 <p>It checks <a href="shipping.html#the-merge-gates">every gate</a> it checks on your computer, and a fact it cannot read stops the merge. Then it merges through GitHub's REST API and names the commit that was checked, so GitHub refuses the merge when a newer commit was pushed meanwhile.</p>
 <p><strong>Two sessions, one base.</strong> The base is read once more right before the merge. When it moved since the gates were read, every gate is checked again; mostly the branch is then behind, and the merge stops until the base is merged in and the test ran again. GitHub's REST API cannot tie a merge to a commit of the base, so a gap of about a second is left between that read and the merge. The helper reads afterwards what the merge was made on. When something came in between, the last line says that the two were not tested together, and the exit code is 1: the merge stands, so read CI on the base before anything else merges. Only GitHub can close the gap: with the branch rule "Require branches to be up to date before merging" it refuses the second merge.</p>
-<p><strong>A session that may not merge</strong> ends on one line, <code>Not merged: this session may not merge #N: &lt;reason&gt;</code>, and changes nothing else: no label, no comment, no switch of branch. A draft it had marked ready is a draft again. <a href="#send-the-records-and-merge">Send the records</a> and merge on a machine that may.</p>
+<p><strong>A session that may not merge</strong> ends on one line, <code>Not merged: this session may not merge #N: &lt;reason&gt;</code>, and changes nothing else: no label, no comment, no switch of branch. If GitHub refuses permission to take the lock or merge, the helper restores a draft it marked ready and reports if that failed. <a href="#send-the-records-and-merge">Send the records</a> and merge on a machine that may.</p>
 <p><strong>What stays with you</strong> is the same as on your computer: releases, <code>Release files:</code> and <code>Release branches:</code>, <code>Merges: ask first</code>, required reviews, protected branches and pull requests somebody else opened. Three things are stricter here:</p>
 <ul>
 <li>GitHub lets an administrator's merge through its REST API past a rule of the branch, without a word. So the helper reads the rules and the protection of the base itself, and stops at one that is not met or that it cannot check (signed commits, code owners, resolved conversations, a merge queue).</li>
@@ -663,6 +664,33 @@ python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </s
 <li>An issue linked by hand in the sidebar of a pull request stops the merge: the REST API does not say which issue it is. Name it in the body instead.</li>
 </ul>
 <p>One thing the cloud cannot see: a <code>Merges: ask first</code> that is only in the <code>~/.claude/CLAUDE.md</code> or <code>CLAUDE.local.md</code> on your computer. Put the line in the project's <code>CLAUDE.md</code>, or set <code>PIPELINEKIT_MERGE=ask</code> in the variables of the cloud environment.</p>
+<p>In cloud mode the final CI check accepts an empty result when no workflow applies or you passed <code>--allow-no-checks</code>. A missing required check, a check that disappeared, or an incomplete GitHub response still stops the merge.</p>
+<h2 id="merge-locks">Merge locks</h2>
+<p>Cloud sessions take turns merging into each base branch. The remote ref
+<code>refs/ship-locks/&lt;base&gt;</code> records the phase and pull request number in its
+latest commit. Percent-encode the base as one component. For example,
+<code>release/x</code> uses <code>refs/ship-locks/release%2Fx</code>. <strong>Never delete a lock by hand during a merge.</strong> An old ref
+can be normal. Check its latest commit message.</p>
+<ul>
+<li><code>idle</code> stays in place so a delayed session cannot reuse an earlier lock.</li>
+<li><code>checking</code> expires after 600 seconds. Wait for the remaining time shown by
+  the helper and run <code>ship.py merge</code> again. It can take over an expired check.</li>
+<li><code>merging</code> records the tested head. If GitHub confirms the pull request
+  merged into this base and its merge commit is on the base, another session
+  can take over immediately. This also covers a newer head merged elsewhere
+  into the same base.</li>
+<li>If the pull request is open, closed without merging, or moved to another
+  base (even if merged there), wait until the <code>merging</code> lock is 600 seconds
+  old. Run <code>ship.py merge</code> again after the wait shown by the helper.</li>
+</ul>
+<p>An unreadable, missing or inconsistent answer keeps the lock in place.
+Ask a maintainer to check access to the pull request and verify the base
+history. If the pull request is permanently unavailable, stop all merging
+sessions, wait for outstanding requests to finish and confirm the lock has
+expired. A maintainer can then advance the unchanged lock tip by fast-forward
+to a child commit with the same tree and message
+<code>ship idle &lt;PR number&gt; &lt;Unix seconds&gt; &lt;32 fresh lowercase hex digits&gt;</code>.
+If the tip changes, stop and inspect the new owner.</p>
 <h2 id="send-the-records-and-merge">Send the records and merge</h2>
 <p>To merge on your computer instead: in the cloud session, with the judge loop ended and the test recorded on the pushed commit:</p>
 <div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </span><span class="nb">export</span>
@@ -734,7 +762,9 @@ python3<span class="w"> </span>~/.claude/skills/ship/ship.py<span class="w"> </s
 <li><strong>Not covered:</strong> an account with write access can write a record by hand, as a session on your computer can edit a local one.</li>
 </ul>
 <h2 id="what-stays-private">What stays private</h2>
-<p>Before a record leaves, home folders, temporary and mounted folders, e-mail addresses, tokens and the login and host name of the machine are replaced by short marks, and the export stops if one is left. The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.</p>
+<p>The export stores one SHA-256 digest of the entire ordered acceptance checklist before hiding private text. After import the tested gate compares that digest with the current issue criteria. If any text changed or an older import has no digest, repeat the acceptance test and record its result.</p>
+<p>The export hides local home folders and machine names, including dashed project folders, percent encoding and Unicode escapes. It preserves ordinary words and API routes such as <code>GET /users/42</code>. Other people's home folders are hidden when the text identifies a file path. Temporary and mounted folders, e-mail addresses and tokens are hidden too. A final scan stops the export and names the file and field if private text remains.</p>
+<p>The judges' answers, the diffs and the tester's report are not sent, so more rounds of an imported loop run in the session that made it; your computer can accept it, settle its items and file them. The items of the loop are, with the judges' own words about the change: on a public repository those are public.</p>
 <h2 id="the-full-test-run">The full test run</h2>
 <p>Where the project has CI, the full suite is the CI run on the exact commit. <code>ship.py merge</code> prints a <code>Full test run:</code> line: the runs it read, or that CI has none and the tests run on your computer as before. <code>ship.py combined</code> merges the stack as always, but does not run the <code>Checks:</code> commands when CI passed on a commit that holds exactly the merged files, with the release branch's own workflow. That is the case for a stack in one line that is up to date; two branches side by side were never tested together, so their checks still run. <code>combined</code> can also run in a cloud session: its passed record travels with the export of the branch it ran on.</p>
     </div>

@@ -59,10 +59,22 @@ can be normal. Check its latest commit message.
 - `idle` stays in place so a delayed session cannot reuse an earlier lock.
 - `checking` expires after 600 seconds. Wait for the remaining time shown by
   the helper and run `ship.py merge` again. It can take over an expired check.
-- `merging` records the tested head. The next session checks the pull request
-  and base on GitHub. It can take over once that head was merged onto the base,
-  or after 600 seconds if the pull request is still open and unmerged.
-  An unreadable or uncertain result keeps the lock in place.
+- `merging` records the tested head. If GitHub confirms the pull request
+  merged into this base and its merge commit is on the base, another session
+  can take over immediately. This also covers a newer head merged elsewhere
+  into the same base.
+- If the pull request is open, closed without merging, or moved to another
+  base (even if merged there), wait until the `merging` lock is 600 seconds
+  old. Run `ship.py merge` again after the wait shown by the helper.
+
+An unreadable, missing or inconsistent answer keeps the lock in place.
+Ask a maintainer to check access to the pull request and verify the base
+history. If the pull request is permanently unavailable, stop all merging
+sessions, wait for outstanding requests to finish and confirm the lock has
+expired. A maintainer can then advance the unchanged lock tip by fast-forward
+to a child commit with the same tree and message
+`ship idle <PR number> <Unix seconds> <32 fresh lowercase hex digits>`.
+If the tip changes, stop and inspect the new owner.
 
 ## Send the records and merge
 

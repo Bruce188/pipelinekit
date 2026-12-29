@@ -922,11 +922,13 @@ def test_stale_merge_needs_proof_that_its_owner_finished(cloud, monkeypatch):
     repo.gh = lambda *a, timeout: ship_rest.run_gh(a, repo.root, timeout)
     ship_cloud.ask(repo, 7, "squash", "", "main", cloud.remote())
     pulls = cloud.now()["pulls"]
-    pulls["7"]["merged_head"] = "b" * 40
+    made = pulls["7"]["merge_commit_sha"]
+    pulls["7"]["merge_commit_sha"] = None
     cloud.add(pulls=pulls)
     with pytest.raises(ship_rest.Failed):
         new.acquire()
-    pulls["7"]["merged_head"] = repo.head
+    pulls["7"]["merge_commit_sha"] = made
+    pulls["7"]["merged_head"] = "b" * 40
     cloud.add(pulls=pulls)
     new.acquire()
     with pytest.raises(ship_rest.Failed):

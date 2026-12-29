@@ -336,7 +336,7 @@ class MergeLock:
             )
             if not match:
                 raise Failed("unrecognized merge lock")
-            phase, owner, since, head = match.groups()
+            phase, owner, since, _ = match.groups()
             left = int(since) + LEASE - now()
             if phase == "checking" and left > 0:
                 raise Failed(
@@ -344,27 +344,47 @@ class MergeLock:
                     "for its lock to expire"
                 )
             if phase == "merging":
-                pr = self.rest.one(f"repos/{self.rest.repo}/pulls/{owner}")
-                if (
-                    pr.get("number") != int(owner)
-                    or (pr.get("base") or {}).get("ref") != self.base
-                ):
-                    raise Failed("wrong pull request for merge lock")
-                actual = commit_id((pr.get("head") or {}).get("sha"))
-                tip = base_now(self.repo, self.base)
-                if pr.get("merged") is True and pr.get("state") == "closed":
-                    made = commit_id(pr.get("merge_commit_sha"))
-                    if actual != head or not on_base(self.repo, self.base, made, tip):
-                        raise Failed(f"cannot confirm #{owner} on {self.base}")
-                elif not (
-                    left <= 0
-                    and pr.get("state") == "open"
-                    and pr.get("merged") is False
-                    and "merged_at" in pr
-                    and pr["merged_at"] is None
-                ):
-                    raise Failed(f"cannot confirm the merge of #{owner} has stopped")
+                self.check_owner(owner, left)
         self.move("checking", create)
+
+    def check_owner(self, owner, left):
+        """Only a confirmed merge onto this base ends a lease early."""
+        try:
+            pr = self.rest.one(f"repos/{self.rest.repo}/pulls/{owner}")
+        except Failed as exc:
+            raise Failed(
+                f"{exc}. Ask a maintainer to check access to #{owner} "
+                "and inspect the merge lock"
+            ) from None
+        base = (pr.get("base") or {}).get("ref")
+        state = pr.get("state")
+        if (
+            pr.get("number") != int(owner)
+            or not isinstance(base, str)
+            or not base.strip()
+        ):
+            raise Failed(f"check the pull request and base for lock #{owner}")
+        commit_id((pr.get("head") or {}).get("sha"))
+        tip = base_now(self.repo, self.base)
+        if pr.get("merged") is True and state == "closed" and pr.get("merged_at"):
+            made = commit_id(pr.get("merge_commit_sha"))
+            if base == self.base:
+                # The PR may have landed at a newer head after the owner died.
+                if not on_base(self.repo, self.base, made, tip):
+                    raise Failed(f"cannot confirm #{owner} on {self.base}")
+                return
+        elif not (
+            state in ("open", "closed")
+            and pr.get("merged") is False
+            and "merged_at" in pr
+            and pr["merged_at"] is None
+        ):
+            raise Failed(f"check the merge status of #{owner} on GitHub")
+        if left > 0:
+            reason = "changed base" if base != self.base else "has not merged"
+            raise Failed(
+                f"#{owner} {reason}. Wait {left} seconds for its lock to expire"
+            )
 
     def move(self, phase, create=False):
         message = f"ship {phase} {self.number} {now()} {uuid.uuid4().hex}"
