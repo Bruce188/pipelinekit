@@ -832,7 +832,7 @@ class Cases:
 
     def __init__(self) -> None:
         self.stack: list[str] = []
-        self.word = self.pattern = self.depth = 0
+        self.word = self.pattern = 0
         self.command = True
         self.name = False
 
@@ -843,17 +843,13 @@ class Cases:
         if state == "pattern" and word == "esac" and self.word == self.pattern:
             self.stack.pop()
         elif state == "pattern":
-            if c == ")" and not self.depth:
+            if c == ")":
                 del out[self.pattern :]
                 out.append("\n")
                 self.word = len(out)
                 self.stack[-1] = "body"
                 self.command = True
                 return True
-            if c == "(" and self.word != self.pattern:
-                self.depth += 1
-            elif c == ")":
-                self.depth -= 1
             if not word and c.isspace() and self.pattern == self.word:
                 self.pattern += 1
         elif state == "subject" and word:
@@ -882,6 +878,8 @@ class Cases:
                 "else",
                 "elif",
                 "time",
+                "-p",
+                "--",
             )
         if self.stack[-1:] == ["body"] and cmd.startswith((";;", ";&"), i):
             self.stack[-1] = "pattern"
@@ -890,6 +888,14 @@ class Cases:
             self.name = False
             self.command = True
         self.word = len(out) + 1
+        if (
+            c == "("
+            and self.stack[-1:] == ["pattern"]
+            and self.pattern in (len(out), self.word)
+        ):
+            # The optional opening parenthesis is not a subshell.
+            out.append(" ")
+            return True
         return False
 
 
@@ -911,7 +917,15 @@ def splice(cmd: str, i: int) -> str:
 
 def heredoc(cmd: str, i: int, pending: list, docs: list[str], out: list[str]) -> int:
     """Read the delimiter as one word, doing quote removal but no expansion."""
-    from shellwords import QUOTE, UNMASK, WORD_END, masked, single
+    from shellwords import (
+        QUOTE,
+        UNMASK,
+        WORD_END,
+        backtick_end,
+        command_end,
+        masked,
+        single,
+    )
 
     original = len(cmd)
     i += 2
@@ -930,6 +944,11 @@ def heredoc(cmd: str, i: int, pending: list, docs: list[str], out: list[str]) ->
         if i >= len(cmd) or (not dq and cmd[i] in WORD_END):
             break
         c = cmd[i]
+        if not dq and (cmd.startswith("$(", i) or c == "`"):
+            end = backtick_end(cmd, i) if c == "`" else command_end(cmd, i + 2)
+            word.append(cmd[i : end + 1])
+            i = end + 1
+            continue
         if not dq and (c == "'" or cmd.startswith("$'", i)):
             part = []
             i = single(cmd, i, part)
@@ -953,7 +972,9 @@ def heredoc(cmd: str, i: int, pending: list, docs: list[str], out: list[str]) ->
     return i + original - len(cmd)
 
 
-def bodies(cmd: str, i: int, pending: list, subs: list[str], docs: list[str]) -> int:
+def bodies(
+    cmd: str, i: int, pending: list, subs: list[str] | None, docs: list[str]
+) -> int:
     """Read pending bodies in order, joining unquoted lines before comparing."""
     from shellwords import prepare
 
@@ -975,8 +996,13 @@ def bodies(cmd: str, i: int, pending: list, subs: list[str], docs: list[str]) ->
             if line == delim:
                 break
             lines.append(line)
+        else:
+            # Bash can reprint command substitutions in delimiter words,
+            # removing comments and normalizing whitespace before comparison.
+            if "$(" in delim and re.search(r"\bgit\b", cmd):
+                raise ParseError("could not identify the here-document delimiter")
         docs[at] = "\n".join(lines)
-        if not quoted:
+        if not quoted and subs is not None:
             subs += prepare(docs[at], here=True)[1]
             docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
     pending.clear()

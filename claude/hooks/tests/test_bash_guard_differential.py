@@ -45,6 +45,7 @@ CONTEXTS = [
     "cat <<A <<B\n$(@)\nA\n$(@)\nB",
     "cat <<'git status'\ntext\ngit status\n@",
     "cat <<EF\ntext\nEF\n@",
+    "cat <<$(echo x)\ntext\n$(echo x)\n@",
     "bash <<'END'\n@\nEND",
     'sh <<E"N"D\n@\nEND',
     "bash <<END\n@\nEND",
@@ -220,3 +221,34 @@ def test_environment_and_renames(verdict):
             for pair in (f"{name} foo", f"foo {name}"):
                 assert verdict(f"{cmd} {pair}") == "git.config-indirect"
     assert verdict("git config --global --rename-section a b") == "git.config-global"
+
+
+def test_substitution_boundaries(verdict):
+    for line in (
+        'echo "$(case y in (y) :;; esac)"',
+        'echo "$(case y in y) :;; (z) :;; esac)"',
+        'echo "$(case y in (y) echo git push origin main;; esac)"',
+        "cat <(cat <<EF\ntext\nEF # )\necho ok)",
+    ):
+        assert verdict(line) == "allow", line
+    assert (
+        verdict("echo $(time -p case y in y) git push origin main;; esac)")
+        == "git.push-protected"
+    )
+    assert (
+        verdict("cat <(cat <<EF\ntext\nEF # )\ngit push origin main)")
+        == "parse.unparsable"
+    )
+
+
+def test_literal_delimiters(verdict):
+    for delim in ("$(echo x)", "`echo x`", "'$(echo x)'", "E'F'", "$'EF'"):
+        end = "EF" if "F" in delim else delim.strip("'")
+        doc = f"cat <<{delim}\ntext\n{end}\n"
+        assert verdict(doc + "git push origin main") == "git.push-protected"
+    for line in (
+        "g'i\\\nt' push origin main",
+        "g$'i\\\nt' push origin main",
+        "cat <<'E'\nE\\\n\ngit push origin main\nE",
+    ):
+        assert verdict(line) == "allow"

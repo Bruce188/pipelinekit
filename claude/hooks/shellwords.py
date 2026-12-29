@@ -279,7 +279,15 @@ def limited(read: Callable) -> Callable:
     return wrapped
 
 
+def backtick_end(cmd: str, i: int) -> int:
+    i += 1
+    while i < len(cmd) and cmd[i] != "`":
+        i += 2 if cmd[i] == "\\" else 1
+    return i
+
+
 def command_end(cmd: str, i: int) -> int:
+    # Only locate the boundary. The inner pipelines are read once as commands.
     return read(cmd, False, i)[3]
 
 
@@ -353,12 +361,14 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
             and (end := closing(cmd, i + 1)) < n
         ):
-            subs += prepare(cmd[i + 1 : end])[1]
+            if not start:
+                subs += prepare(cmd[i + 1 : end])[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
         elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
             # Offsets and subscripts may contain blanks and shell operators.
-            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 2 : end], here=True)[1]
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif (
@@ -370,13 +380,12 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and cmd.startswith(("=", "+="), end + 1)
             and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
         ):
-            subs += prepare(cmd[i + 1 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 1 : end], here=True)[1]
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
         elif c == "`":
-            end = i + 1
-            while end < n and cmd[end] != "`":
-                end += 2 if cmd[end] == "\\" else 1
+            end = backtick_end(cmd, i)
             subs.append(re.sub(r"\\(?:\n|([\\`$]))", r"\1", cmd[i + 1 : end]))
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
@@ -390,7 +399,8 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             i = end + 1
         elif not dq and c == nxt == "(" and (end := arithmetic(cmd, i)):
             # A command of its own, with one word: a << in it is no here-document.
-            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            if not start:
+                subs += prepare(cmd[i + 2 : end], here=True)[1]
             out.append(f"\n{masked('((')} {QUOTE}{masked(cmd[i + 2 : end])}\n")
             i = end + 2
         elif not dq and cmd.startswith("<<", i):
@@ -408,7 +418,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             out.append(c)
             from shellrun import bodies
 
-            i = bodies(cmd, i, pending, subs, docs)
+            i = bodies(cmd, i, pending, None if start else subs, docs)
         else:
             if start and not dq:
                 if c == ")" and not depth:
@@ -418,6 +428,8 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
                 out.append(DYN)
             out.append(MASK.get(c, c) if dq else c)
             i += 1
+    if start and i >= n and re.search(r"\bgit\b", cmd):
+        raise ParseError("could not find the end of a shell substitution")
     if dq and not here:
         raise ParseError(UNCLOSED)
     return "".join(out), subs, docs, i + original - n
