@@ -152,9 +152,70 @@ def _verdict(data, entries):
 
 def names_a_place(text):
     """True when evidence names a file:line or a section of the plan."""
-    if SECTION.search(text):
-        return True
-    return any(LETTER.search(m.group(1)) for m in FILE_LINE.finditer(text))
+    return bool(places(text))
+
+
+def section_names(text, hit):
+    """(kind, names, end) of the section, step or criterion SECTION found."""
+    words = hit.group().strip()
+    before = text[: hit.start()].rpartition("\n")[2][-300:]
+    if words[0] in "\"'`\u2019\u201d":
+        opened = re.escape(OPENS.get(words[0], words[0]))
+        name = re.search(rf".*(?<!\w){opened}(.+)\Z", before)
+        return "section", [name[1] if name else before + words], hit.end()
+    if words[0] not in "#\u00a7" and words.casefold().endswith("section"):
+        name = words[: -len("section")]
+        if capitals := CAPITALS.search(before):
+            name = capitals.group() + name
+        return "section", [name], hit.end()
+    kind = "section"
+    if words[0] == "#":
+        at = hit.end() - 1
+    elif words[0] == "\u00a7":
+        at = text.index("\u00a7", hit.start()) + 1
+    else:
+        first = re.match(r"[^\W\d_]+", words)[0]
+        kind = {"st": "step", "cr": "criterion"}.get(first[:2].casefold(), kind)
+        at = hit.start() + len(first)
+    if words[0] != "#":
+        for several, one in NAME_LISTS:
+            if listed := several.match(text, at):
+                names = [m.group() for m in one.finditer(listed.group())]
+                if one is NAME_LISTS[1][1]:
+                    names = [name[1:-1] for name in names]
+                return kind, [name.lstrip("#") for name in names], listed.end()
+    if name := HEADING.match(text, at):
+        return kind, [name[1]], name.end()
+    # A name of marks alone: the rest of its line.
+    end = text.find("\n", hit.end())
+    end = len(text) if end < 0 else end
+    return kind, [text[at:end]], end
+
+
+def places(text):
+    """The places evidence names, as (kind, name, line): each file with its line,
+    and each section or heading, step and criterion. One after the name of its
+    document (plan.md step 2) is there with and without it."""
+
+    def plain(name):
+        return " ".join(name.replace("\u2013", "-").casefold().split())
+
+    found = {
+        ("file", plain(m[1]).removeprefix("./"), plain(m[2]).replace("l", ""))
+        for m in FILE_LINE.finditer(text)
+        if LETTER.search(m[1])
+    }
+    at = 0
+    while hit := SECTION.search(text, at):
+        kind, names, end = section_names(text, hit)
+        at = max(end, hit.end())
+        document = DOCUMENT.search(text[max(0, hit.start() - 300) : hit.start()])
+        for name in map(plain, names):
+            found.add((kind, name, ""))
+            if document:
+                path = plain(document[1]).removeprefix("./")
+                found.add((kind, f"{path} {name}", ""))
+    return frozenset(found)
 
 
 def check_result(

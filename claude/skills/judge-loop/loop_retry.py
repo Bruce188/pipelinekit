@@ -465,33 +465,78 @@ HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", 
 
 
 def problem_identity(role, item):
-    files = frozenset(
-        m[1].removeprefix("./")
-        for m in FILE_LINE.finditer(item.get("evidence", ""))
-        if LETTER.search(m[1])
-    )
-    return role, item.get("pr"), " ".join(item["problem"].casefold().split()), files
+    words = " ".join(item["problem"].casefold().split())
+    return role, item.get("pr"), words, places(item.get("evidence", ""))
 
 
-def problem_key(items, role, entry, shown, claimed, *, correcting=False, still=False):
+def spots(named):
+    """The places without the line of a file, which moves with the work."""
+    return frozenset(place[:2] for place in named)
+
+
+def apart(one, two):
+    """True when both name the same kind of place and share none."""
+    one, two = spots(one), spots(two)
+    return one.isdisjoint(two) and not {k for k, _ in one}.isdisjoint(k for k, _ in two)
+
+
+def match_of(role, entry, item, same_id, exact):
+    """2 for the same words at the same place, 1 when only the line moved, else 0.
+
+    Under another id a moved line is another item on a part read (exact) or next
+    to a refused finding, and texts without a place are two items."""
+    identity = problem_identity(role, entry)
+    best = 0
+    exact = exact or "refused" in item
+    for text in item_texts(item):
+        prior = problem_identity(role, text)
+        if prior[:3] != identity[:3]:
+            continue
+        if prior[3] == identity[3]:
+            if prior[3] or same_id:
+                return 2
+        elif spots(prior[3]) == spots(identity[3]) and (
+            same_id
+            or not (exact or (text is item and "primary" in item.get("held_texts", {})))
+        ):
+            best = 1
+    return best
+
+
+def problem_key(
+    items, role, entry, shown, claimed, *, correcting=False, still=False, exact=False
+):
     """Match one finding, using each destination at most once per answer."""
     if "key" in entry:
         return entry["key"]
     name = entry["id"].rpartition(":")[-1]
     preferred = f"{role}:{name}"
     identity = problem_identity(role, entry)
-    matches = []
+    matches = {}
     for key, item in items.items():
         if key in claimed or key.partition(":")[0] != role:
             continue
-        if any(problem_identity(role, text) == identity for text in item_texts(item)):
-            matches.append(key)
+        # A closed item that no brief named keeps its id only at its own line.
+        same_id = key == preferred and (
+            key in shown or effective_open(item) or bool(item.get("settled"))
+        )
+        if rank := match_of(role, entry, item, same_id, exact):
+            matches[key] = rank
     live = [key for key in matches if effective_open(items[key])]
-    if live:
-        return preferred if preferred in live else live[0]
-    if preferred in items and preferred not in claimed:
-        old = items[preferred]
-        prior = problem_identity(role, old)
+    best = preferred if preferred in live else max(live, key=matches.get, default=None)
+    old = items.get(preferred) if preferred not in claimed else None
+    prior = problem_identity(role, old) if old else None
+    # The place a refused report lacked comes before a moved line of another id.
+    placed = (
+        correcting
+        and old
+        and "refused" in old
+        and not prior[3]
+        and prior[:3] == identity[:3]
+    )
+    if best and (matches[best] == 2 or not placed):
+        return best
+    if old:
         improvement = old if old.get("kind") == "improvement" else entry
         separate = (
             old.get("kind") != entry["kind"]
@@ -499,25 +544,32 @@ def problem_key(items, role, entry, shown, claimed, *, correcting=False, still=F
             and improvement.get("about") in SERIOUS
             and prior[2] != identity[2]
         )
-        different = prior[3] and identity[3] and prior[3].isdisjoint(identity[3])
+        different = apart(prior[3], identity[3]) or any(
+            text[:3] == identity[:3] and apart(text[3], identity[3])
+            for text in (problem_identity(role, t) for t in item_texts(old))
+        )
         named = preferred in shown or old.get("settled")
         if not separate and (still or (named and not different)):
             return preferred
-        if (
-            correcting
-            and "refused" in old
-            and not prior[3]
-            and prior[:3] == identity[:3]
-        ):
+        if placed:
             return preferred
     if matches:
-        return matches[0]
+        return max(matches, key=matches.get)
     return f"{role}:{free_id(items, role, name)}"
 
 
 def remember(item, text):
     """Keep distinct refused wording with the answer that contains it."""
-    identity = problem_identity("", text)[:3]
+    identity, named = problem_identity("", text)[:3], places(text["evidence"])
+    for known in item_texts(item):
+        prior = problem_identity("", known)
+        if named and not prior[3] and prior[:3] == identity:
+            # Keep the place for the next comparison and cite its answer.
+            known["evidence"] = text["evidence"]
+            if "refused" in known:
+                known["refused"] = text["refused"]
+                if known.get("text_round", item.get("last")) != text["text_round"]:
+                    known["text_round"] = text["text_round"]
     if identity == problem_identity("", item)[:3]:
         # A counted primary can itself be a held text. Store only its
         # provenance and fields that differ, so a later partial read can
@@ -654,9 +706,9 @@ def record_counted(st, role, key, entry, n):
         item.pop("judge", None)
 
 
-def ambiguous_holds(items, groups, shown, n):
-    """New holds first shown together after refusals reused an id on the same
-    files. A third wording needs more than that original id to pick one."""
+def ambiguous_holds(items, groups, shown, n, entries):
+    """New holds first shown together after refusals reused an id. A third wording
+    under it needs a place that is apart from all but one to pick that one."""
     by_id = {}
     for key, reports in groups.items():
         if (
@@ -668,23 +720,33 @@ def ambiguous_holds(items, groups, shown, n):
         for _, held in reports:
             owner = held["role"]
             original = f"{owner}:{held['id']}"
-            files = problem_identity(owner, held)[3]
-            by_id.setdefault((original, files), set()).add(key)
+            if original in entries:
+                named = by_id.setdefault(original, {}).setdefault(key, set())
+                named.update(places(held["evidence"]))
+    near = {
+        original: {
+            key
+            for key, named in keys.items()
+            if not apart(named, places(entries[original]["evidence"]))
+        }
+        for original, keys in by_id.items()
+    }
     return {
         original: keys - {original}
-        for (original, _), keys in by_id.items()
+        for original, keys in near.items()
         if original in keys and len(keys) > 1
     }
 
 
-def refusal_key(items, groups, held, shown, claimed, refusal):
+def refusal_key(items, groups, held, shown, claimed):
     """Follow this round's assigned keys, even when the original id was taken."""
     if "key" in held:
         return held["key"]
     owner = held["role"]
     identity = problem_identity(owner, held)
-    compatible = {}
-    conflicts = set()
+    # The matches at the same place, where one report has none, and for a named id
+    # where the places are not apart; the others are other items.
+    same, compatible, near, conflicts = {}, set(), set(), set()
     for key, reports in groups.items():
         if key in claimed or not any(
             old["role"] == owner and old["id"] == held["id"] for _, old in reports
@@ -694,22 +756,21 @@ def refusal_key(items, groups, held, shown, claimed, refusal):
             prior = problem_identity(owner, text)
             if prior[:3] != identity[:3]:
                 continue
-            if prior[3] == identity[3]:
-                return key
-            if prior[3] and identity[3]:
-                conflicts.add(key)
+            if spots(prior[3]) == spots(identity[3]):
+                same[key] = prior[3] == identity[3]
+            elif not (prior[3] and identity[3]):
+                compatible.add(key)
+            elif key == f"{owner}:{held['id']}" and key in shown:
+                (conflicts if apart(prior[3], identity[3]) else near).add(key)
             else:
-                compatible[key] = text
-    if len(compatible) == 1:
-        key, text = next(iter(compatible.items()))
-        if identity[3]:
-            # Keep the place for the next comparison and cite its answer.
-            text["evidence"] = held["evidence"]
-            if "refused" in text:
-                text["refused"] = refusal["answer"]
-        return key
-    unavailable = claimed | conflicts | compatible.keys()
-    return problem_key(items, owner, held, shown, unavailable)
+                conflicts.add(key)
+    if same:
+        return max(same, key=same.get)
+    for found in (compatible, near):
+        if len(found) == 1:
+            return next(iter(found))
+    unavailable = claimed | conflicts | compatible
+    return problem_key(items, owner, held, shown, unavailable, exact=True)
 
 
 def update_items(st, role, result, n):
@@ -739,7 +800,7 @@ def update_items(st, role, result, n):
         claimed = set()
         for held in refusal["items"]:
             owner = held["role"]
-            key = refusal_key(items, groups, held, shown, claimed, refusal)
+            key = refusal_key(items, groups, held, shown, claimed)
             # New holds take suffixes in report order around counted ids.
             if key not in items and key in entries:
                 candidate = dict(held, open=True, settled={}, refused=refusal["answer"])
@@ -773,7 +834,7 @@ def update_items(st, role, result, n):
         ):
             keep.add(key)
 
-    ambiguous = ambiguous_holds(items, groups, shown, n)
+    ambiguous = ambiguous_holds(items, groups, shown, n, entries)
     unambiguous = shown - ambiguous.keys()
     # Resolve against one snapshot, before reserving counted ids (including swaps).
     matches = {}
@@ -788,6 +849,7 @@ def update_items(st, role, result, n):
             claimed,
             correcting=True,
             still=entry["id"] in result.get("still_open", ()),
+            exact=partial,
         )
         if source in items:
             matches[key] = source

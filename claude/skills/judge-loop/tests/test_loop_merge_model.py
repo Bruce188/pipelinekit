@@ -197,6 +197,8 @@ def play(seed, case, guided_work, patterns):
     expected = {}
     resolved = set()
     moved = set()
+    # Under a new id a problem is known by its line: a line moves under its own id.
+    lines = {}
     rounds = rng.randint(4, 5) if guided_work else rng.randint(2, 4)
     for n in range(1, rounds + 1):
         st["pending"] = dict(round=n, commit=str(n))
@@ -216,13 +218,19 @@ def play(seed, case, guided_work, patterns):
                 reference[key]["settled"] = items[key]["settled"].copy()
             settled.add(name)
 
-        def report(name, key, block, text):
+        for name, (_, v) in prior.items():
+            lines[name] = int(v["evidence"].split(":")[1])
+
+        def report(name, key, block, text, prior=prior):
+            line = rng.randint(1, 99)
+            if name not in prior or prior[name][0] != key:
+                line = lines.setdefault(name, line)
             v = dict(
                 id=key if combined else key.split(":")[1],
                 kind="blocking" if block else "improvement",
                 label="blocker" if block else "should",
                 about=rng.choice(["other", "security"]) if block else "money",
-                evidence=f"{paths[name]}:{rng.randint(1, 99)}",
+                evidence=f"{paths[name]}:{line}",
                 problem=text,
                 fix="fix",
                 check="check",
