@@ -35,6 +35,9 @@ OWNER = "made-by-pipelinekit"  # in .astra/: the runner made the folder
 def git(cwd: str, *args: str, pin: dict | None = None, **kw):
     """git in cwd; with pin, the way git runs once Codex has run (pinned())."""
     env, flags = (pin["env"], pin["flags"]) if pin else (None, [])
+    if pin and args[0] in ("status", "ls-files"):
+        # listed() recognizes Git's directory diagnostics in the C locale.
+        env = dict(env, LC_ALL="C")
     # Text mode translates carriage returns even inside NUL-delimited names.
     if "-z" in args and "text" not in kw:
         result = git(cwd, *args, pin=pin, text=False, **kw)
@@ -182,13 +185,50 @@ def hook_roots(wt: str) -> list[str]:
     return roots
 
 
+HOOK_NAMES = (
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
+    "pre-commit",
+    "pre-merge-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-rebase",
+    "post-checkout",
+    "post-merge",
+    "pre-push",
+    "pre-receive",
+    "update",
+    "proc-receive",
+    "post-receive",
+    "post-update",
+    "push-to-checkout",
+    "pre-auto-gc",
+    "post-rewrite",
+    "sendemail-validate",
+    "fsmonitor-watchman",
+    "p4-changelist",
+    "p4-prepare-changelist",
+    "p4-post-changelist",
+    "p4-pre-submit",
+    "post-index-change",
+    "reference-transaction",
+)
+
+
 def snapshot(roots: list[str]) -> dict:
     """Every entry under the roots: a link's target, a file's mode and hash."""
+    if not roots:
+        return {}
+    # hook_roots always starts with this checkout's .git entry.
+    wt = os.path.dirname(roots[0])
+    scratch = os.path.join(wt, ".astra", "tmp")
     seen: dict = {}
 
     def note(path: str) -> None:
         # A configured hooksPath may point at scratch or one of its parents.
-        if "/.astra/tmp/" in os.path.abspath(path) + "/":
+        if os.path.commonpath((os.path.abspath(path), scratch)) == scratch:
             seen[path] = ("unreadable",)
             return
         try:
@@ -196,7 +236,12 @@ def snapshot(roots: list[str]) -> dict:
         except (FileNotFoundError, NotADirectoryError):
             return
         except OSError:
+            directory = seen.get(path) == ("dir",)
             seen[path] = ("unreadable",)
+            if directory and path in hook_dirs and os.access(path, os.X_OK):
+                # Search permission can leave hooks executable without a listing.
+                for name in HOOK_NAMES:
+                    note(os.path.join(path, name))
 
     def inspect(path: str) -> None:
         st = os.lstat(path)
@@ -207,13 +252,16 @@ def snapshot(roots: list[str]) -> dict:
                 seen[path] = (st.st_mode, hashlib.sha256(f.read()).hexdigest())
         elif stat.S_ISDIR(st.st_mode):
             seen[path] = ("dir",)
-            if os.path.basename(path) != ".git":  # a checkout's own .git dir
+            if path != roots[0]:  # a checkout's own .git dir
                 for name in os.listdir(path):
                     note(os.path.join(path, name))
         else:
             seen[path] = ("other", st.st_mode)
 
-    for root in roots:
+    # The kit also delegates to .githooks, even with a different hooksPath.
+    hook_dirs = dict.fromkeys([*roots[1:], os.path.join(wt, ".githooks")])
+    note(roots[0])
+    for root in hook_dirs:
         note(root)
     return seen
 
@@ -246,7 +294,7 @@ def disarm(changed: list[str], wt: str, dotgit: bytes | None) -> None:
             pass
 
 
-def on_disk(path: str):
+def on_disk(path: str, pin: dict):
     """What is at path now: a link's target, a file's hash, None if nothing."""
     try:
         st = os.lstat(path)
@@ -259,7 +307,10 @@ def on_disk(path: str):
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as e:
-        emit(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
+        warned = pin.setdefault("unreadable", set())
+        if path not in warned:
+            warned.add(path)
+            emit(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
         return ["unreadable"]
 
 
@@ -267,7 +318,8 @@ def steering(path: str) -> bool:
     """A file Claude Code or Codex reads as settings or instructions."""
     parts = path.rstrip("/").split("/")
     return (
-        ".claude" in parts
+        ".githooks" in parts
+        or ".claude" in parts
         or ".codex" in parts
         or parts[-1] in (".mcp.json", "AGENTS.md")
         or fnmatch.fnmatchcase(parts[-1], "CLAUDE*.md")
@@ -301,7 +353,10 @@ def listed(result, pin: dict, prefix: int = 0) -> list[str]:
     ):
         if line and line not in warned:
             warned.add(line)
-            emit(f"astra: {line}", file=sys.stderr)
+            if result.returncode or "could not open directory" in line:
+                pin.setdefault("incomplete", set()).add(line)
+            else:
+                emit(f"astra: {line}", file=sys.stderr)
     paths = [p[prefix:] for p in result.stdout.split("\0") if p]
     for path in paths:
         if not path.isascii() and re.search(r"[\udc80-\udcff]", path):
@@ -318,7 +373,9 @@ def all_ignored(wt: str, pin: dict) -> list[str]:
         try:
             names.extend(f".astra/{n}" for n in os.listdir(top) if n != "tmp")
         except OSError as e:
-            emit(f"astra: cannot read .astra/: {e.strerror}", file=sys.stderr)
+            pin.setdefault("incomplete", set()).add(
+                f"cannot read .astra/: {e.strerror}"
+            )
     args = ("ls-files", "-z", "-o", "-i", "--exclude-standard")
     paths = []
     for i in range(0, len(names), 512):
@@ -358,7 +415,27 @@ def dirty(wt: str, pin: dict) -> dict:
         pin=pin,
     )
     paths = listed(p, pin, prefix=3) + ignored(wt, pin)
-    return {p: on_disk(os.path.join(wt, p)) for p in paths}
+    # Git omits untracked files under searchable but unlistable directories.
+    # Check known settings directly, without following a directory link.
+    for folder, names in (
+        (".claude", ("settings.json", "settings.local.json")),
+        (".codex", ("config.toml",)),
+        (".githooks", HOOK_NAMES),
+    ):
+        root = os.path.join(wt, folder)
+        if os.path.islink(root) or not os.path.isdir(root) or os.access(root, os.R_OK):
+            continue
+        for name in names:
+            rel = f"{folder}/{name}"
+            if (
+                rel not in paths
+                and os.path.lexists(os.path.join(wt, rel))
+                and not git_out(wt, "ls-files", "--", rel, pin=pin)
+            ):
+                paths.append(rel)
+            if rel in paths:
+                pin.setdefault("direct", set()).add(rel)
+    return {p: on_disk(os.path.join(wt, p), pin) for p in dict.fromkeys(paths)}
 
 
 def read_msg(wt: str) -> str:
@@ -408,9 +485,57 @@ def literal(paths: list[str]) -> str:
     return "".join(f":(literal){p}\0" for p in paths)
 
 
+def clean_scratch(path: str) -> None:
+    """Under the run lock, remove only our own entries, relative to open
+    directories. Never open a file or follow a link, even during descent."""
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+
+    def empty(fd: int, relative: str) -> bool:
+        parent = os.fstat(fd)
+        if parent.st_uid != os.geteuid():
+            raise PermissionError("not owned by this user")
+        removed = True
+        for name in os.listdir(fd):
+            label = os.path.join(relative, name)
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if st.st_uid != parent.st_uid or st.st_dev != parent.st_dev:
+                    raise PermissionError("different owner or filesystem")
+                if stat.S_ISDIR(st.st_mode):
+                    child = os.open(name, flags, dir_fd=fd)
+                    try:
+                        if not empty(child, label):
+                            removed = False
+                            continue
+                    finally:
+                        os.close(child)
+                    os.rmdir(name, dir_fd=fd)
+                else:
+                    os.unlink(name, dir_fd=fd)
+            except (OSError, RecursionError) as e:
+                removed = False
+                reason = getattr(e, "strerror", None) or e
+                emit(
+                    f"astra: cannot remove old scratch {label}: {reason}",
+                    file=sys.stderr,
+                )
+        return removed
+
+    if not os.access(path, os.W_OK | os.X_OK):
+        raise PermissionError("cannot write TMPDIR (.astra/tmp)")
+    try:
+        fd = os.open(path, flags)
+        try:
+            empty(fd, "")
+        finally:
+            os.close(fd)
+    except OSError as e:
+        emit(f"astra: cannot clean old scratch: {e.strerror or e}", file=sys.stderr)
+
+
 def fresh_astra(wt: str) -> None:
     """.astra/ as a real folder with scratch space and the held patches of earlier runs:
-    Never descend into tmp. Replace links and stale commit messages. Only
+    Replace links and stale commit messages. Only
     for a folder the runner made (ours(); ineligible() checked it)."""
     top = os.path.join(wt, ".astra")
     if not ours(wt):
@@ -427,8 +552,10 @@ def fresh_astra(wt: str) -> None:
             and not os.path.islink(path)
         ):
             continue
-        if os.path.isdir(path) and not os.path.islink(path):
-            if name != "tmp":
+        if not os.path.islink(path) and os.path.isdir(path):
+            if name == "tmp":
+                clean_scratch(path)
+            else:
                 shutil.rmtree(path)
         else:
             os.unlink(path)
@@ -479,10 +606,28 @@ def hold_back(
     flat = ("--no-renames", *PATCH_FLAGS)
     with tempfile.TemporaryDirectory(prefix="astra-") as tmp:
         side = {**pin, "env": dict(pin["env"], GIT_INDEX_FILE=f"{tmp}/index")}
-        steps = [
-            git(wt, "read-tree", "HEAD", pin=side),
-            git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(files)),
-        ]
+        steps = [git(wt, "read-tree", "HEAD", pin=side)]
+        direct = pin.get("direct", set()).intersection(files)
+        ordinary = [p for p in files if p not in direct]
+        if ordinary:
+            steps.append(
+                git(wt, "add", "-A", "-f", *SPEC, pin=side, input=literal(ordinary))
+            )
+        if direct:
+            # git add enumerates the parent even for literal file names.
+            steps.append(
+                git(
+                    wt,
+                    "update-index",
+                    "--add",
+                    "--remove",
+                    "-z",
+                    "--stdin",
+                    pin=side,
+                    text=False,
+                    input=b"".join(os.fsencode(p) + b"\0" for p in direct),
+                )
+            )
         diff = git(wt, "diff", "--cached", "--binary", *flat, pin=side, text=False)
         raw = git(wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side)
     if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
