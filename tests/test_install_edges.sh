@@ -197,6 +197,8 @@ cmd="$(sed -n 's/^\[install\] git: global hooks not enabled (enable later: \(.*\
 GIT_CONFIG_GLOBAL="$H/.gitconfig" bash -c "$cmd"
 [ "$(git config --file "$H/.gitconfig" core.hooksPath)" = "$H/.claude/git-hooks" ] ||
   fail "the pasted line set another hooksPath: $cmd"
+sed '/^## Local$/,$d' "$H/.claude/CLAUDE.md" >"$H/kit"
+cp "$H/kit" "$H/.claude/CLAUDE.md"
 echo "- Merges: ask first" >>"$H/.claude/CLAUDE.md"
 install "space user"
 [ "$RC" -eq 0 ] || fail "a second install into a HOME with a space failed" "$H/err"
@@ -662,7 +664,8 @@ cmp "$REPO_ROOT/claude/agents/kit-judge.md" "$FH/.claude/agents/kit-judge.md"
 install headings
 [ "$RC" -eq 0 ] || fail "the install for the headings case failed" "$H/err"
 md="$H/.claude/CLAUDE.md"
-cp "$md" "$T/kit.md"
+sed '$d' "$md" | sed '$d' >"$T/kit.md"
+cp "$T/kit.md" "$md"
 # local_is <what is wrong otherwise>: CLAUDE.md is the kit's text, then
 # "## Local" and stdin; and one more install changes and says nothing.
 local_is() {
@@ -782,7 +785,9 @@ for scenario in underline comment rows whitespace; do
   esac
   install headings
   [ "$RC" -eq 0 ] || fail "$scenario install failed" "$H/err"
-  { cat "$T/kit.md"; printf '\n## Local\n\n'; cat "$T/local"; } >"$T/want.md"
+  marker='## Local'
+  if [ "$scenario" = underline ]; then marker=$'Local\n-----'; fi
+  { cat "$T/kit.md"; printf '\n%s\n\n' "$marker"; cat "$T/local"; } >"$T/want.md"
   diff -u "$T/want.md" "$md" || errors=$((errors + 1))
 done
 [ "$errors" -eq 0 ] || fail "$errors merge cases failed"

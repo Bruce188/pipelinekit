@@ -87,12 +87,19 @@ It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
 alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
-it is there already: the installer warns, names the line and names the backup
-(of more than five lines it names five and counts the rest). If you have
-headings of your own below `## Local`, the line goes before the first of them.
-A kit line you edited counts as yours: the kit's wording is back in its section and yours is
-under `## Local`, so delete the one you do not want. A line meant for one
-project belongs in the project's `CLAUDE.md`.
+it is there already. The installer names the backup and up to five moved
+lines, then counts the rest. Plain rules go before your first heading,
+including a heading underlined with dashes or equals signs. Your sections
+may move as a group to keep their original nesting. A kit line you edited
+appears in both versions, so delete the one you do not want. A line meant
+for one project belongs in the project's `CLAUDE.md`.
+
+You may see an empty `## Local` after upgrading. You can put personal rules
+there. The installer keeps CRLF files in CRLF and uses the first line's
+ending for mixed files. If you see a warning about `CLAUDE.md.new`, your
+original file is unchanged. Compare it with that file to review the new
+kit instructions. Resolve any duplicate Local headings or heading conflicts
+named in the warning before installing again.
 
 The first `/kit update` into this version still runs the updater you had, so
 its last line does not name that warning. Look for the

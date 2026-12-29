@@ -323,6 +323,8 @@ Merges: ask first
 @./team/rules/workflow.md
 Identity: Team <team@example.com>.
 EOF
+  sed '/^## Local$/,$d' "$CLAUDE_HOME/CLAUDE.md" >"$T/kit"
+  cp "$T/kit" "$CLAUDE_HOME/CLAUDE.md"
   cat "$T/rules" >>"$CLAUDE_HOME/CLAUDE.md"
   # Each edited retired hook warns before the installer reaches CLAUDE.md.
   for hook in env-scrub.py denial_tracker.py _pathguard.py _promptguard.py _never_stage_match.py; do
@@ -358,8 +360,10 @@ EOF
   cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
   reinstall
   grep -qxF "Identity: $USER_NAME <>." "$md"
-  if grep -qxF '## Local' "$md"; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
+  if [ "$(tail -1 "$md")" != '## Local' ]; then echo "test_install: raw template copied to Local" >&2; exit 1; fi
 
+  sed '$d' "$md" | sed '$d' >"$T/base"
+  cp "$T/base" "$md"
   { printf 'Merges: ask first\n\n'; cat "$md"; printf '\n- Email:\n@~/.claude/rules/workflow.md\n'; } >"$T/edited"
   mv "$T/edited" "$md"
   USER_NAME="New Name" reinstall
@@ -396,7 +400,7 @@ EOF
     git -C "$REPO_ROOT" show "$rev:claude/CLAUDE.md.template" |
       sed 's|${USER_NAME}|developer|g; s|${USER_EMAIL}|you@example.com|g; s|${CLAUDE_HOME}|/old/home|g' >"$md"
     reinstall
-    if grep -qxF '## Local' "$md"; then
+    if [ "$(tail -1 "$md")" != '## Local' ]; then
       echo "test_install: kept generated instructions from $rev" >&2
       sed -n '/^## Local$/,$p' "$md" >&2
       exit 1
@@ -444,22 +448,24 @@ EOF
   chmod +x "$T/noid-merge/id"
   for _ in 1 2 3; do PATH="$T/noid-merge:$PATH" USER='' USER_NAME='' USER_EMAIL='' reinstall; done
   grep -qxF 'Identity:  <>.' "$md"
-  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+  if [ "$(tail -1 "$md")" != '## Local' ] || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept as a user line" >&2; exit 1
   fi
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
   grep -qxF 'Identity: Ann <a@x.test>.' "$md"
-  if grep -qxF '## Local' "$md" || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
+  if [ "$(tail -1 "$md")" != '## Local' ] || grep -qF 'CLAUDE.md: kept' "$T/merge.out"; then
     echo "test_install: an empty kit identity was kept once a name was set" >&2; exit 1
   fi
 
   # A second header the user appended is theirs: its identity is kept.
   rm "$md"
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
+  sed '$d' "$md" | sed '$d' >"$T/base"
+  cp "$T/base" "$md"
   printf '\n# User-Level Instructions\n\nIdentity: Release Team <release@example.test>.\n\n## Git\n' >>"$md"
   USER_NAME=Ann USER_EMAIL=a@x.test reinstall
-  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\nIdentity: Release Team <release@example.test>.' ]
-  grep -qF "): 'Identity: Release Team <release@example.test>.'" "$T/merge.out"
+  [ "$(sed -n '/^## Local$/,$p' "$md")" = $'## Local\n\n# User-Level Instructions\n\nIdentity: Release Team <release@example.test>.\n\n## Git' ]
+  grep -qF "'Identity: Release Team <release@example.test>.'" "$T/merge.out"
 
   # A CLAUDE.md the installer cannot read is left as it is, with no backup.
   if [ "$(id -u)" = 0 ]; then
@@ -507,7 +513,7 @@ EOF
 # rules, a heading and a code block, put in among the kit's sections) are kept
 # under "## Local" at the end, and the installer names what it moved there.
 # An identity line with an old name is the kit's: only the current one stays.
-cp "$CLAUDE_HOME/CLAUDE.md" "$T/rendered.md"
+sed '$d' "$CLAUDE_HOME/CLAUDE.md" | sed '$d' >"$T/rendered.md"
 python3 - "$T/rendered.md" "$CLAUDE_HOME/CLAUDE.md" <<'PY'
 import sys
 src, dst = sys.argv[1:]
