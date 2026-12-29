@@ -352,6 +352,34 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             subs.append(inner)
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
+        elif (
+            not dq
+            and c == "("
+            and out
+            and out[-1] == "="
+            and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
+            and (end := closing(cmd, i + 1)) < n
+        ):
+            subs += prepare(cmd[i + 1 : end])[1]
+            out.append(masked(cmd[i : end + 1]))
+            i = end + 1
+        elif c == "$" and nxt == "{" and (end := closing(cmd, i + 2, "{}")) < n:
+            # Offsets and subscripts may contain blanks and shell operators.
+            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            out.append(DYN + masked(cmd[i : end + 1]))
+            i = end + 1
+        elif (
+            not dq
+            and c == "["
+            and out
+            and re.search(r"\w$", out[-1])
+            and (end := closing(cmd, i + 1, "[]")) < n
+            and cmd.startswith(("=", "+="), end + 1)
+            and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
+        ):
+            subs += prepare(cmd[i + 1 : end], here=True)[1]
+            out.append(masked(cmd[i : end + 1]))
+            i = end + 1
         elif c == "`":
             end = i + 1
             while end < n and cmd[end] != "`":
@@ -453,7 +481,15 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     for tok in toks:
         ops = bool(tok) and set(tok) <= PUNCT
         for t in OPERATORS.findall(tok) if ops else [tok]:
-            if ops and set(t) <= SEPS:
+            if (
+                ops
+                and t in ("&&", "||", "(", ")")
+                and "[[" in seg
+                and "]]" not in seg
+                and all(w in KEYWORDS for w in seg[: seg.index("[[")])
+            ):
+                seg.append(t)
+            elif ops and set(t) <= SEPS:
                 redirect = ""
                 if seg.sets and not seg:
                     seg.append(":")  # {NAME}>file alone sets it as well
@@ -570,7 +606,7 @@ WRAPPER_ARGS = {
 # The words a wrapper reads before the command: timeout's DURATION, flock's
 # lock file, chroot's NEWROOT, taskset's mask and chrt's priority.
 WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt": 1}
-ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+ASSIGN = re.compile(r"[A-Za-z_]\w*(\[(?:[^\[\]]|\[[^]]*\])*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
 OPENERS = {"{", "if", "while", "until", "for", "select", "case"}
@@ -952,31 +988,6 @@ def names_set(argv: list[str]) -> list[str]:
     if nameref and name in ("declare", "typeset", "local"):
         names += [w.partition("=")[2] for w in out if "=" in w]
     return names
-
-
-# An arithmetic assignment, as in (( HOME = 1 )) or let.
-ARITH = re.compile(
-    r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^]]*\])?\s*"
-    r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)"
-)
-COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
-# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
-DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
-
-
-def names_changed(words: list[str], cmd: Command) -> list[str]:
-    """Every variable a segment sets other than by an assignment in front: the
-    ones a builtin, `coproc NAME`, {NAME}>file, arithmetic or ${NAME:=...}
-    names. `words` is the whole segment, cmd.argv the command that runs."""
-    argv = cmd.argv
-    name = name_of(argv)
-    out = names_set(argv) + list(cmd.sets)
-    # [[ reads its words as arithmetic only next to one of COMPARES.
-    if name in ("((", "let") or (name == "[[" and COMPARES & set(argv)):
-        out += [m[1] or m[2] for w in argv[1:] for m in ARITH.finditer(w)]
-    return out + [
-        m[1] for w in words if runtime(w) >= 0 for m in DEFAULT_SET.finditer(w)
-    ]
 
 
 # ---------------------------------------------------------------- git

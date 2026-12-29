@@ -83,6 +83,7 @@ from shellrun import (  # noqa: E402
     aliases_set,
     inner_command,
     keyword_mode,
+    names_changed,
     run_by_git,
     runs,
     with_args,
@@ -116,7 +117,6 @@ from shellwords import (  # noqa: E402
     globbed_option,
     joined,
     name_of,
-    names_changed,
     pick,
     pipelines,
     reads_stdin_code,
@@ -1098,7 +1098,7 @@ def check_shell_env(
         if GIT_RUNS.fullmatch(var_name(w)):
             check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]
-    setters = names_changed(words, cmd)
+    setters = names_changed(words, cmd, ctx)
     aliases = aliases_set(assigned, ctx["aliases"])
     if any(not alias or re.search(r"[$`]", alias) for alias, _ in aliases) or (
         "BASH_ALIASES" in setters and name not in ("declare", "typeset", "unset")
