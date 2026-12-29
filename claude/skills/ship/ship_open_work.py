@@ -110,7 +110,8 @@ def unticked(texts, own=()):
             m = UNTICKED.fullmatch(line.rstrip())
             # Keep the list marker so literal fence characters stay inline.
             if m:
-                out.append((m.group(1), set(FOLLOW_UP.findall(prose(line))) - own))
+                visible = prose(line, declarations=False)
+                out.append((m.group(1), set(FOLLOW_UP.findall(visible)) - own))
     return out
 
 

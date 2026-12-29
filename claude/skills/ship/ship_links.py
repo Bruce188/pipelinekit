@@ -93,12 +93,13 @@ def numbers(issues):
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def prose(body, *, keep_inline=False):
+def prose(body, *, keep_inline=False, declarations=True):
     """Drop code and HTML comments, keeping inline code for checklist text."""
     if keep_inline:
         return checklist_prose(body)
     return "\n".join(
-        shown if not reason else "" for _, _, _, reason, shown in visible_lines(body)
+        shown if not reason else ""
+        for _, _, _, reason, shown in visible_lines(body, declarations=declarations)
     )
 
 

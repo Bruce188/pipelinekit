@@ -589,7 +589,7 @@ def block_problems(rows):
         yield from repeat("ambiguous " + problem if problem else "", len(run))
 
 
-def visible_lines(body):
+def visible_lines(body, *, declarations=True):
     """Keep the original declaration text and an offset-aligned visibility mask."""
     readings, references = block_readings(body)
     rows = list(block_rows(readings))
@@ -610,7 +610,10 @@ def visible_lines(body):
                     "\x00" if a == "\x00" else b
                     for a, b in zip(shown[index], line, strict=True)
                 )
-    for row, line, problem in zip(rows, shown, block_problems(rows), strict=True):
+    # Follow-ups in issue checklists need the original mask, including
+    # the checkbox itself. Only PR declarations require a proven block.
+    problems = block_problems(rows) if declarations else repeat("", len(rows))
+    for row, line, problem in zip(rows, shown, problems, strict=True):
         reason = row[3]
         if problem == "ambiguous footnote continuation" and reason == "indented code":
             reason = problem
