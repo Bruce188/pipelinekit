@@ -122,6 +122,7 @@ from astra_git import (  # noqa: E402
     snapshot,
     steering,
     unchecked,
+    unsure,
     under,
 )
 from astra_mask import never_stage, patterns  # noqa: E402
@@ -282,10 +283,17 @@ def secure(
         for p, state in after.items()
         if state == ("dir",) and p not in before and p not in roots and p != local
     }
+    deferred = {
+        p
+        for p in folders
+        if any(under(q, p) and unsure(after[q]) for q in hooks if q in after)
+    }
     review = {
         path: ""
         for path in sorted(folders)
-        if path not in hooks and os.path.dirname(path) not in folders
+        if path not in hooks
+        and path not in deferred
+        and os.path.dirname(path) not in folders
     }
     patch_access = pin.get("patch_access", "")
     if review:
@@ -338,6 +346,8 @@ def secure(
     left = {k: m.get(k) for k in ("worktree", "pid", "started")}
     if hooks:
         now = baseline(before, after, hooks)
+        for folder in deferred:
+            now.pop(folder, None)
         left.update(roots=roots, hooks=now, dotgit=m.get("dotgit"))
     if config:
         now = baseline(m["codex_cfg"], codex_configs(m["codex_home"]), config)
