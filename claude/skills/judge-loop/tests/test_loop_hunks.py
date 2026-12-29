@@ -961,9 +961,11 @@ def test_shared_calls_stay(sb, opposite):
     assert h.kept == h.total == (22 if opposite else 10)
 
 
-@pytest.mark.parametrize("ext", ["py"])
+@pytest.mark.parametrize("ext", ["py", "js"])
 def test_swapped_shared_context(sb, ext):
     def function(name):
+        if ext == "js":
+            return f"function {name}() {{\n    {name}();\n    return 1;\n}}\n"
         return f"@wrap\ndef {name}():\n    {name}()\n    return 1\n"
 
     a, b = map(function, ("one", "two"))
@@ -1009,4 +1011,191 @@ def test_filter_failure_preserves_raw(sb, monkeypatch, failure):
     assert (
         h.whole()
         == b"# The full diff: full.diff\n# No moved lines were left out.\n" + raw
+    )
+
+
+@pytest.mark.parametrize("ext", ["js", "jsx", "cjs", "mjs", "ts", "tsx"])
+def test_script_definitions(tmp_path, ext):
+    source = (
+        "export default async function work() {\n  go();\n}\n"
+        "export const task = async (x) => {\n  go(x);\n};\n"
+        "let other = function () {\n  go();\n};\n"
+        "class Example {\n  @wrap\n  async run() {\n    go();\n  }\n  x = 1;\n}\n"
+    )
+    text, kept, _ = unmoved(
+        tmp_path, {"a." + ext: source}, {"b." + ext: source.replace("x = 1", "x = 2")}
+    )
+    assert kept == 6
+    assert text.count("# Moved unchanged, not shown:") == 4
+
+
+def generated_pair(rng, ext, trial):
+    """Build files from named pieces. Each line retains its original owner."""
+    shared = [f"shared_{i}()" for i in range(rng.randint(1, 8))]
+    block = [f"work_{i}()" for i in range(rng.randint(1, 8))]
+    op = rng.choice(
+        ("move", "swap", "copy", "rename", "edit", "indent", "order", "transfer")
+    )
+    decoration = ["@wrap"] if ext == "py" and rng.randrange(2) else []
+
+    def function(name, body, indent=4):
+        if ext == "py":
+            start, end = [*decoration, f"def {name}():"], []
+        else:
+            start, end = [f"function {name}() {{"], ["}"]
+        return name, start + [" " * indent + s for s in [*body, "return 1"]] + end
+
+    one = function("one", block + shared)
+    two = function("two", ["start()"] + shared)
+    moved, other = one, two
+    if op == "rename":
+        moved = function("three", block + shared)
+    if op == "edit":
+        moved = function("one", block + ["extra()"] + shared)
+    if op == "indent":
+        moved = function("one", block + shared, 8)
+    if op == "order":
+        moved = function("one", shared + block)
+    if op == "transfer":
+        moved = function("one", shared)
+        other = function("two", ["start()"] + shared + block)
+    a, b = "a." + ext, "b." + ext
+    cross = rng.choice([True, False])
+    anchor = None, [f"anchor_{i}()" for i in range(rng.randint(1, 12))]
+    before = {a: [one, anchor], b: []}
+    dest = b if cross else a
+    before[dest].append(two)
+    after = {a: [anchor], b: []}
+    if op == "copy":
+        after[a].insert(0, one)
+        # Keep the source in the diff so the original counts toward uniqueness.
+        after[a].insert(0, (None, [f"tag_{trial}()"]))
+    if op == "swap":
+        after[a].insert(0, other)
+    else:
+        after[dest].append(other)
+    after[dest].append(moved)
+    return before, after
+
+
+def commit_pairs(cases):
+    """Import real Git commits in one process to keep the test under a minute."""
+    stream = bytearray()
+    for mark, files in enumerate((files for pair in cases for files in pair), 1):
+        stream.extend(
+            (
+                f"commit refs/heads/cases\nmark :{mark}\n"
+                "committer Test <test@example.com> 1000000000 +0000\n"
+                "data 4\ncase\ndeleteall\n"
+            ).encode()
+        )
+        for path, pieces in files.items():
+            body = "".join(line + "\n" for _, rows in pieces for line in rows).encode()
+            stream.extend(
+                f"M 100644 inline {path}\ndata {len(body)}\n".encode() + body + b"\n"
+            )
+        stream.extend(b"\n")
+    subprocess.run(["git", "fast-import", "--quiet"], input=stream, check=True)
+    return subprocess.check_output(
+        ["git", "rev-list", "--reverse", "cases"], text=True
+    ).splitlines()
+
+
+def expected_changes(pair, raw):
+    """Remove only generator-owned lines of unique identical definitions."""
+    changed_files = [name for name in pair[0] if pair[0][name] != pair[1][name]]
+    pieces = [
+        [piece for path in changed_files for piece in files[path]] for files in pair
+    ]
+    omit = {
+        name
+        for name, rows in pieces[0]
+        if name
+        and all(
+            side.count((name, rows)) == 1 and sum(n == name for n, _ in side) == 1
+            for side in pieces
+        )
+    }
+    result = {}
+    for row in raw.splitlines():
+        if row.startswith("diff --git "):
+            path = row.split("/")[-1]
+            result[path] = []
+            owners = [
+                [name for name, rows in side[path] for _ in rows] for side in pair
+            ]
+        elif row.startswith("@@"):
+            coords = [
+                int(x) - 1
+                for x in re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", row).groups()
+            ]
+        elif not row.startswith(("--- ", "+++ ", "index ")):
+            for side, sign in enumerate("-+"):
+                if row[0] == sign and owners[side][coords[side]] not in omit:
+                    result[path].append(row)
+                coords[side] += row[0] in (" ", sign)
+    return result
+
+
+def test_seeded_git_moves(sb):
+    rng = random.Random(273)
+    cases = [generated_pair(rng, ext, i) for ext in ("py", "js") for i in range(500)]
+    commits = iter(commit_pairs(cases))
+    fallback = 0
+    ctx = loop.Ctx()
+    for trial, pair in enumerate(cases):
+        base, head = next(commits), next(commits)
+        h = loop.Hunks(ctx, base, head, "full.diff")
+        fallback += h.fallback
+        raw = sb.git("diff", "-U5", base, head)
+        actual = {path: changed(data.decode()) for path, data in h.blocks}
+        assert actual == expected_changes(pair, raw), (trial, raw, h.whole())
+    assert fallback == 0
+
+
+@pytest.mark.parametrize(
+    "ext,source",
+    [
+        ("txt", ALPHA),
+        ("py", ALPHA + "invalid syntax\n"),
+        ("js", "function task() {\nwork();\n}\n"),
+        ("ts", "const task = (\n  x: number\n) => {\n  work(x);\n}\n"),
+    ],
+)
+def test_unrecognized_moves_stay(tmp_path, ext, source):
+    _, kept, total = unmoved(tmp_path, {"a." + ext: source}, {"b." + ext: source})
+    assert kept == total > 0
+
+
+def test_move_ambiguity_across_files(tmp_path):
+    _, kept, total = unmoved(tmp_path, {"a.py": ALPHA, "b.py": ALPHA}, {"c.py": ALPHA})
+    assert kept == total == 9
+
+
+def test_inner_function_is_never_an_independent_move(tmp_path):
+    old = "def outer():\n    def inner():\n        pass\n    return 1\n"
+    _, kept, total = unmoved(tmp_path, {"a.py": old}, {"b.py": old.replace("1", "2")})
+    assert kept == total == 8
+
+
+def test_changed_class_scope_stays(tmp_path):
+    old = "class First:\n    def task(self):\n        pass\n"
+    _, kept, total = unmoved(
+        tmp_path, {"a.py": old}, {"b.py": old.replace("First", "Second")}
+    )
+    assert kept == total == 6
+
+
+def test_move_notes_follow_new_file(sb):
+    sb.write("a old.py", ALPHA + BETA + GAMMA)
+    sb.write("tests/new.py", "pass\n")
+    base = sb.commit()
+    sb.write("a old.py", GAMMA)
+    sb.write("tests/new.py", "pass\n" + BETA + ALPHA)
+    h = loop.Hunks(loop.Ctx(), base, sb.commit(), "full.diff")
+    assert [name for name, _ in h.blocks] == ["a old.py", "tests/new.py"]
+    assert h.blocks[1][1].startswith(
+        b"# Moved unchanged, not shown: a old.py:1-3 -> tests/new.py:7-9\n"
+        b"# Moved unchanged, not shown: a old.py:4-8 -> tests/new.py:2-6\n"
+        b"# diff --git "
     )

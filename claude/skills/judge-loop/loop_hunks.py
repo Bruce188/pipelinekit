@@ -78,7 +78,74 @@ def python_definitions(nodes, scope=()):
                 yield from python_definitions(node.body, name)
 
 
+IDENT = r"[a-zA-Z_$][\w$]*"
+PARAMS = r"(?:<[^{};]+>\s*)?\([^;{}]*\)\s*(?::\s*[^;{}=]+)?"
+OPEN = re.compile(
+    rf"""
+    (?:export\s+(?:default\s+)?)?
+    (?:
+        (?:abstract\s+)?class\s+(?P<cls>{IDENT})(?:[<\s][^;{{}}]*)?
+      | (?:async\s+)?function(?:\s*\*\s*|\s+)(?P<fn>{IDENT})\s*{PARAMS}
+      | (?:const|let|var)\s+(?P<var>{IDENT})\s*(?::[^={{}}]+)?=\s*(?:async\s+)?
+        (?:function(?:\s+{IDENT})?\s*{PARAMS}|(?:{PARAMS}|{IDENT})\s*=>)
+    )\s*\{{
+    """.encode(),
+    re.VERBOSE,
+)
+METHOD = re.compile(
+    (
+        r"(?:(?:public|private|protected|static|override|async|get|set)\s+)*"
+        rf"\*?(?P<method>#?{IDENT})\s*{PARAMS}\s*\{{"
+    ).encode()
+)
+
+
+def js_definitions(lines):
+    """Only recognize single-line openers with a matching indented body."""
+    rows = [line.rstrip() for line in lines]
+    indents = [len(row) - len(row.lstrip()) for row in rows]
+
+    def scan(start, stop, indent, scope):
+        i = start
+        while i < stop:
+            row = rows[i].lstrip()
+            pattern = METHOD if scope else OPEN
+            if indents[i] != indent or not (hit := pattern.fullmatch(row)):
+                i += 1
+                continue
+            end = i + 1
+            while end < stop and (not rows[end] or indents[end] > indent):
+                end += 1
+            if (
+                end == stop
+                or indents[end] != indent
+                or not rows[end].lstrip().startswith(b"}")
+            ):
+                i += 1
+                continue
+            first = i
+            while (
+                first > start
+                and indents[first - 1] == indent
+                and rows[first - 1].lstrip().startswith(b"@")
+            ):
+                first -= 1
+            name = (*scope, hit[hit.lastgroup])
+            yield name, first + 1, end + 1
+            if hit.lastgroup == "cls":
+                level = min(
+                    (indents[k] for k in range(i + 1, end) if rows[k]),
+                    default=indent + 1,
+                )
+                yield from scan(i + 1, end, level, name)
+            i = end + 1
+
+    yield from scan(0, len(rows), 0, ())
+
+
 def definitions(path, lines):
+    if path.endswith((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")):
+        return js_definitions(lines)
     if path.endswith(".py"):
         return python_definitions(ast.parse(b"".join(lines)).body)
     return ()
@@ -249,9 +316,8 @@ def projected(hunk, offset):
 
 
 def unmoved(patch, blobs=None):
-    """(patch without the lines that only moved, changed lines kept, changed
-    lines in all). Every file keeps its header (a deleted or new file, binary,
-    mode); a hunk with nothing left goes."""
+    """Return the patch, kept and original counts, and pairs of inclusive
+    ranges (file index, first line, last line) for independent verification."""
     files = parse(patch)
     moves = mark_moved(files, blobs) if blobs is not None else []
     notes = defaultdict(list)
