@@ -4,8 +4,9 @@
 Formats ts/tsx/js/jsx/json/yaml files with node_modules/.bin/prettier from
 the nearest folder upward that holds a package.json. Files under
 node_modules, .git, dist or build are left alone, and so is a project without
-its own prettier. A prettier that another user could have put there is not run.
-One that runs longer than 5 s is stopped, with one event in the kit's log.
+its own prettier. A prettier that another user could have put there is not run,
+and one that runs longer than 5 s is stopped, each with one event in the kit's
+log.
 
 Formatting never blocks an edit: the hook prints nothing and always exits 0.
 Python and .NET are left to their own tooling (ruff/black and dotnet format
@@ -42,40 +43,46 @@ def edited_file(event: object) -> bytes | None:
     return path if os.path.isfile(path) else None
 
 
-def safe(path: bytes) -> bool:
-    """Whether only this user and root can have put `path` there."""
-    st = os.stat(path)
-    shared = stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IWOTH
-    return st.st_uid in (0, os.geteuid()) and not shared
+def untrusted(prettier: bytes) -> str:
+    """Why another user than this one and root could have put `prettier` there,
+    or "": who owns it, .bin, node_modules and the project folder, and whether
+    anyone can write to one of those folders."""
+    path = prettier
+    for _ in range(4):
+        st = os.stat(path)
+        if st.st_uid not in (0, os.geteuid()):
+            return f"another user owns {os.fsdecode(path)}"
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IWOTH:
+            return f"anyone can write to {os.fsdecode(path)}"
+        path = os.path.dirname(path)
+    return ""
 
 
 def prettier_for(path: bytes) -> bytes | None:
-    """node_modules/.bin/prettier beside the nearest package.json upward,
-    unless another user could have put it there, as below /tmp."""
+    """node_modules/.bin/prettier beside the nearest package.json upward."""
     folder = os.path.dirname(os.path.abspath(path))
     while not os.path.isfile(os.path.join(folder, b"package.json")):
         parent = os.path.dirname(folder)
         if parent == folder:
             return None
         folder = parent
-    modules = os.path.join(folder, b"node_modules")
-    programs = os.path.join(modules, b".bin")
-    prettier = os.path.join(programs, b"prettier")
-    if not (os.path.isfile(prettier) and os.access(prettier, os.X_OK)):
-        return None
-    return prettier if all(map(safe, (folder, modules, programs, prettier))) else None
+    prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
+    found = os.path.isfile(prettier) and os.access(prettier, os.X_OK)
+    return prettier if found else None
 
 
 def stop(signum: int, frame: object) -> None:
     raise SystemExit(0)  # runs main's cleanup, which stops prettier
 
 
-def log_timeout(event: dict) -> None:
+def warn(rule: str, reason: str, event: dict) -> None:
     sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+    # With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import kitlog
 
-    reason = f"prettier was stopped after {LIMIT} s; the file stays as written"
-    kitlog.log("post-edit-format", "warn", "format.timeout", reason, event)
+    reason += "; the file stays as written"
+    kitlog.log("post-edit-format", "warn", rule, reason, event)
 
 
 def main() -> None:
@@ -83,6 +90,10 @@ def main() -> None:
     path = edited_file(event)
     prettier = path and prettier_for(path)
     if not prettier:
+        return
+    why = untrusted(prettier)
+    if why:
+        warn("format.untrusted", f"prettier was not run: {why}", event)
         return
     # Its own process group, so a prettier behind a wrapper that does not
     # exec is stopped with all its children: at the limit, and when Claude
@@ -114,7 +125,7 @@ def main() -> None:
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
     if late:
-        log_timeout(event)
+        warn("format.timeout", f"prettier was stopped after {LIMIT} s", event)
 
 
 if __name__ == "__main__":

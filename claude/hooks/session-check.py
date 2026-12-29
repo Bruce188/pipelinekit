@@ -54,6 +54,9 @@ import sys
 import time
 from datetime import datetime, timezone
 
+# With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
 HOOK = "session-check"
 TIMEOUT = 4  # seconds; settings.json gives the hook 5
 WORK_UNTIL = 4.0  # seconds after the start by which the open-work count ends

@@ -5,6 +5,7 @@ prettier that hangs is stopped after 5 s.
 """
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -191,25 +192,44 @@ def test_a_prettier_that_cannot_start_stays_quiet(tmp_path, root, why):
     assert calls == [] and out == err == ""
 
 
+def refusal(tmp_path):
+    """The reason of the one event in the log, a format.untrusted warning."""
+    (event,) = (tmp_path / "state" / "events.jsonl").read_text().splitlines()
+    event = json.loads(event)
+    assert (event["hook"], event["kind"]) == ("post-edit-format", "warn")
+    assert event["rule"] == "format.untrusted"
+    return event["reason"]
+
+
+@pytest.mark.parametrize("mode", [0o1777, 0o777])
 @pytest.mark.parametrize("place", ["project", "node_modules", "node_modules/.bin"])
-def test_a_folder_anyone_can_write_to_runs_nothing(tmp_path, root, place):
+def test_a_folder_anyone_can_write_to_runs_nothing(
+    tmp_path, root, monkeypatch, place, mode
+):
     """Below /tmp, another user can plant a package.json and a prettier."""
     fake_prettier(root)
     src = source(root, "home/notes.json")
     assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
-    (root / place.replace("project", ".")).chmod(0o1777)
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    folder = root if place == "project" else root / place
+    folder.chmod(mode)
     calls, out, err, _ = run_hook(tmp_path, edit(src))
     assert len(calls) == 1 and out == err == ""
+    assert f"anyone can write to {folder};" in refusal(tmp_path)
 
 
 @pytest.mark.parametrize("place", ["project", "prettier"])
-def test_a_prettier_of_another_user_is_not_run(root, monkeypatch, place):
+def test_a_prettier_of_another_user_is_not_run(
+    tmp_path, root, monkeypatch, capfd, place
+):
     spec = importlib.util.spec_from_file_location("post_edit_format", HOOK)
     hook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook)
     prettier = os.fsencode(fake_prettier(root))
-    path = os.fsencode(source(root))
-    assert hook.prettier_for(path) == prettier
+    log = tmp_path / "format.log"
+    monkeypatch.setenv("FORMAT_LOG", str(log))
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    stdin = json.dumps(edit(source(root))).encode()
     theirs = prettier if place == "prettier" else os.fsencode(root)
     real = os.stat
 
@@ -220,7 +240,30 @@ def test_a_prettier_of_another_user_is_not_run(root, monkeypatch, place):
         return os.stat_result([*st[:4], os.geteuid() + 1, *st[5:]])
 
     monkeypatch.setattr(hook.os, "stat", stat)
-    assert hook.prettier_for(path) is None
+    monkeypatch.setattr(hook.sys, "path", list(sys.path))
+    monkeypatch.setattr(hook.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+    hook.main()
+    assert not log.exists() and capfd.readouterr() == ("", "")
+    assert f"another user owns {os.fsdecode(theirs)};" in refusal(tmp_path)
+
+
+def test_no_event_for_a_shared_project_without_prettier(tmp_path, root, monkeypatch):
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    src = source(root)
+    root.chmod(0o777)
+    assert run_hook(tmp_path, edit(src))[:3] == ([], "", "")
+    assert not (tmp_path / "state").exists()
+
+
+def test_the_event_is_logged_with_a_safe_path(tmp_path, root, monkeypatch):
+    """PYTHONSAFEPATH leaves the folder of the script out of sys.path."""
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    fake_prettier(root)
+    src = source(root)
+    root.chmod(0o777)
+    assert run_hook(tmp_path, edit(src))[:3] == ([], "", "")
+    assert "anyone can write to" in refusal(tmp_path)
 
 
 def test_a_failing_prettier_stays_quiet(tmp_path, root):
