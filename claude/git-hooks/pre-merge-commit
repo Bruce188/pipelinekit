@@ -53,7 +53,7 @@ scan() {
   if [ -n "$ver" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
     sub=protect
   fi
-  gitleaks "$sub" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
+  plain_scan "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
   [ "$rc" = 0 ] && return 0
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
@@ -89,9 +89,9 @@ size_check() {
   return 0
 }
 
+source "$(dirname "$(realpath "$0")")/pre-commit" || exit 1
 never_stage || exit 1
 scan || exit 1
 size_check || exit 1
-source "$(dirname "$(realpath "$0")")/pre-commit" || exit 1
 chain pre-merge-commit "$@" || exit $?
 exit 0
