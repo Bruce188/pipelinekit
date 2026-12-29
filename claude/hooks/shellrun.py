@@ -1,8 +1,9 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
-`bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
-the line writes to the stdin of a shell, what an alias stands for, and what git
-runs itself for `git rebase --exec`, `git bisect run` and `git submodule
-foreach`. It also reads the arguments of `git add` and `git update-index`.
+`bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`,
+the code the line writes to the stdin of a shell, what an alias stands for,
+and what git runs itself for `git rebase --exec`, `git bisect run`, `git
+submodule foreach`, `git difftool --extcmd` and the variables in GIT_RUNS. It
+also reads the arguments of `git add` and `git update-index`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -334,11 +335,44 @@ def rebase_execs(args: list[str]) -> list[str]:
     return out
 
 
+def difftool_commands(args: list[str]) -> list[str]:
+    """The commands git difftool -x/--extcmd runs. An option difftool does not
+    know is one of git diff, with the rest of its word."""
+    out: list[str] = []
+    i = 0
+    while i < len(args) and args[i] != "--":
+        a = args[i]
+        i += 1
+        key, eq, val = a.partition("=")
+        if a[:2] == "--":
+            kind = next((k for k in ("extcmd", "tool") if k.startswith(key[2:])), "")
+            takes = bool(kind) and not eq
+        else:
+            m = re.match(r"-[dgy]*([xt])", a)
+            kind = {"x": "extcmd", "t": "tool"}[m[1]] if m else ""
+            val = a[m.end() :] if m else ""
+            takes = bool(kind) and not val
+        if takes:
+            val, i = (args[i] if i < len(args) else ""), i + 1
+        if kind == "extcmd":
+            out.append(val)
+    return out
+
+
+# The environment variables whose value git runs as a command.
+GIT_RUNS = re.compile(
+    r"(GIT_|GIT_SEQUENCE_)?EDITOR|VISUAL|(GIT_)?PAGER|GIT_EXTERNAL_DIFF"
+    r"|GIT_SSH(_COMMAND)?|(GIT|SSH)_ASKPASS|GIT_PROXY_COMMAND"
+)
+
+
 def run_by_git(sub: str, args: list[str]) -> list[str]:
-    """The commands that git rebase --exec, git bisect run and git submodule
-    foreach run."""
+    """The commands that git rebase --exec, git bisect run, git submodule
+    foreach and git difftool --extcmd run."""
     if sub == "rebase":
         return rebase_execs(args)
+    if sub == "difftool":
+        return difftool_commands(args)
     if sub == "bisect":
         args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
         return [rejoin(args[1:])] if args[:1] == ["run"] else []

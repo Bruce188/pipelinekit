@@ -159,6 +159,33 @@ INDEX = [
     ('git update-index --assume-unchanged "$F"', "allow"),
 ]
 
+RUN_BY_GIT = [
+    (f"{name}='git push origin main' git log", PROTECTED)
+    for name in (
+        *("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL", "GIT_PAGER"),
+        *("PAGER", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS"),
+    )
+]
+RUN_BY_GIT += [
+    ("export VISUAL='git commit --no-verify'; git commit", NO_VERIFY),
+    ("GIT_PAGER='git push origin main'; export GIT_PAGER; git log", PROTECTED),
+    ("env PAGER='git push origin main' git log", PROTECTED),
+    ("GIT_EDITOR='sh -c \"git push origin main\"' git commit", PROTECTED),
+    ("GIT_EDITOR=$X git commit", UNREADABLE),
+    ("git difftool -x 'git push origin main'", PROTECTED),
+    ("git difftool -yx'git push origin main'", PROTECTED),
+    ("git difftool --extcmd='git push origin main' HEAD", PROTECTED),
+    ("git difftool -t vimdiff --ext 'git push origin main'", PROTECTED),
+    ("GIT_PAGER=cat git log -1", "allow"),
+    ("GIT_EDITOR=true git rebase --continue", "allow"),
+    ("GIT_SEQUENCE_EDITOR='sed -i s/pick/reword/' git rebase -i main", "allow"),
+    ('GIT_SSH_COMMAND="ssh -i $KEY" git fetch', "allow"),
+    ("GIT_ASKPASS= git fetch", "allow"),
+    ("export EDITOR=$(which vim)", "allow"),
+    ("git difftool -y -t vimdiff HEAD~1", "allow"),
+    ("git difftool -x 'diff -u' HEAD", "allow"),
+]
+
 TRAPS = [
     ("trap 'git push origin main' EXIT", PROTECTED),
     ("trap -- 'git commit -n -m x' EXIT INT", NO_VERIFY),
@@ -175,7 +202,14 @@ TRAPS = [
 
 @pytest.mark.parametrize(
     "cmd,want",
-    SHELL_ALIASES + GIT_ALIASES + NAMED + ARITHMETIC + PROGRAMS + INDEX + TRAPS,
+    SHELL_ALIASES
+    + GIT_ALIASES
+    + NAMED
+    + ARITHMETIC
+    + PROGRAMS
+    + INDEX
+    + RUN_BY_GIT
+    + TRAPS,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

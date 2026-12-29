@@ -77,6 +77,7 @@ from collections.abc import Iterator
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellrun import (  # noqa: E402
+    GIT_RUNS,
     IndexPaths,
     add_words,
     aliases_set,
@@ -581,7 +582,7 @@ def check_subcommand(
         check_commit(args, gcwd, ctx)
     elif sub == "update-index":
         check_update_index(args, gcwd, ctx)
-    elif sub in ("rebase", "bisect", "submodule"):
+    elif sub in ("rebase", "bisect", "submodule", "difftool"):
         for text in run_by_git(sub, args):
             with deeper(ctx, alias=False):
                 walk(pipelines(text), gcwd, ctx, text)
@@ -1097,7 +1098,10 @@ def check_shell_env(
     if name in SETTERS:
         assigned += [w for w in argv[1:] if ASSIGN.match(w)]
     for w in assigned:
-        ctx["vars"][var_name(w)] = w.partition("=")[2]
+        value = w.partition("=")[2]
+        ctx["vars"][var_name(w)] = value
+        if GIT_RUNS.fullmatch(var_name(w)):
+            check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]
     setters = names_changed(words, cmd)
     aliases = aliases_set(assigned, ctx["aliases"])
@@ -1153,6 +1157,16 @@ def check_shell_env(
             "git.config-environment",
         )
     return keyword
+
+
+def check_git_runs(value: str, cwd: str, ctx: dict, gitrun: bool) -> None:
+    """The value of a variable such as GIT_EDITOR, which git runs, is checked
+    as core.editor is. On a line without git, one it cannot read is left."""
+    try:
+        check_value(value, cwd, ctx)
+    except (Block, ParseError) as exc:
+        if gitrun or getattr(exc, "rule", "parse.unparsable") != "parse.unparsable":
+            raise
 
 
 def check_shell_alias(alias: str, text: str, cwd: str, ctx: dict) -> None:
