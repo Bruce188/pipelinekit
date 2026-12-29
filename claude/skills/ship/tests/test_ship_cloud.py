@@ -1098,3 +1098,17 @@ def test_cloud_without_ci(cloud, flags):
     cloud.ready(checks=[])
     cloud.merge(*flags)
     assert len(cloud.merges()) == 1
+
+
+def test_shallow_merge_names_repair(cloud):
+    cloud.ready()
+    source = (cloud.tmp / "origin.git").as_uri()
+    shallow = cloud.tmp / "shallow"
+    cloud.git(
+        "clone", "--depth=1", "--no-single-branch", "-b", BRANCH, source, str(shallow)
+    )
+    cloud.work = shallow
+    done = cloud.merge("--dry-run", code=1)
+    assert "git fetch --unshallow" in last_line(done)
+    cloud.git("fetch", "--unshallow")
+    assert cloud.git("merge-base", "origin/main", "HEAD")

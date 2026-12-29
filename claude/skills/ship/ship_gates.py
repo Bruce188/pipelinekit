@@ -592,6 +592,9 @@ def notes_rule(old, new, own=()):
     return False
 
 
+SHALLOW_REPAIR = "this clone is shallow. Run git fetch --unshallow"
+
+
 def changed_files(repo, base):
     """(files, error): old mode, new mode, old blob, new blob and path of each."""
     span = f"refs/remotes/{repo.remote}/{base}...HEAD"
@@ -599,6 +602,9 @@ def changed_files(repo, base):
         "diff", "--raw", "--no-abbrev", "--no-renames", "-z", span
     )
     if rc:
+        # A three-dot diff needs the common ancestor before the lock is read.
+        if repo.try_git("rev-parse", "--is-shallow-repository")[:2] == (0, "true"):
+            return [], SHALLOW_REPAIR
         return [], said(err or out, rc)
     parts = [part for part in out.split("\0") if part]
     files = []

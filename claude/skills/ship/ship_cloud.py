@@ -23,7 +23,7 @@ import uuid
 from urllib.parse import quote
 
 from ship_base import *
-from ship_gates import sort_checks
+from ship_gates import SHALLOW_REPAIR, sort_checks
 from ship_judged import clean
 from ship_rest import Failed, Rest, rollup, validate_pull
 from ship_rules import unmet
@@ -194,7 +194,7 @@ def on_base(repo, base, made, tip):
         return True
     status, shallow, _ = repo.try_git("rev-parse", "--is-shallow-repository")
     if not status and shallow == "true":
-        raise Failed("this clone is shallow. Run git fetch --unshallow")
+        raise Failed(SHALLOW_REPAIR)
     if status or shallow != "false":
         raise Failed(f"cannot verify the history of {base}")
     if rc == 1:
