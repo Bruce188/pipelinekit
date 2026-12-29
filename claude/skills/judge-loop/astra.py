@@ -377,6 +377,13 @@ def closed(wt: str) -> str:
     )
 
 
+def scan_warning(pin: dict) -> str:
+    warning = show_paths(sorted(pin["incomplete"]), "; ")
+    if "could not open directory" in warning:
+        warning += "; restore folder access (chmod u+rwx) and run status"
+    return warning
+
+
 def leftover(start: str) -> str | None:
     """A run in this worktree that was killed before its checks, or whose
     checks left something active: check it against what it saw before Codex
@@ -394,7 +401,7 @@ def leftover(start: str) -> str | None:
         line, rest, lines, _ = secure(path, m, "a stopped run", pin)
         scan_notes(pin)
         if pin.get("incomplete"):
-            warnings = show_paths(sorted(pin["incomplete"]), "; ")
+            warnings = scan_warning(pin)
             if line:
                 lines.append(warnings)
             line = line or (
@@ -701,7 +708,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             "shows; read them before the project's checks run them: " + show_paths(odd)
         )
     if pin.get("incomplete"):
-        warning = show_paths(sorted(pin["incomplete"]), "; ")
+        warning = scan_warning(pin)
         lines.append(f"astra: incomplete worktree scan: {warning}")
     for ln in lines:
         emit(ln)
