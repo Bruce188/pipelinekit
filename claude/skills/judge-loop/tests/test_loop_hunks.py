@@ -1137,11 +1137,12 @@ def expected_changes(pair, raw):
         and all(side.count((name, rows)) == 1 for side in pieces)
         and all(sum(n == name for n, _ in files[path]) == 1 for files in pair)
     }
-    result = {}
+    result, edits = {}, {}
     for row in raw.splitlines():
         if row.startswith("diff --git "):
             path = row.split("/")[-1]
             result[path] = []
+            edits[path] = []
             owners = [
                 [name for name, rows in side[path] for _ in rows] for side in pair
             ]
@@ -1152,9 +1153,35 @@ def expected_changes(pair, raw):
             ]
         elif not row.startswith(("--- ", "+++ ", "index ")):
             for side, sign in enumerate("-+"):
-                if row[0] == sign and (path, owners[side][coords[side]]) not in omit:
+                if row[0] == sign:
                     result[path].append(row)
+                    if (path, owners[side][coords[side]]) not in omit:
+                        edits[path].append((coords[0], row))
                 coords[side] += row[0] in (" ", sign)
+    # Git can align shared lines across functions. Replay visible edits and
+    # require every generated piece to survive intact, in an allowed order.
+    for path in changed_files:
+        if len(edits[path]) == len(result[path]):
+            continue
+        shown = [line for _, rows in pair[0][path] for line in rows]
+        for pos, row in reversed(edits[path]):
+            if row.startswith("-"):
+                del shown[pos]
+            else:
+                shown.insert(pos, row[1:])
+        expected = []
+        for name, rows in pair[1][path]:
+            if (path, name) in omit:
+                if rows[0] in shown:
+                    pos = shown.index(rows[0])
+                    if shown[pos : pos + len(rows)] == rows:
+                        del shown[pos : pos + len(rows)]
+                        continue
+                break
+            expected.extend(rows)
+        else:
+            if shown == expected:
+                result[path] = [row for _, row in edits[path]]
     return result
 
 

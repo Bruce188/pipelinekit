@@ -235,6 +235,56 @@ def padding(a, b, x, y, step):
     return count
 
 
+def judge_file(hunks, old, new):
+    """Apply visible changes, retaining the original line endings from both blobs."""
+    lines = []
+    cursor = 1
+    for hunk in hunks:
+        lines.extend(old.lines[cursor : hunk.old])
+        cursor, added = hunk.old, hunk.new
+        for row, moved in zip(hunk.lines, hunk.moved, strict=True):
+            if row.startswith(b"+"):
+                if not moved:
+                    lines.append(new.lines[added])
+                added += 1
+            elif row.startswith((b" ", b"-")):
+                if moved or row.startswith(b" "):
+                    lines.append(old.lines[cursor])
+                cursor += 1
+                added += row.startswith(b" ")
+    return b"".join(lines + old.lines[cursor:])
+
+
+def normalized(blob, hidden):
+    """Move eligible hidden definitions to the end of their own scopes."""
+    tree = ast.parse(blob)
+    eligible = {
+        name: lo
+        for name, lo, _, signature in python_definitions(tree)
+        if signature is not None
+    }
+    if not hidden <= eligible.keys():
+        raise ValueError("ineligible hidden definition")
+    starts = {eligible[name] for name in hidden}
+
+    def order(node):
+        return node.name if isinstance(node, FUNCTION) and node.lineno in starts else ""
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef)):
+            node.body.sort(key=order)
+    return ast.dump(tree)
+
+
+def same_program(shown, actual, hidden):
+    try:
+        return shown.startswith(b"#!") == actual.startswith(b"#!") and normalized(
+            shown, hidden
+        ) == normalized(actual, hidden)
+    except (SyntaxError, ValueError, UnicodeError):
+        return False
+
+
 def mark_moved(files, blobs):
     """Match unique qualified names, exact bytes, syntax and future imports."""
     sources = {}
@@ -251,7 +301,8 @@ def mark_moved(files, blobs):
                 groups[key][side].append(((i, lo, hi), signature))
 
     moves = []
-    for left, right in groups.values():
+    hidden = defaultdict(set)
+    for (name, _), (left, right) in groups.items():
         if len(left) != 1 or len(right) != 1:
             continue
         (old, a_signature), (new, b_signature) = left[0], right[0]
@@ -271,12 +322,22 @@ def mark_moved(files, blobs):
         for src, span in spans:
             for n in span:
                 src.mark(n)
+        hidden[old[0]].add(name)
         (a, old), (b, new) = spans
 
         before = padding(a, b, old.start - 1, new.start - 1, -1)
         after = padding(a, b, old.stop, new.stop, 1)
         moves.append(tuple((i, lo - before, hi + after) for i, lo, hi in move))
-    return moves
+
+    rejected = set()
+    for i, names in hidden.items():
+        hunks = files[i][1]
+        shown = judge_file(hunks, sources[i, 0], sources[i, 1])
+        if not same_program(shown, blobs[i][1][1], names):
+            rejected.add(i)
+            for hunk in hunks:
+                hunk.moved = [False] * len(hunk.lines)
+    return [move for move in moves if move[0][0] not in rejected]
 
 
 def location(blobs, side, place):

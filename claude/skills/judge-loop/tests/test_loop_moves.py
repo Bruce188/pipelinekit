@@ -3,6 +3,7 @@
 import ast
 import difflib
 import random
+import re
 import textwrap
 import types
 
@@ -260,3 +261,125 @@ def test_execution_oracle():
         hidden,
         different,
     )
+
+
+SHORT = "def load(): pass\n"
+CONSTANTS = "b = 2\nc = 3\nd = 4\n"
+MORE = CONSTANTS + "k = 5\nm = 6\n"
+JOINS = ["def g(): pass;", "if x: a = 1;", "class C: a = 1;", "x = y,"]
+F1 = "def f1():\n    v = 10\n    v = 11\n    return v\n"
+F0 = "def f0():\n    v = 0\n    v = 1\n    return v\n"
+DECORATED = "@register\ndef f2():\n    return v\n"
+GROUP = "class C:\n    x = 0\n    x = 1\n    x = 2\n"
+HEADERS = ["# coding: latin-1\n", "#!/usr/bin/python3\n"]
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        *(swap("\n" + SHORT, CONSTANTS, start + " \\\n") for start in JOINS),
+        swap("\ndef load():\n" + "    pass\n" * 13, MORE * 4, JOINS[0] + " \\\n"),
+        (
+            {"a.py": F1 + DECORATED + F0 + GROUP},
+            {"a.py": DECORATED + F1 + GROUP + F0},
+        ),
+        *(swap(SHORT, header + "label = 'é'\n") for header in HEADERS),
+        ({"a.py": SHORT + MORE}, {"a.py": MORE + "load()\n" + SHORT}),
+    ],
+)
+def test_misleading_patch_stays_whole(tmp_path, old, new):
+    text, kept, total = unmoved(tmp_path, old, new)
+    assert kept == total > 0
+    assert "Moved unchanged" not in text
+
+
+def test_rejected_moves_are_local(tmp_path):
+    old = {"a.py": SHORT + MORE, "b.py": SAVE + MORE}
+    new = {
+        "a.py": MORE + "load()\n" + SHORT,
+        "b.py": MORE + SAVE,
+    }
+    text, kept, total = unmoved(tmp_path, old, new)
+    assert (kept, total) == (3, 5)
+    assert text.count("Moved unchanged") == 1
+    assert "b.py:1-1 -> b.py:6-6" in text
+    assert changed(text) == ["-def load(): pass", "+load()", "+def load(): pass"]
+
+
+def apply_shown(old, patch):
+    """Apply the rendered hunks using only their old coordinates and context."""
+    lines = old.splitlines(keepends=True)
+    result = []
+    cursor = 0
+    for row in patch.splitlines(keepends=True):
+        if row.startswith("@@"):
+            first, count = map(int, re.match(r"@@ -(\d+),(\d+)", row).groups())
+            start = first - bool(count)
+            assert cursor <= start
+            result.extend(lines[cursor:start])
+            cursor = start
+        elif row.startswith((" ", "-", "+")) and not row.startswith(("--- ", "+++ ")):
+            if row[0] != "+":
+                assert lines[cursor] == row[1:]
+                cursor += 1
+            if row[0] != "-":
+                result.append(row[1:])
+    return "".join(result + lines[cursor:]).encode()
+
+
+def patch_case(rng):
+    prefix = rng.choice([""] * 5 + [*HEADERS, *(start + " \\\n" for start in JOINS)])
+    fixed = [
+        "k = 5\nm = 6\nn = 7\n",
+        "label = 'é'\n",
+        *rng.sample(
+            [GROUP, DECORATED, "load()\n", "log.append(tuple(globals()))\n", "pass\n"],
+            rng.randrange(4),
+        ),
+    ]
+    rng.shuffle(fixed)
+    moving = rng.sample([SHORT, F0, F1], rng.randint(1, 2))
+    if prefix in HEADERS:
+        fixed.insert(0, prefix)
+        prefix = ""
+    if prefix:
+        moving[0] = "\n" + moving[0]
+        fixed.insert(0, CONSTANTS)
+    old = fixed.copy()
+    new = fixed.copy()
+    for i, fn in enumerate(moving):
+        if i == 0:
+            a, b = 0, rng.randint(1, len(old))
+        else:
+            a, b = rng.sample(range(1, len(old) + 1), 2)
+        old.insert(a, fn)
+        new.insert(b, fn)
+    if rng.randrange(2):
+        new.insert(
+            rng.randint(1, len(new)),
+            rng.choice(["load()\n", "q = 7\n", "@register\ndef added(): pass\n"]),
+        )
+    return prefix + "".join(old), prefix + "".join(new)
+
+
+def test_judges_file_oracle():
+    rng = random.Random(27310)
+    hidden = different = 0
+    for _ in range(2500):
+        old, new = patch_case(rng)
+        a, b = old.splitlines(), new.splitlines()
+        raw = (
+            "diff --git a/a b/a\n"
+            + "\n".join(difflib.unified_diff(a, b, "a", "a", n=5, lineterm=""))
+            + "\n"
+        )
+        patch, _ = synthetic(raw, {"a": a}, {"a": b})
+        if "Moved unchanged" in patch:
+            hidden += 1
+            shown = apply_shown(old, patch)
+            actual = new.encode()
+            different += (execute(shown), shown.startswith(b"#!")) != (
+                execute(actual),
+                actual.startswith(b"#!"),
+            )
+    assert hidden >= 200 and different == 0, (hidden, different)
