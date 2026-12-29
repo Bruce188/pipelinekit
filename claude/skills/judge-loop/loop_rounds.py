@@ -714,7 +714,7 @@ def cmd_save(args):
         )
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
-    after = save_next(loop, st)
+    after = "loop.py brief" if moved else save_next(loop, st)
     given = later = ""
     if result.get("given", result["overall"]) != result["overall"]:
         given = f"given {score_text(result['given'])}; "

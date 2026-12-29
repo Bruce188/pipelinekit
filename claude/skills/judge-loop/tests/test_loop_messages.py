@@ -9,6 +9,7 @@ import pytest
 from loop_fixtures import BRANCH, HERE, item, nine, result
 from test_loop_issues import fake_gh, later_entry, pr, pushed_with_pr
 from test_loop_owner import LINE, nit, stopped
+from test_loop_stack import ROLE, start_stack
 
 REL = "docs/loops/feat-1-x/build"
 WAITS = "Waits for the owner: [general I1] (money): problem I1"
@@ -100,6 +101,34 @@ def test_save_warns_and_round_names_a_branch_that_moved(sb):
         f"Refused: {BRANCH} moved after the judges were briefed. "
         "Next: loop.py brief, then judge again."
     )
+
+
+@pytest.mark.parametrize("stack", [False, True])
+def test_follow_save_commands_after_a_commit(sb, stack):
+    if stack:
+        start_stack(sb)
+    else:
+        sb.start_build()
+    role = ROLE if stack else "general"
+    assert sb.run("brief").code == 0
+    sb.change("app.py", 4, tag="later")
+    run = sb.save(role, 10)
+    assert run.code == 0, run
+
+    def follow(saved):
+        steps = saved.last.split("Next: ")[1].rstrip(".").split(", then ")
+        for step in steps:
+            script, *args = step.split()
+            assert script == "loop.py"
+            if args[0] == "save":
+                sb.answer(args[1], result(10))
+            run = sb.run(*args)
+            assert run.code == 0, run
+        return steps
+
+    assert follow(run) == ["loop.py brief"]
+    assert follow(sb.save(role, 10))[-1] == "loop.py round"
+    assert sb.rounds() == 1
 
 
 def test_save_does_not_warn_when_nothing_moved(sb):
