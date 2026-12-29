@@ -39,7 +39,10 @@
   open pull request as merged (`pre-push.pr-merged-by-push`;
   `ALLOW_PR_MERGE_PUSH=1` overrides) and says so when it cannot check.
 - The global `pre-merge-commit` hook also runs the gitleaks secret scan
-  (`[pre-commit.secret]`) on a merge git makes without conflicts.
+  (`[pre-commit.secret]`) on a merge git makes without conflicts. A merge scan
+  reads incoming commits that are on no remote too, with the gitleaks files of
+  `HEAD` or an `origin` base. With Git 2.43 or later, `.gitattributes` hides no
+  text from any scan.
   `PIPELINEKIT_ALLOW_SECRET=1` no longer skips the scan: it lets a finding or
   a failed scan through and is logged only then.
 - `pre-commit` and `pre-merge-commit` refuse a commit that adds or changes a
@@ -169,7 +172,9 @@
   alias as its command) and refuses what it cannot see through
   (`[git.config-indirect]`), `HOME` or `GIT_CONFIG_*` set for git
   (`[git.config-environment]`), `git commit-tree` and `fast-import`
-  (`[git.hookless-commit]`) and a NUL in a command. Shell reading is in
+  (`[git.hookless-commit]`) and a NUL in a command. A command name, or an
+  argument of `commit`, `push`, `merge` and the like, known only at run time is
+  refused: write the branch name out. Shell reading is in
   `shellwords.py`, the wait check in `waitloop.py`.
 - Event log: a log or state folder with a wider mode is made private, a `~`
   in `PIPELINEKIT_STATE_DIR` or `XDG_STATE_HOME` is expanded, and a log that

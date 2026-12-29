@@ -618,7 +618,8 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#guard-hooks-and-permissions">Guard hooks and permissions</a></li>
-      <li class="lvl-3"><a href="#what-bash-guard-py-does-not-see">What bash-guard.py does not see</a></li>
+      <li class="lvl-3"><a href="#what-bash-guard-py-checks">What bash-guard.py checks</a></li>
+      <li class="lvl-3"><a href="#what-it-does-not-see">What it does not see</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
       <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
@@ -689,9 +690,8 @@ footer {
 <li><code>.env.example</code>, <code>.env.sample</code> and <code>.env.template</code> are carved out with <code>!</code> rules. Outside the current directory only an exact <code>.env</code> is denied.</li>
 </ul>
 </details>
-<h3 id="what-bash-guard-py-does-not-see">What bash-guard.py does not see</h3>
-<p><code>bash-guard.py</code> stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses.</p>
-<p>It reads the command line, not what the programs on it do. On that line it also checks:</p>
+<h3 id="what-bash-guard-py-checks">What bash-guard.py checks</h3>
+<p><code>bash-guard.py</code> reads the command line, not what the programs on it do. On that line it also checks:</p>
 <ul>
 <li>the text of <code>bash -c</code>, <code>rbash -c</code>, <code>eval</code> and <code>trap</code>, and the code the line writes to a shell's stdin (a here-document, a here-string, <code>echo</code> or <code>printf</code> piped into it)</li>
 <li>a shell alias (<code>alias</code> or <code>BASH_ALIASES[name]=</code>) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, <code>-C</code>, <code>--git-dir</code> and <code>GIT_DIR</code> to look up git aliases. When the repository is unknown, it accepts git commands, installed <code>git-&lt;name&gt;</code> programs and aliases it can resolve and check</li>
@@ -701,11 +701,44 @@ footer {
 <li>the commands git takes from its config (including <code>--config-env</code>) or from <code>GIT_EDITOR</code>, <code>GIT_SEQUENCE_EDITOR</code>, <code>EDITOR</code>, <code>VISUAL</code>, <code>GIT_PAGER</code>, <code>PAGER</code>, <code>GIT_EXTERNAL_DIFF</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code> and <code>GIT_ASKPASS</code></li>
 <li>a program of git's exec path, such as <code>/usr/lib/git-core/git-push</code>, as the git command it is</li>
 </ul>
-<p>It does not see:</p>
+<p>A part of a command that decides what git does must be written out. A command name, a git subcommand, the name of a git setting, the text of a shell alias, a path to stage and an argument of a git command that runs hooks or pushes are refused when only the shell, <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> fills them in at run time:</p>
+<table>
+<thead>
+<tr>
+<th>Refused</th>
+<th>Accepted</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>git push origin $(git branch --show-current)</code></td>
+<td><code>git push origin feat/x</code></td>
+</tr>
+<tr>
+<td><code>git commit $X</code></td>
+<td><code>git commit -m "$M"</code></td>
+</tr>
+<tr>
+<td><code>git commit -m "$@"</code></td>
+<td><code>git commit -m "$1"</code></td>
+</tr>
+<tr>
+<td><code>git ls-files -o \| xargs git add</code></td>
+<td><code>git add src/app.ts</code></td>
+</tr>
+<tr>
+<td><code>$GIT status</code></td>
+<td><code>git status</code></td>
+</tr>
+</tbody>
+</table>
+<p>The value of an option such as <code>-m</code> may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. <code>"$@"</code> and <code>"${A[@]}"</code> can be more words, so the guard checks a list set on the same line and refuses any other.</p>
+<h3 id="what-it-does-not-see">What it does not see</h3>
+<p><code>bash-guard.py</code> stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses. It does not see:</p>
 <ul>
 <li>the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>)</li>
 <li>code for another interpreter (<code>python3 -c</code>, <code>node -e</code>)</li>
-<li>a value made at run time, except as a command name, a git subcommand, a path of <code>git add</code> or <code>git update-index --add</code>, or an argument of a git command that runs hooks or pushes. Those are refused unless the value is a single word for an option such as <code>-m</code>. Even quoted, <code>"$@"</code> and <code>"${A[@]}"</code> can supply more words. The guard checks lists set on the line and refuses lists it cannot resolve. The guard still needs to see commands, remote destinations and pathspec files</li>
+<li>a value made at run time anywhere else, such as <code>git log "$B"</code></li>
 <li>the contents of an unquoted <code>$M</code> after <code>-m</code> when the command line does not set <code>M</code>. For a value assigned on the line, including by a <code>for</code> list or <code>read</code> with a here-string, the guard checks the words that splitting on <code>IFS</code> and wildcard expansion can add. Quote <code>"$M"</code> to pass one message</li>
 <li>text that another program runs: <code>busybox sh -c</code>, <code>ssh HOST CMD</code>, <code>npx -c</code>, <code>tmux</code>, <code>at</code>, <code>make</code></li>
 <li>the callbacks of <code>mapfile -C</code> and <code>complete -C</code></li>
@@ -774,7 +807,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character or an unpaired surrogate or nests more than 100 levels deep, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after <code>-m</code>) that is only known at run time, also one that <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> adds, or a shell alias set in a way that does not show its text</td>
+<td>The command could not be parsed (unbalanced quotes, a NUL character, an unpaired surrogate, more than 100 levels of nesting), or it leaves open until run time <a href="#what-bash-guard-py-checks">what the guard must read</a></td>
 </tr>
 <tr>
 <td><code>git.no-verify</code></td>
@@ -792,13 +825,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-hookspath</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Changing <code>core.hooksPath</code>, also through a <code>GIT_CONFIG_*</code> variable</td>
+<td>Changing <code>core.hooksPath</code>, also through a <code>GIT_CONFIG_*</code> variable or by removing the <code>core</code> section</td>
 </tr>
 <tr>
 <td><code>git.config-global</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A write with <code>git config --global</code> or <code>--system</code></td>
+<td>A write with <code>git config --global</code> or <code>--system</code>, or with <code>--file</code> to the global or system config or to a file known only at run time</td>
 </tr>
 <tr>
 <td><code>git.config-environment</code></td>
@@ -810,7 +843,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-indirect</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
+<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, <code>git clone</code> or <code>git init</code> with <code>--template</code>, aliases nested too deeply</td>
 </tr>
 <tr>
 <td><code>git.override-variable</code></td>
@@ -822,13 +855,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.remote-change</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git remote add</code> or <code>git remote set-url</code></td>
+<td><code>git remote add</code> or <code>git remote set-url</code>, or a <code>git config</code> write to <code>remote.&lt;name&gt;.url</code> or <code>pushurl</code>, or to <code>url.&lt;x&gt;.insteadOf</code> or <code>pushInsteadOf</code></td>
 </tr>
 <tr>
 <td><code>git.push-remote</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A push to a remote other than <code>origin</code>, or one that a <code>-c</code> or <code>--config-env</code> setting (<code>remote.origin.pushurl</code>, <code>url.&lt;x&gt;.insteadOf</code>, <code>remote.pushDefault</code>, ...) sends elsewhere; <code>git send-pack</code> and <code>git http-push</code>, which skip the <code>pre-push</code> hook</td>
+<td>A push to a remote other than <code>origin</code>, or one that a <code>-c</code> or <code>--config-env</code> setting (<code>remote.origin.pushurl</code>, <code>url.&lt;x&gt;.insteadOf</code>, <code>remote.pushDefault</code>, ...) sends elsewhere; a <code>git config</code> write to <code>remote.&lt;name&gt;.push</code>, <code>remote.pushDefault</code> or <code>branch.&lt;name&gt;.pushRemote</code>; <code>git send-pack</code> and <code>git http-push</code>, which skip the <code>pre-push</code> hook</td>
 </tr>
 <tr>
 <td><code>git.push-protected</code></td>
@@ -840,7 +873,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-all</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code></td>
+<td><code>git push --all</code>, <code>--mirror</code> or <code>--branches</code>, or a refspec with a wildcard or a bare <code>:</code>; a <code>git config</code> write that makes a plain push do the same or reach <code>main</code> (<code>push.default matching</code>, <code>remote.&lt;name&gt;.mirror</code>, <code>remote.&lt;name&gt;.push</code>)</td>
 </tr>
 <tr>
 <td><code>git.hookless-commit</code></td>
@@ -870,7 +903,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.add-expansion</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A path of <code>git add</code>, <code>git update-index --add</code> or <code>--cacheinfo</code> with <code>$</code> or a backtick in it</td>
+<td>A path of <code>git add</code>, <code>git update-index --add</code> or <code>--cacheinfo</code> with <code>$</code> or a backtick in it, or one that <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> fills in</td>
 </tr>
 <tr>
 <td><code>git.pathspec-file</code></td>
@@ -946,9 +979,9 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 </tr>
 <tr>
 <td><code>internal.crash</code></td>
-<td><code>bash-guard</code>, <code>block-bare-repo-markers</code></td>
+<td><code>bash-guard</code>, <code>block-bare-repo-markers</code>, <code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>error</td>
-<td>The hook itself failed, so the command was not checked</td>
+<td>The hook itself failed, or <code>bash-guard.py</code> could not load one of its files, so the command was not checked. A git hook then warns and lets the commit through</td>
 </tr>
 <tr>
 <td><code>session-check.timeout</code></td>

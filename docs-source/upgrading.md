@@ -197,7 +197,11 @@ data files, and the project and designer files an IDE writes. `git merge`
 runs the same check through the new global `pre-merge-commit` hook before it
 records a merge it made without conflicts. That hook also runs the `gitleaks`
 secret scan of `pre-commit`, so a merge that brings in a secret is now refused
-with `[pre-commit.secret]`. Git runs neither hook for
+with `[pre-commit.secret]`. On a merge the scan also reads the incoming commits
+that are on no remote, and takes `.gitleaks.toml` and `.gitleaksignore` from
+`HEAD`, or from the merge when they are the same as on a base branch on
+`origin`. In every commit, a repository's `.gitattributes` no longer hides text
+from the scan (Git 2.43 and later). Git runs neither hook for
 `git rebase`, `git cherry-pick`, `git revert`, `git am` or `git stash`, so
 what those commands record is not checked.
 
@@ -243,6 +247,23 @@ the update can fail them once:
 A `Release files:` value now reads the way `.gitignore` reads a pattern: `*`
 no longer crosses `/`, so `deploy/*.yml` covers `deploy/app.yml` but not
 `deploy/eu/app.yml`. Write `deploy/**/*.yml` for every level.
+
+## Stricter command checks
+
+`bash-guard.py` now refuses some commands it used to let through, because it
+cannot see what git would run or which config git would read:
+
+| Before | Rule id | Now |
+|--------|---------|-----|
+| `git push origin $(git branch --show-current)` | `parse.unparsable` | `git push origin feat/x` |
+| `sudo git pull` | `git.config-environment` | `git pull` |
+| `HOME=/tmp/h git status` | `git.config-environment` | `git status` |
+| `git config alias.up '!git fetch && git status'` | `git.config-indirect` | `git fetch && git status` |
+
+The first one holds for every command name, and for every argument of `commit`,
+`push`, `merge` and the like, that is known only at run time. The message
+after `-m` may still come from a variable.
+[Hooks and rule ids](hooks.html#what-bash-guard-py-checks) has more examples.
 
 ## Never-stage list in pre-commit
 

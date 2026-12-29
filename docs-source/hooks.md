@@ -31,11 +31,9 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 
 </details>
 
-### What bash-guard.py does not see
+### What bash-guard.py checks
 
-`bash-guard.py` stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses.
-
-It reads the command line, not what the programs on it do. On that line it also checks:
+`bash-guard.py` reads the command line, not what the programs on it do. On that line it also checks:
 
 - the text of `bash -c`, `rbash -c`, `eval` and `trap`, and the code the line writes to a shell's stdin (a here-document, a here-string, `echo` or `printf` piped into it)
 - a shell alias (`alias` or `BASH_ALIASES[name]=`) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word. The guard follows directory changes, `-C`, `--git-dir` and `GIT_DIR` to look up git aliases. When the repository is unknown, it accepts git commands, installed `git-<name>` programs and aliases it can resolve and check
@@ -45,11 +43,25 @@ It reads the command line, not what the programs on it do. On that line it also 
 - the commands git takes from its config (including `--config-env`) or from `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `EDITOR`, `VISUAL`, `GIT_PAGER`, `PAGER`, `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH` and `GIT_ASKPASS`
 - a program of git's exec path, such as `/usr/lib/git-core/git-push`, as the git command it is
 
-It does not see:
+A part of a command that decides what git does must be written out. A command name, a git subcommand, the name of a git setting, the text of a shell alias, a path to stage and an argument of a git command that runs hooks or pushes are refused when only the shell, `xargs`, `find -exec` or `parallel` fills them in at run time:
+
+| Refused | Accepted |
+|---------|----------|
+| `git push origin $(git branch --show-current)` | `git push origin feat/x` |
+| `git commit $X` | `git commit -m "$M"` |
+| `git commit -m "$@"` | `git commit -m "$1"` |
+| `git ls-files -o \| xargs git add` | `git add src/app.ts` |
+| `$GIT status` | `git status` |
+
+The value of an option such as `-m` may come from a variable, when it is one word: put it in quotes. That does not go for a value that names a command, a remote or a pathspec file. `"$@"` and `"${A[@]}"` can be more words, so the guard checks a list set on the same line and refuses any other.
+
+### What it does not see
+
+`bash-guard.py` stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses. It does not see:
 
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`)
-- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes. Those are refused unless the value is a single word for an option such as `-m`. Even quoted, `"$@"` and `"${A[@]}"` can supply more words. The guard checks lists set on the line and refuses lists it cannot resolve. The guard still needs to see commands, remote destinations and pathspec files
+- a value made at run time anywhere else, such as `git log "$B"`
 - the contents of an unquoted `$M` after `-m` when the command line does not set `M`. For a value assigned on the line, including by a `for` list or `read` with a here-string, the guard checks the words that splitting on `IFS` and wildcard expansion can add. Quote `"$M"` to pass one message
 - text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
 - the callbacks of `mapfile -C` and `complete -C`
@@ -103,23 +115,23 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character or an unpaired surrogate or nests more than 100 levels deep, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text |
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed (unbalanced quotes, a NUL character, an unpaired surrogate, more than 100 levels of nesting), or it leaves open until run time [what the guard must read](#what-bash-guard-py-checks) |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
-| `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
-| `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system` |
+| `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable or by removing the `core` section |
+| `git.config-global` | `bash-guard` | block | A write with `git config --global` or `--system`, or with `--file` to the global or system config or to a file known only at run time |
 | `git.config-environment` | `bash-guard` | block | `HOME`, `XDG_CONFIG_HOME` or a `GIT_CONFIG_*` variable set or changed in a command that runs git, or git run under `env -i`, `exec -c`, `sudo` or `su`: git would read another config |
-| `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, aliases nested too deeply |
+| `git.config-indirect` | `bash-guard` | block | What git would run cannot be seen: an alias that runs a shell command (`!`) or is read from a variable, an `include` setting, `git config --edit` or `--rename-section`, `git clone` or `git init` with `--template`, aliases nested too deeply |
 | `git.override-variable` | `bash-guard` | block | Setting a human-only override of the git hooks (`ALLOW_MAIN_PUSH`, `ALLOW_PR_MERGE_PUSH` or `PIPELINEKIT_ALLOW_SECRET`), also through a builtin, arithmetic or `${NAME:=...}`, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as `ALLOW_MAIN_` |
-| `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url` |
-| `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin`, or one that a `-c` or `--config-env` setting (`remote.origin.pushurl`, `url.<x>.insteadOf`, `remote.pushDefault`, ...) sends elsewhere; `git send-pack` and `git http-push`, which skip the `pre-push` hook |
+| `git.remote-change` | `bash-guard` | block | `git remote add` or `git remote set-url`, or a `git config` write to `remote.<name>.url` or `pushurl`, or to `url.<x>.insteadOf` or `pushInsteadOf` |
+| `git.push-remote` | `bash-guard` | block | A push to a remote other than `origin`, or one that a `-c` or `--config-env` setting (`remote.origin.pushurl`, `url.<x>.insteadOf`, `remote.pushDefault`, ...) sends elsewhere; a `git config` write to `remote.<name>.push`, `remote.pushDefault` or `branch.<name>.pushRemote`; `git send-pack` and `git http-push`, which skip the `pre-push` hook |
 | `git.push-protected` | `bash-guard` | block | A direct push to `main` or `master`, or one that deletes it (`:main`, `--delete main`) |
-| `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:` |
+| `git.push-all` | `bash-guard` | block | `git push --all`, `--mirror` or `--branches`, or a refspec with a wildcard or a bare `:`; a `git config` write that makes a plain push do the same or reach `main` (`push.default matching`, `remote.<name>.mirror`, `remote.<name>.push`) |
 | `git.hookless-commit` | `bash-guard` | block | `git commit-tree` or `git fast-import`, which make commits without the git hooks |
 | `git.never-stage` | `bash-guard` | block | Staging a path on the never-stage list, also through `git commit -a`, `git commit <path>` or `git update-index` |
 | `git.never-stage-missing` | `bash-guard` | block | The never-stage list is missing or is not a regular file (a named pipe, for example), so nothing is staged |
 | `git.bulk-staging` | `bash-guard` | block | `git add -A`, `git add .`, `git commit -a` and other bulk staging |
-| `git.add-expansion` | `bash-guard` | block | A path of `git add`, `git update-index --add` or `--cacheinfo` with `$` or a backtick in it |
+| `git.add-expansion` | `bash-guard` | block | A path of `git add`, `git update-index --add` or `--cacheinfo` with `$` or a backtick in it, or one that `xargs`, `find -exec` or `parallel` fills in |
 | `git.pathspec-file` | `bash-guard` | block | `--pathspec-from-file` on `git add` or `git commit`, and `git update-index --stdin` or `--index-info` |
 | `docker.mount-sensitive` | `bash-guard` | block | A mount of a sensitive host path such as `/etc` |
 | `docker.mount-variable` | `bash-guard` | block | A mount source with an unresolved variable |
@@ -132,7 +144,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `bare-repo.marker` | `block-bare-repo-markers` | block | A file that would complete a bare git repository |
 | `loop.report` | `block-bare-repo-markers` | block | A judge loop stop report written before the loop passes its checks or missing a follow-up issue number |
 | `input.invalid` | `bash-guard`, `block-bare-repo-markers` | error | The hook got input it could not read |
-| `internal.crash` | `bash-guard`, `block-bare-repo-markers` | error | The hook itself failed, so the command was not checked |
+| `internal.crash` | `bash-guard`, `block-bare-repo-markers`, `pre-commit`, `pre-merge-commit` | error | The hook itself failed, or `bash-guard.py` could not load one of its files, so the command was not checked. A git hook then warns and lets the commit through |
 | `session-check.timeout` | `session-check` | error | The session-start check took longer than 4 seconds and was dropped |
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing, gave no report or printed more than 1 MB; or the open-work count failed, or had no time left after the install check |
 | `session-check.late` | `session-check` | warn | The open-work count was cut short (out of time, too much to read, or more loop folders or ship records than it reads); its line said what it found and that more may wait |

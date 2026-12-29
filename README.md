@@ -49,7 +49,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | Hook | What it does |
 |------|--------------|
 | `commit-msg` | Conventional commits (`feat fix refactor docs test chore perf style build ci revert`, scopes, `!`). Rejects wip (outside `.claude/worktrees/`), AI attribution and emoji. Lets `Merge`, `Revert "`, `fixup!`/`squash!`/`amend!` through |
-| `pre-commit` | `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan. Refuses a commit that adds a hand-written file over 1,500 lines or 50,000 bytes or takes one past that; a file already over only warns. A project exempts paths in `.file-size-exempt`; see [File size limit](documentation/file-size.html) |
+| `pre-commit` | Refuses a commit that adds or changes a path on `config/never-stage.txt`. Then a `gitleaks` scan of staged changes. Warns and allows if gitleaks is missing. `PIPELINEKIT_ALLOW_SECRET=1` lets one commit through a finding or a failed scan. Refuses a commit that adds a hand-written file over 1,500 lines or 50,000 bytes or takes one past that; a file already over only warns. A project exempts paths in `.file-size-exempt`; see [File size limit](documentation/file-size.html) |
 | `pre-merge-commit` | Run by `git merge` before it records a merge it made without conflicts: the same never-stage list, `gitleaks` scan and file size limit as `pre-commit` |
 | `pre-push` | Refuses pushes to `main`/`master`. `ALLOW_MAIN_PUSH=1` overrides (humans only; bash-guard refuses it for Claude). On a GitHub remote, also refuses a push whose new tip holds the head of an open pull request into the pushed branch, which GitHub would close as merged; skipped, and says so, when `gh` is missing or fails, or the remote is an ssh alias that does not resolve to GitHub. `ALLOW_PR_MERGE_PUSH=1` overrides (humans only; bash-guard refuses it for Claude) |
 
@@ -58,8 +58,9 @@ A repo with its own local `core.hooksPath` (husky, pre-commit framework, or a ma
 Every refusal names its rule in square brackets, for example `[git.no-verify]`,
 and is recorded without the command text in
 `~/.local/state/pipelinekit/events.jsonl`. `/kit` lists what the hooks blocked,
-asked about or failed on in the last 7 days; `check.py --days N` looks back 1 to
-365 days, and `check.py --session ID` shows one Claude Code session.
+asked about or failed on in the last 7 days; `/kit --days N` looks back 1 to
+365 days, and `python3 ~/.claude/skills/kit/check.py --session ID` shows one
+Claude Code session.
 `PIPELINEKIT_LOG=0` switches the log off. Every rule id is in
 [Hooks and rule ids](documentation/hooks.html#rule-ids-and-the-event-log).
 
