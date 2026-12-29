@@ -246,15 +246,6 @@ def is_clean_answer(data, about):
     )
 
 
-def once(pairs):
-    """An object of an answer; one that gives a key twice cannot be read, since only
-    the last value would be seen."""
-    out = dict(pairs)
-    if len(out) < len(pairs):
-        raise ValueError("a key given twice")
-    return out
-
-
 def objects_in(text):
     """(start, end, value) of every JSON object that can be read in a text that is
     not one, outermost first; after MAX_TRIES the rest is left as text."""
@@ -327,6 +318,8 @@ def serious_of(raw, judge, about, prs, rel):
     schema 2 about correctness, security or money), and one item that points at the
     kept answer, rel, unless all the rest of it can be read as clean."""
     text = raw.decode("utf-8", "replace")
+    if not text.strip():
+        return []
     try:
         data = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
@@ -482,14 +475,23 @@ def hold_items(st, n, before):
                 hold(st, entry, held, before)
 
 
-def gather_now(loop):
-    """Before accept or abandon drops the pending round: its refused answers and
-    their serious items go into the saved state."""
+def gather_now(loop, *, save=True):
+    """Include pending refusals, even those gathered before the work changed."""
     st = loop.st
-    if gather(loop):
+    if not st["pending"]:
+        return
+    changed = gather(loop)
+    n = st["pending"]["round"]
+    if changed or any(
+        "key" not in item
+        for entry in st.get("refused", [])
+        if entry["round"] == n
+        for item in entry["items"]
+    ):
         before = {key for key, item in st["items"].items() if effective_open(item)}
-        hold_items(st, st["pending"]["round"], before)
-        loop.save()
+        hold_items(st, n, before)
+        if save:
+            loop.save()
 
 
 # Who is asked next --------------------------------------------------------------

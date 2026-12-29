@@ -11,6 +11,15 @@ from loop_start import *
 # The result rules -----------------------------------------------------------
 
 
+def once(pairs):
+    """An object of an answer; one that gives a key twice cannot be read, since only
+    the last value would be seen."""
+    out = dict(pairs)
+    if len(out) < len(pairs):
+        raise ValueError("a key given twice")
+    return out
+
+
 def _number(value, field):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise NoScore(field, NOT_A_NUMBER)
@@ -127,7 +136,7 @@ def check_result(
     except UnicodeDecodeError:
         raise NoScore("encoding", NOT_UTF8) from None
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         raise NoScore("json", NOT_ONE_OBJECT) from None
     if not isinstance(data, dict):
@@ -155,7 +164,7 @@ def check_result(
         if not isinstance(data[name], list):
             raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
-    if closed and "later" in data:
+    if "later" in data:
         if not isinstance(data["later"], list):
             raise NoScore("later", WRONG_TYPE)
         lists["later"] = data["later"]

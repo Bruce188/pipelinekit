@@ -156,7 +156,7 @@ def cmd_status(args):
         say(json.dumps(none, sort_keys=True))
         return 0
     st = loop.st
-    gather(loop)  # shown here; round keeps them
+    gather_now(loop, save=False)
     data = status_data(loop)
     if args.json:
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
@@ -460,6 +460,7 @@ def cmd_settle(args):
     st = loop.st
     check_branch(loop)
     done, issue = settle_choice(args)
+    gather_now(loop, save=False)
     role = shown_value(args.role or "") or "that role"
     item_id = shown_value(args.id or "") or "that id"
     item = st["items"].get(f"{args.role}:{args.id}")
@@ -550,6 +551,7 @@ COMMANDS["settle"] = (configure_settle, cmd_settle)
 def cmd_leftovers(args):
     ctx = Ctx()
     loop = pick(ctx, args, "leftovers")
+    gather_now(loop, save=False)
     st = loop.st
     items = ordered_open(st)
     k = len(items)
