@@ -81,6 +81,7 @@ def status_data(loop):
                 "read": r.get("read", {}),
                 "skipped": r.get("skipped", {}),
                 "tokens": r.get("tokens", {}),
+                "calls": r.get("calls", {}),
                 "fix_tokens": r.get("fix_tokens"),
                 "items": r.get("items", {}),
                 "labels": r.get("labels"),
@@ -157,6 +158,8 @@ def cmd_status(args):
         say(line)
         if labels_line(rnd):
             say(labels_line(rnd))
+        for text in calls_lines(st, rnd):
+            say(text)
         say(judged_line(st, rnd))
     if waiting_line(st):
         say(waiting_line(st))

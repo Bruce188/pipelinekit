@@ -10,6 +10,7 @@ import os
 import re
 
 from loop_hunks import unmoved
+from loop_hunks_check import verify
 from loop_modes import *
 
 # docs-writer renders documentation/ from docs-source/: a judge reads the source,
@@ -64,7 +65,10 @@ TEST_NAME = re.compile(
     r"(?:test_.+|tests?|.+_tests?|conftest|.+[a-z0-9]Tests?)\.[A-Za-z0-9]+"
     rf"|.+[._](?:test|spec)\.{CODE_EXT}"
 )
-FILE_START = re.compile(rb"^diff --git ", re.M)
+FILE_START = re.compile(
+    rb"^(?:# Moved unchanged, not shown: [^\n]*\n)*(?:# )?diff --git ",
+    re.M,
+)
 NAMES_SHOWN = 20
 HUNKS_HEAD = (
     "# Moved lines are left out: {kept} of {total} changed lines kept. "
@@ -118,9 +122,9 @@ def names_text(names):
     return f"{shown} and {more} more" if more > 0 else shown
 
 
-def diff_names(ctx, base, head, specs):
+def diff_names(ctx, base, head, specs, flags=MEASURE_FLAGS):
     out = ctx.git.run(
-        "diff", "--name-only", "-z", *MEASURE_FLAGS, base, head, "--", *specs
+        "diff", "--name-only", "-z", *flags, base, head, "--", *specs
     ).stdout
     return [os.fsdecode(name) for name in out.split(b"\0") if name]
 
@@ -173,6 +177,31 @@ def kept_specs(ctx, base, head, left=None):
     return (".", *(f":(exclude,literal){name}" for name in (*pages, *others)))
 
 
+def context_blob(ctx, oid):
+    if not oid.strip(b"0"):
+        return b""
+    data = ctx.git.capped("cat-file", "blob", oid.decode(), limit=MAX_DIFF)
+    if len(data) > MAX_DIFF:
+        raise ValueError("incomplete blob")
+    return data
+
+
+def file_pairs(ctx, base, head, specs, flags):
+    """Git's raw records carry both paths and blob IDs, even for pure renames."""
+    fields = iter(
+        ctx.git.run(
+            "diff", "--raw", "--no-abbrev", "-z", *flags, base, head, "--", *specs
+        ).stdout.split(b"\0")
+    )
+    for record in fields:
+        if not record:
+            break
+        _, _, old, new, status = record.split()
+        path = os.fsdecode(next(fields))
+        dest = os.fsdecode(next(fields)) if status.startswith(b"R") else path
+        yield ((path, old), (dest, new))
+
+
 class Hunks:
     """The diff of base..head with five lines of context, without generated
     files and the lines that only moved, as one block per file. attrs is the
@@ -182,12 +211,57 @@ class Hunks:
         self.full = full
         self.pages, self.marked = generated_names(ctx, base, head, attrs)
         specs = kept_specs(ctx, base, head, (self.pages, self.marked))
+        # Match the patch sections and their paths with the same rename policy.
+        flags = (*DIFF_FLAGS, "--find-renames")
         body = ctx.git.capped(
-            "diff", *DIFF_FLAGS, "-U5", base, head, "--", *specs, limit=MAX_DIFF
+            "diff",
+            *flags,
+            "--full-index",
+            "-U5",
+            base,
+            head,
+            "--",
+            *specs,
+            limit=MAX_DIFF,
         )
         self.over = len(body) > MAX_DIFF
-        patch, self.kept, self.total = unmoved(body[:MAX_DIFF])
-        names = diff_names(ctx, base, head, specs)
+        raw = body[:MAX_DIFF]
+        pairs = list(file_pairs(ctx, base, head, specs, flags))
+        names = [new[0] for _, new in pairs]
+        self.fallback = self.over
+        if not self.over:
+            try:
+                # A diff consisting only of creations or only of deletions
+                # cannot contain a move. Still audit every rendered change.
+                blobs = None
+                if all(
+                    any(
+                        pair[side][0].endswith(".py") and pair[side][1].strip(b"0")
+                        for pair in pairs
+                    )
+                    for side in (0, 1)
+                ):
+                    blobs = [
+                        tuple(
+                            (
+                                path,
+                                context_blob(ctx, oid) if path.endswith(".py") else b"",
+                            )
+                            for path, oid in pair
+                        )
+                        for pair in pairs
+                    ]
+                patch, self.kept, self.total, moves = unmoved(raw, blobs)
+                verify(raw, patch, moves, blobs)
+            except Exception:
+                # A review must still see the original diff on any filter failure.
+                self.fallback = True
+        if self.fallback:
+            patch = raw
+            self.kept = self.total = sum(
+                row.startswith((b"+", b"-")) and not row.startswith((b"+++ ", b"--- "))
+                for row in raw.split(b"\n")
+            )
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
         ends = [*starts[1:], len(patch)]
         self.blocks = [
@@ -198,6 +272,8 @@ class Hunks:
 
     def head(self, *notes):
         lines = [HUNKS_HEAD.format(kept=self.kept, total=self.total, full=self.full)]
+        if self.fallback:
+            lines = [f"# The full diff: {self.full}", "# No moved lines were left out."]
         if self.pages:
             names = names_text(self.pages)
             lines.append(GENERATED_LINE.format(source=DOCS_SOURCE, names=names))

@@ -563,7 +563,8 @@ def test_what_a_judge_reads():
         'stops at about 30 tool calls and answers `"read": "part"`',
         "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
-        "removed in one hunk and added unchanged in another",
+        "only unchanged plain Python functions and methods moved within a file, "
+        "listed by range",
     ):
         assert words in text, words
 
@@ -574,6 +575,11 @@ def test_the_skills_page_names_the_hunks_and_the_cap(rel):
     for words in (
         "reads the change from hunks.patch",
         "without the lines that only moved",
+        "only unchanged plain Python functions and methods moved within a file, "
+        "listed by range",
+        "Only definitions and literal constants may follow in the file.",
+        "Every other move is shown, including moves between files.",
+        "later or external code that relies on module name order",
         "stops at about 30 tool calls",
         "in the final round the brief asks for it up front",
         "the whole read before a 10 is not capped",

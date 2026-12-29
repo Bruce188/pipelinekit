@@ -731,6 +731,31 @@ def test_the_docs_explain_every_rule_and_how_to_turn_it_off():
     assert "t3dotgg/tstack" in (REPO / "README.md").read_text()
 
 
+def test_retry_interrupted_round(sb):
+    sb.start_build()
+    assert sb.run("brief").code == 0
+    assert sb.save("general", result(9, improvements=["I1"])).code == 0
+    script = """
+import os
+import sys
+sys.path.insert(0, sys.argv[1])
+import loop
+loop.Loop.save = lambda *args, **kwargs: os._exit(73)
+loop.main(["round"])
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(sb.kit().parent)], check=False
+    )
+    assert proc.returncode == 73
+    log = sb.loopdir() / "rounds.jsonl"
+    record = log.read_bytes()
+    assert json.loads(record)["round"] == 1
+    assert sb.rounds() == 0
+    assert sb.run("round").code == 1
+    assert sb.rounds() == 1
+    assert log.read_bytes() == record
+
+
 def test_retry_brief_replaces_interrupted_stop(sb):
     first_round(sb, nits=True)
     sb.change("big.py", 500, tag="code")

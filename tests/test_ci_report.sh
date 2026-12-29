@@ -58,7 +58,7 @@ reset '[]'
 touch "$T/no-label"
 report "$URL" || fail "no label: exit $?"
 [ "$(calls create)" = 2 ] || fail "no label: expected a second try"
-tail -n 1 "$T/calls" | grep -q -- "--label" && fail "no label: second try still has the label"
+tail -n 1 "$T/calls" | grep -- "--label" >/dev/null && fail "no label: second try still has the label"
 
 # gh cannot list the issues: an error, and nothing is opened.
 reset '[]'

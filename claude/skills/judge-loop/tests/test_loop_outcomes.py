@@ -433,8 +433,9 @@ def test_a_blocked_round_shows_its_blocking_item(sb):
         "Labels r1: 1 blocker, 1 should, 0 nit; cost: judge tokens unknown, "
         "fix tokens unknown"
     )
-    assert run.lines[3] == "Averages: round 1 9.0"
-    assert run.lines[4] == "Judges below 10: general 9"
+    assert run.lines[3] == "Tool calls r1: general unknown"
+    assert run.lines[4] == "Averages: round 1 9.0"
+    assert run.lines[5] == "Judges below 10: general 9"
     assert items_block(run) == [line_of("B1"), line_of("I1")]
 
 

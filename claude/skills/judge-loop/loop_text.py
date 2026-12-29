@@ -327,15 +327,17 @@ TEN_READ_WHOLE = (
     "For a full read, read every hand-written file the change touches "
     "whole (not the generated files the hunks name)."
 )
+# A judge stops at about this many tool calls: asked in the brief, not enforced.
+CALL_BUDGET = 30
 READ_CAP = (
-    'Stop at about 30 tool calls: answer with what you found, "read": "part", and '
-    'name in "unread" what you did not finish. The whole read before a 10 has no '
-    "cap."
+    f"Stop at about {CALL_BUDGET} tool calls: answer with what you found, "
+    '"read": "part", and name in "unread" what you did not finish. The whole read '
+    "before a 10 has no cap."
 )
 READ_TOUCHED = (
     "This round may end in a 10: read every hand-written file the change touches "
     "whole (not the generated files the hunks name), once, before you score. The "
-    "cap of about 30 tool calls does not hold in this round."
+    f"cap of about {CALL_BUDGET} tool calls does not hold in this round."
 )
 ONE_OBJECT = "Answer with one compact JSON object and nothing else."
 REAL_DEFECT = (
