@@ -16,6 +16,7 @@ import json
 import os
 import re
 import socket
+from array import array
 
 from ship_records import Refused
 
@@ -42,10 +43,12 @@ HOME = re.compile(
 # A second separator can introduce a local path after a repository
 # component. Later starts in the same run cannot add a match.
 RUN_START = r"(?<![\\/][\\/])"
-ROOT_HOME = re.compile(RUN_START + r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
+ROOT_HOME = re.compile(
+    r"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.].)[\\/]*root(?=[\\/])"
+)
 # Folders that name a machine or a session, with all that is below them.
 PLACE = re.compile(
-    RUN_START + rf"(?<![A-Za-z0-9_.~-])[\\/]+(?:private[\\/]+)?"
+    rf"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.~-].)[\\/]*(?:private[\\/]+)?"
     rf"(?:tmp|var[\\/]+folders|mnt|media|Volumes|workspaces?|run[\\/]+user)"
     rf"[\\/]+{PART}{REST}"
 )
@@ -127,7 +130,19 @@ def spelling(value):
 
 # Accept names even when a producer omitted the trailing semicolon.
 ENTITIES = {k.rstrip(";"): v for k, v in html.entities.html5.items()}
-ENTITY_NAMES = "|".join(sorted(ENTITIES, key=len, reverse=True))
+# Longest first within each initial. Grouping by initial lets the engine
+# reject unrelated names without walking the entire HTML vocabulary.
+ENTITY_NAMES = "|".join(
+    first
+    + "(?:"
+    + "|".join(
+        name[1:]
+        for name in sorted(ENTITIES, key=len, reverse=True)
+        if name.startswith(first)
+    )
+    + ")"
+    for first in sorted({name[0] for name in ENTITIES})
+)
 SHORT = dict(zip("nrtbfva", "\n\r\t\b\f\v\a", strict=True))
 # Match a single UTF-8 character, including a mixture of byte spellings.
 # Octal escapes have variable width, so only three digits can be high bytes.
@@ -143,6 +158,7 @@ ESCAPE = re.compile(
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
     rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?"
 )
+MARKER = re.compile(r"[%&\\]")
 DECODE_LIMIT = 12
 
 
@@ -187,29 +203,57 @@ def expansion(hit):
     yield word, len(hit[0])
 
 
+class Source:
+    """Map a decoded offset back through one layer, only on the first hit."""
+
+    def __init__(self, text, outer):
+        self.text, self.outer = text, outer
+        self.starts, self.ends = array("I"), array("I")
+
+    def __getitem__(self, index):
+        if not self.starts:
+            end = 0
+            for hit in ESCAPE.finditer(self.text):
+                pos = hit.start()
+                self.starts.extend(range(end, pos))
+                self.ends.extend(range(end + 1, pos + 1))
+                for word, width in expansion(hit):
+                    self.starts.extend([pos] * len(word))
+                    pos += width
+                    self.ends.extend([pos] * len(word))
+                end = hit.end()
+            self.starts.extend(range(end, len(self.text)))
+            self.ends.extend(range(end + 1, len(self.text) + 1))
+        a, b = self.starts[index], self.ends[index]
+        if self.outer is None:
+            return a, b
+        if a + 1 == b:
+            return self.outer[a]
+        return self.outer[a][0], self.outer[b - 1][1]
+
+
 def layers(text):
-    """Every view, with spans in the original even for two-character entities."""
+    """Decode in context. Most fields need no source map at all."""
     spans = None
+    cache = {}
+
+    def replace(hit):
+        key = hit[0]
+        if key not in cache:
+            word = "".join(part for part, _ in expansion(hit))
+            if len(cache) < 1024:
+                cache[key] = word
+            return word
+        return cache[key]
+
     for depth in range(DECODE_LIMIT + 1):
         yield text, spans
-        if not ESCAPE.search(text):
+        if not MARKER.search(text) or not ESCAPE.search(text):
             return
         if depth == DECODE_LIMIT:
             raise Refused("too many layers of escaping to check for private text")
-        if spans is None:
-            spans = [(i, i + 1) for i in range(len(text))]
-        parts, inner, end = [], [], 0
-        for hit in ESCAPE.finditer(text):
-            pos = hit.start()
-            parts.append(text[end:pos])
-            inner.extend(spans[end:pos])
-            for word, width in expansion(hit):
-                parts.append(word)
-                inner.extend([(spans[pos][0], spans[pos + width - 1][1])] * len(word))
-                pos += width
-            end = hit.end()
-        inner.extend(spans[end:])
-        text, spans = "".join(parts) + text[end:], inner
+        spans = Source(text, spans)
+        text = ESCAPE.sub(replace, text)
 
 
 # The depth limit guards a single nesting chain. Independent substitutions
@@ -217,12 +261,12 @@ def layers(text):
 MAX_READINGS = 1024
 MAX_WORK = 524288
 TOKEN = re.compile(r"(\S+)")
-METHOD = re.compile(VERB + "$", re.I)
+METHOD = re.compile(VERB, re.I)
 
 
 def alternatives(text, spans):
     """Take one step at any source position, including overlapping escapes."""
-    for marker in re.finditer(r"[%&\\]", text):
+    for marker in MARKER.finditer(text):
         start = marker.start()
         # Pairings of identical backslashes are interchangeable. Keep
         # the full run (for the last escape) and its single-slash form.
@@ -276,35 +320,12 @@ def readings(token, offset):
         for state in alternatives(view, mapping):
             budget -= len(view)
             if budget < 0 or len(seen) >= MAX_READINGS:
-                return False
+                yield None, None
+                return
             if state not in seen:
                 seen.add(state)
                 pending.append(state)
                 yield state
-    return True
-
-
-def raw_readings(text, tokens):
-    """Keep whole-field context, then explore independent orders per token."""
-    # A pure run of quoting slashes halves at each decoding step.
-    # Mask an over-depth token before building any intermediate maps.
-    if len(text) > 2**DECODE_LIMIT and not text.strip("\\"):
-        yield None, (0, len(text))
-        return
-    yield from layers(text)
-    if not ESCAPE.search(text):
-        return
-    for match in tokens.finditer(text):
-        token = match[1]
-        if not ESCAPE.search(token):
-            continue
-        start = match.start()
-        method = METHOD.search(text, max(0, start - 32), start)
-        if method:
-            start = method.start()
-        complete = yield from readings(text[start : match.end(1)], start)
-        if not complete:
-            yield None, match.span(1)
 
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands.
@@ -315,9 +336,9 @@ CONTROL = re.compile(
 )
 
 
-def decoded(text, tokens=TOKEN):
+def decoded(views):
     """Check the literal readings and what a terminal displays."""
-    for view, spans in raw_readings(text, tokens):
+    for view, spans in views:
         yield view, spans
         if view is None or not CONTROL.search(view):
             continue
@@ -326,9 +347,9 @@ def decoded(text, tokens=TOKEN):
             spans = [(i, i + 1) for i in range(len(view))]
         for control in CONTROL.finditer(view):
             parts.append(view[end : control.start()])
-            visible.extend(spans[end : control.start()])
+            visible.extend(spans[i] for i in range(end, control.start()))
             end = control.end()
-        visible.extend(spans[end:])
+        visible.extend(spans[i] for i in range(end, len(view)))
         yield "".join(parts) + view[end:], visible
 
 
@@ -413,7 +434,7 @@ class Hider:
         home = "|".join(forms) or "(?!)"
         starts = re.escape("".join(sorted({p[0] for p in paths})))
         self.home = re.compile(
-            rf"(?:(?![\\/])|{RUN_START})(?=[{starts}/\\-]|[a-z]-)(?:{home})(?!\w|\\+ )",
+            rf"(?=[{starts}/\\-]|[a-z]-)(?:(?![\\/])|{RUN_START})(?:{home})(?!\w|\\+ )",
             re.I,
         )
         variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
@@ -434,17 +455,9 @@ class Hider:
         for root in self.roots:
             # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        matches = []
-        for view, spans in decoded(text, self.tokens):
-            if view is None:
-                matches.append((*spans, "***"))
-                continue
-            for start, stop, mark in self.matches(view, names):
-                if spans:
-                    start, stop = spans[start][0], spans[stop - 1][1]
-                matches.append((start, stop, mark))
+        matches = self.scan(text, names)
         out, end = [], 0
-        for start, stop, mark in sorted(matches, key=lambda x: (x[0], -x[1])):
+        for start, stop, mark, _ in sorted(matches, key=lambda x: (x[0], -x[1])):
             if start >= end:
                 out.extend((text[end:start], mark))
             end = max(end, stop)
@@ -453,17 +466,59 @@ class Hider:
             text = pattern.sub(mark, text)
         return text
 
-    def matches(self, view, names):
-        for _, pattern, mark in CREDENTIALS:
+    def scan(self, text, names=True, verify=False):
+        """Check whole fields first. Reuse token-local findings at each offset."""
+        if len(text) > 2**DECODE_LIMIT and not text.strip("\\"):
+            yield 0, len(text), "***", "too many escape readings"
+            return
+        yield from self.inspect(layers(text), names, verify)
+        if not MARKER.search(text) or not ESCAPE.search(text):
+            return
+        cache = {}
+        methods = {m.end(): m.start() for m in METHOD.finditer(text)}
+        for match in self.tokens.finditer(text):
+            token = match[1]
+            start = match.start()
+            if start in methods:
+                start = methods[start]
+                token = text[start : match.end(1)]
+            if token in cache:
+                hits = cache[token]
+            else:
+                hits = []
+                if ESCAPE.search(token):
+                    hits = list(self.inspect(readings(token, 0), names, verify))
+                if len(cache) < 4096:
+                    cache[token] = hits
+            for a, b, mark, what in hits:
+                if mark is None:
+                    yield match.start(1), match.end(1), "***", what
+                else:
+                    yield start + a, start + b, mark, what
+
+    def inspect(self, views, names, verify):
+        for view, spans in decoded(views):
+            if view is None:
+                yield 0, 0, None, "too many escape readings"
+                return
+            for start, stop, mark, what in self.matches(view, names, verify):
+                if spans is not None and not verify:
+                    start, stop = spans[start][0], spans[stop - 1][1]
+                yield start, stop, mark, what
+
+    def matches(self, view, names, verify):
+        for what, pattern, mark in CREDENTIALS + (FOLDERS if verify else ()):
+            if pattern is EMAIL and "@" not in view:
+                continue
             for m in pattern.finditer(view):
-                yield m.start(), m.end(), mark
+                yield m.start(), m.end(), mark, what
         for m in self.home.finditer(view):
-            yield m.start(), m.end(), "~"
+            yield m.start(), m.end(), "~", "a private name"
         for m in other_homes(view):
-            yield m.start("path"), m.end(), "~"
+            yield m.start("path"), m.end(), "~", "a home folder"
         if names:
             for m in self.login.finditer(view):
-                yield m.start(), m.end(), "***"[: len(m[0])]
+                yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
 
     def walk(self, value, fixed=(), names=True):
         """`value` with each text hidden. A text in `fixed` (a branch, a base) is
@@ -518,14 +573,6 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        for view, _ in decoded(one, hider.tokens):
-            if view is None:
-                return f"too many escape readings in {path}"
-            if hider.home.search(view) or hider.login.search(view):
-                return f"a private name in {path}"
-            if any(other_homes(view)):
-                return f"a home folder in {path}"
-            for what, pattern, _ in CREDENTIALS + FOLDERS:
-                if pattern.search(view):
-                    return f"{what} in {path}"
+        for _, _, _, what in hider.scan(one, verify=True):
+            return f"{what} in {path}"
     return ""
