@@ -458,3 +458,10 @@ def test_random_sweep_rows(sb):
         else:
             assert run.code == 1 and steps(sb)[0]["items"] == len(rows), run
             assert all(f"  {row}" in run.lines for row in rows), run
+
+
+@pytest.mark.parametrize("fixes", [75, 76])
+def test_exact_sweep_boundary(sb, fixes):
+    to_final(sb, 250 - fixes, fixes)
+    run = sb.run("brief")
+    assert (MARK in run.lines) == (fixes > 75), run

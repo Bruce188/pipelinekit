@@ -259,8 +259,8 @@ def rows_lines(rows):
     return sum((a or 0) + (d or 0) for _, a, d in rows)
 
 
-def changed_share(loop, work):
-    """The percent of the change that the fixes since round 1 changed."""
+def changed_counts(loop, work):
+    """Lines changed since round 1 and total lines under review."""
     st = loop.st
     if loop.kind == "build":
         ctx, head, first = loop.ctx, work["commit"], st["rounds"][0]
@@ -281,18 +281,17 @@ def changed_share(loop, work):
             if line[:1] in "+-" and not line.startswith(("+++", "---"))
         )
         total = len(new)
-    if not total:
-        return 0
-    return min(100, round(100 * since / total))
+    return since, total
 
 
 def decide_final(loop, work):
     """Before the final round: a sweep when the fixes since round 1 changed more
     than the share, else a note that none is needed."""
     sweep = loop.st["sweep"]
-    share = changed_share(loop, work)
+    since, total = changed_counts(loop, work)
+    share = min(100, round(100 * since / total)) if total else 0
     step = {"step": "final", "state": "waiting", "items": 0, "changed": share}
-    if share > sweep["share"]:
+    if total and 100 * since > sweep["share"] * total:
         if os.path.lexists(loop.path("sweep.md")):
             loop.move(loop.path("sweep.md"), loop.path("sweep.r1.md"))
     else:
