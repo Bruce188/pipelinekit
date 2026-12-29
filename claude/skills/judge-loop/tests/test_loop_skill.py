@@ -563,7 +563,7 @@ def test_what_a_judge_reads():
         'stops at about 30 tool calls and answers `"read": "part"`',
         "In the final round the brief asks for that read up front",
         "The whole read before a 10 is not capped.",
-        "only unique, byte-identical Python or JS/TS functions and classes",
+        "only unique, unchanged plain Python functions and methods, listed by range",
     ):
         assert words in text, words
 
@@ -574,6 +574,8 @@ def test_the_skills_page_names_the_hunks_and_the_cap(rel):
     for words in (
         "reads the change from hunks.patch",
         "without the lines that only moved",
+        "only unique, unchanged plain Python functions and methods, listed by range",
+        "Other files show all changes.",
         "stops at about 30 tool calls",
         "in the final round the brief asks for it up front",
         "the whole read before a 10 is not capped",
