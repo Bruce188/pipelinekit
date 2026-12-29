@@ -499,6 +499,7 @@ def definition_end(lines, number, rest):
 # list markers), escapes, closed same-line code and comments, simple inline
 # links/images and these attribute-free formatting tags. Refuse anything else.
 PLAIN = re.compile(r"[^\\`<>\[\]]+|>|\\")
+LESS_THAN = re.compile(r"<(?= )")
 FORMAT = re.compile(r"</?(?:a|b|br|em|i|s|span|strong|sub|sup|u) */?>", re.I | re.ASCII)
 COMMENT = re.compile(r"<!--(?!>|->)(?:(?!--).)*-->")
 LINK = re.compile(r"!?\[(?:\\.|[^\[\]\\`<])*\]\(")
@@ -509,6 +510,13 @@ DELIMITER = re.compile(r"(?=.*[|:])(?=.*-)[ |:-]+$")
 def unsupported(raw, label):
     if not raw[INDENT.match(raw).end() :].isprintable():
         return "control character"
+    if "`" in raw and "[" in raw:
+        # A bracket inside a code span cannot open or close a link label.
+        chars = list(raw)
+        for start, end in inline_ranges(raw, ()):
+            if raw[start] == "`":
+                chars[start:end] = "x" * (end - start)
+        raw = "".join(chars)
     if "[^" in raw:
         return "footnote"
     if "]:" in raw:
@@ -521,6 +529,7 @@ def unsupported(raw, label):
             ESCAPE.match(raw, pos)
             or PLAIN.match(raw, pos)
             or FORMAT.match(raw, pos)
+            or LESS_THAN.match(raw, pos)
             or COMMENT.match(raw, pos)
         ):
             pos = token.end()

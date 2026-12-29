@@ -19,12 +19,14 @@ HIDDEN = {
     "svg",
     "math",
 }
-BLOCK_TAGS = (
-    "address article aside blockquote br caption dd details dialog div dl dt "
-    "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main "
-    "nav ol p pre section summary table tbody td tfoot th thead tr ul"
+# Treat unrecognised containers as blocks, so they cannot grant permission.
+INLINE_TAGS = (
+    "a abbr b bdi bdo big button cite code data del dfn em font i ins kbd label "
+    "mark q ruby rp rt s samp small span strike strong sub sup time tt u var "
+    "g-emoji"
 )
-BLOCK = frozenset(BLOCK_TAGS.split())
+INLINE = frozenset(INLINE_TAGS.split())
+AROUND = {"ul", "ol", "li", "details", "div"}
 VOID = {
     "area",
     "base",
@@ -47,14 +49,28 @@ class UnclearHTML(ValueError):
     pass
 
 
+class UnreadableReference(UnclearHTML):
+    pass
+
+
 class Reader(HTMLParser):
     def __init__(self, here):
         super().__init__()
         self.here = here.lower()
         self.stack = []
         self.hidden = self.code = False
+        self.blocks = []
+        self.lines = []
         self.keywords = []
         self.names = []
+
+    def flush(self):
+        if self.keywords:
+            self.lines.append(
+                ("".join(self.keywords), "".join(self.names), tuple(self.blocks))
+            )
+            self.keywords.clear()
+            self.names.clear()
 
     def add(self, text):
         if not self.hidden:
@@ -66,11 +82,22 @@ class Reader(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
-        if tag in BLOCK and "hidden" not in attr and not self.code:
-            self.add("\n")
+        block = (
+            not self.hidden
+            and "hidden" not in attr
+            and tag not in INLINE
+            and tag not in VOID
+            and (tag == "pre" or tag not in HIDDEN)
+        )
+        if (block or tag in ("br", "hr")) and not self.hidden and "hidden" not in attr:
+            self.flush()
         if tag in VOID:
             return
-        self.stack.append((tag, self.hidden, self.code))
+        self.stack.append((tag, self.hidden, self.code, block))
+        if block:
+            self.blocks.append(
+                "div with class" if tag == "div" and "class" in attr else tag
+            )
         self.hidden |= tag in HIDDEN or "hidden" in attr
         if self.hidden:
             return
@@ -85,7 +112,7 @@ class Reader(HTMLParser):
                 re.I,
             )
             if not issue:
-                raise UnclearHTML
+                raise UnreadableReference
             repo = issue[1].lower()
             self.add(("" if repo == self.here else repo) + "#" + issue[2])
             self.hidden = True
@@ -98,10 +125,14 @@ class Reader(HTMLParser):
     def handle_endtag(self, tag):
         if not self.stack or self.stack[-1][0] != tag:
             raise UnclearHTML
-        was_hidden = self.hidden
-        _, self.hidden, self.code = self.stack.pop()
-        if tag in BLOCK and not was_hidden and not self.code:
-            self.add("\n")
+        _, self.hidden, self.code, block = self.stack.pop()
+        if block:
+            self.flush()
+            self.blocks.pop()
+
+
+def ordinary(blocks):
+    return bool(blocks and blocks[-1] in ("p", "li") and AROUND.issuperset(blocks[:-1]))
 
 
 def rendered_lines(html, here):
@@ -110,8 +141,5 @@ def rendered_lines(html, here):
     reader.close()
     if reader.stack:
         raise UnclearHTML
-    return zip(
-        "".join(reader.keywords).split("\n"),
-        "".join(reader.names).split("\n"),
-        strict=True,
-    )
+    reader.flush()
+    return reader.lines

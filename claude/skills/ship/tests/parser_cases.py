@@ -4,7 +4,9 @@ import ship_links as links
 
 
 def parsed(body):
-    return links._markdown(list(links.visible_lines(body)), "o/r")
+    rows = list(links.visible_lines(body))
+    text = "\n".join(shown if not reason else "" for _, _, _, reason, shown in rows)
+    return links._read(text, "o/r", list(links.coverage_lines(rows)))
 
 
 def coverage_lines(body):

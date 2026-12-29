@@ -11,12 +11,12 @@ PAIRS = json.loads(Path(__file__).with_name("renderings.json").read_text())
 
 @pytest.mark.parametrize("body", [b for b in PAIRS if "<!-- note" in b])
 def test_open_comment(sb, body):
-    check_stop(sb, body)
+    check_stop(sb, body, "close the comment")
 
 
 @pytest.mark.parametrize("body", [b for b in PAIRS if b.startswith('<div title="')])
 def test_multiline_attribute(sb, body):
-    check_stop(sb, body)
+    check_stop(sb, body, "Run the command again")
 
 
 @pytest.mark.parametrize(
@@ -26,9 +26,9 @@ def test_visible_dropped(sb, body):
     check_stop(sb, body)
 
 
-def check_stop(sb, body):
+def check_stop(sb, body, fix="left margin"):
     state, why = linked(sb, {"body": body}, base=TEAM, release_prs=[release()])
-    assert state == "fail" and "line " in why and "own line between blank lines" in why
+    assert state == "fail" and "line " in why and fix in why
 
 
 def test_count_each_copy():
@@ -36,7 +36,12 @@ def test_count_each_copy():
 
     body = "Closes #4\n\n- <!-- note\n\nCloses #4"
     found, error = declarations(body, PAIRS[body], "Bruce188/pipelinekit")
-    assert found is None and "line 5" in error and "missing from GitHub" in error
+    assert (
+        found is None
+        and "Closes #4" in error
+        and "line 5" not in error
+        and "missing from GitHub" in error
+    )
 
 
 def test_recorded_visible_forms():
@@ -152,7 +157,7 @@ def test_unsafe_nesting_and_hidden_followups():
     for html in ("<div hidden>Closes #4", "<div><b></div>Closes #4</b>"):
         assert "nesting" in declarations("Closes #4", html, "o/r")[1]
     found, error = declarations(
-        "See #4 and #5", "See <span hidden>#4</span> and #5", "o/r"
+        "See #4 and #5", "<p>See <span hidden>#4</span> and #5</p>", "o/r"
     )
     assert not error and found.listed == {5}
 
@@ -162,8 +167,8 @@ def test_keyword_mask_and_link_title():
 
     body = "Closes #4\nThis covers: x\n`Covers:` one"
     html = (
-        'Closes <a class="issue-link" href="https://github.com/o/r/issues/4">'
-        "Title Closes #7</a><br>This covers: x<br><code>Covers:</code> one"
+        '<p>Closes <a class="issue-link" href="https://github.com/o/r/issues/4">'
+        "Title Closes #7</a><br>This covers: x<br><code>Covers:</code> one</p>"
     )
     found, error = declarations(body, html, "o/r")
     assert not error and found.closed_by() == {4}

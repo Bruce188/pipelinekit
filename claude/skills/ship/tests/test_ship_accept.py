@@ -624,7 +624,7 @@ def test_only_visible_covers_count(sb, hidden):
 
 @pytest.mark.parametrize("text", ["**one**", "[one](target)", "one."])
 def test_covers_preserves_exact_markdown(sb, text):
-    part(sb, f"Covers: {text}", f"- [ ] {text}\n- [ ] one")
+    part(sb, f"Covers: {text}", f"- [ ] {text}\n- [ ] another")
     assert record_pass(sb).returncode == 0
     assert rounds(sb)[-1]["criteria"] == [f"#1 {text}"]
 
