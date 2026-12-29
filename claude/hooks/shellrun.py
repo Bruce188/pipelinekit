@@ -981,3 +981,42 @@ def bodies(cmd: str, i: int, pending: list, subs: list[str], docs: list[str]) ->
             docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
     pending.clear()
     return i + original - len(cmd)
+
+
+def repository_settings(sub: str, args: list[str]):
+    """Yield clone config values, or None for a template directory.
+    Submodule add/update and worktree add accept neither option."""
+    values = "template separate-git-dir ref-format initial-branch object-format"
+    if sub == "clone":
+        values = (
+            "config template jobs reference reference-if-able origin branch revision "
+            "upload-pack depth shallow-since shallow-exclude separate-git-dir "
+            "ref-format server-option filter bundle-uri"
+        )
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            break
+        if word.startswith("--"):
+            key, eq, value = word.partition("=")
+            name = pick(key, values.split())
+            if not name:
+                continue
+            offset = len(key) + 1 if eq else 0
+        else:
+            match = re.match(r"-[vqnls46]*([jcobu])", word)
+            if not match:
+                continue
+            name = "config" if match[1] == "c" and sub == "clone" else ""
+            offset = match.end() if match.end() < len(word) else 0
+            value = word[offset:]
+        if not offset:
+            value = next(words, "")
+        if name == "template":
+            yield None
+        elif name == "config":
+            if runtime(word if offset else value) >= 0:
+                raise ParseError(
+                    "a clone setting known only at run time cannot be checked"
+                )
+            yield value

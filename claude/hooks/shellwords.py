@@ -1362,6 +1362,7 @@ RUNTIME_VALUES = {
 
 # The git commands with a rule, for as_git().
 GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
+GIT_RULED |= {"clone", "init", "init-db"}
 GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 

@@ -84,6 +84,7 @@ from shellrun import (  # noqa: E402
     aliases_set,
     as_word,
     config_args,
+    repository_settings,
     inner_command,
     keyword_mode,
     names_changed,
@@ -404,9 +405,7 @@ def deeper(ctx: dict, alias: bool = True) -> Iterator[None]:
 def split_git(
     argv: list[str], cwd: str, ctx: dict, defs: dict[str, str]
 ) -> tuple[str, list[str], str]:
-    """(subcommand, args, the directory git runs in) after git's global
-    options. Each -c or --config-env setting is checked on the way; an alias
-    one sets goes into `defs`."""
+    """Check global settings and return the subcommand, arguments and cwd."""
     i = 1
     while i < len(argv) and argv[i].startswith("-"):
         key, eq, val = argv[i].partition("=")
@@ -462,9 +461,7 @@ def check_setting(
 
 
 def check_value(value: str, cwd: str, ctx: dict) -> None:
-    """A config value git may run as a command (core.pager, core.editor,
-    a credential.helper that starts with !, ...) is checked as one. A value
-    the shell could not read is left."""
+    """Check a command-valued setting such as core.editor or credential.helper."""
     value = value.lstrip()
     value = value[1:] if value.startswith("!") else value  # run in a shell
     try:
@@ -565,6 +562,14 @@ def check_subcommand(
 ) -> None:
     if sub == "config":
         check_git_config(args, gcwd, ctx)
+    elif sub in ("clone", "init", "init-db"):
+        for setting in repository_settings(sub, args):
+            if setting is None:
+                raise Block(
+                    "a repository template can install hooks or config",
+                    "git.config-indirect",
+                )
+            check_setting("-c", setting, gcwd, ctx, defs)
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
@@ -796,8 +801,7 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
         return
     if "edit" in opts:
         raise Block(
-            "git config --edit opens the config in an editor, where any setting "
-            "can change",
+            "git config --edit can change any setting",
             "git.config-indirect",
             step="use git config <key> <value> for the one setting instead of "
             "the editor.",
@@ -831,13 +835,9 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
                 step="write the name of the alias out literally.",
             )
         ctx["defs"][key[6:].removesuffix(".command")] = value  # for a later use
-    if key.startswith(("include.", "includeif.")):
-        raise Block(
-            "a git include, or an alias read from a variable, cannot be checked",
-            "git.config-indirect",
-        )
-    if key.startswith("alias."):
         check_alias_def(value, cwd, ctx)
+    elif key.startswith(("include.", "includeif.")):
+        raise Block("a git include cannot be checked", "git.config-indirect")
     elif CONFIG_COMMAND.fullmatch(key):
         check_value(value, cwd, ctx)
 

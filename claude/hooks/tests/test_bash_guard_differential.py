@@ -148,3 +148,34 @@ def test_data(command, verdict):
         f"cat <<'EOF' >out\n$({command})\nEOF",
     ):
         assert verdict(line) == "allow", line
+
+
+@pytest.mark.parametrize(
+    "option", ["-c ", "-qc", "-vnc ", "--config ", "--config=", "--conf="]
+)
+def test_clone(option, verdict):
+    for setting, rule in [
+        ("alias.x='!true'", "git.config-indirect"),
+        ("include.path=/tmp/x", "git.config-indirect"),
+        ("core.hooksPath=/dev/null", "git.hookspath-option"),
+        ("core.editor='git push origin main'", "git.push-protected"),
+        ("alias.x=$V", "parse.unparsable"),
+        ("$key=value", "parse.unparsable"),
+        ("core.autocrlf=input", "allow"),
+    ]:
+        assert verdict(f"git clone {option}{setting} URL d") == rule
+
+
+def test_repository_options(verdict):
+    for sub in ("init", "init-db", "clone URL"):
+        for option in ("--template=x", "--temp x"):
+            assert verdict(f"git {sub} {option}") == "git.config-indirect"
+    for args in (
+        "clone --depth 1 URL",
+        "clone -bconfig URL",
+        "clone -- -c alias.x=!x",
+        "submodule add URL",
+        "submodule update --init",
+        "worktree add -b config dir",
+    ):
+        assert verdict(f"git {args}") == "allow"
