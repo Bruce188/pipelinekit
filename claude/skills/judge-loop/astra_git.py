@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
+from itertools import islice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(os.path.dirname(HERE))  # claude/ in the repo, ~/.claude
@@ -548,6 +550,16 @@ def display(text: str) -> str:
     if os.environ.get("PYTHONIOENCODING", "").partition(":")[0].lower() == "ascii":
         return "".join(c if c.isascii() else ascii(c)[1:-1] for c in shown)
     return shown
+
+
+def show_paths(paths: Iterable[str], separator: str = ", ") -> str:
+    """Shorten diagnostics only. Count every remaining entry."""
+    entries = iter(paths)
+    shown = list(islice(entries, 5))
+    remaining = sum(1 for _ in entries)
+    if remaining:
+        shown.append(f"and {remaining} more")
+    return separator.join(shown)
 
 
 def emit(message: str, *, file=None) -> None:

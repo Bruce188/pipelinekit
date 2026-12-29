@@ -107,3 +107,14 @@ def test_review_hook_dependencies(box):  # noqa: F811
     assert code == 0, out
     notice = next(line for line in out.splitlines() if "hooks were not run" in line)
     assert "files they load" in notice and "astra.py hooks --commit" in notice
+
+
+def test_sibling_folders(box):  # noqa: F811
+    script = """
+os.mkdir(".githooks")
+for i in range(1500):
+    os.mkdir(f".githooks/folder{i}")
+"""
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 0 and ".githooks/folder0" in out
+    assert out.count("hook folder left for review") == 1 and "and 1495 more" in out

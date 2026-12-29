@@ -112,6 +112,7 @@ from astra_git import (  # noqa: E402
     ignored,
     ignored_state,
     pinned,
+    show_paths,
     snapshot,
     steering,
     unchecked,
@@ -266,11 +267,13 @@ def secure(
         for p, state in after.items()
         if state == ("dir",) and p not in before and p not in roots and p != local
     }
-    for path in sorted(folders):
-        if path not in hooks and os.path.dirname(path) not in folders:
-            lines.append(
-                f"astra: hook folder left for review: {os.path.relpath(path, wt)}"
-            )
+    review = show_paths(
+        os.path.relpath(path, wt)
+        for path in sorted(folders)
+        if path not in hooks and os.path.dirname(path) not in folders
+    )
+    if review:
+        lines.append(f"astra: hook folder left for review: {review}")
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
@@ -283,9 +286,7 @@ def secure(
             f"[{RULE_HOOK}]",
         )
     elif named:
-        shown = ", ".join(os.path.relpath(p, wt) for p in named[:5])
-        if len(named) > 5:
-            shown += f", and {len(named) - 5} more"
+        shown = show_paths(os.path.relpath(p, wt) for p in named)
         refusals.insert(
             0,
             f"astra: refused: {who} changed where git hooks or the secret scan's "
