@@ -111,6 +111,74 @@ def test_the_pairs_of_the_rule(hider):
         assert hider.hide(text) == f"{GONE}\n{GONE}"
 
 
+def test_a_code_cut_over_many_lines(hider):
+    for code in [*codes("-"), *codes("i"), r"\uu002e", r"\ff0d", "&hyphen;"]:
+        text = "\n".join(["one", "say quen.tavr" + code[0], *code[1:], "", "two"])
+        lines = hider.hide(text).split("\n")
+        # The end of a code can be left out: the character is whole without it.
+        assert lines[:2] == ["one", GONE] and set(lines[2:4]) == {"*"}, code
+        assert lines[-2:] == ["", "two"]
+    text = "of 100%\n\n2\n\ne end"
+    assert hider.hide(text) == text
+
+
+def test_a_java_code_with_more_than_one_u(hider):
+    for many in range(1, 5):
+        text = f"jan\\{'u' * many}002ekwist"
+        assert hider.hide(f"one\n{text}\ntwo") == f"one\n{GONE}\ntwo"
+        assert ship_private.left("note", text.encode(), hider=hider)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        r"zo\eb .kwist", r"zo\EB kwist", r"zo\eb\.kwist", r"jan\ff0dkwist",
+        r"jan\fe63 kwist", r"jan\FF0Ekwist", r"jan\ff20kwist", r"see \ff0fhome",
+        r"jan\ff3ckwist", r"jan\ff3fkwist", r"jan\ff11 kwist", r"jan\\ff0dkwist",
+        r"/tmp/zo\eb .kwist", r"/home/x/jan\ff0dkwist", r"jan\ad kwist",
+        r"z\ba kwist it",
+    ],
+)  # fmt: skip
+def test_a_css_code_that_starts_with_a_letter(hider, value):
+    assert hider.hide(f"one\n{value}\ntwo") == f"one\n{GONE}\ntwo"
+    assert ship_private.left("note", value.encode(), hider=hider)
+
+
+@pytest.mark.parametrize("name", ["dave", "alice", "eve", "ebba", "fay", "carol"])
+def test_a_name_behind_a_short_escape_is_no_css_code(monkeypatch, name):
+    monkeypatch.setenv("HOME", "/home/fixture")
+    hide = ship_private.Hider(names=[name]).hide
+    for letter in "abcdefABDE":
+        text = rf"match \{letter}{name}\b or \{letter}/home/{name}/x"
+        assert hide(text) == rf"match \{letter}***\b or \{letter}~/x"
+        assert hide(rf"C:\Users\{name}\x and D:\{name}\x") == r"~\x and D:\***\x"
+        assert hide(rf"{name}\fagain {name}\\bagain") == r"***\fagain ***\\bagain"
+        assert hide(rf"{name}\eb .kwist") == GONE
+        assert hide(rf"{name}\ff0dkwist") == GONE
+    # The code goes with the private piece around it.
+    assert hide(r"see /home/jan\ff0dkwist/src") == "see ~/src"
+    for text in (r"\bdead\b", r"\begin{x} \d\d", r"\bcd /x", r"a\c b"):
+        assert hide(text) == text
+
+
+def test_a_long_unicode_code_has_eight_digits(hider):
+    for path in (r"\\wsl$\Ubuntu\home\dave\z", r"\\wsl.localhost\Ubuntu\home\dave\z"):
+        assert hider.hide(f"see {path} on") == r"see ~\z on"
+    assert hider.hide(r"in D:\Ubuntu and D:\UAE or") == r"in D:\Ubuntu and D:\UAE or"
+    code = r"quen.tavr\U00000069"
+    assert hider.hide(code + "k") == GONE
+    for end in range(len(code) - 7, len(code)):
+        assert hider.hide(code[:end] + "\nother") == GONE + "\nother"
+
+
+def test_plain_lines_with_a_short_escape_stay(hider):
+    text = "\n".join(rf"word{i}\nword" for i in range(2**20 // 14))
+    text = (text + "\nword" * (2**20 // 5))[: 2**20]
+    assert len(text) == 2**20
+    assert hider.hide(text) == text
+    assert not ship_private.left("note", text.encode(), hider=hider)
+
+
 LEADS = r"\n \t \r \b \f \v \a \e \E \d \w \s \0 \9"
 
 

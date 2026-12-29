@@ -349,7 +349,7 @@ def test_merge_says_that_there_is_no_ci_to_read(two):
 SECRET = "ghp_" + "a1" * 18
 DIRTY = (
     "see /home/alice/proj/a.py, /Users/bob/x, /root/.ssh/id, C:\\Users\\carol\\y, "
-    "\\\\wsl$\\Debian\\home\\dave\\z, /mnt/c/Users/erin/q, file:///home/frank/r, "
+    "\\\\wsl$\\Ubuntu\\home\\dave\\z, /mnt/c/Users/erin/q, file:///home/frank/r, "
     "HOME=/home/grace, -I/home/heidi/inc, /tmp/run-1/-home-ivan-proj/log, "
     "/private/var/folders/ab/cd/T, vscode-remote://wsl+ubuntu/home/judy/p, "
     f"mail mallory@example.com or {SECRET}"

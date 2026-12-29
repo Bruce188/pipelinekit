@@ -129,12 +129,13 @@ The export stores one SHA-256 digest of the entire ordered acceptance checklist 
 
 The export does not send a line that holds a coded character, whatever the line says. It writes `[withheld]` in its place, or up to three asterisks for a line of fewer than ten characters. A coded character is one of these:
 
-- A backslash code with digits or braces: `\x69`, `\u0069`, `\u{69}`, `\N{...}`, `\o{151}`, octal `\151` or CSS `\69`. The PowerShell form, a backtick with `u{69}`, counts too.
+- A backslash code with digits or braces: `\x69`, `\u0069` (also with more than one `u`), `\u{69}`, `\N{...}`, `\o{151}`, octal `\151` or CSS `\69`. The PowerShell form, a backtick with `u{69}`, counts too.
+- A CSS code that starts with a letter, such as `\eb` or `\ff0d`, when it stands for a character that names, hosts or paths are made of: a Latin letter, a digit, a hyphen, an invisible character or one of `. _ @ / \`. It stays when it is only the start of hidden text, such as `\b` before a login.
 - A percent code: `%69` or `%u0069`.
 - An HTML entity, by number or by name, with or without its semicolon: `&#105;`, `&#x69;`, `&period;` or `&lt`.
 - Characters that together are the bytes of one UTF-8 character, such as `Ã«`.
 
-When a code starts at the end of one line and goes on in the next, both lines are left out. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
+When a code is cut over two or more lines, all of them are left out, unless an empty line lies between its parts. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
 
 In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. A final scan stops the export and names the file and field if private text remains.
 

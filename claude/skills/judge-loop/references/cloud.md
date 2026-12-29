@@ -35,7 +35,7 @@ merges, with the branch checked out and up to date: `ship.py import`, then
 `loop.py status` (the same rounds, scores, models and tokens, and an `Imported:`
 line) and `ship.py merge`.
 Write findings without coded characters such as `\u0069`, `%69` or `&lt;`: a line
-that holds one is not sent.
+that holds one is not sent. A code with an empty line in it is not recognised.
 
 The judges' answers stay where they were written, and a new round needs them. So
 the user can answer an imported loop (`accept`, `settle`, `leftovers --file`,

@@ -19,8 +19,9 @@ import os
 import re
 import socket
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from functools import lru_cache
+from itertools import accumulate
 
 from ship_records import Refused
 
@@ -40,13 +41,16 @@ def tree(words):
 H = "[0-9a-fA-F]"
 ENTITY = tree({name.rstrip(";") for name in html.entities.html5})
 # One character written as a code. Each form runs on to the end of its code, so
-# that `split_codes` sees one that goes on after a line break.
+# that `split_codes` sees one that goes on after a line break. \Ub needs all its
+# digits or the end of the line: \Ubuntu is a folder.
 CODED = re.compile(
-    rf"(?<!\\)\\+(?:[xX]{H}{{1,2}}|u{H}{{1,4}}|U{H}{{1,8}}"
-    r"|[xXuUNo]\{(?:[^{}]*\})?"
+    rf"(?<!\\)\\+(?:[xX]{H}{{1,2}}|u+{H}{{1,4}}|U(?:{H}{{8}}|{H}{{1,7}}(?![^\r\n]))"
+    r"|[xXuUNo]\{(?:[^{}\r\n]*\})?"
     # Octal, and CSS with its zeros in front.
-    rf"|(?:0{{2,4}}{H}{{1,2}}|[0-9]{H})[0-9]{{0,3}})"
-    r"|`u\{(?:[^{}]*\})?"
+    rf"|(?:0{{2,4}}{H}{{1,2}}|[0-9]{H})[0-9]{{0,3}}"
+    # CSS that starts with a letter; `coded` tells it from \b before a word.
+    rf"|(?P<css>[a-fA-F]{H}{{1,5}})(?P<end>[ \t])?)"
+    r"|`u\{(?:[^{}\r\n]*\})?"
     rf"|%(?:{H}{{2}}|u{H}{{4}})"
     rf"|&(?:#(?:[0-9]+|[xX]0*{H}{{1,2}}(?:{H}*(?=;)|[0-9]*))|{ENTITY});?"
     # The bytes of one UTF-8 character, each read as a character of its own.
@@ -290,32 +294,62 @@ def blanked(text):
     return dict.fromkeys(found)
 
 
-def split_codes(text):
+@lru_cache(maxsize=4096)
+def in_a_name(digits):
+    """Can the character with this number stand in a name, a host or a path?"""
+    char = chr(min(int(digits, 16), 0x10FFFF))
+    plain = unicodedata.normalize("NFKC", char).translate(HYPHENS)
+    return unicodedata.category(char) == "Cf" or all(
+        c in "0123456789.-_@/\\" or unicodedata.name(c, "").startswith("LATIN ")
+        for c in plain
+    )
+
+
+def coded(match, masked):
+    """Is this a code? In CSS \\eb is one, but it can also be \\e before a word.
+    With a space behind it, it counts. Else only once the known names are
+    `masked`, and not between a mark and a word, as in ***\\fagain."""
+    css = match["css"]
+    if not css:
+        return True
+    if not match["end"]:
+        text, start, end = match.string, match.start(), match.end()
+        word = len(css) == 2 and css[0] in "abef" and text[end : end + 1].isalpha()
+        if not masked or word and text.endswith("***", 0, start):
+            return False
+    return in_a_name(css)
+
+
+def split_codes(text, masked=True):
     """(the lines, the line breaks, {index: reason} of the lines not to send)."""
     parts = BREAK.split(text)
-    lines, bad = parts[::2], {}
+    lines, breaks, bad = parts[::2], parts[1::2], {}
     if not CODE_START.search(text) and text.isascii():
-        return lines, parts[1::2], bad
-    before = ""
-    for i, line in enumerate(lines):
-        if CODED.search(line):
+        return lines, breaks, bad
+    starts = [0, *accumulate(map(len, parts))][::2]
+    at = 0
+    while m := CODED.search(text, at):
+        at = m.end()
+        if coded(m, masked):
+            i = bisect_right(starts, m.start()) - 1
             bad[i] = "a coded character"
-        elif not line.isascii():
-            run = 0
-            for char in line:
-                run = run + 1 if unicodedata.combining(char) else 0
-                if run > MARKS:
-                    bad[i] = "too many combining marks"
-                    break
-        if line and CODE_START.search(before):
-            at = len(before)
-            for m in CODED.finditer(before + line):
-                if m.end() > at:
-                    if m.start() < at:
-                        bad[i - 1] = bad[i] = "a coded character"
-                    break
-        before = line
-    return lines, parts[1::2], bad
+            at = starts[i + 1] if i + 1 < len(starts) else len(text)
+    if len(lines) > 1:
+        # A code can go on over many lines, but not over an empty one.
+        whole = [line or "\n" for line in lines]
+        starts = [0, *accumulate(map(len, whole))]
+        for m in CODED.finditer("".join(whole)):
+            first = bisect_right(starts, m.start()) - 1
+            if m.end() > starts[first + 1] and coded(m, masked):
+                last = bisect_left(starts, m.end())
+                bad.update(dict.fromkeys(range(first, last), "a coded character"))
+    marks = "".join(c for c in set(text) if unicodedata.combining(c))
+    if marks:
+        starts = [0, *accumulate(map(len, parts))][::2]
+        for m in re.finditer(f"[{marks}]{{{MARKS + 1},}}", text):
+            i = bisect_right(starts, m.start()) - 1
+            bad.setdefault(i, "too many combining marks")
+    return lines, breaks, bad
 
 
 def dashed(name):
@@ -436,22 +470,27 @@ class Hider:
 
     def hide(self, text, names=True, field="text"):
         """`text` without its coded lines, and with a mark for each private one."""
-        lines, breaks, bad = split_codes(text)
-        if bad:
-            for i, reason in sorted(bad.items()):
-                self.withheld.append((field, i + 1, reason))
-                lines[i] = withheld(lines[i])
-            text = "".join(a + b for a, b in zip(lines, [*breaks, ""], strict=True))
+        text = self.without_codes(text, field, masked=False)
         # One mark can expose another match.
         for _ in range(4):
             before = text
             text = self.once(text, names)
             if text == before:
-                return text
+                return self.without_codes(text, field, masked=True)
         self.withheld.extend(
-            (field, i, "unstable masking") for i in range(1, len(lines) + 1)
+            (field, i, "unstable masking")
+            for i in range(1, len(BREAK.findall(text)) + 2)
         )
         return withheld(text)
+
+    def without_codes(self, text, field, masked):
+        lines, breaks, bad = split_codes(text, masked)
+        if not bad:
+            return text
+        for i, reason in sorted(bad.items()):
+            self.withheld.append((field, i + 1, reason))
+            lines[i] = withheld(lines[i])
+        return "".join(a + b for a, b in zip(lines, [*breaks, ""], strict=True))
 
     def once(self, text, names):
         text = FILE_URL.sub("", text)
