@@ -65,3 +65,36 @@ def test_directory(box, root, kind):  # noqa: F811
     code, out = run(box, "status")
     assert code == 0, out
     private(box, out)
+
+
+@pytest.mark.parametrize("conversion", ["input", "ident", "text=auto", "true"])
+def test_conversion(box, conversion):  # noqa: F811
+    wt = box["wt"]
+    name = ".github/a"
+    head = track(wt, name)
+    if conversion in ("true", "input"):
+        git(wt, "config", "core.autocrlf", conversion)
+        if conversion == "true":
+            (wt / name).write_bytes(b"original\r\n")
+            git(wt, "add", name)
+    else:
+        (box["main"] / ".git/info/attributes").write_text("* " + conversion + "\n")
+    data = "$Id: made up $\n" if conversion == "ident" else "new\r\n"
+    code, out = build(box, FAKE_SCRIPT=f"write({name!r}, {data!r})")
+    if conversion == "true":
+        assert code == 0 and list((wt / ".astra").glob("held-*.patch")), out
+        return
+    assert code == 5 and "move each" in out and name in out, out
+    assert git(wt, "rev-parse", "HEAD") == head
+    assert not list((wt / ".astra").glob("held-*.patch"))
+    assert (wt / name).read_bytes() == data.encode()
+    objects = subprocess.check_output(
+        ["git", "cat-file", "--batch-all-objects", "--batch"], cwd=wt
+    )
+    assert (b"$Id$" if conversion == "ident" else b"new\n") not in objects
+    away = box["tmp"] / "away"
+    follow(Action.MOVE, wt / name, away)
+    assert run(box, "status")[0] == 0
+    assert (wt / name).read_text() == "original\n"
+    away.rename(wt / "saved")
+    assert run(box, "status")[0] == 0
