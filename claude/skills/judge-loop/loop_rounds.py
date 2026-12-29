@@ -161,6 +161,15 @@ def brief_items(st, role):
     return held
 
 
+def prepare_briefs(loop, roles, incoming=None):
+    """Gather once for the wave. Only judges getting a brief see new names."""
+    if roles:
+        gather_now(loop, save=False, incoming=incoming)
+    pairs = {role: brief_items(loop.st, role) for role in roles}
+    loop.check_size()
+    return pairs
+
+
 def judge_prompt(loop, role, n, mode, agents, rows, model, refused=(), *, held=None):
     st, rel = loop.st, loop.rel
     lines = []
@@ -401,7 +410,7 @@ def agents_note(agents):
         say(FALLBACK_SENTENCE)
 
 
-def say_brief(loop, role, agents, rows, refused=(), *, held=None):
+def say_brief(loop, role, agents, rows, refused, *, held):
     """The lines and the prompt that start one judge; `refused` are the answers for
     this role that did not count."""
     ctx, st = loop.ctx, loop.st
@@ -456,10 +465,13 @@ def fresh_brief(loop, role):
         )
     check_work(loop)
     n, meta = st["pending"]["round"], judge_meta(loop, role)
+    rows = change_rows(loop)
+    pairs = prepare_briefs(loop, [role])
+    write_settled(loop)
     meta["gone"] = True
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
-    say_brief(loop, role, st["agents"], change_rows(loop), refused_answers(meta))
     loop.save()
+    say_brief(loop, role, st["agents"], rows, refused_answers(meta), held=pairs[role])
     raise Exit(
         0,
         f"Open: one fresh judge for {role}. Next: start it on the brief above, write "
@@ -590,8 +602,8 @@ def cmd_brief(args):
         if entries and step_of(role, meta) == "same":
             retries[role] = entries[-1]
         else:
-            prepared[role] = entries, brief_items(st, role)
-    loop.check_size()
+            prepared[role] = entries
+    pairs = prepare_briefs(loop, prepared)
     if not kept:
         if stale:
             count_moved = move_stale(loop, n)
@@ -626,8 +638,7 @@ def cmd_brief(args):
         if role in retries:
             say_same_judge(loop, role, retries[role])
         elif role in prepared:
-            entries, pairs = prepared[role]
-            say_brief(loop, role, agents, rows, entries, held=pairs)
+            say_brief(loop, role, agents, rows, prepared[role], held=pairs[role])
     for role in retries:
         say(GONE.format(role=role))
     j = len(briefed)
@@ -743,8 +754,8 @@ def cmd_save(args):
     except NoScore as err:
         result, reason = None, err.reason
         misses += 1
-        refused.append(keep_refused(loop, role, old, data, err, tokens, mode))
-    loop.write(f"judge/r{n}_{role}.json", data)
+        sub, entry = refusal_record(loop, role, old, data, err, tokens, mode)
+        refused.append(entry)
     meta = {
         "round": n,
         "briefed": briefed,
@@ -761,15 +772,24 @@ def cmd_save(args):
         meta["refused"] = refused
     if tokens is not None:
         meta["tokens"] = tokens
-    loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
+    # Keep merge keys in state only, just as when gathering from disk.
+    record = json.dumps(meta, sort_keys=True) + "\n"
+    if result is None:
+        step = step_of(role, meta)
+        if step == "fresh":
+            rows = change_rows(loop)
+            pairs = prepare_briefs(loop, [role], entry)
+            write_settled(loop)
+        loop.write(sub, data)
+    loop.write(f"judge/r{n}_{role}.json", data)
+    loop.write(f"judge/r{n}_{role}.meta", record)
     if result is None:
         say_held(refused[-1])
-        step = step_of(role, meta)
         if step == "same":
             say_same_judge(loop, role, refused[-1])
         elif step == "fresh":
-            say_brief(loop, role, st["agents"], change_rows(loop), refused)
             loop.save()
+            say_brief(loop, role, st["agents"], rows, refused, held=pairs[role])
         raise miss_exit(role, reason, misses, step, answer)
     after = save_next(loop, st)
     given = later = ""

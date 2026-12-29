@@ -261,6 +261,14 @@ def test_a_retry_says_what_was_missing_and_no_score(sb, why):
     fresh = prompts(sb.save("general", BAD_FORMS[why]))["general"][1].splitlines()
     added = [line for line in fresh if line not in before]
     assert f"- answer 1: {entry['missing']}" in added
+    if why in (loop.NOT_AN_ABOUT, loop.NOT_A_LABEL, loop.NOT_UTF8):
+        # Check the numeric suffix and paths exactly. They are data, not scores.
+        for line in (
+            "- [Refused1-2] blocking, about other",
+            *(f"  evidence: {REL}/judge/r1_general.refused{k}.txt:1" for k in (1, 2)),
+        ):
+            assert added.count(line) == 1
+            added.remove(line)
     for text in (same, "\n".join(added)):
         text = FORM_NUMBERS.sub("", text)
         assert not WANTED.search(text), WANTED.search(text)
