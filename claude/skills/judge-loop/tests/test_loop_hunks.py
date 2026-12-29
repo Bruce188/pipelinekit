@@ -743,7 +743,7 @@ def test_duplicate_name_swap_beyond_context(sb):
 def test_decorated_class_and_method_moves(tmp_path):
     cls = "@register\nclass Example:\n    @staticmethod\n    def run():\n        pass\n"
     _, kept, total = unmoved(tmp_path, {"a.py": cls}, {"b.py": cls})
-    assert kept == 0 and total == 10
+    assert kept == total == 10
 
 
 @pytest.mark.parametrize("size", range(3, 6))
@@ -1122,7 +1122,7 @@ def expected_changes(pair, raw):
         name
         for name, rows in pieces[0]
         if name
-        and not rows[0].startswith("function ")
+        and rows[0].startswith("def ")
         and all(
             side.count((name, rows)) == 1 and sum(n == name for n, _ in side) == 1
             for side in pieces
@@ -1174,6 +1174,7 @@ def test_seeded_git_moves(sb):
     [
         ("txt", ALPHA),
         ("py", ALPHA + "invalid syntax\n"),
+        ("py", "from module import *\n" + ALPHA),
     ],
 )
 def test_unrecognized_moves_stay(tmp_path, ext, source):
