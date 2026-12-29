@@ -233,3 +233,10 @@ def test_timeout_still_runs(kit):
     rc, out = check(kit, "--quick")
     assert rc == 0 and "[fail]" not in out, out
     assert "edited" in out
+
+
+def test_surrogate_in_command(kit):
+    add_hook(kit, "/bad/\ud800")
+    rc, out = check(kit, "--quick")
+    assert rc != 2 and "invalid Unicode" in out and "Result:" in out, out
+    assert "Traceback" not in out

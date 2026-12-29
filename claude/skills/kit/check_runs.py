@@ -278,9 +278,16 @@ def of_env(rest: list[str], depth: int) -> Started | None:
     )
 
 
+def invalid_unicode(hook: dict) -> bool:
+    """JSON permits lone surrogate escapes that cannot form a command."""
+    args = hook.get("args")
+    values = [hook.get("command"), *(args if isinstance(args, list) else [])]
+    return any(isinstance(v, str) and re.search(r"[\ud800-\udfff]", v) for v in values)
+
+
 def start(hook: dict) -> Started | None:
     command, given = hook.get("command"), hook.get("args")
-    if not isinstance(command, str) or UNKNOWN in command:
+    if not isinstance(command, str) or UNKNOWN in command or invalid_unicode(hook):
         return None
     if "args" in hook:
         if not isinstance(given, list) or not all(

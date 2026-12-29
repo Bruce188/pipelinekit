@@ -137,6 +137,9 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 if check_runs:
+                    if check_runs.invalid_unicode(h):
+                        bad.append(f"a hook under {where} contains invalid Unicode")
+                        continue
                     found = check_runs.start(h)
                     path = os.path.join(found.folder, found.script) if found else ""
                     if (
