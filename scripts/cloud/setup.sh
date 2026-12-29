@@ -181,6 +181,23 @@ interrupted_clone() {
   done <"${STAGING}/changed"
 }
 
+# A direct clone killed during transfer can lack even remote.origin.url.
+# Require the temporary pack and an otherwise empty, unborn repository.
+interrupted_download() {
+  local dir="${KIT_DIR}/.git" entries refs types remotes
+  [ ! -e "$dir/index" ] && [ ! -e "$dir/index.lock" ] || return 1
+  compgen -G "$dir/objects/pack/tmp_pack_*" >/dev/null || return 1
+  entries="$(find "$KIT_DIR" -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" || return 1
+  [ -z "$entries" ] || return 1
+  grep -Fxq 'ref: refs/heads/.invalid' "$dir/HEAD" || kit_git symbolic-ref -q HEAD >/dev/null || return 1
+  remotes="$(kit_git remote)" || return 1
+  [[ -z $remotes || $remotes == origin ]] || return 1
+  refs="$(kit_git for-each-ref)" || return 1
+  [ -z "$refs" ] || return 1
+  types="$(kit_git cat-file --batch-all-objects --batch-check='%(objecttype)')" || return 1
+  [[ $types != *commit* ]]
+}
+
 checkout() {
   capture git -C "${KIT_DIR}" checkout --quiet --no-overwrite-ignore "$@"
 }
@@ -190,19 +207,26 @@ get_kit() {
   local advice="save your work and move the folder aside before retrying"
   clean_staging
   if [ -e "${KIT_DIR}" ]; then
-    if [ ! -d "${KIT_DIR}/.git" ] || [ "$(kit_git config --local --get remote.origin.url)" != "${REPO}" ]; then
-      fail "${KIT_DIR} is there and is not a clone of ${REPO}"
-    fi
-    commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
-      fail "cannot check local commits; ${advice}"
-    [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
-    changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes; ${advice}"
-    if [ -n "${changes}" ]; then
+    local url="" invalid="${KIT_DIR} is there and is not a clone of ${REPO}"
+    [ -d "${KIT_DIR}/.git" ] && [ ! -L "$KIT_DIR" ] && [ ! -L "$KIT_DIR/.git" ] || fail "$invalid"
+    url="$(kit_git config --local --get-all remote.origin.url)" || [ "$?" = 1 ] || fail "$invalid"
+    [[ -z $url || $url == "$REPO" ]] || fail "$invalid"
+    if interrupted_download; then
       stage
-      if ! interrupted_clone; then
-        fail "${KIT_DIR} has local changes; ${advice}"
-      fi
       repair=1
+    else
+      [ "$url" = "$REPO" ] || fail "$invalid"
+      commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
+        fail "cannot check local commits; ${advice}"
+      [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
+      changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes; ${advice}"
+      if [ -n "${changes}" ]; then
+        stage
+        if ! interrupted_clone; then
+          fail "${KIT_DIR} has local changes; ${advice}"
+        fi
+        repair=1
+      fi
     fi
   else
     stage

@@ -184,7 +184,42 @@ rendered() {
   done
 }
 
+download() {
+  local remote
+  for remote in "$K" ""; do
+    fresh
+    git init -q "$dest"
+    touch "$dest/.git/objects/pack/tmp_pack_abcdef"
+    git -C "$dest" remote add origin elsewhere
+    run main
+    failed "get the kit" "not a clone"
+    git -C "$dest" remote remove origin
+    [ -z "$remote" ] || git -C "$dest" remote add origin "$remote"
+    echo mine >"$dest/mine.log"
+    run main
+    [[ "$OUT" == *failed* && $(cat "$dest/mine.log") == mine ]] || fail "$OUT"
+    git -C "$dest" add -f mine.log
+    rm "$dest/mine.log"
+    run main
+    [[ "$OUT" == *failed* && $(git -C "$dest" show :mine.log) == mine ]] || fail "$OUT"
+    rm "$dest/.git/index"
+    echo 'ref: refs/heads/.invalid' >"$dest/.git/HEAD"
+    run main
+    [[ "$OUT" == *" installed"* ]] || fail "$OUT"
+  done
+  fresh
+  git init -q "$dest"
+  git -C "$dest" remote add origin "$K"
+  touch "$dest/.git/objects/pack/tmp_pack_abcdef"
+  git -C "$dest" commit -qm 'feat: mine' --allow-empty
+  git -C "$dest" update-ref refs/stash HEAD
+  git -C "$dest" update-ref -d HEAD
+  run main
+  [[ "$OUT" == *failed* ]] && git -C "$dest" rev-parse --verify -q refs/stash >/dev/null || fail "$OUT"
+}
+
 disk_error
+download
 overlap
 full_again
 stale
