@@ -156,6 +156,10 @@ def test_silence_requires_named_key(sb, legacy):
     assert sb.save("general", result()).code == 0
     assert sb.run("round").code == int(not legacy)
     assert sb.state()["items"]["general:B1"]["open"] != legacy
+    if not legacy:
+        sb.change("app.py", 6, tag="r3")
+        assert sb.judge({"general": result()}).code == 0
+        assert sb.briefs[-1].count("- [B1]") == 1
 
 
 @pytest.mark.parametrize("kind", ["combined", "stack", "plan"])
@@ -171,24 +175,26 @@ def test_open_roles_once(sb, kind):
             sb.start_build("--panel", "full")
         roles = loop.FULL_PANEL
         args = ()
-    scores = {
-        role: result(
-            9, blocking=[item("B1", **({"pr": 21} if kind == "stack" else {}))]
-        )
-        for role in roles
-    }
-    assert sb.judge(scores, *args).code == 1
-    if kind == "plan":
-        (sb.loopdir(*args) / "plan.md").write_text("# Plan\n\nnext step\n")
-    else:
-        sb.change("b.py" if kind == "stack" else "app.py", 5, tag="r2")
-    run = sb.run("brief")
-    assert run.code == 0
-    for judge in loop.COMBINED if not args else roles:
-        _, lines = brief_of(run, judge, 2)
-        for role in judge.split("+"):
-            name = role + ":B1" if "+" in judge else "B1"
-            assert sum(line.startswith(f"- [{name}]") for line in lines) == 1
+    fields = {"pr": 21} if kind == "stack" else {}
+    first = result(9, blocking=[item("B1", **fields)])
+    assert sb.judge(dict.fromkeys(roles, first), *args).code == 1
+    for n in (2, 3):
+        if kind == "plan":
+            (sb.loopdir(*args) / "plan.md").write_text(f"# Plan\n\nstep {n}\n")
+        else:
+            sb.change("b.py" if kind == "stack" else "app.py", n + 4, tag=f"r{n}")
+        run = sb.run("brief")
+        assert run.code == 0
+        for judge in loop.COMBINED if not args else roles:
+            _, lines = brief_of(run, judge, n)
+            entries = []
+            for role in judge.split("+"):
+                name = role + ":B1" if "+" in judge else "B1"
+                assert sum(line.startswith(f"- [{name}]") for line in lines) == 1
+                entries.append(item(name, **fields))
+            answer = result(9.5, blocking=entries) if n == 2 else result()
+            assert sb.save(judge, answer, *args).code == 0
+        assert sb.run("round").code == int(n == 2)
 
 
 def test_rebrief_keeps_named_keys_and_saved_judge(sb):
@@ -235,8 +241,12 @@ def test_bad_brief_record(sb, bad):
 
 
 @pytest.mark.parametrize("reuse", [False, True])
-def test_part_renamed(sb, reuse):
+@pytest.mark.parametrize("accepted_before", [False, True])
+def test_part_renamed(sb, reuse, accepted_before):
     old = second_brief(sb)
+    accepted = {"kind": "blocking", "about": "security"}
+    if accepted_before:
+        sb.set_state(accepted_open={"general:B1": accepted})
     entries = [dict(old, id="B2", about="other")]
     if reuse:
         entries.insert(0, item("B1", evidence="other.py:1"))
@@ -249,6 +259,10 @@ def test_part_renamed(sb, reuse):
     assert st["items"]["general:B2"]["first"] == 1
     assert st["items"]["general:B2"]["about"] == "security"
     assert st["rounds"][0]["serious"] == ["general:B2"]
+    if accepted_before:
+        assert st["accepted_open"] == {"general:B2": accepted}
     sb.change("app.py", 6, tag="r3")
-    assert sb.judge({"general": result(9.5, blocking=entries)}).code == 1
+    end = sb.judge({"general": result(9.5, blocking=entries)})
+    assert end.code == int(reuse or not accepted_before)
+    assert sb.state()["items"]["general:B2"]["open"]
     assert sb.briefs[-1].count("- [B2]") == 1
