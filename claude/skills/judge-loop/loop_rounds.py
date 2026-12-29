@@ -152,7 +152,16 @@ def start_of(agents, role, model):
     return f"general-purpose, model {model}"
 
 
-def judge_prompt(loop, role, n, mode, agents, rows, model, refused=()):
+def brief_items(st, role):
+    """Record and return the same list before checking the pending state size."""
+    held = own_open(st, role)
+    named = st["pending"].setdefault("named", {})
+    keys = [name if is_combined(role) else f"{role}:{name}" for name, _ in held]
+    named[role] = list(dict.fromkeys([*named.get(role, ()), *keys]))
+    return held
+
+
+def judge_prompt(loop, role, n, mode, agents, rows, model, refused=(), *, held=None):
     st, rel = loop.st, loop.rel
     lines = []
     if agents == "fallback" or role == "codex":
@@ -221,10 +230,8 @@ def judge_prompt(loop, role, n, mode, agents, rows, model, refused=()):
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
-    held = own_open(st, role)
-    named = st["pending"].setdefault("named", {})
-    keys = [name if is_combined(role) else f"{role}:{name}" for name, _ in held]
-    named[role] = list(dict.fromkeys([*named.get(role, ()), *keys]))
+    if held is None:
+        held = brief_items(st, role)
     if closed:
         lines += closed_prompt(loop, held)
     elif held:
@@ -394,7 +401,7 @@ def agents_note(agents):
         say(FALLBACK_SENTENCE)
 
 
-def say_brief(loop, role, agents, rows, refused=()):
+def say_brief(loop, role, agents, rows, refused=(), *, held=None):
     """The lines and the prompt that start one judge; `refused` are the answers for
     this role that did not count."""
     ctx, st = loop.ctx, loop.st
@@ -410,7 +417,7 @@ def say_brief(loop, role, agents, rows, refused=()):
         say(CODEX_SENTENCE)
     say(f"Repository: {clean(ctx.root, 4096)}")
     say(f"Answer file: {loop.rel}/judge/in/r{n}_{role}.txt")
-    prompt = judge_prompt(loop, role, n, mode, agents, rows, model, refused)
+    prompt = judge_prompt(loop, role, n, mode, agents, rows, model, refused, held=held)
     if role == "codex":
         # codex writes the answer file itself: no judge text passes the shell
         loop.write(f"judge/in/r{n}_codex.prompt.txt", prompt + "\n")
@@ -573,6 +580,17 @@ def cmd_brief(args):
         for role, mode in modes.items()
         if mode != "skipped"
     }
+    briefed = briefed_roles(st)
+    prepared, retries = {}, {}
+    for role in briefed:
+        if role in ran:
+            continue
+        meta = judge_meta(loop, role) if kept else {}
+        entries = refused_answers(meta)
+        if entries and step_of(role, meta) == "same":
+            retries[role] = entries[-1]
+        else:
+            prepared[role] = entries, brief_items(st, role)
     loop.check_size()
     if not kept:
         if stale:
@@ -595,8 +613,7 @@ def cmd_brief(args):
         agents_note(args.agents)
     st.pop("waiting", None)
     write_settled(loop)
-    briefed = briefed_roles(st)
-    saved, again = ran, []
+    loop.save()
     for role in judges:
         if modes[role] == "skipped":
             say(skip_line(loop, role, work))
@@ -606,17 +623,12 @@ def cmd_brief(args):
     if usage:
         say(usage)
     for role in briefed:
-        if role in saved:
-            continue
-        meta = judge_meta(loop, role)
-        entries = refused_answers(meta)
-        if entries and step_of(role, meta) == "same":
-            say_same_judge(loop, role, entries[-1])
-            again.append(role)
-            continue
-        say_brief(loop, role, agents, rows, entries)
-    loop.save()
-    for role in again:
+        if role in retries:
+            say_same_judge(loop, role, retries[role])
+        elif role in prepared:
+            entries, pairs = prepared[role]
+            say_brief(loop, role, agents, rows, entries, held=pairs)
+    for role in retries:
         say(GONE.format(role=role))
     j = len(briefed)
     if not kept:
@@ -626,9 +638,9 @@ def cmd_brief(args):
             "Next: start each judge, write its answer to its answer file, "
             "loop.py save <role>.",
         )
-    missing = [role for role in briefed if role not in saved]
+    missing = [role for role in briefed if role not in ran]
     head = (
-        f"Open: round {n} of {st['budget']} is briefed already, {len(saved)} of {j} "
+        f"Open: round {n} of {st['budget']} is briefed already, {len(ran)} of {j} "
         f"results kept (missing: {', '.join(missing) or 'none'})."
     )
     if not missing:
