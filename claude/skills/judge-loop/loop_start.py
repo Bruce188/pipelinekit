@@ -738,8 +738,8 @@ def no_history(
 ):
     return Exit(
         2,
-        f"Refused: {show_branch(branch, 'this branch') if branch else 'HEAD'} and {show_branch(base)} "
-        f"share no history. Next: {tail}.",
+        f"Refused: {show_branch(branch, 'this branch') if branch else 'HEAD'} and "
+        f"{show_branch(base)} share no history. Next: {tail}.",
     )
 
 
@@ -763,7 +763,8 @@ def on_base(base, starting, stack, has_remote=True):
             then += "; for a plan loop, loop.py start plan --name <issue>-<slug>"
     return Exit(
         2,
-        f"Refused: {show_branch(base, 'this branch')} is the base branch. Next: {then}.",
+        f"Refused: {show_branch(base, 'this branch')} is the base branch. "
+        f"Next: {then}.",
     )
 
 

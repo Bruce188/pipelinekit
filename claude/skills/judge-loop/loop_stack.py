@@ -356,25 +356,34 @@ def load_stack(path):
 
 def chain_heads(ctx, stack, then):
     """{pr: head} of every branch of the stack; each must hold the one below."""
-    heads, below = {}, None
+    heads = stack_tips(ctx, stack)
+    problem = chain_problem(ctx, stack, heads)
+    if problem:
+        why, fix = problem
+        raise refuse(why, f"{fix}, then {then}")
+    return heads
+
+
+def chain_problem(ctx, stack, heads):
+    """Return the first broken link and its repair, in stack order."""
+    below = None
     for entry in stack["prs"]:
         branch = show_branch(entry["branch"])
-        sha = ctx.resolve(f"refs/heads/{entry['branch']}")
+        sha = heads[str(entry["pr"])]
         if not sha:
-            raise refuse(
+            return (
                 f"no branch {branch} here (#{entry['pr']})",
-                f"check out each branch of the stack once, then {then}",
+                "check out each branch of the stack once",
             )
         if below and not ctx.is_ancestor(below[1], sha):
             lower = show_branch(below[0])
-            raise refuse(
+            return (
                 f"{branch} does not hold {lower}, the branch below it",
                 f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
-                f"ship_stack.py update {branch} (never rebase), then {then}",
+                f"ship_stack.py update {branch} (never rebase)",
             )
-        heads[str(entry["pr"])] = sha
         below = (entry["branch"], sha)
-    return heads
+    return None
 
 
 def check_stack(ctx, stack, size):

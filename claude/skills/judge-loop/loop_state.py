@@ -149,10 +149,9 @@ class Ctx:
         return self.git.code("merge-base", "--is-ancestor", older, newer) == 0
 
 
-DIRTY = (
-    "Refused: tracked files have uncommitted changes. "
-    "Next: commit, then the same command."
-)
+DIRTY_REASON = "tracked files have uncommitted changes"
+DIRTY_STEP = "commit"
+DIRTY = f"Refused: {DIRTY_REASON}. Next: {DIRTY_STEP}, then the same command."
 
 
 def link_error(rel, folder):

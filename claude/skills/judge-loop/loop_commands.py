@@ -16,13 +16,14 @@ from loop_rounds import *
 # status -----------------------------------------------------------------------
 
 
-def next_text(loop):
+def next_text(loop, step=None):
     """What comes next for this loop, the text after "Next: "."""
     st = loop.st
     if st["outcome"] != "open":
         return closing_line(loop, check_branches=False).split(" Next: ", 1)[1]
     if st["pending"]:
-        if len(saved_roles(loop)) < len(briefed_roles(st)):
+        step = step or pending_advice(loop)
+        if step.missing:
             until = waits_for_usage(st)
             rest = (
                 f"after {until}, {USAGE_AGAIN} for"
@@ -34,7 +35,7 @@ def next_text(loop):
                 "save <role>; resume a judge that died by its agent id; "
                 f"{rest} the judges that never started."
             )
-        return "loop.py round."
+        return f"{step.command}."
     if st.get("held"):
         return (
             f"open an issue for each left-out line named above (gh issue create) "
@@ -60,6 +61,13 @@ def status_data(loop):
     st = loop.st
     saved = saved_roles(loop)
     pending = st["pending"]
+    missing = missing_roles(loop, saved) if pending else ()
+    step = (
+        pending_advice(loop, missing) if pending and st["outcome"] == "open" else None
+    )
+    warnings = missing_area_notes(loop)
+    if step:
+        warnings.extend(step.warnings)
     return {
         "kind": loop.kind,
         "name": loop.name,
@@ -95,18 +103,18 @@ def status_data(loop):
         "pending_modes": pending.get("modes", {}) if pending else {},
         "pending_models": pending.get("models", {}) if pending else {},
         "saved": saved,
-        "missing": [r for r in briefed_roles(st) if r not in saved] if pending else [],
+        "missing": list(missing),
         "open": [k for k, _ in ordered_open(st)],
         "settled": [
             k
             for k, it in st["items"].items()
             if it["settled"] and not it["settled"]["raised_again"]
         ],
-        "next": qualify_next(next_text(loop)),
+        "next": next_text(loop, step),
         "cost": cost_data(st),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
-        "warnings": missing_area_notes(loop),
+        "warnings": warnings,
         "unfiled": unfiled_work(loop),
         "unbuilt_plans": unbuilt_plans(loop.ctx),
     }
@@ -128,6 +136,7 @@ def cmd_status(args):
     st = loop.st
     data = status_data(loop)
     if args.json:
+        data["next"] = qualify_next(data["next"])
         data["unbuilt_plans"] = list(data["unbuilt_plans"])
         say(json.dumps(data, sort_keys=True))
         return 0
@@ -191,12 +200,12 @@ def cmd_status(args):
             0,
             f"Open: round {data['round']} of {st['budget']} waits on the usage guard "
             f"until {until}; no judge starts before ({len(data['saved'])} of {j} "
-            f"results saved). Next: {next_text(loop)}",
+            f"results saved). Next: {data['next']}",
         )
     raise Exit(
         0,
         f"Open: round {data['round']} of {st['budget']}, {len(data['saved'])} of {j} "
-        f"results saved (missing: {missing or 'none'}). Next: {next_text(loop)}",
+        f"results saved (missing: {missing or 'none'}). Next: {data['next']}",
     )
 
 
@@ -516,7 +525,8 @@ def cmd_leftovers(args):
     if args.one and not args.file:
         raise Exit(
             2,
-            f"Refused: --one goes with --file. Next: {owner_next(st)}loop.py leftovers --file --one.",
+            "Refused: --one goes with --file. Next: "
+            f"{owner_next(st)}loop.py leftovers --file --one.",
         )
     if args.file:
         check_branch(loop)
@@ -562,7 +572,8 @@ def cmd_leftovers(args):
     if todo:
         raise Exit(
             0 if args.dir else 3,
-            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: {owner_next(st)}loop.py "
+            f"{head}, {count(len(todo), 'follow-up')} without an issue. Next: "
+            f"{owner_next(st)}loop.py "
             f"leftovers --file opens an issue for each, then {end_step(st)}.",
         )
     raise Exit(0, f"{head}, every follow-up has an issue. Next: {end_step(st)}.")

@@ -365,8 +365,8 @@ def test_hidden_checkout_finish(sb):
     assert run.code == 2
     assert "another branch, this branch is checked out" in run.last
     assert (
-        f"check out the branch named in the branch field of docs/loops/{name}/build/state.json"
-        in run.last
+        "check out the branch named in the branch field of "
+        f"docs/loops/{name}/build/state.json" in run.last
     )
     assert "é" not in run.out and "ø" not in run.out
 
@@ -405,6 +405,11 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         ]
         (sb.loopdir() / "changes.md").write_text("- followup: the export\n")
         offers.append(sb.run("finish"))
+        sb.filed(number=42)
+        pushed_with_pr(sb, body="Follow-up #42")
+        unfiled = sb.run("finish")
+        assert "followup: row has no issue" in unfiled.last, unfiled
+        offers.append(unfiled)
     else:
         offers = [sb.run("abandon", "--note", "stop")]
     offers.append(sb.run("leftovers", "--one"))
@@ -413,3 +418,115 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         assert "ask the owner" in run.last.split("loop.py leftovers --file")[0], (
             run.last
         )
+
+
+@pytest.mark.parametrize("saved", ["some", "all"])
+@pytest.mark.parametrize(
+    ("kind", "state", "first"),
+    [
+        ("build", "clean", ""),
+        ("build", "dirty", "commit"),
+        ("build", "moved", "loop.py brief"),
+        ("build", "dirty and moved", "commit"),
+        ("build", "reset", "fix the open items"),
+        ("plan", "clean", ""),
+        ("plan", "moved", "loop.py brief"),
+        ("plan", "reset", "fix the open items"),
+        ("stack", "clean", ""),
+        ("stack", "moved", "loop.py brief"),
+        ("stack", "lower", "ship_stack.py update feat/12-b"),
+    ],
+)
+def test_follow_pending_steps(sb, kind, state, first, saved):
+    plan = kind == "plan"
+    where = ("plan", "p1") if plan else ("build", None)
+    if kind == "stack":
+        start_stack(sb)
+    else:
+        sb.two_judges()
+        if plan:
+            sb.start_plan()
+        else:
+            sb.start_build()
+    folder = sb.loopdir(*where)
+    path = folder / "plan.md"
+    if state == "reset":
+        old = path.read_text() if plan else sb.head()
+        assert sb.judge({"general": nine("I1"), "tests": 10}, *where).code == 1
+        if plan:
+            path.write_text("# Revised plan\n")
+        else:
+            sb.change("app.py", 4)
+    assert sb.run("brief").code == 0
+    if state == "reset":
+        if plan:
+            path.write_text(old)
+        else:
+            sb.git("reset", "--hard", old)
+    if "moved" in state:
+        if plan:
+            path.write_text("# Changed plan\n")
+        else:
+            sb.change("app.py", 5)
+    if "dirty" in state:
+        sb.write("app.py", "edited\n")
+    if state == "lower":
+        sb.git("checkout", "-q", "feat/11-a")
+        sb.change("a.py", 6)
+        sb.git("checkout", "-q", "feat/12-b")
+
+    before = json.loads(sb.run("status", "--json").out)
+    roles = before["missing"]
+    assert roles and not before["saved"]
+    if not first:
+        no_answers = sb.run("round")
+        assert no_answers.code == 3
+        assert f"loop.py save {roles[0]}" in no_answers.last
+    for role in roles[:1] if saved == "some" else roles:
+        run = sb.save(role, 10, *where)
+        assert run.code == 0, run
+    status = sb.run("status")
+    data = json.loads(sb.run("status", "--json").out)
+    assert data["next"] == status.last.split("Next: ")[1]
+    step = run.last.split("Next: ")[1]
+    if first:
+        refusal = sb.run("round")
+        assert refusal.code == 2, refusal
+        for advice in (
+            before["next"],
+            data["next"],
+            step,
+            refusal.last.split("Next: ")[1],
+        ):
+            assert first in advice, advice
+            assert advice.split("loop.py ", 1)[1].startswith("brief")
+            if first != "loop.py brief":
+                assert "then loop.py brief" in advice
+        assert "Warning:" in run.out and "Warning:" in status.out
+        assert data["warnings"]
+        if first == "commit":
+            sb.commit()
+        elif state == "lower":
+            sb.update_stack(step.split("ship_stack.py update ")[1].split()[0])
+        elif state == "reset":
+            assert "changes.md" in step
+            (folder / "changes.md").write_text("- r1 [general I1] answered: checked\n")
+    else:
+        assert "loop.py save" in before["next"]
+        assert ("loop.py save" if data["missing"] else "loop.py round") in data["next"]
+    command = step.split("loop.py ", 1)[1].split(",")[0].rstrip(".").split()
+    if command[0] == "save":
+        sb.answer(command[1], result(10), *where)
+    followed = sb.run(*command)
+    assert followed.code == 0, followed
+
+
+def test_unreadable_plan_does_not_block_status_or_save(sb):
+    sb.start_plan()
+    assert sb.run("brief").code == 0
+    plan = sb.loopdir("plan", "p1") / "plan.r1.md"
+    plan.unlink()
+    plan.mkdir()
+    assert sb.run("status").code == 0
+    assert sb.save("general", 10, "plan", "p1").code == 0
+    assert sb.run("round").code == 2
