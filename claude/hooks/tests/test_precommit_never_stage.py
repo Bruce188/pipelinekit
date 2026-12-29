@@ -99,7 +99,7 @@ def copied_kit(tmp_path: Path) -> Path:
     shutil.copytree(KIT / "git-hooks", kit / "git-hooks")
     (kit / "hooks").mkdir()
     names = ("bash-guard.py", "kitlog.py", "filesize.py", "shellwords.py")
-    for name in (*names, "shellrun.py"):
+    for name in (*names, "shellrun.py", "mergecheck.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     return kit
 
@@ -529,6 +529,7 @@ def test_gitlink_directory_pattern(tmp_path, hook):
     assert p.returncode != 0 and "docs/loops/" in p.stderr
 
 
+@pytest.mark.usefixtures("gitleaks")
 @pytest.mark.parametrize("merging", [False, True])
 @pytest.mark.parametrize(
     "setting",
@@ -537,8 +538,6 @@ def test_gitlink_directory_pattern(tmp_path, hook):
 def test_plain_staged_diff(repo, merging, setting):
     import random
 
-    if not shutil.which("gitleaks"):
-        pytest.skip("needs gitleaks 8")
     if merging:
         repo.unchecked("base")
         assert repo.git("checkout", "-qb", "other").returncode == 0

@@ -252,6 +252,7 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 # The checker's modules are installed, and running it leaves no cache file there.
 for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
+test -f "$CLAUDE_HOME/hooks/mergecheck.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
 test -f "$CLAUDE_HOME/hooks/shellwords.py"
 test -f "$CLAUDE_HOME/hooks/shellrun.py"

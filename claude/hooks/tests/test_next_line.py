@@ -513,7 +513,7 @@ FAKE = "".join(
 )
 
 
-@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.usefixtures("gitleaks")
 @pytest.mark.parametrize(
     "mode", ["merge", "--no-ff", "--no-commit", "conflict", "octopus"]
 )
@@ -574,7 +574,7 @@ def test_merge_scan(repo, mode, case):
             assert "history" in p.stderr.split("Next:")[-1]
 
 
-@pytest.mark.skipif(not shutil.which("gitleaks"), reason="needs gitleaks 8")
+@pytest.mark.usefixtures("gitleaks")
 @pytest.mark.parametrize(
     "source", ["HEAD", "origin", "user", "remote", "local", "ignore"]
 )
@@ -647,8 +647,106 @@ def test_a_merge_whose_scan_fails_names_the_next_step(repo):
     ends_with_next(
         repo.merge(STUB_EXIT="1").stderr,
         "pre-commit.gitleaks-failed",
-        "git merge --abort, fix gitleaks, then merge again.",
+        "fix gitleaks (gitleaks version shows whether it runs), then git commit "
+        "to conclude the merge.",
     )
+
+
+def conflicted(repo: Repo) -> None:
+    """A merge that stopped on a conflict in base.txt, now resolved. The
+    merged commits are on a remote, so only the staged changes are scanned."""
+    repo.side()
+    for branch, text in (("other", "theirs\n"), ("feat", "ours\n")):
+        assert repo.git("checkout", "-q", branch).returncode == 0
+        repo.write("base.txt", text)
+        p = repo.git("commit", "-q", "--no-verify", "-m", "feat: " + branch)
+        assert p.returncode == 0, p.stderr
+    p = repo.git("update-ref", "refs/remotes/upstream/other", "other")
+    assert p.returncode == 0, p.stderr
+    p = repo.merge()
+    assert p.returncode != 0 and "CONFLICT" in p.stdout
+    repo.write("base.txt", "resolved\n")
+
+
+def parents(repo: Repo) -> int:
+    return len(repo.git("log", "-1", "--format=%P").stdout.split())
+
+
+def test_a_failed_scan_of_a_resolved_merge_keeps_the_resolution(repo):
+    conflicted(repo)
+    ends_with_next(
+        repo.commit(STUB_EXIT="1").stderr,
+        "pre-commit.gitleaks-failed",
+        "fix gitleaks (gitleaks version shows whether it runs), then git commit "
+        "to conclude the merge.",
+    )
+    assert repo.commit().returncode == 0  # gitleaks is fixed
+    assert parents(repo) == 2
+
+
+@pytest.mark.usefixtures("gitleaks")
+def test_a_secret_in_a_resolution_is_taken_out_of_the_file(repo):
+    conflicted(repo)
+    repo.env["PATH"] = os.environ["PATH"]
+    repo.env.pop("GITLEAKS_CONFIG", None)
+    repo.write("base.txt", "token = ghp_" + FAKE + "\n")
+    ends_with_next(
+        repo.commit().stderr,
+        "pre-commit.secret",
+        "take the secret out of each file gitleaks names above, git add <file>, "
+        "then git commit to conclude the merge.",
+    )
+    repo.write("base.txt", "resolved\n")
+    p = repo.commit()
+    assert p.returncode == 0, p.stderr
+    assert parents(repo) == 2
+
+
+def test_a_secret_in_the_history_of_a_resolved_merge_says_what_abort_drops(repo):
+    conflicted(repo)
+    assert repo.git("update-ref", "-d", "refs/remotes/upstream/other").returncode == 0
+    ends_with_next(
+        repo.commit(STUB_EXIT="3").stderr,
+        "pre-commit.secret",
+        "git merge --abort (it drops your conflict resolution), remove the secret "
+        "from the branch's history, then merge again.",
+    )
+
+
+def test_a_scan_that_cannot_be_prepared_does_not_blame_gitleaks(repo, tmp_path):
+    repo.side()
+    p = repo.merge(TMPDIR=str(tmp_path / "gone"))
+    ends_with_next(
+        p.stderr,
+        "pre-commit.scan-not-prepared",
+        "fix what is named above, or check the free space in the temp folder and "
+        "run /kit, then git commit to conclude the merge.",
+    )
+    assert "gitleaks" not in p.stderr
+    event = json.loads((tmp_path / "state/events.jsonl").read_text().splitlines()[-1])
+    assert (event["kind"], event["rule"]) == ("error", "pre-commit.scan-not-prepared")
+    assert "could not be prepared" in event["reason"]
+    p = repo.git(
+        "commit", "-qm", "feat: x", TMPDIR=str(tmp_path / "gone"),
+        PIPELINEKIT_ALLOW_SECRET="1",
+    )  # fmt: skip
+    assert p.returncode == 0 and "through unscanned" in p.stderr, p.stderr
+
+
+def test_a_failing_python_in_the_preparation_is_not_a_gitleaks_failure(repo, tmp_path):
+    repo.write(".gitleaks.toml", "[extend]\nuseDefault = true\n")
+    repo.side()
+    fake = tmp_path / "stub" / "python3"
+    real = shutil.which("python3")
+    fake.write_text(
+        '#!/bin/sh\ncase "$*" in *"mergecheck.py rules"*) exit 1 ;; esac\n'
+        f'exec "{real}" "$@"\n'
+    )
+    fake.chmod(0o755)
+    p = repo.merge()
+    assert p.returncode != 0
+    assert "[pre-commit.scan-not-prepared]" in p.stderr
+    assert "gitleaks" not in p.stderr
 
 
 def test_a_merge_that_brings_in_a_listed_path_names_the_next_step(repo):
@@ -779,6 +877,7 @@ def refusing_rules() -> set[str]:
         "internal.crash",
         "pre-commit.gitleaks-failed",
         "pre-commit.missing",
+        "pre-commit.scan-not-prepared",
     }
     return {rule for rule, kind in rows if kind == "block"} | errors
 

@@ -548,7 +548,8 @@ def guard_rules():
 
 def git_hook_rules():
     text = "".join((HOOKS.parent / "git-hooks" / n).read_text() for n in GIT_HOOKS)
-    text += (HOOKS / "filesize.py").read_text()  # run by both commit hooks
+    for name in ("filesize.py", "mergecheck.py"):  # run by both commit hooks
+        text += (HOOKS / name).read_text()
     text += GUARD.read_text()  # `bash-guard.py pre-commit`, run by pre-commit
     text += (HOOKS / "pr_merge_guard.py").read_text()  # run by pre-push
     return set(re.findall(r"\b(?:commit-msg|pre-commit|pre-push)\.[a-z][a-z-]+", text))
@@ -560,7 +561,7 @@ def test_every_refusal_has_a_rule_id():
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "parse"), rule
-    assert len(git_hook_rules()) == 20, git_hook_rules()
+    assert len(git_hook_rules()) == 22, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
@@ -572,6 +573,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 4, found
     rules |= found
+    formatter = (HOOKS / "post-edit-format.py").read_text()
+    rules.update(re.findall(r'"(format\.[a-z-]+)"', formatter))
     listed = {}
     for page in sorted((REPO / "docs-source").glob("*.md")):
         for line in page.read_text().splitlines():

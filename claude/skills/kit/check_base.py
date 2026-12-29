@@ -31,6 +31,7 @@ HOOKS = (
 HELPERS = (
     "kitlog.py",
     "filesize.py",
+    "mergecheck.py",
     "shellwords.py",
     "shellrun.py",
     "waitloop.py",
@@ -46,6 +47,10 @@ HELPER_LOSS = {
     "filesize.py": (
         "pre-commit and pre-merge-commit let commits and merges through "
         "without the file size limit"
+    ),
+    "mergecheck.py": (
+        "a merge into a repository with gitleaks rules of its own is refused, and "
+        "so is one that brings in a listed path the base branch has"
     ),
     "shellwords.py": (
         "bash-guard.py cannot start, so the commands it checks are refused, "
