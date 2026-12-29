@@ -488,8 +488,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     try:
         with open(a.prompt_file, encoding="utf-8") as f:
             prompt = f.read()
+    except UnicodeDecodeError:
+        emit(f"astra: cannot read the prompt file {a.prompt_file} (invalid UTF-8)")
+        return 2
     except OSError as e:
-        emit(f"astra: cannot read the prompt file ({e.strerror})")
+        emit(f"astra: cannot read the prompt file {a.prompt_file} ({e.strerror})")
         return 2
     for src, dst, root in (
         (os.path.join(wt, "CLAUDE.md"), os.path.join(wt, "AGENTS.md"), wt),
