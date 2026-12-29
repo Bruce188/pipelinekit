@@ -221,9 +221,13 @@ def judge_prompt(loop, role, n, mode, agents, rows, model, refused=()):
         lines.append(READ_CAP)
     if counting_rows(st, rows, role):
         lines += [f"The author's change log: {rel}/changes.md", CHANGE_LOG.format(m=m)]
+    held = own_open(st, role)
+    named = st["pending"].setdefault("named", {})
+    keys = [name if is_combined(role) else f"{role}:{name}" for name, _ in held]
+    named[role] = list(dict.fromkeys([*named.get(role, ()), *keys]))
     if closed:
-        lines += closed_prompt(loop, role)
-    elif held := [pair for pair in own_open(st, role) if pair[1].get("refused")]:
+        lines += closed_prompt(loop, held)
+    elif held:
         lines += [HELD_OPEN, *open_lines(held, new_loop(st))]
     lines += [LABEL_RULE, NIT_RULE, EVERY_GAP, NO_MARK_DOWN, NO_RAISE_AGAIN]
     lines += [HALF_STEPS, VERDICT_RULE]
@@ -448,6 +452,7 @@ def fresh_brief(loop, role):
     meta["gone"] = True
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
     say_brief(loop, role, st["agents"], change_rows(loop), refused_answers(meta))
+    loop.save()
     raise Exit(
         0,
         f"Open: one fresh judge for {role}. Next: start it on the brief above, write "
@@ -590,7 +595,6 @@ def cmd_brief(args):
         agents_note(args.agents)
     st.pop("waiting", None)
     write_settled(loop)
-    loop.save()
     briefed = briefed_roles(st)
     saved, again = ran, []
     for role in judges:
@@ -611,6 +615,7 @@ def cmd_brief(args):
             again.append(role)
             continue
         say_brief(loop, role, agents, rows, entries)
+    loop.save()
     for role in again:
         say(GONE.format(role=role))
     j = len(briefed)
@@ -752,6 +757,7 @@ def cmd_save(args):
             say_same_judge(loop, role, refused[-1])
         elif step == "fresh":
             say_brief(loop, role, st["agents"], change_rows(loop), refused)
+            loop.save()
         raise miss_exit(role, reason, misses, step, answer)
     after = save_next(loop, st)
     given = later = ""

@@ -1,7 +1,8 @@
 """Reproduce the retry failures through the commands that persist the record."""
 
 import pytest
-from loop_fixtures import item, result
+from loop_fixtures import brief_of, item, loop, result
+from test_loop_stack import start_stack
 
 
 @pytest.mark.parametrize("early", [False, True])
@@ -103,3 +104,131 @@ def test_cut_repeat_points_to_counted_text(sb):
     sb.change("app.py", 6, tag="r3")
     run = sb.judge({"general": result(9, blocking=[old])})
     assert "judge/r3_general.json" in run.out
+
+
+@pytest.mark.parametrize(
+    "scenario", ["repeat", "reword", "refused-other", "part", "move"]
+)
+@pytest.mark.parametrize("raise_again", [False, True])
+def test_third_brief(sb, scenario, raise_again):
+    old = second_brief(sb)
+    other = item("B1", evidence="other.py:1", problem="another gap")
+    reports = [old]
+    if scenario == "reword":
+        reports = [dict(old, problem=text) for text in ("one", "two")]
+    elif scenario == "refused-other":
+        reports.append(other)
+    elif scenario == "part":
+        reports = []
+    for report in reports:
+        assert sb.save("general", result(10, blocking=[report])).code == 3
+    counted = result()
+    if scenario in ("part", "move"):
+        counted = result(
+            9, read="part" if scenario == "part" else "full", blocking=[other]
+        )
+    assert sb.save("general", counted).code == 0
+    assert sb.run("round").code == 1
+    sb.change("app.py", 6, tag="r3")
+    run = sb.run("brief")
+    assert run.code == 0
+    names = ["B1"]
+    if scenario in ("part", "move", "refused-other"):
+        names.append("B1-2")
+    for name in names:
+        assert run.out.count(f"- [{name}]") == 1
+    key = names[-1] if scenario in ("part", "move") else "B1"
+    answer = result(9.5, blocking=[dict(old, id=key)]) if raise_again else result()
+    assert sb.save("general", answer).code == 0
+    assert sb.run("round").code == int(raise_again)
+    assert sb.state()["items"]["general:" + key]["open"] == raise_again
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_silence_requires_named_key(sb, legacy):
+    second_brief(sb)
+    st = sb.state()
+    if legacy:
+        st["pending"].pop("named", None)
+    else:
+        st["pending"]["named"] = {"general": []}
+    sb.put_state(st)
+    assert sb.save("general", result()).code == 0
+    assert sb.run("round").code == int(not legacy)
+    assert sb.state()["items"]["general:B1"]["open"] != legacy
+
+
+@pytest.mark.parametrize("kind", ["combined", "stack", "plan"])
+def test_open_roles_once(sb, kind):
+    if kind == "plan":
+        sb.start_plan()
+        roles = ["general"]
+        args = ("plan", "p1")
+    else:
+        if kind == "stack":
+            start_stack(sb)
+        else:
+            sb.start_build("--panel", "full")
+        roles = loop.FULL_PANEL
+        args = ()
+    scores = {
+        role: result(
+            9, blocking=[item("B1", **({"pr": 21} if kind == "stack" else {}))]
+        )
+        for role in roles
+    }
+    assert sb.judge(scores, *args).code == 1
+    if kind == "plan":
+        (sb.loopdir(*args) / "plan.md").write_text("# Plan\n\nnext step\n")
+    else:
+        sb.change("b.py" if kind == "stack" else "app.py", 5, tag="r2")
+    run = sb.run("brief")
+    assert run.code == 0
+    for judge in loop.COMBINED if not args else roles:
+        _, lines = brief_of(run, judge, 2)
+        for role in judge.split("+"):
+            name = role + ":B1" if "+" in judge else "B1"
+            assert sum(line.startswith(f"- [{name}]") for line in lines) == 1
+
+
+def test_rebrief_keeps_named_keys_and_saved_judge(sb):
+    sb.two_judges()
+    sb.start_build()
+    scores = {role: result(9, blocking=["B1", "B2"]) for role in ("general", "tests")}
+    assert sb.judge(scores).code == 1
+    sb.change("app.py", 5, tag="r2")
+    assert sb.run("brief").code == 0
+    assert sb.save("tests", result()).code == 0
+    st = sb.state()
+    named = st["pending"]["named"]
+    assert named["tests"] == ["tests:B1", "tests:B2"]
+    named["tests"].remove("tests:B2")
+    named["general"].remove("general:B2")
+    st["items"]["general:B1"]["open"] = False
+    sb.put_state(st)
+    assert sb.run("brief").code == 0
+    assert sb.state()["pending"]["named"] == {
+        "tests": ["tests:B1"],
+        "general": ["general:B1", "general:B2"],
+    }
+    assert sb.save("general", result()).code == 0
+    assert sb.run("round").code == 1
+    assert sb.state()["items"]["tests:B2"]["open"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {"other": []},
+        {"general": [{}]},
+        {"general": ["general:X"]},
+        {"general": ["general:B1"] * 2},
+    ],
+)
+def test_bad_brief_record(sb, bad):
+    second_brief(sb)
+    st = sb.state()
+    st["pending"]["named"] = bad
+    sb.put_state(st)
+    assert sb.run("brief").code == 2
