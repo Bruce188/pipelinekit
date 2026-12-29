@@ -84,10 +84,10 @@ from shellrun import (  # noqa: E402
     aliases_set,
     as_word,
     config_args,
-    repository_settings,
     inner_command,
     keyword_mode,
     names_changed,
+    repository_settings,
     run_by_git,
     runs,
     shown,
@@ -351,12 +351,26 @@ def pre_commit(hook: str = "pre-commit") -> int:
 
 # ---------------------------------------------------------------- git
 
-GIT_GLOBAL_WITH_ARG = set(
-    "-C -c --git-dir --work-tree --namespace --config-env --attr-source --shallow-file".split()
-)
-GIT_QUERY = set(
-    "-v -h --version --help --html-path --man-path --info-path --exec-path".split()
-)
+GIT_GLOBAL_WITH_ARG = {
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--attr-source",
+    "--shallow-file",
+}
+GIT_QUERY = {
+    "-v",
+    "-h",
+    "--version",
+    "--help",
+    "--html-path",
+    "--man-path",
+    "--info-path",
+    "--exec-path",
+}
 
 
 def run_git(cwd: str, *args: str) -> tuple[int, str]:
