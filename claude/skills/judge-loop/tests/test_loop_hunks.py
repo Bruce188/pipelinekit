@@ -1224,3 +1224,9 @@ def test_blank_lines_in_move_ranges(tmp_path):
     a, b, c, d = map(int, match.groups())
     lines = source.encode().splitlines(keepends=True)
     assert lines[a - 1 : b] == lines[c - 1 : d] == lines
+
+
+def test_partial_whole_creation_and_deletion(tmp_path):
+    text, kept, total = unmoved(tmp_path, {"a.py": ALPHA}, {"b.py": ALPHA})
+    assert kept == 0 < total
+    assert text.count("# Moved lines were left out") == 2

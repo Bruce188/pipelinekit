@@ -441,7 +441,6 @@ def unmoved(patch, blobs=None):
     for i, (header, found) in enumerate(files):
         out.extend(notes[i])
         body = []
-        before = kept
         moved = False
         offset = 0
         retained = not any(
@@ -456,7 +455,7 @@ def unmoved(patch, blobs=None):
             if retained and moved:
                 hunk, offset = projected(hunk, offset)
             body += chunks(hunk)
-        if moved and kept > before and not retained:
+        if moved and not retained:
             out.append(PARTIAL)
         if moved and retained and not body:
             # Git rejects an ordinary file header with no changes. Retain
