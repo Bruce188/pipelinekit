@@ -291,8 +291,8 @@ def test_question_choices():
     cases = [
         ("default: **none** yet", False),
         ("default: not **decided**", False),
-        ("unknown", True),
-        ("no idea", True),
+        ("unknown", False),
+        ("no idea", False),
         ("waiting for the user", False),
         ("awaiting the user's answer", False),
         ("default: unknown, because", False),
@@ -628,7 +628,7 @@ REAL_CHOICES = [
 ]
 
 
-@pytest.mark.parametrize("prefix", ["default: "])
+@pytest.mark.parametrize("prefix", ["default: ", ""])
 @pytest.mark.parametrize(
     "choices, answered", [(OPEN_FORMS, False), (REAL_CHOICES, True)]
 )
@@ -643,3 +643,16 @@ def test_shared_answer_table(prefix, choices, answered):
         ):
             wrong.append(choice)
     assert not wrong, wrong
+
+
+def test_undecided_plain_answer_stops_brief(sb):
+    sb.start_build()
+    for answer in (
+        "T.B.D.",
+        "not decided yet",
+        "undecided",
+        "not sure",
+        "to be decided later",
+    ):
+        ask(sb, f"Q: Which?\nA: {answer}\n")
+        assert sb.run("brief").code == 3, answer

@@ -592,19 +592,23 @@ def question_answer(value):
     )
     head = value[:at]
     if word_line(normalized_answer(head)).strip().casefold() != "default":
-        text = normalized_answer(value)
-        reply = " ".join(word_line(text).casefold().split())
-        if not reply:
-            return False, symbol_choice(text), ""
-        answered = reply not in ("tbd", "todo", "to be decided", "to be determined")
-        return False, answered and not PENDING_ANSWER.fullmatch(reply), ""
+        answered, _ = answer_choice(value)
+        return False, answered, ""
 
     shown = value[at + 1 :]
     opening = re.match(r"[`*_~]+", head)
     if opening:
         shown = shown.removeprefix(opening[0])
     shown = shown.strip()
-    text = normalized_answer(shown)
+    answered, reason = answer_choice(shown)
+    if not reason:
+        shown += " (no reason given)"
+    return True, answered, shown
+
+
+def answer_choice(value):
+    """Does a plain answer or default name a choice, and give a reason?"""
+    text = normalized_answer(value)
     words = word_line(text)
     # A filename such as because.py is a choice.
     because = next(
@@ -615,22 +619,20 @@ def question_answer(value):
         ),
         None,
     )
-    reason = because and words[because.end() :].strip()
-    if not reason:
-        shown += " (no reason given)"
+    reason = bool(because and words[because.end() :].strip())
     end = because.start() if because else len(words)
     choice = " ".join(words[:end].casefold().split())
     if not choice:
-        return True, symbol_choice(text[:end]), shown
+        return symbol_choice(text[:end]), reason
     # Straight quotes and code spans name a literal word when the writer
     # explains the choice. Typographic emphasis alone is ambiguous.
     if reason and re.fullmatch(r"""(["']|`+)\w+\1,?""", text[:end].strip()):
-        return True, True, shown
+        return True, reason
     choice = re.sub(r"^(?:default(?: |$))+", "", choice)
     answered = bool(choice) and not (
         UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)
     )
-    return True, answered, shown
+    return answered, reason
 
 
 def symbol_choice(text):
