@@ -142,8 +142,12 @@ def last_call(path):
         lines = lines[1:]  # the first line is cut
     tokens, entrypoint = None, ""
     for line in reversed(lines):
-        entry = parse(line)
-        if entry is None:
+        entry = transcript.decode_entry(line)
+        if entry is None or entry.get("isSidechain") is True:
+            continue
+        if not transcript.readable(entry):
+            if tokens is None:
+                tokens = 0
             continue
         source = entry.get("entrypoint")
         if not entrypoint and isinstance(source, str):
@@ -151,10 +155,7 @@ def last_call(path):
         if tokens is None:
             if entry.get("type") == "assistant":
                 tokens = context_of(entry)
-            elif (
-                entry.get("type") == "system"
-                and entry.get("subtype") == "compact_boundary"
-            ):
+            elif transcript.is_boundary(entry):
                 tokens = 0
         if tokens is not None and entrypoint:
             break
