@@ -1,6 +1,6 @@
 # An answer `save` refuses
 
-`save` exits 3 for an answer that is no score for its form: a 10 without the read its brief asks for, an item without a place, a missing field, or text that is not one JSON object. Such an answer never counts. It goes back twice before the user is asked. Run `loop.py` as the Commands table in [SKILL.md](../SKILL.md) shows.
+`save` exits 3 for an answer that is no score for its form: a 10 without the read its brief asks for, an item without a place, a missing field, or text that is not one JSON object. An unknown top-level field containing a non-empty list or object also makes the answer no score. Put findings in `blocking` or `improvements`. Such an answer never counts. It goes back twice before the user is asked. Run `loop.py` as the Commands table in [SKILL.md](../SKILL.md) shows.
 
 ## Who is asked next
 

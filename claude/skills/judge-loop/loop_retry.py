@@ -118,6 +118,24 @@ def is_serious(entry, about):
     )
 
 
+def recover_items(data, about):
+    """Recover recognizable findings for a refusal only. Leave anything unclear
+    in its original field so the answer itself is also held for review."""
+    for key, value in list(unexpected_fields(data)):
+        rest = []
+        for entry in entries_of(value):
+            if key.casefold() == "blocking":
+                name = "blocking"
+            elif is_serious(entry, about):
+                name = "improvements"
+            else:
+                rest.append(entry)
+                continue
+            data[name] = entries_of(data.get(name))
+            data[name].append(entry)
+        data[key] = rest
+
+
 def named_serious(data, about):
     """[(kind, entry)] of the serious items in one parsed answer."""
     out = [("blocking", entry) for entry in entries_of(data.get("blocking"))]
@@ -325,6 +343,7 @@ def serious_of(raw, judge, about, prs, rel):
     except (ValueError, RecursionError):
         data = None
     if isinstance(data, dict):
+        recover_items(data, about)
         found, is_clean = named_serious(data, about), is_clean_answer(data, about)
     else:
         found, is_clean = salvage(text, about)

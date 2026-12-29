@@ -893,3 +893,21 @@ def test_refusals_across_changed_work_and_rounds(sb, plan):
     assert len(json.loads(sb.run("status", "--json").out)["open"]) == 3
     run = sb.run("accept", "--note", "x")
     assert run.code == 3 and "3 items" in run.out, run
+
+
+@pytest.mark.parametrize("key", ["Blocking", "findings"])
+@pytest.mark.parametrize("single", [True, False])
+def test_misplaced_items(sb, key, single):
+    briefed(sb)
+    entry = (
+        item("X1", about="security", label="should")
+        if key == "findings"
+        else item("X1")
+    )
+    data = result(**{key: entry if single else [entry]})
+    run = sb.save("general", data)
+    assert run.code == 3, run
+    assert key in run.out and '"blocking"' in run.out and '"improvements"' in run.out
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == ["general:X1"]
