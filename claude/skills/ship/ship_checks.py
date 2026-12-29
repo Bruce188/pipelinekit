@@ -13,6 +13,7 @@ from ship_blocks import visible_lines
 from ship_judged import MAX_TEXT_FILE, base_blob, show_branch
 from ship_links import (
     CLOSING,
+    COVERAGE_MARKER,
     PART,
     closing_issues,
     links,
@@ -243,7 +244,11 @@ def coverage_lines(body):
             and label.rstrip().endswith(label[:2])
         ):
             match = COVERS.fullmatch(label.rstrip()[2:-2])
-        if match or LOOKS_LIKE_COVERS.search(raw):
+        if (
+            match
+            or LOOKS_LIKE_COVERS.search(raw)
+            or (reason.startswith("ambiguous") and COVERAGE_MARKER.search(shown))
+        ):
             yield number, raw, match, reason
         # A standalone issue declaration can introduce a coverage block.
         boundary = not reason and (
