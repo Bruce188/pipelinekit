@@ -138,3 +138,28 @@ def test_the_skill_relays_the_context_lines():
     steps = text.split("## How to answer", 1)[1].split("\n## ", 1)[0]
     assert "the lines of the Context section" in steps
     assert "| Context |" in text
+
+
+def test_snapshot_and_deferred_tools_count_once(kit):
+    where = project(kit)
+    rows = compaction(100_000)
+    rows[3]["attachment"]["addedLines"] = ["Read", "d" * 400]
+    snapshot = {
+        "type": "prompt_snapshot",
+        "tools": [{"name": "Read", "description": "HIDDEN" * 38_333 + "xx"}],
+    }
+    rows.insert(-1, {"type": "attachment", "attachment": snapshot})
+    session(kit, where, rows)
+    rc, out = check(kit, cwd=where)
+    assert rc == 0 and "tool definitions 230,400" in out and "HIDDEN" not in out
+
+
+def test_bad_sizes_do_not_hide_a_good_restart(kit):
+    where = project(kit)
+    rows = compaction(80_000)
+    for bad in [True, -1, None, "1", [], {}, 10**400]:
+        rows += compaction(bad) + compaction(50_000, pre=bad)
+    rows += compaction(90_000)
+    session(kit, where, rows)
+    rc, out = check(kit, cwd=where)
+    assert rc == 0 and "90,000 tokens" in out and out.count("restarted at") == 1

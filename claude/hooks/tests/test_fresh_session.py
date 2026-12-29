@@ -280,7 +280,7 @@ def append(path, *entries):
         fh.write("".join(json.dumps(e) + "\n" for e in entries))
 
 
-def test_after_a_compaction_claude_asks_again(home, tmp_path):
+def test_after_a_compaction_only_the_line_returns(home, tmp_path):
     path = transcript(tmp_path, prompt("p1"), call(20_000), call(101_000))
     assert run(home, path)["decision"] == "block"
     summary = dict(prompt("c1", "This session is being continued"))
@@ -290,7 +290,7 @@ def test_after_a_compaction_claude_asks_again(home, tmp_path):
     append(path, call(105_000))
     assert run(home, path) is None  # within 25k of the last line
     append(path, prompt("p3"), call(130_000))
-    assert run(home, path)["decision"] == "block"
+    assert "decision" not in run(home, path)
 
 
 def test_an_interrupt_is_not_a_prompt(home, tmp_path):
@@ -302,14 +302,13 @@ def test_an_interrupt_is_not_a_prompt(home, tmp_path):
     assert run(home, path) is None
 
 
-def test_a_broken_state_file_starts_over(home, tmp_path):
+def test_broken_state_does_not_repeat_the_question(home, tmp_path):
     state = home.parent.parent / "state" / "fresh-session"
     path = large(tmp_path)
     assert run(home, path) is not None
-    (f,) = state.iterdir()
+    f = state / "s1.json"
     f.write_text('{"prompt": "x", "tokens": "lots"}')
-    assert run(home, path)["decision"] == "block"
-    assert [p.name for p in state.iterdir()] == [f.name]
+    assert "decision" not in run(home, path)
 
 
 def test_a_huge_line_is_skipped(home, tmp_path):

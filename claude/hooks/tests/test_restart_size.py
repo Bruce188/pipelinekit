@@ -149,7 +149,7 @@ def test_an_earlier_offer_does_not_keep_the_line_away(home, tmp_path):
     append(path, *compacted(160_000))
     out = run(home, path)
     assert "restarted at 160k" in out["systemMessage"]
-    assert out["decision"] == "block"
+    assert "decision" not in out
 
 
 def test_not_in_sdk_runs_or_while_a_stop_hook_keeps_claude_going(home, tmp_path):
@@ -346,3 +346,209 @@ def test_the_template_says_what_a_summary_keeps():
         "Leave out finished work and results that can be read again",
     ):
         assert words in rule, words
+
+
+@pytest.mark.parametrize(
+    "first", [compacted(160_000), compacted(40_000) + compacted(50_000)]
+)
+def test_roomier_restarts_do_not_hide_the_warning(home, tmp_path, first):
+    path = transcript(
+        tmp_path,
+        prompt("p"),
+        *first,
+        *compacted(30_000, at=None),
+        *compacted(20_000, at=None),
+    )
+    assert "more room" in run(home, path)["systemMessage"]
+    assert run(home, path) is None
+
+
+@pytest.mark.parametrize("damage", [None, "{", "[]", '{"tokens":1,"full":false}'])
+def test_lost_state_never_repeats_the_question(home, tmp_path, damage):
+    path = transcript(tmp_path, *compacted(160_000))
+    assert run(home, path)["decision"] == "block"
+    state = tmp_path / "state/fresh-session/s1.json"
+    if damage is None:
+        state.unlink()
+    else:
+        state.write_text(damage)
+    append(path, prompt("no"), *compacted(155_000))
+    assert "decision" not in run(home, path)
+
+
+def test_failed_write_still_shows_just_the_line(home, tmp_path):
+    path = transcript(tmp_path, *compacted(160_000))
+    (tmp_path / "state/fresh-session/s1.json").mkdir(parents=True)
+    for _ in range(2):
+        out = run(home, path)
+        assert "160k" in out["systemMessage"] and "decision" not in out
+
+
+BAD = [None, "3", -1, True, 10**400, [{}], {"nested": 2}, 1.5]
+
+
+@pytest.mark.parametrize(
+    "key", ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+)
+@pytest.mark.parametrize("bad", BAD)
+def test_invalid_usage_never_gives_a_partial_total(key, bad):
+    row = call(150_000)
+    row["message"]["usage"][key] = bad
+    assert reader.context_of(row) == 0
+
+
+def test_missing_base_count_and_optional_cache_counts():
+    row = call(150_000)
+    del row["message"]["usage"]["input_tokens"]
+    assert reader.context_of(row) == 0
+    row["message"]["usage"] = {"input_tokens": 500}
+    assert reader.context_of(row) == 500
+
+
+def test_bad_blocks_and_cut_rows_do_not_stop_the_hook(home, tmp_path):
+    path = transcript(
+        tmp_path,
+        None,
+        [],
+        2,
+        {"type": "user", "message": {"content": [{"type": []}]}},
+        prompt("p"),
+        call(150_000),
+    )
+    with path.open("a") as fh:
+        fh.write('{"type":')
+    assert "150k" in run(home, path)["systemMessage"]
+
+
+def test_state_cannot_supply_arguments_to_remember(home, tmp_path):
+    path = transcript(tmp_path, *compacted(160_000))
+    state = tmp_path / "state/fresh-session/s1.json"
+    state.parent.mkdir(parents=True)
+    state.write_text('{"tokens": 1, "path": [], "full": false}')
+    assert run(home, path)["decision"] == "block"
+
+
+def test_damaged_first_call_is_not_replaced_by_a_later_call(tmp_path):
+    damaged = call(150_000)
+    damaged["message"]["usage"]["input_tokens"] = None
+    path = transcript(tmp_path, boundary(), damaged, call(180_000))
+    assert read(path)[0]["restart"] == 0
+
+
+def test_nested_summary_and_invalid_attachment_are_ignored(tmp_path):
+    row = dict(summary(), message={"content": [{"text": {"content": "oops"}}]})
+    path = transcript(
+        tmp_path,
+        boundary(),
+        row,
+        dict(attached("skill_listing", content="bad"), type=None),
+        call(90_000),
+    )
+    assert read(path)[0]["parts"] == {}
+
+
+def test_snapshot_strings_and_deferred_names_in_either_order(tmp_path):
+    snapshot = attached("prompt_snapshot", tools=["Read", "Write"])
+    delta = attached("deferred_tools_delta", addedLines=["Read", "Bash"])
+    for rows in [(snapshot, delta), (delta, snapshot)]:
+        path = transcript(tmp_path, boundary(), *rows, call(90_000))
+        assert read(path)[0]["parts"] == {"tool definitions": 13}
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_bad_calls_never_borrow_a_neighbours_size(home, tmp_path, first):
+    damaged = call(150_000)
+    damaged["message"]["usage"]["input_tokens"] = False
+    rows = [damaged, call(160_000)]
+    path = transcript(tmp_path, prompt("p"), *(rows if first else rows[::-1]))
+    assert run(home, path) is None
+
+
+def test_bad_dates_and_counts_do_not_create_restart_figures(tmp_path):
+    for bad in BAD:
+        row = boundary(pre=bad, at=bad)
+        path = transcript(tmp_path, row, call(160_000))
+        (found,) = read(path)
+        assert not found["pre"] and found["at"] is None
+        for key in ["message", "usage"]:
+            row = call(160_000)
+            target = row if key == "message" else row["message"]
+            target[key] = bad
+            assert reader.context_of(row) == 0
+            del target[key]
+            assert reader.context_of(row) == 0
+
+
+@pytest.mark.parametrize("bad", BAD)
+def test_bad_state_fields_cannot_hide_a_first_warning(home, tmp_path, bad):
+    state = tmp_path / "state/fresh-session/s1.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(
+        json.dumps(dict.fromkeys(["tokens", "prompt", "full", "compactions"], bad))
+    )
+    path = transcript(tmp_path, *compacted(160_000))
+    assert run(home, path)["decision"] == "block"
+
+
+def test_tool_listing_with_descriptions_and_repeated_snapshot(tmp_path):
+    tools = [{"name": "Read", "description": "abc"}]
+    path = transcript(
+        tmp_path,
+        boundary(),
+        attached("prompt_snapshot", tools=tools),
+        attached("deferred_tools_delta", addedLines=["Read: abc", "Write"]),
+        attached("prompt_snapshot", tools=tools),
+        call(90_000),
+    )
+    assert read(path)[0]["parts"] == {"tool definitions": 8}
+
+
+def test_malformed_flags_and_part_fields_are_not_counts(tmp_path):
+    for bad in BAD:
+        rows = [
+            attached("invoked_skills", skills=bad),
+            attached("deferred_tools_delta", addedLines=bad),
+            attached("mcp_instructions_delta", addedBlocks=bad),
+            attached("prompt_snapshot", tools=bad),
+        ]
+        path = transcript(tmp_path, boundary(), *rows, call(150_000))
+        assert not read(path)[0]["parts"]
+
+
+def test_unfinished_compaction_does_not_report_the_old_context(home, tmp_path):
+    path = transcript(tmp_path, prompt("p"), call(160_000), boundary(), summary())
+    assert run(home, path) is None
+
+
+def test_invalid_fields_never_invent_sizes(tmp_path):
+    rows = [
+        boundary(),
+        summary(8),
+        attached("invoked_skills", skills=[{"content": "abc"}]),
+        attached("skill_listing", content="abc"),
+        attached("prompt_snapshot", tools=[{"name": "Read", "description": "abcdef"}]),
+        attached("deferred_tools_delta", addedLines=["Read", "Write"]),
+        attached("mcp_instructions_delta", addedBlocks=["abc"]),
+        attached("agent_listing_delta", addedLines=["abc"]),
+        call(150_000),
+    ]
+    for row in rows:
+        for record in [
+            row,
+            row.get("attachment", {}),
+            row.get("message", {}),
+            row.get("compactMetadata", {}),
+            row.get("message", {}).get("usage", {}),
+        ]:
+            for key, original in list(record.items()):
+                for bad in [*BAD, False, 10**4000, ...]:
+                    if bad is ...:
+                        del record[key]
+                    else:
+                        record[key] = bad
+                    found = read(transcript(tmp_path, *rows))
+                    for one in found:
+                        assert one["pre"] in (0, 167_000)
+                        assert one["restart"] in (0, 150_000)
+                        assert all(0 < count <= 11 for count in one["parts"].values())
+                record[key] = original
