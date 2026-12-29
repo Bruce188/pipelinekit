@@ -1049,7 +1049,7 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
-    from astra_hold import candidates
+    from astra_hold import candidates, isolate, verify
 
     try:
         files, head = candidates(wt, pin, files)
@@ -1066,6 +1066,7 @@ def hold_back(
     flat = ("--no-renames", *PATCH_FLAGS)
     try:
         with side_index(pin) as side:
+            isolate(wt, side)
             steps = [git(wt, "read-tree", "HEAD", pin=side)]
             direct = pin.get("direct", set()).intersection(files)
             ordinary = [p for p in files if p not in direct]
@@ -1092,6 +1093,11 @@ def hold_back(
             raw = git(
                 wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side
             )
+            if not any(r.returncode for r in (*steps, diff, raw)):
+                blobs = verify(wt, side, files, raw.stdout)
+                if not blobs:
+                    pin["blocked"].update(dict.fromkeys(files, ""))
+                    return f"{failed} (patch would not preserve the files)", {}
     except OSError as e:
         if isinstance(e, PermissionError):
             pin["patch_access"] = (
@@ -1103,12 +1109,6 @@ def hold_back(
             error = os.fsdecode(result.stderr).splitlines()
             why = error[0][:180] if error else "git could not prepare the patch"
             return f"{failed} ({why})", None
-    if not diff.stdout:
-        return f"{failed} (git produced an empty patch)", None
-    cells = raw.stdout.split("\0")
-    blobs = {
-        p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
-    }
     try:
         patch = keep_patch(wt, diff.stdout)
     except OSError as e:
