@@ -33,6 +33,7 @@ Stdlib only.
 
 from __future__ import annotations
 
+import html
 import itertools
 import json
 import os
@@ -40,6 +41,7 @@ import re
 import stat
 import subprocess
 import time
+import unicodedata
 from collections import Counter
 
 KINDS = ("plan", "build")
@@ -51,26 +53,16 @@ ROW = re.compile(
     r"(fixed|answered|owner): (\S.*)"
 )
 # questions.md, as judge-loop's loop_issues.py reads it; a test holds the copies
-# of NAME, ROW, UNFINISHED, MARK, Q_LINE, A_LINE, COMMENT and PENDING_ANSWER
+# of NAME, ROW, UNFINISHED, MARK, Q_LINE, A_LINE, EMPTY_ANSWER and COMMENT
 # equal; SETTLED_LINE is checked by behaviour only (PARITY_QUESTIONS).
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*(\S.*)")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+EMPTY_ANSWER = re.compile(MARK + r"A[0-9]{0,3}:()")
 SETTLED_LINE = re.compile(
     MARK + r"(?:Later[0-9]{0,3}:\s*\S|Issue[0-9]{0,3}:\s*#[0-9]).*"
 )
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-# A status left while waiting for the question tool is not the owner's reply.
-PENDING_ANSWER = re.compile(
-    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
-    r"(?: (?:answer|response|reply|decision|input))?"
-    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
-    r"|unanswered|tbd|todo|to be decided|to be determined"
-    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
-    r"|(?:still )?to (?:be )?ask(?:ed)?"
-    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
-    re.I,
-)
 MAX_LOOPS = 200
 MAX_RECORDS = 200
 MAX_STATE = 5 * 1024 * 1024  # as in judge-loop
@@ -252,11 +244,300 @@ def owner_items(folder, st):
     }
 
 
+# Is an answer still open? From here to symbol_choice() a copy of judge-loop's
+# loop_text.py: the words that mean "no answer yet" (PENDING_ANSWER and
+# UNDECIDED), and how a reply is cleaned up before it is matched. Change it there
+# first; a test holds every name below equal.
+LIMIT = 300
+BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+# A status left while waiting for the question tool is not the owner's reply.
+PENDING_ANSWER = re.compile(
+    r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?: s)?)?"
+    r"(?: (?:answer|response|reply|decision|input))?"
+    r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
+    r"|unanswered"
+    r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
+    r"|(?:still )?to (?:be )?ask(?:ed)?"
+    r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
+    re.I,
+)
+UNDECIDED = {
+    "still open",
+    "none yet",
+    "not yet",
+    "not decided",
+    "not yet decided",
+    "undecided",
+    "undetermined",
+    "unresolved",
+    "unknown",
+    "pending",
+    "todo",
+    "tbd",
+    "t.b.d.",
+    "t.b.a.",
+    "t.b.c.",
+    "tbc",
+    "to do",
+    "to be announced",
+    "not known",
+    "not yet known",
+    "unsure",
+    "unclear",
+    "i don't know",
+    "i do not know",
+    "no decision",
+    "to be confirmed",
+    "not sure",
+    "not certain",
+    "not determined",
+    "not settled",
+    "not chosen",
+    "not confirmed",
+    "to be discussed",
+    "to be agreed",
+    "待定",
+    "tba",
+    "to be decided",
+    "to be determined",
+    "n/a",
+    "no idea",
+    "don't know",
+    "<choice>",
+}
+TAG = re.compile(r"""</?[a-zA-Z][\w:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^'"><])*)?/?>""")
+
+
+def clean(text: object, limit: int = LIMIT, *, marks=False) -> str:
+    """One line of characters that show (the rule of clean() in check.py)."""
+    out = []
+    letter = False
+    for ch in unicodedata.normalize("NFC", str(text)[: limit * 8]):
+        kind = unicodedata.category(ch)
+        if kind[0] in "CZ" or ch in BLANK:
+            out.append(" ")
+            letter = False
+        elif marks and kind.startswith("M"):
+            if (
+                letter
+                and ch != "\u034f"
+                and "VARIATION SELECTOR" not in unicodedata.name(ch, "")
+            ):
+                out.append(ch)
+        elif kind not in ("Mn", "Me"):
+            out.append(ch)
+            letter = ch.isalpha()
+    return " ".join("".join(out).split())[:limit]
+
+
+def is_dash(c):
+    return unicodedata.category(c) == "Pd" or unicodedata.name(c, "") in {
+        "MINUS SIGN",
+        "HEAVY MINUS SIGN",
+        "SUPERSCRIPT MINUS",
+        "SUBSCRIPT MINUS",
+        "MODIFIER LETTER MINUS SIGN",
+        "COMMERCIAL MINUS SIGN",
+        "SWUNG DASH",
+    }
+
+
+def is_colon(ch):
+    return ch in "∶ː׃ꓽ" or "COLON" in unicodedata.name(ch, "").split()
+
+
+def word_line(text):
+    """Keep offsets in the normalized line so separators can still be inspected."""
+    chars = []
+    letter = False
+    for ch in text:
+        if letter and unicodedata.category(ch).startswith("M"):
+            chars.append(ch)
+            continue
+        letter = ch.isalpha() and not is_dash(ch) and not is_colon(ch)
+        chars.append(ch if letter or ch.isdigit() else " ")
+    return "".join(chars)
+
+
+UNDECIDED_WORDS = re.compile(
+    # word_line splits contractions at the apostrophe.
+    r"(?:(?:i am|i m|we are|it is|still) )?(?:"
+    + "|".join(
+        re.escape(" ".join(word_line(phrase).split()))
+        for phrase in sorted(UNDECIDED)
+        if phrase != "<choice>"
+    )
+    + r"|(?:todo|tbd|tba|tbc)(?: (?:todo|tbd|tba|tbc))+)"
+    r"(?: (?:yet|so far|for now|later|at this time|at present|"
+    r"at the moment|right now|currently))?"
+)
+
+
+def normalized_answer(value):
+    # Fractions are not digits, even when compatibility expansion contains digits.
+    text = "".join(
+        " " if unicodedata.category(c) == "No" and not c.isdigit() else c
+        for c in html.unescape(value)
+    )
+    text = unicodedata.normalize("NFKC", text)
+    # Only the link label answers the question.
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    # A single element name can itself be the value. The template's
+    # <choice> still denotes a blank.
+    if not re.fullmatch(
+        r"`*<(?!choice>)[a-z][\w:-]*>`*(?:[, ]+because\b.*)?", text, re.I
+    ):
+        text = TAG.sub("", text)
+    return clean(text, len(text), marks=True)
+
+
+def question_answer(value, forms):
+    """Check the form before accepting a reply or listing a default."""
+    if not forms:
+        return (*legacy_answer(value), "")
+    tag, separator, body = value.partition(":")
+    body = body.strip()
+    if separator and tag.casefold() == "user":
+        answered, _ = answer_choice(body)
+        return False, answered, "", "" if answered else "missing a user reply"
+    if not separator or tag.casefold() != "default":
+        # Preserve the specific diagnostic for an empty, decorated template.
+        default, answered, _ = legacy_answer(value)
+        if default and not answered:
+            return True, False, "", ""
+        return (
+            False,
+            False,
+            "",
+            "missing A: user: <reply> or A: default: <choice>, because <reason>",
+        )
+    answered, reason = answer_choice(body)
+    if not answered:
+        return True, False, "", ""
+    # A comma inside a quoted literal does not introduce its reason.
+    literal = re.match(r"""(["']|`+).*?\1(?=,|$)""", body)
+    tail = body[literal.end() :] if literal else body
+    why = re.search(r",\s+because\s+(.+)", tail, re.I)
+    if (
+        not reason
+        or not why
+        or why[1].casefold() == "<reason>"
+        or not word_line(normalized_answer(why[1])).strip()
+    ):
+        return True, False, "", "this default needs a reason after ', because '"
+    return True, True, body, ""
+
+
+def legacy_answer(value):
+    """Return whether this is a default, whether it answers, and what to list."""
+    # Mask tags for separator offsets only. Slice the original for display.
+    masked = TAG.sub(lambda m: " " * len(m[0]), value)
+    # Ignore punctuation before the first word, including leading colons.
+    start = re.search(r"\S", word_line(masked))
+    at = next(
+        (
+            i
+            for i in range(start.start() if start else 0, len(value))
+            if is_colon(masked[i])
+            or (
+                (masked[i] == "=" or is_dash(masked[i]))
+                and masked[i - 1].isspace()
+                and masked[i + 1 : i + 2].isspace()
+            )
+        ),
+        len(value),
+    )
+    head = value[:at]
+    if word_line(normalized_answer(head)).strip().casefold() != "default":
+        answered, _ = answer_choice(value)
+        return False, answered, ""
+
+    shown = value[at + 1 :]
+    opening = re.match(r"[`*_~]+", head)
+    if opening:
+        shown = shown.removeprefix(opening[0])
+    shown = shown.strip()
+    answered, reason = answer_choice(shown)
+    if not reason:
+        shown += " (no reason given)"
+    return True, answered, shown
+
+
+def answer_choice(value):
+    """Does a plain answer or default name a choice, and give a reason?"""
+    # Read a literal before removing tags or looking for "because" inside it.
+    raw = html.unescape(value).strip()
+    literal = re.fullmatch(r"""(["']|`+)(.*?)\1,?\s+because\s+(.+)""", raw, re.I)
+    if literal and word_line(normalized_answer(literal[3])).strip():
+        content = clean(literal[2], len(literal[2]), marks=True)
+        return bool(
+            content and not (literal[1].startswith("`") and not content.strip("`"))
+        ), True
+    # Match the entire value before stripping markup. A stray emphasis
+    # marker after an empty template is not an operator.
+    token = re.fullmatch(r"(.+?),?\s+because\s+(.+)", raw, re.I)
+    if token and word_line(normalized_answer(token[2])).strip():
+        name = token[1]
+        if name in {"~", "$", "*", "&"} or (name == "-" and raw.startswith("-,")):
+            return True, True
+        if (
+            TAG.fullmatch(name)
+            and not name.startswith("</")
+            and name.casefold() != "<choice>"
+        ):
+            return True, True
+    text = normalized_answer(value)
+    words = word_line(text)
+    # A filename such as because.py is a choice.
+    because = next(
+        (
+            m
+            for m in re.finditer(r"(?<!\S)because(?!\S)", words, re.I)
+            if not re.match(r"\.\w", text[m.end() :])
+        ),
+        None,
+    )
+    reason = bool(because and words[because.end() :].strip())
+    end = because.start() if because else len(words)
+    choice = " ".join(words[:end].casefold().split())
+    if not choice:
+        return symbol_choice(text[:end]), reason
+    choice = re.sub(r"^(?:default(?: |$))+", "", choice)
+    answered = bool(choice) and not (
+        UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)
+    )
+    return answered, reason
+
+
+def symbol_choice(text):
+    """Operators and the root path can stand alone."""
+    token = text.strip().rstrip(",").strip().strip("`*_")
+    return (
+        token in {"/", "=", ">", "<"}
+        or any(op in text for op in (">=", "<="))
+        or (
+            len(token) == 1
+            and unicodedata.category(token) == "Sm"
+            and not is_dash(token)
+            and token not in "|~"
+        )
+    )
+
+
+def answer_time(value):
+    """Seconds question_answer() may take, slow side; a regex cannot stop. Long
+    runs of brackets cost the square, a run of backticks the cube."""
+    size = len(value)
+    ticks = max(map(len, re.findall("`+", html.unescape(value))), default=0)
+    return size * 5e-5 + size**2 * 2e-8 + ticks**3 * 4e-10
+
+
 def waiting_items(folder, st):
     """Count each owner item and any extra unanswered questions in this loop."""
     owners = owner_items(folder, st)
     unmatched = Counter(owners.values())
     open_questions = []  # [question text, settled, answered]
+    forms = st.get("answer_forms", False)  # A: user: or A: default:, as judge-loop
     lines = read_text(os.path.join(folder, "questions.md")).split("\n")
     for i, raw in enumerate(lines):
         if i % CHECK_EVERY == 0:
@@ -270,10 +551,12 @@ def waiting_items(folder, st):
             continue  # text before the first Q: is no question of its own here
         elif SETTLED_LINE.fullmatch(line):
             open_questions[-1][1] = True  # a Later: or Issue: line settles it
-        elif a := A_LINE.fullmatch(line):
+        elif a := A_LINE.fullmatch(line) or (forms and EMPTY_ANSWER.fullmatch(line)):
             value = " ".join(COMMENT.sub("", a[1]).split())
-            replied = value and not PENDING_ANSWER.fullmatch(value.rstrip(".…"))
-            open_questions[-1][2] = bool(replied)  # the last A: line counts
+            if time.monotonic() + answer_time(value) > Budget.end:
+                raise OutOfTime("no time to read an answer")
+            # The last A: line counts.
+            open_questions[-1][2] = question_answer(value, forms)[1]
     found = len(owners)
     for question, settled, answered in open_questions:
         if settled or answered:

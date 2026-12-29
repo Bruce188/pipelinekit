@@ -1,5 +1,6 @@
 """session-check.py names the open work a new session would otherwise miss."""
 
+import ast
 import json
 import os
 import shutil
@@ -476,29 +477,78 @@ PARITY_QUESTIONS = (
     "Q: deferred?\nLater: next release\nA: pending\n",
     "Q: one?\nA: TBD\nQ: two?\nA: todo list first\nQ: three?\n",
     "Q: changed?\nA: yes\nA: not yet asked\n",
+    "Q: emptied?\nA: user: yes\nA:\n",
 )
+# Names whose whole definition the hook copies from loop_text.py.
+COPIED = (
+    "LIMIT",
+    "BLANK",
+    "PENDING_ANSWER",
+    "UNDECIDED",
+    "TAG",
+    "clean",
+    "is_dash",
+    "is_colon",
+    "word_line",
+    "UNDECIDED_WORDS",
+    "normalized_answer",
+    "question_answer",
+    "legacy_answer",
+    "answer_choice",
+    "symbol_choice",
+)
+
+
+def definitions(path):
+    """name -> its definition, without layout and comments."""
+    found = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef):
+            found[node.name] = ast.dump(node)
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            found[node.targets[0].id] = ast.dump(node)
+    return found
+
+
+def judge_loop_waits(issues, questions, forms):
+    return sum(
+        not (e["answered"] or e["laters"] or e["issues"])
+        for e in issues.question_entries(questions, forms)
+    )
+
+
+def hook_waits(folder, questions, forms):
+    folder.mkdir(exist_ok=True)
+    (folder / "questions.md").write_text(questions, encoding="utf-8")
+    return openwork().waiting_items(str(folder), {"answer_forms": forms})
 
 
 def test_the_copied_rules_match_judge_loop(tmp_path):
     issues, modes, text = judge_loop_modules()
     module = openwork()
-    for name in ("PENDING_ANSWER", "A_LINE", "COMMENT"):
+    for name in (
+        "PENDING_ANSWER",
+        "UNDECIDED_WORDS",
+        "A_LINE",
+        "EMPTY_ANSWER",
+        "COMMENT",
+    ):
         mine, theirs = getattr(module, name), getattr(issues, name)
         assert (mine.pattern, mine.flags) == (theirs.pattern, theirs.flags), name
+    assert module.UNDECIDED == text.UNDECIDED
+    mine = definitions(HOOKS / "openwork.py")
+    theirs = definitions(JUDGE_LOOP / "loop_text.py")
+    for name in COPIED:
+        assert mine[name] == theirs[name], name
     assert module.MARK == issues.MARK
     assert module.Q_LINE.pattern == issues.Q_LINE.pattern.replace(r"\S.*", r"(\S.*)")
     assert module.ROW.pattern == modes.ROW.pattern.replace(r"\S.*", r"(\S.*)")
     assert set(module.UNFINISHED) == set(text.UNFINISHED)
     assert module.NAME.pattern == text.NAME.pattern
     for i, questions in enumerate(PARITY_QUESTIONS):
-        folder = tmp_path / str(i)
-        folder.mkdir()
-        (folder / "questions.md").write_text(questions)
-        entries = issues.question_entries(questions)
-        open_ = [
-            e for e in entries if not (e["answered"] or e["laters"] or e["issues"])
-        ]
-        assert module.waiting_items(str(folder), {}) == len(open_), questions
+        for forms in (False, True):
+            waits = judge_loop_waits(issues, questions, forms)
+            assert hook_waits(tmp_path / str(i), questions, forms) == waits, questions
 
 
 @pytest.mark.parametrize(
@@ -511,11 +561,57 @@ def test_the_copied_rules_match_judge_loop(tmp_path):
         ("<!-- later -->", True),
         ("todo list first", False),
         ("pending review by Sam is fine", False),
+        ("undecided", True),
+        ("default: tbd", True),
+        ("default: undecided, because nobody chose", True),
+        ("tbd", True),
+        ("TODO", True),
+        ("to be decided", True),
+        ("to be determined", True),
+        ("pending", True),
+        ("pending owner", True),
+        ("pending owner's reply", True),
+        ("waiting for the owner", True),
+        ("waiting for the user\u2019s decision", True),
+        ("awaiting owner input", True),
+        ("tbd...", True),
+        ("Undecided\u2026", True),
+        ("**still open**", True),
+        ("i don't know yet", True),
+        ("todo list goes first", False),
+        ("use the default", False),
+        ("default: sqlite, because it needs no server", False),
+        ("the owner's laptop", False),
+        ("undecided voters are left out", False),
+        ("yes.", False),
     ],
 )
 def test_a_status_is_no_answer_but_a_real_answer_is(tmp_path, answer, waiting):
-    (tmp_path / "questions.md").write_text(f"Q: x\nA: {answer}\n")
-    assert openwork().waiting_items(str(tmp_path), {}) == int(waiting)
+    issues = judge_loop_modules()[0]
+    # A loop that asks for the forms takes a plain reply only after "user:".
+    typed = answer if answer.startswith("default:") else f"user: {answer}"
+    for line, forms in ((answer, False), (typed, True)):
+        questions = f"Q: x\nA: {line}\n"
+        assert judge_loop_waits(issues, questions, forms) == int(waiting), line
+        assert hook_waits(tmp_path, questions, forms) == int(waiting), line
+
+
+def test_a_reply_without_its_form_waits_as_in_judge_loop(tmp_path):
+    issues = judge_loop_modules()[0]
+    for answer in ("yes", "default: sqlite", "default: x, because <reason>"):
+        questions = f"Q: x\nA: {answer}\n"
+        assert judge_loop_waits(issues, questions, True) == 1, answer
+        assert hook_waits(tmp_path, questions, True) == 1, answer
+
+
+def test_an_answer_too_slow_to_read_in_time_cuts_the_count_short(repo):
+    loop(repo, "1-live", "build", "blocked", questions=f"Q: x\nA: {'`' * 9000}\n")
+    module = openwork()
+    start = time.monotonic()
+    found = module.summary(str(repo), start + 2)
+    assert time.monotonic() - start < 2
+    assert "1 judge loop waits for you" in found[0]
+    assert "the count stopped early" in found[0]
 
 
 def test_wording_and_order_of_every_count(home, repo):
