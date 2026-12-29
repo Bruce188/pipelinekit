@@ -1,0 +1,73 @@
+"""Export privacy checks with synthetic machine identifiers."""
+
+import random
+
+import pytest
+import ship_private
+
+
+def check(value, expected, login="sample.code"):
+    hider = ship_private.Hider(names=[login])
+    assert ship_private.left("note", value.encode(), hider=hider)
+    assert hider.hide(value) == expected
+    assert not ship_private.left("note", expected.encode(), hider=hider)
+
+
+def test_partial_escapes(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/fixture")
+    check("sample&#46%3Bcode", "***")
+    check(r"sample\0%356code", "***")
+    check("&#47%3Bhome&#47%3Bfixture", "~")
+    check(r"sample&#4\x36%3bcode", "***")
+
+
+def test_reading_budget():
+    text = "prefix " + "%41" * 100 + " suffix"
+    assert ship_private.Hider(names=[]).hide(text) == "prefix *** suffix"
+
+
+def encode(rng, char):
+    number = ord(char)
+    return rng.choice(
+        [
+            f"%{number:02x}",
+            rf"\x{number:02x}",
+            rf"\{number:03o}",
+            rf"\u{number:04x}",
+            f"&#{number};",
+            f"&#x{number:x};",
+        ]
+    )
+
+
+def nested(rng, char):
+    value = rng.choice(
+        [
+            f"&#{ord(char)};",
+            f"&#x{ord(char):x};",
+            rf"\{ord(char):03o}",
+            rf"\u{ord(char):04x}",
+        ]
+    )
+    for _ in range(rng.randint(1, 4)):
+        index = rng.randrange(len(value))
+        value = value[:index] + encode(rng, value[index]) + value[index + 1 :]
+    return value
+
+
+@pytest.mark.parametrize(
+    "seed,sep", [(518001, "."), (518002, "-"), (518003, "ë"), (518004, "/")]
+)
+def test_mixed_readings(seed, sep, monkeypatch):
+    rng = random.Random(seed)
+    home = sep == "/"
+    monkeypatch.setenv("HOME", "/home/fixture")
+    hide = ship_private.Hider(names=["sample" + sep + "code"]).hide
+    for _ in range(3000):
+        part = nested(rng, sep)
+        if home:
+            value = part + "home" + nested(rng, sep) + "fixture"
+            assert hide(value) in ("~", "***"), value
+        else:
+            value = "sample" + part + "code"
+            assert hide(value) == "***", value

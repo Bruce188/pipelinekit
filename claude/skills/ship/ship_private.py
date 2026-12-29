@@ -42,7 +42,9 @@ PLACE = re.compile(
     rf"(?:tmp|var[\\/]+folders|mnt|media|Volumes|workspaces?|run[\\/]+user)"
     rf"[\\/]+{PART}{REST}"
 )
-EMAIL = re.compile(r"[A-Za-z0-9_.+%-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+EMAIL = re.compile(
+    r"(?<![A-Za-z0-9_.+%-])[A-Za-z0-9_.+%-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
+)
 SECRET = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|sk-[A-Za-z0-9_-]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
@@ -153,7 +155,7 @@ def expansion(hit):
     yield word, len(hit[0])
 
 
-def decoded(text):
+def layers(text):
     """Every view, with spans in the original even for two-character entities."""
     spans = None
     for depth in range(DECODE_LIMIT + 1):
@@ -176,6 +178,96 @@ def decoded(text):
             end = hit.end()
         inner.extend(spans[end:])
         text, spans = "".join(parts) + text[end:], inner
+
+
+# The depth limit guards a single nesting chain. Independent substitutions
+# can also produce exponentially many readings at very shallow depths.
+MAX_READINGS = 1024
+MAX_WORK = 524288
+TOKEN = re.compile(r"\S+")
+METHOD = re.compile(r"\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+$", re.I)
+
+
+def alternatives(text, spans):
+    """Take one step at any source position, including overlapping escapes."""
+    for marker in re.finditer(r"[%&\\]", text):
+        start = marker.start()
+        # Pairings of identical backslashes are interchangeable. Keep
+        # the full run (for the last escape) and its single-slash form.
+        # The whole-field passes also visit intermediate quoting levels.
+        if text.startswith("\\\\", start):
+            if not start or text[start - 1] != "\\":
+                end = re.compile(r"\\+").match(text, start).end()
+                span = (spans[start][0], spans[end - 1][1])
+                yield (
+                    text[:start] + "\\" + text[end:],
+                    spans[:start] + (span,) + spans[end:],
+                )
+            continue
+        hit = ESCAPE.match(text, start)
+        if not hit:
+            continue
+        stop = hit.end()
+        for word, width in expansion(hit):
+            end = start + width
+            span = (spans[start][0], spans[end - 1][1])
+            yield (
+                text[:start] + word + text[end:],
+                spans[:start] + (span,) * len(word) + spans[end:],
+            )
+            # A percent run also has a reading starting at its next byte.
+            break
+        # A following digit can belong to the surrounding text.
+        if hit["octal"] or (hit[0].startswith("&#") and not hit[0].endswith(";")):
+            for end in range(stop - 1, start + 1, -1):
+                shorter = ESCAPE.fullmatch(text, start, end)
+                if not shorter:
+                    continue
+                word, _ = next(expansion(shorter))
+                if not word:
+                    continue
+                span = (spans[start][0], spans[end - 1][1])
+                yield (
+                    text[:start] + word + text[end:],
+                    spans[:start] + (span,) * len(word) + spans[end:],
+                )
+
+
+def readings(token, offset):
+    """Deduplicate commuting steps without losing different source ranges."""
+    spans = tuple((i, i + 1) for i in range(offset, offset + len(token)))
+    pending = [(token, spans)]
+    seen = set(pending)
+    budget = MAX_WORK
+    while pending:
+        view, mapping = pending.pop()
+        for state in alternatives(view, mapping):
+            budget -= len(view)
+            if budget < 0 or len(seen) >= MAX_READINGS:
+                return False
+            if state not in seen:
+                seen.add(state)
+                pending.append(state)
+                yield state
+    return True
+
+
+def decoded(text):
+    """Keep whole-field context, then explore independent orders per token."""
+    yield from layers(text)
+    if not ESCAPE.search(text):
+        return
+    for match in TOKEN.finditer(text):
+        token = match[0]
+        if not ESCAPE.search(token):
+            continue
+        start = match.start()
+        method = METHOD.search(text, max(0, start - 32), start)
+        if method:
+            start = method.start()
+        complete = yield from readings(text[start : match.end()], start)
+        if not complete:
+            yield None, match.span()
 
 
 def dashed(name):
@@ -257,6 +349,9 @@ class Hider:
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
         matches = []
         for view, spans in decoded(text):
+            if view is None:
+                matches.append((*spans, "***"))
+                continue
             for start, stop, mark in self.matches(view, names):
                 if spans:
                     start, stop = spans[start][0], spans[stop - 1][1]
@@ -265,7 +360,7 @@ class Hider:
         for start, stop, mark in sorted(matches, key=lambda x: (x[0], -x[1])):
             if start >= end:
                 out.extend((text[end:start], mark))
-                end = stop
+            end = max(end, stop)
         text = "".join(out) + text[end:]
         for _, pattern, mark in FOLDERS:
             text = pattern.sub(mark, text)
@@ -337,6 +432,8 @@ def left(name, data, public=(), hider=None):
         if one in public:
             continue
         for view, _ in decoded(one):
+            if view is None:
+                return f"too many escape readings in {path}"
             if hider.home.search(view) or hider.login.search(view):
                 return f"a private name in {path}"
             if any(other_homes(view)):
