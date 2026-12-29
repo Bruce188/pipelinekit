@@ -64,6 +64,7 @@ def verify(raw, patch, moves, blobs):
         for side, (i, first, last) in enumerate(move):
             require(0 <= i < len(blobs))
             path, data = blobs[i][side]
+            require(path.endswith(".py"))
             if (i, side) not in lines:
                 lines[i, side] = list(BytesIO(data))
             source = lines[i, side]

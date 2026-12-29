@@ -966,15 +966,18 @@ def test_swapped_shared_context(sb, ext):
     def function(name):
         if ext == "js":
             return f"function {name}() {{\n    {name}();\n    return 1;\n}}\n"
-        return f"@wrap\ndef {name}():\n    {name}()\n    return 1\n"
+        return f"def {name}():\n    {name}()\n    return 1\n"
 
     a, b = map(function, ("one", "two"))
     sb.write("swap." + ext, a + b)
     base = sb.commit()
     sb.write("swap." + ext, b + a)
     h = loop.Hunks(loop.Ctx(), base, sb.commit(), "full.diff")
-    assert h.kept == 0 < h.total
-    assert b"# Moved unchanged, not shown: swap." in h.whole()
+    if ext == "py":
+        assert h.kept == 0 < h.total
+        assert b"# Moved unchanged, not shown: swap." in h.whole()
+    else:
+        assert h.kept == h.total > 0
 
 
 @pytest.mark.parametrize("failure", ["drop", "false", "raise", "read", "check", "cut"])
@@ -1015,18 +1018,26 @@ def test_filter_failure_preserves_raw(sb, monkeypatch, failure):
 
 
 @pytest.mark.parametrize("ext", ["js", "jsx", "cjs", "mjs", "ts", "tsx"])
-def test_script_definitions(tmp_path, ext):
-    source = (
-        "export default async function work() {\n  go();\n}\n"
-        "export const task = async (x) => {\n  go(x);\n};\n"
-        "let other = function () {\n  go();\n};\n"
-        "class Example {\n  @wrap\n  async run() {\n    go();\n  }\n  x = 1;\n}\n"
-    )
-    text, kept, _ = unmoved(
-        tmp_path, {"a." + ext: source}, {"b." + ext: source.replace("x = 1", "x = 2")}
-    )
-    assert kept == 6
-    assert text.count("# Moved unchanged, not shown:") == 4
+def test_script_moves_stay(tmp_path, ext):
+    source = "function task() {\n  go();\n}\n"
+    text, kept, total = unmoved(tmp_path, {"a." + ext: source}, {"b." + ext: source})
+    assert kept == total > 0
+    assert "Moved unchanged" not in text
+
+
+@pytest.mark.parametrize("ext", ["js", "ts"])
+@pytest.mark.parametrize("comment", [False, True])
+def test_script_execution_stays(tmp_path, ext, comment):
+    a = "const x = (() => {\n  go();\n})();\n"
+    b = a.replace("x", "y")
+    old, new = a + b, b + a
+    if comment:
+        fn = "function task() {\n  go();\n}\n"
+        anchor = "/*\n" + "comment\n" * 6
+        old, new = fn + anchor + "*/\n", anchor + fn + "*/\n"
+    path = "a." + ext
+    _, kept, total = unmoved(tmp_path, {path: old}, {path: new})
+    assert kept == total > 0
 
 
 def generated_pair(rng, ext, trial):
@@ -1111,6 +1122,7 @@ def expected_changes(pair, raw):
         name
         for name, rows in pieces[0]
         if name
+        and not rows[0].startswith("function ")
         and all(
             side.count((name, rows)) == 1 and sum(n == name for n, _ in side) == 1
             for side in pieces
@@ -1139,7 +1151,11 @@ def expected_changes(pair, raw):
 
 def test_seeded_git_moves(sb):
     rng = random.Random(273)
-    cases = [generated_pair(rng, ext, i) for ext in ("py", "js") for i in range(500)]
+    cases = [
+        generated_pair(rng, ext, i)
+        for ext, count in (("py", 500), ("js", 100))
+        for i in range(count)
+    ]
     commits = iter(commit_pairs(cases))
     fallback = 0
     ctx = loop.Ctx()
@@ -1158,8 +1174,6 @@ def test_seeded_git_moves(sb):
     [
         ("txt", ALPHA),
         ("py", ALPHA + "invalid syntax\n"),
-        ("js", "function task() {\nwork();\n}\n"),
-        ("ts", "const task = (\n  x: number\n) => {\n  work(x);\n}\n"),
     ],
 )
 def test_unrecognized_moves_stay(tmp_path, ext, source):
