@@ -76,6 +76,7 @@ def wrap(context, line):
 
 
 def examples():
+    yield from ALIAS_CALLS
     for command in COMMANDS:
         for context in CONTEXTS:
             yield wrap(context, command)
@@ -265,3 +266,21 @@ def test_literal_delimiters(verdict):
         "cat <<'E'\nE\\\n\ngit push origin main\nE",
     ):
         assert verdict(line) == "allow"
+
+
+ALIAS_CALLS = [
+    f"shopt -s expand_aliases\nalias {name}='git {prefix}{blank}'\nalias p='{value}'\n{call}"
+    for blank in (" ", "\t")
+    for name, prefix, value, call in (
+        ("n", "commit", "--no-verify", "n p -m x"),
+        ("git", "", "push origin main", "git p"),
+        ("g", "", "push ", "g p origin main"),
+    )
+]
+
+
+def test_alias_blanks(verdict):
+    for line in ALIAS_CALLS:
+        assert verdict(line) != "allow", line
+    for value in ("git ", "sudo ", "git push"):
+        assert verdict(f"alias g='{value}'") == "allow"

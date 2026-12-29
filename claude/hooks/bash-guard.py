@@ -1204,7 +1204,8 @@ def walk(
                 text = ctx["aliases"].pop(argv[0], None) if argv else None
                 if text is not None:  # an alias does not stand for itself
                     with deeper(ctx, alias=False):
-                        walk(with_args(text, argv), run_cwd, ctx, text, gitrun)
+                        calls = with_args(text, argv, ctx["aliases"])
+                        walk(calls, run_cwd, ctx, text, gitrun)
                     ctx["aliases"].setdefault(argv[0], text)
             if argv and runtime(argv[0]) >= 0:
                 raise Block(

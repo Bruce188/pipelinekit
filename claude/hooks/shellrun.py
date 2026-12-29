@@ -486,12 +486,19 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
 SHELL_ARGS = "<arguments>"
 
 
-def with_args(text: str, argv: list[str]) -> list[list[list[str]]]:
+def with_args(
+    text: str, argv: list[str], aliases: dict[str, str]
+) -> list[list[list[str]]]:
     """The pipelines of the alias text `text`, called as `argv`: its arguments
     go behind the last command."""
+    # A final blank makes the next argument eligible for alias expansion.
+    i = 1
+    while text.endswith((" ", "\t")) and i < len(argv) and argv[i] in aliases:
+        text += aliases[argv[i]]
+        i += 1
     pipes = pipelines(joined([text, shlex.quote(SHELL_ARGS)]))
     for seg in (s for p in pipes for s in p if s[-1:] == [SHELL_ARGS]):
-        seg[-1:] = argv[1:]
+        seg[-1:] = argv[i:]
         seg.fed = seg.fed or getattr(argv, "fed", "")
     return pipes
 
