@@ -912,7 +912,7 @@ def update_items(st, role, result, n):
     }
     before = {k for k, v in st["items"].items() if v["open"]}
     hold_items(st, n, before, bind_only=True)
-    seen = reserve_counted_ids(st, entries, result.get("still_open", ()), n)
+    seen, absorbed = reserve_counted_ids(st, entries, result.get("still_open", ()), n)
     for key, entry in entries.items():
         seen.add(key)
         item = st["items"].get(key)
@@ -946,6 +946,8 @@ def update_items(st, role, result, n):
             item["pr"] = entry["pr"]
         if prior:
             strengthen(item, prior)
+        if key in absorbed:
+            strengthen(item, absorbed[key])
         if combined:
             item["judge"] = role
         else:
