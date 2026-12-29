@@ -23,6 +23,7 @@ from astra_git import (
     git_out,
     held,
     hold_back,
+    is_behind,
     linked_settings,
     literal,
     read_msg,
@@ -79,11 +80,11 @@ def settle(
     failed). Whether it worked is for active_settings() to say."""
     changed = changed_since(wt, pin, before)
     old = {p for p in changed if p in was_ignored and p not in before}
-    behind = linked_settings(wt)
+    links = linked_settings(wt, pin)
     hold = [
         p
         for p in changed
-        if (held(p) or p in behind) and not secret(p) and p not in old
+        if (held(p) or is_behind(p, links)) and not secret(p) and p not in old
     ]
     users = {p: v for p, v in before.items() if p not in runners}
     line, kept = hold_back(wt, pin, hold, users) if hold else ("", {})
@@ -110,7 +111,7 @@ def active_settings(
     reads as settings: each path that is still on the disk, or in a folder
     that cannot be searched, and why. .githooks/ is active_hooks()'s, .astra/
     the runner's. known: git's warnings from before the run."""
-    left, behind = {}, linked_settings(wt)
+    left, links = {}, linked_settings(wt, pin)
     for path, now in dirty(wt, pin).items():
         if now is None or before.get(path, "") == now or secret(path):
             continue
@@ -118,10 +119,10 @@ def active_settings(
             continue
         if path.endswith("/") or (path in before and path not in runners):
             # A nested repository, or your own file.
-            active = steering(path) or path in behind
+            active = steering(path) or is_behind(path, links)
         else:
             old = path in was_ignored and path not in before
-            active = (held(path) or path in behind) and not old
+            active = (held(path) or is_behind(path, links)) and not old
         if active:
             left[path] = pin.get("stuck", {}).get(path, "")
     for folder in unlisted(pin, known):
