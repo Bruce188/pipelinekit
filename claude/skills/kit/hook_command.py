@@ -134,6 +134,8 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
+                if not isinstance(h, dict) or h.get("type", "command") != "command":
+                    continue
                 script, rest = entry(h)
                 script = os.path.normpath(expand(script)) if script else ""
                 name = os.path.basename(script)

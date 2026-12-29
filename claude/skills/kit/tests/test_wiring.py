@@ -240,3 +240,16 @@ def test_surrogate_in_command(kit):
     rc, out = check(kit, "--quick")
     assert rc != 2 and "invalid Unicode" in out and "Result:" in out, out
     assert "Traceback" not in out
+
+
+def test_prompt_is_not_a_second_run(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            dict(
+                next(h for h in hooks if h.get("args") == ["git", "git"]), type="prompt"
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "wired 2 times" not in check(kit, "--quick")[1]
