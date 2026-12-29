@@ -169,6 +169,27 @@ def test_a_question_that_is_left_stops_with_the_rule(sb):
         "default: <!-- x -->",
         "default: because it is cheap",
         "default: tbd",
+        "default: none yet",
+        "default: ~~not yet~~.",
+        *[
+            f"default: **{answer.upper()}.**, because it can wait"
+            for answer in (
+                "none yet",
+                "not yet",
+                "not decided",
+                "undecided",
+                "to be decided",
+                "tbd",
+                "tba",
+                "todo",
+                "pending",
+                "unknown",
+                "n/a",
+                "no idea",
+                "don't know",
+                "ask the user",
+            )
+        ],
         "default: .",
     ],
 )
@@ -229,6 +250,21 @@ def test_empty_choice_stops_brief(sb, answer):
         ("**default:** x", "x (no reason given)"),
         ("**default**: ٢", "٢ (no reason given)"),
         ("default : 待機, because usual", "待機, because usual"),
+        ("default: हिन्दी ไทย ที่", "हिन्दी ไทย ที่ (no reason given)"),
+        ("default: a\u034f\ufe0f\u200bb\x1bc", "a b c (no reason given)"),
+        ("default: because.py", "because.py (no reason given)"),
+        ("default: /", "/ (no reason given)"),
+        *[
+            (f"default: {choice}, because cheap", f"{choice}, because cheap")
+            for choice in (
+                "none",
+                "no",
+                "pending orders only",
+                "todo list",
+                "unknown users are refused",
+                "none of the two, keep the old one",
+            )
+        ],
         ("default: 0", "0 (no reason given)"),
         ("default: **on**, because cheap", "**on**, because cheap"),
     ],

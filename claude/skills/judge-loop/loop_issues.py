@@ -33,7 +33,7 @@ DEFAULT = re.compile(
     r"[`*_]*default[\W_]*\Z)\s*",
     re.I,
 )
-BECAUSE = re.compile(r"because\b", re.I)
+BECAUSE = re.compile(r"\bbecause(?=\s|$)", re.I)
 NO_CHOICE = (
     "this default names no choice; write A: default: <choice>, because <reason>, or "
     "leave out the A: line to ask the user"
@@ -43,7 +43,8 @@ PENDING_ANSWER = re.compile(
     r"(?:pending|awaiting|waiting for)(?: (?:the )?(?:owner|user)(?:'s)?)?"
     r"(?: (?:answer|response|reply|decision|input))?"
     r"|(?:answer|response|reply) pending|no (?:answer|response|reply)(?: yet)?"
-    r"|unanswered|tbd|todo|to be decided|to be determined"
+    r"|none yet|not yet|not decided|undecided|unknown|n/a|no idea|don['’]t know"
+    r"|unanswered|tbd|tba|todo|to be decided|to be determined"
     r"|not (?:yet )?(?:asked|answered)(?: yet)?|unasked"
     r"|(?:still )?to (?:be )?ask(?:ed)?"
     r"|(?:will )?ask (?:the )?(?:owner|user)(?: later)?",
@@ -106,9 +107,9 @@ def question_entries(text):
                 entry["default"] = value if reason else value + " (no reason given)"
                 if reason:
                     value = value[: reason.start()]
-            given = clean(value, len(value)).strip(" *_`.,!?…:;'\"()")
+            given = clean(value, len(value)).strip(" *_`~.,!?…:;'\"()")
             entry["answered"] = (
-                any(c.isalpha() or c.isdigit() for c in given)
+                (given == "/" or any(c.isalpha() or c.isdigit() for c in given))
                 and given.lower() != "<choice>"
                 and not PENDING_ANSWER.fullmatch(given)
             )
@@ -130,7 +131,7 @@ def defaults_of(text):
         choice = entry.get("default")
         if choice and entry["answered"] and Q_LINE.fullmatch(line):
             question = line.partition(":")[2].strip()
-            out.append(clean(f"{question} {choice}"))
+            out.append(clean(f"{question} {choice}", marks=True))
     return out
 
 

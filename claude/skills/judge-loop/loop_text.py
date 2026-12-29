@@ -443,15 +443,25 @@ class NoScore(Exception):
 # Printing -------------------------------------------------------------------
 
 
-def clean(text: object, limit: int = LIMIT) -> str:
+def clean(text: object, limit: int = LIMIT, *, marks=False) -> str:
     """One line of characters that show (the rule of clean() in check.py)."""
     out = []
+    letter = False
     for ch in unicodedata.normalize("NFC", str(text)[: limit * 8]):
         kind = unicodedata.category(ch)
         if kind[0] in "CZ" or ch in BLANK:
             out.append(" ")
+            letter = False
+        elif marks and kind.startswith("M"):
+            if (
+                letter
+                and ch != "\u034f"
+                and "VARIATION SELECTOR" not in unicodedata.name(ch, "")
+            ):
+                out.append(ch)
         elif kind not in ("Mn", "Me"):
             out.append(ch)
+            letter = ch.isalpha()
     return " ".join("".join(out).split())[:limit]
 
 
