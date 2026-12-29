@@ -790,7 +790,8 @@ def test_misplaced_covers(sb, prefix):
 
 def test_covers_after_inline_pre(sb):
     part(sb, "Mention <pre> here.\n\n- **Covers:** one")
-    assert record_pass(sb).returncode == 0
+    result = record_pass(sb)
+    assert result.returncode == 1 and "line 1 (ambiguous HTML)" in result.stderr
 
 
 @pytest.mark.parametrize(

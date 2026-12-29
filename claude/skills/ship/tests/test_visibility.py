@@ -16,10 +16,15 @@ def test_attributes():
 def test_inline_markup():
     for wrapper in (
         '<a title="{}">',
-        "<!-- {} -->",
         "<?x {} ?>",
         "<!X {}>",
         "<![CDATA[{}]]>",
+    ):
+        body = "text " + wrapper.format("Closes #1") + " Closes #2"
+        assert not closed_by(body)
+        assert "HTML" in partial_problem(body)
+    for wrapper in (
+        "<!-- {} -->",
         '[label](a(b) "{}")',
         "[label](<{}>)",
     ):
@@ -33,7 +38,9 @@ def test_ordered_continuation():
 
 def test_interruptions():
     for marker in ("1)", "1.", "-", "*", "+"):
-        assert partial_issues(f"`a\nPart of #1\n{marker} x\nend`") == [1]
+        body = f"`a\nPart of #1\n{marker} x\nend`"
+        assert not partial_issues(body)
+        assert "unclosed code span" in partial_problem(body)
     for marker in ("2)", "10.", "    "):
         assert not partial_issues(f"``a\nPart of #1\n{marker} x\nend``")
 
@@ -49,7 +56,8 @@ def test_disputed_definition():
 def test_reference_titles():
     for body in ('[a]: b "Part of #2"', '[a]: b\n  "Part of #2"', "[a]: <Part of #2>"):
         assert not partial_issues(body)
-    assert partial_issues("[a]: b\nPart of #2") == [2]
+    assert not partial_issues("[a]: b\nPart of #2")
+    assert "link definition" in partial_problem("[a]: b\nPart of #2")
 
 
 @pytest.mark.parametrize("opening,closing", [("`a", "`"), ('<a title="', '">')])
@@ -104,5 +112,6 @@ def test_hidden_labels(body):
 
 def test_visible_labels():
     assert partial_issues("[Part of #1](url)") == [1]
-    assert partial_issues("[text][Part of #1]") == [1]
+    assert not partial_issues("[text][Part of #1]")
+    assert "bracket" in partial_problem("[text][Part of #1]")
     assert partial_issues(r"\![Part of #1](url)") == [1]

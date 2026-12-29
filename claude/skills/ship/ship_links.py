@@ -137,10 +137,29 @@ def partial_issues(body):
     return list(dict.fromkeys(int(m["n"]) for m in PART.finditer(prose(body))))
 
 
+DECLARATION = re.compile(
+    KEYWORD
+    + r"(?:[\w.-]+/[\w.-]+#|https?://[^\s]+/issues/|#)\d+|(?<!\w)covers(?:\*\*|__)?\s*:",
+    re.I,
+)
+
+
+def visibility_problem(body):
+    for number, raw, _, reason, shown in visible_lines(body):
+        if reason.startswith("ambiguous") and (
+            PART.search(shown) or DECLARATION.search(shown)
+        ):
+            return (
+                f"line {number} ({reason}): {raw.strip()}. "
+                "Put the declaration on its own line between blank lines. "
+                "Keep Covers: lines outside code and HTML."
+            )
+    return ""
+
+
 def partial_problem(body):
-    for number, raw, _, reason, _ in visible_lines(body):
-        if reason.startswith("ambiguous") and (PART.search(raw) or CLOSING.search(raw)):
-            return f"line {number} ({reason})"
+    if problem := visibility_problem(body):
+        return problem
     parts = partial_issues(body)
     if len(parts) > 1:
         return f"only one `Part of #N` issue is allowed, found {numbers(parts)}"
@@ -362,6 +381,8 @@ def release_note(repo, base, default, issues):
             "give the one you open one `Closes #N` line per issue"
         )
     them, release = target(other, base, default)
+    if problem := visibility_problem(other.get("body")):
+        return "fail", f"{them}: {problem}"
     if set(issues) <= closed_by(other.get("body")):
         word = "closes" if release else "carries"
         return "pass", f"{lead}; {them} already {word} {numbers(issues)}"
@@ -537,6 +558,8 @@ def carry(repo, base, default, issues):
         ]
     number, body = other["number"], other.get("body")
     body = body if isinstance(body, str) else ""
+    if problem := visibility_problem(body):
+        return [f"Release pull request #{number}: {problem}"]
     there = closed_by(body)
     missing = [n for n in issues if n not in there]
     lines = [f"Closes #{n}" for n in missing]
@@ -561,6 +584,8 @@ def carry(repo, base, default, issues):
     # Someone who edited the body between the read and the edit above may have
     # put back the old text: read it again.
     now, error = body_of(repo, number)
+    if not error and (problem := visibility_problem(now)):
+        return [f"{them}: {problem}"]
     lost = missing if error else [n for n in missing if n not in closed_by(now)]
     if lost:
         why = f"cannot read it back: {error}" if error else "they are not in it now"
@@ -606,6 +631,8 @@ def after_merge(repo, pr):
         data, error = links(repo, number)
         if error:
             return stuck(number, head, f"cannot read the issues it closes: {error}")
+        if problem := visibility_problem(data.get("body")):
+            return stuck(number, head, problem)
         issues, _, _ = wanted(head, data.get("body"))
         if default and base == default:
             closes = github_closes(data, repo.info().get("nameWithOwner") or "")

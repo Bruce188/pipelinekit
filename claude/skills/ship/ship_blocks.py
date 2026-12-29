@@ -2,6 +2,7 @@
 
 import re
 from bisect import bisect_right
+from itertools import groupby, repeat
 
 LIST_MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)])( +)")
 FENCE = re.compile(r"(`{3,})(?!`)[^`]*|(~{3,}).*")
@@ -494,6 +495,95 @@ def definition_end(lines, number, rest):
     return fallback
 
 
+# Declarations admit only ordinary text/punctuation (including emphasis and
+# list markers), escapes, closed same-line code and comments, simple inline
+# links/images and these attribute-free formatting tags. Refuse anything else.
+PLAIN = re.compile(r"[^\\`<>\[\]]+|>|\\")
+FORMAT = re.compile(r"</?(?:a|b|br|em|i|s|span|strong|sub|sup|u) */?>", re.I | re.ASCII)
+COMMENT = re.compile(r"<!--(?!>|->)(?:(?!--).)*-->")
+LINK = re.compile(r"!?\[(?:\\.|[^\[\]\\`<])*\]\(")
+INDENT = re.compile(r"^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*")
+DELIMITER = re.compile(r"(?=.*\|)(?=.*-)[ |:-]+$")
+
+
+def unsupported(raw, label):
+    if not raw[INDENT.match(raw).end() :].isprintable():
+        return "control character"
+    if "[^" in raw:
+        return "footnote"
+    if "]:" in raw:
+        return "link definition"
+    if DELIMITER.fullmatch(label):
+        return "table delimiter"
+    pos = 0
+    while pos < len(raw):
+        if token := (
+            ESCAPE.match(raw, pos)
+            or PLAIN.match(raw, pos)
+            or FORMAT.match(raw, pos)
+            or COMMENT.match(raw, pos)
+        ):
+            pos = token.end()
+        elif ticks := TICKS.match(raw, pos):
+            close = next(
+                (m for m in TICKS.finditer(raw, ticks.end()) if m[0] == ticks[0]), None
+            )
+            if not close:
+                return "unclosed code span"
+            pos = close.end()
+        elif link := LINK.match(raw, pos):
+            end = link_end(raw, link.end())
+            if not end or any(c in raw[link.end() : end] for c in "[]`"):
+                return "complex link"
+            pos = end
+        else:
+            return "HTML" if raw[pos] == "<" else "bracket or incomplete link"
+    return ""
+
+
+# Raw HTML elements can swallow text beyond a paragraph in an HTML reader.
+ELEMENT = re.compile(r"<(/?)([a-z][\w-]*)(?=[\s/>]|$)([^<>]*)", re.I)
+
+
+def block_problems(rows):
+    """Check complete physical runs, even when a reading splits a paragraph."""
+    footnote = False
+    elements = []
+    for blank, group in groupby(rows, key=lambda row: not row[1].strip(" \t")):
+        run = list(group)
+        if blank:
+            yield from repeat("", len(run))
+            continue
+        if not run[0][1].startswith((" ", "\t")):
+            footnote = False
+        problem = "open HTML element" if elements else ""
+        if footnote:
+            problem = "footnote continuation"
+        for _, raw, label, reason, _ in run:
+            if reason == "code fence":
+                continue
+            footnote |= "[^" in raw and "]:" in raw
+            issue = unsupported(raw, label)
+            problem = problem or issue
+            if (issue or elements) and reason != "HTML comment":
+                for tag in ELEMENT.finditer(raw):
+                    name = tag[2].lower()
+                    if tag[1]:
+                        if elements and elements[-1] == name:
+                            elements.pop()
+                    elif name in {
+                        "style",
+                        "script",
+                        "title",
+                        "textarea",
+                        "template",
+                        "svg",
+                        "iframe",
+                    } or re.search(r"\bhidden\b", tag[3], re.I):
+                        elements.append(name)
+        yield from repeat("ambiguous " + problem if problem else "", len(run))
+
+
 def visible_lines(body):
     """Keep the original declaration text and an offset-aligned visibility mask."""
     readings, references = block_readings(body)
@@ -515,5 +605,8 @@ def visible_lines(body):
                     "\x00" if a == "\x00" else b
                     for a, b in zip(shown[index], line, strict=True)
                 )
-    for row, line in zip(rows, shown, strict=True):
-        yield (*row[:4], line)
+    for row, line, problem in zip(rows, shown, block_problems(rows), strict=True):
+        reason = row[3]
+        if problem == "ambiguous footnote continuation" and reason == "indented code":
+            reason = problem
+        yield (*row[:3], reason or problem, line)
