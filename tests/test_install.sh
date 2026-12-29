@@ -2,7 +2,11 @@
 # Install into a throwaway HOME and check the result. Run twice for idempotence.
 # Needs the repo's git history (old kit files are seeded from it).
 set -Eeuo pipefail
-# Include bare assertions in functions and subshells.
+fail_with_log() {
+  echo "test_install: $1" >&2
+  cat "$2" >&2
+  exit 1
+}
 trap 'echo "test_install: line $LINENO failed (exit $?)" >&2' ERR
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
@@ -324,7 +328,7 @@ EOF
     echo "# my edit" >"$CLAUDE_HOME/hooks/$hook"
   done
   python3 "$CLAUDE_HOME/skills/kit/update.py" apply --to "$target" >"$T/update.out" ||
-    { echo "test_install: update failed" >&2; cat "$T/update.out" >&2; exit 1; }
+    fail_with_log "update failed" "$T/update.out"
   { printf '## Local\n\n'; cat "$T/rules"; } >"$T/want-local"
   sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | diff -u "$T/want-local" -
   last="$(tail -n 1 "$T/update.out")"
@@ -345,7 +349,7 @@ EOF
   md="$CLAUDE_HOME/CLAUDE.md"
   reinstall() {
     bash "$REPO_ROOT/scripts/install.sh" --no-serena --git-hooks >"$T/merge.out" 2>&1 ||
-      { echo "test_install: reinstall failed" >&2; cat "$T/merge.out" >&2; exit 1; }
+      fail_with_log "reinstall failed" "$T/merge.out"
   }
   cp "$REPO_ROOT/claude/CLAUDE.md.template" "$md"
   reinstall
@@ -481,18 +485,18 @@ EOF
     "$REPO_ROOT/claude/CLAUDE.md.template" >"$CLAUDE_HOME/CLAUDE.md"
   printf -- '- A rule of an older kit release.\n' >>"$CLAUDE_HOME/CLAUDE.md"
   bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit.out" 2>&1 ||
-    { echo "test_install: install without history failed" >&2; cat "$T/nogit.out" >&2; exit 1; }
+    fail_with_log "install without history failed" "$T/nogit.out"
   grep -qE "\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
     { echo "test_install: no word that the kept lines may be the kit's" >&2; grep -F CLAUDE.md "$T/nogit.out" >&2; exit 1; }
   # A CLAUDE.md with no kit header keeps every line; none is an older kit rule.
   printf '## Git\n\nJudge loop: off\n' >"$CLAUDE_HOME/CLAUDE.md"
   bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit2.out" 2>&1 ||
-    { echo "test_install: reinstall without history failed" >&2; cat "$T/nogit2.out" >&2; exit 1; }
+    fail_with_log "reinstall without history failed" "$T/nogit2.out"
   if grep -qF "older kit release" "$T/nogit2.out"; then
     echo "test_install: a file of the user's said to hold kit rules" >&2; exit 1
   fi
   [ "$(sed -n '/^## Local$/,$p' "$CLAUDE_HOME/CLAUDE.md" | grep -cxE '## Git|Judge loop: off')" -eq 2 ] ||
-    { echo "test_install: a user line was lost" >&2; cat "$CLAUDE_HOME/CLAUDE.md" >&2; exit 1; }
+    fail_with_log "a user line was lost" "$CLAUDE_HOME/CLAUDE.md"
 )
 
 # The user-level CLAUDE.md on a reinstall: lines of the user's own (here two
@@ -612,7 +616,7 @@ printf 'caf\xe9 rules\na\fb rule\nx\xe2\x80\xa8y\nUse \xe2\x80\x94 dashes\n' > "
 latin1="$(locale -a 2>/dev/null | grep -iEm1 '\.(iso88591|iso-8859-1)$' || true)"
 [ -n "$latin1" ] || echo "test_install: no ISO-8859-1 locale here; the moved lines are written in the current one"
 env ${latin1:+"LC_ALL=$latin1"} bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/install8.out" 2>&1 ||
-  { echo "test_install: install with non-UTF-8 input failed" >&2; cat "$T/install8.out" >&2; exit 1; }
+  fail_with_log "install with non-UTF-8 input failed" "$T/install8.out"
 for line in 'caf\xe9 rules' 'a\fb rule' 'x\xe2\x80\xa8y'; do
   LC_ALL=C grep -qxF "$(printf "$line")" "$CLAUDE_HOME/CLAUDE.md" ||
     { echo "test_install: a line lost its bytes: $line" >&2; exit 1; }
@@ -761,7 +765,7 @@ HOME="$SU" CLAUDE_HOME="$SU/.claude" GIT_CONFIG_GLOBAL="$SU/.gitconfig" XDG_CONF
   PIPELINEKIT_STATE_DIR="$SU/state" PIPELINEKIT_GIT_HOOKS=0 \
   bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/space.out" 2>&1 &&
   HOME="$SU" CLAUDE_HOME="$SU/.claude" bash "$REPO_ROOT/scripts/verify.sh" >>"$T/space.out" 2>&1 ||
-  { echo "test_install: the install or verify failed in a HOME with a space" >&2; cat "$T/space.out" >&2; exit 1; }
+  fail_with_log "the install or verify failed in a HOME with a space" "$T/space.out"
 # The kit and ship skills' first commands quote their folder, so they run the
 # installed helper in this home too.
 (
@@ -784,7 +788,7 @@ printf '{"permissions": {"ask": ["Edit(~/.claude/settings.json)", "Edit(~/.claud
 HOME="$OU" CLAUDE_HOME="$OH" GIT_CONFIG_GLOBAL="$OU/.gitconfig" XDG_CONFIG_HOME="$OU/.config" \
   PIPELINEKIT_STATE_DIR="$OU/state" PIPELINEKIT_GIT_HOOKS=0 \
   bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/outside.out" 2>&1 ||
-  { echo "test_install: the install into a home outside HOME failed" >&2; cat "$T/outside.out" >&2; exit 1; }
+  fail_with_log "the install into a home outside HOME failed" "$T/outside.out"
 rules_name "$OH" "/$OH" "$OU"
 python3 - "$OH/settings.json" <<'PY'
 import json, sys
@@ -807,11 +811,11 @@ no_user() { # no_user <case> [PATH]: install into $T/<case> with no USER or iden
   env -u USER -u LOGNAME -u USER_NAME -u USER_EMAIL PATH="${2:-$PATH}" HOME="$NU" CLAUDE_HOME="$NU/.claude" \
     GIT_CONFIG_GLOBAL="$NU/.gitconfig" XDG_CONFIG_HOME="$NU/.config" PIPELINEKIT_STATE_DIR="$NU/state" \
     PIPELINEKIT_GIT_HOOKS=0 bash "$REPO_ROOT/scripts/install.sh" --no-serena >"$T/$1.out" 2>&1 ||
-    { echo "test_install: the install without USER ($1) failed" >&2; cat "$T/$1.out" >&2; exit 1; }
+    fail_with_log "the install without USER ($1) failed" "$T/$1.out"
   env -u USER -u LOGNAME HOME="$NU" CLAUDE_HOME="$NU/.claude" \
     python3 "$NU/.claude/skills/kit/check.py" --no-remote >"$T/$1-check.out" 2>&1 &&
     ! grep -qE '\[(warn|fail)\]' "$T/$1-check.out" ||
-    { echo "test_install: the self-check after the install without USER ($1) failed" >&2; cat "$T/$1-check.out" >&2; exit 1; }
+    fail_with_log "the self-check after the install without USER ($1) failed" "$T/$1-check.out"
 }
 no_user no-user
 grep -qxF "Identity: $(id -un) <>." "$T/no-user/.claude/CLAUDE.md" ||
@@ -824,7 +828,7 @@ printf '#!/bin/sh\necho "id: cannot find name for user ID 4242" >&2\nexit 1\n' >
 chmod +x "$T/noid/id"
 no_user no-login "$T/noid:$PATH"
 grep -qF '[install][warn] no name for CLAUDE.md' "$T/no-login.out" ||
-  { echo "test_install: no warning for a missing name" >&2; cat "$T/no-login.out" >&2; exit 1; }
+  fail_with_log "no warning for a missing name" "$T/no-login.out"
 if grep -qF 'cannot find name' "$T/no-login.out"; then
   echo "test_install: the raw id error was shown" >&2; exit 1
 fi
@@ -838,7 +842,7 @@ chmod -R a+x "$AX/kit/claude/skills"
 HOME="$AX/home" CLAUDE_HOME="$AX/home/.claude" GIT_CONFIG_GLOBAL="$AX/home/.gitconfig" \
   XDG_CONFIG_HOME="$AX/home/.config" PIPELINEKIT_STATE_DIR="$AX/state" PIPELINEKIT_GIT_HOOKS=0 \
   bash "$AX/kit/scripts/install.sh" --no-serena >"$T/allx.out" 2>&1 ||
-  { echo "test_install: the install from an all-executable checkout failed" >&2; cat "$T/allx.out" >&2; exit 1; }
+  fail_with_log "the install from an all-executable checkout failed" "$T/allx.out"
 if [ "$(exec_files "$AX/home/.claude")" != "$(kit_scripts)" ]; then
   echo "test_install: an all-executable checkout installed other executables" >&2
   diff <(exec_files "$AX/home/.claude") <(kit_scripts) >&2; exit 1
@@ -852,7 +856,7 @@ HOME="$AX/home" CLAUDE_HOME="$AX/home/.claude" GIT_CONFIG_GLOBAL="$AX/home/.gitc
   bash "$AX/kit/scripts/install.sh" --no-serena >"$T/allx-fail.out" 2>&1 || rc=$?
 [ "$rc" -ne 0 ] && grep -qxF "Verification FAILED" "$T/allx-fail.out" && [ "$(tail -n 1 "$T/allx-fail.out")" = \
   "[install] start a new session to load the agents (kit-planner, kit-builder, kit-judge, kit-strong-judge, kit-sweeper)" ] ||
-  { echo "test_install: a failed verification exited $rc or left no closing line" >&2; cat "$T/allx-fail.out" >&2; exit 1; }
+  fail_with_log "a failed verification exited $rc or left no closing line" "$T/allx-fail.out"
 
 # Your own agent file in a home given with a trailing slash: it is kept under
 # a backup path with no doubled slash.
