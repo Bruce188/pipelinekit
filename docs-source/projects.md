@@ -20,10 +20,12 @@ A [cloud environment](https://code.claude.com/docs/en/cloud-environments) has a 
 PIPELINEKIT_REF=main # the version: a branch, a tag or a full commit id
 curl -fsSL "https://raw.githubusercontent.com/Bruce188/pipelinekit/$PIPELINEKIT_REF/scripts/cloud/setup.sh" -o /tmp/pipelinekit-setup.sh &&
   bash /tmp/pipelinekit-setup.sh "$PIPELINEKIT_REF" ||
-  echo 'pipelinekit setup: step "download the setup script" failed: see the line of curl. The session still starts, without the kit.'
+  echo 'pipelinekit setup: step "download the setup script" failed: see the line of curl. The session still starts. Run /kit to check any existing install.'
 ```
 
 It gets the kit into `~/.local/share/pipelinekit` and runs its installer without serena and with the global git hooks. It asks nothing, needs no login and handles no secret. Do not put one into the field either: everyone who can use the environment can read it.
+
+Each run replaces installed kit files such as skills and git hooks in `~/.claude` **without a backup**. Save your edits elsewhere before running setup again. If setup finds local commits, edits or conflicting ignored files in `~/.local/share/pipelinekit`, save your work and move that folder aside before retrying.
 
 **The version.** You choose it in the first line, and the script prints it with its commit. It must be a version that has `scripts/cloud/setup.sh`; an older one stops at the download.
 
@@ -40,7 +42,7 @@ The script runs as root and so does the kit's installer, so name only a version 
 **When a step fails** the script prints one line and ends with exit code 0, so the session starts anyway:
 
 ```text
-pipelinekit setup: step "get the kit" failed: <reason>. The session still starts, without the kit or with only a part of it. Log: ~/.local/state/pipelinekit/cloud-setup.log
+pipelinekit setup: step "get the kit" failed: <reason>. The session still starts. Run /kit to check any existing install. Log: ~/.local/state/pipelinekit/cloud-setup.log
 ```
 
 Because setup exits successfully, the environment can save a failed install and reuse it for about two days. Run `/kit` to see which parts loaded. If the command is missing, read `~/.local/state/pipelinekit/cloud-setup.log`. After fixing the cause, change the environment's setup script (even adding a comment line works) and start a new session to run it again.

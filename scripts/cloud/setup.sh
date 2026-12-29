@@ -26,24 +26,35 @@ LOG="$HOME/.local/state/pipelinekit/cloud-setup.log"
 STEP="start"
 SAID=""
 STAGING=""
+# A signal can arrive while limited has redirected stdout into the log.
+exec 3>&1
 
 say() {
   SAID=1
-  printf 'pipelinekit setup: %s\n' "$*"
+  printf 'pipelinekit setup: %s\n' "$*" >&3
 }
 
 # fail <reason>: the one line of a failed step.
 fail() {
   local reason
   reason="$(printf '%s' "$1" | tr -s '[:cntrl:]' ' ' | cut -c1-300)"
-  say "step \"$STEP\" failed: ${reason:-no reason given}. The session still starts, without the kit or with only a part of it. Log: $LOG"
+  if { [ "$STEP" != "write the log" ] && grep -qi 'No space left on device' "$LOG" 2>/dev/null; } ||
+    df -Pk "$HOME" 2>/dev/null | awk 'END {exit ! (NF && $4 == "0")}' 2>/dev/null; then
+    reason="No space left on device"
+  fi
+  say "step \"$STEP\" failed: ${reason:-no reason given}. The session still starts. Run /kit to check any existing install. Log: $LOG"
   exit 0
 }
 
 # Whatever ends the script, the session starts and one line was printed.
 finish() {
+  trap '' HUP INT TERM
   if [ -n "$STAGING" ]; then rm -rf -- "$STAGING" 2>>"$LOG"; fi
-  [ -n "$SAID" ] || say "step \"$STEP\" failed: it was stopped. The session still starts, without the kit or with only a part of it. Log: $LOG"
+  if [ -z "$SAID" ]; then
+    local message="step \"$STEP\" failed: it was stopped. The session still starts. Log: $LOG"
+    say "$message"
+    printf 'pipelinekit setup: %s\n' "$message" >>"$LOG" 2>/dev/null
+  fi
   exit 0
 }
 
@@ -76,59 +87,109 @@ why() {
 
 kit_git() { git -C "$KIT_DIR" "$@" 2>>"$LOG"; }
 
+# Only remove a directory marked by this script whose owner has exited.
+clean_staging() {
+  local dir pid
+  for dir in "$KIT_DIR".clone.????????; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    [ -f "$dir/.setup-owner" ] && [ ! -L "$dir/.setup-owner" ] || continue
+    read -r pid <"$dir/.setup-owner" || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    kill -0 "$pid" 2>/dev/null || rm -rf -- "$dir" 2>>"$LOG"
+  done
+}
+
+stage() {
+  STAGING="$(mktemp -d "$KIT_DIR.clone.XXXXXXXX" 2>>"$LOG")" ||
+    fail "cannot create a temporary checkout"
+  printf '%s\n' "$$" 2>>"$LOG" >"$STAGING/.setup-owner" || fail "cannot mark temporary checkout"
+}
+
+# Git writes the index last. A later Git command can create an empty one.
+# Check the surviving files against HEAD using a separate index. Only missing
+# files are expected, never edits, additions (even ignored ones), or commits.
+interrupted_clone() {
+  local history extra tracked missing
+  tracked="$(kit_git ls-files --stage)" || return 1
+  [ -z "$tracked" ] || return 1
+  history="$(kit_git reflog show --format='%H %gs' HEAD)" || return 1
+  [[ "$history" != *$'\n'* && "$history" == "$(kit_git rev-parse HEAD) clone: from "* ]] || return 1
+  local -x GIT_INDEX_FILE="$STAGING/index"
+  kit_git read-tree HEAD || return 1
+  # An entirely absent tree can also mean a deliberate git rm.
+  tracked="$(kit_git ls-files)" || return 1
+  missing="$(kit_git ls-files --deleted)" || return 1
+  [ -n "$missing" ] && [ "$missing" != "$tracked" ] || return 1
+  extra="$(kit_git ls-files --others)" || return 1
+  [ -z "$extra" ] && kit_git diff --quiet --diff-filter=d HEAD --
+}
+
 get_kit() {
-  local rc=0 backup changes target="$KIT_DIR"
+  local rc=0 backup changes commits target="$KIT_DIR" repair=""
+  local advice="save your work and move the folder aside before retrying"
+  clean_staging
   if [ -e "$KIT_DIR" ]; then
     if [ ! -d "$KIT_DIR/.git" ] || [ "$(kit_git config --local --get remote.origin.url)" != "$REPO" ]; then
       fail "$KIT_DIR is there and is not a clone of $REPO"
     fi
-    # Older setups cloned in place. Git writes the index last. Keep the
-    # incomplete tree intact in case somebody has since saved files in it.
-    if [ ! -f "$KIT_DIR/.git/index" ]; then
-      backup="$(mktemp -d "$KIT_DIR.partial.XXXXXXXX" 2>>"$LOG")" ||
-        fail "cannot save the incomplete checkout"
-      mv -- "$KIT_DIR" "$backup/" 2>>"$LOG" || fail "cannot move the incomplete checkout"
-      echo "Saved incomplete checkout in $backup" >>"$LOG"
+    commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
+      fail "cannot check local commits; $advice"
+    [ -z "$commits" ] || fail "$KIT_DIR has local commits; $advice"
+    changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes"
+    if [ -n "$changes" ]; then
+      stage
+      if ! interrupted_clone; then
+        fail "$KIT_DIR has local changes; $advice"
+      fi
+      repair=1
     fi
-  fi
-  if [ -e "$KIT_DIR" ]; then
-    changes="$(kit_git status --porcelain)" || fail "cannot check for local changes"
-    [ -z "$changes" ] || fail "$KIT_DIR has local changes"
-    limited "$GET_LIMIT" git -C "$KIT_DIR" fetch --quiet --prune --tags --force origin || rc=$?
   else
-    STAGING="$(mktemp -d "$KIT_DIR.clone.XXXXXXXX" 2>>"$LOG")" ||
-      fail "cannot create a temporary checkout"
-    KIT_DIR="$STAGING"
+    stage
+  fi
+  if [ -n "$STAGING" ]; then
+    KIT_DIR="$STAGING/checkout"
     limited "$GET_LIMIT" git clone --quiet "$REPO" "$KIT_DIR" || rc=$?
+  else
+    limited "$GET_LIMIT" git -C "$KIT_DIR" fetch --quiet --prune --tags origin || rc=$?
   fi
   [ "$rc" = 0 ] || fail "$(why "$rc" "$GET_LIMIT")"
 
   # A branch is checked out as a branch, so that /kit can look for updates.
   if kit_git show-ref --verify --quiet "refs/remotes/origin/$REF"; then
-    kit_git checkout --quiet --force -B "$REF" "origin/$REF" || rc=$?
+    kit_git checkout --quiet --no-overwrite-ignore -B "$REF" "origin/$REF" || rc=$?
   elif kit_git show-ref --verify --quiet "refs/tags/$REF"; then
-    kit_git checkout --quiet --force --detach "refs/tags/$REF" || rc=$?
+    kit_git checkout --quiet --no-overwrite-ignore --detach "refs/tags/$REF" || rc=$?
   elif [[ "$REF" =~ ^[0-9a-f]{40}$ ]] && kit_git cat-file -e "$REF^{commit}"; then
-    kit_git checkout --quiet --force --detach "$REF" || rc=$?
+    kit_git checkout --quiet --no-overwrite-ignore --detach "$REF" || rc=$?
   else
     fail "$REPO has no branch, tag or full commit id named $REF"
   fi
-  [ "$rc" = 0 ] || fail "$(why "$rc" 0)"
+  if [ "$rc" != 0 ]; then
+    if [ -n "$(kit_git ls-files --others --ignored --exclude-standard)" ]; then
+      fail "$KIT_DIR has ignored files that may be overwritten; $advice"
+    fi
+    fail "$(why "$rc" 0)"
+  fi
   if [ -n "$STAGING" ]; then
-    mv -T -- "$STAGING" "$target" 2>>"$LOG" || fail "cannot publish the checkout"
-    STAGING=""
+    if [ -n "$repair" ]; then
+      backup="$(mktemp -d "$target.partial.XXXXXXXX" 2>>"$LOG")" ||
+        fail "cannot save the incomplete checkout"
+      mv -- "$target" "$backup/" 2>>"$LOG" || fail "cannot move the incomplete checkout"
+      echo "Saved incomplete checkout in $backup" >>"$LOG"
+    fi
+    mv -T -- "$KIT_DIR" "$target" 2>>"$LOG" || fail "cannot publish the checkout"
     KIT_DIR="$target"
   fi
 }
 
 main() {
-  local rc=0 commit option tool hooks
+  local rc=0 commit option tool hooks error
   trap finish EXIT
   trap 'exit 0' HUP INT TERM
 
   STEP="write the log"
-  { mkdir -p "${LOG%/*}" "${KIT_DIR%/*}" && : >"$LOG"; } 2>/dev/null ||
-    fail "cannot write below $HOME/.local"
+  error="$({ mkdir -p "${LOG%/*}" "${KIT_DIR%/*}" && : >"$LOG"; } 2>&1)" ||
+    fail "${error:-cannot write below $HOME/.local}"
 
   STEP="read the version"
   REF="${1:-${PIPELINEKIT_REF:-$DEFAULT_REF}}"

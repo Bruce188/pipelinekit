@@ -51,6 +51,95 @@ fresh() { rm -rf "$HOME"; mkdir "$HOME"; }
 
 # Clone can fail after Git has written HEAD but before it writes the index.
 dest="$HOME/.local/share/pipelinekit"
+# Signal the setup shell while its command has the log open.
+mkdir "$T/signals"
+cat >"$T/signals/timeout" <<'SH'
+#!/usr/bin/env bash
+shift 3
+if [[ $2 == clone && $MODE != install || $1 == env && $MODE == install ]]; then
+  case "$MODE" in
+    disk) echo 'cp: No space left on device' >&2; echo 'fatal: checkout failed'; exit 1 ;;
+    kill) "$@" && kill -KILL "$PPID" ;;
+    *) kill -TERM "$PPID" ;;
+  esac
+else
+  exec "$@"
+fi
+SH
+chmod +x "$T/signals/timeout"
+for mode in clone install disk; do
+  fresh
+  MODE="$mode" PATH="$T/signals:$PATH" run main
+  case "$mode" in
+    clone) failed "get the kit" stopped ;;
+    install) failed "install the kit" stopped ;;
+    disk) failed "get the kit" 'No space left' ;;
+  esac
+  if [ "$mode" != disk ]; then
+    grep -Fxq "$OUT" "$HOME/.local/state/pipelinekit/cloud-setup.log" || fail "stop missing from log"
+  fi
+done
+fresh
+MODE=kill PATH="$T/signals:$PATH" bash "$SETUP" main >/dev/null 2>&1 && fail "expected SIGKILL"
+leftovers=("$dest".clone.*)
+[ -d "${leftovers[0]}" ] || fail "kill missed the checkout"
+mkdir "$dest.clone.abcdefgh" "$dest.clone.12345678"
+echo "$$" >"$dest.clone.12345678/.setup-owner"
+echo mine >"$dest.clone.abcdefgh/notes"
+run main
+[ ! -e "${leftovers[0]}" ] || fail "stale checkout survived"
+[ -f "$dest.clone.abcdefgh/notes" ] || fail "unrelated folder removed"
+[ -d "$dest.clone.12345678" ] || fail "active setup removed"
+run nope
+failed "get the kit" 'no branch'
+[[ "$OUT" != *"without the kit"* ]] || fail "$OUT"
+
+# A failed update must not run the installer or discard local work.
+skill="$HOME/.claude/skills/kit/SKILL.md"
+echo mine >"$skill"
+git -C "$dest" commit -q --allow-empty --no-verify -m 'feat: local'
+local_head="$(git -C "$dest" rev-parse HEAD)"
+run main
+failed "get the kit" 'local commit'
+[ "$(git -C "$dest" rev-parse HEAD)" = "$local_head" ] || fail "lost commit"
+[ "$(cat "$skill")" = mine ] || fail "installer ran"
+fresh
+git clone -q "$K" "$dest"
+echo notes >>"$dest/.git/info/exclude"
+echo mine >"$dest/notes"
+git -C "$K" switch -qc incoming
+echo new >"$K/notes"
+git -C "$K" add notes
+git -C "$K" commit -qm 'feat: track notes' --no-verify
+git -C "$K" switch -q main
+run incoming
+failed "get the kit" ignored
+[ "$(cat "$dest/notes")" = mine ] && [ ! -e "$HOME/.claude" ] || fail "lost ignored file"
+
+# A checkout interrupted before Git populated the index. An edit, even
+# among hundreds of missing files, must prevent automatic recovery.
+fresh
+git clone -q --no-checkout "$K" "$dest"
+git -C "$dest" read-tree --empty
+git -C "$K" archive HEAD claude | tar -xf - -C "$dest"
+echo mine >"$dest/README.md"
+run main
+failed "get the kit" 'local changes'
+[ "$(cat "$dest/README.md")" = mine ] && [ ! -e "$HOME/.claude" ] || fail "lost edit"
+cp "$K/README.md" "$dest/"
+run main
+[[ "$OUT" == *" installed"* ]] || fail "empty index: $OUT"
+fresh
+git clone -q "$K" "$dest"
+rm -r "$dest/claude"
+run main
+failed "get the kit" 'local changes'
+[ ! -e "$dest/claude" ] || fail "undid local deletions"
+git -C "$dest" rm -qr .
+run main
+failed "get the kit" 'local changes'
+[ ! -e "$dest/README.md" ] || fail "undid staged deletions"
+
 mkdir "$T/fault"
 export REAL_GIT
 REAL_GIT="$(command -v git)"
@@ -67,7 +156,7 @@ for fault in full killed leftover; do
   fresh
   if [ "$fault" = leftover ]; then
     git clone -q --no-checkout "$K" "$dest"
-    echo partial >"$dest/README.md"
+    cp "$K/README.md" "$dest/"
   else
     FAULT="$fault" PATH="$T/fault:$PATH" run main
     if [ "$fault" = full ]; then
@@ -148,9 +237,12 @@ done
 listing() { (cd "$HOME" && find . -type f -not -path './.local/*' | LC_ALL=C sort); }
 listing >"$T/before"
 cp "$HOME/.claude/settings.json" "$T/settings.before"
+echo edited >>"$HOME/.claude/skills/kit/SKILL.md"
 sleep 1 # another stamp for a backup, if one is made
 run main
 case "$OUT" in *" installed"*) ;; *) fail "second run: $OUT" ;; esac
+cmp "$K/claude/skills/kit/SKILL.md" "$HOME/.claude/skills/kit/SKILL.md" || fail "skill not replaced"
+grep -q 'without a backup' "$REPO_ROOT/docs-source/projects.md" || fail "missing overwrite warning"
 listing | diff "$T/before" - || fail "the second run left other files"
 cmp "$T/settings.before" "$HOME/.claude/settings.json" || fail "settings.json changed"
 [ "$(git config --global --get-all core.hooksPath | wc -l)" -eq 1 ] || fail "hooksPath set twice"

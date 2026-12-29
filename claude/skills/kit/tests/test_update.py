@@ -236,6 +236,18 @@ def test_apply_updates_checkout_and_install(kit):
     assert rc == 0 and last.startswith("Up to date: "), out
 
 
+def test_apply_before_cloud_session_start_is_healthy(kit):
+    new = kit.push("feat: version nine", bump_version)
+    rc, out, last = kit.update(
+        "apply",
+        "--to",
+        new,
+        env={"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_SESSION_ID": "new-session"},
+    )
+    assert rc == 0, out
+    assert last.endswith("Self-check: healthy."), out
+
+
 def test_apply_names_the_installer_warning_on_its_last_line(kit):
     # A line of the user's own in the user-level CLAUDE.md: the installer keeps
     # it under "## Local" and warns that it moved it there.

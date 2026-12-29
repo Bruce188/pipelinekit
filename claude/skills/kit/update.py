@@ -274,6 +274,12 @@ def killed(rc: int | None) -> str:
         return f"killed by signal {-rc}"
 
 
+def install_env(home: str) -> dict:
+    # Both the installer and the final check verify files for future sessions.
+    # The current session may have started before its hook was installed.
+    return dict(os.environ, CLAUDE_HOME=home, CLAUDE_CODE_SESSION_ID="")
+
+
 def self_check(home: str) -> tuple[str, bool | None]:
     """What the self-check says about the install, and whether no check
     failed; None when it did not run."""
@@ -284,6 +290,7 @@ def self_check(home: str) -> tuple[str, bool | None]:
             "--json",
             "--no-remote",
         ],
+        env=install_env(home),
         timeout=120,
     )
     try:
@@ -326,7 +333,7 @@ def run_installer(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            env=dict(os.environ, CLAUDE_HOME=home),
+            env=install_env(home),
             cwd=cwd,
             start_new_session=True,
         )
