@@ -475,14 +475,14 @@ def test_the_runner_rules():
         assert words in text, words
 
 
-RUNNER_LINE = "A runner runs the full suite and watches CI for the wave."
+RUNNER_LINE = "The full suite is not yours: CI runs it, or the runner without CI."
 
 
-def test_one_runner_runs_the_full_suite_and_watches_ci_per_wave():
+def test_one_runner_watches_the_full_suite_in_ci_per_wave():
     text = flat(section(skill(), "Steps"))
     for words in (
-        "The full suite and CI watching are done once per wave (the builders "
-        "started together) by one low-effort runner, not by each builder",
+        "The full suite runs once per wave (the builders started together), in CI, "
+        "watched by one low-effort runner",
         "each builder runs only the tests of the files it touches",
         f"its prompt ends with the optional line `{RUNNER_LINE}`",
         "Once the builders of the wave have committed, push their branches, then "
@@ -501,15 +501,13 @@ def test_one_runner_runs_the_full_suite_and_watches_ci_per_wave():
     start = lines.index("Start: general-purpose, model opus, effort low")
     runner = " ".join(lines[start : start + 6])
     for words in (
-        "Start both in one message: the project's full test suite, once and in "
-        "parallel, and the watch of CI with one blocking "
-        "command (`gh pr checks <number> --watch`, or `gh run watch <id> "
-        "--exit-status`), each in the foreground with a timeout of at most 10 "
-        "minutes; never sleep, poll or end your turn to wait. Change and commit "
-        "nothing.",
-        "A command that reaches the limit while the suite or CI still runs: run "
-        "it once more. Still running after that: report `not finished: "
-        "<branch>, <check>`.",
+        "Watch CI with one blocking command (`gh pr checks <number> --watch`, or "
+        "`gh run watch <id> --exit-status`); only in a project without CI, run its "
+        "full test suite once instead. Run it in the foreground with a timeout of at "
+        "most 10 minutes; never sleep, poll or end your turn to wait. Change and "
+        "commit nothing.",
+        "A command that reaches the limit: run it once more. Still running "
+        "after that: report `not finished: <branch>, <check>`.",
         "A branch with no pull request or CI run: report `no CI run: <branch>` "
         "and do not wait for one.",
         "Report each failure in one line: its branch, the test or check, the "
@@ -677,9 +675,11 @@ def test_a_stack_fix_pass_starts_one_fixer_per_pull_request():
         "A fixer that returns at about 150 tool calls with items left is followed "
         "by a fresh one with the rest, on the same branch, before the merge up.",
         "Each fixer's prompt ends with the runner line, and after the last "
-        "merge into the top branch one runner, given the stack's branches, runs "
-        "the full suite and watches CI; that run covers the pull requests "
-        "without items too.",
+        "merge into the top branch one runner, given the stack's branches, "
+        "watches CI; that run covers the pull requests without items too.",
+        "This checkout, with the top branch checked out, is the worktree of the top "
+        "branch's fixer; each other fixer gets one with `git worktree add <path> "
+        "<branch>`, removed before the merge up.",
         "`--fix-tokens` takes the tokens of all the fixers of the fix pass.",
     ):
         assert words in text, words

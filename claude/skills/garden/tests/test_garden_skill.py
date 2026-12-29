@@ -122,7 +122,7 @@ def test_each_pick_is_its_own_issue_and_pull_request_through_ship():
 
 def test_deleting_needs_evidence_and_passing_tests():
     assert "deleted only when a search shows nothing uses it" in SKILL
-    assert "The project's tests pass after every change." in SKILL
+    assert "The tests of the touched files pass after every change" in SKILL
 
 
 def test_the_helper_is_given_no_text_from_the_project():

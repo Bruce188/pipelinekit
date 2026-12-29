@@ -13,7 +13,7 @@ RULE = (
     "Rebase onto it while the branch is not shared; once it is shared, merge it in. "
     "A branch is shared once it is on the remote, has an open pull request, or has a "
     "judge result on one of its commits; an upstream on the base does not "
-    "count. Never force push. Then run the tests again."
+    "count. Never force push. Then run the tests of the touched files again."
 )
 FIX_PASSES = (
     "After the first judge round the branch is shared (judged at one of its commits), "

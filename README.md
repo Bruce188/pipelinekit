@@ -350,7 +350,7 @@ python3 claude/skills/docs-writer/render.py   # renders every docs-source/*.md; 
 
 ## Tests
 
-These do not depend on each other, so run them side by side. With `pip install pytest-xdist`, `python3 -m pytest -n auto` uses every core.
+While you work, run only the tests of the files you touched; CI runs all of these. They do not depend on each other, so what you do run can run side by side. With `pip install pytest-xdist`, `python3 -m pytest -n 4` uses four cores; keep to half of what your computer has.
 
 ```bash
 for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks

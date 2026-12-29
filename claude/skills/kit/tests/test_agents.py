@@ -255,10 +255,11 @@ def test_the_builder_runs_long_commands_in_the_foreground():
         + FOREGROUND_RULE
         + " Independent ones run side by side in one call."
     ) in text
-    # In a judge loop one runner runs the full suite for the wave.
+    # The whole suite runs in CI; without CI, once.
     assert (
-        "run the whole suite once at the end, unless your brief says a runner "
-        "runs it for the wave."
+        "Run only the tests of the files you touch: CI runs the whole suite. Only in "
+        "a project without CI, run the whole suite once at the end, unless your brief "
+        "says it is not yours."
     ) in text
 
 
@@ -270,7 +271,7 @@ def test_the_planner_gets_no_lint_rule():
 SHELL_RULES = (
     "shell commands",
     "run the whole suite",
-    "run only the tests",
+    "Run only the tests",
     "in the foreground",
 )
 

@@ -138,7 +138,7 @@ Limits: the record says that results were saved, not that a judge ran or judged 
 | Pruning | Python test functions that assert nothing (file and line), skipped tests by the usual markers of the five stacks, and the dead-code tools found or "none installed". Nothing is deleted |
 | Guidance | Whether the project has a `CLAUDE.md` and how long it is, and the date of the last run with its findings that are still open |
 
-Then come the findings, ranked, each with an id (`G1`), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. `/garden report` stops after the report. Each picked finding becomes its own issue and its own small pull request through the `ship` skill. Code or a test is deleted only when a search shows nothing uses it, and the project's tests pass after every change.
+Then come the findings, ranked, each with an id (`G1`), the evidence, the proposed change and a size (S an hour or less, M a few hours, L a day or more). Claude shows them and asks which to fix; nothing in the project changes before that answer. `/garden report` stops after the report. Each picked finding becomes its own issue and its own small pull request through the `ship` skill. Code or a test is deleted only when a search shows nothing uses it, and the tests of the touched files pass after every change, and CI on its pull request.
 
 ```bash
 python3 ~/.claude/skills/garden/garden.py scan             # the report; --json for scripts

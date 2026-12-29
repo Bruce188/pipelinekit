@@ -41,8 +41,9 @@ def test_independent_work_starts_together():
         "independent checks",
         "the judges of a round",
         "its CI run, its acceptance test and its judge round",
-        "A test suite uses the cores it has",
-        "at most half of them on the user's computer",
+        "Tests use the cores they can",
+        "at most half of them on the user's computer (`pytest -n 4` of 8), all of them "
+        "in the cloud",
     ):
         assert phrase in text, phrase
 
@@ -85,7 +86,42 @@ def test_no_text_of_the_kit_says_otherwise():
 def test_the_brief_of_a_cloud_session_carries_the_rule():
     # That session does not see the template.
     text = flat(read("claude/skills/kit/cloud-brief.md"))
-    assert "run independent ones side by side and a test suite on every core" in text
+    assert "run independent ones side by side and tests on every core" in text
+
+
+# ---------------------------------------------------------------- the full suite
+
+
+def test_the_whole_suite_runs_once_in_ci():
+    text = together()
+    assert (
+        "Locally, run only the tests of the files you touched: CI runs the whole "
+        "suite, once. Only a project without CI gets one full local run, before the "
+        "last push"
+    ) in text
+
+
+def test_no_text_of_the_kit_orders_a_full_local_run_ci_repeats():
+    old = (
+        "run the tests again",
+        "runs the full suite and watches CI",
+        "run the whole suite once at the end, unless your brief says a runner",
+        "the project's full test suite, once and in parallel",
+        "runs the test suite and the affected path",
+        "The test suite plus one run",
+        "through the test suite and the affected path",
+        "Run the tests or start the app once on the base branch",
+        "The project's tests pass after every change",
+        "checks (tests, linters, formatters)",
+        "full test suites",
+        "a test suite on every core",
+        "-n auto",
+    )
+    texts = [*kit_texts(), *(REPO / "claude/skills/ship").glob("*.py")]
+    for path in texts:
+        text = flat(path.read_text(encoding="utf-8"))
+        for phrase in old:
+            assert phrase.lower() not in text.lower(), f"{path.name}: {phrase}"
 
 
 # ---------------------------------------------------------------- sessions
@@ -106,7 +142,8 @@ def test_only_the_same_part_of_a_file_makes_issues_wait():
     text = flat(rule())
     for phrase in (
         "Issues that change the same part of a file, or the same generated file, "
-        "run one after another, or as one stack in one session, and one line says why",
+        "run one after another, or as one stack in one session, whose brief names its "
+        "branches, and one line says why",
         "All others are built at the same time, also in one file, and merged in order",
     ):
         assert phrase in text, phrase
@@ -133,7 +170,7 @@ def test_only_the_same_part_of_a_file_makes_issues_wait():
                 "from 1 to 99",
                 "Cloud sessions: CLAUDE.md:2 is not used, its value is not a number "
                 "from 1 to 99",
-                "Side sessions: no line, at most 3 at once on this computer",
+                "Side sessions: no valid line, at most 3 at once on this computer",
             ),
         ),
     ],
