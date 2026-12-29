@@ -832,6 +832,21 @@ def state_ok(st, kind, name, git):
             return False
         if not models_ok(pending.get("models", {}), judges):
             return False
+        named = pending.get("named", {})
+        if not isinstance(named, dict) or not all(
+            judge in judges
+            and pending.get("modes", {}).get(judge) != "skipped"
+            and isinstance(keys, list)
+            and all(
+                isinstance(key, str)
+                and key in st["items"]
+                and key.partition(":")[0] in covers(judge)
+                for key in keys
+            )
+            and len(set(keys)) == len(keys)
+            for judge, keys in named.items()
+        ):
+            return False
         if not tokens_ok(pending.get("fix_tokens")):
             return False
     for i, rnd in enumerate(st["rounds"], 1):
@@ -880,6 +895,11 @@ def state_ok(st, kind, name, git):
         if not is_type(item.get("needed", True), bool):
             return False
         if not all(is_type(item.get(k), int) for k in ("first", "last")):
+            return False
+        if "text_round" in item and not (
+            is_type(item["text_round"], int)
+            and item["first"] <= item["text_round"] <= item["last"]
+        ):
             return False
         settled = item.get("settled")
         if not is_type(item.get("open"), bool) or not isinstance(settled, dict):

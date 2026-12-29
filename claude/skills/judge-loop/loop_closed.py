@@ -140,13 +140,12 @@ def open_lines(pairs, about):
     return lines
 
 
-def closed_prompt(loop, judge):
+def closed_prompt(loop, mine):
     """The lines of a brief that hold the closed list of one judge."""
     st = loop.st
     about = new_loop(st)
     head = CLOSED_HEAD_ABOUT if about else CLOSED_HEAD
     lines = [head.format(k=st["closed"])]
-    mine = own_open(st, judge)
     if mine:
         lines += [OPEN_LIST, *open_lines(mine, about)]
     else:

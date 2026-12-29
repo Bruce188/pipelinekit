@@ -83,7 +83,7 @@ FRESH_JUDGE = (
     "answer has what was missing there:"
 )
 HELD_OPEN = (
-    "These items of your roles are open: an answer that did not count named them. "
+    "These items of your roles are open. "
     "Check each in the work and raise it again under its id while it is still wrong:"
 )
 HELD_NOW = "Held open from this answer, whatever a later one says:"
@@ -616,7 +616,15 @@ def update_items(st, role, result, n):
         for v in (result["blocking"] + result["improvements"] if result else ())
     }
     partial = result and new_loop(st) and result["read"] == "part"
-    serious = set(serious_items(st)) if partial else set()
+    keep = set(serious_items(st)) if partial else set()
+    # Legacy pending rounds have no record of the brief.
+    named = st.get("pending", {}).get("named")
+    if named is not None:
+        keep.update(
+            key
+            for key, item in items.items()
+            if effective_open(item) and key not in named.get(role, ())
+        )
     shown = {
         k for k, v in items.items() if v["first"] < n and (v["open"] or v["settled"])
     }
@@ -670,7 +678,7 @@ def update_items(st, role, result, n):
                 )
                 != key
             )
-        elif key in serious and not still:
+        elif key in keep and not still:
             files = problem_identity(owner, old)[3]
             new = problem_identity(owner, entry)[3]
             split = files and new and files.isdisjoint(new)
@@ -723,7 +731,7 @@ def update_items(st, role, result, n):
             hold(st, refusal, held, key)
         seen.add(key)
     if result:
-        seen.update(serious)
+        seen.update(keep)
         for key, item in items.items():
             if key.partition(":")[0] in covers(role) and key not in seen:
                 item["open"] = False
