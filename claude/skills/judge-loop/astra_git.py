@@ -543,7 +543,11 @@ def display(text: str) -> str:
             return f"\\x{ord(c) - 0xDC00:02x}"
         return repr(c)[1:-1]
 
-    return "".join(c if c.isprintable() else escaped(c) for c in text)
+    shown = "".join(c if c.isprintable() else escaped(c) for c in text)
+    # An explicit ASCII terminal still needs printable Unicode escaped.
+    if os.environ.get("PYTHONIOENCODING", "").partition(":")[0].lower() == "ascii":
+        return "".join(c if c.isascii() else ascii(c)[1:-1] for c in shown)
+    return shown
 
 
 def emit(message: str, *, file=None) -> None:
