@@ -39,12 +39,12 @@ with open(os.path.join(wt, ".astra", "commit-msg"), "wb") as f:
     assert (wt / name).read_bytes() == raw
     assert git(wt, "log", "-1", "--format=%s") == "fix: café"
     assert not (wt / ".config" / name).exists()
-    assert r".config/café-\xff" in out and "fix: café" in out
+    assert r".config/caf\xe9-\xff" in out and r"fix: caf\xe9" in out
     refusal = script.replace('b"", b".config/"', 'b"left-",').replace(
         "f.write(raw)", 'f.write(b"gitleaks:allow")'
     )
     code, out = build(box, mode="none", FAKE_SCRIPT=refusal, **ASCII)
-    assert code == 5 and r"left-café-\xff" in out and "Traceback" not in out, out
+    assert code == 5 and r"left-caf\xe9-\xff" in out and "Traceback" not in out, out
 
 
 @pytest.mark.parametrize(
