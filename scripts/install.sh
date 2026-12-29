@@ -433,15 +433,44 @@ def units(lines):
     # what looks like a heading inside it is none. A fence closes only on a run
     # of its mark at least as long as the opener; one that is never closed is a
     # line of its own, with level None.
+    # Index the nearest possible close for each mark and length. Each
+    # closing run costs at most its length, even with many open fences.
+    closes, blocks = {}, {}
+    following = local_block = block_end = None
+    next_local = len(lines)
+    for i in reversed(range(len(lines))):
+        line = lines[i].strip()
+        if line == LOCAL:
+            # A quoted Local followed by the real one is still quoted.
+            local_block = following if block_end and block_end <= next_local else None
+            next_local = i
+        elif line:
+            fence = re.match(r"`{3,}(?=[^`]*$)|~{3,}", line)
+            if not fence:
+                continue
+            run = fence[0]
+            end = closes.get((run[0], len(run)))
+            # An opener just above Local must not consume a complete
+            # block below it, even when that block starts with a bare run.
+            if local_block is not None and end in (local_block, blocks[local_block] - 1):
+                end = None
+            blocks[i] = end + 1 if end is not None else None
+            # A bare closer followed by another opener belongs to the
+            # preceding example, not to the next block.
+            block_end = blocks[i] if line != run or end == following else None
+            following = i
+            local_block = None
+            if line == run:
+                for size in range(3, len(run) + 1):
+                    closes[run[0], size] = i
     at = 0
     while at < len(lines):
         end, level = at + 1, 0
-        fence = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", lines[at])
-        if fence:
-            size, mark = len(fence[1]), {fence[1][0]}
-            while end < len(lines) and not (len(lines[end].strip()) >= size and set(lines[end].strip()) == mark):
-                end += 1
-            end, level = (end + 1, 0) if end < len(lines) else (at + 1, None)
+        if at in blocks:
+            if blocks[at]:
+                end = blocks[at]
+            else:
+                level = None
         else:
             heading = re.match(r" {0,3}(#{1,6})(\s|$)", lines[at])
             level = len(heading[1]) if heading else 0
@@ -571,7 +600,8 @@ plain, headed, named, last = [], [], [], None
 moved, top = plain, 6  # top: the highest rank among the moved headings
 for at, end, level in units(old[:local_at]):
     lines = old[at:end]
-    mine = lines[0].strip() and at not in fields and not (kit and all(l.rstrip() in exact for l in lines))
+    generated = kit and level is not None and all(l.rstrip() in exact for l in lines)
+    mine = lines[0].strip() and at not in fields and not generated
     if level:
         moved = headed if mine else plain
         top = min(top, level) if mine else top
@@ -614,13 +644,14 @@ if named:
              "under it.") if headed else ""
     older = (" Some may be rules of an older kit release: this checkout has no history "
              "to tell them apart.") if guessed else ""
-    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} of yours that the kit's template "
-          f"does not have; {'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
+    kind = "the kit cannot place" if guessed else "of yours that the kit's template does not have"
+    print(f"CLAUDE.md: kept {len(named)} line{'s' * many} {kind}; "
+          f"{'they are' if many else 'it is'} now under '{LOCAL}' at the end of "
           f"the file (the old file is in {bak}): {names}{more}.{under}{back}{older}")
 PY
 then
   rm -f "$RENDERED" "$MOVED_FILE"
-  die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the error above, then run the installer again."
+  die "the install stopped before writing CLAUDE.md; your CLAUDE.md is untouched. Fix the reported error, then run the installer again."
 fi
 MOVED="$(cat "$MOVED_FILE")"
 rm -f "$MOVED_FILE"

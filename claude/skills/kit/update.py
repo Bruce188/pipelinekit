@@ -425,6 +425,13 @@ def apply(home: str, target: str) -> int:
     rc, said = run_installer(command, home, checkout)
     warned = installer_warnings(said)
     trouble = installer_trouble(rc, home, remote)
+    if trouble:
+        for line in said.splitlines():
+            if line.startswith("[install][error] "):
+                trouble += ": " + check.clean(
+                    line.removeprefix("[install][error] ")
+                ).rstrip(".")
+                break
     result, ok = self_check(home)
     span = f"{kit['commit'][:7]} -> {remote[:7]}"
     if trouble or ok is None:

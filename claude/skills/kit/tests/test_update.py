@@ -268,7 +268,8 @@ def test_a_partly_updated_line_names_the_installer_warning(kit):
     def warn_and_fail(clone):
         scripts = clone / "scripts"
         (scripts / "install.sh").write_text(
-            "#!/bin/bash\necho '[install][warn] serena: not registered.'\nexit 3\n"
+            "#!/bin/bash\necho '[install][warn] serena: not registered.'\n"
+            "echo '[install][error] cannot read CLAUDE.md.' >&2\nexit 3\n"
         )
 
     old = kit.head()
@@ -276,7 +277,9 @@ def test_a_partly_updated_line_names_the_installer_warning(kit):
     rc, out, last = kit.update("apply", "--to", new)
     assert rc == 1, out
     assert last.endswith(" Installer warning: serena: not registered."), last
-    assert re.match(partly(old, new, "failed (exit 3)", r"[^.]+"), last), last
+    assert re.match(
+        partly(old, new, "failed (exit 3): cannot read CLAUDE.md", r"[^.]+"), last
+    ), last
 
 
 def test_the_installer_output_is_kept_when_it_does_not_finish(monkeypatch, capsys):
