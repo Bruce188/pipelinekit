@@ -272,3 +272,14 @@ def test_scratch_hook_path_has_no_file_action(box):  # noqa: F811
     for code, out in (build(box), run(box, "status")):
         assert code in (3, 5) and "cannot check git hooks" in out, out
         assert not any(text.partition("{}")[0] in out for text in TEXT.values())
+
+
+def test_long_git_warnings_keep_the_reason_and_the_full_scan_path(capsys):
+    path = "custom/" + "d/" * 1500
+    warning = f"warning: could not open directory '{path}': Too many open files"
+    pin = {"incomplete": {warning}, "git_notes": [warning] * 1500}
+    ag.scan_notes(pin)
+    message = capsys.readouterr().err
+    assert len(message.encode()) < 1024
+    assert "1495 more" in message and "Too many open files" in message
+    assert "custom/" in message and ag.unlisted(pin) == [path.rstrip("/")]

@@ -688,12 +688,23 @@ def emit(message: str, *, file=None) -> None:
     print(display(message), file=file)
 
 
+def brief_warning(line: str) -> str:
+    """Keep the start of a deep Git path and the error at the end. Only
+    shorten the displayed copy: unlisted() needs the complete path."""
+    data = display(line).encode("utf-8")
+    if len(data) <= 144:
+        return data.decode()
+    return (
+        data[:80].decode(errors="ignore") + "..." + data[-60:].decode(errors="ignore")
+    )
+
+
 def scan_notes(pin: dict) -> None:
     """Report each kind of warning once across repeated Git scans."""
     errors = pin.get("read_errors", {})
     notes = (
         (f"astra: cannot read {p!r}: {why}" for p, why in errors.items()),
-        pin.get("git_notes", ()),
+        map(brief_warning, pin.get("git_notes", ())),
         (
             f"astra: invalid UTF-8 in file name: {p}"
             for p in pin.get("invalid_names", ())
