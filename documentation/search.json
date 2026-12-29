@@ -48,6 +48,12 @@
     "quadrant": "explanation"
   },
   {
+    "title": "Move a repository to Claude Projects",
+    "slug": "projects",
+    "excerpt": "A cloud session, a scheduled task in the cloud and a thread of a Claude project start without the ~/.claude of your computer, so without the kit. One setup script puts the kit there, and one text…",
+    "quadrant": "how-to"
+  },
+  {
     "title": "Self-check",
     "slug": "self-check",
     "excerpt": "/kit answers one question: is anything in this install not working? Run it after installing or updating the kit, and when a hook blocks something you did not expect or fails to start. Claude can also…",

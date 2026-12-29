@@ -639,14 +639,17 @@ footer {
 <!-- richness-exempt: a short how-to with commands and one table -->
 
 <h2 id="install-the-kit-in-a-cloud-session">Install the kit in a cloud session</h2>
-<p>A cloud session starts without your <code>~/.claude</code>. In its checkout, before anything is judged:</p>
+<p>A cloud session starts without your <code>~/.claude</code>. Put the kit's <a href="projects.html#set-up-the-environment">setup script</a> into its cloud environment, and the kit is on disk before a session starts. In a session without it, install the kit before anything is judged:</p>
 <div class="codehilite"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Bruce188/pipelinekit<span class="w"> </span>~/pipelinekit<span class="w">   </span><span class="c1"># add --branch NAME for another version</span>
 bash<span class="w"> </span>~/pipelinekit/scripts/install.sh<span class="w"> </span>--no-serena<span class="w"> </span>--git-hooks
-python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--cloud
 </code></pre></div>
 
-<p>The last command is the check. Besides the usual <a href="self-check.html">self-check</a> it tests that the checkout has a remote and its whole history (a shallow clone cannot be compared with its base), that <code>gh api</code> answers about the repository with write access, and that <code>ship.py</code> and <code>loop.py</code> start. It exits 1 and names what to do when one of these is missing.</p>
-<p>Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with <code>--agents fallback</code> and read the skills' <code>SKILL.md</code> files by path. To have them from the start, put the first two commands into the setup script of the cloud environment.</p>
+<p>Either way, check it in the checkout you work on:</p>
+<div class="codehilite"><pre><span></span><code>python3<span class="w"> </span>~/.claude/skills/kit/check.py<span class="w"> </span>--cloud
+</code></pre></div>
+
+<p>Besides the usual <a href="self-check.html">self-check</a> it tests that the checkout has a remote and its whole history (a shallow clone cannot be compared with its base), that <code>gh api</code> answers about the repository with write access, and that <code>ship.py</code> and <code>loop.py</code> start. It exits 1 and names what to do when one of these is missing.</p>
+<p>Agents and skills load when a session starts. In a session that installed the kit itself, start the judge loop with <code>--agents fallback</code> and read the skills' <code>SKILL.md</code> files by path. What loads of a kit that the setup script installed is in <a href="projects.html#what-loads-in-a-cloud-session">What loads in a cloud session</a>; <code>/kit</code> says it for the session it runs in.</p>
 <p><code>gh pr</code> and <code>gh issue</code> need GitHub's GraphQL API, which cloud sessions are refused. The helpers notice that and use <code>gh api</code> for the same facts and the same changes. Where <code>gh pr</code> works, nothing changes.</p>
 <h2 id="merge-in-the-cloud-session">Merge in the cloud session</h2>
 <p>With the judge loop ended and the test recorded on the pushed commit:</p>

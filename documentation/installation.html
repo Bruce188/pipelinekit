@@ -667,7 +667,7 @@ bash<span class="w"> </span>scripts/install.sh<span class="w">            </span
    The installer makes all of these backups before it copies any kit file. If one fails (a read-only folder, say), it stops with one line that names what it could not keep, which is left where it was. Backups it made before that stay in <code>~/.claude/pipelinekit/backup/</code>, and a link named <code>skills/frontend-design</code> stays removed; no hook, skill, agent or setting of the kit has been copied or changed, so fix the cause and run it again.</li>
 <li>Removes skills, hooks and the <code>docs-writer</code> agent that earlier 0.1.0 builds installed (<code>commit-conventions</code>, <code>security-conventions</code>, <code>expo</code>, <code>ios</code>, the old guard hooks), but only if each is still byte-identical to a committed kit version. Edited copies are kept, with a warning.</li>
 <li>Renders <code>~/.claude/CLAUDE.md</code> from <code>claude/CLAUDE.md.template</code>. If the result differs from your existing file, the old one is saved as <code>CLAUDE.md.bak-&lt;timestamp&gt;</code>. Lines of your own that neither this template nor the one it replaces has, such as <code>Merges: ask first</code>, a <code>Judge rounds:</code> or a <code>Stacks:</code> line, are kept under a <code>## Local</code> heading at the end of the new file, and a warning names up to five of the lines it moved there, counts the rest and names the backup. Lines you write under <code>## Local</code> stay as they are on every install. A line of the kit's that you edited counts as your own: the new file has the kit's line in its section and yours under <code>## Local</code>, and the warning says to delete the one you do not want. Installed from a copy without git history, the installer cannot tell a rule of an older kit release from yours: it keeps the line, and the warning says so.</li>
-<li>Backs up <code>settings.json</code> to <code>settings.json.bak-&lt;timestamp&gt;</code>, then merges in <code>claude/config/settings.template.json</code>:
+<li>Backs up <code>settings.json</code> to <code>settings.json.bak-&lt;timestamp&gt;</code> (removed again when nothing changed), then merges in <code>claude/config/settings.template.json</code>:
    - the kit's hook entries replace its older ones, also one you edited to start the script through an interpreter (<code>python3 ~/.claude/hooks/session-check.py</code>), and hook entries whose script is no longer in <code>~/.claude/hooks/</code> are removed; your own hooks stay;
    - the kit's <code>permissions.deny</code> and <code>permissions.ask</code> rules are added after yours; <code>allow</code> and other permission keys are untouched;
    - <code>attribution</code> is set to empty strings, so commits and PRs get no co-author trailer or footer.</li>
@@ -777,7 +777,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 <h2 id="devcontainer-and-cloud-vms">Devcontainer and cloud VMs</h2>
 <ul>
 <li>The devcontainer in <code>.devcontainer/</code> runs the installer non-interactively when the container is created.</li>
-<li><code>scripts/cloud/</code> has bootstrap scripts and cloud-init files for Oracle Cloud and Hetzner VMs.</li>
+<li><code>scripts/cloud/</code> has bootstrap scripts and cloud-init files for Oracle Cloud and Hetzner VMs, and <code>setup.sh</code>, the <a href="projects.html#set-up-the-environment">setup script</a> of a Claude Code cloud environment.</li>
 </ul>
 <h2 id="claude-code-desktop">Claude Code Desktop</h2>
 <p>The desktop app runs the same Claude Code as the CLI. The kit is active when the session's process reads the <code>~/.claude</code> you installed into and can start POSIX scripts, and that depends on the environment you pick for the session.</p>
@@ -812,8 +812,8 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 </tr>
 <tr>
 <td>Cloud</td>
-<td>no</td>
-<td>The VM starts without your <code>~/.claude</code></td>
+<td>with the setup script</td>
+<td>The VM starts without your <code>~/.claude</code>: put the kit there with the <a href="projects.html#set-up-the-environment">setup script</a></td>
 </tr>
 </tbody>
 </table>

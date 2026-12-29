@@ -714,6 +714,49 @@ python3<span class="w"> </span>~/.claude/skills/kit/update.py<span class="w"> </
 </code></pre></div>
 
 <h2 id="in-a-cloud-session">In a cloud session</h2>
+<p>A kit that a <a href="projects.html#set-up-the-environment">setup script</a> wrote to <code>~/.claude</code> is not always loaded as a whole. So in a cloud session (<code>CLAUDE_CODE_REMOTE=true</code>) the report has one more section, "Parts of the kit in this cloud session":</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>How the check knows</th>
+<th>What holds the rule when it is not active</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Settings hooks and permission rules</td>
+<td><code>session-check.py</code> leaves an empty file named after the session when it starts, in <code>cloud-sessions/</code> next to the event log. Without that file for this session they are not active</td>
+<td>The git hooks for commits and pushes, CI and branch protection for the rest</td>
+</tr>
+<tr>
+<td>Git hooks</td>
+<td>git's <code>core.hooksPath</code>, as it counts in the current folder</td>
+<td>CI and branch protection</td>
+</tr>
+<tr>
+<td>Skills</td>
+<td><code>/kit</code> itself is one</td>
+<td>The project's <code>CLAUDE.md</code> and its instructions</td>
+</tr>
+<tr>
+<td>Agents, <code>CLAUDE.md</code></td>
+<td>The program cannot see them; Claude looks at what its session was given</td>
+<td><code>--agents fallback</code> for the judge loop; the project's <code>CLAUDE.md</code> and its instructions</td>
+</tr>
+<tr>
+<td>CI</td>
+<td>Workflow files in the checkout</td>
+<td></td>
+</tr>
+<tr>
+<td>Branch protection</td>
+<td>GitHub's answer about the default branch; left out with <code>--quick</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>A part without a sign is a <code>[warn]</code>, one the check cannot see is an <code>[info]</code>; neither counts as a problem. Outside a cloud session the section is not there.</p>
 <p><code>check.py --cloud</code> adds a Cloud session section: whether the checkout has a remote and its whole history, whether <code>gh api</code> answers about the repository with write access, and whether <code>ship.py</code> and <code>loop.py</code> start. Run it right after installing the kit there, before anything is judged; see <a href="cloud.html">Review in the cloud</a>.</p>
 <h2 id="sandbox-and-limits">Sandbox and limits</h2>
 <p>The Environment section warns about one conflict that is easy to miss. When the Bash sandbox is on, a <code>Read</code> deny rule for the <code>gh</code> login file (<code>hosts.yml</code>) also applies to <code>gh</code> itself, so <code>gh</code> fails in sandboxed commands, and so does <code>git</code> over https when it asks <code>gh</code> for the token. The line names the fix: add <code>gh *</code> to <code>sandbox.excludedCommands</code> in <code>settings.json</code>, or run <code>gh</code> outside the sandbox. Every <code>Read</code> deny rule that takes in the login file counts, a broader one such as <code>Read(~/.config/**)</code> too, and so does the place <code>GH_CONFIG_DIR</code> moves the file to. Excluding a single <code>gh</code> command, such as <code>gh pr list</code>, leaves the warning on, since the other <code>gh</code> commands stay in the sandbox. With <code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code> set, in the environment or in the <code>env</code> of <code>settings.json</code>, <code>gh</code> does not need the file, and the line is an <code>[info]</code>. <code>GH_ENTERPRISE_TOKEN</code> and <code>GITHUB_ENTERPRISE_TOKEN</code> count only when <code>GH_HOST</code> names a GitHub Enterprise Server host, since <code>gh</code> uses them for no other host. The line is part of <code>--quick</code> too, since it reads settings and starts no program. The session-start check still says nothing about it: it speaks up only on a <code>[fail]</code>, and this line is at most a <code>[warn]</code>.</p>

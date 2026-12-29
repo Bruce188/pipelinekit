@@ -239,7 +239,8 @@ has no `win`, `risk` or `answers` and is no score.
 | `PIPELINEKIT_GIT_HOOKS=1` / `0` | ask (no if not a terminal) | Same as `--git-hooks` / `--no-git-hooks` |
 
 The devcontainer runs the installer when the container is created. Bootstrap
-scripts for Oracle and Hetzner VMs are in `scripts/cloud/`.
+scripts for Oracle and Hetzner VMs are in `scripts/cloud/`, next to `setup.sh`, which
+puts the kit into [Claude Code cloud sessions](documentation/projects.html).
 
 ## What was removed
 
