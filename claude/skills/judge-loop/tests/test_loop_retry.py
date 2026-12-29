@@ -616,9 +616,9 @@ def test_an_open_item_of_an_earlier_round_keeps_its_id(sb):
     assert sb.save("general", 10).code == 0
     assert sb.run("round").code == 1
     st = sb.state()
-    assert list(st["items"]) == ["general:B1"]
-    assert st["items"]["general:B1"]["problem"] == worded["problem"]
-    assert loop.serious_open(st) == ["general:B1"]
+    assert not st["items"]["general:B1"]["open"]
+    assert st["items"]["general:B1-2"]["problem"] == worded["problem"]
+    assert loop.serious_open(st) == ["general:B1-2"]
 
 
 def test_a_combined_judge_holds_the_item_of_its_role(sb):
@@ -1170,8 +1170,8 @@ def test_refused_problems_against_set_model():
             # retire omitted problems from earlier rounds.
             partial = rng.choice([True, False])
             before = {k for k, v in st["items"].items() if v["open"]}
-            if not partial:
-                expected.clear()
+            previous = {k: v.copy() for k, v in st["items"].items() if v["open"]}
+            expected.clear()
             # Start each sequence with a refusal. Later rounds can have none.
             for attempt in range(rng.randrange(int(n == 1), 4)):
                 problems = []
@@ -1197,6 +1197,23 @@ def test_refused_problems_against_set_model():
                         "blocking" if data["kind"] == "blocking" else "improvements"
                     )
                     answer[bucket].append(data)
+            # Distinct counted ids may name identical text. A re-raised id
+            # replaces its earlier wording even on a partial read.
+            raised = {
+                "general:" + v["id"]: v
+                for v in answer["blocking"] + answer["improvements"]
+            }
+            for key, old in previous.items():
+                new = raised.get(key)
+                split = (
+                    new
+                    and "refused" in old
+                    and (
+                        old["kind"] != new["kind"] or old["evidence"] != new["evidence"]
+                    )
+                )
+                if split or (partial and not new):
+                    expected.add((old["evidence"], old["problem"], old["kind"]))
             loop.update_items(st, "general", answer, n)
             loop.hold_items(st, n, before)
             actual = [
@@ -1204,4 +1221,36 @@ def test_refused_problems_against_set_model():
                 for v in st["items"].values()
                 if v["open"]
             ]
-            assert sorted(actual) == sorted(expected), (sequence, n)
+            assert set(actual) == expected, (sequence, n)
+            held = [
+                (v["evidence"], v["problem"], v["kind"])
+                for v in st["items"].values()
+                if v["open"] and "refused" in v
+            ]
+            assert all(actual.count(x) == 1 for x in held), (sequence, n)
+
+
+@pytest.mark.parametrize("settle", [True, False])
+def test_moved_line_after_a_refusal_keeps_the_counted_id(sb, settle):
+    briefed(sb)
+    assert sb.save("general", b"").code == 3
+    assert sb.save("general", result(9, blocking=["B1", "B2"])).code == 0
+    assert sb.run("round").code == 1
+    if settle:
+        assert (
+            sb.run(
+                "settle", "general", "B1", "--done", "--user-ok", "--note", "ok"
+            ).code
+            == 0
+        )
+    sb.change("app.py", 5, tag="r2")
+    moved = item("B1", evidence="evidence B1 at app.py:4")
+    assert sb.judge({"general": result(9, blocking=[moved])}).code == 1
+    if settle:
+        assert sb.state()["items"]["general:B1"]["settled"]["raised_again"] == 2
+    else:
+        sb.change("app.py", 8, tag="r3")
+        assert sb.run("brief").code == 0
+        answer = result(9, blocking=[moved], still_open=["B1"])
+        assert sb.save("general", answer).code == 0
+    assert "general:B1-2" not in sb.state()["items"]
