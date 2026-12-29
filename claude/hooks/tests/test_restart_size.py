@@ -865,3 +865,21 @@ def test_scan_keeps_line_numbers_and_launches_across_blocks(tmp_path, monkeypatc
         call(150_000, background("job")),
     )
     assert hook["scan"](path, float("inf")) == (20_000, "3", {"job"})
+
+
+@pytest.mark.parametrize("broken", ["prompt", "call"])
+def test_null_parent_after_linked_summary(home, tmp_path, broken):
+    rows = [
+        dict(call(20_000), parentUuid=None),
+        dict(boundary(uuid="b"), parentUuid=None),
+        dict(summary(), parentUuid="b"),
+        dict(prompt("next"), parentUuid="c1"),
+        dict(call(140_000), parentUuid="next"),
+    ]
+    path = transcript(tmp_path, *rows)
+    assert read(path)[0]["restart"] == 140_000
+    rows[-2 if broken == "prompt" else -1]["parentUuid"] = None
+    path = transcript(tmp_path, *rows)
+    row = read(path)[0]
+    assert not row["restart"] and not row["parts"]
+    assert "start near 22k" in run(home, path)["systemMessage"]
