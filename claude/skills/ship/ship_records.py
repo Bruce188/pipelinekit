@@ -252,7 +252,9 @@ def pack(repo, hider, identity, base, account, now, cloud):
     if st is not None:
         check_loop(st, repo.branch)
         fixed = fixed_texts(repo, st)
-        hidden = hider.walk({k: v for k, v in st.items() if k != STAMP}, fixed)
+        hidden = hider.walk(
+            {k: v for k, v in st.items() if k != STAMP}, fixed, path=STATE
+        )
         files[STATE] = dump(hidden)
         check_loop(parse(files[STATE], "the judge loop's record"), repo.branch)
         folder = loop_folder(repo)
@@ -260,7 +262,7 @@ def pack(repo, hider, identity, base, account, now, cloud):
             data = read_file(folder / rel, MAX_TEXT_FILE, f"the loop's {rel}")
             if data:
                 text = data.decode("utf-8", "replace").replace("\r\n", "\n")
-                files[name] = hider.hide(text).encode("utf-8")
+                files[name] = hider.hide(text, field=name).encode("utf-8")
     if tests is not None:
         check_rounds(tests, repo.branch)
         kept = {k: v for k, v in tests.items() if k in ("schema", "branch", "rounds")}
@@ -272,7 +274,7 @@ def pack(repo, hider, identity, base, account, now, cloud):
                 else r
                 for r in tests["rounds"]
             ]
-        hidden = hider.walk(kept, {repo.branch})
+        hidden = hider.walk(kept, {repo.branch}, path=TESTED)
         for n, own in enumerate(tests["rounds"]):
             # check_rounds limits this role to agent or session, even on a
             # machine whose login happens to be the same word.
@@ -282,7 +284,9 @@ def pack(repo, hider, identity, base, account, now, cloud):
     combined = local_combined(repo, repo.head)
     if combined is not None:
         kept = {k: v for k, v in combined.items() if k != STAMP}
-        files[COMBINED] = dump(hider.walk(kept, fixed_texts(repo, st, combined)))
+        files[COMBINED] = dump(
+            hider.walk(kept, fixed_texts(repo, st, combined), path=COMBINED)
+        )
     if not (STATE in files or TESTED in files):
         raise Refused(
             "there is no judge loop and no test record of this branch here: run "

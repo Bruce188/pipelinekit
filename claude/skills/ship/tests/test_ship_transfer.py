@@ -636,11 +636,12 @@ def test_final_scan_sees_nested_escapes():
     assert ship_private.left("note", b"quux%2525252Enimbo", hider=hider)
 
 
-def test_too_many_escape_layers_stop_export(two):
+def test_too_many_escape_layers_withheld(two):
     two.cloud.judged()
     two.cloud.tested(notes="quux%" + "25" * 20 + "2Enimbo")
-    done = two.export(code=1)
-    assert "too many layers of escaping" in done.stdout
+    done = two.export()
+    assert "notes line 1" in done.stdout and "escapes nested too deep" in done.stdout
+    assert "[withheld]" in two.files()["uat.json"]
     assert "quux" not in done.stdout
 
 
@@ -748,8 +749,7 @@ def test_exact_decode_limit():
     hide = ship_private.Hider(names=["fix.ture"]).hide
     layers = "25" * (ship_private.DECODE_LIMIT - 1)
     assert hide(f"fix%{layers}2Eture") == "***"
-    with pytest.raises(ship_private.Refused):
-        hide(f"fix%25{layers}2Eture")
+    assert hide(f"fix%25{layers}2Eture") == "[withheld]"
 
 
 def test_api_routes_and_ambiguous_homes(two):
@@ -785,3 +785,67 @@ def test_export_mixed_utf8(two):
     two.export()
     notes = json.loads(two.files()["uat.json"])["rounds"][0]["notes"]
     assert notes.splitlines() == ["***" for v in lines]
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_varied_export(two, index):
+    from time import monotonic
+
+    from test_ship_growth import VARIED, varied
+
+    two.cloud.env["LOGNAME"] = "Quilla van Zorbel"
+    two.cloud.judged()
+    value = varied(VARIED[index])
+    (two.cloud.state_file.parent / "changes.md").write_text(value)
+    start = monotonic()
+    two.export()
+    elapsed = monotonic() - start
+    print(f"export {index} took {elapsed:.3f}s")
+    assert elapsed < 10
+    assert two.files()["changes.md"] == value.strip()
+
+
+def test_export_line_boundaries(two):
+    two.cloud.env.update(LOGNAME="Quilla van Zorbel", USER="zorbel.vim")
+    public = r"{\"path\":\"src\/a\/b.py\",\"line\":202,\"ok\":\"a\nb\"}"
+    route = "**POST** `/home/list`"
+    text = "\n".join([route, public, "zorbel&#46%3Bvim", public])
+    two.cloud.tested(notes=text)
+    two.export()
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"] == text.replace(
+        "zorbel&#46%3Bvim", "***"
+    )
+
+
+def test_deep_line_export(two):
+    two.cloud.judged()
+    (two.cloud.state_file.parent / "changes.md").write_text(
+        "before\n%" + "25" * 500000 + "zorbel.vim\nafter"
+    )
+    done = two.export()
+    assert two.files()["changes.md"] == "before\n[withheld]\nafter"
+    assert "changes.md line 2: escapes nested too deep" in done.stdout
+    assert "zorbel" not in done.stdout
+    two.bring()
+
+
+@pytest.mark.parametrize("limit", [1, 20000])
+def test_export_budget(two, monkeypatch, limit):
+    import records_fixtures
+
+    script = two.sb.tmp / "budget.py"
+    script.write_text(
+        f"import sys\nsys.path.insert(0,{str(records_fixtures.SHIP.parent)!r})\n"
+        f"import ship_private, ship\nship_private.WORK_LIMIT={limit}\n"
+        "sys.exit(ship.main())\n"
+    )
+    monkeypatch.setattr(records_fixtures, "SHIP", script)
+    two.cloud.tested(notes="safe\n" + "x" * 50000 + "zorbel.vim")
+    if limit == 1:
+        not_sent(two, "uat.json", "withheld")
+        return
+    done = two.export()
+    assert "uat.json.rounds[0].notes line 2: work limit reached" in done.stdout
+    assert "zorbel" not in done.stdout
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"] == "[withheld]"
+    two.bring()

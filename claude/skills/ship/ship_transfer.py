@@ -405,10 +405,19 @@ def export(args, repo):
             f"{show(repo.remote, 40)}: push the branch first"
         )
     hider = Hider(repo.root, keep=(login, *hub.identity["name"].split("/")))
-    files, manifest = pack(repo, hider, hub.identity, base, login, now(), in_cloud())
-    # The same reading the other machine does: what it would refuse stays here.
-    m, st, tests, combined = unpack(files, hub.identity, repo.branch)
-    fits(repo, m, st, tests, base)
+    try:
+        files, manifest = pack(
+            repo, hider, hub.identity, base, login, now(), in_cloud()
+        )
+        # The same reading the other machine does: what it would refuse stays here.
+        m, st, tests, combined = unpack(files, hub.identity, repo.branch)
+        fits(repo, m, st, tests, base)
+    except Refused as exc:
+        if hider.withheld:
+            raise Refused(
+                f"{exc} (withheld fields: {', '.join(dict.fromkeys(hider.withheld))})"
+            ) from None
+        raise
     public = fixed_texts(repo, st, combined) | {base}
     for name, data in files.items():
         what = left(name, data, public, hider)

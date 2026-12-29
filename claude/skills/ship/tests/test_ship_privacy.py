@@ -1,6 +1,9 @@
 """Export privacy checks with synthetic machine identifiers."""
 
+import html
 import random
+import re
+import unicodedata
 
 import pytest
 import ship_private
@@ -23,7 +26,7 @@ def test_partial_escapes(monkeypatch):
 
 def test_reading_budget():
     text = "prefix " + "%41" * 100 + " suffix"
-    assert ship_private.Hider(names=[]).hide(text) == "prefix *** suffix"
+    assert ship_private.Hider(names=[]).hide(text) == text
 
 
 def encode(rng, char):
@@ -236,3 +239,122 @@ def test_grep_codes(value):
 )
 def test_mixed_utf8(value):
     check(value, "***", "zoëbel")
+
+
+# Restricted to the generator's vocabulary. This does not use any of the
+# product's parsing, normalization, or name-matching machinery.
+def decode_one(piece):
+    if re.fullmatch(r"%[\da-fA-F]{2}", piece):
+        return chr(int(piece[1:], 16))
+    if re.fullmatch(r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4})", piece):
+        return chr(int(piece[2:], 16))
+    if re.fullmatch(r"\\(?:0[0-7]{3}|[0-7]{1,3})", piece):
+        return chr(int(piece[1:], 8))
+    if re.fullmatch(r"&(?:#(?:x[\da-fA-F]+|\d+)|nbsp);?", piece):
+        return html.unescape(piece)
+    if piece == "^[":
+        return "\x1b"
+    if len(piece) == 2 and piece[0] == "\\":
+        return dict(zip("nrtbfvaeE\\", "\n\r\t\b\f\v\a\x1b\x1b\\", strict=True)).get(
+            piece[1]
+        )
+
+
+def readings(text):
+    """Exhaust every order and prefix of substitutions on short inputs."""
+    pending = [text]
+    seen = {text}
+    while pending:
+        view = pending.pop()
+        yield view
+        for marker in re.finditer(r"[%&\\^]", view):
+            start = marker.start()
+            for end in range(start + 2, len(view) + 1):
+                word = decode_one(view[start:end])
+                if word is not None:
+                    step = view[:start] + word + view[end:]
+                    if step not in seen:
+                        seen.add(step)
+                        pending.append(step)
+
+
+@pytest.mark.parametrize("seed", range(518009, 518013))
+def test_oracle(seed):
+    rng = random.Random(seed)
+    logins = LOGINS + [c + "orbel" for c in "nrtbfvae"]
+    hiders = {n: ship_private.Hider(names=[n]) for n in logins}
+    for _ in range(3000):
+        name = rng.choice(logins)
+        index = rng.randrange(len(name))
+        while not name[index].isascii() or name[index].isspace():
+            index = rng.randrange(len(name))
+        value = "".join(
+            nested(rng, c)
+            if j == index or (j and c.isascii() and rng.random() < 0.2)
+            else c
+            for j, c in enumerate(name)
+        )
+        value = rng.choice(SEPARATORS).join(value.split(" "))
+        code = rng.choice(ESCAPES) + rng.choice(["[31m", "[01;31m[K", "[K"])
+        if name.endswith("orbel") and index and name[0] in "nrtbfvae":
+            code += "\\"
+        text = code + value
+        hider = hiders[name]
+        assert ship_private.left("note", text.encode(), hider=hider), text
+        hidden = hider.hide(text)
+        assert "***" in hidden and len(hidden) <= len(text), text
+        assert hider.hide(hidden) == hidden
+        assert not ship_private.left("note", hidden.encode(), hider=hider)
+        for view in readings(hidden):
+            plain = re.sub(r"\s+", " ", view.replace("+", " "))
+            assert unicodedata.normalize("NFC", name) not in unicodedata.normalize(
+                "NFC", plain
+            )
+
+
+def test_ordinary_lines():
+    rng = random.Random(518013)
+    hider = ship_private.Hider(names=LOGINS)
+    choices = [
+        r"{\"word\":\"a\nb\",\"ok\":true}",
+        r"{\\\"word\\\":\\\"a\\nb\\\"}",
+        r"C:\new\tools\bin",
+        r"^\w+\s+\d+$",
+        "**POST** `/home/list`",
+        "src/home/index.tsx",
+        "word &amp; word &lt;word&gt;",
+        "one two three",
+    ]
+    lines = [rng.choice(choices) + f" {i}" for i in range(3000)]
+    value = "\n".join(lines)
+    assert hider.hide(value) == value
+    assert not ship_private.left("note", value.encode(), hider=hider)
+    lines.insert(1000, "zorbel&#46%3Bvim")
+    expected = lines.copy()
+    expected[1000] = "***"
+    assert hider.hide("\n".join(lines)) == "\n".join(expected)
+
+
+@pytest.mark.parametrize("value", [r"z\561vim", "z&#461vim", r"z\0561vim"])
+def test_digit_after_escape(value):
+    check(value, "***", "z.1vim")
+
+
+def test_invalid_reference_withheld(capsys):
+    hider = ship_private.Hider(names=["zorbel.vim"])
+    value = "unchanged\n&#99999999; zorbel.vim\nunchanged"
+    assert ship_private.left("note", value.encode(), hider=hider)
+    assert hider.hide(value) == "unchanged\n[withheld]\nunchanged"
+    assert capsys.readouterr().out == "text line 2: invalid character reference\n"
+
+
+@pytest.mark.parametrize(
+    "value,login",
+    [
+        (r"\nor%61+van+Zorbel", "nora van Zorbel"),
+        (r"\noe\u0308bel", "noëbel"),
+        (r"[Kz\561vim", "z.1vim"),
+    ],
+)
+def test_local_choices_in_comparable_text(value, login):
+    check(value, "[K***" if value.startswith("[K") else "***", login)

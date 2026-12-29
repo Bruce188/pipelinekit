@@ -20,6 +20,7 @@ import unicodedata
 from array import array
 
 from ship_records import Refused
+from ship_scan import PARTIAL, Odd, options_for, reduce_text, validate
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
@@ -71,7 +72,7 @@ CREDENTIALS = (
 VERB = r"(?<![^\W_])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)[*_~`]*\s+"
 WEB = re.compile(
     r"(?:\bhttps?://|(?:(?<![\w.-])[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/"
-    rf"|{VERB}(?:\\*[\"'])?/"
+    rf"|{VERB}(?:\\*[\"'`])?/"
     r"|(?<![\w./-])/(?:api|v[0-9]+)/)"
     r"[^\s\"'<>?#]*",
     re.I,
@@ -163,6 +164,8 @@ ESCAPE = re.compile(
     rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?)"
 )
 DECODE_LIMIT = 12
+WORK_LIMIT = 128 * 1024 * 1024
+OVERLAP = re.compile(r"\\0[0-7]{3}|\\\\")
 
 
 def expansion(hit):
@@ -237,106 +240,40 @@ class Source:
         return self.outer[a][0], self.outer[b - 1][1]
 
 
-def layers(text):
+def layers(text, choices, charge):
     """Decode in context. Most fields need no source map at all."""
     spans = None
-    cache = {}
+    # Reuse only the expansions of individual escapes. Store ambiguous
+    # symbols at their decoded positions as the first pass emits them.
+    symbols = {}
+    removed = 0
 
     def replace(hit):
+        nonlocal removed
         key = hit[0]
-        if key not in cache:
+        if key in symbols:
+            word, options = symbols[key]
+        else:
             word = "".join(part for part, _ in expansion(hit))
-            if len(cache) < 1024:
-                cache[key] = word
-            return word
-        return cache[key]
+            options = options_for(hit, word, ESCAPE, expansion)
+            if len(symbols) < 256:
+                symbols[key] = (word, options)
+        if depth == 0:
+            if options:
+                choices[hit.start() - removed] = options
+            removed += len(key) - len(word)
+        return word
 
-    for depth in range(DECODE_LIMIT + 1):
+    for depth in range(5):
+        charge(len(text))
+        # An intermediate level may momentarily form a bad code point
+        # while the inner digits are still being decoded.
+        validate(text, raw=depth == 0)
         yield text, spans
-        if not MARKER.search(text) or not ESCAPE.search(text):
+        if depth == 4 or not MARKER.search(text) or not ESCAPE.search(text):
             return
-        if depth == DECODE_LIMIT:
-            raise Refused("too many layers of escaping to check for private text")
         spans = Source(text, spans)
         text = ESCAPE.sub(replace, text)
-
-
-# The depth limit guards a single nesting chain. Independent substitutions
-# can also produce exponentially many readings at very shallow depths.
-MAX_READINGS = 1024
-MAX_WORK = 524288
-# Only an escape marker can start a token-local decoding step. Anchor
-# the lookahead at the token boundary so a long run is scanned just once.
-TOKEN = re.compile(rf"(?<!\S)(?=\S*{MARKER.pattern})(\S+)")
-METHOD = re.compile(VERB, re.I)
-
-
-def alternatives(text, spans):
-    """Take one step at any source position, including overlapping escapes."""
-    for marker in MARKER.finditer(text):
-        start = marker.start()
-        # Pairings of identical backslashes are interchangeable. Keep
-        # the full run (for the last escape) and its single-slash form.
-        # The whole-field passes also visit intermediate quoting levels.
-        if text.startswith("\\\\", start):
-            if not start or text[start - 1] != "\\":
-                end = re.compile(r"\\+").match(text, start).end()
-                span = (spans[start][0], spans[end - 1][1])
-                yield (
-                    text[:start] + "\\" + text[end:],
-                    spans[:start] + (span,) + spans[end:],
-                )
-            continue
-        hit = ESCAPE.match(text, start)
-        if not hit:
-            continue
-        stop = hit.end()
-        for word, width in expansion(hit):
-            end = start + width
-            span = (spans[start][0], spans[end - 1][1])
-            yield (
-                text[:start] + word + text[end:],
-                spans[:start] + (span,) * len(word) + spans[end:],
-            )
-            # Subsequent bytes have their own starting positions.
-            break
-        # A following digit can belong to the surrounding text.
-        if hit["octal"] or (hit[0].startswith("&#") and not hit[0].endswith(";")):
-            for end in range(stop - 1, start + 1, -1):
-                shorter = ESCAPE.fullmatch(text, start, end)
-                if not shorter:
-                    continue
-                word, _ = next(expansion(shorter))
-                if not word:
-                    continue
-                span = (spans[start][0], spans[end - 1][1])
-                yield (
-                    text[:start] + word + text[end:],
-                    spans[:start] + (span,) * len(word) + spans[end:],
-                )
-
-
-def readings(token):
-    """Deduplicate commuting steps without losing different source ranges."""
-    # The first substitution alone costs the length of the token.
-    if len(token) > MAX_WORK:
-        yield None, None
-        return
-    spans = tuple((i, i + 1) for i in range(len(token)))
-    pending = [(token, spans)]
-    seen = set(pending)
-    budget = MAX_WORK
-    while pending:
-        view, mapping = pending.pop()
-        for state in alternatives(view, mapping):
-            budget -= len(view)
-            if budget < 0 or len(seen) >= MAX_READINGS:
-                yield None, None
-                return
-            if state not in seen:
-                seen.add(state)
-                pending.append(state)
-                yield state
 
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands.
@@ -440,17 +377,18 @@ def byte_views(views):
             yield rewrite(text, spans, joined_bytes(text))
 
 
-def decoded(views, plus):
+def decoded(views, plus, possible):
     """Keep literal checks as well as the visible, canonical reading."""
     for view, spans in byte_views(views):
         yield view, spans, False
-        if view is None:
-            continue
+
         shown, mapping = visible(view, spans)
         if shown != view:
             yield shown, mapping, False
         # Folding line breaks is safe for exact identifiers only. Inferred
         # paths must still stop at the end of the line.
+        if not possible(shown):
+            continue
         clean, mapping = comparable(shown, mapping, plus)
         if clean != shown:
             yield clean, mapping, True
@@ -464,7 +402,9 @@ def other_homes(text):
     """Infer a foreign home only outside URLs and HTTP request targets."""
     if "/" not in text and "\\" not in text:
         return
-    if not HOME.search(text):
+    if not (
+        "home" in text or "users" in text.lower() or "documents" in text.lower()
+    ) or not HOME.search(text):
         return
     start = 0
     for route in WEB.finditer(text):
@@ -513,15 +453,9 @@ class Hider:
         paths.discard("")
         for login in logins:
             paths.update(("/home/" + login, "/Users/" + login))
-        # If a private identifier spans several words, explore substitutions
-        # across that many tokens together. Look ahead so windows overlap.
-        spaces = max((len(re.findall(r"\s+", p)) for p in paths), default=0)
-        self.plus = bool(spaces)
-        self.tokens = (
-            re.compile(rf"(?<!\S)(?=(\S+(?:\s+\S+){{0,{spaces}}}))")
-            if spaces
-            else TOKEN
-        )
+        self.plus = any(" " in p for p in paths)
+        self.work = 0
+        self.withheld = []
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -552,65 +486,153 @@ class Hider:
         self.login = re.compile(rf"(?<![^\W_]){bounded}", re.I)
         self.after_colour = re.compile(bounded, re.I)
 
-    def hide(self, text, names=True):
-        """Until nothing changes: hiding a hidden text again gives the same."""
-        for _ in range(4):
-            before, text = text, self.once(text, names)
-            if text == before:
-                break
-        return text
+        self.variants = variants | paths
+        # Every spelling keeps its longest ASCII alphanumeric run intact.
+        # A non-ASCII view may still compose or case-fold into a match.
+        self.required = {
+            max(re.findall("[a-z0-9]+", name.lower()), key=len, default="")
+            for name in self.variants
+        }
+
+    def possible(self, text):
+        if not text.isascii():
+            return True
+        lower = text.lower()
+        return any(word in lower for word in self.required)
+
+    def hide(self, text, names=True, field="text"):
+        """Mask until stable. Retry only after removing a complete odd line."""
+        try:
+            for _ in range(4):
+                before, text = text, self.once(text, names)
+                if text == before:
+                    return text
+            return self.withhold(field, text, 1, "unstable masking")
+        except Odd as exc:
+            if exc.reason == "work limit reached":
+                return self.withhold(
+                    field, text, text.count("\n", 0, exc.pos) + 1, exc.reason
+                )
+            # Locate all affected lines without repeatedly scanning the field.
+            lines = text.split("\n")
+            for n, line in enumerate(lines):
+                try:
+                    for _ in layers(line, {}, self.charge):
+                        pass
+                    self.reduced(line)
+                except Odd as error:
+                    if error.reason == "work limit reached":
+                        return self.withhold(field, text, n + 1, error.reason)
+                    lines[n] = self.withhold(field, line, n + 1, error.reason)
+            clean = "\n".join(lines)
+            if clean == text:
+                return self.withhold(field, text, 1, exc.reason)
+            return self.hide(clean, names, field)
+
+    def withhold(self, field, text, line, reason):
+        self.withheld.append(field)
+        print(f"{field} line {line}: {reason}")
+        return "[withheld]" if len(text) >= 10 else "***"[: len(text)]
 
     def once(self, text, names):
         text = FILE_URL.sub("", text)
         for root in self.roots:
-            # a path in the repository is the same on every machine
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
         matches = self.scan(text, names)
         out, end = [], 0
         for start, stop, mark, _ in sorted(matches, key=lambda x: (x[0], -x[1])):
             if start >= end:
-                out.extend((text[end:start], mark))
+                out.extend((text[end:start], mark[: stop - start]))
             end = max(end, stop)
         text = "".join(out) + text[end:]
         for _, pattern, mark in FOLDERS:
             text = pattern.sub(mark, text)
         return text
 
+    def charge(self, size):
+        if self.work + size > WORK_LIMIT:
+            raise Odd(WORK_LIMIT - self.work, "work limit reached")
+        self.work += size
+
+    def reduced(self, text):
+        self.charge(len(text))
+        result = reduce_text(text, ESCAPE, MARKER, expansion, DECODE_LIMIT)
+        validate(result[0])
+        return result
+
     def scan(self, text, names=True, verify=False):
-        """Check whole fields first. Reuse token-local findings at each offset."""
-        if len(text) > 2**DECODE_LIMIT and not text.strip("\\"):
-            yield 0, len(text), "***", "too many escape readings"
-            return
-        yield from self.inspect(layers(text), names, verify)
-        if not MARKER.search(text) or not ESCAPE.search(text):
-            return
-        cache = {}
-        methods = {m.end(): m.start() for m in METHOD.finditer(text)}
-        for match in self.tokens.finditer(text):
-            token = match[1]
-            start = match.start()
-            if start in methods:
-                start = methods[start]
-                token = text[start : match.end(1)]
-            if token in cache:
-                hits = cache[token]
-            else:
-                hits = []
-                if ESCAPE.search(token):
-                    hits = list(self.inspect(readings(token), names, verify))
-                if len(cache) < 4096:
-                    cache[token] = hits
-            for a, b, mark, what in hits:
-                if mark is None:
-                    yield match.start(1), match.end(1), "***", what
-                else:
-                    yield start + a, start + b, mark, what
+        try:
+            choices = {}
+            views = list(layers(text, choices, self.charge))
+            yield from self.inspect(views, names, verify)
+            if len(views) == 1:
+                return
+            # For independent escapes the first decoding is already the
+            # scanner output. Only nesting and ambiguity need a second buffer.
+            if (
+                len(views) == 2
+                and not PARTIAL.search(text)
+                and not OVERLAP.search(text)
+            ):
+                if choices and names:
+                    yield from self.local_names(*views[-1], choices)
+                return
+            view, starts, ends, choices = self.reduced(text)
+            spans = Source(text, None)
+            spans.starts, spans.ends = starts, ends
+            if view != views[-1][0]:
+                yield from self.inspect([(view, spans)], names, verify)
+            if choices and names:
+                yield from self.local_names(view, spans, choices)
+        except Odd as exc:
+            if not verify:
+                raise
+            yield 0, len(text), "***", exc.reason
+
+    def local_names(self, view, spans, choices):
+        """Advance possible name positions together, merging equal states."""
+        # Keep each choice in one slot during canonicalization. The source
+        # map distinguishes those slots from literal underscores.
+        symbols = list(view)
+        for pos in choices:
+            symbols[pos] = "_"
+        clean, mapping = comparable("".join(symbols), plus=self.plus)
+        boundaries = {hit.end() for hit in COLOUR.finditer(clean)}
+        by_first = {}
+        for name in self.variants:
+            name = unicodedata.normalize("NFD", name.lower())
+            by_first.setdefault(name[0], []).append(name)
+        active = {}
+        for i, c in enumerate(clean):
+            slot = mapping[i][0] if mapping and c == "_" else i
+            options = choices.get(slot) if c == "_" else None
+            if i == 0 or not clean[i - 1].isalnum() or options or i in boundaries:
+                for option in options or (c,):
+                    initial = unicodedata.normalize("NFD", option.lower())[:1]
+                    for name in by_first.get(initial, ()):
+                        active.setdefault(name, i)
+            if not active:
+                continue
+            following = {}
+            for part, start in active.items():
+                for word in options or (c,):
+                    value = unicodedata.normalize("NFD", word.lower())
+                    if word.isspace():
+                        value = " "
+                    if not value or not part.startswith(value):
+                        continue
+                    rest = part[len(value) :]
+                    if rest:
+                        following.setdefault(rest, start)
+                    elif i + 1 == len(clean) or not clean[i + 1].isalnum():
+                        a = mapping[start][0] if mapping else start
+                        b = mapping[i][1] - 1 if mapping else i
+                        yield spans[a][0], spans[b][1], "***", "a private name"
+            active = following
 
     def inspect(self, views, names, verify):
-        for view, spans, exact in decoded(views, self.plus):
-            if view is None:
-                yield 0, 0, None, "too many escape readings"
-                return
+        for view, spans, exact in decoded(views, self.plus, self.possible):
+            self.charge(len(view))
             matches = (
                 self.identifiers(view, names)
                 if exact
@@ -623,6 +645,19 @@ class Hider:
 
     def matches(self, view, names, verify):
         for what, pattern, mark in CREDENTIALS + (FOLDERS if verify else ()):
+            if pattern is SECRET and not any(
+                p in view
+                for p in (
+                    "gh",
+                    "github_pat_",
+                    "sk-",
+                    "xox",
+                    "AKIA",
+                    "AIza",
+                    "-----BEGIN",
+                )
+            ):
+                continue
             if pattern is EMAIL and "@" not in view:
                 continue
             for m in pattern.finditer(view):
@@ -632,6 +667,8 @@ class Hider:
             yield m.start("path"), m.end(), "~", "a home folder"
 
     def identifiers(self, view, names):
+        if not self.possible(view):
+            return
         for m in self.home.finditer(view):
             yield m.start(), m.end(), "~", "a private name"
         if names:
@@ -645,19 +682,46 @@ class Hider:
                 if m:
                     yield m.start(), m.end(), "***"[: len(m[0])], "a private name"
 
-    def walk(self, value, fixed=(), names=True):
+    def walk(self, value, fixed=(), names=True, path="text"):
         """`value` with each text hidden. A text in `fixed` (a branch, a base) is
         public on GitHub and has to stay as it is; a key is hidden too."""
         if isinstance(value, str):
-            return value if value in fixed else self.hide(value, names)
+            return value if value in fixed else self.hide(value, names, path)
         if isinstance(value, list):
-            return [self.walk(v, fixed, names) for v in value]
+            return [
+                self.walk(v, fixed, names, f"{path}[{i}]") for i, v in enumerate(value)
+            ]
         if isinstance(value, dict):
-            return {
-                self.walk(k, fixed, False): self.walk(v, fixed, names)
-                for k, v in value.items()
-            }
+            result = {}
+            for i, (key, item) in enumerate(value.items()):
+                label = f"{path}.key[{i}]"
+                hidden = self.walk(key, fixed, False, label)
+                if hidden in result or (self.withheld and self.withheld[-1] == label):
+                    raise Refused(f"{label} cannot be preserved")
+                result[hidden] = self.walk(
+                    item, fixed, names, f"{path}.{field_name(key, i)}"
+                )
+            return result
         return value
+
+
+def field_name(key, i):
+    # Only schema fields belong in a diagnostic, never arbitrary keys.
+    safe = {
+        "rounds",
+        "criteria",
+        "notes",
+        "items",
+        "problem",
+        "text",
+        "extra",
+        "open",
+        "title",
+        "detail",
+        "tester",
+        "summary",
+    }
+    return key if key in safe else f"value[{i}]"
 
 
 def fields(value, path="text"):
@@ -669,22 +733,7 @@ def fields(value, path="text"):
     elif isinstance(value, dict):
         for i, (key, item) in enumerate(value.items()):
             yield f"{path}.key[{i}]", key
-            # Only schema fields belong in a diagnostic, never arbitrary keys.
-            safe = {
-                "rounds",
-                "criteria",
-                "notes",
-                "items",
-                "problem",
-                "text",
-                "extra",
-                "open",
-                "title",
-                "detail",
-                "tester",
-                "summary",
-            }
-            field = key if key in safe else f"value[{i}]"
+            field = field_name(key, i)
             yield from fields(item, f"{path}.{field}")
 
 
