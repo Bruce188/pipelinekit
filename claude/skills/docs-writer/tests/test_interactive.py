@@ -21,6 +21,7 @@ import traceback
 from pathlib import Path
 
 try:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
     from playwright.sync_api import sync_playwright
 except ImportError:
     print(
@@ -31,6 +32,7 @@ except ImportError:
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 RENDER = SKILL_DIR / "render.py"
+LINTER_TIMEOUT_MS = 30_000
 
 INDEX_MD = """# Project docs
 
@@ -499,21 +501,31 @@ def check_terminal(page):
     btn("speed").click()
     btn("speed").click()  # 4x
     assert btn("speed").inner_text() == "4×"
+    # Freeze time while stopped so even a delayed Pause lands mid-command.
+    page.clock.install(time=0)
+    page.clock.pause_at(60)
+    # typeChunk waits 60 ms after the prompt and 40 ms per character at 1×.
+    speed = 4
+    typing_tick_ms = 40 // speed
     btn("play").click()
-    # Pause mid-way, then resume: no characters may be lost
+    page.clock.run_for(60 // speed + typing_tick_ms)
     screen.locator(".cmd").wait_for(timeout=10000)
     btn("pause").click()
     assert btn("play").is_enabled() and btn("pause").is_disabled()
-    # A pause in the middle of a command completes that line on the next typing
-    # tick, so let it land before taking the reference text.
+    # An interrupted command finishes on the next tick. Watch for as long
+    # as typing the entire command would take before resuming.
+    page.clock.run_for(typing_tick_ms)
     paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
-    page.wait_for_function(
-        "line => document.querySelector('[data-tm-screen]').textContent === line",
-        arg=paused_at,
-        timeout=10000,
+    assert screen.text_content() == paused_at, (
+        f"expected Pause to finish {paused_at!r}, saw {screen.text_content()!r}"
     )
+    page.clock.run_for(len(TERM_STEPS[1]["text"]) * typing_tick_ms)
+    page.clock.resume()
     wait_for_paint(page)
-    assert screen.text_content() == paused_at, "output kept changing while paused"
+    assert screen.text_content() == paused_at, (
+        f"output kept changing while paused: expected {paused_at!r}, "
+        f"saw {screen.text_content()!r}"
+    )
     btn("play").click()
     page.wait_for_function(
         "document.querySelector('[data-tm-progress]').style.width === '100%'",
@@ -553,27 +565,44 @@ def check_cheatsheet(page):
 
 
 def check_linter(page):
+    page.set_default_timeout(LINTER_TIMEOUT_MS)
     lt = page.locator(".pkit-linter")
     ta = lt.locator("[data-ll-input]")
     grade = lt.locator("[data-ll-grade]")
+    rows = lt.locator("[data-ll-rows]")
+
+    def wait_for_result(condition, expected, arg=None):
+        try:
+            page.wait_for_function(condition, arg=arg)
+        except PlaywrightTimeoutError as exc:
+            raise AssertionError(
+                f"For {ta.input_value()!r}, expected {expected}, "
+                f"saw grade {grade.text_content()!r} and results {rows.inner_text()!r}"
+            ) from exc
+
     assert grade.text_content() == "no input"
     ta.fill("Updated stuff.")
-    page.wait_for_function(
-        "document.querySelector('[data-ll-grade]').textContent === '1 failing'"
+    wait_for_result(
+        "document.querySelector('[data-ll-grade]').textContent === '1 failing'",
+        "grade '1 failing'",
     )
     assert (
         lt.locator(".badge.fail").count() == 1
         and lt.locator(".badge.warn").count() == 1
     )
-    assert "Start with feat:" in lt.locator("[data-ll-rows]").inner_text()
+    assert "Start with feat:" in rows.inner_text()
     # Same verdict on every keystroke, even with a /g rule (stateful lastIndex)
     for text in ["fix: a.", "fix: ab.", "fix: abc."]:
         # Each render replaces the rows, even when the grade stays the same.
         previous = lt.locator(".pkit-ll-row").first.element_handle()
         ta.fill(text)
-        page.wait_for_function("row => !row.isConnected", arg=previous, timeout=10000)
+        wait_for_result(
+            "row => !row.isConnected",
+            "fresh rows with grade 'warnings only'",
+            arg=previous,
+        )
         assert grade.text_content() == "warnings only", (
-            f"{text!r}: {grade.text_content()}"
+            f"For {text!r}, expected 'warnings only', saw {grade.text_content()!r}"
         )
     lt.locator('[data-act="example"]').click()
     assert grade.text_content() == "all clear"
