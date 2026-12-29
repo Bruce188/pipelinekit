@@ -480,6 +480,10 @@ def load_state(data):
         st = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise Unreadable from exc
+    return checked_state(st)
+
+
+def checked_state(st):
     if not isinstance(st, dict) or not is_int(st.get("schema")):
         raise Unreadable
     if st["schema"] != JUDGE_SCHEMA:
@@ -880,28 +884,18 @@ PATHSPEC_VARS = (
 )
 
 
-def tracked_loops(repo):
+def tracked_loops(repo, root):
     """`git ls-files` for docs/loops in any case, with the pathspec variables
     of the environment set aside for that one call."""
     saved = {k: os.environ.pop(k) for k in PATHSPEC_VARS if k in os.environ}
     try:
-        return repo.try_git("ls-files", "-z", "--", ":(icase)docs/loops")
+        where = ("-C", str(root)) if root != repo.root else ()
+        return repo.try_git(*where, "ls-files", "-z", "--", ":(icase)docs/loops")
     finally:
         os.environ.update(saved)
 
 
-def judged_gate(repo, head, base, pr_number=None):
-    """The build loop of the branch ended on this commit or one before it, or a
-    skip record stands on the head; the judge loop is off; or why not."""
-    where, unread = off_line(repo, base)
-    if where:
-        return judged("pass", f"off ({clean(where)})")
-    if unread:
-        # It may hold `Judge loop: off`: only the user can tell. The policy
-        # gate, listed before this one, names the cause and the fix.
-        why = "your user-level CLAUDE.md cannot be read and may say `Judge loop: off`"
-        return judged("fail", f"{why}: see the policy gate", stop=True)
-    name = slug(repo.branch)
+def record_problem_at(repo, root, name):
     if not NAME.fullmatch(name):
         return judged(
             "fail", "the branch name cannot name a judge record: rename the branch"
@@ -909,13 +903,13 @@ def judged_gate(repo, head, base, pr_number=None):
     folder = f"docs/loops/{name}/build"
     record = f"{folder}/state.json"
     move = f"move the folder {folder} away and judge again"
-    if linked(repo.root, name):
+    if linked(root, name):
         return judged(
             "fail",
             f"the judge record is reached through a link ({record}): "
             f"replace the link with a plain folder, then {move}",
         )
-    rc, out, err = tracked_loops(repo)
+    rc, out, err = tracked_loops(repo, root)
     if rc:
         return judged(
             "fail",
@@ -928,8 +922,82 @@ def judged_gate(repo, head, base, pr_number=None):
             "files under docs/loops are tracked by git; the judge record must be a "
             "local file: git rm -r --cached docs/loops, then judge again",
         )
-    data = read_plain(repo.root / record, MAX_STATE)
-    if data is None:
+    return None
+
+
+def retarget_problem(repo, below, judged_sha, base, head):
+    """Compare the top PR alone, excluding work merged into the release."""
+    if not isinstance(below, str) or not COMMIT.fullmatch(below):
+        return "the judged round has no valid commit below the top pull request"
+    ref = f"refs/remotes/{repo.remote}/{base}"
+    rc, common, _ = repo.try_git("merge-base", "--all", judged_sha, ref)
+    if rc:
+        return "git cannot compare the judged stack with the release branch"
+    if common != below:
+        return "the release does not share the judged base of the top pull request"
+    # Keep raw path bytes, modes and full object IDs, including submodules.
+    changes = []
+    for start, end in ((below, judged_sha), (ref, head)):
+        try:
+            diff = subprocess.run(
+                [
+                    "git",
+                    "diff",
+                    "--raw",
+                    "-z",
+                    "--no-abbrev",
+                    "--no-renames",
+                    "--ignore-submodules=none",
+                    "--no-ext-diff",
+                    start,
+                    end,
+                    "--",
+                ],
+                cwd=repo.root,
+                capture_output=True,
+                timeout=command_timeout(repo, 60),
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return (
+                "git cannot compare the pull request's changes with the judged changes"
+            )
+        changes.append(diff.stdout)
+    if changes[0] != changes[1]:
+        return "the pull request's changes differ from the judged changes"
+    return ""
+
+
+def judged_gate(repo, head, base, pr_number=None, stack_record=None):
+    """The build loop of the branch ended on this commit or one before it, or a
+    skip record stands on the head; the judge loop is off; or why not."""
+    where, unread = off_line(repo, base)
+    if where:
+        return judged("pass", f"off ({clean(where)})")
+    if unread:
+        # It may hold `Judge loop: off`: only the user can tell. The policy
+        # gate, listed before this one, names the cause and the fix.
+        why = "your user-level CLAUDE.md cannot be read and may say `Judge loop: off`"
+        return judged("fail", f"{why}: see the policy gate", stop=True)
+    root, name = repo.root, slug(repo.branch)
+    problem = record_problem_at(repo, root, name)
+    if problem:
+        return problem
+    path = root / "docs" / "loops" / name / "build" / "state.json"
+    # Use the same snapshot as the stack gate. A separate local record
+    # takes precedence even when unreadable or unfinished.
+    same_path = stack_record and stack_record[0] == path
+    data = None if same_path else read_plain(path, MAX_STATE)
+    if stack_record and not same_path and data is None:
+        source, _ = stack_record
+        root, name = source.parents[4], source.parents[1].name
+        problem = record_problem_at(repo, root, name)
+        if problem:
+            return problem
+    folder = f"docs/loops/{name}/build"
+    record = f"{folder}/state.json"
+    move = f"move the folder {folder} away and judge again"
+    if data is None and not stack_record:
         return judged(
             "fail",
             f"no judge record ({record}, in this checkout): run "
@@ -940,7 +1008,7 @@ def judged_gate(repo, head, base, pr_number=None):
     try:
         if data is False:
             raise Unreadable
-        st = load_state(data)
+        st = checked_state(stack_record[1]) if data is None else load_state(data)
     except Unreadable:
         return judged("fail", unreadable)
     if st is None:
@@ -951,12 +1019,46 @@ def judged_gate(repo, head, base, pr_number=None):
         )
     if st["kind"] != "build":
         return judged("fail", f"the record {record} is for a plan loop: {move}")
-    if st["branch"] != repo.branch:
+    if (same_path or data is not None) and st["branch"] != repo.branch:
         return judged(
             "fail",
             f"the record {record} is for {show_branch(clean(st['branch']))}: {move}",
         )
     why = base_mismatch(st, base)
+    if data is None and (not same_path or why):
+        if st["outcome"] not in ("done", "budget", "accepted"):
+            return judged("fail", "no matching finished stack judgement")
+        stack = st["stack"]
+        entries = stack["prs"]
+        numbers = [e["pr"] for e in entries]
+        last = st["rounds"][-1]
+        heads = last["heads"]
+        if not (
+            base
+            and st["base"]
+            and stack.get("base") == st["base"]
+            and entries[-1]["branch"] == st["branch"]
+            and slug(st["branch"]) == name
+            and len(set(numbers)) == len(numbers)
+            and len({e["branch"] for e in entries}) == len(entries)
+            and all(
+                isinstance(heads.get(str(n)), str) and COMMIT.fullmatch(heads[str(n)])
+                for n in numbers
+            )
+            and last.get("commit") == heads.get(str(numbers[-1])) == st["commit"]
+        ):
+            return judged("fail", f"inconsistent stack judge record ({record})")
+        if pr_number != numbers[-1]:
+            st = {**st, "commit": heads[str(pr_number)]}
+        elif why and RELEASE_LINE.match(base.lower()):
+            below = (
+                heads.get(str(numbers[-2]))
+                if len(numbers) > 1
+                else last.get("base_sha")
+            )
+            why = retarget_problem(repo, below, st["commit"], base, head)
+        if root != repo.root:
+            folder = (root / folder).as_posix()
     if why:
         return judged("fail", why)
     skip = {pr_number} if is_issue(pr_number) else set()

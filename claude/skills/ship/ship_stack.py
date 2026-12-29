@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from ship_behind import branch_name, is_branch_name, plain  # noqa: E402
+from ship_judged import COMMIT, is_issue, read_plain  # noqa: E402
 from ship_stack_merge import Failed, checked_out, preflight, step  # noqa: E402
 from ship_stack_push import finish  # noqa: E402
 from ship_stack_read import (  # noqa: E402
@@ -105,8 +106,8 @@ def worktrees(repo):
     """The folders of every worktree of the repository, this one first."""
     out = [Path(repo.root)]
     rc, text, _ = repo.try_git("worktree", "list", "--porcelain")
-    if rc:
-        return out
+    if rc or not text:
+        return None
     for line in text.splitlines():
         if line.startswith("worktree "):
             path = Path(line[len("worktree ") :])
@@ -123,7 +124,10 @@ def read_state(path):
             return None, "a link or not a file"
         if path.stat().st_size > MAX_STATE:
             return None, f"over the cap of {MAX_STATE} bytes"
-        st = json.loads(path.read_text(encoding="utf-8"))
+        data = read_plain(path, MAX_STATE)
+        if not isinstance(data, bytes):
+            return None, "unreadable"
+        st = json.loads(data.decode("utf-8"))
     except OSError:
         return None, "unreadable"
     except (ValueError, RecursionError):
@@ -138,14 +142,21 @@ def read_state(path):
     prs = stack.get("prs")
     if not isinstance(prs, list) or not all(isinstance(e, dict) for e in prs):
         return None, "its stack has no list of pull requests"
+    if any(
+        not is_issue(e.get("pr")) or not isinstance(e.get("branch"), str) for e in prs
+    ):
+        return None, "invalid stack member"
+    rounds = st.get("rounds", [])
+    if not isinstance(rounds, list) or not all(isinstance(r, dict) for r in rounds):
+        return None, "invalid stack rounds"
     return st, None
 
 
-def stack_states(repo):
+def stack_states(roots):
     """(path, state) of every stack loop in any worktree, oldest first, and
     (path, why) of every loop record that cannot be read: it may be a stack's."""
     found, damaged = [], []
-    for root in worktrees(repo):
+    for root in roots:
         for path in sorted((root / "docs" / "loops").glob("*/build/state.json")):
             st, why = read_state(path)
             if why:
@@ -204,9 +215,12 @@ def open_at_or_below(st, below):
 
 
 def stack_gate(repo, pr, gate):
-    """The stack gate of one pull request."""
+    """The gate and the record it cleared for the judged gate."""
     number = pr.get("number")
-    states, damaged = stack_states(repo)
+    roots = worktrees(repo)
+    if not roots:
+        return gate(NAME, "fail", "git cannot list worktrees for stack records"), None
+    states, damaged = stack_states(roots)
     if damaged:
         path, why = damaged[0]
         return gate(
@@ -214,16 +228,21 @@ def stack_gate(repo, pr, gate):
             "fail",
             f"cannot read the judge loop's record {path.as_posix()} ({why}): "
             "repair it or move it away, then ship again",
-        )
+        ), None
     found = find_stack(states, number)
     if not found:
-        return gate(NAME, "pass", "not in a judged stack")
-    path, st = found
+        return gate(NAME, "pass", "not in a judged stack"), None
+    result = member_gate(repo, pr, gate, states, *found)
+    return result, found if result["state"] == "pass" else None
+
+
+def member_gate(repo, pr, gate, states, path, st):
+    number = pr.get("number")
     entries = st["stack"]["prs"]
     numbers = [e.get("pr") for e in entries]
     k = numbers.index(number)
     where = path.parent.as_posix()
-    rounds = [r for r in st.get("rounds") or [] if isinstance(r, dict)]
+    rounds = st.get("rounds", [])
     again = f"judge the stack again (loop.py brief in {where})"
     if not rounds:
         return gate(NAME, "fail", f"the stack loop in {where} has no judged round yet")
@@ -251,7 +270,7 @@ def stack_gate(repo, pr, gate):
     heads = rounds[-1].get("heads")
     judged = heads.get(str(number)) if isinstance(heads, dict) else None
     n = len(rounds)
-    if not isinstance(judged, str) or not judged:
+    if not isinstance(judged, str) or not COMMIT.fullmatch(judged):
         return gate(NAME, "fail", f"round {n} of the stack has no head of #{number}")
     head = pr.get("headRefOid") or repo.head
     rc, out, _ = repo.try_git(
@@ -276,6 +295,12 @@ def stack_gate(repo, pr, gate):
             f"{plural(len(new), 'commit')} on #{number} not judged since round {n}: "
             f"{again}",
         )
+    if k < len(entries) - 1 and judged != pr.get("headRefOid"):
+        return gate(
+            NAME, "fail", f"the current head of #{number} was not judged: {again}"
+        )
+    if pr.get("headRefName") != repo.branch or entries[k]["branch"] != repo.branch:
+        return gate(NAME, "fail", f"the stack names a different branch for #{number}")
     return gate(
         NAME,
         "pass",
