@@ -98,3 +98,26 @@ def test_conversion(box, conversion):  # noqa: F811
     assert (wt / name).read_text() == "original\n"
     away.rename(wt / "saved")
     assert run(box, "status")[0] == 0
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="requires ordinary permissions")
+def test_hook_access_first(box):  # noqa: F811
+    wt = box["wt"]
+    git(wt, "config", "core.hooksPath", "scripts")
+    folder = wt / "scripts/p"
+    item = folder / "x"
+    code, out = build(box, FAKE_SCRIPT='write("scripts/p/x", "work", 0)')
+    assert code == 5 and "chmod u+rw" in out and "move each" not in out, out
+    follow(Action.ACCESS, item, None)
+    code, out = run(box, "status")
+    assert "scripts/p" in out and "move each" in out, out
+    away = box["tmp"] / "away"
+    follow(Action.MOVE, folder, away)
+    assert run(box, "status")[0] == 0
+    away.rename(folder)
+    assert item.read_text() == "work"
+    item.chmod(0)
+    code, out = run(box, "status")
+    assert code == 3 and "chmod u+rw" in out and "scripts/p/x" in out, out
+    item.chmod(0o600)
+    assert run(box, "status")[0] == 0

@@ -345,7 +345,11 @@ def unsure(state: tuple) -> bool:
 def unchecked(hooks: dict) -> str:
     paths = [p for p, state in hooks.items() if unsure(state)]
     if paths:
-        return "cannot check git hooks; held back for review: " + show_paths(paths)
+        return (
+            "cannot check git hooks; held back for review: "
+            + show_paths(paths)
+            + "; restore access (chmod u+rwx for a folder, chmod u+rw for a file) and run status"
+        )
     return ""
 
 
