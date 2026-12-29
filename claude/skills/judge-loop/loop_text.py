@@ -485,6 +485,18 @@ UNDECIDED = {
     "undecided",
     "tbd",
     "t.b.d.",
+    "t.b.a.",
+    "t.b.c.",
+    "tbc",
+    "to do",
+    "to be announced",
+    "not known",
+    "not yet known",
+    "unsure",
+    "unclear",
+    "i don't know",
+    "i do not know",
+    "no decision",
     "to be confirmed",
     "not sure",
     "待定",
@@ -537,7 +549,7 @@ UNDECIDED_WORDS = re.compile(
         for phrase in sorted(UNDECIDED | {"pending", "unknown", "todo"})
         if phrase != "<choice>"
     )
-    + ")(?: (?:yet|later))?(?: |$))+"
+    + ")(?: (?:yet|later|for now|at the moment))?(?: |$))+"
 )
 
 
