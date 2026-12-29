@@ -131,7 +131,7 @@ def test_bash(tmp_path, verdict):
     lines = list(dict.fromkeys(examples()))
     with ThreadPoolExecutor(4) as pool:
         executed = [
-            line for line, ran in zip(lines, pool.map(run, enumerate(lines))) if ran
+            lines[i] for i, ran in enumerate(pool.map(run, enumerate(lines))) if ran
         ]
     assert set(COMMANDS) <= set(executed)
     misses = [line for line in executed if verdict(line) == "allow"]

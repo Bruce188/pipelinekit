@@ -891,3 +891,93 @@ class Cases:
             self.command = True
         self.word = len(out) + 1
         return False
+
+
+CONTINUATION = re.compile(r"(?:\\\n)+")
+
+
+def splice(cmd: str, i: int) -> str:
+    """Remove continuations before looking at a character and its lookahead.
+    The caller consumes escapes, literal strings and comments in one step."""
+    match = CONTINUATION.match(cmd, i)
+    if match:
+        cmd = cmd[:i] + cmd[match.end() :]
+    if i < len(cmd) and cmd[i] in "$<>(;&|":
+        match = CONTINUATION.match(cmd, i + 1)
+        if match:
+            cmd = cmd[: i + 1] + cmd[match.end() :]
+    return cmd
+
+
+def heredoc(cmd: str, i: int, pending: list, docs: list[str], out: list[str]) -> int:
+    """Read the delimiter as one word, doing quote removal but no expansion."""
+    from shellwords import QUOTE, UNMASK, WORD_END, masked, single
+
+    original = len(cmd)
+    i += 2
+    cmd = splice(cmd, i)
+    dash = cmd.startswith("-", i)
+    i += dash
+    while i < len(cmd):
+        cmd = splice(cmd, i)
+        if cmd[i : i + 1] not in (" ", "\t"):
+            break
+        i += 1
+    word = []
+    quoted = dq = False
+    while i < len(cmd):
+        cmd = splice(cmd, i)
+        if i >= len(cmd) or (not dq and cmd[i] in WORD_END):
+            break
+        c = cmd[i]
+        if not dq and (c == "'" or cmd.startswith("$'", i)):
+            part = []
+            i = single(cmd, i, part)
+            word.append(part[0].translate(UNMASK))
+            quoted = True
+            continue
+        if c == '"':
+            quoted = True
+            dq = not dq
+        elif c == "\\" and i + 1 < len(cmd) and (not dq or cmd[i + 1] in '$`"\\'):
+            quoted = True
+            i += 1
+            word.append(cmd[i])
+        else:
+            word.append(c)
+        i += 1
+    delim = "".join(word)
+    pending.append((delim, quoted, dash, len(docs)))
+    docs.append("")
+    out.extend(["<<", QUOTE + masked(delim)])
+    return i + original - len(cmd)
+
+
+def bodies(cmd: str, i: int, pending: list, subs: list[str], docs: list[str]) -> int:
+    """Read pending bodies in order, joining unquoted lines before comparing."""
+    from shellwords import prepare
+
+    original = len(cmd)
+    for delim, quoted, dash, at in pending:
+        lines = []
+        while i < len(cmd):
+            start = i + 1
+            i = start
+            while i < len(cmd) and cmd[i] != "\n":
+                if not quoted and cmd[i] == "\\":
+                    if cmd.startswith("\\\n", i):
+                        cmd = splice(cmd, i)
+                        continue
+                    i += 1
+                i += 1
+            line = cmd[start:i]
+            line = line.lstrip("\t") if dash else line
+            if line == delim:
+                break
+            lines.append(line)
+        docs[at] = "\n".join(lines)
+        if not quoted:
+            subs += prepare(docs[at], here=True)[1]
+            docs[at] = re.sub(r"\\([\\$`])", r"\1", docs[at])
+    pending.clear()
+    return i + original - len(cmd)
