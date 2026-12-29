@@ -92,6 +92,8 @@ def settle(
     rest = [p for p in changed if p not in hold]
     mine = [p for p in rest if p in before or p in old]
     lines = [line] if line else []
+    if unpatched := pin.get("unpatched"):
+        lines.append("astra: left on disk, in no patch: " + show_paths(unpatched))
     if mine:
         lines.append(
             "astra: left uncommitted, they held edits or were git-ignored before "
