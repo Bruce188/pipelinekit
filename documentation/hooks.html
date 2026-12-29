@@ -954,6 +954,30 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td>curl or wget sent to the same merge endpoints, or with the same mutations</td>
 </tr>
 <tr>
+<td><code>gate.wrapped-command</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td>A command behind the <a href="heavy-jobs.html">heavy-job gate</a> would hide a protected tool</td>
+</tr>
+<tr>
+<td><code>gate.unknown-rules</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td>The guard cannot read the session's permission rules</td>
+</tr>
+<tr>
+<td><code>gate.deny-rule</code></td>
+<td><code>bash-guard</code></td>
+<td>block</td>
+<td>A gated command matches a Bash deny rule</td>
+</tr>
+<tr>
+<td><code>gate.ask-rule</code></td>
+<td><code>bash-guard</code></td>
+<td>ask</td>
+<td>A gated command matches a Bash ask rule</td>
+</tr>
+<tr>
 <td><code>wait.poll-loop</code></td>
 <td><code>bash-guard</code></td>
 <td>warn</td>

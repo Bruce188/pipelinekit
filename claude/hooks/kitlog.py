@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Event log for the kit's hooks: one JSON line per block, ask, override, warn, error.
+"""One JSON line per block, ask, override, warn, error or gate event.
 
   kitlog.log(hook, kind, rule, reason="", data=None, prog="") -> bool
   kitlog.py HOOK KIND RULE [REASON]        (shell hooks; always exits 0)
@@ -29,7 +29,7 @@ import sys
 import time
 
 VERSION = 1
-KINDS = ("block", "ask", "override", "error", "warn")
+KINDS = ("block", "ask", "override", "error", "warn", "gate")
 HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")
 MAX_BYTES = 1_000_000  # rotate at this size; one older file is kept

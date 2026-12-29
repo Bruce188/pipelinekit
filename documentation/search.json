@@ -18,6 +18,12 @@
     "quadrant": "reference"
   },
   {
+    "title": "Heavy jobs",
+    "slug": "heavy-jobs",
+    "excerpt": "Use the gate to share slots for builds and tests across projects that use the same kit state directory. Wrap each job separately.",
+    "quadrant": "how-to"
+  },
+  {
     "title": "Hooks and rule ids",
     "slug": "hooks",
     "excerpt": "This page lists the permission rules, guard hooks and git hooks that pipelinekit v0.1.0 installs, and the rule id of every refusal.",

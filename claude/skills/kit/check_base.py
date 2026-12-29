@@ -30,6 +30,8 @@ HOOKS = (
 # Each with what goes missing without it.
 HELPERS = (
     "kitlog.py",
+    "heavy_gate.py",
+    "gaterules.py",
     "filesize.py",
     "shellwords.py",
     "waitloop.py",
@@ -42,6 +44,8 @@ HELPERS = (
     "mergeguard.py",
 )
 HELPER_LOSS = {
+    "heavy_gate.py": "heavy jobs cannot start through the gate",
+    "gaterules.py": "bash-guard.py cannot check gated commands and refuses them",
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "openwork.py": (
         "a new session is not told about judge loops, owner questions or "
@@ -152,6 +156,7 @@ EVENT_KINDS = {
     "override": "override used",
     "error": "failed",
     "warn": "warned",
+    "gate": "heavy job",
 }
 EVENT_HOOK = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 EVENT_RULE = re.compile(r"^[a-z-]{1,30}\.[a-z0-9-]{1,40}$")

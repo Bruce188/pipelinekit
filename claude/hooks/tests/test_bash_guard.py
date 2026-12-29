@@ -622,9 +622,15 @@ def test_every_refusal_has_a_rule_id():
     assert len(rules) >= 27
     for line, rule in rules:
         assert RULE.match(rule), f"line {line}: {rule}"
-        assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse"), (
-            rule
-        )
+        assert rule.split(".")[0] in (
+            "git",
+            "docker",
+            "fetch",
+            "sql",
+            "gh",
+            "parse",
+            "gate",
+        ), rule
     assert len(git_hook_rules()) == 23, git_hook_rules()
 
 
@@ -652,3 +658,136 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     table = docs[docs.index("| Rule id |") :].split("\n\n", 1)[0]
     stale = sorted(set(re.findall(r"^\| `([^`]+)` \|", table, re.M)) - rules)
     assert not stale, f"rule ids no hook uses in docs-source/hooks.md: {stale}"
+
+
+@pytest.fixture
+def gated(tmp_path, monkeypatch):
+    import runpy
+
+    monkeypatch.setenv("CLAUDE_HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.syspath_prepend(str(HOOKS))
+    guard = runpy.run_path(str(GUARD))
+    import gaterules
+
+    monkeypatch.setattr(gaterules, "MANAGED", str(tmp_path))
+    monkeypatch.setattr(gaterules, "process", lambda pid: (1, ["claude"], True, ""))
+
+    def check(cmd):
+        try:
+            guard["guard"](cmd, str(tmp_path), {"merge"})
+        except guard["Verdict"] as exc:
+            return exc.rule
+        return "allow"
+
+    return check
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "timeout 900 make docker",
+        "nice pytest -k docker",
+        "bash -c 'pytest tests/git'",
+        "env -i nice -n 5 make git",
+        "bash -lc 'echo git && make docker'",
+    ],
+)
+def test_gate_arguments(gated, command):
+    assert gated("GIT_DIR=/x/git python3 heavy_gate.py -- " + command) == "allow"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "timeout 900 docker ps",
+        "nice -n 5 /bin/git status",
+        "bash -lc 'make && git status'",
+        "env -S 'git status'",
+        "flock lock curl example",
+        "ionice -c 3 gh pr list",
+        "timeout -- 5 docker ps",
+        "nice heavy_gate.py -- git status",
+    ],
+)
+def test_gate_hidden(gated, command):
+    assert gated("heavy_gate.py -- " + command) == "gate.wrapped-command"
+
+
+def test_gate_rules(gated, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "deny": ['Bash(echo "wip"*)', "Bash(npm publish*)"],
+                    "ask": ["Bash(echo * > *)"],
+                }
+            }
+        )
+    )
+    prefix = "true && python3 heavy_gate.py -- "
+    assert gated(prefix + 'nice echo "wip" now') == "gate.deny-rule"
+    assert gated(prefix + "echo wip") == "allow"
+    assert gated(prefix + 'echo "a;b" > out && true') == "gate.ask-rule"
+    assert gated(prefix + "bash -c 'echo ok > file'") == "gate.ask-rule"
+    assert (
+        gated(prefix + 'echo ok > out; heavy_gate.py -- npm "publish"')
+        == "gate.deny-rule"
+    )
+    settings.write_text("{")
+    assert gated(prefix + "make") == "gate.unknown-rules"
+
+
+def test_gate_expansion(gated, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "heavy_gate.py").touch()
+    assert gated("python3 heavy_*.py -- git status") != "allow"
+    assert gated("env -S 'heavy_gate.py -- git status'") != "allow"
+    assert gated("heavy_gate.py -- nice --unknown 5 git status") != "allow"
+    assert gated("heavy_gate.py -- $TOOL status") != "allow"
+
+
+def test_gate_unknown_session(env, tmp_path):
+    env = dict(env, home=tmp_path)
+    (tmp_path / "settings.json").write_text("{")
+    result = raw(env, "heavy_gate.py -- make", tmp_path, args=["merge"])
+    assert result.returncode == 2 and "gate.unknown-rules" in result.stderr
+
+
+def test_session_rule_text(gated, monkeypatch):
+    import gaterules
+
+    args = ["claude", "--disallowedTools", 'Bash(echo "wip"*)']
+    monkeypatch.setattr(gaterules, "process", lambda pid: (1, args, True, ""))
+    assert gated('heavy_gate.py -- echo "wip"') == "gate.deny-rule"
+    args[-1] = 'Bash(echo "wip"'
+    assert gated('heavy_gate.py -- echo "wip"') == "gate.unknown-rules"
+
+
+def test_gate_rules_keep_redirects_and_quotes_together(gated, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "ask": ['Bash(echo "work in progress" 2> "build log")'],
+                    "deny": ['Bash(echo "bad" > *)'],
+                }
+            }
+        )
+    )
+    prefix = "heavy_gate.py -- timeout 20 "
+    assert gated(prefix + 'echo "work in progress" 2> "build log"') == "gate.ask-rule"
+    assert gated(prefix + 'echo "bad" > log') == "gate.deny-rule"
+    assert gated(prefix + 'echo "bad"; echo ok > log') == "allow"
+
+
+def test_gate_rules_cannot_be_silently_skipped(gated, tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"permissions": {"deny": ['Bash(echo "wip")']}}))
+    assert gated('heavy_gate.py -- echo "wip" # comment') == "gate.deny-rule"
+    assert gated("""heavy_gate.py -- env -S 'echo "wip"'""") != "allow"
+    settings.write_text(json.dumps({"permissions": {"ask": ["Bash(echo *"]}}))
+    assert gated("heavy_gate.py -- echo text") == "gate.unknown-rules"

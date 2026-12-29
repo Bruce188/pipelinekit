@@ -81,7 +81,8 @@ if __name__ == "__main__" and sys.argv[1:] == ["merge"]:
             not isinstance(_cmd, str)
             or re.search(r"[$`\\*?\[{|<]", _cmd)
             or re.search(
-                r"(?i)gh|merge|graphql|enqueue|curl|wget", re.sub(r"['\"]", "", _cmd)
+                r"(?i)gh|merge|graphql|enqueue|curl|wget|heavy_gate",
+                re.sub(r"['\"]", "", _cmd),
             )
         ):
             sys.exit(0)
@@ -114,6 +115,7 @@ from shellwords import (  # noqa: E402
     Command,
     Glob,
     ParseError,
+    Segment,
     expand,
     fed_code,
     inner_command,
@@ -171,6 +173,9 @@ PUSH_STEP = "git switch -c <branch>, git push -u origin <branch>, then open a PR
 COMMIT_NAMED = "then git commit without -a or a bulk pathspec."
 # The `Next:` line of each block: the step to take instead.
 NEXT_STEP = {
+    "gate.wrapped-command": "run the command outside the heavy-job gate.",
+    "gate.unknown-rules": "check the settings or run without the gate.",
+    "gate.deny-rule": "leave the denied command out.",
     "parse.unparsable": "simplify the quoting and run the command again.",
     "git.no-verify": "run the command without --no-verify or -n, and fix what "
     "the hook reports.",
@@ -984,8 +989,99 @@ def check_shell_alias(argv: list[str], cwd: str, ctx: dict) -> None:
                 walk(pipelines(text), cwd, ctx, text, gitrun=True)
 
 
+GATE_HIDDEN = DB_CLIENTS | {"git", "gh", "gh.exe", "docker", "podman", "curl", "wget"}
+GATE_OPAQUE = {
+    "chronic",
+    "nsenter",
+    "unshare",
+    "firejail",
+    "systemd-run",
+    "xvfb-run",
+    "prlimit",
+    "numactl",
+    "cpulimit",
+    "ssh",
+}
+
+
+def check_user_rules(
+    seg: Segment, after: list[str], argv: list[str], ctx: dict
+) -> None:
+    import gaterules
+
+    if "rules" not in ctx:
+        ctx["rules"] = gaterules.user_rules(ctx["project"])
+    rules = ctx["rules"]
+    if rules is None:
+        raise Block("cannot read the session's permission rules", "gate.unknown-rules")
+    texts = set()
+    for words in (after, argv):
+        if words:
+            texts.add(" ".join(words))
+            if seg[-len(words) :] != words:
+                raise Block(
+                    "cannot compare the wrapper's command with permission rules",
+                    "parse.unparsable",
+                    step="write the command without the wrapper.",
+                )
+            texts.add(seg.tail(-len(words)))
+    if any(gaterules.rule_matches(r, t) for r in rules["deny"] for t in texts):
+        raise Block("a deny rule matches the gated command", "gate.deny-rule")
+    if any(gaterules.rule_matches(r, t) for r in rules["ask"] for t in texts):
+        raise Ask("an ask rule matches the gated command", "gate.ask-rule")
+
+
+def gate_command(
+    seg: Segment, cmd: Command, cwd: str, ctx: dict, gated: bool
+) -> tuple[Command, bool]:
+    """Unwrap only command positions. Shell bodies inherit the gate in walk."""
+    after = seg
+    while True:
+        argv = cmd.argv
+        offset = 1 if re.fullmatch(r"python(?:[0-9.]+)?", name_of(argv)) else 0
+        if name_of(argv[offset:]) != "heavy_gate.py" or argv[
+            offset + 1 : offset + 2
+        ] != ["--"]:
+            if any(
+                os.path.basename(w) == "heavy_gate.py" and argv[i + 1 : i + 2] == ["--"]
+                for i, w in enumerate(argv)
+            ):
+                raise Block("cannot identify the gate launcher", "parse.unparsable")
+            break
+        original = Command(after).argv
+        if (
+            original[: offset + 2] != argv[: offset + 2]
+            or after[-len(original) :] != original
+        ):
+            raise Block(
+                "cannot locate the gated command in the input", "parse.unparsable"
+            )
+        gated = True
+        after = original[offset + 2 :]
+        if not after:
+            raise Block("missing gated command", "parse.unparsable")
+        inner = Command(expand(after, cwd))
+        inner.prefix = cmd.prefix + inner.prefix
+        cmd = inner
+    if gated:
+        tool = name_of(argv)
+        if tool in GATE_HIDDEN:
+            raise Block(
+                f"run {tool} without the heavy-job gate", "gate.wrapped-command"
+            )
+        if tool in GATE_OPAQUE or any(runtime(w) >= 0 for w in after) or cmd.ambiguous:
+            raise Block("cannot determine what the gate runs", "parse.unparsable")
+        later(ctx, check_user_rules, seg, after, Command(after).argv, ctx)
+    return cmd, gated
+
+
 def walk(
-    pipes: list[list[list[str]]], cwd: str, ctx: dict, raw: str, gitrun: bool = False
+    pipes: list[list[list[str]]],
+    cwd: str,
+    ctx: dict,
+    raw: str,
+    gitrun: bool = False,
+    gated: bool = False,
 ) -> None:
     """Check each command of `pipes`, and the commands inside them that a
     shell, eval or su runs. `gitrun`: an outer command runs git."""
@@ -1019,7 +1115,15 @@ def walk(
             words = expand(seg, run_cwd)
             cmd = Command(words)
             argv = cmd.argv
-            if argv and isinstance(argv[0], Glob) and name_checked(groups, argv):
+            inside = gated
+            if gated or any(os.path.basename(w) == "heavy_gate.py" for w in argv):
+                cmd, inside = gate_command(seg, cmd, run_cwd, ctx, gated)
+                argv = cmd.argv
+            if (
+                argv
+                and isinstance(argv[0], Glob)
+                and (inside or name_checked(groups, argv))
+            ):
                 raise Block(
                     "a command name with *, ? or [ cannot be checked",
                     "parse.unparsable",
@@ -1030,7 +1134,11 @@ def walk(
                 keyword = check_shell_env(words, cmd, run_cwd, ctx, gitrun, keyword)
                 if name == "alias":
                     check_shell_alias(argv, run_cwd, ctx)
-            if argv and runtime(argv[0]) >= 0 and name_checked(groups, argv):
+            if (
+                argv
+                and runtime(argv[0]) >= 0
+                and (inside or name_checked(groups, argv))
+            ):
                 raise Block(
                     "a command name known only at run time cannot be checked",
                     "parse.unparsable",
@@ -1063,7 +1171,7 @@ def walk(
             inner = inner_command(argv)
             if inner is not None:
                 with deeper(ctx, alias=False):
-                    walk(pipelines(inner), run_cwd, ctx, inner, gitrun)
+                    walk(pipelines(inner), run_cwd, ctx, inner, gitrun, inside)
     if "sql" in groups:
         later(ctx, check_sql, pipes, raw)
 
@@ -1086,7 +1194,7 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
             "parse.unparsable",
             step="take the NUL character out and run the command again.",
         )
-    ctx: dict = {"groups": groups, "vars": {}, "depth": 0}
+    ctx: dict = {"groups": groups, "vars": {}, "depth": 0, "project": cwd}
     try:
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:

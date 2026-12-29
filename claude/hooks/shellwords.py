@@ -20,6 +20,7 @@ import glob
 import os
 import re
 import shlex
+import sys
 
 # The characters the shell reads specially. prepare() swaps each one that is
 # quoted or escaped for a private-use character, so that the word split keeps
@@ -229,7 +230,9 @@ def single(cmd: str, i: int, out: list[str]) -> int:
     return end + 1
 
 
-def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
+def prepare(
+    cmd: str, here: bool = False, offsets: list[int] | None = None
+) -> tuple[str, list[str]]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, and the
     commands inside the substitutions ($(...), `...`, <(...), >(...), $[...])
@@ -237,13 +240,17 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
     out: list[str] = []
     subs: list[str] = []
     pending: list[tuple[str, bool, bool]] = []
+    comment = None
     dq = here
     i, n = 0, len(cmd)
     while i < n:
+        start, before = i, len(out)
         c, nxt = cmd[i], cmd[i + 1 : i + 2]
         if c == "\\":
             if dq and nxt not in ("$", "`", '"', "\\", "\n"):
                 out.append(MASK[c])
+                if offsets is not None:
+                    offsets.append(i)
                 i += 1
                 continue
             if nxt != "\n":  # a line continuation is dropped
@@ -273,6 +280,7 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
             out.append(DYN + masked(cmd[i : end + 1]))
             i = end + 1
         elif not dq and c == "#" and (not out or out[-1][-1:] in WORD_END):
+            comment = i
             end = cmd.find("\n", i)
             i = n if end < 0 else end
         elif (
@@ -301,8 +309,15 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str]]:
                 out.append(DYN)
             out.append(MASK.get(c, c) if dq else c)
             i += 1
+        if offsets is not None and len(out) > before:
+            # End the source segment before a trailing shell comment.
+            for piece in out[before:]:
+                offsets.extend([start if comment is None else comment] * len(piece))
+            comment = None
     if dq and not here:
         raise ParseError(UNCLOSED)
+    if offsets is not None:
+        offsets.append(n if comment is None else comment)
     return "".join(out), subs
 
 
@@ -347,34 +362,53 @@ def braces(word: str, budget: list[int]) -> list[str]:
     return [word]
 
 
+class Segment(list):
+    """Original word positions for Bash rules that include shell syntax."""
+
+    def __init__(self, source: str):
+        super().__init__()
+        self.source = source
+        self.starts: list[int] = []
+        self.end = len(source)
+
+    def tail(self, index: int) -> str:
+        return self.source[self.starts[index] : self.end].rstrip()
+
+
 def pipelines(cmd: str) -> list[list[list[str]]]:
     """Split a command line into pipelines of segments (argv lists). The
     commands inside substitutions and here-documents come back as extra
     pipelines. Raises ParseError if the text can't be read."""
     if PRIVATE.search(cmd):
         raise ParseError(PRIVATE_MSG, PRIVATE_STEP)
-    text, subs = prepare(cmd)
+    offsets: list[int] = []
+    text, subs = prepare(cmd, offsets=offsets)
+    pos = 0
     try:
         toks = tokenize(text)
     except ValueError as exc:
         raise ParseError(f"could not parse the command ({exc})") from None
     out: list[list[list[str]]] = []
     pipe: list[list[str]] = []
-    seg: list[str] = []
+    seg = Segment(cmd)
     skip = False
     budget = [256]
     for t in toks:
+        start = text.index(t, pos)
+        pos = start + len(t)
         ops = bool(t) and set(t) <= PUNCT
         if ops and ("(" in t or ")" in t or set(t) <= SEPS):
             skip = False
             if seg:
+                seg.end = offsets[start]
                 pipe.append(seg)
-                seg = []
+                seg = Segment(cmd)
             if t.lstrip(")") not in ("|", "|&") and pipe:
                 out.append(pipe)
                 pipe = []
             if t == "((":
-                seg = [t]  # an arithmetic command
+                seg.append(t)  # an arithmetic command
+                seg.starts.append(offsets[start])
         elif ops:  # a redirection: drop it and its target
             skip = True
         elif skip:
@@ -383,7 +417,9 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
             for w in braces(t, budget):
                 if w:  # an unquoted word a brace list leaves empty is dropped
                     seg.append(word_of(w))
+                    seg.starts.append(offsets[start])
     if seg:
+        seg.end = offsets[-1]
         pipe.append(seg)
     if pipe:
         out.append(pipe)
@@ -493,6 +529,7 @@ class Command:
         self.prefix: list[str] = []
         self.unset: list[str] = []
         self.wrappers: list[str] = []
+        self.ambiguous = False
         self.cleared = False
         self.chdir = ""
         self.direct = False  # watch -x: the words are run as they are
@@ -525,7 +562,7 @@ class Command:
         while i < len(words):
             w = words[i]
             if w == "--":
-                return self.command(name, words, i + 1)
+                return self.command(name, words, i + 1 + skip)
             if name in ("env", "sudo") and ASSIGN.match(w):
                 self.prefix.append(w)
             elif name == "env" and w == "-":
@@ -542,6 +579,8 @@ class Command:
                 if name == "watch" and len(key) > 1 and "exec".startswith(key):
                     self.direct = True
                 key = pick(key, long)
+                if name == "nice" and not key:
+                    self.ambiguous = True
                 if key and key != "ignore-environment" and not eq:
                     val = words[i + 1] if i + 1 < len(words) else ""
                     i += 1
@@ -761,7 +800,16 @@ def expand(seg: list[str], cwd: str) -> list[str]:
             for ch in w.raw
         )
         pat = os.path.expanduser(pat) if pat.startswith("~") else pat
-        hits = sorted(glob.glob(pat, root_dir=cwd or None))
+        # Python 3.9 lacks glob's root_dir. Keep the shell's relative spelling.
+        if sys.version_info >= (3, 10):  # noqa: UP036 - hooks support 3.9
+            hits = sorted(glob.glob(pat, root_dir=cwd or None))
+        elif cwd and not os.path.isabs(pat):
+            prefix = os.path.join(cwd, "")
+            hits = sorted(
+                h[len(prefix) :] for h in glob.glob(glob.escape(prefix) + pat)
+            )
+        else:
+            hits = sorted(glob.glob(pat))
         for h in hits:
             m = Match(h)
             m.pattern = str(w)

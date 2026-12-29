@@ -78,6 +78,11 @@ GH_RULES = (
 )
 GUARD_CASES = [
     (
+        "heavy_gate.py -- nice git status",
+        "gate.wrapped-command",
+        "run the command outside the heavy-job gate.",
+    ),
+    (
         "echo 'open",
         "parse.unparsable",
         "simplify the quoting and run the command again.",
@@ -286,6 +291,29 @@ def load(path: Path, name: str):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_gate_permission_steps(monkeypatch, capsys):
+    mod = load(GUARD, "bash_guard_gate")
+    import gaterules
+
+    monkeypatch.setattr(sys, "argv", ["bash-guard.py", "merge"])
+    payload = json.dumps({"tool_input": {"command": 'heavy_gate.py -- echo "wip"'}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+    monkeypatch.setattr(gaterules, "user_rules", lambda cwd: None)
+    assert mod.main() == 2
+    ends_with_next(
+        capsys.readouterr().err,
+        "gate.unknown-rules",
+        "check the settings or run without the gate.",
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+    rules = {"deny": ['Bash(echo "wip"*)'], "ask": []}
+    monkeypatch.setattr(gaterules, "user_rules", lambda cwd: rules)
+    assert mod.main() == 2
+    ends_with_next(
+        capsys.readouterr().err, "gate.deny-rule", "leave the denied command out."
+    )
 
 
 def crash(*_args):
