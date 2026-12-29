@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import os
 import re
 import sys
@@ -543,7 +544,8 @@ UNDECIDED_WORDS = re.compile(
 def normalized_answer(value):
     # Fractions are not digits, even when compatibility expansion contains digits.
     text = "".join(
-        " " if unicodedata.category(c) == "No" and not c.isdigit() else c for c in value
+        " " if unicodedata.category(c) == "No" and not c.isdigit() else c
+        for c in html.unescape(value)
     )
     text = unicodedata.normalize("NFKC", text)
     # Only the link label answers the question.
@@ -602,7 +604,8 @@ def question_answer(value):
     choice = " ".join(words[:end].casefold().split())
     if not choice:
         return True, symbol_choice(text[:end]), shown
-    answered = not (
+    choice = re.sub(r"^(?:default(?: |$))+", "", choice)
+    answered = bool(choice) and not (
         UNDECIDED_WORDS.fullmatch(choice) or PENDING_ANSWER.fullmatch(choice)
     )
     return True, answered, shown
@@ -610,14 +613,16 @@ def question_answer(value):
 
 def symbol_choice(text):
     """Operators and the root path can stand alone."""
+    token = text.strip().rstrip(",").strip().strip("`*_")
     return (
-        "/" in text
-        or any(
-            unicodedata.category(c) == "Sm" and not is_dash(c) and c not in "=|~>"
-            for c in text
+        token in {"/", "=", ">", "<"}
+        or any(op in text for op in (">=", "<="))
+        or (
+            len(token) == 1
+            and unicodedata.category(token) == "Sm"
+            and not is_dash(token)
+            and token not in "|~"
         )
-        or ">=" in text
-        or text.strip() in {"=", ">"}
     )
 
 
