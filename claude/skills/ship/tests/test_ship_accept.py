@@ -308,3 +308,36 @@ def test_ambiguous_follow_up(sb):
     sb.passed()
     sb.state(bodies={"1": "- [ ] check #13\n- [ ] check #12"})
     assert "#1 check #13" in tested_now(sb)["detail"]
+
+
+@pytest.mark.parametrize(
+    "closing",
+    ["Fixes other/repo#1", "Resolved https://github.com/other/repo/issues/1", ""],
+)
+def test_foreign_closure_keeps_its_own_checklist(sb, closing):
+    pr = sb.pr(
+        body=f"Part of #1\nCovers: one\n{closing}",
+        closingIssuesReferences=[] if closing else [ref(1, "other/repo")],
+    )
+    sb.state(pr=pr, bodies={"1": "- [ ] one\n- [ ] two"})
+    assert record_pass(sb).returncode == 0
+    assert [
+        "issue",
+        "view",
+        "1",
+        "--repo",
+        "other/repo",
+        "--json",
+        "body",
+    ] in sb.all_calls()
+    assert set(rounds(sb)[-1]["criteria"]) == {
+        "#1 one",
+        "other/repo#1 one",
+        "other/repo#1 two",
+    }
+
+
+def test_malformed_closing_list_fails_status(sb):
+    sb.passed()
+    sb.state(pr=sb.pr(closingIssuesReferences=42))
+    assert "cannot read" in tested_now(sb)["detail"]
