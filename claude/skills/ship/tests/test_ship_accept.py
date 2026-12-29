@@ -14,7 +14,7 @@ def rounds(sb, name="feat-1-thing"):
     return json.loads((sb.work / f"docs/uat/{name}.json").read_text())["rounds"]
 
 
-def tested_now(sb):
+def acceptance_now(sb):
     return gates(sb.ship("status", "--json", "--exit-zero"))["tested"]
 
 
@@ -86,7 +86,7 @@ def test_a_long_list_is_cut(sb):
     assert record_pass(sb).returncode == 0
     new = ["x" * 200] + [f"new {i}" for i in range(6)]
     sb.state(bodies={"1": "".join(f"- [ ] {c}\n" for c in ["one", *new])})
-    detail = tested_now(sb)["detail"]
+    detail = acceptance_now(sb)["detail"]
     assert detail.endswith("; and 2 more")
     assert "#1 " + "x" * 70 in detail and "x" * 81 not in detail
     assert "..." in detail
@@ -95,7 +95,7 @@ def test_a_long_list_is_cut(sb):
 
 def test_a_session_test_does_not_count(sb):
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "fail"
     assert "round 1 was a session test" in found["detail"]
 
@@ -114,14 +114,14 @@ def test_a_round_from_before_the_criteria_were_kept_is_refused(sb):
         "at": "2026-01-01T00:00:00Z",
     }
     path.write_text(json.dumps({"schema": 1, "branch": BRANCH, "rounds": [old]}))
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "fail"
     assert found["detail"] == "no passing acceptance result for: #1 it works"
 
 
 def test_a_pass_covering_every_criterion_holds(sb):
     assert record_pass(sb).returncode == 0
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "pass", found
     assert "1 criterion" in found["detail"]
 
@@ -129,19 +129,19 @@ def test_a_pass_covering_every_criterion_holds(sb):
 def test_an_unreadable_issue_fails_the_gate(sb):
     assert record_pass(sb).returncode == 0
     sb.state(body_error="HTTP 502")
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "fail"
     assert "cannot read issue #1" in found["detail"]
 
 
 def test_the_off_line_on_the_base_switches_the_check_off(sb):
     sb.on_main("CLAUDE.md", "Rules\n\nAcceptance test: off\n")
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "fail"
     assert found["detail"].startswith("no test record")
     other_branch(sb)
     assert record_pass(sb, "--tester", "session").returncode == 0
-    found = tested_now(sb)
+    found = acceptance_now(sb)
     assert found["state"] == "pass", found
     assert found["detail"].endswith("; off: CLAUDE.md:3 on main")
 
@@ -160,17 +160,17 @@ def test_part_records_only_named_items(sb):
 def test_part_counts_remaining_and_rechecks_names(sb):
     part(sb, "Covers: one")
     assert record_pass(sb).returncode == 0
-    result = tested_now(sb)
+    result = acceptance_now(sb)
     assert result["state"] == "pass"
     assert "2 left for later" in result["detail"]
     part(sb, "Covers: one\nCovers: two")
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_now(sb)["state"] == "fail"
 
 
 def test_part_needs_names_even_after_a_pass(sb):
     assert record_pass(sb).returncode == 0
     part(sb, "```\nCovers: one\n```", "- [ ] it works")
-    result = tested_now(sb)
+    result = acceptance_now(sb)
     assert result["state"] == "fail"
     assert "Covers:" in result["detail"]
     assert record_pass(sb).returncode == 1
@@ -188,7 +188,7 @@ def test_closing_after_a_part_requires_the_rest(sb):
     assert record_pass(sb).returncode == 0
     sb.state(pr=sb.pr(body="Closes #1\nCovers: one"),
              bodies={"1": "- [ ] one\n- [ ] two"})
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_now(sb)["state"] == "fail"
 
 
 def test_part_distinguishes_inline_code(sb):
@@ -209,6 +209,82 @@ def test_part_cannot_swap_issue_numbers(sb):
     part(sb, "Covers: check #12", body)
     assert record_pass(sb).returncode == 0
     part(sb, "Covers: check #13", body)
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_now(sb)["state"] == "fail"
     sb.state(bodies={"1": body})
-    assert tested_now(sb)["state"] == "fail"
+    assert acceptance_now(sb)["state"] == "fail"
+
+
+def test_record_stores_tree(sb):
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["tree"] == sb.git("rev-parse", "HEAD^{tree}")
+
+
+def test_same_tree_keeps_acceptance_but_needs_ci_on_head(sb):
+    sb.workflow()
+    assert record_pass(sb).returncode == 0
+    old = sb.head()
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state(runs={BRANCH: [{"headSha": old, "conclusion": "success",
+                             "status": "completed"}]})
+    found = gates(sb.ship("status", "--json", "--exit-zero"))
+    assert found["tested"]["state"] == "pass"
+    assert "commit differs" in found["tested"]["detail"]
+    assert "same content" in found["tested"]["detail"]
+    assert found["green"]["state"] == "fail"
+    assert sb.head()[:7] in found["green"]["detail"]
+    sb.state(bodies={"1": "- [ ] new item"})
+    assert acceptance_now(sb)["state"] == "fail"
+
+
+def test_tree_changes_need_a_new_pass(sb):
+    path = sb.work / "tool"
+    (sb.work / "dep").mkdir()
+    path.write_text("before")
+    sb.git("add", "tool")
+    sb.git("update-index", "--add", "--cacheinfo", "160000", sb.head(), "dep")
+    sb.commit("feat: tool and dependency")
+    sb.git("push", "-q")
+    sb.state()
+    assert record_pass(sb).returncode == 0
+    original = sb.head()
+    for change in ("file", "mode", "submodule"):
+        if change == "file":
+            path.write_text("after")
+            sb.git("add", "tool")
+        elif change == "mode":
+            sb.git("update-index", "--chmod=+x", "tool")
+        else:
+            sb.git("update-index", "--cacheinfo", "160000", original, "dep")
+        sb.commit("fix: change " + change)
+        sb.git("push", "-q")
+        sb.state()
+        assert acceptance_now(sb)["state"] == "fail", change
+        sb.git("restore", "--source", original, "--staged", "--worktree", ".")
+        sb.commit("revert: restore tested tree")
+        sb.git("push", "-q")
+        sb.state()
+        assert acceptance_now(sb)["state"] == "pass", change
+
+
+def test_unreadable_tree_refuses_a_pass(sb):
+    assert record_pass(sb).returncode == 0
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    data["rounds"][-1]["tree"] = "broken"
+    path.write_text(json.dumps(data))
+    assert acceptance_now(sb)["state"] == "fail"
+
+
+def test_tree_must_belong_to_tested_commit(sb):
+    assert record_pass(sb).returncode == 0
+    (sb.work / "new").write_text("changed")
+    sb.git("add", "new")
+    sb.commit("fix: changed")
+    sb.git("push", "-q")
+    sb.state()
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    data["rounds"][-1]["tree"] = sb.git("rev-parse", "HEAD^{tree}")
+    path.write_text(json.dumps(data))
+    assert acceptance_now(sb)["state"] == "fail"

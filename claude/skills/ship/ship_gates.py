@@ -922,19 +922,20 @@ def tested_gate(repo, head, pr=None, base=""):
     acceptance criterion the issue has now."""
     where = off_checks(repo, base).get("acceptance test")
     failed, last, n = record_problem(repo, head)
-    if failed and where:
-        return failed
-    if where:  # off: no checklist and no tester rule, the record still counts
-        return gate(
-            "tested", "pass", f"round {n} passed on {short(head)}; off: {where}"
-        )
     if failed:
-        criteria, error, left = current_criteria(repo, pr)
+        if where:
+            return failed
+        criteria, error, _ = current_criteria(repo, pr)
         if criteria:
             failed["detail"] += f"; not yet accepted: {show_criteria(criteria)}"
         elif error:
             failed["detail"] += f"; {error}"
         return failed
+    summary = f"round {n} passed on {short(last['commit'])}"
+    if last["commit"] != head:
+        summary += f", commit differs from {short(head)} but has the same content"
+    if where:
+        return gate("tested", "pass", f"{summary}; off: {where}")
     if (last.get("tester") or "agent") == "session":
         return gate(
             "tested",
@@ -952,7 +953,7 @@ def tested_gate(repo, head, pr=None, base=""):
         detail = f"no passing acceptance result for: {show_criteria(missing)}"
         return gate("tested", "fail", detail)
     word = "criterion" if len(criteria) == 1 else "criteria"
-    detail = f"round {n} passed on {short(head)} ({len(criteria)} {word})"
+    detail = f"{summary} ({len(criteria)} {word})"
     if left is not None:
         detail += f", {left} left for later"
     return gate("tested", "pass", detail)
@@ -985,7 +986,21 @@ def record_problem(repo, head):
             return gate("tested", "fail", why, stop=True), last, n
         left = ", ".join(open_ids(last).values()) or "not named"
         return gate("tested", "fail", f"round {n} failed, still open: {left}"), last, n
-    if last.get("commit") != head:
+    commit = last.get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit
+    ):
+        return gate("tested", "fail", "cannot read the tested commit"), last, n
+    if "tree" in last:
+        try:
+            if last["tree"] != commit_tree(repo, commit):
+                why = "recorded tree does not match the tested commit, test again"
+                return gate("tested", "fail", why), last, n
+            if commit == head or last["tree"] == commit_tree(repo, head):
+                return None, last, n
+        except ToolError as exc:
+            return gate("tested", "fail", str(exc)), last, n
+    if commit != head:
         why = (
             f"round {n} passed on {short(last.get('commit'))}, the head is now "
             f"{short(head)}: test again"

@@ -94,8 +94,13 @@ def test_merge_refuses_a_failed_round(sb):
     assert "still open: F1" in refused(sb, "tested", 1).stdout
 
 
-def test_merge_refuses_a_record_for_an_older_commit(sb):
+def test_merge_refuses_an_older_commit_without_a_tree(sb):
     sb.passed()
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    del data["rounds"][-1]["tree"]
+    path.write_text(json.dumps(data))
+    assert gates(sb.ship("status", "--json"))["tested"]["state"] == "pass"
     sb.commit("fix: after the test")
     sb.git("push", "-q")
     sb.state()
