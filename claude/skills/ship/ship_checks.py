@@ -209,16 +209,11 @@ LOOKS_LIKE_COVERS = re.compile(
 )
 
 
-def block_end(text):
-    """Return a terminator for blocks that can span blank lines."""
-    # A list marker can introduce a fence, including in a nested list.
-    content = text
-    while marker := LIST_MARKER.match(content):
-        content = content[marker.end() :]
+def block_end(content):
+    """Recognize openers only at the content edge of a Markdown container."""
     if fence := FENCE.fullmatch(content):
         mark = fence[1] or fence[2]
-        indent = len(text) - len(content) + 3
-        return "code fence", re.compile(rf"^ {{0,{indent}}}{mark}{mark[0]}* *$")
+        return "code fence", re.compile(rf"^ {{0,3}}{mark}{mark[0]}* *$")
     if html := HTML_START.match(content):
         return "HTML block", re.compile(r"</" + html[1] + r"\s*>", re.I)
     if content.startswith("<![CDATA["):
@@ -233,30 +228,58 @@ def block_end(text):
 def coverage_lines(body):
     """Keep the original lines for diagnostics, even inside hidden blocks."""
     boundary = True
+    columns = [0]  # Absolute content column of each enclosing list item.
     end = None
     block = ""
-    for number, raw in enumerate(
-        body.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1
-    ):
+    uncertain = None
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for number, raw in enumerate(lines, 1):
         line = raw.expandtabs(4)
         text = line.lstrip(" ")
-        marker = LIST_MARKER.match(text)
-        label = text[marker.end() :] if marker else text
-        if not end and not text:
+        if not text:
             boundary = True
             continue
-        closing = bool(end)
-        if not end:
-            block, end = block_end(text)
-        reason = block
+
+        indent = len(line) - len(text)
+        # A dedent ends the container AND its leaf block. Reprocess the
+        # whole line in the parent, where even a bare fence is an opener.
+        while indent < columns[-1]:
+            if end and block == "code fence":
+                uncertain = columns[-1]
+            columns.pop()
+            end = None
+
+        label = text
+        reason = ""
         if end:
-            if (closing or block != "code fence") and end.search(line):
+            reason = block
+            if end.search(line[columns[-1] :]):
                 end = None
-        elif line.startswith("    ") or (marker and len(marker[1]) > 4):
-            reason = "indented code"
-        elif label.startswith(">"):
-            reason = "quote"
-        elif not boundary:
+        else:
+            while indent - columns[-1] < 4:
+                marker = LIST_MARKER.match(label)
+                if not marker:
+                    break
+                padding = len(marker[1])
+                indent += marker.end()
+                columns.append(indent if padding <= 4 else indent - padding + 1)
+                label = label[marker.end() :]
+            if indent - columns[-1] >= 4:
+                reason = "indented code"
+            elif label.startswith(">"):
+                reason = "quote"
+            else:
+                block, end = block_end(label)
+                reason = block
+                if end and block != "code fence" and end.search(label):
+                    end = None
+                if block:
+                    uncertain = None
+                elif uncertain is not None and indent >= uncertain:
+                    reason = "ambiguous indentation after unclosed list fence"
+                elif boundary:
+                    uncertain = None
+        if not reason and not boundary:
             reason = "missing block break"
         match = COVERS.fullmatch(label.strip())
         if (
