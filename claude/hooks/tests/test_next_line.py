@@ -46,6 +46,10 @@ COMMIT_NAMED = (
 )
 SPLIT = "split the file so each part is under the limit, stage the parts, then "
 OWN = "run git in a command of its own; only the user sets that variable."
+ARGS = (
+    'write the arguments out, or pass one quoted value such as "$1" to an option '
+    "such as -m."
+)
 LITERAL = "name the variable literally, without $, backticks or braces."
 
 
@@ -206,6 +210,39 @@ GUARD_CASES = [
         "git.hookless-commit",
         "make the commit with git commit, so the hooks run.",
     ),
+    ('git commit "$@"', "parse.unparsable", ARGS),
+    ('git push origin "${A[@]}"', "parse.unparsable", ARGS),
+    (
+        "git clone -c $S https://h.example/r",
+        "parse.unparsable",
+        "write the setting out literally.",
+    ),
+    (
+        "for a in {1..17}; do for b in {1..17}; do git log $a$b; done; done",
+        "parse.unparsable",
+        "run the command once per value, written out.",
+    ),
+    (
+        'cd "$D" && git ci',
+        "parse.unparsable",
+        "name the git command itself instead of the alias, or cd to a literal "
+        "path first.",
+    ),
+    (
+        'cd "$D" && git push',
+        "parse.unparsable",
+        "cd to a literal path first, or name both: git push origin <branch>.",
+    ),
+    (
+        "git status \ud800",
+        "parse.unparsable",
+        "take that character out and run the command again.",
+    ),
+    (
+        "git commit -F - <<$(x)\nm\nE",
+        "parse.unparsable",
+        "end the here-document with a plain word such as EOF.",
+    ),
     ("git $sub origin main", "parse.unparsable", "name the git subcommand literally."),
 ]
 
@@ -239,6 +276,23 @@ def test_a_guard_block_ends_with_its_next_step(guard_env, cmd, rule, step):
     lines = p.stderr.splitlines()
     assert len(lines) == 2 and lines[0].startswith("BLOCKED: "), p.stderr
     ends_with_next(p.stderr, rule, step)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'git commit -m "$1"',
+        "git push origin feat",
+        "git clone -c core.autocrlf=true https://h.example/r",
+        "git log 11",
+        'cd "$D" && git commit -m x',
+        "cd /tmp && git status",
+        'cd "$D" && git push origin feat',
+        "git commit -F - <<EOF\nm\nEOF",
+    ],
+)
+def test_the_guard_accepts_what_those_steps_say(guard_env, cmd):
+    assert guard(guard_env, cmd).returncode == 0
 
 
 def test_a_refused_delete_names_the_branch(guard_env):

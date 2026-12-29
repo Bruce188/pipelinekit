@@ -506,7 +506,7 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
     commands inside substitutions and here-documents come back as extra
     pipelines. Raises ParseError if the text can't be read."""
     if not cmd.isascii() and re.search(r"[\ud800-\udfff]", cmd):
-        raise ParseError("the command contains an unpaired surrogate")
+        raise ParseError("the command contains an unpaired surrogate", PRIVATE_STEP)
     if PRIVATE.search(cmd):
         raise ParseError(PRIVATE_MSG, PRIVATE_STEP)
     text, subs, docs = prepare(cmd)

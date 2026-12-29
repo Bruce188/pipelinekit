@@ -11,7 +11,7 @@ import os
 import re
 from collections.abc import Callable
 
-from shellrun import PUSH_SETTING, config_args, resolve_path, split_words, with_args
+from shellrun import config_args, resolve_path, split_words, with_args
 from shellwords import (
     CONFIG_READS,
     CONFIG_WRITES,
@@ -69,9 +69,68 @@ def split_git(
     return sub, argv[i + 1 :], cwd
 
 
+PUSH_SETTING = re.compile(
+    r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
+    r"branch\..+\.(?:push)?remote|remote\.pushdefault|push\.default"
+)
 PUSH_URL = re.compile(r"remote\..+\.(?:push)?url|url\..+")
 PUSH_MANY = re.compile(r"remote\..+\.(?:push|mirror)|push\.default")
 GIT_FALSE = {"false", "no", "off", "0"}
+# What decides where a push without a remote or a refspec goes, and the names
+# of the remotes.
+PUSH_CONFIG = r"^(branch\..*\.(remote|pushremote|merge)|remote\..*|push\.default)$"
+PUSH_ONE = {"nothing", "simple", "current", "upstream", "tracking"}  # one branch
+
+
+def harmless(key: str, value: str) -> bool:
+    """Whether this branch.<name>.remote keeps a plain push on origin, or with
+    `.` in the repository itself. Without a value it is unset."""
+    return key.startswith("branch.") and (
+        key.endswith(".remote") and value in ("", "origin", ".")
+    )
+
+
+def in_repository(ctx: dict) -> list[str]:
+    """The options that make git read the repository --git-dir or GIT_DIR
+    names; [] for the one of the working directory."""
+    return ["--git-dir=" + ctx["git_dir"]] if ctx.get("git_dir") else []
+
+
+def push_config(cwd: str, ctx: dict, run_git: Callable) -> dict[str, str] | None:
+    """The settings of PUSH_CONFIG that hold for a git push in `cwd`, with the
+    ones of its own command line; None when the repository is unknown."""
+    opts = in_repository(ctx)
+    rc, out = 128, ""
+    if not re.search(r"[$`]", os.path.join(cwd, ctx.get("git_dir") or "")):
+        rc, out = run_git(cwd, *opts, "config", "-z", "--get-regexp", PUSH_CONFIG)
+    if rc > 1:
+        return None
+    found = dict(entry.partition("\n")[::2] for entry in out.split("\0") if entry)
+    found.update(ctx.get("push_settings", ()))
+    return found
+
+
+def push_remote(branch: str, config: dict[str, str]) -> str:
+    """The remote git picks for a push that names none."""
+    for key in (
+        f"branch.{branch}.pushremote",
+        "remote.pushdefault",
+        f"branch.{branch}.remote",
+    ):
+        if config.get(key):
+            return config[key]
+    names = {k[7:].rpartition(".")[0] for k in config if k.startswith("remote.")}
+    names.discard("")  # remote.pushDefault
+    return names.pop() if len(names) == 1 else "origin"
+
+
+def push_target(spec: str, config: dict[str, str]) -> str:
+    """The branch that `spec`, a refspec without a colon, reaches: with
+    push.default upstream, a local branch goes to the one it tracks."""
+    if config.get("push.default") not in ("upstream", "tracking"):
+        return spec
+    branch = spec.removeprefix("refs/").removeprefix("heads/")
+    return config.get(f"branch.{branch}.merge") or spec
 
 
 def push_setting_is_risky(key: str, value: str, protected: set[str]) -> bool:
@@ -104,25 +163,33 @@ def check_push_write(key: str, value: str, protected: set[str], Block: type) -> 
         )
     if push_setting_is_risky(key, value, protected):
         raise Block("this git config setting may push main/master too", "git.push-all")
-    if key != "push.default":
+    if key != "push.default" and not harmless(key, value):
         raise Block(
             "this git config setting changes the push destination", "git.push-remote"
         )
 
 
 def check_push_settings(
-    settings: list, cwd: str, protected: set[str], check_push: Callable, Block: type
+    settings: list,
+    cwd: str,
+    ctx: dict,
+    protected: set[str],
+    check_push: Callable,
+    Block: type,
 ) -> None:
     """The `-c` settings of a `git push` that change where or what it sends."""
     for key, value in settings:
         if key.endswith(".push"):
-            check_push(["origin", "--", value], cwd)
+            check_push(["origin", "--", value], cwd, ctx)
     if any(
         k.endswith(".mirror") or (k == "push.default" and v == "matching")
         for k, v in settings
     ):
         raise Block("git config may push multiple branches", "git.push-all")
-    if settings:
+    if any(
+        not harmless(k, v) and not (k == "push.default" and v in PUSH_ONE)
+        for k, v in settings
+    ):
         raise Block("git config overrides the push destination", "git.push-remote")
 
 
@@ -141,7 +208,10 @@ def read_setting(
             "parse.unparsable",
             step="write the setting out literally.",
         )
-    key = key.strip().lower()
+    # The middle part, such as a branch name, is the only one with case.
+    first, dot, rest = key.strip().partition(".")
+    middle, last_dot, last = rest.rpartition(".")
+    key = f"{first.lower()}{dot}{middle}{last_dot}{last.lower()}"
     by_name = how == "--config-env"
     if key.startswith(("include.", "includeif.")) or (
         by_name and key.startswith("alias.")
@@ -233,7 +303,11 @@ def check_alias(
         rc, out = cache[lookup]
         if rc:
             if unknown or rc != 1:
-                raise ParseError("cannot locate the repository for a git alias")
+                raise ParseError(
+                    "cannot locate the repository for a git alias",
+                    "name the git command itself instead of the alias, or cd to a "
+                    "literal path first.",
+                )
             return
         value = out.removesuffix("\n")
     with deeper(ctx):

@@ -55,10 +55,15 @@ try:
     for helper in ("shellwords", "shellrun", "gitconfigguard"):
         importlib.import_module(helper)
     from gitconfigguard import (
+        PUSH_SETTING,
         check_alias,
         check_alias_def,
         check_push_settings,
         check_value,
+        in_repository,
+        push_config,
+        push_remote,
+        push_target,
         read_config,
         read_setting,
         split_git,
@@ -66,7 +71,6 @@ try:
     from shellrun import (
         CONFIG_COMMAND,
         GIT_RUNS,
-        PUSH_SETTING,
         IndexPaths,
         add_words,
         aliases_set,
@@ -195,6 +199,17 @@ NEXT_STEP = {
     "fetch.substitution": FETCH_STEP,
     "fetch.process-substitution": FETCH_STEP,
 }
+# The step of each ParseError that shellrun.py raises for something other than
+# the quoting. Its texts are here because that file is close to its size limit.
+PARSE_STEP = {
+    "a git argument list known only at run time cannot be checked": "write the "
+    'arguments out, or pass one quoted value such as "$1" to an option such as -m.',
+    "a clone setting known only at run time cannot be checked": "write the "
+    "setting out literally.",
+    "too many loop values to check": "run the command once per value, written out.",
+    "could not identify the here-document delimiter": "end the here-document "
+    "with a plain word such as EOF.",
+}
 CHECK_STEP = "run /kit to see what is broken, then run the command again."
 OWN_STEP = "run git in a command of its own; only the user sets that variable."
 LITERAL_STEP = "name the variable literally, without $, backticks or braces."
@@ -316,24 +331,36 @@ def pre_commit(hook: str = "pre-commit") -> int:
     except Exception as exc:
         say(f"{hook}: never-stage check failed ({type(exc).__name__})")
         return 2
-    with contextlib.suppress(BaseException):
-        if hits:
-            import mergecheck
+    if not hits:
+        return 0
+    failed = ""
+    try:
+        import mergecheck
 
-            hits = mergecheck.beyond_base(hits, hook)
+        hits = mergecheck.beyond_base(hits, hook)
+    except Exception as exc:
+        failed = str(exc) or type(exc).__name__
+        reason = f"never-stage: cannot compare with the base branches: {failed}"
+        record("error", "pre-commit.never-stage-base-failed", reason, hook=hook)
     if not hits:
         return 0
     done = "merge not recorded, it brings in" if merge else "commit refused, staged"
     say(f"{hook}: {done} path(s) on the never-stage list ({HOOK_LIST}):")
     for path, pat in hits:
         say(f"  {shown(path)} (pattern '{pat}')")
+    if failed:
+        say(
+            f"{hook}: cannot tell whether these paths come from a base branch "
+            f"({shown(failed)}); run /kit"
+        )
     paths = [path for path, _ in hits]
     top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
     what = " ".join(as_word(top + p) for p in paths) if len(paths) <= 3 else "<path>..."
     left = "the merge is left unfinished" if merge else "the files stay on disk"
     say(
         f"These must not be committed; {left}. Tracked on purpose? "
-        "Put !<path> last in that list. [pre-commit.never-stage]"
+        "Put !/<path> last in that list; it counts for every repository on this "
+        "machine. [pre-commit.never-stage]"
     )
     step = (
         f"git merge --abort, take {what} out of the branch you merge, then merge again."
@@ -482,8 +509,8 @@ def check_subcommand(
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
         settings = ctx.get("push_settings", [])
-        check_push_settings(settings, gcwd, PROTECTED_BRANCHES, check_push, Block)
-        check_push(args, gcwd)
+        check_push_settings(settings, gcwd, ctx, PROTECTED_BRANCHES, check_push, Block)
+        check_push(args, gcwd, ctx)
     elif sub in ("send-pack", "http-push"):
         raise Block(f"git {sub} skips the pre-push hook", "git.push-remote")
     elif sub in ("add", "stage"):
@@ -706,7 +733,7 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
 REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
-def check_push(args: list[str], cwd: str) -> None:
+def check_push(args: list[str], cwd: str, ctx: dict) -> None:
     positional: list[str] = []
     remote = None
     delete = False
@@ -739,17 +766,36 @@ def check_push(args: list[str], cwd: str) -> None:
         i += 1
     if remote is None and positional:
         remote = positional.pop(0)
-    if remote is not None and remote != "origin":
+    head = (*in_repository(ctx), "symbolic-ref", "--short", "-q", "HEAD")
+    branch = run_git(cwd, *head)[1].strip()
+    config = push_config(cwd, ctx, run_git)
+    if config is None and (remote is None or ctx.get("push_settings")):
+        raise ParseError(
+            "cannot tell where this git push goes: its repository is not known",
+            "cd to a literal path first, or name both: git push origin <branch>.",
+        )
+    config = config or {}
+    step = ""
+    if remote is None:
+        remote = push_remote(branch, config)
+        # `.` is this repository itself; what the push changes is checked below.
+        remote = "origin" if remote == "." else remote
+        step = "name the remote: git push origin <branch>."
+    if remote != "origin":
         # A URL can carry a password: only the name of a remote is repeated.
         named = REMOTE_NAME.fullmatch(remote)
         where = f"remote '{remote}'" if named else "a URL or path"
-        raise Block(f"push to {where} is not allowed; only origin", "git.push-remote")
-    refspecs = positional
-    if not refspecs:
-        rc, out = run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
-        refspecs = [out.strip()] if rc == 0 and out.strip() else []
+        why = " (git takes it from its config when none is named)" if step else ""
+        raise Block(
+            f"push to {where}{why} is not allowed; only origin",
+            "git.push-remote",
+            step=step,
+        )
+    refspecs = positional or ([branch] if branch else [])
     for spec in refspecs:
         dst = spec.split(":", 1)[1] if ":" in spec else spec
+        if ":" not in spec and not delete:
+            dst = push_target(spec, config)
         dst = dst.lstrip("+")
         if "*" in dst or spec.lstrip("+") == ":":
             raise Block(
@@ -757,8 +803,7 @@ def check_push(args: list[str], cwd: str) -> None:
                 "git.push-all",
             )
         if dst in ("HEAD", "@"):
-            rc, out = run_git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
-            dst = out.strip()
+            dst = branch
         if dst.startswith(("refs/heads/", "heads/")):
             dst = dst.split("heads/", 1)[1]
         if dst in PROTECTED_BRANCHES and (delete or spec.lstrip("+")[:1] == ":"):
@@ -1111,7 +1156,9 @@ def guard(cmd: str, cwd: str, groups: set[str]) -> None:
         ctx["line"] = cmd
         walk(pipelines(cmd), cwd, ctx, cmd)
     except ParseError as exc:
-        raise Block(str(exc), "parse.unparsable", step=exc.step) from None
+        raise Block(
+            str(exc), "parse.unparsable", step=exc.step or PARSE_STEP.get(str(exc), "")
+        ) from None
 
 
 ALL_GROUPS = {"git", "docker", "fetch", "sql", "wait"}

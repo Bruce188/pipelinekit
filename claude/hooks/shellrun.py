@@ -861,10 +861,6 @@ CONFIG_COMMAND = re.compile(
     r"uploadpack|receivepack|packobjectshook|update|process|clean|smudge)|"
     r"(?:browser|difftool|mergetool|man)\..+\.path"
 )
-PUSH_SETTING = re.compile(
-    r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
-    r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
-)
 
 
 class Cases:

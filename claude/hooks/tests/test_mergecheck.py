@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_precommit_never_stage import HOOKS, RULE, make_repo, merge
+from test_precommit_never_stage import HOOKS, RULE, copied_kit, make_repo, merge
 
 sys.path.insert(0, str(HOOKS))
 import mergecheck  # noqa: E402
@@ -137,10 +137,56 @@ def test_an_ordinary_commit_of_the_base_file_is_refused(repo):
 def test_a_refusal_says_how_to_allow_a_path(repo):
     repo.write(".env")
     repo.add("-f", ".env")
-    assert "Put !<path> last in that list." in repo.commit().stderr
+    said = repo.commit().stderr
+    assert "Put !/<path> last in that list; it counts for every repository" in said
     page = (HOOKS.parents[1] / "docs-source" / "upgrading.md").read_text()
     note = page[page.index("## Never-stage list in pre-commit") :].split("\n## ")[0]
     assert "`!" in note and "claude/config/never-stage.txt" in note
+
+
+def test_that_line_allows_the_path_at_the_top_only(tmp_path):
+    kit = copied_kit(tmp_path)
+    shutil.copytree(HOOKS.parent / "config", kit / "config")
+    with open(kit / "config" / "never-stage.txt", "a") as f:
+        f.write("\n!/.npmrc\n")
+    repo = make_repo(tmp_path, kit)
+    repo.write(".npmrc")
+    repo.add("-f", ".npmrc")
+    assert repo.commit().returncode == 0
+    repo.write("sub/.npmrc")
+    repo.add("-f", "sub/.npmrc")
+    p = repo.commit()
+    assert p.returncode != 0 and "  sub/.npmrc (pattern" in p.stderr
+
+
+@pytest.mark.parametrize("broken", ["missing", "raising"])
+def test_a_failed_comparison_with_the_base_refuses_and_says_so(tmp_path, broken):
+    kit = copied_kit(tmp_path)
+    shutil.copytree(HOOKS.parent / "config", kit / "config")
+    repo = make_repo(tmp_path, kit)
+    base_moves(repo, _npmrc="new\n", _env="new\n")
+    helper = kit / "hooks" / "mergecheck.py"
+    if broken == "missing":
+        helper.unlink()
+        why = "No module named 'mergecheck'"
+    else:
+        text = helper.read_text()
+        start = "def base_commits(heads: list[str]) -> list[tuple[str, str]]:\n"
+        assert start in text
+        fail = start + '    raise RuntimeError("no\\nbase")\n'
+        helper.write_text(text.replace(start, fail))
+        why = "no\\x0abase"
+    # A clean scan and size check: only the never-stage check is looked at.
+    p = merge(repo)
+    assert p.returncode != 0 and RULE in p.stderr and BASE not in p.stderr
+    assert "  .env (pattern" in p.stderr and "  .npmrc (pattern" in p.stderr
+    line = (
+        "pre-merge-commit: cannot tell whether these paths come from a base "
+        f"branch ({why}); run /kit"
+    )
+    assert line in p.stderr.splitlines(), p.stderr
+    errors = [e for e in repo.events() if e["kind"] == "error"]
+    assert [e["rule"] for e in errors] == ["pre-commit.never-stage-base-failed"]
 
 
 # ---------------------------------------------------------------- scan rules
@@ -308,3 +354,37 @@ def test_an_older_git_names_what_attributes_hide(repo, merging, attr, hides):
     assert (f"{said}: s.txt\n" in p.stderr) == hides, p.stderr
     if not hides:
         assert p.stderr == ""
+
+
+@pytest.mark.parametrize("attr,hides", [("-diff", True), ("diff=lfs", False)])
+@pytest.mark.parametrize("merge_commit", [False, True])
+def test_an_older_git_names_what_attributes_hide_in_the_history(
+    repo, attr, hides, merge_commit
+):
+    """The incoming branch takes the files away again: only its history, which
+    the scan of incoming commits reads, holds them."""
+    record(repo, base="base\n")
+    on(repo, "other", "feat")
+    record(repo, _gitattributes=f"*.txt {attr}\n*.png {attr}\n", o="o\n")
+    if merge_commit:  # only the merge commit itself holds s.txt
+        on(repo, "third", "feat")
+        record(repo, third="third\n")
+        on(repo, "other")
+        run(repo, "merge", "-q", "--no-commit", "--no-ff", "third")
+    repo.write("i.png", "\0\1")
+    repo.add("i.png")
+    record(repo, **{"s é.txt": "hello\n"})
+    run(repo, "rm", "-q", "s é.txt", "i.png")
+    record(repo)
+    on(repo, "feat")
+    record(repo, ours="ours\n")
+    run(repo, "merge", "-q", "--no-commit", "other")
+    p = with_git(repo, "unset GIT_ATTR_SOURCE")
+    assert p.returncode == 0, p.stderr
+    said = (
+        "pre-commit: warning: a git attribute hides these files of the incoming "
+        "commits from the secret scan, so they were NOT scanned: s é.txt\n"
+    )
+    assert p.stderr == (said if hides else "")
+    # A git that reads the attributes from the empty tree scans them all.
+    assert with_git(repo, "").stderr == ""
