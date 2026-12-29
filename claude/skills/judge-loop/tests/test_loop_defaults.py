@@ -453,3 +453,20 @@ def test_undecided_phrases():
                 f"Q: Which?\nA: default: {left}{mark}{phrase}{mark}{right}{end}{reason}"
             )
             assert loop.question_entries(text)[0]["no_choice"] == 2, text
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        "<>",
+        "???/???",
+        "&nbsp;",
+        "default: unknown",
+        "default: default: tbd",
+        "‘’",
+        "「」",
+    ],
+)
+def test_empty_plain_choice(choice):
+    text = f"Q: Which?\nA: default: {choice}, because cheap"
+    assert loop.question_entries(text)[0]["no_choice"] == 2
