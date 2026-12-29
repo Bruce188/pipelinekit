@@ -45,17 +45,19 @@ CONTROL = re.compile(
     r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
     r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]+"
 )
-# A password may contain spaces. Start at a word boundary and keep a
-# host:port/path separate from any email address later in the sentence.
+# Start only at the beginning of a candidate username. The colon and @
+# delimit searches so adjacent candidates cannot rescan a long suffix.
+LOGIN = r"""(?<![^\s/@:'"])[^\s/@:'"]+:"""
 SPACED_USER = re.compile(
-    r"""(?<!\S)(['"]?)(?:([a-zA-Z][\w+.-]*://|//))?"""
-    r"""[^\s/@:'"]+:(?!//|[0-9]+/)[^@:\s;]*\s[^/@:;]*@"""
-    r"""|(//)[^/@:;\s]*\s[^/@:;]*@"""
+    LOGIN + r"(?!//|[0-9]+/)[^@:\s]*\s[^@:]*@"
+    r"|(//)[^/@:\s]*\s[^/@:]*@"
 )
-# Within one word even a slash or another @ may belong to the password.
-USER = re.compile(r"""(?<!\S)(['"]?)(?:([a-zA-Z][\w+.-]*://?|//)|[^\s/@:'"]+:)\S*@""")
-URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)?(?:3[BbFf]|23|26))[^\s'"]*""")
-URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*);[^\s'"]+""")
+USER = re.compile(r"://?|//|" + LOGIN + r"(?!/)")
+# Quoted values can themselves contain spaces. Leave a surrounding quote
+# after an unquoted value in the reason.
+VALUE = r"""(?:=(?:'[^']*'|"[^"]*")?|[^\s'"=])+"""
+URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)?(?:3[BbFf]|23|26))""" + VALUE)
+URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*);""" + VALUE)
 # What the kit keeps in its state directory; only such a directory is made private.
 OWN_FILES = {
     "events.jsonl",
@@ -97,8 +99,21 @@ def without_credentials(text: str) -> str:
     """Without what a URL or remote can carry as a secret: user:password@,
     a user in front of the host, a query string, a fragment and path
     parameters."""
-    text = SPACED_USER.sub(r"\1\2\3", text)
-    text = USER.sub(r"\1\2", text)
+
+    def clean_word(match: re.Match[str]) -> str:
+        # Even / and @ can occur in an unencoded password. Look for its
+        # beginning once per word, only if there is an @ to end it.
+        word = match[0]
+        end = word.rfind("@")
+        if end >= 0:
+            start = USER.search(word, 0, end)
+            if start:
+                keep = start.end() if start[0].endswith("/") else start.start()
+                return word[:keep] + word[end + 1 :]
+        return word
+
+    text = SPACED_USER.sub(r"\1", text)
+    text = re.sub(r"\S+", clean_word, text)
     return URL_PARAMS.sub(r"\1", URL_QUERY.sub("", text))
 
 

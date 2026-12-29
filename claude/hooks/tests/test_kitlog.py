@@ -491,3 +491,51 @@ def test_rotated_log_in_mixed_directory(state, monkeypatch, kind):
         assert kitlog.log("bash-guard", "ask", "sql.destructive")
         assert mode(old) == 0o644
     assert mode(state) == 0o755 and mode(other) == 0o644
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://u:SECRET@h.example/o/r",
+        "https:/u:SECRET@h.example/r",
+        "//u:SECRET@h.example/r",
+        "u:SECRET@h.example:r",
+        "https://SECRET@h.example/r",
+        "https://u:pa SECRET/x@h.example/r",
+        "https://u:pa; SECRET@h.example/r",
+        "https://u:pa SECRET;@h.example/r",
+        "https://u:pa/ SECRET@h.example/r",
+        "https://h.example/r;tok='SECRET'",
+        'https://h.example/r;tok="SECRET"',
+        "https://h.example/r?tok='SECRET'",
+        "https://u:SECRET@h.example/r#SECRET",
+    ],
+)
+def test_embedded_credentials(url):
+    for before in "'\"([{<=,;/\x60":
+        for after in "'\")]}>=,;/\x60":
+            reason = f"origin={before}{url}{after}"
+            assert "SECRET" not in kitlog.without_credentials(reason), reason
+
+
+def test_redaction_leaves_quoted_prose():
+    text = "'https://host/path?tok=SECRET' failed, ask 'support'"
+    assert (
+        kitlog.without_credentials(text) == "'https://host/path' failed, ask 'support'"
+    )
+
+
+def test_quoted_url_through_hooks(state):
+    url = "https://u:SECRET@h.example"
+    cli(state, "bash-guard", "block", "git.push-remote", f"origin='{url}/o/r'")
+    cmd = f"""git add "url='{url}/.env" """
+    p = subprocess.run(
+        [str(HOOKS / "bash-guard.py")],
+        input=json.dumps({"tool_input": {"command": cmd}}),
+        text=True,
+        capture_output=True,
+        env=dict(os.environ, CLAUDE_HOME=str(HOOKS.parent)),
+    )
+    assert p.returncode == 2
+    assert len(events(state)) == 2
+    assert "SECRET" not in (state / "events.jsonl").read_text()
