@@ -1074,6 +1074,18 @@ def check_finish(loop, entries):
     unfiled = unfiled_work(loop)
     if unfiled:
         say_unfiled(loop, unfiled)
+    gaps = [e for e in missing(entries) if e["kind"] not in WORK_KINDS]
+    issues = issue_numbers(entries)
+    branches = branch_problems(loop, issues)
+    numbers, unassigned = issue_problems(loop, entries)
+    unchecked = [line for line in numbers if GH_CANNOT in line]
+    wrong = [line for line in numbers if GH_CANNOT not in line]
+    problems = branches + numbers + unassigned
+    for entry in gaps:
+        say(f"No issue yet: {entry['what']}")
+    for line in problems:
+        say(line)
+    if unfiled and not (gaps or problems):
         k, plan = len(unfiled), loop.kind == "plan"
         raise Exit(
             3,
@@ -1086,21 +1098,12 @@ def check_finish(loop, entries):
                 rest=", changing nothing else" if plan else "",
             ),
         )
-    gaps = missing(entries)
-    issues = issue_numbers(entries)
-    branches = branch_problems(loop, issues)
-    numbers, unassigned = issue_problems(loop, entries)
-    unchecked = [line for line in numbers if GH_CANNOT in line]
-    wrong = [line for line in numbers if GH_CANNOT not in line]
-    problems = branches + numbers + unassigned
-    for entry in gaps:
-        say(f"No issue yet: {entry['what']}")
-    for line in problems:
-        say(line)
-    if gaps or problems:
+    if unfiled or gaps or problems:
         parts, steps = [], []
-        if gaps:
-            parts.append(f"{count(len(gaps), 'follow-up')} without an issue")
+        if unfiled or gaps:
+            parts.append(
+                f"{count(len(gaps) + len(unfiled), 'follow-up')} without an issue"
+            )
             steps.append(
                 "loop.py leftovers --file (loop.py settle <role> <id> --issue N "
                 "--note <why> records one filed by hand)"

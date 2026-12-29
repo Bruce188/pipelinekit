@@ -161,6 +161,20 @@ def test_save_and_finish_refer_to_the_current_unicode_branch(sb):
     assert "this branch: no pull request" in run.lines
 
 
+def test_finish_lists_an_unfiled_row_and_both_branch_problems(sb):
+    sb.start_build()
+    (sb.loopdir() / "changes.md").write_text("- followup: the export\n")
+    assert sb.judge({"general": nits("I1")}).code == 0
+    fake_gh(sb, prs=[])
+    run = sb.run("finish")
+    assert run.code == 3, run
+    assert "Follow-up without an issue: - followup: the export" in run.lines
+    assert f"branch {BRANCH}: not pushed" in run.lines
+    assert f"branch {BRANCH}: no pull request" in run.lines
+    assert "loop.py leftovers --file" in run.last
+    assert "push each branch" in run.last
+
+
 def test_finish_names_the_commits_not_pushed_and_the_missing_pull_request(sb):
     sb.start_build()
     assert sb.judge({"general": 10}).code == 0
