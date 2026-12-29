@@ -82,7 +82,13 @@ class Edits(unittest.TestCase):
         for form, expected in [
             ("true && %s", "runs"),
             ("{ %s; }", "runs"),
-            ("timeout 5 %s", ""),
+            ("timeout 5 %s", "runs"),
+            ("timeout --foreground -k 2s --signal=TERM 5s %s", "runs"),
+            ("timeout -sTERM --kill-after=2 .5 %s", "runs"),
+            ("timeout --help 5 %s", ""),
+            ("timeout -k nonsense 5 %s", ""),
+            ("timeout --unknown 5 %s", ""),
+            ("nice -n 3 time-does-not-exist %s", ""),
             ("'{' %s; }", ""),
             ("{ %s; true; }", ""),
         ]:

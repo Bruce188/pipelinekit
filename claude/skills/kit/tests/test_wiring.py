@@ -200,3 +200,36 @@ def test_the_checkout_is_named_once(kit):
     assert "checkout" not in d["kit"]
     assert json.dumps(d).count(str(REPO)) == 1, out
     assert d["repair"].startswith(f"bash {REPO}/scripts/install.sh")
+
+
+def guard_group(data):
+    return next(
+        g["hooks"]
+        for g in data["hooks"]["PreToolUse"]
+        if any(h.get("args") == ["git", "git"] for h in g["hooks"])
+    )
+
+
+def wrapped(h, form):
+    import shlex
+
+    copy = h.copy()
+    copy["command"] = form.format(shlex.join([h["command"], *copy.pop("args", [])]))
+    return copy
+
+
+def test_timeout_still_runs(kit):
+    def edit(data):
+        for groups in data["hooks"].values():
+            for group in groups:
+                for h in group["hooks"]:
+                    if h.get("args") == ["git", "git"] or h["command"].endswith(
+                        "session-check.py"
+                    ):
+                        h.update(wrapped(h, "timeout 5 {}"))
+                        h.pop("args", None)
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    assert "edited" in out

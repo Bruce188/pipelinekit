@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 from typing import NamedTuple
 
 PYTHON = re.compile(r"python(3(\.\d+)?)?")
@@ -169,15 +170,65 @@ def of_words(words: list[str], depth: int, in_shell: bool) -> Started | None:
     return found and found._replace(assignments=tuple(bindings) + found.assignments)
 
 
+DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?")
+SIGNALS = {sig.name.removeprefix("SIG") for sig in signal.Signals}
+
+
+def timeout_command(rest: list[str]) -> list[str]:
+    """Strip recognized timeout options and one duration, or reject the line."""
+    while rest and rest[0].startswith("-"):
+        flag, rest = rest[0], rest[1:]
+        if flag == "--":
+            break
+        if flag in ("--foreground", "--preserve-status", "-v", "--verbose"):
+            continue
+        option = re.fullmatch(r"(-[ks]|--kill-after=?|--signal=?)(.*)", flag)
+        if not option:
+            return []
+        key, value = option.groups()
+        if key.startswith("--") and bool(value) != key.endswith("="):
+            return []
+        if not value and rest:
+            value, rest = rest[0], rest[1:]
+        if key.startswith(("-k", "--kill")):
+            if not DURATION.fullmatch(value):
+                return []
+        elif value.upper().removeprefix("SIG") not in SIGNALS and not (
+            re.fullmatch(r"[0-9]{1,2}", value) and int(value) < signal.NSIG
+        ):
+            return []
+    return rest[1:] if rest and DURATION.fullmatch(rest[0]) else []
+
+
+def wrapper(name: str, rest: list[str]) -> list[str]:
+    if name == "timeout":
+        return timeout_command(rest)
+    if name == "nice":
+        if (
+            rest[:1] == ["-n"]
+            and len(rest) > 1
+            and re.fullmatch(r"[+-]?[0-9]+", rest[1])
+        ):
+            rest = rest[2:]
+        elif rest and re.fullmatch(r"(?:--adjustment=|-n|-)[+-]?[0-9]+", rest[0]):
+            rest = rest[1:]
+    if name in ("time", "command") and rest[:1] == ["-p"]:
+        rest = rest[1:]
+    if rest[:1] == ["--"]:
+        return rest[1:]
+    return [] if rest and rest[0].startswith("-") else rest
+
+
 def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
         return None
     first, rest = words[0], words[1:]
     name = os.path.basename(first)
-    if name == "nohup" or (in_shell and first in ("exec", "command")):
-        if not rest or rest[0].startswith("-"):
+    builtin = in_shell and first in ("exec", "command", "time")
+    if builtin or name in ("timeout", "nice", "nohup", "time"):
+        if not builtin and not shutil.which(first):
             return None
-        return of_words(rest, depth + 1, in_shell=False)
+        return of_words(wrapper(name, rest), depth + 1, in_shell=False)
     if name not in ("env", "bash", "sh") and not PYTHON.fullmatch(name):
         # A name without a slash is looked up on PATH, where no kit hook is.
         return Started(first, rest) if "/" in first else None
