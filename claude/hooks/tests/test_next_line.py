@@ -21,6 +21,7 @@ HOOKS = Path(__file__).resolve().parents[1]
 KIT = HOOKS.parent
 REPO = KIT.parent
 GUARD = HOOKS / "bash-guard.py"
+CORE = HOOKS / "guardcore.py"
 BARE = HOOKS / "block-bare-repo-markers.py"
 GIT_HOOKS = KIT / "git-hooks"
 GIT_DONE = "Not committing merge; "  # git's own line after a refused merge
@@ -283,7 +284,7 @@ def crash(*_args):
 
 
 def test_a_guard_that_crashes_names_the_next_step(monkeypatch, capsys):
-    mod = load(GUARD, "bash_guard_next")
+    mod = load(CORE, "bash_guard_next")
     monkeypatch.setattr(mod, "guard", crash)
     monkeypatch.setattr(sys, "argv", ["bash-guard.py"])
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"tool_input": {}}'))
@@ -662,7 +663,7 @@ def test_every_refusing_rule_has_a_next_case():
 def test_every_block_in_the_guard_has_a_next_step():
     """A Block without its own step falls back to NEXT_STEP[rule]; a rule
     missing there would turn the refusal into a crash."""
-    tree = ast.parse(GUARD.read_text())
+    tree = ast.parse(CORE.read_text())
     rules = {
         call.args[1].value
         for node in ast.walk(tree)
@@ -671,5 +672,5 @@ def test_every_block_in_the_guard_has_a_next_step():
         and getattr(call.func, "id", "") == "Block"
     }
     assert len(rules) > 15, rules
-    missing = rules - set(load(GUARD, "bash_guard_steps").NEXT_STEP)
+    missing = rules - set(load(CORE, "bash_guard_steps").NEXT_STEP)
     assert not missing, f"Block rules without a NEXT_STEP entry: {sorted(missing)}"

@@ -22,7 +22,7 @@ HOOKS = Path(__file__).resolve().parents[1]
     ],
 )
 def test_missing_helper_refuses_commands_that_need_it(tmp_path, command):
-    for name in ("bash-guard.py", "shellrun.py", "shellwords.py"):
+    for name in ("bash-guard.py", "guardcore.py", "shellrun.py", "shellwords.py"):
         shutil.copy(HOOKS / name, tmp_path)
     result = subprocess.run(
         [str(tmp_path / "bash-guard.py"), "git"],

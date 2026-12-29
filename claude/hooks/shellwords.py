@@ -1,15 +1,10 @@
 """Reads a bash command line the way bash does, and the options of git
 commands the way git does, for bash-guard.py.
 
-pipelines() takes the quotes, escapes, comments, here-documents and brace
-lists apart and splits the line into pipelines of argv lists; the commands
-inside substitutions (`$(...)`, backticks, `<(...)`, `$((...))`) and inside
-unquoted here-document bodies come back as extra pipelines. Each argv is a
-Seg, which also holds what the line itself writes to that command's stdin.
-Command() takes the assignments and wrappers (sudo, env, timeout, ...) off the
-front of an argv. A word the shell may still replace with file names comes
-back as a Glob; expand() reads it against the files that are there. A line
-that cannot be read raises ParseError.
+pipelines() splits the command and its substitutions into pipelines of Seg
+objects, each with its stdin. Command() separates assignments and wrappers.
+expand() replaces unquoted wildcards with matching paths. Unreadable input
+raises ParseError.
 
 Stdlib only. bash-guard.py and shellrun.py, which reads the text that `bash
 -c`, `eval`, `find -exec` and the like run, import it from the same directory.
@@ -117,6 +112,8 @@ class Seg(list):
     `sets` names the variables that its {NAME}>file redirections set."""
 
     fed = ""
+    other_fd = False
+    output = ""
     sets: tuple[str, ...] = ()
     inputs: tuple[str, ...] = ()
 
@@ -223,8 +220,11 @@ def bodies(
             lines.append(line)
         docs[at] = "\n".join(lines)
         if not quoted and subs is not None:
-            subs += prepare(docs[at], here=True)[1]
+            text, nested, _ = prepare(docs[at], here=True)
+            subs += nested
             docs[at] = re.sub(r"\\(?:\n|([\\$`]))", r"\1", docs[at])
+            if DYN in text:
+                docs[at] = Expands(docs[at])
     pending.clear()
     return i
 
@@ -294,16 +294,15 @@ def single(cmd: str, i: int, out: list[str]) -> int:
     return end + 1
 
 
-def drop_descriptor(out: list[str]) -> None:
-    """Take the file number (2>x) or variable ({fd}>x) glued to a redirection
-    off the end of `out`; a quoted or escaped one is a word of its own. The
-    variable is left behind as a marked word."""
+def drop_descriptor(out: list[str], here: bool) -> None:
+    """Keep the variable of {fd}>x. Mark 3<< separately from stdin."""
     k = len(out)
     while k and out[k - 1][-1:] not in WORD_END:
         k -= 1
     m = DESCRIPTOR.fullmatch("".join(out[k:]))
     if m:
-        out[k:] = [f" {FD_VAR}{m[1]} " if m[1] else " "]
+        keep = m[1] or (here and m[0].strip("0"))
+        out[k:] = [f" {FD_VAR}{m[1] or ''} " if keep else " "]
 
 
 def arithmetic(cmd: str, i: int) -> int:
@@ -328,7 +327,7 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
     while i < n:
         c, nxt = cmd[i], cmd[i + 1 : i + 2]
         if not dq and c in "<>" and nxt != "(":
-            drop_descriptor(out)
+            drop_descriptor(out, c == nxt == "<")
         if c == "\\":
             if dq and nxt not in ("$", "`", '"', "\\", "\n"):
                 out.append(MASK[c])
@@ -514,10 +513,14 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                     if out or pipe or not CAT.match(cmd):
                         seg.inputs += (seg.fed,)
             elif t[:1] == FD_VAR:
-                seg.sets += (t[1:],)
+                seg.other_fd = True
+                if t[1:]:
+                    seg.sets += (t[1:],)
             elif redirect:
-                if redirect == "<<<":
-                    seg.fed = fill(t.translate(UNMASK), repl)
+                if redirect in (">", ">>"):
+                    seg.output = t.translate(UNMASK)
+                elif redirect == "<<<":
+                    seg.fed = fill(word_of(t), repl)
                     seg.inputs += (seg.fed,)
                 elif redirect == "<" and t.startswith(DYN + MASK["<"]):
                     seg.fed = shown_by(t.translate(UNMASK)[2:-1])
@@ -676,6 +679,8 @@ class Command:
             else:
                 break
         self.argv = Seg(as_git(words[i:]) or ["sh"] * self.shell)
+        self.argv.other_fd = getattr(seg, "other_fd", False)
+        self.argv.inputs = getattr(seg, "inputs", ())
         self.argv.fed = getattr(seg, "fed", "")
 
     def options(self, words: list[str], i: int) -> int:

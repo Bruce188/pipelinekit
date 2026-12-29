@@ -165,7 +165,7 @@ def test_other_groups_leave_gh_alone(tmp_path):
 def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    copied = ("bash-guard.py", "shellrun.py", "shellwords.py")
+    copied = ("bash-guard.py", "guardcore.py", "shellrun.py", "shellwords.py")
     for name in (*copied, "ghguard.py", "mergeguard.py"):
         shutil.copy(HOOKS / name, hooks / name)
     payload = json.dumps(
@@ -183,6 +183,7 @@ def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
     assert sorted(f.name for f in hooks.iterdir()) == [
         "bash-guard.py",
         "ghguard.py",
+        "guardcore.py",
         "mergeguard.py",
         "shellrun.py",
         "shellwords.py",
@@ -192,7 +193,7 @@ def test_a_gh_check_leaves_nothing_beside_the_hooks(tmp_path):
 def test_without_ghguard_a_gh_command_is_refused(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "shellrun.py", "shellwords.py"):
+    for name in ("bash-guard.py", "guardcore.py", "shellrun.py", "shellwords.py"):
         shutil.copy(HOOKS / name, hooks / name)
     e = dict(os.environ, PIPELINEKIT_LOG="0")
 
@@ -214,7 +215,13 @@ def test_without_ghguard_a_gh_command_is_refused(tmp_path):
 # run time; without it, the rule refuses rather than lets a merge through.
 @pytest.mark.parametrize("cmd", ["gh pr merge 1", '"$GH" pr merge 1'])
 def test_without_mergeguard_the_merge_rule_refuses(tmp_path, cmd):
-    for name in ("bash-guard.py", "shellrun.py", "shellwords.py", "ghguard.py"):
+    for name in (
+        "bash-guard.py",
+        "guardcore.py",
+        "shellrun.py",
+        "shellwords.py",
+        "ghguard.py",
+    ):
         shutil.copy(HOOKS / name, tmp_path / name)
     payload = json.dumps({"tool_input": {"command": cmd}, "cwd": str(tmp_path)})
     p = subprocess.run(

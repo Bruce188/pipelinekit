@@ -11,6 +11,7 @@ import pytest
 
 HOOKS = Path(__file__).resolve().parents[1]
 GUARD = HOOKS / "bash-guard.py"
+CORE = HOOKS / "guardcore.py"
 REPO = HOOKS.parents[1]
 # The keyword of each `if` entry of the wait group, in the template's order.
 ENTRIES = ("sleep", "while", "until", "for")
@@ -108,7 +109,7 @@ QUIET = [
 
 
 def load_guard():
-    spec = importlib.util.spec_from_file_location("bash_guard", GUARD)
+    spec = importlib.util.spec_from_file_location("bash_guard", CORE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -203,6 +204,6 @@ def test_within_one_run_a_refusal_or_a_question_wins_over_the_warning(tmp_path):
 def test_the_docs_and_the_hook_define_a_waiting_loop_alike():
     docs = (REPO / "docs-source" / "hooks.md").read_text()
     assert "| `wait.poll-loop` | `bash-guard` | warn |" in docs
-    doc = ast.get_docstring(ast.parse(GUARD.read_text()))
+    doc = ast.get_docstring(ast.parse(CORE.read_text()))
     for text in (docs, doc):
         assert DEFINITION in " ".join(text.split())

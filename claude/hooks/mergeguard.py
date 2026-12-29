@@ -32,10 +32,19 @@ import fnmatch
 import os
 import re
 import shlex
+import stat
 from urllib.parse import unquote
 
 import ghguard  # beside this file; reads gh api's flags the same way
-from shellwords import SHELLS, SU, WRAPPERS, Glob, runtime
+from shellwords import (
+    SHELLS,
+    SU,
+    WRAPPERS,
+    Glob,
+    ParseError,
+    runtime,
+    written,
+)
 
 REASON = (
     "a pull request merges only through ship.py merge, which runs the merge "
@@ -99,8 +108,6 @@ PROC_CODE = re.compile(
     r"(?:\S*/)?(?:source|\.|eval|(?:ba|z|da|k)?sh|python3?|perl|ruby|node)"
     r"\s+(?:-\S+\s+)*<\((?P<code>[^)]*)\)"
 )
-HERE_STRING = re.compile(r"<<<\s*('[^']*'|\"(?:[^\"\\]|\\.)*\"|\S+)")
-HEREDOC = re.compile(r"<<-?\s*(\\?)(['\"]?)(\w+)\2")
 LITERAL = re.compile(r"\s*(echo|printf|cat)\b[^$`\\%*?\[]*$")
 VALUE_FLAGS = {"-R", "--repo"}  # gh pr's flag that takes the next word
 # Commands whose arguments are text, not a command: a later `gh` is a word.
@@ -124,6 +131,8 @@ GH_CONFIG = re.compile(
 RUN_TARGET = re.compile(
     r">>?\s*(['\"]?)([^\s'\";&|<>()]+)\1|\btee\s+(?:-a\s+)?(['\"]?)([^\s'\";&|<>()]+)\3"
 )
+FROM_FILE = re.compile(r"(?<!<)<\s*['\"]?([^\s'\";&|<>()]+)")
+FROM_FD = re.compile(r"<&\s*\d")
 RUNS_FILE = re.compile(
     r"^((ba|z|da|k)?sh|fish|source|\.|python3?(\.\d+)?|perl|ruby|node)$"
 )
@@ -148,7 +157,7 @@ def command_words(args: list[str]) -> list[tuple[int, str]]:
         a = args[i]
         i += 1
         if a == "--":
-            break
+            continue
         if a in VALUE_FLAGS:
             i += 1
         elif not (a.startswith("-") and len(a) > 1):
@@ -173,46 +182,58 @@ def literal(argv: list[str]) -> bool:
     return bool(words) and bool(LITERAL.match(" ".join(words)))
 
 
-def heredoc(raw: str, m: re.Match) -> str:
-    """The body of the heredoc that `m` starts."""
-    start = raw.find("\n", m.end())
-    if start < 0:
-        return ""
-    end = re.compile(rf"^\s*{re.escape(m.group(3))}\s*$", re.M).search(raw, start + 1)
-    return raw[start + 1 : end.start() if end else len(raw)]
+def files(paths: list[str]) -> set[str]:
+    """`./f` and `f` are the same file."""
+    return {os.path.normpath(p) for p in paths}
 
 
-def check_fed(raw: str, argvs: list[list[str]], fed: int, Block: type) -> None:  # noqa: N803
-    """Refuse a merge in code a shell or interpreter runs from text: given
-    with -c or -e, read from <(...), or read from stdin by argvs[fed], one
-    command of the pipe `argvs` (-1: none). Code fed to a shell that is made
-    at run time is refused too, as the guard cannot read it."""
+def targets_of(raw: str) -> set[str]:
+    """The files this command line writes."""
+    return files([m.group(2) or m.group(4) for m in RUN_TARGET.finditer(raw)])
+
+
+def check_fed(
+    raw: str,
+    argvs: list[list[str]],
+    fed: list[int],
+    Block: type,  # noqa: N803
+) -> None:
+    """Inspect only the code each interpreter receives. The parser keeps
+    redirected input and the output of literal producers on each segment."""
     for argv in argvs:
-        words = [str(a) for a in argv]
-        if words and INTERP.match(os.path.basename(words[0])):
-            code = [
-                words[i] for i in range(1, len(words)) if CODE_FLAG.match(words[i - 1])
-            ]
-            if any(says_merge(c) for c in code):
-                raise Block(REASON, "gh.pr-merge", step=STEP)
+        if not argv:
+            continue
+        name = os.path.basename(argv[0])
+        flag = {"php": "-r", "lua": "-e"}.get(name)
+        if flag or INTERP.match(name):
+            for i, code in enumerate(argv[1:]):
+                option = argv[i]
+                takes_code = option == flag if flag else CODE_FLAG.match(option)
+                if takes_code and says_merge(code):
+                    raise Block(REASON, "gh.pr-merge", step=STEP)
     procs = [m.group("code") for m in PROC_CODE.finditer(raw)]
-    if fed < 0 and not procs:
-        return
-    if says_merge(raw):
-        raise Block(REASON, "gh.pr-merge", step=STEP)
     made = any(not LITERAL.match(p) for p in procs)
-    if fed >= 0:
-        made = (
-            made
-            or not all(literal(a) for a in argvs[:fed])
-            or any(
-                w[:1] != "'" and re.search(r"[$`]", w) for w in HERE_STRING.findall(raw)
-            )
-            or any(
-                not (m.group(1) or m.group(2)) and re.search(r"[$`]", heredoc(raw, m))
-                for m in HEREDOC.finditer(raw)
-            )
-        )
+    if any(says_merge(p) for p in procs):
+        raise Block(REASON, "gh.pr-merge", step=STEP)
+    for i in fed:
+        # A redirection on the reader takes precedence over a pipe.
+        redirected = getattr(argvs[i], "inputs", ())
+        # A numbered descriptor such as 3<<< leaves stdin connected.
+        separate_fd = getattr(argvs[i], "other_fd", False)
+        sources = [] if redirected and not separate_fd else argvs[:i]
+        inputs = [getattr(argvs[i], "fed", ""), *redirected]
+        for source in sources:
+            inputs.extend(getattr(source, "inputs", ()))
+        if any(says_merge(t) for t in inputs) or any(
+            says_merge(" ".join(a)) for a in sources
+        ):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
+        # `cat f | sh` and `sh < f`, where this line also writes f.
+        read = files([w for a in sources for w in a[1:]] + FROM_FILE.findall(raw))
+        if says_merge(raw) and (read & targets_of(raw) or FROM_FD.search(raw)):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
+        made |= any(runtime(t) >= 0 for t in inputs)
+        made |= not all(literal(a) for a in sources)
     if made:
         raise Block(
             "code fed to a shell that is made at run time cannot be checked "
@@ -255,12 +276,14 @@ def git_code(words: list[str]) -> list[str]:
     return out
 
 
-def check_text(raw: str, argvs: list[list[str]], Block: type) -> None:  # noqa: N803
+def check_text(  # noqa: N803
+    raw: str, argvs: list[list[str]], pipes: list[list[list[str]]], Block: type
+) -> None:
     """Refuse a merge in text a command runs: git's command settings, a shell
     alias, awk or sed code that runs commands, gh after a wrapper the guard
     does not know, an editor setting, a file this command writes and then
     runs. A write to gh's config.yml is refused: gh alias set is the way."""
-    targets = {m.group(2) or m.group(4) for m in RUN_TARGET.finditer(raw)}
+    targets = targets_of(raw)
     for argv in argvs:
         words = [str(a) for a in argv]
         if not words:
@@ -275,9 +298,17 @@ def check_text(raw: str, argvs: list[list[str]], Block: type) -> None:  # noqa: 
             code = [w for w in words[1:] if "system" in w or "|" in w]
         elif name in ("sed", "gsed"):
             code = [w for w in words[1:] if SED_EXEC.search(w)]
-        runs = words[0] in targets or (
-            bool(RUNS_FILE.match(name)) and any(w in targets for w in words[1:])
+        runs = os.path.normpath(words[0]) in targets or (
+            bool(RUNS_FILE.match(name)) and bool(files(words[1:]) & targets)
         )
+        if runs and "printf" in raw:
+            run = files(words if RUNS_FILE.match(name) else words[:1])
+            code.extend(
+                written(seg)
+                for pipe in pipes
+                for seg in pipe
+                if os.path.normpath(getattr(seg, "output", "") or "-") in run
+            )
         if any(says_merge(c) for c in code) or (runs and says_merge(raw)):
             raise Block(REASON, "gh.pr-merge", step=STEP)
         if name not in TEXT_COMMANDS:
@@ -379,10 +410,18 @@ def gh_config() -> str:
 def alias(name: str) -> str:
     """The expansion of a gh alias set earlier, or ""."""
     try:
-        with open(gh_config(), encoding="utf-8", errors="replace") as f:
-            lines = f.read(1 << 20).splitlines()
-    except OSError:
+        fd = os.open(gh_config(), os.O_RDONLY | os.O_NONBLOCK)
+        with open(fd, encoding="utf-8") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ParseError("gh config.yml is not a regular file")
+            text = f.read((1 << 20) + 1)
+            if len(text) > 1 << 20:
+                raise ParseError("gh config.yml is too large to check for aliases")
+    except FileNotFoundError:
         return ""
+    except (OSError, UnicodeError):
+        raise ParseError("cannot read gh config.yml to check aliases") from None
+    lines = text.splitlines()
     inside = False
     for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
@@ -399,7 +438,7 @@ def alias(name: str) -> str:
     return ""
 
 
-MERGE_WORDS = re.compile(r"(?i)merge|graphql|enqueue|^(pr|api)$")
+MERGE_WORDS = re.compile(r"(?i)^(merges?|pr|api)$|graphql|enqueue")
 
 
 def name_checked(argv: list[str]) -> bool:
@@ -407,7 +446,10 @@ def name_checked(argv: list[str]) -> bool:
     refused? Only when the arguments could make up a merge, or name a gh
     alias saved earlier (`$GH m 5`)."""
     if any(
-        runtime(a) >= 0 or isinstance(a, Glob) or MERGE_WORDS.search(str(a))
+        runtime(a) >= 0
+        or isinstance(a, Glob)
+        or MERGE_WORDS.search(str(a))
+        or says_merge(a)
         for a in argv[1:]
     ):
         return True
@@ -454,22 +496,47 @@ def name_shown(name: str, raw: str, variables: dict) -> bool:
     return bool(var.group(3)) or not known & set(re.split(r"[/-]", given.group(1)))
 
 
-def alias_merges(expansion: str) -> bool:
+def alias_merges(expansion: str, shell: bool) -> bool:
     """Does a gh alias expansion merge?"""
+    if not shell:
+        names = [w.lower() for _, w in command_words(split(expansion))]
+        if len(names) == 2 and (
+            (names[0] == "pr" and names[1] in PR_COMMANDS)
+            or names[:2] == ["issue", "list"]
+        ):
+            return False  # search terms and branch names are data
     plain = re.sub(r"['\"\\]|\$\{?(\d+|[@*])\}?", "", unquote(expansion))
     return bool(re.search(r"(?i)\bmerges?\b", plain) or MUTATIONS.search(plain))
 
 
 def check(  # noqa: N803
-    name: str, argv: list[str], Block: type, wrappers: list[str], depth: int = 0
+    name: str,
+    argv: list[str],
+    Block: type,
+    wrappers: list[str],
+    depth: int = 0,
+    prefix: list[str] | None = None,
 ) -> None:
     """Refuse a gh, curl or wget command that merges a pull request.
     `wrappers`: what the command runs under, such as xargs."""
     args = [str(a) for a in argv[1:]]
     if name != "gh":
         text = " ".join(args)
-        if merges(text):
+        decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text)
+        if (
+            merges(text)
+            or merges(decoded)
+            or any(merges(ghguard.path_of(a)) for a in args if "/" in a)
+        ):
             raise Block(REASON, "fetch.pr-merge", step=STEP)
+        if name == "curl" and any(
+            re.match(r"^(--config(?:=|$)|-[fsSLkvq]*K)", a) for a in args
+        ):
+            raise Block(
+                "curl config files can supply a URL or body the guard cannot check",
+                "parse.unparsable",
+                step=STEP_FETCH,
+            )
         if GITHUB.search(text) and (
             FILE_BODY.search(text) or any(re.search(r"[$`]", a) for a in unheaded(args))
         ):
@@ -501,11 +568,21 @@ def check(  # noqa: N803
             "parse.unparsable",
             step=STEP_UNKNOWN,
         )
+    if (
+        first
+        and first not in GH_COMMANDS - {"co"}
+        and any(w.startswith("GH_CONFIG_DIR=") for w in prefix or ())
+    ):
+        raise Block(
+            "GH_CONFIG_DIR selects gh aliases the guard cannot check",
+            "parse.unparsable",
+            step="run gh without setting GH_CONFIG_DIR or spell out the command.",
+        )
     expansion = alias(words[0][1]) if words and not depth else ""
     if expansion:  # an alias set earlier: check what it runs
         rest = args[words[0][0] + 1 :]
         shell = expansion.startswith("!")
-        if alias_merges(fill(expansion, rest) if shell else expansion):
+        if alias_merges(fill(expansion, rest) if shell else expansion, shell):
             raise Block(REASON, "gh.pr-merge", step=STEP)
         if not shell:
             check(name, ["gh", *expand(expansion, rest)], Block, wrappers, 1)
@@ -567,10 +644,10 @@ def check(  # noqa: N803
                 "parse.unparsable",
                 step=STEP_ALIAS,
             )
-        if alias_merges(expansion):
-            raise Block(REASON, "gh.pr-merge", step=STEP)
         given = [a for a in args[words[1][0] + 1 :] if not a.startswith("-")]
-        shell = {"-s", "--shell"} & set(args)
+        shell = bool({"-s", "--shell"} & set(args))
+        if alias_merges(given[1] if len(given) == 2 else expansion, shell):
+            raise Block(REASON, "gh.pr-merge", step=STEP)
         if len(given) > 1 and (
             shell_open(given[1])
             if shell or given[1].startswith("!")
