@@ -52,6 +52,30 @@ def session_entries(settings: dict, hooks_dir: str) -> list[dict]:
     return found
 
 
+def short_timeout(h: dict, wrapper: float) -> float | None:
+    """Five seconds is the shortest budget the kit installs for any hook."""
+    field = h.get("timeout")
+    if type(field) in (float, int) and field > 0:
+        wrapper = min(wrapper, field)
+    return wrapper if wrapper < SESSION_TIMEOUT else None
+
+
+def check_timeout(
+    c, h: dict, call: check_runs.Invocation, event: str, fix: str
+) -> None:
+    name = os.path.basename(call.script)
+    if event == SESSION_EVENT and name == SESSION_HOOK:
+        return  # entry_problems checks the session timeout
+    limit = short_timeout(h, call.limit)
+    if limit is not None:
+        c.add(
+            "install",
+            "warn",
+            f"settings.json: the kit's {event} entry for {name} has timeout={limit:g}",
+            fix=fix,
+        )
+
+
 def entry_problems(h: dict) -> list[str]:
     """What in one session-check.py entry differs from what the kit wrote."""
     out = []
@@ -64,7 +88,10 @@ def entry_problems(h: dict) -> list[str]:
             (f"has the type {shown}" if shown else "has another type")
             + f", where the kit sets {SESSION_TYPE}"
         )
+    call = check_runs.invocation(h)
     limit = h.get("timeout")
+    if call and type(limit) in (float, int) and limit > 0:
+        limit = short_timeout(h, call.limit) or limit
     if "timeout" not in h:
         out.append(f"has no timeout, where the kit sets {SESSION_TIMEOUT} seconds")
     elif limit != SESSION_TIMEOUT or isinstance(limit, bool):

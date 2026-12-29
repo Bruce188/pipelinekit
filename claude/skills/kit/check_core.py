@@ -168,6 +168,8 @@ def check_settings(c: Check) -> None:
                         and call.runs
                         and os.path.realpath(call.script) in kit_paths
                     ):
+                        if check_wiring:
+                            check_wiring.check_timeout(c, h, call, where, REPAIR_FIX)
                         for switch in check_runs.switched_off(h):
                             feature = check_runs.SWITCHES[switch.partition("=")[0]][1]
                             bad_switch = f"{feature} is switched off ({switch})"

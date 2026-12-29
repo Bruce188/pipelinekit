@@ -381,3 +381,49 @@ def test_missing_type_does_not_count_as_another_run(kit):
 
     edit_json(kit, "settings.json", edit)
     assert "wired 2 times" not in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize(
+    "prefix,field,expected",
+    [
+        ("timeout .001", 15, "0.001"),
+        ("timeout -s KILL .02s", 15, "0.02"),
+        ("timeout 0 env timeout .001m", 15, "0.06"),
+        ("timeout .00001h timeout 5", 15, "0.036"),
+        ("timeout .000001d", 0.02, "0.02"),
+        ("timeout .000001d", 15, "0.0864"),
+        ("timeout .02 timeout .001", 0.01, "0.001"),
+        ("timeout 0.02", 15, "0.02"),
+        ("timeout 5", 15, None),
+        ("timeout 0", 15, None),
+        ("timeout -k .001 1m", 15, None),
+    ],
+)
+def test_wrapper_budget(kit, prefix, field, expected):
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks[hooks.index(h)] = dict(wrapped(h, prefix + " {}"), timeout=field)
+
+    edit_json(kit, "settings.json", edit)
+    path = kit["home"] / "settings.json"
+    before = path.read_bytes()
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    warnings = [s for s in out.splitlines() if "[warn]" in s and "timeout" in s]
+    if expected:
+        assert len(warnings) == 1 and f"timeout={expected}" in warnings[0], out
+    else:
+        assert not warnings and "Result: healthy" in out, out
+    assert path.read_bytes() == before
+
+
+def test_session_wrapper_budget(kit):
+    def change(h):
+        h.update(wrapped(h, "timeout .001 {}"))
+        h.pop("args", None)
+
+    change_session_entry(kit, change)
+    rc, out = check(kit, "--quick", "--json")
+    assert rc == 0 and "Traceback" not in out, out
+    assert "0.001" in str(json.loads(out)), out
