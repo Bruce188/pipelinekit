@@ -10,15 +10,13 @@ import os
 import re
 from collections.abc import Callable
 
-from shellrun import config_args, split_words
+from shellrun import config_args, resolve_path, split_words, with_args
 from shellwords import (
     CONFIG_READS,
     CONFIG_WRITES,
     UNCLOSED,
     ParseError,
-    joined,
     pipelines,
-    rejoin,
     runtime,
     skips_hooks,
 )
@@ -61,7 +59,10 @@ def split_git(
             i += 1
         if key in ("-c", "--config-env"):
             check_setting(key, val, cwd, ctx, defs)
+        elif key == "--git-dir":
+            ctx["git_dir"] = resolve_path(val, ctx)
         elif key == "-C" and val:
+            val = resolve_path(val, ctx)
             cwd = os.path.join(cwd, os.path.expanduser(val))
         i += 1
     sub = argv[i] if i < len(argv) else ""
@@ -134,7 +135,7 @@ def read_setting(
             "git.config-indirect",
         )
     if by_name:
-        value = variables.get(value, os.environ.get(value, ""))
+        value = variables.get(value, "$" + value)
     return key, value
 
 
@@ -214,9 +215,6 @@ def check_alias_options(value: str, Block: type) -> None:
         i += 1
 
 
-BUILTINS: set[str] = set()  # git's builtins, read once
-
-
 def check_alias(
     sub: str,
     args: list[str],
@@ -229,20 +227,35 @@ def check_alias(
     check_git: Callable,
 ) -> None:
     """A subcommand git does not have may be an alias: check what it runs."""
-    if not BUILTINS:
-        BUILTINS.update(run_git(cwd, "--list-cmds=builtins")[1].split())
-    if sub in BUILTINS:
+    cache = ctx["lookups"]
+    if "commands" not in cache:
+        cache["commands"] = set(
+            run_git(".", "--list-cmds=builtins,main,others")[1].split()
+        )
+    if sub in cache["commands"]:
         return
     value = defs.get(sub.lower())
     if value is None:
-        rc, out = run_git(cwd, "config", "--get", f"alias.{sub}")
-        if rc != 0:
+        directory = ctx.get("git_dir")
+        opts = ["--git-dir=" + directory] if directory else []
+        unknown = bool(re.search(r"[$`]", os.path.join(cwd, directory or "")))
+        if unknown:
+            cwd, opts = ".", ["config", "--global"]
+        else:
+            opts.append("config")
+        lookup = (cwd, *opts, "--get", f"alias.{sub}")
+        if lookup not in cache:
+            cache[lookup] = run_git(*lookup)
+        rc, out = cache[lookup]
+        if rc:
+            if unknown or rc != 1:
+                raise ParseError("cannot locate the repository for a git alias")
             return
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
-            walk(pipelines(text), cwd, ctx, text)
+            text = value.lstrip()[1:]
+            walk(with_args(text, [sub, *args], {}), cwd, ctx, text)
             return
         try:
             words = split_words(value)

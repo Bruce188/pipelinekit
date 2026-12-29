@@ -733,7 +733,8 @@ dw_commands() { # dw_commands <CLAUDE_HOME>
     cmd="${cmd//<page>/guide}"
     cmd="${cmd//\/path\/to\/repo/$DW}"
     rc=0
-    out="$(cd "$DW" && bash -c "$cmd" 2>&1)" || rc=$?
+    # bash 3.2 would run the ERR trap for this expected failure.
+    out="$(trap - ERR; cd "$DW" && bash -c "$cmd" 2>&1)" || rc=$?
     if [[ $rc -ne 0 ]] && ! { [[ $cmd == *"/render.py"* && $rc -eq 2 ]] && grep -qF 'pip install markdown' <<<"$out"; }; then
       echo "test_install: a docs-writer command failed in $h: $cmd" >&2
       echo "$out" >&2
