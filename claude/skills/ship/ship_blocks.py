@@ -79,7 +79,42 @@ def block_rows(lines):
         parse_blocks(lines, lazy_tags=True, lazy_indent=False),
         parse_blocks(lines, lazy_tags=False, lazy_indent=True),
     )
+    if any("]:" in line for line in lines):
+        # cmark keeps the definition in the paragraph until it closes.
+        # markdown-it starts a fresh block immediately after the definition.
+        readings += (
+            parse_blocks(lines, lazy_tags=True, lazy_indent=True, definitions=True),
+        )
+    disputed_fence = False
     for rows in zip(*readings, strict=True):
+        if len(readings) > 3 and bool(rows[-1][3]) != bool(rows[0][3]):
+            number, raw, label, reason, continues = rows[-1]
+            disputed_fence = reason == "code fence"
+            if reason == "link definition":
+                yield rows[-1]
+            else:
+                yield (
+                    number,
+                    raw,
+                    label,
+                    "ambiguous block after link definition",
+                    continues,
+                )
+            continue
+        # A dedented line can end the disputed list fence. Require a
+        # clear return to the outer margin before accepting its content.
+        if disputed_fence and rows[0][2]:
+            disputed_fence = False
+            number, raw, label, reason, continues = rows[0]
+            if raw.startswith((" ", "\t")) and not reason:
+                yield (
+                    number,
+                    raw,
+                    label,
+                    "ambiguous indentation after link definition",
+                    continues,
+                )
+                continue
         for row in rows:
             if row[3]:
                 yield row
@@ -88,12 +123,13 @@ def block_rows(lines):
             yield rows[0]
 
 
-def parse_blocks(lines, *, lazy_tags, lazy_indent):
+def parse_blocks(lines, *, lazy_tags, lazy_indent, definitions=False):
     """Match existing containers before opening new containers and leaves.
 
     Each list item requires a relative indentation. A quote (None) requires
     a fresh marker, except on lazy paragraph continuations.
     """
+    definition_end = 0
     containers = []
     end = uncertain = None
     block = ""
@@ -200,7 +236,13 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent):
                 indent = len(content) - len(label)
 
             continuing = paragraph
-            if indent >= 4:
+            if definitions and not paragraph and label.startswith("["):
+                definition_end = max(
+                    definition_end, reference_end(lines, number, label)
+                )
+            if number <= definition_end:
+                reason = "link definition"
+            elif indent >= 4:
                 reason = "indented code"
             elif HEADING.match(label) or THEMATIC.match(label):
                 reason = "heading or thematic break"
@@ -355,3 +397,28 @@ def paragraphs(body):
         group.append(row[:4])
     if group:
         yield group
+
+
+REFERENCE = re.compile(r"\[(?:\\.|[^\[\]\\]){1,999}\]:[ \t]*")
+
+
+def reference_end(lines, number, label):
+    """Last line of a reference definition, including an optional title."""
+    prefix = REFERENCE.match(label)
+    if not prefix:
+        return 0
+    rest = label[prefix.end() :]
+    if not rest and number < len(lines):
+        rest = lines[number].lstrip()
+        number += 1
+    end = destination(rest, 0)
+    if not end:
+        return 0
+    tail = rest[end:]
+    if tail and not tail[0].isspace():
+        return 0
+    if tail.strip():
+        return number if TITLE.fullmatch(tail.strip()) else 0
+    if number < len(lines) and TITLE.fullmatch(lines[number].strip()):
+        return number + 1
+    return number

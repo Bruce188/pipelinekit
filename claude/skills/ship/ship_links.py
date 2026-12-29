@@ -146,6 +146,12 @@ def partial_issues(body):
 
 
 def partial_problem(body):
+    for group in paragraphs(body or ""):
+        for number, raw, _, reason in group:
+            if reason.startswith("ambiguous") and (
+                PART.search(raw) or CLOSING.search(raw)
+            ):
+                return f"line {number} ({reason})"
     parts = partial_issues(body)
     if len(parts) > 1:
         return f"only one `Part of #N` issue is allowed, found {numbers(parts)}"
