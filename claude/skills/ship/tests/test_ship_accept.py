@@ -854,3 +854,16 @@ def test_list_fence_ends_before_partial(sb):
     )
     assert record_pass(sb).returncode == 0
     assert rounds(sb)[-1]["criteria"] == ["#1 one"]
+
+
+def test_attribute_cannot_narrow_acceptance(sb):
+    sb.state(
+        pr=sb.pr(
+            body='text <a title="Part of #1">x</a>\n\nCovers: one',
+            closingIssuesReferences=[],
+        ),
+        bodies={"1": "- [ ] one\n- [ ] two\n- [ ] three"},
+    )
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one", "#1 two", "#1 three"]
+    assert acceptance_gate(sb)["state"] == "pass"

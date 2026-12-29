@@ -81,13 +81,16 @@ def block_readings(body):
         parse_blocks(lines, lazy_tags=True, lazy_indent=False),
         parse_blocks(lines, lazy_tags=False, lazy_indent=True),
     )
+    references = set()
     if any("]:" in line for line in lines):
         # cmark keeps the definition in the paragraph until it closes.
         # markdown-it starts a fresh block immediately after the definition.
         readings += (
-            parse_blocks(lines, lazy_tags=True, lazy_indent=True, definitions=True),
+            parse_blocks(
+                lines, lazy_tags=True, lazy_indent=True, definitions=references
+            ),
         )
-    return [list(reading) for reading in readings]
+    return [list(reading) for reading in readings], references
 
 
 def block_rows(readings):
@@ -129,7 +132,7 @@ def block_rows(readings):
             yield rows[0]
 
 
-def parse_blocks(lines, *, lazy_tags, lazy_indent, definitions=False):
+def parse_blocks(lines, *, lazy_tags, lazy_indent, definitions=None):
     """Match existing containers before opening new containers and leaves.
 
     Each list item requires a relative indentation. A quote (None) requires
@@ -242,10 +245,14 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent, definitions=False):
                 indent = len(content) - len(label)
 
             continuing = paragraph
-            if definitions and not paragraph and label.startswith("["):
-                definition_end = max(
-                    definition_end, reference_end(lines, number, label)
-                )
+            if (
+                definitions is not None
+                and not paragraph
+                and indent < 4
+                and number > definition_end
+                and label.startswith("[")
+            ):
+                definition_end = reference_end(lines, number, label, definitions)
             if number <= definition_end:
                 reason = "link definition"
             elif indent >= 4:
@@ -339,17 +346,24 @@ def link_end(text, start):
     return None
 
 
-def inline_ranges(text):
-    """Yield disjoint hidden ranges and whether each is inline code."""
+def reference_key(label):
+    return " ".join(label.split()).casefold()
+
+
+def inline_ranges(text, references):
+    """Collect hidden ranges, folding nested markup into image descriptions."""
     runs = {}
     for run in TICKS.finditer(text):
         runs.setdefault(len(run[0]), []).append(run.start())
-    pos = brackets = 0
+    pos = 0
+    brackets = []
+    ranges = []
     while pos < len(text):
         if ESCAPE.match(text, pos):
             pos += 2
             continue
         end = None
+        start = pos
         char = text[pos]
         if char == "`":
             run = TICKS.match(text, pos)
@@ -362,26 +376,45 @@ def inline_ranges(text):
             end = offsets[index] + size
         elif char == "<" and (tag := INLINE_HTML.match(text, pos)):
             end = tag.end()
+        elif text.startswith("![", pos):
+            brackets.append((pos + 1, True))
+            pos += 2
+            continue
         elif char == "[":
-            brackets += 1
+            brackets.append((pos, False))
         elif char == "]" and brackets:
-            brackets -= 1
+            opening, image = brackets.pop()
             if text.startswith("(", pos + 1):
                 end = link_end(text, pos + 2)
+            if not end and references:
+                label = LINK_LABEL.match(text, pos + 1)
+                key = label[1] if label and label[1] else text[opening + 1 : pos]
+                if reference_key(key) in references:
+                    end = label.end() if label else pos + 1
+            if end:
+                start = opening - 1 if image else pos + 1
+                while ranges and ranges[-1][0] >= start:
+                    ranges.pop()
         if end:
-            yield pos, end, char == "`"
+            ranges.append((start, end))
             pos = end
         else:
             pos += 1
+    return ranges
 
 
-def inline_text(text, keep_inline):
+def inline_text(text, keep_inline, references):
     pieces = []
     last = 0
-    for start, end, code in inline_ranges(text):
+    for start, end in inline_ranges(text, references):
         pieces.append(text[last:start])
         if keep_inline:
-            pieces.append(text[start:end].replace("\n", " ") if code else " ")
+            # Checklist text is compared verbatim. Collapse multiline markup
+            # so its continuation cannot introduce a second checkbox.
+            fragment = text[start:end]
+            pieces.append(
+                " " if fragment.startswith("<!--") else fragment.replace("\n", " ")
+            )
         else:
             # Preserve offsets and prevent a match from joining across markup.
             pieces.append(re.sub("[^\n]", "\x00", text[start:end]))
@@ -399,24 +432,36 @@ def paragraphs(reading):
 
 
 def checklist_prose(body):
-    readings = block_readings(body)
+    readings, references = block_readings(body)
     rows = list(block_rows(readings))
     return "\n".join(
-        inline_text("\n".join(row[1] for row in rows[start:end]), True)
+        inline_text("\n".join(row[1] for row in rows[start:end]), True, references)
         for start, end in paragraphs(rows)
         if rows[start][3] in ("", "quote")
     )
 
 
-REFERENCE = re.compile(r"\[(?:\\.|[^\[\]\\]){1,999}\]:[ \t]*")
+LINK_LABEL = re.compile(r"\[((?:\\.|[^\[\]\\]){0,999})\]")
 
 
-def reference_end(lines, number, label):
+def reference_end(lines, number, label, references):
     """Last line of a reference definition, including an optional title."""
-    prefix = REFERENCE.match(label)
-    if not prefix:
+    while "]" not in label and len(label) <= 1000 and number < len(lines):
+        if not lines[number].strip():
+            return 0
+        label += "\n" + lines[number]
+        number += 1
+    prefix = LINK_LABEL.match(label)
+    if not prefix or not prefix[1].strip() or not label.startswith(":", prefix.end()):
         return 0
-    rest = label[prefix.end() :]
+    rest = label[prefix.end() + 1 :].lstrip(" \t")
+    end = definition_end(lines, number, rest)
+    if end:
+        references.add(reference_key(prefix[1]))
+    return end
+
+
+def definition_end(lines, number, rest):
     if not rest and number < len(lines):
         rest = lines[number].lstrip()
         number += 1
@@ -451,7 +496,7 @@ def reference_end(lines, number, label):
 
 def visible_lines(body):
     """Keep the original declaration text and an offset-aligned visibility mask."""
-    readings = block_readings(body)
+    readings, references = block_readings(body)
     rows = list(block_rows(readings))
     shown = [row[1] for row in rows]
     # Scan each distinct paragraph once. Mask the union of hidden ranges
@@ -459,7 +504,7 @@ def visible_lines(body):
     ranges = dict.fromkeys(span for reading in readings for span in paragraphs(reading))
     for start, end in ranges:
         source = "\n".join(row[1] for row in rows[start:end])
-        masked = inline_text(source, False)
+        masked = inline_text(source, False, references)
         if source == masked:
             continue
         for index, line in enumerate(masked.split("\n"), start):

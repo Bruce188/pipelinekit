@@ -81,3 +81,28 @@ def test_final_look(doc):
     for term in ("unticked", "judge record", "release title", "needs-owner"):
         assert term in sentence
     assert "Only changes after" in text
+
+
+def test_exact_checklist_markdown():
+    from ship_checks import checklist_items
+
+    assert checklist_items("- [ ] [one](target)") == [("[one](target)", True)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "![Part of #1](image.png)",
+        "![Part of #1][image]\n\n[image]: url",
+        "[link][Part of #1]\n\n[Part of #1]: b",
+        "[a\nPart of #1]: b",
+    ],
+)
+def test_hidden_labels(body):
+    assert not partial_issues(body)
+
+
+def test_visible_labels():
+    assert partial_issues("[Part of #1](url)") == [1]
+    assert partial_issues("[text][Part of #1]") == [1]
+    assert partial_issues(r"\![Part of #1](url)") == [1]

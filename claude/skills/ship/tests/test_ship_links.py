@@ -890,3 +890,13 @@ def test_keywords_share_container_boundaries():
     body = "- ```sh\n  Closes #2\n\nCloses #1\n\n> Part of #3\n\n    Closes #4"
     assert ship_links.closed_by(body) == {1}
     assert ship_links.partial_issues(body) == []
+
+
+def test_merge_ignores_image_attribute(sb):
+    merged(
+        sb,
+        {"body": 'text <img alt="Closes #4">'},
+        base="release/1",
+        release_prs=[release(body="")],
+    )
+    assert sb.edits() == [{"number": "12", "body": "Closes #1\n"}]
