@@ -4,7 +4,8 @@
 Formats ts/tsx/js/jsx/json/yaml files with node_modules/.bin/prettier from
 the nearest folder upward that holds a package.json. Files under
 node_modules, .git, dist or build are left alone, and so is a project without
-its own prettier. A prettier that runs longer than 5 s is stopped.
+its own prettier. A prettier that another user could have put there is not run.
+One that runs longer than 5 s is stopped, with one event in the kit's log.
 
 Formatting never blocks an edit: the hook prints nothing and always exits 0.
 Python and .NET are left to their own tooling (ruff/black and dotnet format
@@ -17,6 +18,7 @@ import contextlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 
@@ -25,12 +27,8 @@ SKIPPED = {b"node_modules", b".git", b"dist", b"build"}
 LIMIT = 5  # seconds
 
 
-def edited_file(raw: bytes) -> bytes | None:
+def edited_file(event: object) -> bytes | None:
     """The edited file's path when the hook should format it, else None."""
-    try:
-        event = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
-        return None
     given = event.get("tool_input") if isinstance(event, dict) else None
     path = given.get("file_path") if isinstance(given, dict) else None
     if not isinstance(path, str) or not path.endswith(EXTENSIONS):
@@ -44,26 +42,45 @@ def edited_file(raw: bytes) -> bytes | None:
     return path if os.path.isfile(path) else None
 
 
+def safe(path: bytes) -> bool:
+    """Whether only this user and root can have put `path` there."""
+    st = os.stat(path)
+    shared = stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IWOTH
+    return st.st_uid in (0, os.geteuid()) and not shared
+
+
 def prettier_for(path: bytes) -> bytes | None:
-    """node_modules/.bin/prettier beside the nearest package.json upward."""
+    """node_modules/.bin/prettier beside the nearest package.json upward,
+    unless another user could have put it there, as below /tmp."""
     folder = os.path.dirname(os.path.abspath(path))
     while not os.path.isfile(os.path.join(folder, b"package.json")):
         parent = os.path.dirname(folder)
         if parent == folder:
             return None
         folder = parent
-    prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
-    if os.path.isfile(prettier) and os.access(prettier, os.X_OK):
-        return prettier
-    return None
+    modules = os.path.join(folder, b"node_modules")
+    programs = os.path.join(modules, b".bin")
+    prettier = os.path.join(programs, b"prettier")
+    if not (os.path.isfile(prettier) and os.access(prettier, os.X_OK)):
+        return None
+    return prettier if all(map(safe, (folder, modules, programs, prettier))) else None
 
 
 def stop(signum: int, frame: object) -> None:
     raise SystemExit(0)  # runs main's cleanup, which stops prettier
 
 
+def log_timeout(event: dict) -> None:
+    sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+    import kitlog
+
+    reason = f"prettier was stopped after {LIMIT} s; the file stays as written"
+    kitlog.log("post-edit-format", "warn", "format.timeout", reason, event)
+
+
 def main() -> None:
-    path = edited_file(sys.stdin.buffer.read())
+    event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    path = edited_file(event)
     prettier = path and prettier_for(path)
     if not prettier:
         return
@@ -84,17 +101,20 @@ def main() -> None:
         start_new_session=True,
         preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, signals),
     )
+    late = False
     try:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
         proc.wait(timeout=LIMIT)
     except subprocess.TimeoutExpired:
-        pass
+        late = True
     finally:
         signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+    if late:
+        log_timeout(event)
 
 
 if __name__ == "__main__":

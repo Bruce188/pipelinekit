@@ -280,9 +280,8 @@ REFUSED = 3
 
 
 def staged_paths() -> list[str]:
-    """Paths the commit adds or changes; deletions are left out. git hands the
-    hook the index the commit is made from (GIT_INDEX_FILE), so `commit -a`
-    and `commit <paths>` are covered."""
+    """Paths the commit adds or changes. GIT_INDEX_FILE names the index it is
+    made from, also for `commit -a` and `commit <paths>`."""
     p = subprocess.run(
         ["git", "diff", "--cached", "--raw", "-z", "--no-renames"]
         + ["--diff-filter=d", "--ignore-submodules=none"],
@@ -299,8 +298,7 @@ def staged_paths() -> list[str]:
 
 
 def pre_commit(hook: str = "pre-commit") -> int:
-    """Check the commit or clean merge index. Exit 3 refuses the commit,
-    0 allows it, and other exits let it through with a warning."""
+    """Exit 3 refuses the commit or merge, 0 allows it, others only warn."""
     with contextlib.suppress(AttributeError):  # None: no stream
         sys.stderr.reconfigure(errors="backslashreplace")
     merge = hook == "pre-merge-commit"
@@ -316,9 +314,13 @@ def pre_commit(hook: str = "pre-commit") -> int:
         say(f"{hook}: {str(exc).removesuffix(DENY)}")
         return 2
     except Exception as exc:
-        name = type(exc).__name__
-        say(f"{hook}: never-stage check failed ({name})")
+        say(f"{hook}: never-stage check failed ({type(exc).__name__})")
         return 2
+    with contextlib.suppress(BaseException):
+        if hits:
+            import mergecheck
+
+            hits = mergecheck.beyond_base(hits, hook)
     if not hits:
         return 0
     done = "merge not recorded, it brings in" if merge else "commit refused, staged"
@@ -329,7 +331,10 @@ def pre_commit(hook: str = "pre-commit") -> int:
     top = ":/" if os.environ.get("GIT_PREFIX") and not merge else ""
     what = " ".join(as_word(top + p) for p in paths) if len(paths) <= 3 else "<path>..."
     left = "the merge is left unfinished" if merge else "the files stay on disk"
-    say(f"These must not be committed; {left}. [pre-commit.never-stage]")
+    say(
+        f"These must not be committed; {left}. Tracked on purpose? "
+        "Put !<path> last in that list. [pre-commit.never-stage]"
+    )
     step = (
         f"git merge --abort, take {what} out of the branch you merge, then merge again."
         if merge

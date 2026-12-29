@@ -49,6 +49,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] event log: 8 refusals recorded",
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
+        "[pass] hook helper: mergecheck.py",
         "[pass] hook helper: shellwords.py",
         "[pass] hook helper: shellrun.py",
         "[pass] hook helper: gitconfigguard.py",

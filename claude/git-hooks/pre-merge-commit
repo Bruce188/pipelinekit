@@ -9,12 +9,16 @@
 # all of it, as `git commit --no-verify` skips pre-commit.
 #   - Never-stage list (../config/never-stage.txt, matched by
 #     ../hooks/bash-guard.py): a merge that brings in a listed path is refused
-#     and left unfinished. A check that fails warns and lets the merge through.
+#     and left unfinished, unless the path comes unchanged from a base branch
+#     on origin, which only warns. A check that fails warns and lets the merge
+#     through.
 #   - Secret scan: the same as pre-commit's, of what the merge changes against
-#     HEAD and of incoming commits on no remote, using HEAD's rules unless
-#     unchanged from an origin base. Same rule ids. gitleaks missing: warn and
-#     allow. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through a finding or a
-#     failed scan (humans only); it is logged only when it does.
+#     HEAD and of incoming commits on no remote, with what their merge commits
+#     change, using HEAD's rules unless unchanged from an origin base. Same
+#     rule ids. gitleaks missing: warn and allow. PIPELINEKIT_ALLOW_SECRET=1
+#     lets one merge through a finding or a failed scan (humans only); it is
+#     logged only when it does.
+#     A scan that cannot be prepared refuses too.
 #     A refused merge is left unfinished, like one with a conflict.
 #   - File size limit (../hooks/filesize.py): refuse a new hand-written file
 #     over 1,500 lines or 50,000 bytes or a change that takes one past that.
@@ -28,12 +32,12 @@
 set -u
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
-  python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-merge-commit "$@" </dev/null >/dev/null 2>&1 || true
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-merge-commit "$@" </dev/null >/dev/null 2>&1 || true
 }
 
 never_stage() {
   local rc=0
-  python3 "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-merge-commit || rc=$?
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-merge-commit || rc=$?
   case ${rc} in
     0) return 0 ;;
     3) return 1 ;;
@@ -45,7 +49,7 @@ never_stage() {
 
 size_check() {
   local rc=0
-  python3 "$(dirname "$(realpath "$0")")/../hooks/filesize.py" pre-merge-commit || rc=$?
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/filesize.py" pre-merge-commit || rc=$?
   case ${rc} in
     0) return 0 ;;
     3) return 1 ;;

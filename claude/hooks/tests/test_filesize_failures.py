@@ -124,7 +124,7 @@ def test_a_failing_check_lets_the_commit_through_and_is_logged(tmp_path, hook):
     shutil.copytree(GIT_HOOKS, kit / "git-hooks")
     (kit / "hooks").mkdir()
     names = ("kitlog.py", "bash-guard.py", "shellwords.py", "shellrun.py")
-    for name in (*names, "gitconfigguard.py"):
+    for name in (*names, "gitconfigguard.py", "mergecheck.py"):
         shutil.copy(HOOKS / name, kit / "hooks" / name)
     copy_never_stage(kit)
     (kit / "hooks" / "filesize.py").write_text("raise SystemExit(5)\n")

@@ -7,8 +7,12 @@
 #     ../hooks/bash-guard.py): a commit that adds or changes a listed path is
 #     refused, however it was staged. A check that fails warns and lets the
 #     commit through.
-#   - With MERGE_HEAD, also scan incoming commits on no remote. Use HEAD's
-#     scan rules unless the merged file matches an origin base.
+#     In a merge, one that comes unchanged from a base branch on origin only
+#     warns.
+#   - With MERGE_HEAD, also scan incoming commits on no remote, with what their
+#     merge commits change. Use HEAD's scan rules unless the merged file
+#     matches an origin base (../hooks/mergecheck.py). A scan that cannot be
+#     prepared refuses, as one that fails does.
 #   - gitleaks missing: warn and allow.
 #   - PIPELINEKIT_ALLOW_SECRET=1: let one commit through a finding or a failed
 #     scan (humans only; the Claude bash-guard hook refuses that assignment).
@@ -66,8 +70,15 @@ committed() {
   [ "${sha}" = "${actual}" ]
 }
 
-# A merge never runs a .githooks hook it brings in: pre-merge-commit checks the
-# link and the file that would run. The person's own .git/hooks run as they are.
+# A merge is being recorded: `git merge` names what it merges in GITHEAD_<oid>,
+# and MERGE_HEAD is there once it is left to `git commit`.
+merging() {
+  [ -n "${!GITHEAD_*}" ] || [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]
+}
+
+# A merge never runs a .githooks hook it brings in: pre-merge-commit, and
+# pre-commit and commit-msg while a merge is recorded, check the link and the
+# file that would run. The person's own .git/hooks run as they are.
 chain() {
   local name top dir self h
   name=$1
@@ -77,7 +88,7 @@ chain() {
   self=$(realpath "$0")
   for h in "$(git rev-parse --git-common-dir)/hooks/${name}" "${dir}/${name}"; do
     [ -x "${h}" ] && [ ! "${h}" -ef "${self}" ] || continue
-    if [ "${name}" = pre-merge-commit ] && [ "${h}" = "${dir}/${name}" ]; then
+    if [ "${h}" = "${dir}/${name}" ] && { [ "${name}" = pre-merge-commit ] || merging; }; then
       if ! committed "${h}"; then
         if [ -L "${h}" ] || [ -L "${dir}" ]; then
           echo "${name}: warning: .githooks/${name} is not run: check that the link stays inside the repository. Commit the link and its executable target, or restore both from HEAD." >&2
@@ -91,20 +102,31 @@ chain() {
   done
 }
 
+# plain_scan <hook> <gitleaks command> <what to scan> <option...>
 # Keep inherited command-line settings, including git -c (which wins over
 # GIT_CONFIG_COUNT). Scope the overrides to the scanner and its git child.
 plain_scan() (
+  local hook=$1
+  shift
   unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF
   export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+${GIT_CONFIG_PARAMETERS} }'color.ui=never' 'color.diff=never' 'diff.noprefix=false' 'diff.mnemonicPrefix=false' 'diff.srcPrefix=a/' 'diff.dstPrefix=b/' 'core.bigFileThreshold=512m' 'core.attributesFile=/dev/null'"
   # Git 2.43+ can read attributes from the empty tree instead of the worktree.
-  GIT_ATTR_SOURCE=$(git hash-object -t tree --stdin </dev/null) || return 1
+  GIT_ATTR_SOURCE=$(git hash-object -t tree --stdin </dev/null) || return 4
   export GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1
+  if [ "$2" = --staged ]; then
+    # An older git still reads the worktree's: name what they hide.
+    python3 -I "$(dirname "$(realpath "$0")")/../hooks/mergecheck.py" hidden "${hook}" ||
+      echo "${hook}: warning: cannot tell whether git attributes hide staged files from the secret scan" >&2
+  fi
   gitleaks "$@"
 )
 
 # Git supplies GITHEAD_<oid> for each merge parent before writing MERGE_HEAD.
+# Returns 0 for a clean scan, 3 for a finding in the staged changes only, 5 for
+# one in the incoming history, 4 when the scan could not be prepared, and what
+# gitleaks returned when it failed.
 merge_changes() (
-  local hook=$1 sub=$2 history=git tmp name oid first
+  local hook=$1 sub=$2 history=git tmp name oid first rc=0 resolved='' unseen=--merges why='needs Git 2.36'
   local heads=()
   if [ "${hook}" = pre-merge-commit ]; then
     for name in "${!GITHEAD_@}"; do
@@ -124,60 +146,47 @@ merge_changes() (
     heads=()
     first=
   fi
-  tmp=$(mktemp -d) || return 1
-  tmp=$(realpath "${tmp}") || return 1
+  tmp=$(mktemp -d) || return 4
+  tmp=$(realpath "${tmp}") || return 4
   trap 'rm -rf "$tmp"' EXIT
   # gitleaks also loads .gitleaksignore from its source directory. Run it
   # outside the merge, pointing git at the original worktree and index.
-  GIT_DIR=$(git rev-parse --absolute-git-dir) || return 1
-  GIT_WORK_TREE=$(git rev-parse --show-toplevel) || return 1
-  GIT_INDEX_FILE=$(git rev-parse --path-format=absolute --git-path index) || return 1
+  GIT_DIR=$(git rev-parse --absolute-git-dir) || return 4
+  GIT_WORK_TREE=$(git rev-parse --show-toplevel) || return 4
+  GIT_INDEX_FILE=$(git rev-parse --path-format=absolute --git-path index) || return 4
   export GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
   case ${GITLEAKS_CONFIG:-} in
     ""|/*) ;;
     *) export GITLEAKS_CONFIG="${PWD}/${GITLEAKS_CONFIG}" ;;
   esac
-  if git rev-parse --verify -q HEAD >/dev/null; then
-    for name in .gitleaks.toml .gitleaksignore; do
-      if [ "${name}" = .gitleaks.toml ] && [ -n "${GITLEAKS_CONFIG:-}" ]; then continue; fi
-      oid=$(git ls-tree HEAD -- "${name}") || return 1
-      if [[ ${oid} = 100* ]]; then
-        git cat-file blob "HEAD:${name}" > "${tmp}/${name}" || return 1
-      fi
-    done
+  # HEAD's scan rules, or those an origin base brings in unchanged.
+  if [ -n "${GITLEAKS_CONFIG:-}$(git ls-files -- .gitleaks.toml .gitleaksignore)" ] ||
+    [ -n "$(git ls-tree HEAD -- .gitleaks.toml .gitleaksignore 2>/dev/null)" ]; then
+    python3 -I "$(dirname "$(realpath "$0")")/../hooks/mergecheck.py" rules "${hook}" "${tmp}" ${heads[@]+"${heads[@]}"} || return 4
   fi
-  # Only an unchanged regular blob from an origin base can replace HEAD's.
-  if [ -n "$(git ls-files -- .gitleaks.toml .gitleaksignore)" ]; then
-    python3 -IB - "$(dirname "$(realpath "$0")")/../hooks" "${tmp}" ${heads[@]+"${heads[@]}"} <<'PYTHON' || return 1
-import os
-import sys
-from pathlib import Path
-
-sys.path.insert(0, sys.argv[1])
-import filesize as fs
-
-folder, *heads = sys.argv[2:]
-names = [".gitleaksignore"]
-if not os.environ.get("GITLEAKS_CONFIG"):
-    names.append(".gitleaks.toml")
-files = {}
-for entry in fs.git("ls-files", "-s", "--", *names).decode().splitlines():
-    mode, blob, _, name = entry.split(maxsplit=3)
-    if name in names and mode in fs.REGULAR:
-        files[name] = blob
-parents = {h: fs.parent_blobs(h, names) for h in heads}
-for name in fs.from_base(files, parents):
-    Path(folder, name).write_bytes(fs.git("cat-file", "blob", files[name]))
-PYTHON
-  fi
-  cd "${tmp}" || return 1
+  cd "${tmp}" || return 4
   set -- --redact --no-banner --exit-code 3 -v --log-level warn
   if ! git diff --cached --quiet; then
-    plain_scan "${sub}" --staged "$@" || return $?
+    plain_scan "${hook}" "${sub}" --staged "$@" || rc=$?
+    [ "${rc}" = 0 ] || [ "${rc}" = 3 ] || return "${rc}"
   fi
-  [ -n "${first}" ] || return 0
+  [ -n "${first}" ] || return "${rc}"
+  # `git log -p` shows nothing for a merge commit: ask for what its
+  # resolution changed. An octopus merge has no such diff.
+  if git log -0 --remerge-diff "${first}" >/dev/null 2>&1; then
+    resolved='--remerge-diff ' unseen=--min-parents=3 why='three or more parents'
+  fi
+  first=$(git rev-list -1 "${unseen}" "${heads[@]}" --not HEAD --remotes --) || return 4
+  if [ -n "${first}" ]; then
+    echo "${hook}: warning: what incoming merge commits change themselves is NOT scanned for secrets (${why}): ${first} is one" >&2
+  fi
   [ "${sub}" = protect ] && history=detect
-  plain_scan "${history}" --log-opts="${heads[*]} --not HEAD --remotes" "$@"
+  plain_scan "${hook}" "${history}" --log-opts="${resolved}${heads[*]} --not HEAD --remotes" "$@" || {
+    first=$?
+    [ "${first}" = 3 ] && return 5
+    return "${first}"
+  }
+  return "${rc}"
 )
 
 merge_scan() {
@@ -193,38 +202,51 @@ merge_scan() {
   fi
   merge_changes "${hook}" "${sub}" >&2 || rc=$?
   [ "${rc}" = 0 ] && return 0
+  local failed="gitleaks ${sub} failed (exit ${rc})" id=pre-commit.gitleaks-failed
+  local fix="fix gitleaks (gitleaks version shows whether it runs)" file='<file>' drops=''
+  if [ "${rc}" = 4 ]; then
+    failed="the secret scan could not be prepared (temp folder, git or python3)" id=pre-commit.scan-not-prepared
+    fix="fix what is named above, or check the free space in the temp folder and run /kit"
+  fi
+  # gitleaks prints paths from the top; git ran in a subfolder.
+  [ -n "${GIT_PREFIX:-}" ] && file=':/<file>'
+  [ "${hook}" = pre-commit ] && drops=' (it drops your conflict resolution)'
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
-    if [ "${rc}" = 3 ]; then
+    if [ "${rc}" = 3 ] || [ "${rc}" = 5 ]; then
       echo "${hook}: PIPELINEKIT_ALLOW_SECRET=1 lets this merge through with the secret(s) gitleaks found above." >&2
       kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a merge through a secret finding"
     else
-      echo "${hook}: gitleaks ${sub} failed (exit ${rc}); PIPELINEKIT_ALLOW_SECRET=1 lets this merge through unscanned." >&2
-      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a merge through a failed secret scan (exit ${rc})"
+      echo "${hook}: ${failed}; PIPELINEKIT_ALLOW_SECRET=1 lets this merge through unscanned." >&2
+      kitlog override pre-commit.allow-secret "PIPELINEKIT_ALLOW_SECRET=1 let a merge through unscanned: ${failed}"
     fi
     return 0
   fi
   case ${rc} in
-    3) echo "${hook}: gitleaks found secret(s) in the changes this merge brings in (values redacted above); the merge is not recorded. PIPELINEKIT_ALLOW_SECRET=1 overrides one merge. [pre-commit.secret]" >&2
-       echo "Next: git merge --abort, remove the secret from the branch's history, then merge again." >&2
+    3|5) echo "${hook}: gitleaks found secret(s) in the changes this merge brings in (values redacted above); the merge is not recorded. PIPELINEKIT_ALLOW_SECRET=1 overrides one merge. [pre-commit.secret]" >&2
+       if [ "${rc}" = 3 ]; then
+         echo "Next: take the secret out of each file gitleaks names above, git add ${file}, then git commit to conclude the merge." >&2
+       else
+         echo "Next: git merge --abort${drops}, remove the secret from the branch's history, then merge again." >&2
+       fi
        kitlog block pre-commit.secret "gitleaks found secrets in the merged changes" ;;
-    *) echo "${hook}: gitleaks ${sub} failed (exit ${rc}); merge not recorded. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through unscanned. [pre-commit.gitleaks-failed]" >&2
-       echo "Next: git merge --abort, fix gitleaks, then merge again." >&2
-       kitlog error pre-commit.gitleaks-failed "gitleaks ${sub} failed (exit ${rc})" ;;
+    *) echo "${hook}: ${failed}; merge not recorded. PIPELINEKIT_ALLOW_SECRET=1 lets one merge through unscanned. [${id}]" >&2
+       echo "Next: ${fix}, then git commit to conclude the merge." >&2
+       kitlog error "${id}" "${failed}" ;;
   esac
   return 1
 }
 
-# pre-merge-commit sources just the shared checks above.
+# pre-merge-commit and commit-msg source just the shared checks above.
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 kitlog() { # kitlog <kind> <rule> <reason>: one line in the kit's event log; never fails
-  python3 "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-commit "$@" </dev/null >/dev/null 2>&1 || true
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/kitlog.py" pre-commit "$@" </dev/null >/dev/null 2>&1 || true
 }
 
 never_stage() {
   local rc=0
-  python3 "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-commit || rc=$?
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/bash-guard.py" pre-commit || rc=$?
   case ${rc} in
     0) return 0 ;;
     3) return 1 ;;
@@ -249,7 +271,7 @@ scan() {
   if [ -n "${ver}" ] && [ "${ver%%.*}" -eq 8 ] && [ "${ver#*.}" -lt 19 ]; then
     sub=protect
   fi
-  plain_scan "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
+  plain_scan pre-commit "${sub}" --staged --redact --no-banner --exit-code 3 -v >&2 || rc=$?
   [ "${rc}" = 0 ] && return 0
   if [ "${PIPELINEKIT_ALLOW_SECRET:-}" = 1 ]; then
     # The override is used, and logged, only when the scan would refuse.
@@ -278,7 +300,7 @@ scan() {
 
 size_check() {
   local rc=0
-  python3 "$(dirname "$(realpath "$0")")/../hooks/filesize.py" pre-commit || rc=$?
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/filesize.py" pre-commit || rc=$?
   case ${rc} in
     0) return 0 ;;
     3) return 1 ;;
