@@ -71,3 +71,13 @@ def test_counted_id_matches_reworded_report(sb, early):
     assert st["rounds"][0]["serious"] == ["general:B2"]
     assert st["rounds"][1]["items"]["closed"] == 0
     assert st["refused"][0]["items"][0]["key"] == "general:B2"
+
+
+def test_still_open_is_not_a_default(sb):
+    sb.start_build()
+    questions = sb.loopdir() / "questions.md"
+    questions.write_text("Q: Mode?\nA: default: still open, because nobody replied\n")
+    run = sb.run("brief")
+    assert run.code == 3 and "questions.md line 2" in run.out
+    questions.write_text("Q: Mode?\nA: default: open, because anyone can join\n")
+    assert sb.run("brief").code == 0

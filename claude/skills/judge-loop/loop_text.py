@@ -478,6 +478,7 @@ PENDING_ANSWER = re.compile(
     re.I,
 )
 UNDECIDED = {
+    "still open",
     "none yet",
     "not yet",
     "not decided",
