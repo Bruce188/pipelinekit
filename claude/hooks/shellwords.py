@@ -152,6 +152,7 @@ def word_of(w: str) -> str:
     word = Glob(w) if GLOBBED.search(w) else w.translate(UNMASK)
     if DYN in w:
         word = word if isinstance(word, Glob) else Expands(word)
+        word.raw = w
         word.at = len(w[: w.index(DYN)].translate(UNMASK))
     return word
 
@@ -369,7 +370,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             # Offsets and subscripts may contain blanks and shell operators.
             if not start:
                 subs += prepare(cmd[i + 2 : end], here=True)[1]
-            out.append(DYN + masked(cmd[i : end + 1]))
+            out.append(DYN + (MASK["$"] if dq else "$") + masked(cmd[i + 1 : end + 1]))
             i = end + 1
         elif (
             not dq

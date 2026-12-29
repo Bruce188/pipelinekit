@@ -76,6 +76,7 @@ def wrap(context, line):
 
 
 def examples():
+    yield from SPLIT_CALLS
     yield from ALIAS_CALLS
     yield from CONFIG_CALLS
     yield from override_examples()
@@ -135,6 +136,8 @@ def test_bash(tmp_path, verdict):
     git.chmod(0o755)
     expected = [b"\0".join(c.encode().split()[1:]) + b"\0" for c in COMMANDS]
 
+    for message in (b"-m\0bad", b"-mbad", b"--message=bad"):
+        expected.append(b"commit\0" + message + b"\0--no-verify\0")
     expected.append(b"override\0")
     expected.append(b"config\0commit\0-m\0x\0")
 
@@ -354,4 +357,21 @@ def test_override_calls(verdict):
         "grep -rn ALLOW_MAIN_PUSH docs",
         "git commit -m ALLOW_MAIN_PUSH",
     ):
+        assert verdict(line) == "allow", line
+
+
+SPLIT_CALLS = [
+    f"M='bad{sep}--no-verify'; git commit {opt}{ref}"
+    for sep in (" ", "\t", "\n")
+    for opt in ("-m ", "--message=", "-m")
+    for ref in ("$M", "${M}")
+]
+
+
+def test_split_calls(verdict, tmp_path):
+    for line in SPLIT_CALLS:
+        assert verdict(line) == "git.no-verify", line
+    (tmp_path / "--no-verify").touch()
+    assert verdict("M='bad --no-*'; git commit -m $M") == "git.no-verify"
+    for line in ("git commit -m $M", """M='fix: a thing'; git commit -m "$M" """):
         assert verdict(line) == "allow", line

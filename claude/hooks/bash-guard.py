@@ -84,6 +84,7 @@ from shellrun import (  # noqa: E402
     config_call,
     dynamic_setter,
     functions,
+    git_fields,
     inner_command,
     keyword_mode,
     names_changed,
@@ -536,6 +537,7 @@ def check_git(
     ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
     defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = split_git(argv, cwd, ctx, defs)
+    args = git_fields(args, ctx["vars"], cwd)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
     if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):

@@ -1088,3 +1088,26 @@ def dynamic_setter(names: list[str], gitrun: bool, ctx: dict) -> bool:
     return any(re.search(r"[$`{]", n) for n in names) and (
         gitrun or "ALLOW_" in ctx["line"] or "PIPELINEKIT_" in ctx["line"]
     )
+
+
+def git_fields(args: list[str], values: dict[str, str], cwd: str) -> list[str]:
+    """Split unquoted variable values before expanding their wildcards.
+    A quoted dollar is masked, so only bare references match."""
+    if not values:
+        return args
+    from shellwords import DYN, MASK, word_of
+
+    def replace(m: re.Match[str]) -> str:
+        value = values.get(m[1] or m[2], "")
+        return value if re.search(r"[ \t\n*?\[]", value) else m[0]
+
+    ref = DYN + r"\$(?:(\w+)|" + MASK["{"] + r"(\w+)" + MASK["}"] + ")"
+    out = []
+    for arg in args:
+        raw = getattr(arg, "raw", "")
+        if DYN + "$" in raw and (text := re.sub(ref, replace, raw)) != raw:
+            fields = [word_of(w) for w in re.split(r"[ \t\n]+", text) if w]
+            out.extend(expand(fields, cwd))
+        else:
+            out.append(arg)
+    return out
