@@ -404,3 +404,14 @@ def test_random_default_words():
         assert loop.question_entries(text)[0]["no_choice"] == 2, text
         choice = rng.choice(real)
         assert loop.defaults_of(f"{prefix} {choice}, because cheap"), prefix
+
+
+def test_literal_default_text():
+    rng = random.Random(1508)
+    for _ in range(100):
+        name = rng.choice(["String", "int", "List<T>", "main"])
+        choice = rng.choice([f"List<{name}>", f"src/<{name}>/file", f"`<{name}>`/path"])
+        answer = f"{choice}, because cheap"
+        assert loop.defaults_of(f"Q: Which?\nA: default: {answer}") == [
+            f"Which? {answer}"
+        ]

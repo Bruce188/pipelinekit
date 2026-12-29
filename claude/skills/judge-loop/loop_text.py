@@ -547,14 +547,15 @@ def normalized_answer(value):
 
 def question_answer(value):
     """Return whether this is a default, whether it answers, and what to list."""
-    value = TAG.sub("", value)
+    # Mask tags for separator offsets only. Slice the original for display.
+    masked = TAG.sub(lambda m: " " * len(m[0]), value)
     # Ignore punctuation before the first word, including leading colons.
-    start = re.search(r"\S", word_line(value))
+    start = re.search(r"\S", word_line(masked))
     at = next(
         (
             i
             for i in range(start.start() if start else 0, len(value))
-            if is_colon(value[i])
+            if is_colon(masked[i])
         ),
         len(value),
     )
