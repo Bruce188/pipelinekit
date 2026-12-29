@@ -288,3 +288,46 @@ def test_temporary_merge_failure(st, capsys, monkeypatch, conflict):
         check_stop(rc, out, 1)
         assert HARD[2] in out and "Check that, then run" in out
         assert "Resolve it by hand" not in out
+
+
+@pytest.mark.parametrize(
+    "case", ["moved", "unchanged", "merged", "unreadable", "remote"]
+)
+def test_failed_update_ref(st, capsys, monkeypatch, case):
+    st.fix_on_main()
+    if case == "remote":
+        git(st.work, "branch", "-D", "feat/b")
+    before = st.pushed()
+    ref = "refs/heads/feat/b"
+    run = ship_stack_read.run
+    failed = False
+    read_failed = False
+
+    def inject(cmd, **kwargs):
+        nonlocal failed, read_failed
+        if cmd[:2] == ["git", "update-ref"] and ref in cmd:
+            if case == "moved":
+                git(st.work, "update-ref", ref, st.sha("feat/c"))
+            elif case == "merged":
+                assert run(cmd, **kwargs)[0] == 0
+            failed = True
+            return HARD
+        if failed and case == "unreadable" and not read_failed and reads(ref)(cmd[1:]):
+            read_failed = True
+            return HANG
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(ship_stack_read, "run", inject)
+    rc, out = update(capsys, "feat/c", "--push")
+    check_stop(rc, out, 2)
+    assert failed and HARD[2] in out
+    assert st.pushed() == {**before, "feat/a": st.sha("feat/a")}
+    assert ("branch moved during the merge" in out) == (case == "moved")
+    if case in ("unchanged", "remote"):
+        assert f"git could not update feat/b, it was left as it was: {HARD[2]}" in out
+    elif case == "merged":
+        assert "git reported a failure although feat/b is at the merge" in out
+        assert "left as it was" not in out
+    elif case == "unreadable":
+        assert read_failed
+        assert "left as it was" not in out and "at the merge" not in out
