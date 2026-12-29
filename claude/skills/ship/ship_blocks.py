@@ -66,13 +66,15 @@ def interrupts_paragraph(text):
     )
 
 
-def block_rows(lines):
+def block_readings(body):
     """Require both readings of a dedented complete tag to allow prose.
 
     cmark can start type 7 HTML outside an unmatched container where
     markdown-it continues the paragraph. The two leaves may then hide
     different block openers, even across a blank line.
     """
+    text = body if isinstance(body, str) else ""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     # Deep indentation can also end a lazy paragraph in markdown-it.
     readings = (
         parse_blocks(lines, lazy_tags=True, lazy_indent=True),
@@ -85,6 +87,10 @@ def block_rows(lines):
         readings += (
             parse_blocks(lines, lazy_tags=True, lazy_indent=True, definitions=True),
         )
+    return [list(reading) for reading in readings]
+
+
+def block_rows(readings):
     disputed_fence = False
     for rows in zip(*readings, strict=True):
         if len(readings) > 3 and bool(rows[-1][3]) != bool(rows[0][3]):
@@ -258,7 +264,9 @@ def parse_blocks(lines, *, lazy_tags, lazy_indent, definitions=False):
                 elif separated:
                     uncertain = None
             paragraph = bool(label) and (
-                not reason or (continuing and reason == "indented code")
+                not reason
+                or reason.startswith("ambiguous")
+                or (continuing and reason == "indented code")
             )
             if continuing and UNDERLINE.fullmatch(content):
                 paragraph = False
@@ -347,7 +355,6 @@ def inline_ranges(text):
             run = TICKS.match(text, pos)
             size = len(run[0])
             offsets = runs.get(size, [])
-
             index = bisect_right(offsets, pos)
             if index == len(offsets):
                 pos = run.end()
@@ -382,21 +389,23 @@ def inline_text(text, keep_inline):
     return "".join(pieces) + text[last:]
 
 
-def block_lines(lines):
-    for row in block_rows(lines):
-        yield row[:4]
+def paragraphs(reading):
+    start = 0
+    for index, row in enumerate(reading):
+        if index and not row[4]:
+            yield start, index
+            start = index
+    yield start, len(reading)
 
 
-def paragraphs(body):
-    group = []
-    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    for row in block_rows(lines):
-        if group and not row[4]:
-            yield group
-            group = []
-        group.append(row[:4])
-    if group:
-        yield group
+def checklist_prose(body):
+    readings = block_readings(body)
+    rows = list(block_rows(readings))
+    return "\n".join(
+        inline_text("\n".join(row[1] for row in rows[start:end]), True)
+        for start, end in paragraphs(rows)
+        if rows[start][3] in ("", "quote")
+    )
 
 
 REFERENCE = re.compile(r"\[(?:\\.|[^\[\]\\]){1,999}\]:[ \t]*")
@@ -417,8 +426,49 @@ def reference_end(lines, number, label):
     tail = rest[end:]
     if tail and not tail[0].isspace():
         return 0
-    if tail.strip():
-        return number if TITLE.fullmatch(tail.strip()) else 0
-    if number < len(lines) and TITLE.fullmatch(lines[number].strip()):
-        return number + 1
-    return number
+    fallback = 0 if tail.strip() else number
+    if not tail.strip() and number < len(lines):
+        tail = lines[number]
+        number += 1
+    title = tail.strip()
+    if not title.startswith(('"', "'", "(")):
+        return fallback
+    # A title may continue on nonblank lines. If it fails, only a title
+    # beginning on the next line can be dropped from the definition.
+    parts = [title]
+    close = ")" if title[0] == "(" else title[0]
+    while not re.search(
+        r"(?<!\\)" + re.escape(close), parts[-1][1:] if len(parts) == 1 else parts[-1]
+    ):
+        index = number + len(parts) - 1
+        if index >= len(lines) or not lines[index].strip():
+            return fallback
+        parts.append(lines[index])
+    if TITLE.fullmatch("\n".join(parts).rstrip()):
+        return number + len(parts) - 1
+    return fallback
+
+
+def visible_lines(body):
+    """Keep the original declaration text and an offset-aligned visibility mask."""
+    readings = block_readings(body)
+    rows = list(block_rows(readings))
+    shown = [row[1] for row in rows]
+    # Scan each distinct paragraph once. Mask the union of hidden ranges
+    # without letting a mask change delimiter matching in another reading.
+    ranges = dict.fromkeys(span for reading in readings for span in paragraphs(reading))
+    for start, end in ranges:
+        source = "\n".join(row[1] for row in rows[start:end])
+        masked = inline_text(source, False)
+        if source == masked:
+            continue
+        for index, line in enumerate(masked.split("\n"), start):
+            if shown[index] == rows[index][1]:
+                shown[index] = line
+            elif shown[index] != line:
+                shown[index] = "".join(
+                    "\x00" if a == "\x00" else b
+                    for a, b in zip(shown[index], line, strict=True)
+                )
+    for row, line in zip(rows, shown, strict=True):
+        yield (*row[:4], line)
