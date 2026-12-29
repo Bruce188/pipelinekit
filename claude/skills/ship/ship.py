@@ -527,7 +527,7 @@ def finish(args, repo, pr):
                 restore_draft(repo, number, latest)
             print(render(repo, latest, gates))
             return refuse_merge(args, repo, latest, gates)
-        # No other reads between this snapshot and the head-pinned merge.
+        # Last remote read before the head-pinned merge.
         pr = repo.pr()
     except ToolError:
         if draft:
@@ -550,6 +550,11 @@ def finish(args, repo, pr):
             print(
                 f"Not merged: #{number} changed after the gates: {', '.join(fields)}."
             )
+        return EXIT_FAIL
+    if repo.judge_record and not repo.judge_record.is_file():
+        if draft:
+            restore_draft(repo, number, pr)
+        print(f"Not merged: judge record deleted after the gates for #{number}.")
         return EXIT_FAIL
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:

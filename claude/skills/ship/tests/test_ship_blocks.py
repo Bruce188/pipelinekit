@@ -204,6 +204,10 @@ def test_merge_window(doc):
         "requested changes",
         "test record",
         "criterion",
+        "unticked",
+        "judge record",
+        "release title",
+        "needs-owner",
         "gh pr merge",
     ):
         assert term in limits

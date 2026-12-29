@@ -190,6 +190,8 @@ def checklist_gate(repo, name, issues, number):
         body, error = issue_body(repo, name, n)
         if error:
             return criteria("fail", f"cannot read the criteria of {name}#{n}: {error}")
+        if repo.merge_pr:
+            repo.criteria_bodies[name, n] = body
         # A follow-up this merge closes as well is no follow-up.
         lines += [(n, *line) for line in unticked([body], own)]
     # Each number once: a closed issue, or a merged pull request, holds nothing.
