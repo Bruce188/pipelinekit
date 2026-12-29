@@ -73,11 +73,15 @@ def isolate(wt, side):
     temp = os.path.join(os.path.dirname(env["GIT_INDEX_FILE"]), "objects")
     os.mkdir(temp)
     env["GIT_OBJECT_DIRECTORY"] = temp
-    # Quote the single entry so Git treats colons as part of the path.
+    # Quote the repository entry so Git treats colons as part of the path.
     escaped = (
         objects.replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
     )
-    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = os.fsdecode(b'"' + escaped + b'"')
+    entry = os.fsdecode(b'"' + escaped + b'"')
+    inherited = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+    if inherited:
+        entry += os.pathsep + inherited
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = entry
 
 
 def matches(wt, side, name, blob):
