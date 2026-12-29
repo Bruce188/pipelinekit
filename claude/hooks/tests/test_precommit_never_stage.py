@@ -527,3 +527,75 @@ def test_gitlink_directory_pattern(tmp_path, hook):
         p = repo.git("hook", "run", hook)
         assert RULE in p.stderr
     assert p.returncode != 0 and "docs/loops/" in p.stderr
+
+
+@pytest.mark.parametrize("merging", [False, True])
+@pytest.mark.parametrize(
+    "setting",
+    ["color.ui", "color.diff", "core.bigFileThreshold", "binary", "driver", "textconv"],
+)
+def test_plain_staged_diff(repo, merging, setting):
+    import random
+
+    if not shutil.which("gitleaks"):
+        pytest.skip("needs gitleaks 8")
+    if merging:
+        repo.unchecked("base")
+        assert repo.git("checkout", "-qb", "other").returncode == 0
+    fake = "".join(
+        random.Random(424).choices(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=36
+        )
+    )
+    repo.write("sample.txt", "token = ghp_" + fake + "\n")
+    repo.add("sample.txt")
+    if setting in ("binary", "driver", "textconv"):
+        if tuple(map(int, repo.git("--version").stdout.split()[2].split(".")[:2])) < (
+            2,
+            43,
+        ):
+            pytest.skip("needs GIT_ATTR_SOURCE")
+        attr = "binary" if setting == "binary" else "diff=sample"
+        repo.write(".gitattributes", "*.txt " + attr + "\n")
+        repo.add(".gitattributes")
+        key = "binary" if setting == "driver" else "textconv"
+        assert repo.git("config", "diff.sample." + key, "true").returncode == 0
+    if merging:
+        assert repo.commit("--no-verify").returncode == 0
+        assert repo.git("checkout", "-q", "feat").returncode == 0
+        repo.unchecked("ours")
+    repo.env.update(
+        PATH=os.environ["PATH"],
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="color.ui",
+        GIT_CONFIG_VALUE_0="never",
+    )
+    if setting.startswith("color"):
+        repo.env["GIT_CONFIG_PARAMETERS"] = f"'{setting}=always'"
+    elif setting.startswith("core"):
+        repo.git("config", setting, "1")
+    p = merge(repo) if merging else repo.commit()
+    assert p.returncode and "[pre-commit.secret]" in p.stderr, p.stderr
+
+
+@pytest.mark.parametrize("hook", ["pre-commit", "pre-merge-commit"])
+def test_scanner_keeps_inherited_settings(repo, hook):
+    stub = Path(repo.env["PATH"].split(os.pathsep)[0]) / "gitleaks"
+    stub.write_text("""#!/bin/sh
+if [ "$1" = version ]; then echo 8.24.3; exit 0; fi
+test "$(git config example.first)" = one &&
+test "$(git config example.second)" = two &&
+test "$(git config color.diff)" = never
+""")
+    repo.env.update(
+        GIT_CONFIG_COUNT="2",
+        GIT_CONFIG_KEY_0="example.first",
+        GIT_CONFIG_VALUE_0="one",
+        GIT_CONFIG_KEY_1="color.diff",
+        GIT_CONFIG_VALUE_1="always",
+        GIT_CONFIG_PARAMETERS="'example.second'='two' 'color.diff'='always'",
+    )
+    repo.write("sample.txt")
+    repo.add("sample.txt")
+    p = repo.git("hook", "run", hook)
+    assert p.returncode == 0, p.stderr
