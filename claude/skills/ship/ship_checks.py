@@ -202,7 +202,7 @@ COVERS = re.compile(
     r"(?:covers:|(?P<bold>\*\*|__)(?:covers:(?P=bold)|covers(?P=bold):))\s*(?P<name>.*)",
     re.I,
 )
-FENCE = re.compile(r"(```+|~~~+)")
+FENCE = re.compile(r"(`{3,})(?!`)[^`]*|(~{3,}).*")
 HTML_START = re.compile(r"<(pre|script|style|textarea)(?=\s|>|$)", re.I)
 LOOKS_LIKE_COVERS = re.compile(
     r"^[\W\d_]*?(?:<[^>\n]+>\s*)?covers(?:\*\*|__)?\s*:", re.I
@@ -215,8 +215,8 @@ def block_end(text):
     content = text
     while marker := LIST_MARKER.match(content):
         content = content[marker.end() :]
-    if fence := FENCE.match(content):
-        mark = fence[1]
+    if fence := FENCE.fullmatch(content):
+        mark = fence[1] or fence[2]
         indent = len(text) - len(content) + 3
         return "code fence", re.compile(rf"^ {{0,{indent}}}{mark}{mark[0]}* *$")
     if html := HTML_START.match(content):
@@ -225,7 +225,7 @@ def block_end(text):
         return "HTML block", re.compile(r"\]\]>")
     if content.startswith("<?"):
         return "HTML block", re.compile(r"\?>")
-    if "<!--" in text:
+    if content.startswith("<!--"):
         return "HTML comment", re.compile(r"-->(?!.*<!--)")
     return "", None
 
