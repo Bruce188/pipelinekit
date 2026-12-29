@@ -133,7 +133,7 @@ def status_data(loop):
         "cost": cost_data(st),
         "refused": refused_data(st),
         "retries": waiting_steps(loop),
-        "defaults": defaults_of(loop.text(QUESTIONS)),
+        "defaults": defaults_of(loop.text(QUESTIONS), st.get("answer_forms", False)),
         "sweep": st.get("sweep"),
         "stop": st.get("stop"),
         "warnings": missing_area_notes(loop),

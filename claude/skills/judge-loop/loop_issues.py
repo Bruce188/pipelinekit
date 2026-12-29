@@ -28,6 +28,7 @@ COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 MARK = r"(?:[-*]\s+)?"
 Q_LINE = re.compile(MARK + r"Q[0-9]{0,3}:\s*\S.*")
 A_LINE = re.compile(MARK + r"A[0-9]{0,3}:\s*(\S.*)")
+EMPTY_ANSWER = re.compile(MARK + r"A[0-9]{0,3}:()")
 NO_CHOICE = (
     "this default names no choice; write A: default: <choice>, because <reason>, or "
     "leave out the A: line to ask the user"
@@ -57,7 +58,7 @@ ITEM_HEAD = (
 # questions.md -------------------------------------------------------------------
 
 
-def question_entries(text):
+def question_entries(text, forms=False):
     """Group lines by Q:, keeping the last answer and all Later: and Issue: rows."""
     entries = []
     loose = None
@@ -79,9 +80,15 @@ def question_entries(text):
             entry["issues"].append(int(hit.group(1)))
         elif LATER_LINE.fullmatch(line):
             entry["laters"].append(i)
-        elif answer := A_LINE.fullmatch(line):
+        elif answer := A_LINE.fullmatch(line) or (
+            forms and EMPTY_ANSWER.fullmatch(line)
+        ):
             value = " ".join(COMMENT.sub("", answer[1]).split())
-            default, entry["answered"], entry["default"] = question_answer(value)
+            default, entry["answered"], entry["default"], error = question_answer(
+                value, forms
+            )
+            if forms and not entry["answered"]:
+                entry.setdefault("errors", []).append((i, error or NO_CHOICE))
             entry["no_choice"] = i if default and not entry["answered"] else 0
     if loose:
         entries.insert(0, loose)
@@ -90,12 +97,12 @@ def question_entries(text):
     return entries
 
 
-def defaults_of(text):
+def defaults_of(text, forms=False):
     """The defaults taken without asking, "<question> <choice>, because <reason>"
     each: an answer `A: default: ...` that no later answer replaced."""
     out = []
     lines = COMMENT.sub("", text).split("\n")
-    for entry in question_entries("\n".join(lines)):
+    for entry in question_entries("\n".join(lines), forms):
         line = lines[entry["line"] - 1].strip()
         choice = entry.get("default")
         if choice and entry["answered"] and Q_LINE.fullmatch(line):
@@ -106,11 +113,11 @@ def defaults_of(text):
 
 def print_defaults(loop):
     """The one short list of defaults, for the user."""
-    taken = defaults_of(loop.text(QUESTIONS))
+    taken = defaults_of(loop.text(QUESTIONS), loop.st.get("answer_forms", False))
     if taken:
         say(
             f"Defaults taken without asking: {len(taken)}. Show the user this list; "
-            "one they change gets their answer on its A: line in questions.md"
+            "one they change gets their answer on its A: user: line in questions.md"
         )
     for line in taken:
         say(f"  {line}")
@@ -468,7 +475,7 @@ def follow_ups(loop):
                 "done": bool(entry.get("done")),
             }
         )
-    for entry in question_entries(loop.text(QUESTIONS)):
+    for entry in question_entries(loop.text(QUESTIONS), st.get("answer_forms", False)):
         out.extend(question_follow_ups(entry))
     out.extend(work_follow_ups(loop))
     # The build copies questions.md, but plan items stay in the plan folder.
@@ -532,6 +539,14 @@ def needs_owner(entry):
 def brief_check(loop):
     """Refuse a brief while an owner row or a question waits for the user."""
     entries = follow_ups(loop)
+    for e in entries:
+        question = e.get("entry", {})
+        if errors := question.get("errors"):
+            for line, why in errors:
+                say(f"{QUESTIONS} line {line}: {why}")
+            raise Exit(
+                3, f"STOP: fix question {question['n']} or leave its Q: line alone."
+            )
     waiting = [e for e in missing(entries) if needs_owner(e)]
     check_owners(loop, entries)
     if not waiting:
@@ -548,7 +563,7 @@ def brief_check(loop):
         "with a clear default; ask the user the rest with the question tool, in one "
         "batch; record each answer: for an owner row loop.py settle <role> <id> "
         "--note <why> with --done or --issue N, or a fixed: row in changes.md once it "
-        "is built; for a question an A: line under it, or Issue: #N once it is "
+        "is built; for a question A: user: <reply> under it, or Issue: #N once it is "
         "an issue; then loop.py brief.",
     )
 

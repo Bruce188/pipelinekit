@@ -231,3 +231,72 @@ def test_retry_supplying_missing_evidence_before_or_after_gather(gather):
     loop.update_items(st, "general", checked(st, "general", raw), 1)
     loop.hold_items(st, 1, set())
     assert list(st["items"]) == [KEY]
+
+
+@pytest.mark.parametrize("prefix", ["", "default: "])
+def test_unmarked_or_unexplained_answer(sb, prefix):
+    sb.start_build()
+    (sb.loopdir() / "questions.md").write_text(
+        f"Q: Format?\nA: {prefix}awaiting consensus\n"
+    )
+    run = sb.run("brief")
+    assert run.code == 3 and "questions.md line 2" in run.out
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_answer_form_travels_with_plan(sb, old):
+    sb.start_plan()
+    st = sb.state("plan", "p1")
+    assert st["answer_forms"]
+    if old:
+        del st["answer_forms"]
+        sb.put_state(st, "plan", "p1")
+    (sb.loopdir("plan", "p1") / "questions.md").write_text(
+        "Q: Reply?\nA: yes\n" if old else "Q: Reply?\nA: user: yes\n"
+    )
+    assert sb.judge({"general": 10}, "plan", "p1").code == 0
+    assert sb.run("finish", "--kind", "plan", "--name", "p1").code == 0
+    sb.start_build("--plan-loop", "p1")
+    assert sb.state()["answer_forms"] is not old
+    (sb.loopdir() / "questions.md").write_text("Q: Reply?\nA: yes\n")
+    assert sb.run("brief").code == (0 if old else 3)
+
+
+def test_required_answer_parts(sb):
+    sb.start_build()
+    for bad in (
+        "",
+        "user:",
+        "user: pending",
+        "default: x because cheap",
+        "default: x, because",
+        "default: x, because <reason>",
+        'default: "x, because y"',
+        "default: pending, because cheap",
+        "user: I am not sure",
+    ):
+        (sb.loopdir() / "questions.md").write_text(
+            f"Q: Format?\nA: {bad}\nA: user: yes\n"
+        )
+        run = sb.run("brief")
+        assert run.code == 3 and "questions.md line 2" in run.out, bad
+    choices = [
+        '"not decided"',
+        "~",
+        "$",
+        "*",
+        "&",
+        "-",
+        "List<String>",
+        "<main>",
+        "unknown-host",
+        "because.py",
+        "pending orders only",
+    ]
+    (sb.loopdir() / "questions.md").write_text(
+        "".join(
+            f"Q: Which?\nA: default: {choice}, because cheap\n" for choice in choices
+        )
+        + "Q: Reply?\nA: user: yes\n"
+    )
+    assert sb.run("brief").code == 0

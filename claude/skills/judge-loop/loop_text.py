@@ -586,7 +586,44 @@ def normalized_answer(value):
     return clean(text, len(text), marks=True)
 
 
-def question_answer(value):
+def question_answer(value, forms):
+    """Check the form before accepting a reply or listing a default."""
+    if not forms:
+        return (*legacy_answer(value), "")
+    tag, separator, body = value.partition(":")
+    body = body.strip()
+    if separator and tag.casefold() == "user":
+        answered, _ = answer_choice(body)
+        return False, answered, "", "" if answered else "missing a user reply"
+    if not separator or tag.casefold() != "default":
+        # Preserve the specific diagnostic for an empty, decorated template.
+        default, answered, _ = legacy_answer(value)
+        if default and not answered:
+            return True, False, "", ""
+        return (
+            False,
+            False,
+            "",
+            "missing A: user: <reply> or A: default: <choice>, because <reason>",
+        )
+    answered, reason = answer_choice(body)
+    if not answered:
+        return True, False, "", ""
+    # A comma inside a quoted literal does not introduce its reason.
+    literal = re.match(r"""(["']|`+).*?\1(?=,|$)""", body)
+    tail = body[literal.end() :] if literal else body
+    why = re.search(r",\s+because\s+(.+)", tail, re.I)
+    if (
+        not reason
+        or not why
+        or why[1].casefold() == "<reason>"
+        or not word_line(normalized_answer(why[1])).strip()
+    ):
+        return True, False, "", "this default needs a reason after ', because '"
+    return True, True, body, ""
+
+
+def legacy_answer(value):
     """Return whether this is a default, whether it answers, and what to list."""
     # Mask tags for separator offsets only. Slice the original for display.
     masked = TAG.sub(lambda m: " " * len(m[0]), value)

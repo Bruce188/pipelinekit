@@ -351,7 +351,9 @@ def two_rounds(sb, kind):
     else:
         sb.start_build()
     assert sb.judge({"general": nine("C1", blocking=["B0"])}, *which).code == 1
-    (sb.loopdir(*which) / "questions.md").write_text("Q: which way?\nA: this way.\n")
+    (sb.loopdir(*which) / "questions.md").write_text(
+        "Q: which way?\nA: user: this way.\n"
+    )
     if kind == "build":
         sb.change("app.py", 5, tag="r2")
     else:
