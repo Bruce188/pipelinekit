@@ -107,7 +107,8 @@ assert "mcp__serena__serena_repl" in p["deny"], "serena_repl not denied"
 # The default home: the path rules are the template's own, ~/.claude/... as
 # written (and named() adds the rule for the folder a linked home resolves to).
 assert p["ask"] == named(t["permissions"]["ask"], sys.argv[1]), p["ask"]
-assert "Stop" not in d["hooks"], "stale hook not pruned"
+stop = [h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"]]
+assert [c.rsplit("/", 1)[-1] for c in stop] == ["fresh-session.py"], "stale hook not pruned"
 hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
 cmds = [h["command"] for h in hs]
 keys = [json.dumps(h, sort_keys=True) for h in hs]
@@ -242,6 +243,7 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
+test -f "$CLAUDE_HOME/hooks/transcript.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
 # Its live probe has pre-commit refuse a file over the size limit, which logs

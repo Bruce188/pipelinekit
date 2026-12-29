@@ -526,6 +526,8 @@ def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():
     found = set(re.findall(r'"(session-check\.[a-z-]+)"', session))
     assert len(found) == 4, found
     rules |= found
+    fresh = (HOOKS / "fresh-session.py").read_text()
+    rules |= set(re.findall(r'"(fresh-session\.[a-z-]+)"', fresh))
     listed = {}
     for page in sorted((REPO / "docs-source").glob("*.md")):
         for line in page.read_text().splitlines():

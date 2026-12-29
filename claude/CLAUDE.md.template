@@ -39,7 +39,13 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 - A session pays for its whole history on every call. When a loop, stack or phase ends and nothing is running, write a short handoff file for that job, `docs/loops/handoff-<name>.md` in the checkout the work ran in (`<name>`: the loop's name, or the stack's top branch with `/` turned into `-`; `docs/loops/` is never staged): the state, the open pull requests, the run ids and the next step. Start the next job in a new session in the same checkout; its first message gives the handoff file's full path, and it reads only that file.
 - Within a stack, the next piece after a merge goes on in the same session; once the whole loop, stack or phase has ended and nothing is running, the next job starts from the handoff.
 - Do not start a new job in a session that has already compacted: write the handoff file and start a new session.
+- When compactions leave a session no room (the kit's Stop hook says so), offer the user a fresh session, also while work is running, once: after a no, do not ask again. The handoff file then also lists every running job with its id or link, what it does and what to do with its result, and names the jobs that end with the old session (a timer, a watch, a background command).
+- A handoff file stays under 12,000 characters: the state, open pull requests, running jobs, decisions and rules still in force, the next step. The history stays in the old transcript, whose path the file gives.
 - A session that hands work to other sessions acts only on each one's final report, not on the note that session sends every time it ends a turn while still waiting on its own agents.
+
+## Compact Instructions
+
+A compaction summary is under 12,000 characters. It keeps the state of the work, the open pull requests, the running jobs with their ids, the decisions and rules still in force, and the next step. Leave out finished work and results that can be read again (files, logs, command output): name where they are instead.
 
 ## Design
 

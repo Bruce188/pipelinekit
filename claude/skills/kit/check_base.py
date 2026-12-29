@@ -23,12 +23,19 @@ SCHEMA = 1
 HOOKS = (
     "bash-guard.py",
     "block-bare-repo-markers.py",
+    "fresh-session.py",
     "post-edit-format.sh",
     "session-check.py",
 )
 # Imported or called by the hooks; not wired into settings.json themselves.
 # Each with what goes missing without it.
-HELPERS = ("kitlog.py", "filesize.py", "openwork.py", "pr_merge_guard.py")
+HELPERS = (
+    "kitlog.py",
+    "filesize.py",
+    "openwork.py",
+    "pr_merge_guard.py",
+    "transcript.py",
+)
 HELPER_LOSS = {
     "kitlog.py": "the hooks still decide, but nothing is recorded",
     "openwork.py": (
@@ -41,6 +48,10 @@ HELPER_LOSS = {
     ),
     "pr_merge_guard.py": (
         "pre-push lets pushes through without the open pull request check"
+    ),
+    "transcript.py": (
+        "fresh-session.py never suggests a fresh session, and this report "
+        "leaves its Context section out"
     ),
 }
 GIT_HOOKS = ("commit-msg", "pre-commit", "pre-merge-commit", "pre-push")
@@ -80,6 +91,7 @@ SECTIONS = (
     ("environment", "Environment"),
     ("project", "Standard checks of this repository"),
     ("update", "Updates"),
+    ("context", "Context of the newest session of this project"),
     ("activity", "Activity"),
 )
 # Left out of an installed skill: caches, and the tests (they stay in the repo).

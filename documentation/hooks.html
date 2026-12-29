@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#guard-hooks-and-permissions">Guard hooks and permissions</a></li>
+      <li class="lvl-3"><a href="#when-compactions-leave-no-room">When compactions leave no room</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
       <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
@@ -671,6 +672,11 @@ footer {
 <td>Runs the project's own prettier on ts/js/json/yaml</td>
 </tr>
 <tr>
+<td><code>fresh-session.py</code></td>
+<td>Stop</td>
+<td>When a turn ends with the context over 100k tokens and nothing running in the background (a background command or agent, until its notification or for 6 hours), shows one line: the tokens each call re-sends, where a session started from a hand-off note would begin, and what that saves over the next 100 calls (with the share of the weekly limit when <code>PIPELINEKIT_WEEKLY_TOKENS</code> gives it in tokens). The first time in a session, Claude asks whether to move; later lines go to the user only. Only on a yes does Claude write the note to <code>docs/loops/handoff-&lt;name&gt;.md</code> and start the new session: through a session tool when the session has one, else a task chip with the note as its prompt, else the note's path and a <code>claude</code> command. At most once per prompt, and again only after the context changed by 25k tokens; never in SDK or <code>claude -p</code> runs. Always on. It also speaks up when <a href="#when-compactions-leave-no-room">compactions leave no room</a></td>
+</tr>
+<tr>
 <td><code>session-check.py</code></td>
 <td>SessionStart <code>startup</code>, <code>resume</code></td>
 <td>On startup, a quick self-check: silent when healthy, else a line naming <code>/kit</code>. Also the <a href="skills.html#gardening-a-project"><code>/garden</code> reminder</a>. When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, <code>loop.py wait</code>), the items waiting for your answer (open <code>owner:</code> items, unanswered <code>Q:</code> lines in <code>questions.md</code>) and the branches whose last ship round failed (<code>openwork.py</code>); a count that runs out of time says what it found so far and that more may wait; <code>PIPELINEKIT_OPEN_WORK=0</code> turns that line off. On resume, a note to Claude on finished <a href="sessions.html">side sessions</a>. Never blocks. <code>PIPELINEKIT_SESSION_CHECK=0</code> switches it all off</td>
@@ -688,6 +694,18 @@ footer {
 <li><code>.env.example</code>, <code>.env.sample</code> and <code>.env.template</code> are carved out with <code>!</code> rules. Outside the current directory only an exact <code>.env</code> is denied.</li>
 </ul>
 </details>
+<h3 id="when-compactions-leave-no-room">When compactions leave no room</h3>
+<p>A long session can restart almost full: after a compaction Claude Code puts back the system prompt, the tool definitions, the instructions of connected servers, the skills used earlier and the summary. <code>fresh-session.py</code> shows one line at the next turn end when the session restarted above 75% of the size it compacted at, or compacted for the second time within 30 minutes:</p>
+<div class="codehilite"><pre><span></span><code>pipelinekit: this session restarted at 164k tokens after a compaction and compacts at 167k; a fresh session would have more room.
+</code></pre></div>
+
+<ul>
+<li>Only the latest compaction can trigger this line. A row with <code>compactMetadata</code> marks a compaction even if its subtype is damaged. Even a cut compaction has an unescaped key, so an escaped mention of <code>compactMetadata</code> is prose. An unfinished compaction, a broken parent link or an unreadable first call leaves the restart size unknown. The restart size is what the first call after the compaction sent, and the other number the size at which it compacted. Both come from the session's transcript (<code>transcript.py</code>). When one is missing, or the transcript is over 1 GB or takes more than 4 seconds to read, nothing is shown and the turn ends as usual.</li>
+<li>The line also comes while background work runs. The other suggestion of this hook waits until nothing runs.</li>
+<li>Claude asks whether to move only once per session across both rules. If the hook cannot save its state, it stays silent. If only the backup marker cannot be created, the line appears without a question. Each later compaction that leaves no room gets its line, for you only.</li>
+<li>On a yes, Claude writes a hand-off note under 12,000 characters: the state, the open pull requests, each running job with its id or link, what it does and what to do with its result, the decisions and rules still in force, and the next step. Jobs that end with the old session (a timer, a watch, a background command) are named as such. The history stays in the old transcript, whose path the note gives.</li>
+</ul>
+<p><code>/kit</code> shows the restart sizes of the last five compactions and what filled them; see <a href="self-check.html#what-is-checked">Self-check</a>.</p>
 <h3 id="the-never-stage-list">The never-stage list</h3>
 <p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. <code>bash-guard.py</code> reads it. Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
@@ -919,6 +937,12 @@ footer {
 <td><code>session-check</code></td>
 <td>error</td>
 <td>The session-start hook was ended from outside with SIGTERM, SIGHUP or SIGINT before the check finished; it ended the check first</td>
+</tr>
+<tr>
+<td><code>fresh-session.failed</code></td>
+<td><code>fresh-session</code></td>
+<td>error</td>
+<td>The Stop hook that suggests a fresh session failed; the turn ended as usual</td>
 </tr>
 <tr>
 <td><code>commit-msg.format</code></td>

@@ -17,6 +17,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, sleep, while, until, for) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, and `curl \| sh`. Asks before `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops |
 | `block-bare-repo-markers.py` | PreToolUse `Edit\|Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down. Checks judge loop stop reports for missing follow-up issues |
 | `post-edit-format.sh` | PostToolUse `Edit\|Write` | Runs the project's own prettier on ts/js/json/yaml |
+| `fresh-session.py` | Stop | When a turn ends with the context over 100k tokens and nothing running in the background (a background command or agent, until its notification or for 6 hours), shows one line: the tokens each call re-sends, where a session started from a hand-off note would begin, and what that saves over the next 100 calls (with the share of the weekly limit when `PIPELINEKIT_WEEKLY_TOKENS` gives it in tokens). The first time in a session, Claude asks whether to move; later lines go to the user only. Only on a yes does Claude write the note to `docs/loops/handoff-<name>.md` and start the new session: through a session tool when the session has one, else a task chip with the note as its prompt, else the note's path and a `claude` command. At most once per prompt, and again only after the context changed by 25k tokens; never in SDK or `claude -p` runs. Always on. It also speaks up when [compactions leave no room](#when-compactions-leave-no-room) |
 | `session-check.py` | SessionStart `startup`, `resume` | On startup, a quick self-check: silent when healthy, else a line naming `/kit`. Also the [`/garden` reminder](skills.html#gardening-a-project). When something waits in the checkout, one more line counts the judge loops that stopped for you, the loops on hold (kept waiting for their judges or a usage reset, `loop.py wait`), the items waiting for your answer (open `owner:` items, unanswered `Q:` lines in `questions.md`) and the branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far and that more may wait; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, a note to Claude on finished [side sessions](sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
 
 <details markdown="1">
@@ -30,6 +31,21 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 - `.env.example`, `.env.sample` and `.env.template` are carved out with `!` rules. Outside the current directory only an exact `.env` is denied.
 
 </details>
+
+### When compactions leave no room
+
+A long session can restart almost full: after a compaction Claude Code puts back the system prompt, the tool definitions, the instructions of connected servers, the skills used earlier and the summary. `fresh-session.py` shows one line at the next turn end when the session restarted above 75% of the size it compacted at, or compacted for the second time within 30 minutes:
+
+```text
+pipelinekit: this session restarted at 164k tokens after a compaction and compacts at 167k; a fresh session would have more room.
+```
+
+- Only the latest compaction can trigger this line. A row with `compactMetadata` marks a compaction even if its subtype is damaged. Even a cut compaction has an unescaped key, so an escaped mention of `compactMetadata` is prose. An unfinished compaction, a broken parent link or an unreadable first call leaves the restart size unknown. The restart size is what the first call after the compaction sent, and the other number the size at which it compacted. Both come from the session's transcript (`transcript.py`). When one is missing, or the transcript is over 1 GB or takes more than 4 seconds to read, nothing is shown and the turn ends as usual.
+- The line also comes while background work runs. The other suggestion of this hook waits until nothing runs.
+- Claude asks whether to move only once per session across both rules. If the hook cannot save its state, it stays silent. If only the backup marker cannot be created, the line appears without a question. Each later compaction that leaves no room gets its line, for you only.
+- On a yes, Claude writes a hand-off note under 12,000 characters: the state, the open pull requests, each running job with its id or link, what it does and what to do with its result, the decisions and rules still in force, and the next step. Jobs that end with the old session (a timer, a watch, a background command) are named as such. The history stays in the old transcript, whose path the note gives.
+
+`/kit` shows the restart sizes of the last five compactions and what filled them; see [Self-check](self-check.html#what-is-checked).
 
 ### The never-stage list
 
@@ -91,6 +107,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 | `session-check.failed` | `session-check` | error | The session-start check could not run: `check.py` is missing, gave no report or printed more than 1 MB; or the open-work count failed, or had no time left after the install check |
 | `session-check.late` | `session-check` | warn | The open-work count was cut short (out of time, too much to read, or more loop folders or ship records than it reads); its line said what it found and that more may wait |
 | `session-check.stopped` | `session-check` | error | The session-start hook was ended from outside with SIGTERM, SIGHUP or SIGINT before the check finished; it ended the check first |
+| `fresh-session.failed` | `fresh-session` | error | The Stop hook that suggests a fresh session failed; the turn ended as usual |
 | `commit-msg.format` | `commit-msg` | block | The subject is not a conventional commit |
 | `commit-msg.subject-length` | `commit-msg` | block | The subject is longer than 100 characters |
 | `commit-msg.wip` | `commit-msg` | block | A wip commit outside `.claude/worktrees/` |

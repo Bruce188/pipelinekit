@@ -42,6 +42,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.sh: 1 probe as expected",
         "[pass] session-check.py: 2 probes as expected",
+        "[pass] fresh-session.py: 3 probes as expected",
         "[pass] commit-msg: 2 probes as expected",
         "[pass] pre-commit: 2 probes as expected",
         "[pass] pre-merge-commit: 2 probes as expected",
@@ -51,9 +52,10 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",
+        "[pass] hook helper: transcript.py",
         "[pass] kit files within the file size limit of 1,500 lines and 50,000 bytes",
         "[pass] git: global core.hooksPath set",
-        "[pass] settings.json: 16 kit hook entries wired",
+        "[pass] settings.json: 17 kit hook entries wired",
     ):
         assert line in out, out
 
@@ -1005,7 +1007,7 @@ def test_manifest_describes_the_install(kit):
         for rel in files
         if rel.startswith("hooks/")
     )
-    assert len(m["settings"]["hooks"]) == 16
+    assert len(m["settings"]["hooks"]) == 17
     assert "Read(.env)" in m["settings"]["deny"]
 
 
