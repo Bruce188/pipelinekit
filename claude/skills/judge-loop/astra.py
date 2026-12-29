@@ -269,13 +269,15 @@ def secure(
         for p, state in after.items()
         if state == ("dir",) and p not in before and p not in roots and p != local
     }
-    review = show_paths(
-        os.path.relpath(path, wt)
+    review = {
+        path: ""
         for path in sorted(folders)
         if path not in hooks and os.path.dirname(path) not in folders
-    )
+    }
     if review:
-        lines.append(f"astra: hook folder left for review: {review}")
+        shown, advice = advise(review, before, after, [*roots, local])
+        details = reasons_of(shown, wt)
+        lines.append(f"astra: hook folder left for review: {details}; {advice}")
 
     # A retry names only what it had to disarm: the rest was said before.
     named = sorted({*(acted if m.get("retry") else changed), *also})
