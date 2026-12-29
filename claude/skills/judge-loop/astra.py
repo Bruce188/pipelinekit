@@ -94,6 +94,7 @@ from astra_git import (  # noqa: E402
     PATCH_FLAGS,
     dirty,
     disarm,
+    display,
     emit,
     fresh_astra,
     git,
@@ -206,6 +207,10 @@ def hooks_changed(
         p for p in set(before) | set(after) if before.get(p) != after.get(p)
     )
     problem = unchecked(after) or unchecked(before)
+    # Readable .githooks changes go through the normal dot-file patch.
+    local = os.path.join(wt, ".githooks")
+    if not problem and local not in roots:
+        changed = [p for p in changed if p != local and not p.startswith(local + "/")]
     if not changed and not problem:
         return None
     disarm(changed, wt, dotgit)
@@ -250,7 +255,11 @@ def leftover(start: str) -> str | None:
         if isinstance(m.get("files"), dict):  # what changed, as after a run
             runners = tuple(m.get("runners") or ())
             was = set(m.get("ignored") or ())
-            rest, lines, kept = settle(wt, pinned(wt), m["files"], runners, was)
+            pin = pinned(wt)
+            rest, lines, kept = settle(wt, pin, m["files"], runners, was)
+            if pin.get("incomplete"):
+                lines.extend(sorted(pin["incomplete"]))
+                line = line or "astra: incomplete worktree scan after a stopped run"
             if rest:
                 lines.append(
                     "astra: left uncommitted for review, changed since a stopped "
@@ -395,6 +404,13 @@ def cmd_run(a: argparse.Namespace) -> int:
         if code:
             emit(f"astra: {dst}: {word}")
     exclude(wt, ("AGENTS.md", ".astra/"))
+    inherited = os.environ.get("TMPDIR")
+    if inherited and not (
+        os.path.isdir(inherited) and os.access(inherited, os.W_OK | os.X_OK)
+    ):
+        emit(
+            "astra: cannot write to inherited TMPDIR; using a fallback", file=sys.stderr
+        )
     tmp = os.path.join(wt, ".astra", "tmp")
     try:
         fresh_astra(wt)
@@ -531,10 +547,14 @@ def cmd_run(a: argparse.Namespace) -> int:
             "astra: Codex changed git-ignored files that no commit or diff "
             "shows; read them before the project's checks run them: " + ", ".join(odd)
         )
+    for warning in sorted(pin.get("incomplete", ())):
+        lines.append(f"astra: incomplete worktree scan: {warning}")
     for ln in lines:
         emit(ln)
     if refused or kept is None:
         code, line = 5, refused or HOLD_REFUSED
+    elif pin.get("incomplete"):
+        code, line = 4, "astra: could not check the whole worktree; nothing committed"
     elif others:
         code = 4
         line = (
@@ -679,8 +699,13 @@ def cmd_agents(a: argparse.Namespace) -> int:
     return code
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        super().error(display(message))
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="can Codex take the work")
     s.add_argument("--json", action="store_true")

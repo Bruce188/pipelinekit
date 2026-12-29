@@ -242,7 +242,7 @@ def box(tmp_path, monkeypatch):
     return {"tmp": tmp_path, "home": home, "main": main, "wt": wt, "brief": brief}
 
 
-def run(box, *args, mode="build", **env):
+def run(box, *args, mode="build", stdout_only=False, **env):
     fake = {k: v for k, v in os.environ.items() if k.startswith("FAKE_")}
     fake.update({k: v for k, v in env.items() if k.startswith("FAKE_")}, FAKE_MODE=mode)
     (box["tmp"] / "bin" / "fake-env.json").write_text(json.dumps(fake))
@@ -253,7 +253,7 @@ def run(box, *args, mode="build", **env):
         cwd=box["wt"],
         env=dict(os.environ, FAKE_MODE=mode, **env),
     )
-    return p.returncode, p.stdout + p.stderr
+    return p.returncode, p.stdout if stdout_only else p.stdout + p.stderr
 
 
 def build(box, *more, mode="build", **env):

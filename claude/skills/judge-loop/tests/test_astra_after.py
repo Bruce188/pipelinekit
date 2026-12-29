@@ -626,7 +626,7 @@ def test_one_warning_per_locked_directory(box):
         (box["wt"] / name).mkdir(mode=0)
     try:
         code, out = build(box)
-        assert code == 0, out
+        assert code != 0, out
         assert out.count("could not open directory") == 2, out
         assert "locked/" in out and "private/" in out
     finally:
@@ -693,7 +693,9 @@ def test_locked_scratch_on_next_role_run(box, role):
             FAKE_PLAN=str(box["tmp"] / "plan.md"),
             FAKE_SCRIPT='write("extra.txt", "done")',
         )
-        assert code == 0 and ".astra/tmp" not in out, out
+        # The planner prints an absolute path, possibly below another run's tmp.
+        assert code == 0 and ".astra/tmp" not in out.replace(str(box["tmp"]), ""), out
+        assert out.count("cannot remove old scratch locked") == 1
     finally:
         locked.chmod(0o700)
 
@@ -713,3 +715,138 @@ def test_commit_subject_is_safe_to_print(box):
     script = r'write("done.txt", "done"); msg("feat: café\x1b[31m\u202e")'
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert code == 0 and r"feat: café\x1b[31m\u202e" in out, out
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+@pytest.mark.parametrize("place", [".githooks", "custom", "common"])
+def test_unlisted_hook_root(box, place):
+    root = box["wt"] / place
+    if place == "custom":
+        git(box["wt"], "config", "core.hooksPath", place)
+    if place == "common":
+        root = box["main"] / ".git/hooks"
+    root.mkdir(exist_ok=True)
+    root.chmod(0o311)
+    try:
+        for code, out in (run(box, "status"), build(box)):
+            assert code in (3, 5) and "cannot check git hooks" in out, out
+    finally:
+        root.chmod(0o755)
+    assert not (box["tmp"] / "argv.json").exists()
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_unlisted_hook_after_run(box):
+    mark = box["tmp"] / "ran"
+    root = box["wt"] / ".githooks"
+    script = 'os.mkdir(wt+"/.githooks", 0o311)'
+    try:
+        code, out = build(box, mode="hook", FAKE_MARK=str(mark), FAKE_SCRIPT=script)
+        git(box["wt"], "commit", "--allow-empty", "-qm", "chore: probe")
+        assert not mark.exists()
+        assert code == 5 and "cannot check git hooks" in out, out
+        assert ".githooks" in out and "held back" in out
+    finally:
+        root.chmod(0o755)
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+@pytest.mark.parametrize("folder", [".claude", "lib", ".astra"])
+def test_incomplete_scan_result(box, folder):
+    script = f'write("{folder}/settings.json","{{}}"); os.chmod(wt+"/{folder}",0o311)'
+    root = box["wt"] / folder
+    try:
+        code, out = build(box, FAKE_SCRIPT=script, stdout_only=True)
+        assert code != 0 and "left uncommitted" in out and "hello.txt" in out, out
+        assert any(folder in ln and "incomplete" in ln for ln in out.splitlines())
+        if folder == ".claude":
+            assert "held back for review in" in out, out
+            assert not (root / "settings.json").exists()
+    finally:
+        root.chmod(0o755)
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_finished_scratch_cleanup(box):
+    tmp = box["wt"] / ".astra/tmp"
+    script = 'write(".astra/tmp/sub/old","x"); os.mkdir(wt+"/.astra/tmp/stuck",0)'
+    try:
+        assert build(box, FAKE_SCRIPT=script)[0] == 0
+        target = box["tmp"] / "outside"
+        target.mkdir()
+        (target / "safe").touch()
+        (tmp / "link").symlink_to(target)
+        code, out = build(box, FAKE_SCRIPT='write("extra","x")')
+        assert code == 0 and out.count("stuck") == 1, out
+        assert not (tmp / "sub").exists() and not (tmp / "link").is_symlink()
+        assert (target / "safe").exists()
+    finally:
+        (tmp / "stuck").chmod(0o700)
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_unwritable_tmpdir(box):
+    assert build(box)[0] == 0
+    tmp = box["wt"] / ".astra/tmp"
+    tmp.chmod(0o500)
+    try:
+        code, out = build(box, FAKE_SCRIPT='write("extra","x")')
+        assert code != 0 and "TMPDIR" in out, out
+    finally:
+        tmp.chmod(0o700)
+
+
+def test_nested_worktree_under_unrelated_scratch(box):
+    wt = box["tmp"] / ".astra/tmp/nested"
+    wt.parent.mkdir(parents=True)
+    git(box["main"], "worktree", "move", str(box["wt"]), str(wt))
+    code, out = build({**box, "wt": wt})
+    assert code == 0, out
+
+
+def test_unknown_option_is_escaped(box):
+    code, out = run(box, "status", "--bad\x1b[31m")
+    assert code == 2 and r"--bad\x1b[31m" in out and "\x1b" not in out
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_one_warning_for_unreadable_file(box):
+    (box["wt"] / "private.txt").touch(mode=0)
+    code, out = build(box)
+    assert code == 0 and out.count("cannot read") == 1, out
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_unwritable_inherited_tmpdir(box):
+    tmp = box["tmp"] / "readonly"
+    tmp.mkdir(mode=0o500)
+    try:
+        code, out = build(box, TMPDIR=str(tmp))
+        assert code == 0 and "TMPDIR" in out, out
+    finally:
+        tmp.chmod(0o700)
+
+
+@pytest.mark.usefixtures("enforce_permissions")
+def test_scratch_during_live_and_stopped_runs(box):
+    wt = str(box["wt"])
+    scratch = box["wt"] / ".astra/tmp"
+    script = 'write(".astra/tmp/item","x"); os.mkdir(wt+"/.astra/tmp/locked",0)'
+    try:
+        assert build(box, FAKE_SCRIPT=script)[0] == 0
+        marker = {
+            "worktree": wt,
+            "pid": os.getpid(),
+            "started": astra.started(os.getpid()),
+            "files": astra.dirty(wt, astra.pinned(wt)),
+        }
+        astra.write_json(astra.marker_path(wt), marker)
+        assert build(box)[0] == 4
+        assert run(box, "status")[0] == 0
+        marker["started"] = "stopped"
+        astra.write_json(astra.marker_path(wt), marker)
+        code, out = run(box, "status")
+        assert code == 0 and "locked" not in out, out
+        assert (scratch / "item").exists()
+    finally:
+        (scratch / "locked").chmod(0o700)
