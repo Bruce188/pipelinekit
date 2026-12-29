@@ -4,6 +4,7 @@ It never blocks the edit: it exits 0 and prints nothing whatever happens, and a
 prettier that hangs is stopped after 5 s.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -165,20 +166,61 @@ def test_formats_and_stops_a_hang_without_timeout(tmp_path, root, monkeypatch):
     assert src.read_text().endswith("// formatted\n")
 
     pidfile = tmp_path / "formatter.pid"
-    fake_prettier(root, f'echo $$ > "{pidfile}"\nexec sleep 30')
-    _, out, err, took = run_hook(tmp_path, edit(src))
+    # A real prettier can catch SIGTERM.
+    fake_prettier(root, f"trap '' TERM\necho $$ > \"{pidfile}\"\nexec sleep 30")
+    monkeypatch.setenv("PIPELINEKIT_STATE_DIR", str(tmp_path / "state"))
+    calls, out, err, took = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"] * 2
     assert out == err == ""
     assert 4 < took < 15, took
     assert gone(int(pidfile.read_text()))
+    (event,) = (tmp_path / "state" / "events.jsonl").read_text().splitlines()
+    event = json.loads(event)
+    assert (event["hook"], event["kind"]) == ("post-edit-format", "warn")
+    assert event["rule"] == "format.timeout" and "5 s" in event["reason"]
 
 
-def test_survives_a_hanging_prettier(tmp_path, root):
-    fake_prettier(root, "exec sleep 30")
-    src = source(root)
-    calls, out, err, took = run_hook(tmp_path, edit(src))
-    assert calls == [f"--write -- {src}"]
-    assert out == "" and err == ""
-    assert 4 < took < 15, took
+@pytest.mark.parametrize("why", ["not executable", "no interpreter"])
+def test_a_prettier_that_cannot_start_stays_quiet(tmp_path, root, why):
+    prettier = fake_prettier(root)
+    if why == "not executable":
+        prettier.chmod(0o644)
+    else:
+        prettier.write_text("#!/no/such/interpreter\n")
+    calls, out, err, _ = run_hook(tmp_path, edit(source(root)))
+    assert calls == [] and out == err == ""
+
+
+@pytest.mark.parametrize("place", ["project", "node_modules", "node_modules/.bin"])
+def test_a_folder_anyone_can_write_to_runs_nothing(tmp_path, root, place):
+    """Below /tmp, another user can plant a package.json and a prettier."""
+    fake_prettier(root)
+    src = source(root, "home/notes.json")
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
+    (root / place.replace("project", ".")).chmod(0o1777)
+    calls, out, err, _ = run_hook(tmp_path, edit(src))
+    assert len(calls) == 1 and out == err == ""
+
+
+@pytest.mark.parametrize("place", ["project", "prettier"])
+def test_a_prettier_of_another_user_is_not_run(root, monkeypatch, place):
+    spec = importlib.util.spec_from_file_location("post_edit_format", HOOK)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    prettier = os.fsencode(fake_prettier(root))
+    path = os.fsencode(source(root))
+    assert hook.prettier_for(path) == prettier
+    theirs = prettier if place == "prettier" else os.fsencode(root)
+    real = os.stat
+
+    def stat(name, *args, **kw):
+        st = real(name, *args, **kw)
+        if name != theirs:
+            return st
+        return os.stat_result([*st[:4], os.geteuid() + 1, *st[5:]])
+
+    monkeypatch.setattr(hook.os, "stat", stat)
+    assert hook.prettier_for(path) is None
 
 
 def test_a_failing_prettier_stays_quiet(tmp_path, root):
@@ -201,6 +243,7 @@ def test_a_failing_prettier_stays_quiet(tmp_path, root):
         dict(tool_input=dict(file_path=5)),
         dict(tool_input=dict(file_path="")),
         dict(tool_input=dict(file_path="/no/such/dir/index.ts")),
+        dict(tool_input=dict(file_path="/x/\ud800.ts")),
     ],
 )
 def test_always_exits_zero_and_quietly(tmp_path, root, stdin):
