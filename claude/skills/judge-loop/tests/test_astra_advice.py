@@ -55,3 +55,10 @@ def test_patch_inventory(box):  # noqa: F811
     patch = next(line for line in out.splitlines() if "held back for review in" in line)
     assert ".githooks/a" in patch and ".githooks/mod" not in patch, out
     assert "left on disk, in no patch: .githooks/mod/" in out
+
+
+def test_readable_helper_with_pipe(box):  # noqa: F811
+    live_hook(box)
+    script = 'write("scripts/a0", "work")\nos.mkfifo("scripts/update")'
+    code, out = build(box, FAKE_SCRIPT=script)
+    assert code == 5 and "access" not in out and "move each" in out, out

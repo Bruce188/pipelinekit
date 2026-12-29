@@ -497,7 +497,9 @@ def action(path: str, reason: str, kept: dict | None, rel: str, kind: str = ""):
 
 def instructions(entries: dict) -> tuple[dict, str]:
     """Name the removable entries first and explain only the visible labels."""
-    order = sorted(entries, key=lambda p: entries[p][0] != Action.REMOVE)
+    order = sorted(entries, key=lambda p: (
+        entries[p][0] != Action.REMOVE, entries[p][1] == "unsaved path"
+    ))
     shown = {p: entries[p][1] for p in order}
     groups = {}
     for p in order[:5]:
@@ -507,70 +509,37 @@ def instructions(entries: dict) -> tuple[dict, str]:
                             for step, labels in groups.items())
 
 
-def entry_kind(path: str, after: dict, full: set[str], yours: set[str]) -> str:
-    """What an entry is, from the snapshot, without opening it; '' for a file,
-    a link, or a closed path that is or may be yours. A folder is empty when
-    nothing but folders is in it, and one that cannot be listed is not."""
-    state = after.get(path) or ("",)
-    if state[0] == "dir":
-        return "folder with content" if path.rstrip("/") in full else "empty folder"
-    if state[0] == "unreadable":
-        folder = os.path.isdir(path) and not os.path.islink(path)
-        return "unreadable folder" if folder and path not in yours else ""
-    if state[0] == "other":
-        if stat.S_ISFIFO(state[1]):
-            return "named pipe"
-        if stat.S_ISSOCK(state[1]):
-            return "socket"
-        return "special file"
-    return ""
-
-
-def advise(left: dict, before: dict, after: dict, roots: list[str], kept: dict | None) -> tuple[dict, str]:
-    """The one place that says what to do with entries left on the disk (left:
-    each path and why): (the same with what each entry is, the checkout's
-    .git and then the entries to remove first, the advice)."""
+def advise(left: dict, after: dict, wt: str, kept: dict | None) -> tuple[dict, str]:
+    """Use the hook snapshot to distinguish empty trees from folders with data."""
     full: set[str] = set()
     for path, state in after.items():
         while state[0] != "dir" and (path := os.path.dirname(path)) not in full:
             full.add(path)
             if path == os.path.dirname(path):
                 break
-    # The hook folders themselves and what was there before may be yours.
-    yours = {*before, *roots}
-    kinds = {p: entry_kind(p, after, full, yours) for p in left if p != roots[0]}
-    read = ("folder with content", "unreadable folder")
-    found = sorted({k for k in kinds.values() if k})
-    steps = []
-    if remove := [k for k in found if k not in read]:
-        steps.append(f"remove each {' and '.join(remove)}")
-    if keep := [k for k in found if k in read]:
-        steps.append(
-            f"open and read each {' and '.join(keep)} and keep what you need "
-            "elsewhere before removing it"
-        )
-    if not steps:
-        wt = os.path.dirname(roots[0])
-        entries = {
-            p: action(p, left[p], kept, os.path.relpath(p, wt))
-            for p in kinds
-        }
-        shown, advice = instructions(entries)
-        if roots[0] in left:
-            shown = {roots[0]: left[roots[0]], **shown}
-            steps.append("restore access to the checkout's .git entry and run status")
-        if advice:
-            steps.append(advice)
-        return shown, "; ".join(steps)
-    elif not all(kinds.get(p) for p in left):
-        steps.append("read the regular files after restoring access")
 
-    def rank(path: str) -> int:
-        kind = kinds.get(path)
-        return 0 if path == roots[0] else 3 if not kind else 2 if kind in read else 1
+    dotgit = os.path.join(wt, ".git")
+    entries = {}
+    for p, why in left.items():
+        if p == dotgit:
+            continue
+        state = after.get(p, ("",))
+        kind = ""
+        if state[0] == "dir":
+            kind = "folder with content" if p.rstrip("/") in full else "empty folder"
+        elif state[0] == "other":
+            if stat.S_ISFIFO(state[1]):
+                kind = "named pipe"
+            elif stat.S_ISSOCK(state[1]):
+                kind = "socket"
+        entries[p] = action(p, why, kept, os.path.relpath(p, wt), kind)
 
-    shown = {p: kinds.get(p) or left[p] for p in sorted(left, key=rank)}
-    return shown, "; ".join(steps)
+    shown, advice = instructions(entries)
+    if dotgit in left:
+        shown = {dotgit: left[dotgit], **shown}
+        first = "restore the checkout's original .git entry and run status"
+        advice = first + ("; " + advice if advice else "")
+    return shown, advice
 
 
 def active_hooks(before: dict, after: dict, roots: list[str], why: dict) -> dict:

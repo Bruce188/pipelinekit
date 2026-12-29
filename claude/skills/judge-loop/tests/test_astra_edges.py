@@ -82,11 +82,11 @@ def test_hook_folder_with_content_is_read_first(box, closed):  # noqa: F811
     script = 'write("scripts/update/main.py", "work")\n'
     script += 'os.chmod("scripts/update", 0)\n' if closed else ""
     folder = box["wt"] / "scripts/update"
-    kind = "unreadable folder" if closed else "folder with content"
+    kind = "unreadable folder (chmod u+rwx)" if closed else "folder with content"
     try:
         for code, out in (build(box, FAKE_SCRIPT=script), run(box, "status")):
             assert code == 5 and f"scripts/update ({kind})" in out, out
-            assert f"open and read each {kind} and keep what you need" in out, out
+            assert ("restore access" if closed else "move each folder with content") in out, out
             assert "; remove" not in out, out
     finally:
         folder.chmod(0o755)
@@ -135,7 +135,7 @@ def test_folder_left_for_review_has_advice(box):  # noqa: F811
     code, out = build(box, FAKE_SCRIPT=script)
     line = next(ln for ln in out.splitlines() if "folder left for review: " in ln)
     assert "scripts/b (empty folder), scripts/a (folder with content); remove" in line
-    assert "open and read each folder with content and keep what you need" in line
+    assert "move each folder with content" in line
     assert run(box, "status")[0] == 0
 
 
