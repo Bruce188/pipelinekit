@@ -246,12 +246,21 @@ def test_mixed_utf8(value):
 def decode_one(piece):
     if re.fullmatch(r"%[\da-fA-F]{2}", piece):
         return chr(int(piece[1:], 16))
-    if re.fullmatch(r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4})", piece):
-        return chr(int(piece[2:], 16))
-    if re.fullmatch(r"\\(?:0[0-7]{3}|[0-7]{1,3})", piece):
+    if re.fullmatch(r"\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8})", piece):
+        return chr(min(0x10FFFF, int(piece[2:], 16)))
+    if re.fullmatch(r"\\[0-7]{1,4}", piece):
         return chr(int(piece[1:], 8))
-    if re.fullmatch(r"&(?:#(?:x[\da-fA-F]+|\d+)|nbsp);?", piece):
-        return html.unescape(piece)
+    if re.fullmatch(
+        r"&(?:#(?:x[\da-fA-F]+|\d+)|nbsp|period|amp|percnt|bsol|sol);?", piece
+    ):
+        if piece[1] != "#":
+            return html.unescape(piece.rstrip(";") + ";")
+        digits = piece[2:].rstrip(";")
+        return chr(
+            min(0x10FFFF, int("0" + digits, 16 if digits.startswith("x") else 10))
+        )
+    if piece in (r"\/", r"\"", r"\'"):
+        return piece[1]
     if piece == "^[":
         return "\x1b"
     if len(piece) == 2 and piece[0] == "\\":
@@ -358,3 +367,92 @@ def test_invalid_reference_withheld(capsys):
 )
 def test_local_choices_in_comparable_text(value, login):
     check(value, "[K***" if value.startswith("[K") else "***", login)
+
+
+F1 = [r"\01%351", r"\015%31", r"\0%3151", r"\01&#53;1", r"\01\x351", r"\01\u00351"]
+PRIVATE = [
+    "quen.tavrik",
+    "quen-tavrik",
+    "quen van tavrik",
+    "quën.tavrik",
+    "nuen.tavrik",
+]
+
+
+@pytest.mark.parametrize("login", PRIVATE)
+@pytest.mark.parametrize("piece", F1)
+def test_encoded_octal_digit(login, piece):
+    check(login.replace("i", piece), "***", login)
+
+
+def forms(char):
+    n = ord(char)
+    yield "percent", "".join(f"%{b:02x}" for b in char.encode())
+    yield "byte", rf"\x{n:02x}"
+    yield "unicode", rf"\u{n:04x}"
+    yield "long", rf"\U{n:08x}"
+    for width in range(len(f"{n:o}"), 5):
+        yield f"octal{width}", "\\" + format(n, f"0{width}o")
+    for ending in ("", ";"):
+        yield "decimal" + ending, f"&#00{n}" + ending
+        yield "hex" + ending, f"&#x00{n:x}" + ending
+    if char in "\\/\"'":
+        yield "short", "\\" + char
+    if char in ".&%\\/":
+        yield (
+            "named",
+            "&"
+            + dict(
+                zip(".&%\\/", ["period", "amp", "percnt", "bsol", "sol"], strict=True)
+            )[char]
+            + ";",
+        )
+
+
+@pytest.mark.parametrize("seed", range(518013, 518017))
+def test_recursive_grammar(seed):
+    from collections import Counter
+
+    rng = random.Random(seed)
+    counts = Counter()
+    hiders = {n: ship_private.Hider(names=[n]) for n in PRIVATE + ["n\x01v", "n/v"]}
+    for case in range(3000):
+        name = rng.choice(list(hiders))
+        at = rng.randrange(len(name))
+        kind, value = rng.choice(list(forms(name[at])))
+        # Stratify the rare widths. A one-digit octal needs a control.
+        if case < 360:
+            kind = ([f"octal{w}" for w in range(1, 5)] + ["short", "named"])[case // 60]
+            name = "n\x01v" if kind == "octal1" else "n/v"
+            at = 1
+            value = dict(forms(name[at]))[kind]
+        counts[kind] += 1
+        for depth in range(rng.randint(1, 4)):
+            i = rng.randrange(len(value))
+            if not depth and kind.startswith("octal"):
+                i = rng.randrange(1, len(value))
+                counts[kind + " nested"] += 1
+            sub, piece = rng.choice(list(forms(value[i])))
+            counts[sub] += 1
+            value = value[:i] + piece + value[i + 1 :]
+        text = name[:at] + value + name[at + 1 :]
+        hider = hiders[name]
+        assert ship_private.left("note", text.encode(), hider=hider), text
+        hidden = hider.hide(text)
+        assert hidden in ("***", "[withheld]"), text
+        assert not ship_private.left("note", hidden.encode(), hider=hider)
+        assert all(name not in v for v in readings(hidden))
+    print(seed, counts)
+    for key in {k for c in ".\x01/" for k, _ in forms(c)} | {
+        f"octal{w} nested" for w in range(1, 5)
+    }:
+        assert counts[key] >= 50
+
+
+@pytest.mark.parametrize(
+    "text", [r"\1\2", r"C:\2024\x", r"C:\new\table", r"word\\nword"]
+)
+def test_small_reading_sets(text):
+    hider = ship_private.Hider(names=["fexnor.zin"])
+    assert hider.hide(text) == text
+    assert not ship_private.left("note", text.encode(), hider=hider)

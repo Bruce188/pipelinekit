@@ -870,3 +870,16 @@ def test_repeated_and_hostile_exports(two):
     assert files["followups.md"] == "[withheld]"
     assert "followups.md line 1: invalid character reference" in done.stdout
     assert "zorbel" not in done.stdout
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_export_encoded_octal_digit(two, index):
+    from test_ship_privacy import F1, PRIVATE
+
+    login = PRIVATE[index]
+    two.cloud.env["LOGNAME"] = login
+    two.cloud.tested(notes="\n".join(login.replace("i", part) for part in F1))
+    two.export()
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"].splitlines() == [
+        "***"
+    ] * len(F1)

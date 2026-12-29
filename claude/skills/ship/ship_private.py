@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import getpass
-import html
 import json
 import os
 import re
@@ -20,7 +19,8 @@ import unicodedata
 from array import array
 
 from ship_records import Refused
-from ship_scan import PARTIAL, Odd, options_for, reduce_text, validate
+from ship_scan import DECODE_LIMIT as DECODE_LIMIT
+from ship_scan import Odd, chart_for, projection
 
 PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
@@ -130,150 +130,33 @@ def spelling(value):
     return "".join(parts)
 
 
-# Accept names even when a producer omitted the trailing semicolon.
-ENTITIES = {k.rstrip(";"): v for k, v in html.entities.html5.items()}
-# Longest first within each initial. Grouping by initial lets the engine
-# reject unrelated names without walking the entire HTML vocabulary.
-ENTITY_NAMES = "|".join(
-    first
-    + "(?:"
-    + "|".join(
-        name[1:]
-        for name in sorted(ENTITIES, key=len, reverse=True)
-        if name.startswith(first)
-    )
-    + ")"
-    for first in sorted({name[0] for name in ENTITIES})
-)
-SHORT = dict(zip("nrtbfvaeE", "\n\r\t\b\f\v\a\x1b\x1b", strict=True))
-# Match a single UTF-8 character, including a mixture of byte spellings.
-# Octal escapes have variable width, so only three digits can be high bytes.
-BYTE = re.compile(r"(?:%|\\[xX])[a-fA-F0-9]{2}|\\[0-3][0-7]{2}")
-LEAD = r"(?:(?:%|\\[xX])[c-fC-F][a-fA-F0-9]|\\3[0-7]{2})"
-CONT = r"(?:(?:%|\\[xX])[89aAbB][a-fA-F0-9]|\\2[0-7]{2})"
-MARKER = re.compile(r"[%&\\^]")
-ESCAPE = re.compile(
-    rf"(?={MARKER.pattern})(?:"
-    rf"(?P<utf8>{LEAD}{CONT}{{1,3}})"
-    r"|%(?P<percent>[a-fA-F0-9]{2})"
-    r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
-    r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>0[0-7]{3}|[0-7]{1,3})"
-    r"""|(?P<short>[\\/"'nrtbfvaeE]))"""
-    r"|(?P<caret>\^\[)"
-    r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
-    rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?)"
-)
-DECODE_LIMIT = 12
 WORK_LIMIT = 128 * 1024 * 1024
-OVERLAP = re.compile(r"\\0[0-7]{3}|\\\\")
-
-
-def expansion(hit):
-    """Yield decoded characters and the width of their source spelling."""
-    if hit["utf8"]:
-        parts = BYTE.findall(hit[0])
-        data = bytes(
-            int(part[-2:], 16)
-            if part[0] == "%" or part[1] in "xX"
-            else int(part[1:], 8)
-            for part in parts
-        )
-        for char in data.decode("utf8", "surrogateescape"):
-            size = len(char.encode("utf8", "surrogateescape"))
-            width = sum(map(len, parts[:size]))
-            del parts[:size]
-            yield char, width
-        return
-    if hit["percent"]:
-        yield chr(int(hit["percent"], 16)), 3
-        return
-    if hit["entity"]:
-        word = ENTITIES[hit["entity"]]
-    elif hit[0].startswith("&"):
-        try:
-            word = html.unescape(hit[0])
-            # HTML drops ESC and remaps C1 controls to Windows-1252.
-            digits = hit[0][2:].rstrip(";")
-            code = int("0" + digits, 16 if digits[0] in "xX" else 10)
-            if code == 27 or 0x80 <= code <= 0x9F:
-                word = chr(code)
-        except ValueError:
-            raise Refused("invalid numeric character reference") from None
-    elif hit["caret"]:
-        word = "\x1b"
-    elif hit["short"]:
-        word = SHORT.get(hit["short"], hit["short"])
-    elif hit["octal"]:
-        word = chr(int(hit["octal"], 8))
-    else:
-        number = int(hit["unicode"] or hit["long"] or hit["byte"], 16)
-        word = chr(number) if number <= 0x10FFFF else "\ufffd"
-    yield word, len(hit[0])
 
 
 class Source:
-    """Map a decoded offset back through one layer, only on the first hit."""
+    """Map offsets lazily, using the same edges that built the view."""
 
-    def __init__(self, text, outer):
-        self.text, self.outer = text, outer
+    def __init__(self, text, outer, chart=None):
+        self.text, self.outer, self.chart = text, outer, chart
         self.starts, self.ends = array("I"), array("I")
 
     def __getitem__(self, index):
         if not self.starts:
             end = 0
-            for hit in ESCAPE.finditer(self.text):
-                pos = hit.start()
+            for pos in reversed(self.chart):
+                if pos < end:
+                    continue
                 self.starts.extend(range(end, pos))
                 self.ends.extend(range(end + 1, pos + 1))
-                for word, width in expansion(hit):
-                    self.starts.extend([pos] * len(word))
-                    pos += width
-                    self.ends.extend([pos] * len(word))
-                end = hit.end()
+                word, end, _ = max(self.chart[pos], key=lambda edge: edge[1])
+                self.starts.extend([pos] * len(word))
+                self.ends.extend([end] * len(word))
             self.starts.extend(range(end, len(self.text)))
             self.ends.extend(range(end + 1, len(self.text) + 1))
         a, b = self.starts[index], self.ends[index]
         if self.outer is None:
             return a, b
-        if a + 1 == b:
-            return self.outer[a]
         return self.outer[a][0], self.outer[b - 1][1]
-
-
-def layers(text, choices, charge):
-    """Decode in context. Most fields need no source map at all."""
-    spans = None
-    # Reuse only the expansions of individual escapes. Store ambiguous
-    # symbols at their decoded positions as the first pass emits them.
-    symbols = {}
-    removed = 0
-
-    def replace(hit):
-        nonlocal removed
-        key = hit[0]
-        if key in symbols:
-            word, options = symbols[key]
-        else:
-            word = "".join(part for part, _ in expansion(hit))
-            options = options_for(hit, word, ESCAPE, expansion)
-            if len(symbols) < 256:
-                symbols[key] = (word, options)
-        if depth == 0:
-            if options:
-                choices[hit.start() - removed] = options
-            removed += len(key) - len(word)
-        return word
-
-    for depth in range(5):
-        charge(len(text))
-        # An intermediate level may momentarily form a bad code point
-        # while the inner digits are still being decoded.
-        validate(text, raw=depth == 0)
-        yield text, spans
-        if depth == 4 or not MARKER.search(text) or not ESCAPE.search(text):
-            return
-        spans = Source(text, spans)
-        text = ESCAPE.sub(replace, text)
 
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands.
@@ -358,28 +241,9 @@ def comparable(text, spans=None, plus=False):
     return text, spans
 
 
-UTF8 = re.compile(
-    r"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
-)
-
-
-def joined_bytes(text):
-    """Byte spellings can differ even within one character."""
-    for hit in UTF8.finditer(text):
-        with contextlib.suppress(UnicodeDecodeError):
-            yield hit.start(), hit.end(), hit[0].encode("latin1").decode("utf8")
-
-
-def byte_views(views):
-    for text, spans in views:
-        yield text, spans
-        if text and not text.isascii() and UTF8.search(text):
-            yield rewrite(text, spans, joined_bytes(text))
-
-
 def decoded(views, plus, possible):
     """Keep literal checks as well as the visible, canonical reading."""
-    for view, spans in byte_views(views):
+    for view, spans in views:
         yield view, spans, False
 
         shown, mapping = visible(view, spans)
@@ -487,6 +351,7 @@ class Hider:
         self.login = re.compile(rf"(?<![^\W_]){bounded}", re.I)
         self.after_colour = re.compile(bounded, re.I)
 
+        self.paths = paths
         self.variants = variants | paths
         # Every spelling keeps its longest ASCII alphanumeric run intact.
         # A non-ASCII view may still compose or case-fold into a match.
@@ -506,7 +371,7 @@ class Hider:
         try:
             for _ in range(4):
                 start = self.work
-                before, text = text, self.once(text, names)
+                before, text = text, self.once(text, names, field)
                 if text == before:
                     if self.reserved is not None:
                         cost = self.work - start
@@ -515,36 +380,23 @@ class Hider:
                     return text
             return self.withhold(field, text, 1, "unstable masking")
         except Odd as exc:
-            if exc.reason == "work limit reached":
-                return self.withhold(
-                    field, text, text.count("\n", 0, exc.pos) + 1, exc.reason
-                )
-            # Locate all affected lines without repeatedly scanning the field.
-            lines = text.split("\n")
-            for n, line in enumerate(lines):
-                try:
-                    for _ in layers(line, {}, self.charge):
-                        pass
-                    self.reduced(line)
-                except Odd as error:
-                    if error.reason == "work limit reached":
-                        return self.withhold(field, text, n + 1, error.reason)
-                    lines[n] = self.withhold(field, line, n + 1, error.reason)
-            clean = "\n".join(lines)
-            if clean == text:
-                return self.withhold(field, text, 1, exc.reason)
-            return self.hide(clean, names, field)
+            return self.withhold(
+                field,
+                text,
+                text.count("\n", 0, min(len(text), exc.pos)) + 1,
+                exc.reason,
+            )
 
     def withhold(self, field, text, line, reason):
         self.withheld.append(field)
         print(f"{field} line {line}: {reason}")
         return "[withheld]" if len(text) >= 10 else "***"[: len(text)]
 
-    def once(self, text, names):
+    def once(self, text, names, field):
         text = FILE_URL.sub("", text)
         for root in self.roots:
             text = re.sub(rf"{re.escape(root)}(?:/(?=\S)|(?![\w.-]))", "./", text)
-        matches = self.scan(text, names)
+        matches = self.scan(text, names, field=field)
         out, end = [], 0
         for start, stop, mark, _ in sorted(matches, key=lambda x: (x[0], -x[1])):
             if start >= end:
@@ -576,93 +428,130 @@ class Hider:
         self.require(size)
         self.work += size
 
-    def reduced(self, text):
-        self.charge(len(text))
-        result = reduce_text(text, ESCAPE, MARKER, expansion, DECODE_LIMIT)
-        validate(result[0])
-        return result
+    def scan(self, text, names=True, verify=False, field="text"):
+        bad = {}
 
-    def scan(self, text, names=True, verify=False):
+        def odd(i, reason):
+            start = text.rfind("\n", 0, i) + 1
+            end = text.find("\n", i)
+            bad[start] = (len(text) if end < 0 else end, reason)
+            return start
+
         try:
-            choices = {}
-            views = list(layers(text, choices, self.charge))
+            self.charge(len(text))
+            chart = chart_for(text, self.charge, odd)
+            line = 1
+            last = 0
+            for i, (end, reason) in sorted(bad.items()):
+                if verify:
+                    yield i, end, "***", reason
+                    return
+                line += text.count("\n", last, i)
+                last = i
+                yield i, end, self.withhold(field, text[i:end], line, reason), reason
+            views = [(text, None)]
+            if chart:
+                views.append((projection(text, chart), Source(text, None, chart)))
             yield from self.inspect(views, names, verify)
-            if len(views) == 1:
-                return
-            # For independent escapes the first decoding is already the
-            # scanner output. Only nesting and ambiguity need a second buffer.
-            if (
-                len(views) == 2
-                and not PARTIAL.search(text)
-                and not OVERLAP.search(text)
-            ):
-                if choices and names:
-                    yield from self.local_names(*views[-1], choices)
-                return
-            view, starts, ends, choices = self.reduced(text)
-            spans = Source(text, None)
-            spans.starts, spans.ends = starts, ends
-            if view != views[-1][0]:
-                yield from self.inspect([(view, spans)], names, verify)
-            if choices and names:
-                yield from self.local_names(view, spans, choices)
+            if chart:
+                yield from self.local_names(text, chart, names)
         except Odd as exc:
             if not verify:
                 raise
             yield 0, len(text), "***", exc.reason
 
-    def local_names(self, view, spans, choices):
-        """Advance possible name positions together, merging equal states."""
-        # Most quoted logs contain thousands of short escapes but lack
-        # letters required by every login. Include all local spellings in
-        # the check. Non-ASCII symbols may still compose into new letters.
-        if view.isascii():
-            letters = set(view.lower())
-            for options in set(choices.values()):
-                for option in options:
-                    letters.update(option.lower())
-            if all(c.isascii() for c in letters) and not any(
-                letters.issuperset(word) for word in self.required
-            ):
-                return
-        # Keep each choice in one slot during canonicalization. The source
-        # map distinguishes those slots from literal underscores.
-        symbols = list(view)
-        for pos in choices:
-            symbols[pos] = "_"
-        clean, mapping = comparable("".join(symbols), plus=self.plus)
-        boundaries = {hit.end() for hit in COLOUR.finditer(clean)}
-        by_first = {}
+    def local_names(self, text, chart, names):
+        """Intersect the source graph with the identifier language.
+
+        Equal suffixes at the same offset need only the earliest start.
+        A raw edge can always be taken, even inside another escape.
+        """
+        letters = set(text.lower())
+        for edges in chart.values():
+            for word, _, _ in edges:
+                letters.update(word.lower())
+        if all(c.isascii() for c in letters) and not any(
+            letters.issuperset(word) for word in self.required
+        ):
+            return
+
+        def fold(word):
+            return unicodedata.normalize("NFD", word.lower()).replace("\\", "/")
+
+        initial = {}
         for name in self.variants:
-            name = unicodedata.normalize("NFD", name.lower())
-            by_first.setdefault(name[0], []).append(name)
-        active = {}
-        for i, c in enumerate(clean):
-            slot = mapping[i][0] if mapping and c == "_" else i
-            options = choices.get(slot) if c == "_" else None
-            if i == 0 or not clean[i - 1].isalnum() or options or i in boundaries:
-                for option in options or (c,):
-                    initial = unicodedata.normalize("NFD", option.lower())[:1]
-                    for name in by_first.get(initial, ()):
-                        active.setdefault(name, i)
-            if not active:
-                continue
-            following = {}
-            for part, start in active.items():
-                for word in options or (c,):
-                    value = unicodedata.normalize("NFD", word.lower())
-                    if word.isspace():
+            path = name in self.paths
+            if path or names:
+                value = fold(name)
+                initial.setdefault(value[0], []).append((value, path))
+        if not initial:
+            return
+        boundaries = {hit.end() for hit in COLOUR.finditer(text)}
+        starts = set()
+        for i, edges in chart.items():
+            for word, end, _ in edges:
+                if not word[-1].isalnum():
+                    boundaries.add(end)
+                if fold(word)[0] in initial:
+                    starts.add(i)
+        candidates = re.compile(
+            "[" + re.escape("".join(initial)) + r"\\\x80-\U0010ffff]", re.I
+        )
+        starts.update(m.start() for m in candidates.finditer(text))
+        seen = set()
+        for start in sorted(starts):
+            pending = [(start, None, False)]
+            while pending:
+                i, part, path = pending.pop()
+                if i >= len(text) or (i, part, path) in seen:
+                    continue
+                seen.add((i, part, path))
+                options = chart.get(i, ())
+                self.charge(1 + len(options))
+                for word, end, _ in ((text[i], i + 1, 0), *options):
+                    value = fold(word)
+                    if word.isspace() or (word == "+" and self.plus):
                         value = " "
-                    if not value or not part.startswith(value):
-                        continue
-                    rest = part[len(value) :]
-                    if rest:
-                        following.setdefault(rest, start)
-                    elif i + 1 == len(clean) or not clean[i + 1].isalnum():
-                        a = mapping[start][0] if mapping else start
-                        b = mapping[i][1] - 1 if mapping else i
-                        yield spans[a][0], spans[b][1], "***", "a private name"
-            active = following
+                    if part and (
+                        unicodedata.category(word[0]) == "Cf"
+                        or (
+                            value == " "
+                            and part[0] != " "
+                            and i
+                            and text[i - 1].isspace()
+                        )
+                    ):
+                        pending.append((end, part, path))
+                    for suffix, home in (
+                        initial.get(value[0], ()) if part is None else [(part, path)]
+                    ):
+                        if (
+                            not part
+                            and not home
+                            and start
+                            and text[start - 1].isalnum()
+                            and start not in boundaries
+                        ):
+                            continue
+                        if not suffix.startswith(value):
+                            continue
+                        rest = suffix[len(value) :]
+                        if rest:
+                            pending.append((end, rest, home))
+                        elif (
+                            end == len(text)
+                            or not text[end].isalnum()
+                            or any(not w[0].isalnum() for w, _, _ in chart.get(end, ()))
+                        ):
+                            a = start
+                            if (
+                                not home
+                                and a
+                                and text[a - 1] == "\\"
+                                and a - 1 in chart
+                            ):
+                                a -= 1
+                            yield a, end, "~" if home else "***", "a private name"
 
     def inspect(self, views, names, verify):
         for view, spans, exact in decoded(views, self.plus, self.possible):
