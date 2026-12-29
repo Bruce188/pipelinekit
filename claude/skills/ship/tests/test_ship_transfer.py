@@ -3,6 +3,8 @@ gates accept the records, `status` shows the same loop, nothing private leaves."
 
 import getpass
 import json
+import random
+import string
 
 import pytest
 import ship_private
@@ -655,3 +657,96 @@ def test_html_entities_in_export(two):
     record = json.loads(two.files()["uat.json"])["rounds"][0]
     for line in record["notes"].splitlines():
         assert line.startswith("~") and "quux" not in line and line.endswith("x ***")
+
+
+def test_escaped_login_boundaries(two):
+    two.cloud.env["LOGNAME"] = "zorbel"
+    lines = []
+    for code in ("n", "r", "t", "b", "f", "v", "u0020", "x20", "U00000020", "040"):
+        for level in range(10):
+            sep = "\\" * (2**level) + code
+            lines.append(f"ran{sep}zorbel here and zorbel{sep}again")
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    assert record["notes"] == "\n".join(lines).replace("zorbel", "***")
+    two.bring()
+
+
+def surround(rng, text):
+    def words():
+        return "".join(rng.choices(string.ascii_letters + " .,!?-:012", k=24))
+
+    return f"{words()} [{text}] {words()}"
+
+
+def layered(rng, char, depth):
+    """Wrap the leading escape marker to grow linearly even at depth ten."""
+    named = {"/": "sol", ".": "period", "&": "amp", "%": "percnt", "\\": "bsol"}
+    value = char
+    for _ in range(depth):
+        head, tail = value[0], value[1:]
+        n = ord(head)
+        forms = [
+            f"%{n:02X}",
+            rf"\u{n:04X}",
+            rf"\x{n:02X}",
+            rf"\{n:03o}",
+            f"&#{n}",
+            f"&#x{n:x}",
+            "&" + named[head],
+        ]
+        if head in "/\\":
+            forms.append("\\" + head)
+        prefix = rng.choice(forms)
+        if prefix.startswith("&") and (
+            rng.getrandbits(1) or tail[:1] in string.hexdigits
+        ):
+            prefix += ";"
+        value = prefix + tail
+    return value
+
+
+@pytest.mark.parametrize("depth", range(1, 11))
+def test_random_private_export(two, depth):
+    rng = random.Random(518 + depth)
+    lines, expected = [], []
+    login = "".join(rng.choices(string.ascii_lowercase, k=9))
+    two.cloud.env["LOGNAME"] = login + ".nimbo"
+    for _ in range(24):
+        leaf = "".join(rng.choices(string.ascii_lowercase, k=9))
+        path = layered(rng, "/", depth) + "home/" + leaf + "/out"
+        name = login + layered(rng, ".", depth) + "nimbo"
+        line = surround(rng, path + " " + name)
+        lines.append(line)
+        expected.append(line.replace(path, "~/out").replace(name, "***"))
+    two.cloud.tested(notes="\n".join(lines))
+    two.export()
+    record = json.loads(two.files()["uat.json"])["rounds"][0]
+    # Compare the entire output to independently constructed safe plaintext.
+    assert record["notes"].splitlines() == expected
+
+
+def test_random_ordinary_export(two):
+    rng = random.Random(519)
+    notes = "\n".join(
+        surround(rng, layered(rng, ".", rng.randint(1, 10))) for _ in range(100)
+    )
+    two.cloud.tested(notes=notes)
+    two.export()
+    assert json.loads(two.files()["uat.json"])["rounds"][0]["notes"] == notes
+
+
+def test_private_only_in_an_intermediate_view():
+    hider = ship_private.Hider(names=["zorbel"])
+    text = "ran%20zorbel%2561"
+    assert ship_private.left("note", text.encode(), hider=hider)
+    assert hider.hide(text) == "ran%20***%2561"
+
+
+def test_exact_decode_limit():
+    hide = ship_private.Hider(names=["fix.ture"]).hide
+    layers = "25" * (ship_private.DECODE_LIMIT - 1)
+    assert hide(f"fix%{layers}2Eture") == "***"
+    with pytest.raises(ship_private.Refused):
+        hide(f"fix%25{layers}2Eture")

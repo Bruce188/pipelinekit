@@ -113,9 +113,12 @@ def spelling(value):
 # Accept names even when a producer omitted the trailing semicolon.
 ENTITIES = {k.rstrip(";"): v for k, v in html.entities.html5.items()}
 ENTITY_NAMES = "|".join(sorted(ENTITIES, key=len, reverse=True))
+SHORT = dict(zip("nrtbfva", "\n\r\t\b\f\v\a", strict=True))
 ESCAPE = re.compile(
     r"(?P<percent>(?:%[a-fA-F0-9]{2})+)"
-    r"|(?<!\\)\\+(?:u(?P<unicode>[a-fA-F0-9]{4})|x(?P<byte>[a-fA-F0-9]{2}))"
+    r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
+    r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>[0-7]{1,3})"
+    r"""|(?P<short>[\\/"'nrtbfva]))"""
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
     rf"|&(?P<entity>{ENTITY_NAMES});?"
 )
@@ -135,8 +138,13 @@ def expansion(hit):
             word = html.unescape(hit[0])
         except ValueError:
             raise Refused("invalid numeric character reference") from None
+    elif hit["short"]:
+        word = SHORT.get(hit["short"], hit["short"])
+    elif hit["octal"]:
+        word = chr(int(hit["octal"], 8))
     else:
-        word = chr(int(hit["unicode"] or hit["byte"], 16))
+        number = int(hit["unicode"] or hit["long"] or hit["byte"], 16)
+        word = chr(number) if number <= 0x10FFFF else "\ufffd"
     yield word, len(hit[0])
 
 
