@@ -190,3 +190,16 @@ def test_ordinary_ancestors_and_inert_copies():
     ):
         found, error = declarations(body, PAIRS[body], "Bruce188/pipelinekit")
         assert not error and found.closed_by() == {4}
+
+
+@pytest.mark.parametrize(
+    "body", [b for b in PAIRS if b.startswith("Part of #1\nCovers: one\n\n")]
+)
+def test_inert_coverage_copy(body):
+    from ship_links import declarations
+
+    found, error = declarations(body, PAIRS[body], "Bruce188/pipelinekit")
+    assert not error
+    errors = []
+    assert list(found.covered_names(["one"], errors)) == ["one"]
+    assert not errors

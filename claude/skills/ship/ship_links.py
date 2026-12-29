@@ -183,7 +183,13 @@ def visibility_problem(rows):
         if reason.startswith("ambiguous") and (
             closing.search(shown) or COVERAGE_MARKER.search(shown)
         ):
-            return f"line {number} ({reason}): {raw.strip()}. {MOVE}"
+            fix = MOVE
+            if "HTML" in reason:
+                fix += " Remove the raw HTML around Closes, Part of and Covers: lines."
+            elif "link" in reason or "code span" in reason:
+                hint = PLAIN_NAME if COVERAGE_MARKER.search(shown) else PLAIN_REF
+                fix += " " + hint
+            return f"line {number} ({reason}): {raw.strip()}. {fix}"
     return ""
 
 
@@ -267,8 +273,19 @@ class Declarations:
         return issues, how, part
 
     def covered_names(self, found, errors=None):
+        accepted = {m[0] for _, _, m, reason in self.coverage if m and not reason}
         for number, raw, match, reason in self.coverage:
             if reason or not match:
+                if reason in (
+                    "code fence",
+                    "indented code",
+                    "HTML comment",
+                    "hidden in inline markup",
+                ):
+                    # An inert example may repeat an already confirmed declaration.
+                    example = raw.strip().removeprefix("<!--").removesuffix("-->")
+                    if example.strip("` ") in accepted:
+                        continue
                 if errors is not None:
                     errors.append(
                         f"line {number} ({reason or 'invalid prefix'}): {raw.strip()}"
