@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 
 import pytest
 from loop_fixtures import AGENTS, HERE, ROLES_DIR, item, loop, play, result
@@ -743,3 +745,51 @@ def test_retry_brief_replaces_interrupted_stop(sb):
     assert [
         json.loads(row) for row in log.read_bytes()[len(counted) :].splitlines()
     ] == [{"stop": "growth", "round": 1, "fix_tokens": 701}]
+
+
+@pytest.mark.parametrize("point", ["log", "save", "replace"])
+@pytest.mark.parametrize("undo", [True, False])
+def test_interrupted_brief(sb, point, undo):
+    first_round(sb, nits=True)
+    sb.change("big.py", 500, tag="code")
+    log = sb.loopdir() / "rounds.jsonl"
+    counted = log.read_bytes()
+    script = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import loop
+point = sys.argv[2]
+replace = os.replace
+save = loop.Loop.save
+def interrupt(src, dst):
+    if dst.name == 'state.json' and point == 'replace':
+        os._exit(77)
+    replace(src, dst)
+    if dst.name == 'rounds.jsonl' and point == 'log':
+        os._exit(77)
+def before_save(self, *args):
+    if point == 'save':
+        os._exit(77)
+    save(self, *args)
+os.replace = interrupt
+loop.Loop.save = before_save
+loop.main(['brief'])
+"""
+    assert (
+        subprocess.run(
+            [sys.executable, "-c", script, str(sb.kit().parent), point]
+        ).returncode
+        == 77
+    )
+    assert log.read_bytes() != counted
+    if undo:
+        sb.change("big.py", 1, tag="small")
+        assert sb.run("brief").code == 0
+        assert log.read_bytes() == counted
+    else:
+        assert sb.run("brief").code == 3
+        assert len(log.read_bytes().splitlines()) == 2
+        stopped = log.read_bytes()
+        assert sb.run("resume", "--note", "continue").code == 0
+        assert sb.run("brief").code == 0
+        assert log.read_bytes() == stopped
