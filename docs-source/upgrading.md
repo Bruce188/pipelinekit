@@ -87,8 +87,9 @@ It installs the judge loop's five agents, `kit-planner`, `kit-builder`,
 alone. It renders `~/.claude/CLAUDE.md` from the kit's template again. A
 `Judge loop:`, `Judge rounds:`, `Judges:`, `Second family:`, `High risk:`, `Stacks:` or `Final round:` line you kept there, like any
 other line of yours, moves under `## Local` at the end of the file, unless
-it is there already. The installer names the backup and up to five moved
-lines, then counts the rest. Plain rules go before your first heading,
+it is there already. Before replacing a changed file, the installer saves it
+as `CLAUDE.md.bak-<timestamp>`. The warning names the backup and up to five
+moved lines, then counts the rest. Plain rules go before your first heading,
 including a heading underlined with dashes or equals signs. Your sections
 may move as a group to keep their original nesting. A kit line you edited
 appears in both versions, so delete the one you do not want. A line meant

@@ -1123,7 +1123,9 @@ UPGRADE = (
     "Judge loop:",
     "Judge rounds:",
     "Judges:",
-    "names the line and names the backup",
+    "moves under ## Local at the end of the file",
+    "the installer saves it as CLAUDE.md.bak-<timestamp>",
+    "The warning names the backup and up to five moved lines, then counts the rest",
     "A line meant for one project belongs in the project's CLAUDE.md",
 )
 
