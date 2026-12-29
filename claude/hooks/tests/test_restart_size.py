@@ -721,6 +721,63 @@ def test_tool_coverage(tmp_path, tools, leading, expected):
         attached("prompt_snapshot", tools=["A", {}]),
     ],
 )
-def test_incomplete_part_is_omitted(tmp_path, row):
+def test_incomplete_part_keeps_valid_entries(tmp_path, row):
     (found,) = read(transcript(tmp_path, boundary(), row, call(80_000)))
-    assert found["restart"] == 80_000 and not found["parts"]
+    assert found["restart"] == 80_000
+    assert list(found["parts"].values()) == ([1] if found["tool_note"] else [3])
+
+
+@pytest.fixture
+def snapshot_358():
+    """Claude Code 2.1.358 attachment layout with synthetic definitions."""
+    names = ["mcp__claude-artifacts__edit_version", "mcp__claude-artifacts__get_artifact"]
+    names.extend(f"tool_{i}" for i in range(57))
+    tools = [
+        {"name": name, "description": "d" * 3700, "schema": {"type": "object"}}
+        for name in names
+    ]
+    tools[-1]["description"] += "x" * 710
+    return dict(attached("prompt_snapshot", leadingTools=names[:7], tools=tools),
+                version="2.1.358")
+
+
+@pytest.mark.parametrize("extra", ["", "Other"])
+def test_leading_names_count_only_when_undefined(tmp_path, snapshot_358, extra):
+    if extra:
+        snapshot_358["attachment"]["leadingTools"].append(extra)
+    line = context_report(tmp_path, snapshot_358)
+    assert f"tool definitions {220_072 + len(extra):,}" in line
+
+
+@pytest.mark.parametrize("key", ["schema", "input_schema"])
+def test_leading_objects_and_mixed_entries(tmp_path, key):
+    tool = {"name": "A", "description": "abc", key: {}}
+    row = attached("prompt_snapshot", tools=["B"], leadingTools=[tool, None, "C"])
+    assert "tool definitions 7 (" in context_report(tmp_path, row)
+
+
+def test_damaged_fields_keep_other_sources(tmp_path):
+    tool = {"name": "A", "description": [], "content": "abc",
+            "schema": 4, "input_schema": {}}
+    row = attached("prompt_snapshot", leadingTools=42, tools=[None, tool])
+    line = context_report(tmp_path, row, attached("skill_listing", content="abc"),
+                          attached("invoked_skills", skills=42))
+    assert "skills 3" in line and "tool definitions 5 (incomplete)" in line
+
+
+def test_removed_first_call_breaks_chain(home, tmp_path):
+    first = dict(call(60_000), uuid="first", parentUuid="c1")
+    later = dict(call(140_000), uuid="later", parentUuid="first")
+    rows = [boundary(uuid="b"), dict(summary(), parentUuid="b")]
+    path = transcript(tmp_path, *rows, first, later)
+    assert read(path)[0]["restart"] == 60_000
+    path = transcript(tmp_path, *rows, later)
+    assert run(home, path) is None
+    assert not read(path)[0]["restart"] and not read(path)[0]["parts"]
+
+
+@pytest.mark.parametrize("subtype", [5, "compact_bound"])
+def test_metadata_stops_stale_warning(home, tmp_path, subtype):
+    path = transcript(tmp_path, *compacted(164_000), boundary(subtype=subtype))
+    assert run(home, path) is None
+    assert not read(path) or not read(path)[-1]["restart"]
