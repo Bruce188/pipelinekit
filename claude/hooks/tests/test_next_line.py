@@ -455,6 +455,28 @@ def test_a_commit_without_a_working_python_says_so(repo, tmp_path, body):
     )
 
 
+def test_a_failed_message_check_is_logged(repo, tmp_path):
+    """python3 runs, but the check itself fails: the event says which rule."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "python3").write_text(
+        '#!/bin/sh\ncase "$*" in\n*"kitlog.py commit-msg error"*) '
+        f'exec "{sys.executable}" "$@" ;;\nesac\n'
+        "exit 1\n"
+    )
+    (tools / "python3").chmod(0o755)
+    repo.write("f.txt", "x\n")
+    p = repo.commit("feat: x", PATH=f"{tools}{os.pathsep}{repo.env['PATH']}")
+    assert p.returncode != 0
+    events = (tmp_path / "state/events.jsonl").read_text().splitlines()
+    event = json.loads(events[-1])
+    assert (event["hook"], event["kind"], event["rule"]) == (
+        "commit-msg",
+        "error",
+        "commit-msg.check-failed",
+    )
+
+
 def test_a_secret_refusal_names_the_next_step(repo):
     repo.write("f.txt", "x\n")
     ends_with_next(

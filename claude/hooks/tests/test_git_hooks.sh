@@ -213,6 +213,7 @@ check "merge, log: pre-commit.allow-secret" ok last_is pre-merge-commit override
 side
 check "merge, PIPELINEKIT_ALLOW_SECRET=1 lets a failed scan through" ok merged STUB_EXIT=1 PIPELINEKIT_ALLOW_SECRET=1
 check "merge, PIPELINEKIT_ALLOW_SECRET=1, failed scan: one event" ok test "$(events)" = "$((n + 2))"
+check "merge, log: failed scan, pre-commit.allow-secret" ok last_is pre-merge-commit override pre-commit.allow-secret
 side; : >"$TMP/gitleaks.argv"; n=$(events)
 check "merge --no-verify skips the scan" ok merged STUB_EXIT=3 -- --no-verify
 check "merge --no-verify never calls gitleaks" fail test -s "$TMP/gitleaks.argv"
