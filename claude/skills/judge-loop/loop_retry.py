@@ -1,5 +1,5 @@
 """Answers save refuses for their form: what was missing, which judge is asked
-next, what they cost and the serious items they name.
+next, what they cost and what of them stays open.
 
 save keeps each one in the judge's .meta file, so that two saves at the same time
 do not write one file; brief, round, accept and abandon copy them into the state.
@@ -104,13 +104,6 @@ def what_missed(loop, err, mode):
 
 # The serious items of a refused answer ------------------------------------------
 
-# One field of an item in an answer that is not JSON, and an open blocking list.
-FIELD = re.compile(
-    r"[\"']?\b(label|about)[\"']?\s*[:=]\s*[\"']?"
-    r"(blocker|correctness|security|money)\b"
-)
-BLOCKING_LIST = re.compile(r"[\"']blocking[\"']\s*:\s*\[\s*[^\]\s]")
-
 
 def entries_of(value):
     """The entries of a list of the answer; a single one outside a list too."""
@@ -136,126 +129,139 @@ def named_serious(data, about):
     return out
 
 
-# The words of a serious item in free text. A text that has one is held whole: no
-# item is read out of it. GAP is what may stand between two words.
-GAP = r"[\W_]{1,3}"
-WORDS = {
-    "blocker": r"blockers?|blocking",
-    "correctness": r"correctness|incorrect(?:ly)?",
-    "security": r"security|insecure|vulnerab(?:le|ility|ilities)",
-    "data loss": (
-        rf"data{GAP}(?:[a-z]+{GAP}){{0,2}}(?:loss|lost)|loss{GAP}of{GAP}data"
-        rf"|(?:lose|loses|losing|lost){GAP}(?:[a-z]+{GAP}){{0,2}}data"
-    ),
-    "money": r"money",
-}
-FIND_WORDS = {
-    name: re.compile(rf"(?<![a-z])(?:{words})(?![a-z])", re.I)
-    for name, words in WORDS.items()
-}
-# The negations that are plainly one: a whole sentence such as "No blocking issues.",
-# or a heading and "none". Any word of EXCEPT in the text, and none of them counts.
+# A refused answer is held unless it can be read as clean. The rule names what is
+# clean, never what is serious: a wording nobody thought of is held. Each statement
+# of the text must be one of these, whole, or a part of the brief's form.
+NOUN = r"(?:items?|issues?|findings?|problems?|concerns?)"
 TOPIC = r"(?:blocking|blockers?|correctness|security|data[ -]loss|money)"
 TOPICS = rf"{TOPIC}(?:(?:, (?:or |and )?| or | and |/){TOPIC})*"
-NOUN = r"(?: (?:items?|issues?|findings?|problems?|concerns?))"
-ENDS = r"(?=[ \t*_]*(?:[.;!](?:\s|\Z)|\n|\Z))"
-NEGATED = re.compile(
-    r"(?:^[ \t#>*_-]*|(?<=[.;!] ))"
-    rf"(?:(?:there are |i found )?no (?:{TOPICS}{NOUN}|blockers)(?: found| left)?{ENDS}"
-    rf"|{TOPICS}{NOUN}?[*_]*:?[*_]*\s*(?:none|0){ENDS})",
-    re.I | re.M,
-)
-EXCEPT = re.compile(
-    r"\b(?:but|except|excluding|however|although|though|unless|only|apart|aside"
-    r"|besides|other than|yet|still)\b",
+CLEAN = re.compile(
+    r"\s*(?:"
+    rf"{TOPICS}(?: {NOUN})?:?\s*(?:none|0)"
+    rf"|(?:there are |i found )?no (?:(?:{TOPICS} )?{NOUN}|blockers)(?: found| left)?"
+    r"|(?:(?:overall|overall score|score|verdict)\b:?[ \t]*)?"
+    r"(?:10(?:\.0)?(?:[ ]?/[ ]?10)?|approve)"
+    r"|(?:(?:the (?:work|change|plan)|it|everything) (?:is|looks) )?(?:fine|good|clean)"
+    r"|here (?:it is|is (?:my|the) (?:answer|review|verdict|json))"
+    r"|verdict|review"
+    r")[ \t]*(?:[.;!:](?=\s|\Z)|(?=\n)|\Z)",
     re.I,
 )
-NON_BLOCKING = re.compile(rf"(?<!not )(?<![a-z])non{GAP}?blocking(?![a-z])", re.I)
-WRAPPED = re.compile(r"\n[ \t]*(?=[a-z])")
-
-# Parts of a cut-off answer that name nothing: its scores and an empty list.
+# Marks of markdown that change no word: a code fence, a heading, a list, bold,
+# and the braces left of a form.
+MARKUP = re.compile(
+    r"^[ \t]*```(?:json)?[ \t]*$|^[ \t]*(?:#{1,6}|[->*])[ \t]+|[*_]{1,2}|[{}]",
+    re.I | re.M,
+)
+WORDS_OF = {
+    "verdict": VERDICTS,
+    "read": READS,
+    "win": LEVELS,
+    "risk": LEVELS,
+    "judge": ALL_ROLES + COMBINED,
+}
+ANSWERS = {"win", "risk", "complexity"}
+MAX_TRIES = 1000  # a failed try reads the text up to its place
+ITEM_LISTS = ("blocking", "improvements", "later")
+# The same form in a text that is not one object, its items and scores taken out.
 SCORES = re.compile(
     r"[\"']dimensions[\"']\s*:\s*\{\s*(?:\"[^\"]*\"\s*:\s*[\d.]+[\s,]*)*\}"
 )
-NO_ITEMS = re.compile(r"[\"']blocking[\"']\s*:\s*\[[\s,]*(?:\]|\Z)")
-ITEM_LISTS = ("blocking", "improvements", "later")
+FORM_PART = re.compile(
+    "(?:"
+    + "|".join(
+        [
+            r'"overall"\s*:\s*[\d.]+(?=[\s,}]|\Z)',
+            r'"unread"\s*:\s*"(?:[^"\\]|\\.)*"',
+            r'(?:"(?:blocking|improvements|later|still_open)"\s*:\s*)?\[[\s,]*\]',
+            r'"(?:dimensions|answers)"\s*:\s*(?=[,}]|\Z)',
+            *(
+                rf'"{key}"\s*:\s*"(?:{"|".join(map(re.escape, words))})"'
+                for key, words in WORDS_OF.items()
+            ),
+        ]
+    )
+    + r")\s*,?"
+)
 
 
-def words_in(text):
-    """The names in WORDS of what a free text speaks of, plain negations aside."""
-    text = WRAPPED.sub(" ", text.replace("\0", "").replace("\r\n", "\n"))
-    if not EXCEPT.search(text):
-        text = NEGATED.sub(" ", text)
-    text = NON_BLOCKING.sub(" ", text)
-    return [name for name, words in FIND_WORDS.items() if words.search(text)]
+def is_clean_text(text):
+    """True when every statement of a free text is one of CLEAN."""
+    text, at = MARKUP.sub("", text.replace("\r\n", "\n")).strip("\ufeff \t\n"), 0
+    while at < len(text):
+        hit = CLEAN.match(text, at)
+        if not hit:
+            return False
+        at = hit.end()
+    return True
 
 
 def is_sorted(value, about):
     """True for an item its judge gave a label and, where asked, what it is about:
     then those say whether it is serious, not its words."""
-    return value.get("label") in LABELS and (not about or value.get("about") in ABOUTS)
-
-
-def is_plain_field(key, value):
-    """True for a field of the form that holds no item."""
-    if key == "dimensions":
-        return isinstance(value, dict) and not any(
-            isinstance(score, (str, list, dict)) for score in value.values()
-        )
-    if key == "answers":
-        return isinstance(value, dict) and set(value) <= {"win", "risk", "complexity"}
-    return key in ("judge", "unread") and isinstance(value, str)
-
-
-def loose_text(value, about):
-    """The text of a parsed value outside the items and the fields of the form."""
-    if isinstance(value, list):
-        return "\n".join(loose_text(entry, about) for entry in value)
-    if not isinstance(value, dict):
-        return str(value)
-    if is_sorted(value, about) and not is_serious(value, about):
-        return ""
-    return "\n".join(
-        f"{key}: {loose_text(entry, about)}"
-        for key, entry in value.items()
-        if entry and not is_plain_field(key, entry)
+    return (
+        isinstance(value, dict)
+        and value.get("label") in LABELS
+        and (not about or value.get("about") in ABOUTS)
     )
 
 
-def beside_items(data, about):
-    """The loose text of an answer, without the items named_serious gives."""
-    rest = {key: value for key, value in data.items() if key != "blocking"}
-    for name in ITEM_LISTS[1:]:
-        if name in rest:
-            entries = entries_of(rest[name])
-            rest[name] = [e for e in entries if not is_serious(e, about)]
-    return loose_text(rest, about)
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def loose_words(text, data, about):
-    """The serious words of a refused answer that stand in none of its items."""
-    try:
-        if isinstance(data, dict):
-            return words_in(beside_items(data, about))
-        text, parts, last = SCORES.sub('"dimensions": {}', text), [], 0
-        for start, end, value in objects_in(text):
-            parts.append(text[last:start])
-            last = end
-            if any(name in value for name in ITEM_LISTS):
-                parts.append(beside_items(value, about))
-            elif not is_serious(value, about):
-                parts.append(loose_text(value, about))
-        return words_in(NO_ITEMS.sub(" ", "".join([*parts, text[last:]])))
-    except RecursionError:
-        return words_in(text)
+def is_plain_field(key, value, raised):
+    """True for a field of an answer, beside its items, that holds what the form asks
+    there; `raised` are the ids of its items."""
+    if value is None or value in ("", [], {}):
+        return True
+    if key == "dimensions":
+        return isinstance(value, dict) and all(map(is_number, value.values()))
+    if key == "answers":
+        return isinstance(value, dict) and set(value) <= ANSWERS
+    if key == "still_open":
+        return isinstance(value, list) and all(x in raised for x in value)
+    if key == "unread":
+        return isinstance(value, str)
+    if key != "overall" and key not in WORDS_OF:
+        return False
+    if isinstance(value, str):
+        return value in WORDS_OF.get(key, ()) or is_clean_text(value)
+    return is_number(value)
+
+
+def is_clean_answer(data, about):
+    """True when a parsed answer says nothing outside its sorted items and the fields
+    of the form. Its serious items are held one by one (named_serious)."""
+    listed = [e for name in ITEM_LISTS for e in entries_of(data.get(name))]
+    raised = [e.get("id") for e in listed if isinstance(e, dict)]
+    return all(
+        is_sorted(entry, about) or is_serious(entry, about)
+        for name in ITEM_LISTS[1:]
+        for entry in entries_of(data.get(name))
+    ) and all(
+        is_plain_field(key, value, raised)
+        for key, value in data.items()
+        if key not in ITEM_LISTS
+    )
+
+
+def once(pairs):
+    """An object of an answer; one that gives a key twice cannot be read, since only
+    the last value would be seen."""
+    out = dict(pairs)
+    if len(out) < len(pairs):
+        raise ValueError("a key given twice")
+    return out
 
 
 def objects_in(text):
     """(start, end, value) of every JSON object that can be read in a text that is
-    not one, outermost first."""
-    decoder = json.JSONDecoder()
-    at = text.find("{")
-    while at >= 0:
+    not one, outermost first; after MAX_TRIES the rest is left as text."""
+    decoder = json.JSONDecoder(object_pairs_hook=once)
+    at, tries = text.find("{"), 0
+    while at >= 0 and tries < MAX_TRIES:
+        tries += 1
         try:
             value, end = decoder.raw_decode(text, at)
             yield at, end, value
@@ -265,23 +271,23 @@ def objects_in(text):
 
 
 def salvage(text, about):
-    """([(kind, entry)], unread): the serious items of an answer that is not one
-    JSON object, and whether it names one that cannot be read."""
-    out = []
-    for _, _, value in objects_in(text):
+    """([(kind, entry)], clean): the serious items of an answer that is not one JSON
+    object, and whether all the rest of it can be read as clean."""
+    out, parts, last, clean_items = [], [], 0, True
+    text = SCORES.sub('"dimensions": ', text)
+    for start, end, value in objects_in(text):
+        parts.append(text[last:start])
+        last = end
         if any(name in value for name in ITEM_LISTS):
             out += named_serious(value, about)
+            clean_items = clean_items and is_clean_answer(value, about)
         elif is_serious(value, about):
             blocks = value.get("label") == "blocker"
             out.append(("blocking" if blocks else "improvement", value))
-    marks = FIELD.findall(text)
-    blockers = sum(1 for _, word in marks if word == "blocker")
-    abouts = sum(1 for name, _ in marks if name == "about") if about else 0
-    read = [entry for _, entry in out if isinstance(entry, dict)]
-    unread = blockers > sum(1 for e in read if e.get("label") == "blocker")
-    unread = unread or abouts > sum(1 for e in read if e.get("about") in SERIOUS)
-    listed = BLOCKING_LIST.search(text) and not any(k == "blocking" for k, _ in out)
-    return out, bool(unread or listed)
+        elif not is_sorted(value, about) and set(value) != ANSWERS:
+            clean_items = False
+    rest = FORM_PART.sub(" ", "".join([*parts, text[last:]]))
+    return out, clean_items and is_clean_text(rest)
 
 
 def held_item(kind, entry, judge, at, about, prs):
@@ -317,35 +323,32 @@ def held_item(kind, entry, judge, at, about, prs):
 
 
 def serious_of(raw, judge, about, prs, rel):
-    """The serious items a refused answer names: blocking, or in a loop of schema 2
-    about correctness, security or money. One that cannot be read, or words of one
-    outside the items, become one item that points at the kept answer, rel."""
+    """What a refused answer keeps open: its serious items (blocking, or in a loop of
+    schema 2 about correctness, security or money), and one item that points at the
+    kept answer, rel, unless all the rest of it can be read as clean."""
     text = raw.decode("utf-8", "replace")
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         data = None
     if isinstance(data, dict):
-        found, unread = named_serious(data, about), False
+        found, is_clean = named_serious(data, about), is_clean_answer(data, about)
     else:
-        found, unread = salvage(text, about)
+        found, is_clean = salvage(text, about)
     if len(found) > MAX_ITEMS:
-        found, unread = found[:MAX_ITEMS], True
+        found, is_clean = found[:MAX_ITEMS], False
     out = [
         held_item(kind, entry, judge, at, about, prs)
         for at, (kind, entry) in enumerate(found, 1)
     ]
-    words = loose_words(text, data, about)
-    if unread or words:
-        # The name of the file keeps the items of two answers apart (see hold).
-        problem = f"{rel.rpartition('/')[2]} names a serious item that cannot be read"
-        if words:
-            problem += f"; it has the words: {', '.join(words)}"
+    if not is_clean:
         lost = {
-            "problem": problem,
+            # The name of the file keeps the items of two answers apart (see hold).
+            "problem": f"{rel.rpartition('/')[2]} cannot be read as clean: it may name "
+            "a serious item",
             "evidence": f"{rel}:1",
             "fix": "read the kept answer as data and deal with what it names",
-            "check": "the item is fixed, or settled by the user",
+            "check": "what it names is fixed, or settled by the user",
         }
         out.append(held_item("blocking", lost, judge, len(out) + 1, about, prs))
     return out

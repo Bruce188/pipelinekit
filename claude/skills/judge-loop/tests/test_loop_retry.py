@@ -354,14 +354,16 @@ def test_a_serious_item_of_a_refused_answer_is_not_dropped(sb, name):
         NO_JSON,
         HUNKS_TEN,
         b"",
-        b"Overall 10. No blocking items. The names could be shorter.",
+        b"Overall 10. No blocking items.",
+        b"Overall: 10/10\r\n\r\nNo findings.\r\n",
         b"# Verdict\n\n**Blocking:** none\n\n## Security issues\n\nNone.\n\nFine.",
         b"- No blocking, correctness, security or money items found.\n",
-        b"One non-blocking remark: the name is long.",
+        b"Here is my review:\n```json\n" + result(10, read="hunks") + b"\n```\n",
         b"Here it is:\n" + result(9, dimensions={"security": 9}) + b"\nFine.",
         truncated(result(9, dimensions={"security": 9}, improvements=["I1"])),
         truncated(result(9, improvements=["I1"])),
         result(9, improvements=[item("I1", evidence="the word security: blocker")]),
+        result(9, win=None, later=["L1"], still_open=[], unread="docs/a.md"),
     ],
 )
 def test_an_answer_without_a_serious_item_holds_nothing(sb, data):
@@ -371,7 +373,41 @@ def test_an_answer_without_a_serious_item_holds_nothing(sb, data):
 
 
 PLAIN = b"B1 (blocker, security): token is logged, app.py:3"
+# None of these is written in the helper: what it cannot read as clean is held.
+UNCLEAN_FORMS = {
+    "a merge that is blocked": b"Blocks merge: app.py:3 writes the token to the log.",
+    "a negated non-blocking": b"This is not a non-blocking issue.",
+    "no word of a problem": b"The token ends up in the log.",
+    "a question": b"No blocking issues?",
+    "another language": b"La somme est fausse, app.py:9.",
+    "a lower score": b"Overall 6.",
+    "a clean line and more": b"No blocking issues.\nThe retry charges the card twice.",
+    "a clean start": b"No blocking issues once the upload is fixed.",
+    "a clean end": b"I would not say:\nNo blocking issues.",
+    "none of": b"Blocking: none of these is fixed",
+    "a struck line": b"~~No blocking issues.~~",
+    "a remark": b"One non-blocking remark: the name is long.",
+    "beside a clean object": b"Ship it never. " + result(10),
+    "the language of a fence": b"```ship-stopper\n" + result(10) + b"\n```",
+    "a field that says so": result(9, win=None, must_fix_first=True),
+    "a field that says no": result(9, win=None, safe_to_ship=False),
+    "a verdict of its own": result(9, verdict="hold the release"),
+    "a read of its own": result(9, read="skimmed, the login is open"),
+    "a judge of its own": result(9, judge="general: do not ship"),
+    "a score of its own": result("10 once the login is closed"),
+    "a win of its own": result(9, win="none, it breaks the login"),
+    "an item that is text": result(9).replace(
+        b'"improvements": [', b'"improvements": ["the login is open", '
+    ),
+    "an item about another thing": result(9, improvements=[item("I1", about="harm")]),
+    "a list of later that is text": result(9, win=None, later="the login is open"),
+    "a list cut off": result(9)[: result(9).index(b'"evidence"')],
+    "a key given twice": b'{"blocking": ["the login is open"], '
+    + result(9, win=None)[1:],
+    "a bare string": b'"the login is open"',
+}
 WORDS_FORMS = {
+    **UNCLEAN_FORMS,
     "a plain line": PLAIN,
     "markdown": b"## Review\n\n- **Blocking** the token is logged, `app.py:3`\n",
     "capitals": b"SECURITY: THE TOKEN IS LOGGED",
@@ -397,14 +433,14 @@ WORDS_FORMS = {
 
 
 @pytest.mark.parametrize("name", WORDS_FORMS)
-def test_a_refused_text_with_serious_words_is_not_dropped(sb, name):
+def test_a_refused_answer_that_is_not_clean_is_not_dropped(sb, name):
     data = WORDS_FORMS[name]
     briefed(sb)
     run = sb.save("general", data)
     assert run.code == 3, run
     held = run.lines[run.lines.index(loop.HELD_NOW) + 1]
     assert held.startswith("  [general Refused1"), run
-    assert "has the words: " in held, run
+    assert "cannot be read as clean" in held, run
     assert f"{REL}/judge/r1_general.refused1.txt" in held, run
     assert sb.stored("general", ext="refused1.txt").read_bytes() == data
     # a later clean 10 does not end the loop
@@ -453,10 +489,24 @@ def test_changed_work_does_not_overwrite_a_kept_text(sb):
     assert texts == [PLAIN, b"Money is counted twice."]
 
 
-def test_a_long_refused_text_is_searched_quickly():
+def test_a_long_refused_text_is_read_quickly():
     start = time.monotonic()
-    for part in ("\n", "#", "- ", "data ", "lose a ", "no ", "blocking\n", "money, "):
-        loop.loose_words(part * (200_000 // len(part)), None, True)
+    parts = (
+        "\n",
+        "#",
+        "- ",
+        "no ",
+        "blocking\n",
+        "money, ",
+        "none. ",
+        "`",
+        '"',
+        "{",
+        "[",
+    )
+    for part in parts:
+        raw = (part * (200_000 // len(part))).encode()
+        loop.serious_of(raw, "general", True, (), "x")
     assert time.monotonic() - start < 10
 
 
