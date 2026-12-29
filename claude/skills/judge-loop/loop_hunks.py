@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import re
-from collections import defaultdict, deque
+from collections import defaultdict
 
 PARTIAL = b"# Moved lines were left out of this partial file change."
 CONTEXT = 5
-MIN_BLOCK = 20
 HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
-ALNUM = re.compile(rb"[A-Za-z0-9]")
 
 
 class Hunk:
@@ -73,103 +72,164 @@ def key(hunk, j):
     return text if unterminated else text + b"\n"
 
 
-def runs(hunk):
-    """The runs of a hunk: [indices] of neighbouring lines with the same sign."""
-    out, last = [], None
-    for j, line in enumerate(hunk.lines):
-        tag = line[:1]
-        if tag in (b"+", b"-") and tag == last:
-            out[-1].append(j)
-        elif tag in (b"+", b"-"):
-            out.append([j])
-        last = tag
-    return out
+HEADER = re.compile(rb"^([ \t]*)(?:async\s+)?(?:def|class)\s+(\w+)\b")
 
 
-def substantial(block):
-    return (
-        sum(bool(line.strip()) for line in block) >= 2
-        and len(ALNUM.findall(b"".join(block))) >= MIN_BLOCK
-    )
+class Definition:
+    def __init__(self, source, name, start, end, parent):
+        self.source = source
+        self.name = name
+        self.start = start
+        self.end = end
+        self.parent = parent
+        self.scope = (source.file, parent)
+        self.complete = all(i in source.changes for i in range(start, end))
+
+    def text(self):
+        return tuple(self.source.lines[i] for i in range(self.start, self.end))
 
 
-def windows(runs_on_side, width):
-    """Index exact blocks. Short pairs need corroboration across an edit."""
-    for hunk, start, text in runs_on_side:
-        for i in range(len(text) - width + 1):
-            block = text[i : i + width]
-            if width < 5 and not substantial(block):
-                continue
-            if 2 < width < 5 and sum(bool(line.strip()) for line in block) < 3:
-                continue
-            if width == 2:
-                # Match only when another substantial pair follows the edit
-                # at the same distance on both sides.
-                support = text[i + 3 : i + 5]
-                if not substantial(support):
-                    continue
-                block += support
-            yield block, (hunk, start, text, i)
-
-
-def mark_block(left, right, width):
-    """Extend in lockstep up to an edit, run boundary or previously used line."""
-    old, start, text, i = left
-    new, offset, other, j = right
-    lo, hi = 0, width
-    while (
-        i + lo > 0
-        and j + lo > 0
-        and text[i + lo - 1] == other[j + lo - 1]
-        and not old.moved[start + i + lo - 1]
-        and not new.moved[offset + j + lo - 1]
-    ):
-        lo -= 1
-    while (
-        i + hi < len(text)
-        and j + hi < len(other)
-        and text[i + hi] == other[j + hi]
-        and not old.moved[start + i + hi]
-        and not new.moved[offset + j + hi]
-    ):
-        hi += 1
-    old.moved[start + i + lo : start + i + hi] = [True] * (hi - lo)
-    new.moved[offset + j + lo : offset + j + hi] = [True] * (hi - lo)
-
-
-def mark_moved(files):
-    """Match longer blocks first. Each side spends each line at most once."""
-    sides = {b"-": [], b"+": []}
-    for _, hunks in files:
-        for hunk in hunks:
-            for run in runs(hunk):
-                text = tuple(key(hunk, j) for j in run)
-                sides[hunk.lines[run[0]][:1]].append((hunk, run[0], text))
-
-    if not all(sides.values()):
+def definitions(lines, offset):
+    """Yield outer definitions before their members. Fragments in a bare
+    patch may be indented or unfinished, so also handle simple headers."""
+    if not any(HEADER.match(line) for line in lines):
         return
-    for width in (5, 4, 3, 2):
-        span = 5 if width == 2 else width
-
-        def available(position, span=span):
-            hunk, start, _, i = position
-            return not any(hunk.moved[start + i : start + i + span])
-
-        added = defaultdict(deque)
-        for block, right in windows(sides[b"+"], width):
-            added[block].append(right)
-        for block, left in windows(sides[b"-"], width):
-            matches = added.get(block)
-            if not matches or not available(left):
+    try:
+        tree = ast.parse(b"".join(lines))
+    except (SyntaxError, ValueError, RecursionError):
+        stack = []
+        for i, line in enumerate(lines, offset):
+            if not line.strip() or line.lstrip().startswith(b"#"):
                 continue
-            while matches:
-                right = matches.popleft()
-                if available(right):
-                    mark_block(left, right, width)
-                    if width == 2:
-                        for hunk, start, _, i in (left, right):
-                            hunk.moved[start + i + 3 : start + i + 5] = [True, True]
-                    break
+            indent = len(line) - len(line.lstrip())
+            while stack and indent <= stack[-1][0]:
+                stack.pop()
+            if hit := HEADER.match(line):
+                entry = [hit[2], i, i + 1]
+                stack.append((indent, entry))
+                yield entry
+            for _, entry in stack:
+                entry[2] = i + 1
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            first = (node.decorator_list or [node])[0]
+            yield (
+                node.name.encode(),
+                offset + first.lineno - 1,
+                offset + node.end_lineno,
+            )
+
+
+class Source:
+    """One side of a file. Only changed coordinates can be marked as moved."""
+
+    def __init__(self, file, hunks, sign, blob):
+        self.file = file
+        self.changes = {}
+        self.lines = {}
+        self.owner = {}
+        self.defs = []
+        fragments = []
+        for hunk in hunks:
+            start = hunk.old if sign == b"-" else hunk.new
+            lines = []
+            for j, row in enumerate(hunk.lines):
+                if row[:1] == sign:
+                    self.changes[start + len(lines)] = (hunk, j)
+                if row[:1] in (sign, b" "):
+                    lines.append(key(hunk, j))
+            fragments.append((start, lines))
+        if blob is not None:
+            rows = blob.split(b"\n")
+            lines = [row + b"\n" for row in rows[:-1]]
+            if rows[-1]:
+                lines.append(rows[-1])
+            fragments = [(1, lines)]
+        for start, lines in fragments:
+            self.lines.update(enumerate(lines, start))
+            for name, lo, hi in list(definitions(lines, start)):
+                parent = self.owner.get(lo)
+                definition = Definition(self, name, lo, hi, parent)
+                self.defs.append(definition)
+                for i in range(lo, hi):
+                    self.owner[i] = definition
+
+    def mark(self, i):
+        hunk, j = self.changes[i]
+        hunk.moved[j] = True
+
+
+def pair_definitions(old, new):
+    """Pair whole removals with additions. Never use a shared body to
+    infer identity. A copied definition spends only one removal."""
+    groups = defaultdict(lambda: ([], []))
+    for side, sources in enumerate((old, new)):
+        for source in sources:
+            for d in source.defs:
+                groups[d.name][side].append(d)
+    for left, right in groups.values():
+        if not left or not right:
+            continue
+        if len(left) == len(right) == 1:
+            a, b = left[0], right[0]
+            if a.complete and b.complete:
+                yield a, b
+            continue
+        # A same-scope redefinition can change which implementation wins.
+        repeated = any(
+            len({d.scope for d in side}) < len(side) for side in (left, right)
+        )
+        if repeated and (
+            len(left) == len(right) or len({d.text() for d in left + right}) != 1
+        ):
+            continue
+        copies = defaultdict(list)
+        for d in right:
+            if d.complete:
+                copies[d.text()].append(d)
+        for d in left:
+            if d.complete and (matches := copies.get(d.text())):
+                yield d, matches.pop()
+
+
+def mark_pair(a, b):
+    left, right = a.text(), b.text()
+    for i, (x, y) in enumerate(zip(left, right, strict=False)):
+        if x == y:
+            a.source.mark(a.start + i)
+            b.source.mark(b.start + i)
+    # Keep unmatched separators, including newly inserted blank lines.
+    for step, i, j in ((-1, a.start - 1, b.start - 1), (1, a.end, b.end)):
+        while i in a.source.changes and j in b.source.changes:
+            line = a.source.lines[i]
+            if line.strip() or line != b.source.lines[j]:
+                break
+            a.source.mark(i)
+            b.source.mark(j)
+            i += step
+            j += step
+
+
+def mark_moved(files, read_blob):
+    if not all(
+        any(
+            row.startswith(sign) for _, hunks in files for h in hunks for row in h.lines
+        )
+        for sign in (b"-", b"+")
+    ):
+        return
+    old, new = [], []
+    for file, (header, hunks) in enumerate(files):
+        if not hunks:
+            continue
+        for sign, side in ((b"-", old), (b"+", new)):
+            blob = read_blob(header, sign) if read_blob else None
+            if blob is False:
+                return
+            side.append(Source(file, hunks, sign, blob))
+    for a, b in pair_definitions(old, new):
+        mark_pair(a, b)
 
 
 def kept_lines(hunk):
@@ -233,12 +293,12 @@ def chunks(hunk):
     return text
 
 
-def unmoved(patch):
+def unmoved(patch, read_blob=None):
     """(patch without the lines that only moved, changed lines kept, changed
     lines in all). Every file keeps its header (a deleted or new file, binary,
     mode); a hunk with nothing left goes."""
     files = parse(patch)
-    mark_moved(files)
+    mark_moved(files, read_blob)
     out, kept, total = [], 0, 0
     for header, found in files:
         body = []

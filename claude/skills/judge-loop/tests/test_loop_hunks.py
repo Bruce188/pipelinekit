@@ -689,3 +689,39 @@ def test_partial_creation_and_deletion_are_labelled(tmp_path):
     assert text.count("# Moved lines were left out") == 2
     assert "deleted file mode" in text and "new file mode" in text
     assert "@@ -4,5 +0,0 @@" in text and "@@ -0,0 +4,3 @@" in text
+
+
+def test_opposite_moves_with_shared_try(tmp_path):
+    def function(name, indent):
+        rows = [
+            f"def {name}():",
+            f"    {name}_start()",
+            "    try:",
+            "        do_shared_work()",
+            "    except ValueError:",
+            "        recover()",
+            f"    return {name}_result",
+        ]
+        return "".join(" " * indent + row + "\n" for row in rows)
+
+    old = function("first", 0) + function("second", 4)
+    new = function("first", 4) + function("second", 0)
+    _, kept, total = unmoved(tmp_path, {"a": old}, {"b": new})
+    assert kept == total == 28
+
+
+def test_duplicate_name_swap_beyond_context(sb):
+    anchor = "".join(f"marker_{i} = {i}\n" for i in range(25))
+    second = ALPHA.replace("* 2", "* 3")
+    sb.write("module.py", ALPHA + anchor + second)
+    base = sb.commit()
+    sb.write("module.py", second + anchor + ALPHA)
+    head = sb.commit()
+    hunks = loop.Hunks(loop.Ctx(), base, head, "full.diff")
+    assert hunks.kept == hunks.total > 0
+
+
+def test_decorated_class_and_method_moves(tmp_path):
+    cls = "@register\nclass Example:\n    @staticmethod\n    def run():\n        pass\n"
+    _, kept, total = unmoved(tmp_path, {"a": cls}, {"b": cls})
+    assert kept == 0 and total == 10

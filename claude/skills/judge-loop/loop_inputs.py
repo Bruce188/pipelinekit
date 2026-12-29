@@ -173,6 +173,23 @@ def kept_specs(ctx, base, head, left=None):
     return (".", *(f":(exclude,literal){name}" for name in (*pages, *others)))
 
 
+def context_blob(ctx, header, sign):
+    """Read both sides by object ID, including across renames. A creation
+    or deletion already has all its lines in the patch."""
+    for row in header:
+        hit = re.fullmatch(rb"index ([0-9a-f]+)\.\.([0-9a-f]+)(?: [0-7]+)?", row)
+        if not hit or not all(oid.strip(b"0") for oid in hit.groups()):
+            continue
+        if b"160000" in row.split() or any(
+            b"160000" in line.split() for line in header
+        ):
+            return False
+        oid = hit[1 if sign == b"-" else 2].decode()
+        data = ctx.git.capped("cat-file", "blob", oid, limit=MAX_DIFF)
+        return data if len(data) <= MAX_DIFF else False
+    return None
+
+
 class Hunks:
     """The diff of base..head with five lines of context, without generated
     files and the lines that only moved, as one block per file. attrs is the
@@ -185,10 +202,20 @@ class Hunks:
         # Match the patch sections and their paths with the same rename policy.
         flags = (*DIFF_FLAGS, "--find-renames")
         body = ctx.git.capped(
-            "diff", *flags, "-U5", base, head, "--", *specs, limit=MAX_DIFF
+            "diff",
+            *flags,
+            "--full-index",
+            "-U5",
+            base,
+            head,
+            "--",
+            *specs,
+            limit=MAX_DIFF,
         )
         self.over = len(body) > MAX_DIFF
-        patch, self.kept, self.total = unmoved(body[:MAX_DIFF])
+        patch, self.kept, self.total = unmoved(
+            body[:MAX_DIFF], lambda header, sign: context_blob(ctx, header, sign)
+        )
         names = diff_names(ctx, base, head, specs, flags)
         starts = [m.start() for m in FILE_START.finditer(patch)] or [0]
         ends = [*starts[1:], len(patch)]
