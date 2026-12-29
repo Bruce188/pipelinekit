@@ -102,7 +102,7 @@ def test_a_format_hook_that_does_nothing_is_reported(kit):
 def test_a_format_hook_that_formats_everything_is_reported(kit):
     path = kit["home"] / "hooks" / "post-edit-format.py"
     text = path.read_text().replace(
-        'SKIPPED = {"node_modules", ".git", "dist", "build"}', "SKIPPED = set()"
+        'SKIPPED = {b"node_modules", b".git", b"dist", b"build"}', "SKIPPED = set()"
     )
     replace_script(kit, "hooks/post-edit-format.py", text)
     rc, out = check(kit)
@@ -116,7 +116,9 @@ def test_a_format_hook_that_formats_everything_is_reported(kit):
 def test_the_folders_the_format_probe_avoids_are_the_hooks():
     text = (REPO / "claude" / "hooks" / "post-edit-format.py").read_text()
     skipped = re.search(r"^SKIPPED = (\{.*\})$", text, re.M).group(1)
-    assert ast.literal_eval(skipped) == check_py.FORMAT_SKIPS
+    assert {
+        part.decode() for part in ast.literal_eval(skipped)
+    } == check_py.FORMAT_SKIPS
 
 
 def test_a_temp_folder_the_format_hook_skips_is_no_problem(kit, tmp_path):
