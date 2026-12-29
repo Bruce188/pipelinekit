@@ -444,10 +444,15 @@ def disarm(
 
 class Action(Enum):
     ACCESS = "restore access to each {} and run status to check again"
-    RETRY = "fix the patch error for each {} and run status to retry without deleting anything"
+    RETRY = (
+        "fix the patch error for each {} and run status to retry "
+        "without deleting anything"
+    )
     REMOVE = "remove each {} and run status"
-    MOVE = ("move each {} outside the worktree and its hook folders, run status, "
-            "then put back what you want to keep")
+    MOVE = (
+        "move each {} outside the worktree and its hook folders, run status, "
+        "then put back what you want to keep"
+    )
 
 
 def saved(path: str, blob: str, mode: int) -> bool:
@@ -465,7 +470,14 @@ def saved(path: str, blob: str, mode: int) -> bool:
     return digest(f"blob {len(data)}\0".encode() + data).hexdigest() == blob
 
 
-def action(path: str, reason: str, kept: dict | None, rel: str, kind: str = ""):
+def action(
+    path: str,
+    reason: str,
+    kept: dict | None,
+    rel: str,
+    kind: str = "",
+    patch_access: str = "",
+) -> tuple[Action, str]:
     """First matching recovery step and its label. Only a verified copy or
     an entry without data makes removal safe."""
     try:
@@ -475,41 +487,52 @@ def action(path: str, reason: str, kept: dict | None, rel: str, kind: str = ""):
         if stat.S_ISREG(mode) and not os.access(path, os.R_OK):
             return Action.ACCESS, "unreadable file (chmod u+rw)"
         parent = os.path.dirname(path.rstrip("/"))
-        if reason in (os.strerror(errno.EACCES), os.strerror(errno.EPERM)) or not os.access(
-            parent, os.W_OK | os.X_OK
-        ):
+        if reason in (
+            os.strerror(errno.EACCES),
+            os.strerror(errno.EPERM),
+        ) or not os.access(parent, os.W_OK | os.X_OK):
             return Action.ACCESS, "blocked entry (grant write access to the parent)"
+        if patch_access:
+            return Action.ACCESS, patch_access
         if kept is None:
             return Action.RETRY, "unsaved entry"
         if stat.S_ISDIR(mode):
             if kind == "empty folder" or (not kind and not os.listdir(path)):
                 return Action.REMOVE, "empty folder"
-        elif not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+        elif any(
+            test(mode)
+            for test in (stat.S_ISFIFO, stat.S_ISSOCK, stat.S_ISBLK, stat.S_ISCHR)
+        ):
             return Action.REMOVE, kind or "special file"
         elif saved(path, kept.get(rel, ""), mode):
             return Action.REMOVE, "file or link saved in the patch"
     except PermissionError:
         return Action.ACCESS, "blocked entry (restore parent access)"
     except OSError:
-        pass
+        if kept is None:
+            return Action.RETRY, "unsaved entry"
     return Action.MOVE, kind or "unsaved path"
 
 
 def instructions(entries: dict) -> tuple[dict, str]:
     """Name the removable entries first and explain only the visible labels."""
-    order = sorted(entries, key=lambda p: (
-        entries[p][0] != Action.REMOVE, entries[p][1] == "unsaved path"
-    ))
+    order = sorted(
+        entries,
+        key=lambda p: (entries[p][0] != Action.REMOVE, entries[p][1] == "unsaved path"),
+    )
     shown = {p: entries[p][1] for p in order}
     groups = {}
     for p in order[:5]:
         step, label = entries[p]
         groups.setdefault(step, {})[label] = None
-    return shown, "; ".join(step.value.format(" and ".join(labels))
-                            for step, labels in groups.items())
+    return shown, "; ".join(
+        step.value.format(" and ".join(labels)) for step, labels in groups.items()
+    )
 
 
-def advise(left: dict, after: dict, wt: str, kept: dict | None) -> tuple[dict, str]:
+def advise(
+    left: dict, after: dict, wt: str, kept: dict | None, patch_access: str
+) -> tuple[dict, str]:
     """Use the hook snapshot to distinguish empty trees from folders with data."""
     full: set[str] = set()
     for path, state in after.items():
@@ -532,7 +555,7 @@ def advise(left: dict, after: dict, wt: str, kept: dict | None) -> tuple[dict, s
                 kind = "named pipe"
             elif stat.S_ISSOCK(state[1]):
                 kind = "socket"
-        entries[p] = action(p, why, kept, os.path.relpath(p, wt), kind)
+        entries[p] = action(p, why, kept, os.path.relpath(p, wt), kind, patch_access)
 
     shown, advice = instructions(entries)
     if dotgit in left:
@@ -1052,9 +1075,18 @@ def hold_back(
                 wt, "diff", "--cached", "--raw", "-z", "--no-abbrev", *flat, pin=side
             )
     except OSError as e:
+        if isinstance(e, PermissionError):
+            pin["patch_access"] = (
+                "blocked entry (grant write access to the Git directory)"
+            )
         return f"{failed} (no index of its own: {e.strerror})", None
-    if any(p.returncode for p in (*steps, diff, raw)) or not diff.stdout:
-        return failed, None
+    for result in (*steps, diff, raw):
+        if result.returncode:
+            error = os.fsdecode(result.stderr).splitlines()
+            why = error[0][:180] if error else "git could not prepare the patch"
+            return f"{failed} ({why})", None
+    if not diff.stdout:
+        return f"{failed} (git produced an empty patch)", None
     cells = raw.stdout.split("\0")
     blobs = {
         p: m.split()[3] for m, p in zip(cells[0::2], cells[1::2], strict=False) if m
@@ -1062,6 +1094,8 @@ def hold_back(
     try:
         patch = keep_patch(wt, diff.stdout)
     except OSError as e:
+        if isinstance(e, PermissionError):
+            pin["patch_access"] = "blocked entry (restore access to .astra/)"
         return f"{failed} (cannot write a patch in .astra/: {e.strerror})", None
     where = os.path.relpath(patch, wt)
     if git(wt, "apply", "--check", "-R", patch, pin=pin).returncode:
@@ -1075,13 +1109,10 @@ def hold_back(
     if tracked:
         restore = ("restore", "--source=HEAD", "--worktree", *SPEC)
         if git(wt, *restore, pin=pin, input=literal(tracked)).returncode:
-            return failed, None
-    pin["unpatched"].extend(p for p in files if p not in blobs)
+            return f"{failed} (git restore failed)", None
     shown = show_paths(blobs)
     kept, stuck = [], []
     for p in files:
-        if p not in blobs:
-            continue
         if p in tracked:
             continue
         if p in before and before[p] is not None:  # the user's own: left
@@ -1092,11 +1123,14 @@ def hold_back(
             except OSError as e:  # active_settings() and active_hooks() refuse
                 pin.setdefault("stuck", {})[p] = e.strerror
                 stuck.append(p)
+    pin["unpatched"].extend(p for p in kept + stuck if p not in blobs)
+    kept = [p for p in kept if p in blobs]
+    stuck = [p for p in stuck if p in blobs]
     left = f"; left on disk, they held edits from before: {show_paths(kept)}"
     still = f"; could not be taken off the disk: {show_paths(stuck)}"
     return (
         f"astra: held back for review in {where}, not committed: {shown} "
         "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "
         f"by hand once read){left if kept else ''}{still if stuck else ''}",
-        blobs,
+        {p: blobs.get(p, "") for p in files},
     )
