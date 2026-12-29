@@ -523,10 +523,65 @@ def test_misplaced_sweep_rows(tmp_path):
             sections[rng.choice(choices)].append(f"{n}. {rng.choice(ITEMS)}")
         lines = sum(sections, [])
         path.write_text("\n".join(lines))
-        first = (sections[0] + sections[2][1:] + sections[3][1:])[0]
+        first = (sections[0] + sections[2])[0]
         with pytest.raises(loop.Exit) as error:
             loop.read_list(Sweep(), saving=True)
         assert (
             error.value.code == 2
             and f"line {lines.index(first) + 1}:" in error.value.line
         )
+
+
+def test_stray_lines_anywhere():
+    class Sweep:
+        rel = "build"
+        st = {}
+
+        def read(self, name, limit):
+            return self.data
+
+    sweep = Sweep()
+    rng = random.Random(33405)
+    for i in range(1000):
+        lines = [
+            "# Sweep",
+            "",
+            "## Items",
+            "1. first",
+            "2. second",
+            "## Fixed",
+            "1. Not changed: intentional",
+        ]
+        stray = rng.choice(
+            [
+                "- app.py:3 | bug | text",
+                "1) app.py:3 text",
+                "## Notes",
+                "## Items",
+                "# extra",
+                "prose",
+                "   ",
+                "",
+                "*",
+                "  3. x",
+            ]
+        )
+        pos = rng.randrange(len(lines) + 1)
+        lines.insert(pos, stray)
+        sweep.data = rng.choice(["\r", "\u2028", "\f", "\n"]).join(lines).encode()
+        if stray.strip():
+            with pytest.raises(loop.Exit) as error:
+                loop.read_list(sweep, saving=True)
+            assert "line " in error.value.line, (i, lines)
+        else:
+            assert loop.read_list(sweep, saving=True)[0] == {1: "first", 2: "second"}
+
+
+@pytest.mark.parametrize("row", ["- app.py:3 | bug | text", "1) app.py:3 text"])
+@pytest.mark.parametrize("before", ["", "## Notes\n"])
+def test_stray_before_items(sb, row, before):
+    start_swept(sb)
+    (sb.loopdir() / "sweep.md").write_text(f"{before}{row}\n## Items\n")
+    run = sb.run("sweep", "save")
+    assert run.code == 2 and "line 1:" in run.last
+    assert steps(sb)[0]["state"] == "waiting"

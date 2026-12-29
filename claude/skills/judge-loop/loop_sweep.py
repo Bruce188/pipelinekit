@@ -146,21 +146,39 @@ def sweep_fix_next(loop):
 def sections(text, rel, saving):
     """{heading: lines} of the ## sections of a markdown text."""
     out, name = {}, None
+    title = False
     for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith("## "):
-            name = line[3:].strip()
-            out.setdefault(name, [])
-        elif (
-            saving
-            and name != "Items"
-            and not (name == "Fixed" and FIXED_LINE.fullmatch(line.rstrip()))
-            and (ITEM_LINE.fullmatch(line.strip()) or line.count("|") >= 3)
+        row = line.rstrip()
+        if not row:
+            continue
+        if not saving:
+            if row.startswith("## "):
+                name = row[3:].strip()
+                out.setdefault(name, [])
+            elif name is not None:
+                out[name].append((number, line))
+            continue
+        if not title and name is None and row.startswith("# "):
+            title = True
+        elif row == "## Items" and name is None:
+            name = "Items"
+            out[name] = []
+        elif row == "## Fixed" and name == "Items":
+            name = "Fixed"
+            out[name] = []
+        elif not (
+            (
+                name == "Items"
+                and ITEM_LINE.fullmatch(row)
+                and not FIXED_LINE.fullmatch(row)
+            )
+            or (name == "Fixed" and FIXED_LINE.fullmatch(row))
         ):
             missing = " has no ## Items line." if "## Items" not in text else ""
             raise Exit(
                 2,
                 f"Refused: {rel}{missing} line {number}: {clean(line)}. "
-                "Next: put each item under ## Items.",
+                "Next: use only ## Items and its items, then ## Fixed and its fixes.",
             )
         elif name is not None:
             out[name].append((number, line))
