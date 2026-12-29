@@ -9,10 +9,12 @@ Usage:
 Sections: install, changes since install (against the install manifest), a
 live probe of every hook (must block, must allow), the environment, whether
 the remote has a newer kit (asked at most once a day, while the other
-checks run, never a failure), and the activity of the hooks: what they
-blocked, asked about or failed on in the last N days (default 7), read from
-their event log.
-`--quick` skips the probes, the update check, the activity and everything slow.
+checks run, never a failure), what compactions left in the newest session of
+the project (sizes only), and the activity of the hooks: what they blocked,
+asked about or failed on in the last N days (default 7), read from their
+event log.
+`--quick` skips the probes, the update check, the context, the activity and
+everything slow.
 
 Exit 0 = healthy, 1 = problems found, 2 = the checker itself failed.
 Stdlib only. Reads $CLAUDE_HOME (default ~/.claude) and changes nothing in it.
@@ -55,6 +57,10 @@ try:  # the Bash sandbox and gh's login file
     import check_sandbox
 except ImportError:
     check_sandbox = None
+try:  # the restart sizes of the newest session
+    import check_context
+except ImportError:
+    check_context = None
 
 # ---------------------------------------------------------------- environment
 
@@ -615,6 +621,15 @@ def render_json(c: Check) -> str:
     )
 
 
+def session_folders() -> list[str]:
+    """Where the sessions of this project start: here or at the repository's top."""
+    try:
+        here = os.getcwd()
+    except OSError:  # the folder is gone
+        return []
+    return [here, git_value("rev-parse", "--show-toplevel")]
+
+
 def run_checks(
     home: str,
     quick: bool,
@@ -637,6 +652,8 @@ def run_checks(
         c.update = {"state": "unknown", "reason": "quick"}
     else:
         check_update(c)
+        if check_context:
+            check_context.check(c, session_folders())
         check_activity(c)
     return c
 

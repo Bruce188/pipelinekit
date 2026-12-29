@@ -675,18 +675,26 @@ def fresh_decision(rc: int | None, out: str) -> str:
 
 
 def fresh_probes(script: str, tmp: str, env: dict, cwd: str) -> list:
-    """(label, expected, got) for fresh-session.py on a small and a large session."""
+    """(label, expected, got) for fresh-session.py on a small session, a large one
+    and one that restarted full."""
     results = []
-    for label, want, tokens in (
-        ("a small session", "silent", 50_000),
-        ("a large session", "suggests", 150_000),
+    full = {
+        "type": "system",
+        "subtype": "compact_boundary",
+        "compactMetadata": {"preTokens": 100_000},
+    }
+    for label, want, tokens, before in (
+        ("a small session", "silent", 50_000, []),
+        ("a large session", "suggests", 150_000, []),
+        ("a session that restarted full", "suggests", 90_000, [full]),
     ):
         path = os.path.join(tmp, f"fresh-{tokens}.jsonl")
         prompt = {"type": "user", "uuid": "p1", "message": {"content": "probe"}}
-        lines = [prompt] + [
+        first, last = (
             {"type": "assistant", "message": {"usage": {"input_tokens": n}}}
             for n in (20_000, tokens)
-        ]
+        )
+        lines = [prompt, first, *before, last]
         with open(path, "w", encoding="utf-8") as f:
             f.write("".join(json.dumps(x) + "\n" for x in lines))
         stdin = json.dumps(

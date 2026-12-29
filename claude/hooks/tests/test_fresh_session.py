@@ -16,7 +16,7 @@ HOOKS = Path(__file__).resolve().parents[1]
 def home(tmp_path):
     root = tmp_path / "claude" / "hooks"
     root.mkdir(parents=True)
-    for name in ("fresh-session.py", "kitlog.py"):
+    for name in ("fresh-session.py", "kitlog.py", "transcript.py"):
         shutil.copy(HOOKS / name, root / name)
     return root
 

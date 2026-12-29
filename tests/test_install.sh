@@ -243,6 +243,7 @@ assert out["hookSpecificOutput"]["additionalContext"] and "systemMessage" not in
 for f in check_base.py check_core.py; do test -f "$CLAUDE_HOME/skills/kit/$f"; done
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
+test -f "$CLAUDE_HOME/hooks/transcript.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 test ! -e "$CLAUDE_HOME/skills/kit/__pycache__"
 # Its live probe has pre-commit refuse a file over the size limit, which logs
