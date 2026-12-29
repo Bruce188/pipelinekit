@@ -45,16 +45,17 @@ CONTROL = re.compile(
     r"[\x00-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e"
     r"\u2060-\u206f\u2800\u3164\ufeff\uffa0\ud800-\udfff\U000e0000-\U000e007f]+"
 )
-# A password can hold a space or a quote, so only a slash ends it; after a
-# scheme's //, where user:password can only end at an @, not even a slash does.
-USER_PASSWORD = re.compile(r"[^\s/@:'\"]+:[^/]{0,400}@")  # user:password@host
-URL_PASSWORD = re.compile(r"//[^\s/@:'\"]*:.{0,400}@")  # //user:pass/word@host
-# The same up to the last @ of the word, for a password that holds an @ as well.
-URL_WORD = re.compile(r"//[^\s/@:'\"]*:[^\s'\"]{0,400}@")
-URL_USER = re.compile(r"//[^/]{0,400}@")  # //token@host
-# ?token=... and #token, also written as %3F and %23, and an encoded ; (%3B)
-URL_QUERY = re.compile(r"(?<=[^\s'\"])(?:[?#]|%3[BbFf]|%23)[^\s'\"]*")
-URL_PARAMS = re.compile(r"(/[^\s'\";]*);[^\s'\"]+")  # /path;token=...
+# A password may contain spaces. Start at a word boundary and keep a
+# host:port/path separate from any email address later in the sentence.
+SPACED_USER = re.compile(
+    r"""(?<!\S)(['"]?)(?:([a-zA-Z][\w+.-]*://|//))?"""
+    r"""[^\s/@:'"]+:(?!//|[0-9]+/)[^@:\s;]*\s[^/@:;]*@"""
+    r"""|(//)[^/@:;\s]*\s[^/@:;]*@"""
+)
+# Within one word even a slash or another @ may belong to the password.
+USER = re.compile(r"""(?<!\S)(['"]?)(?:([a-zA-Z][\w+.-]*://?|//)|[^\s/@:'"]+:)\S*@""")
+URL_QUERY = re.compile(r"""(?<=[^\s'"])(?:[?#&]|%(?:25)?(?:3[BbFf]|23|26))[^\s'"]*""")
+URL_PARAMS = re.compile(r"""([/:][^/:\s'";]*);[^\s'"]+""")
 # What the kit keeps in its state directory; only such a directory is made private.
 OWN_FILES = {
     "events.jsonl",
@@ -96,9 +97,8 @@ def without_credentials(text: str) -> str:
     """Without what a URL or remote can carry as a secret: user:password@,
     a user in front of the host, a query string, a fragment and path
     parameters."""
-    text = USER_PASSWORD.sub("", URL_WORD.sub("//", text))
-    text = URL_PASSWORD.sub("//", text)
-    text = URL_USER.sub("//", text)
+    text = SPACED_USER.sub(r"\1\2\3", text)
+    text = USER.sub(r"\1\2", text)
     return URL_PARAMS.sub(r"\1", URL_QUERY.sub("", text))
 
 
@@ -123,7 +123,7 @@ def event(
         "hook": hook,
         "kind": kind,
         "rule": rule,
-        "reason": without_credentials(tidy(reason, 4000))[:300],
+        "reason": tidy(without_credentials(as_text(reason)), 300),
     }
     optional = {
         "prog": tidy(prog, 40),

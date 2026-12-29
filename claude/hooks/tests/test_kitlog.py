@@ -409,3 +409,40 @@ def test_rotation_closes_an_existing_public_log(state, monkeypatch):
     monkeypatch.setattr(kitlog, "MAX_BYTES", 3)
     assert kitlog.log("bash-guard", "ask", "sql.destructive")
     assert mode(state / "events.jsonl.1") == mode(log) == 0o600
+
+
+def test_remote_secrets_in_log_and_manifest(state):
+    spec = importlib.util.spec_from_file_location(
+        "check_base", HOOKS.parent / "skills/kit/check_base.py"
+    )
+    manifest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(manifest)
+    cases = [
+        ("git@example.com:r.git;tok=X", "git@example.com:r.git"),
+        ("u:pa/S@host:path", "host:path"),
+        ("https://u:pa/ss word@host/r.git", "https://host/r.git"),
+        ("https://u:" + "a" * 4100 + "@h/r", "https://h/r"),
+        ("https://h/r.git&token=X", "https://h/r.git"),
+        ("https://h/r.git%253Ftoken=X", "https://h/r.git"),
+    ]
+    for user in ("", "user:"):
+        for sep in ("", "/"):
+            secret = user + "a" * 250 + sep + "b" * 250
+            cases.append((f"https://{secret}@host/o/r.git", "https://host/o/r.git"))
+    for url, kept in cases:
+        assert manifest.without_credentials(url) == kept
+        assert (
+            kitlog.event("bash-guard", "block", "git.push-remote", url)["reason"]
+            == kept
+        )
+    plain = "push to https://h:8443/x failed; ask bob@example.com"
+    assert kitlog.without_credentials(plain) == plain
+
+
+def test_hostile_reason_finishes_promptly():
+    import time
+
+    start = time.monotonic()
+    for reason in ("a" * 4000, "a:" * 2000, "//" * 2000, "a/" * 2000):
+        assert kitlog.without_credentials(reason) == reason
+    assert time.monotonic() - start < 2
