@@ -204,7 +204,10 @@ You can safely run the installer again to update. It:
    write under `## Local` stays as it is. Moved lines go before the first
    heading of your own in that section. A kit line you edited counts as
    yours: the kit's wording is back in its section and yours is under
-   `## Local`, so delete the one you do not want;
+   `## Local`, so delete the one you do not want. In a shallow clone or a
+   copy without `.git`, the installer warns when it cannot distinguish older
+   kit rules from yours and keeps both. If the installer fails during
+   `/kit update`, the **Partly updated** line includes the reported error.
 4. backs up `settings.json` to `settings.json.bak-<timestamp>`, then merges in
    `claude/config/settings.template.json`: the kit's hook wiring replaces its
    old entries, hook entries whose script no longer exists are removed, the

@@ -490,7 +490,7 @@ EOF
   printf -- '- A rule of an older kit release.\n' >>"$CLAUDE_HOME/CLAUDE.md"
   bash "$T/nogit/kit/scripts/install.sh" --no-serena --git-hooks >"$T/nogit.out" 2>&1 ||
     { cat "$T/nogit.out" >&2; exit 1; }
-  grep -qE "\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
+  grep -qE "kept 1 line the kit cannot place.*\): '- A rule of an older kit release\.'\. Some may be rules of an older kit release: this checkout has no history to tell them apart\.$" "$T/nogit.out" ||
     { echo "test_install: no word that the kept lines may be the kit's" >&2; grep -F CLAUDE.md "$T/nogit.out" >&2; exit 1; }
   # A CLAUDE.md with no kit header keeps every line; none is an older kit rule.
   printf '## Git\n\nJudge loop: off\n' >"$CLAUDE_HOME/CLAUDE.md"

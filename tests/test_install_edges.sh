@@ -751,6 +751,11 @@ install headings
 [ "$RC" -eq 0 ] || fail "the install over an open code block failed" "$H/err"
 printf 'Old rule\n\nNew rule\n\n```\n# open\n' | local_is "a moved line is inside an open code block"
 
+# An open fence above Local must not borrow a fence from a block below.
+{ cat "$T/kit.md"; printf '\n```\n\n## Local\n\n```\nexample\n```\n'; } >"$md"
+install headings
+printf '```\nexample\n```\n\n```\n' | local_is "an open fence duplicated Local"
+
 # The skills' path rewrite follows the copy at once: an install that stops later
 # (here on a settings.json that is not JSON) leaves a skill that already names
 # its home.
