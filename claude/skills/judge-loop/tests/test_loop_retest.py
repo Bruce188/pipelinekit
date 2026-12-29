@@ -300,3 +300,47 @@ def test_required_answer_parts(sb):
         + "Q: Reply?\nA: user: yes\n"
     )
     assert sb.run("brief").code == 0
+
+
+def test_reused_counted_ids_do_not_duplicate_a_hold():
+    """Reword either counted id while holds move between the same two files."""
+    rng = random.Random(5506)
+    for _ in range(500):
+        st = state("general")
+
+        def finding(name):
+            return item(
+                name,
+                problem=rng.choice(["one", "two"]),
+                evidence=rng.choice(["a.py:1", "b.py:2", "a.py:2"]),
+                kind="blocking",
+                label="blocker",
+                about="other",
+            )
+
+        for n in range(1, 5):
+            before = {k for k, v in st["items"].items() if v["open"]}
+            for i in range(rng.randrange(1, 4)):
+                v = finding(rng.choice(["B1", "B2"]))
+                st["refused"].append(
+                    dict(
+                        round=n,
+                        judge="general",
+                        answer=i + 1,
+                        items=[dict(v, role="general")],
+                    )
+                )
+                if rng.randrange(2):
+                    loop.hold_items(st, n, before)
+            raised = [finding(k) for k in ("B1", "B2") if rng.randrange(2)]
+            answer = dict(
+                blocking=raised, improvements=[], read=rng.choice(["full", "part"])
+            )
+            loop.update_items(st, "general", answer, n)
+            loop.hold_items(st, n, before)
+            st["rounds"].append(dict(n=n))
+            active = [v for v in st["items"].values() if v["open"]]
+            problems = [(v["problem"], v["evidence"].split(":")[0]) for v in active]
+            for v, problem in zip(active, problems, strict=True):
+                if "refused" in v:
+                    assert problems.count(problem) == 1

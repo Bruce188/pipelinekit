@@ -515,10 +515,13 @@ def problem_key(st, role, entry, shown, claimed, *, correcting=False, still=Fals
 
 
 def move_hold(st, key, dest):
-    st["items"][dest] = st["items"].pop(key)
+    source = st["items"].pop(key)
+    st["items"].setdefault(dest, source)
     accepted = st.get("accepted_open", {})
     if key in accepted:
-        accepted[dest] = accepted.pop(key)
+        if st["items"][dest] is source:
+            accepted[dest] = accepted[key]
+        del accepted[key]
     for refusal in st["refused"]:
         for held in refusal["items"]:
             if held.get("key") == key:
@@ -528,9 +531,9 @@ def move_hold(st, key, dest):
 def reserve_counted_ids(st, entries, still_open, n):
     """Counted ids stay fixed. Move only holds that conflict or change id."""
     items = st["items"]
-    moved = set()
+    moved, absorbed = set(), {}
     if not st.get("refused"):
-        return moved
+        return moved, absorbed
     for key, entry in entries.items():
         item = items.get(key)
         if not item or "refused" not in item:
@@ -553,15 +556,25 @@ def reserve_counted_ids(st, entries, still_open, n):
         dest = f"{role}:{free_id(st, role, name, entries)}"
         move_hold(st, key, dest)
         moved.add(dest)
+    # A counted id can now name a problem held under another id, even
+    # when the counted id already has history. Keep that history intact.
+    unavailable = set(entries) | {k for k, v in items.items() if "refused" not in v}
     for key, entry in entries.items():
-        if key in items:
-            continue
         role = key.partition(":")[0]
-        source = problem_key(st, role, entry, set(), entries.keys())
-        if "refused" in items.get(source, {}):
-            move_hold(st, source, key)
-            moved.discard(source)
-    return moved
+        source = problem_key(st, role, entry, set(), unavailable)
+        if source not in items:
+            continue
+        if key in items:
+            # Two occurrences in one answer must keep separate destinations.
+            if any(
+                {source, key} <= {h.get("key") for h in refusal["items"]}
+                for refusal in st["refused"]
+            ):
+                continue
+            absorbed[key] = items[source]
+        move_hold(st, source, key)
+        moved.discard(source)
+    return moved, absorbed
 
 
 def strengthen(item, finding):
