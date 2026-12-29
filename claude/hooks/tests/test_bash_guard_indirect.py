@@ -34,10 +34,23 @@ INDEX = [
     ('git update-index --assume-unchanged "$F"', "allow"),
 ]
 
+TRAPS = [
+    ("trap 'git push origin main' EXIT", PROTECTED),
+    ("trap -- 'git commit -n -m x' EXIT INT", NO_VERIFY),
+    ("bash -c \"trap 'git push origin main' EXIT\"", PROTECTED),
+    ('trap "$X" EXIT', UNREADABLE),
+    ("trap 'rm -rf \"$T\"' EXIT", "allow"),
+    ('trap "kill $pid" EXIT; git status', "allow"),
+    ("trap - EXIT", "allow"),
+    ("trap '' INT", "allow"),
+    ("trap 2 3; trap -p; trap INT", "allow"),
+    ("trap cleanup EXIT INT TERM; git status", "allow"),
+]
+
 
 @pytest.mark.parametrize(
     "cmd,want",
-    INDEX,
+    INDEX + TRAPS,
 )
 def test_verdict(env, cmd, want):
     assert verdict(env, cmd) == want

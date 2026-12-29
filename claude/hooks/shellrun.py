@@ -1,5 +1,5 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
-`bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
+`bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
 the line writes to the stdin of a shell, and what git runs itself for `git
 rebase --exec`, `git bisect run` and `git submodule
 foreach`. It also reads the arguments of `git add` and `git update-index`.
@@ -244,8 +244,16 @@ def shell_code(argv: list[str], fed: str) -> str | None:
     return joined(["set -k", word], "\n") if word and keyword else word or None
 
 
+def trap_command(args: list[str]) -> str | None:
+    """The text trap runs on a signal, or None when it resets, ignores or
+    lists signals. One word alone, or a number first, names signals."""
+    if len(args) < 2 or args[0][:1] in ("", "-") or args[0].isdigit():
+        return None
+    return args[0]
+
+
 def inner_command(argv: list[str]) -> str | None:
-    """The command text that eval, su, script -c, find -exec, parallel or a
+    """The command text that eval, trap, su, script -c, find -exec, parallel or a
     shell runs, or None. What the line writes to its stdin goes with it."""
     fed = getattr(argv, "fed", "")
     text = command_text(argv, fed)
@@ -261,6 +269,8 @@ def command_text(argv: list[str], fed: str) -> str | None:
     args = argv[2:] if argv[1:2] == ["--"] else argv[1:]
     if name == "eval":
         return joined(args)
+    if name == "trap":
+        return trap_command(args)
     if name in ("source", "."):
         return code_file(args[0], fed) if args else None
     if name in SU or name == "script":  # without a command: a shell
