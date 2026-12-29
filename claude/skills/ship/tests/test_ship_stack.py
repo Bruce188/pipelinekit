@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from ship_fixtures import BRANCH, Sandbox, gates, last_line
+from ship_fixtures import BRANCH, Sandbox, gates, last_line, ship
 
 STACK = Path(__file__).resolve().parents[1] / "ship_stack.py"
 LOOP_TEXT = Path(__file__).resolve().parents[2] / "judge-loop" / "loop_text.py"
@@ -169,6 +169,142 @@ def test_a_merge_of_the_base_after_the_judged_head_passes(sb):
     assert got["detail"].startswith("judged in round 1 of the stack")
 
 
+def judged_stack(sb, base, below, prs, heads):
+    return sb.judged(
+        base=base,
+        base_ref=f"refs/remotes/origin/{base}",
+        base_sha=below,
+        stack={"base": base, "prs": prs},
+        rounds=[{"n": 1, "commit": sb.head(), "base_sha": below, "heads": heads}],
+    )
+
+
+@pytest.fixture
+def top_record(sb):
+    lower, top = sb.head(), "feat/2-above"
+    sb.git("checkout", "-q", "-b", top)
+    sb.commit("feat: second change")
+    path = judged_stack(
+        sb,
+        "main",
+        sb.git("rev-parse", "main"),
+        [{"pr": 7, "issue": 1, "branch": BRANCH}, {"pr": 8, "issue": 2, "branch": top}],
+        {"7": lower, "8": sb.head()},
+    )
+    sb.git("checkout", "-q", BRANCH)
+    return path
+
+
+def dry_run(sb):
+    recorded = sb.ship("record", "--result", "pass", "--release", "no")
+    assert recorded.returncode == 0, recorded.stdout + recorded.stderr
+    return sb.ship("merge", "--dry-run")
+
+
+def test_lower_uses_the_stack_record(sb, top_record):
+    got = gates(sb.ship("status", "--json"))["judged"]
+    assert got["state"] == "pass" and sb.head()[:7] in got["detail"], got
+    done = dry_run(sb)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_lower_needs_the_exact_judged_head(sb, top_record, merge):
+    if merge:
+        sb.git("checkout", "-q", "main")
+        sb.commit("fix: on main")
+        sb.git("push", "-q")
+        sb.git("checkout", "-q", BRANCH)
+        sb.git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+    else:
+        sb.commit("fix: unjudged")
+    sb.git("push", "-q")
+    sb.state()
+    done = dry_run(sb)
+    assert done.returncode != 0
+    assert "not judged" in done.stdout, done.stdout
+
+
+def test_stack_notes_and_index_come_from_the_top_worktree(sb, top_record):
+    other = sb.tmp / "above"
+    sb.git("worktree", "add", "-q", str(other), "feat/2-above")
+    top_record.parents[3].rename(other / "docs")
+    path = other / top_record.relative_to(sb.work)
+    assert gates(sb.ship("status", "--json"))["judged"]["state"] == "pass"
+    (path.parent / "changes.md").write_text("- followup: still needs an issue\n")
+    got = gates(sb.ship("status", "--json"))["judged"]
+    assert got["state"] == "fail" and "still needs an issue" in got["detail"]
+    sb.git("add", "-f", "docs/loops", cwd=other)
+    got = gates(sb.ship("status", "--json"))["judged"]
+    assert got["state"] == "fail" and "tracked" in got["detail"]
+
+
+@pytest.mark.parametrize("problem", ["branch", "unfinished", "schema", "local"])
+def test_stack_cannot_override_a_bad_or_unfinished_record(sb, top_record, problem):
+    st = json.loads(top_record.read_text())
+    if problem == "branch":
+        st["stack"]["prs"][0]["branch"] = "feat/1-elsewhere"
+    elif problem == "unfinished":
+        st["outcome"] = "open"
+    elif problem == "schema":
+        st["schema"] = 2
+    else:
+        sb.judged("blocked")
+    top_record.write_text(json.dumps(st))
+    got = gates(sb.ship("status", "--json"))["judged"]
+    assert got["state"] == "fail", got
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "multi", "unmerged", "merge-edit", "commit", "missing-base"]
+)
+def test_stack_top_retargeted_to_release(sb, change):
+    base, release = "feat/3-lower", "release/1"
+    sb.git("branch", base)
+    below = sb.head()
+    prs = [{"pr": 7, "issue": 1, "branch": BRANCH}]
+    heads = {}
+    if change == "multi":
+        sb.commit("feat: middle pull request")
+        sb.git("branch", "feat/4-middle")
+        prs.insert(0, {"pr": 6, "issue": 4, "branch": "feat/4-middle"})
+        heads["6"] = sb.head()
+    (sb.work / "feature").write_text("judged\n")
+    sb.git("add", "feature")
+    sb.commit("feat: upper stack")
+    heads["7"] = sb.head()
+    judged_stack(sb, base, "" if change == "missing-base" else below, prs, heads)
+    sb.git("checkout", "-q", "-b", release, "main")
+    if change != "unmerged":
+        sb.git("merge", "-q", "--no-ff", "-m", "merge lower stack", base)
+    if change == "multi":
+        sb.git("merge", "-q", "--no-ff", "-m", "merge middle", "feat/4-middle")
+    (sb.work / "other").write_text("on the release\n")
+    sb.git("add", "other")
+    sb.commit("fix: on the release")
+    sb.git("push", "-q", "origin", release)
+    sb.git("checkout", "-q", BRANCH)
+    sb.git("merge", "-q", "--no-ff", "--no-commit", release)
+    if change == "merge-edit":
+        (sb.work / "feature").write_text("unjudged\n")
+        sb.git("add", "feature")
+    sb.commit("chore: merge the release")
+    if change == "commit":
+        sb.commit("fix: after the round")
+    sb.git("push", "-q")
+    sb.state(pr=sb.pr(baseRefName=release))
+    done = dry_run(sb)
+    if change in ("none", "multi"):
+        assert done.returncode == 0, done.stdout + done.stderr
+    else:
+        assert done.returncode != 0, done.stdout
+        assert "judged" in done.stdout
+        if change == "merge-edit":
+            assert "changes differ" in done.stdout
+        if change == "missing-base":
+            assert "no valid commit below" in done.stdout
+
+
 def test_the_newest_stack_state_counts(sb):
     old = stack_state(sb, rounds=0, folder="old")
     newer = stack_state(sb, folder="newer")
@@ -183,6 +319,15 @@ def bad_state(sb, text):
     (path / "state.json").write_text(text)
     exclude = sb.work / ".git" / "info" / "exclude"
     exclude.write_text(exclude.read_text() + "docs/\n")
+
+
+def test_worktree_list_failure_holds_the_gate(sb):
+    stack = load(STACK)
+    sb.root = sb.work
+    sb.try_git = lambda *args: (1, "", "cannot list")
+    result, record = stack.stack_gate(sb, sb.pr(), ship.gate)
+    assert record is None
+    assert result["state"] == "fail" and "worktree" in result["detail"]
 
 
 def test_a_damaged_state_holds_the_gate(sb):
