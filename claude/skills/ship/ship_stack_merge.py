@@ -265,10 +265,18 @@ def merge_step(repo, pr, trees):
             cwd=repo.cwd,
         )
         if rc:
-            raise Failed(
-                "the branch moved during the merge and was left as it was: "
-                f"{why(err, rc)}"
-            )
+            reason = f"git could not update {name(head)}"
+            try:
+                current = sha(f"refs/heads/{head}", repo.cwd)
+            except (Stop, OSError):
+                raise Failed(f"{reason}: {why(err, rc)}") from None
+            if current == new:
+                reason = f"git reported a failure although {name(head)} is at the merge"
+            elif current == head_local:
+                reason += ", it was left as it was"
+            elif current:
+                reason = "the branch moved during the merge and was left as it was"
+            raise Failed(f"{reason}: {why(err, rc)}")
         return new
     finally:
         cleanup(repo.cwd, tmp)
