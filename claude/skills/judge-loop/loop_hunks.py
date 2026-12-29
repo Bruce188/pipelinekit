@@ -16,7 +16,8 @@ HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 
 
 class Hunk:
-    """One hunk: its start lines, the text after its header, its lines."""
+    """One hunk: its start lines, the text after its header, its lines. A line
+    holds the "\\ No newline" note under it."""
 
     def __init__(self, old, new, section):
         self.old, self.new, self.section = old, new, section
@@ -59,10 +60,13 @@ def parse(patch):
             elif tag != b"\\":
                 old_left -= 1
                 new_left -= 1
-            hunk.lines.append(body)
+            if tag != b"\\":
+                hunk.lines.append(body)
+            elif hunk.lines:
+                hunk.lines[-1] += b"\n" + body
             i += 1
-        while i < len(lines) and lines[i].startswith(b"\\"):
-            hunk.lines.append(lines[i])
+        while i < len(lines) and lines[i].startswith(b"\\") and hunk.lines:
+            hunk.lines[-1] += b"\n" + lines[i]
             i += 1
         hunk.moved = [False] * len(hunk.lines)
         files[-1][1].append(hunk)
@@ -243,15 +247,22 @@ class Source:
 
     def __init__(self, path, blob, hunks, side):
         self.lines = [b"", *BytesIO(blob)]
+        # The number of a last line without a newline.
+        self.open_end = len(self.lines) - 1 if blob[-1:] not in (b"", b"\n") else None
         self.changes = {}
+        self.spots = {}
         for hunk in hunks:
             number = (hunk.old, hunk.new)[side]
+            block = hunk, -1, number
             for j, row in enumerate(hunk.lines):
                 if row.startswith((b"-", b"+")[side]):
                     self.changes[number] = hunk, j
+                    # The place of the line in its block of changed rows.
+                    self.spots[number] = *block[:2], number - block[2]
                     number += 1
                 elif row.startswith(b" "):
                     number += 1
+                    block = hunk, j, number
         self.used = set()
         tree = parsed(path, blob)
         self.defs = list(python_definitions(tree))
@@ -337,10 +348,11 @@ def split_context(hunk, used, plain):
     return True
 
 
-def reorder(hunk, spans, new):
+def reorder(hunk, spans, new, end_line):
     """Git puts the removed rows of a block before its added rows. Place each
     hidden old function where a statement of its scope can start. spans is
-    {first old line: (number of lines, scope)}."""
+    {first old line: (number of lines, scope)}. Nothing can follow the old line
+    end_line, which has no newline, so its function goes after the added rows."""
     order, a, b = [], hunk.old, hunk.new
     start = 0
     while start < len(hunk.lines):
@@ -350,8 +362,6 @@ def reorder(hunk, spans, new):
         rows = range(start, end)
         removed = [j for j in rows if hunk.lines[j].startswith(b"-")]
         added = [j for j in rows if hunk.lines[j].startswith(b"+")]
-        # Leave a block whose last line has a note on its line end.
-        noted = hunk.lines[end : end + 1] and hunk.lines[end].startswith(b"\\")
         i = k = 0
         for j in rows:
             if hunk.lines[j].startswith(b"+"):
@@ -362,8 +372,9 @@ def reorder(hunk, spans, new):
             if i == len(removed) or removed[i] != j:
                 continue
             size, scope = spans.get(a + i, (1, None))
-            if scope is not None and not noted and i + size <= len(removed):
-                line = new.next_start(scope, b + k)
+            if scope is not None and i + size <= len(removed):
+                last = a + i + size - 1 == end_line
+                line = new.next_start(scope, b + (len(added) if last else k))
                 if line is not None and line <= b + len(added):
                     order.extend(added[k : line - b])
                     k = line - b
@@ -379,10 +390,14 @@ def reorder(hunk, spans, new):
         start = end + 1
     hunk.lines = [hunk.lines[j] for j in order]
     hunk.moved = [hunk.moved[j] for j in order]
+    # The last new line needs a newline where a hidden function follows it.
+    for j, row in enumerate(hunk.lines):
+        if row.startswith(b"+") and b"\n" in row and any(hunk.moved[j + 1 :]):
+            hunk.lines[j] = row.split(b"\n")[0]
 
 
 def judge_file(hunks, old, new):
-    """Apply visible changes, retaining the original line endings from both blobs."""
+    """The lines after the visible changes, with the line endings of both blobs."""
     lines = []
     cursor = 1
     for hunk in hunks:
@@ -391,14 +406,15 @@ def judge_file(hunks, old, new):
         for row, moved in zip(hunk.lines, hunk.moved, strict=True):
             if row.startswith(b"+"):
                 if not moved:
-                    lines.append(new.lines[added])
+                    line = new.lines[added]
+                    lines.append(line if b"\n" in line + row else line + b"\n")
                 added += 1
             elif row.startswith((b" ", b"-")):
                 if moved or row.startswith(b" "):
                     lines.append(old.lines[cursor])
                 cursor += 1
                 added += row.startswith(b" ")
-    return b"".join(lines + old.lines[cursor:])
+    return lines + old.lines[cursor:]
 
 
 def normalized(blob, hidden):
@@ -437,7 +453,9 @@ def change_count(lines, moved=()):
 
 
 def mark_moved(files, blobs):
-    """Match unique qualified names, exact bytes, syntax and future imports."""
+    """Match unique qualified names, exact bytes, syntax and future imports. Only
+    a missing newline at the end of the file is no difference. Return the moves
+    and {file index: the last line end that the visible changes do not show}."""
     sources = {}
     groups = defaultdict(lambda: ([], []))
     for i, ((_, hunks), pair) in enumerate(zip(files, blobs, strict=True)):
@@ -448,7 +466,8 @@ def mark_moved(files, blobs):
                 continue
             sources[i, side] = source
             for name, lo, hi, signature in source.defs:
-                key = i, name, b"".join(source.lines[lo : hi + 1])
+                text = b"".join(source.lines[lo : hi + 1])
+                key = i, name, text + b"\n" * (hi == source.open_end)
                 groups[key][side].append(((i, lo, hi), signature))
 
     moves = []
@@ -469,6 +488,11 @@ def mark_moved(files, blobs):
             continue
         if not any(n in src.changes for src, span in spans for n in span):
             continue
+        # A function that only got or lost the last newline did not move.
+        if any(src.open_end == span[-1] for src, span in spans):
+            left, right = (src.spots.get(span[-1]) for src, span in spans)
+            if left and left == right:
+                continue
         # A class that moved is shown whole, with its methods.
         if set.intersection(*(src.class_rows(name[:-1]) for src, _ in spans)):
             continue
@@ -485,7 +509,7 @@ def mark_moved(files, blobs):
         first, size = old.start - before, len(old) + before + after
         placed[i][first] = size, name[:-1]
 
-    rejected = set()
+    rejected, ends = set(), {}
     for i, names in hidden.items():
         hunks = files[i][1]
         raw = [hunk.lines for hunk in hunks]
@@ -495,19 +519,23 @@ def mark_moved(files, blobs):
         plain = [{n for name in both for n in src.plain[name]} for src in pair]
         clear = all([split_context(hunk, used, plain) for hunk in hunks])
         for hunk in hunks:
-            reorder(hunk, placed[i], pair[1])
-        shown = judge_file(hunks, *pair)
+            reorder(hunk, placed[i], pair[1], pair[0].open_end)
+        rows = judge_file(hunks, *pair)
+        shown, actual = b"".join(rows), blobs[i][1][1]
         # Rows split from context must not cost more than the hiding saves.
         kept = sum(change_count(hunk.lines, hunk.moved) for hunk in hunks)
         if (
             not clear
             or kept >= sum(map(change_count, raw))
-            or not same_program(shown, blobs[i][1][1], names)
+            or not all(row.endswith(b"\n") for row in rows[:-1])
+            or not same_program(shown, actual, names)
         ):
             rejected.add(i)
             for hunk, lines in zip(hunks, raw, strict=True):
                 hunk.lines, hunk.moved = lines, [False] * len(lines)
-    return [move for move in moves if move[0][0] not in rejected]
+        elif shown.endswith(b"\n") != actual.endswith(b"\n"):
+            ends[i] = "Newline" if actual.endswith(b"\n") else "No newline"
+    return [move for move in moves if move[0][0] not in rejected], ends
 
 
 def location(blobs, side, place):
@@ -517,8 +545,7 @@ def location(blobs, side, place):
 
 def kept_lines(hunk):
     """[bool] per line: a change that did not only move, its context within
-    CONTEXT lines (up to a moved line), and the "\\ No newline" note after a
-    kept line."""
+    CONTEXT lines (up to a moved line)."""
     lines, keep = hunk.lines, [False] * len(hunk.lines)
     changes = [
         j
@@ -533,13 +560,9 @@ def kept_lines(hunk):
                 tag = lines[k][:1]
                 if tag in (b"+", b"-"):
                     break
-                if tag != b"\\":
-                    keep[k] = True
-                    seen += 1
+                keep[k] = True
+                seen += 1
                 k += step
-    for j, line in enumerate(lines):
-        if line[:1] == b"\\" and j and keep[j - 1]:
-            keep[j] = True
     return keep
 
 
@@ -557,16 +580,12 @@ def chunks(hunk):
                 current = [old, new, 0, 0, []]
                 out.append(current)
             current[4].append(line)
-            if tag != b"+" and tag != b"\\":
-                current[2] += 1
-            if tag != b"-" and tag != b"\\":
-                current[3] += 1
+            current[2] += tag != b"+"
+            current[3] += tag != b"-"
         else:
             current = None
-        if tag != b"+" and tag != b"\\":
-            old += 1
-        if tag != b"-" and tag != b"\\":
-            new += 1
+        old += tag != b"+"
+        new += tag != b"-"
     text = []
     for o, n, oc, nc, body in out:
         o -= 1 if oc == 0 else 0
@@ -580,12 +599,8 @@ def projected(hunk, offset):
     """For a patch against retained files, omitted removals are still
     present in the base. Use them as context and skip omitted additions."""
     result = Hunk(hunk.old, hunk.new + offset, hunk.section)
-    skip_note = False
     for line, moved in zip(hunk.lines, hunk.moved, strict=True):
-        if line.startswith(b"\\") and skip_note:
-            continue
-        skip_note = moved and line.startswith(b"+")
-        if skip_note:
+        if moved and line.startswith(b"+"):
             offset -= 1
             continue
         if moved:
@@ -601,7 +616,7 @@ def unmoved(patch, blobs=None):
     ranges (file index, first line, last line) for independent verification."""
     files = parse(patch)
     total = sum(change_count(hunk.lines) for _, hunks in files for hunk in hunks)
-    moves = mark_moved(files, blobs) if blobs is not None else []
+    moves, ends = mark_moved(files, blobs) if blobs is not None else ([], {})
     notes = defaultdict(list)
     for old, new in moves:
         notes[new[0]].append(
@@ -628,8 +643,10 @@ def unmoved(patch, blobs=None):
             if not any(
                 row.startswith((b"rename from ", b"old mode ")) for row in header
             ):
-                out.append(b"# " + header[0] + b" (moved lines only)")
-                continue
+                header = [b"# " + header[0] + b" (moved lines only)"]
             header = [row for row in header if not row.startswith((b"--- ", b"+++ "))]
         out += header + body
+        if i in ends:
+            path = clean(blobs[i][1][0], MAX_PATH_SHOWN)
+            out.append(f"# {ends[i]} at the end of the new file: {path}".encode())
     return (b"\n".join(out) + b"\n" if out else b""), kept, total, moves

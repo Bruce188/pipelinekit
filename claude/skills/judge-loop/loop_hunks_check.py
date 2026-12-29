@@ -7,6 +7,8 @@ from io import BytesIO
 
 from loop_text import MAX_PATH_SHOWN, clean
 
+END_NOTES = b"# No newline", b"# Newline"
+
 
 def require(condition):
     if not condition:
@@ -15,7 +17,7 @@ def require(condition):
 
 def scan(patch):
     """Count both sides until the next boundary, independent of declared sizes."""
-    sections, notes, context = [], [], []
+    sections, notes, context, noted = [], [], [], []
     remaining = None
     rows = list(BytesIO(patch))
     for j, row in enumerate(rows):
@@ -29,6 +31,9 @@ def scan(patch):
         elif row.startswith((b"diff --git ", b"# diff --git ")):
             sections.append(({}, {}))
             context.append([])
+            noted.append(set())
+        elif row.startswith(END_NOTES):
+            noted[-1].add(row)
         elif row.startswith(b"@@"):
             hit = re.match(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
             require(hit)
@@ -45,17 +50,23 @@ def scan(patch):
                     text = row[1:]
                     if j + 1 < len(rows) and rows[j + 1].startswith(b"\\"):
                         text = text.removesuffix(b"\n")
+                        noted[-1].add(sign)
                     changes[numbers[side]] = text
                 if row.startswith((sign, b" ")):
                     remaining[side] -= 1
                     numbers[side] += 1
     require(remaining is None or remaining == [0, 0])
-    return sections, notes, context
+    return sections, notes, context, noted
+
+
+def closed(row, last):
+    """The row, with a newline if it is the last one of its file."""
+    return row + b"\n" if last and not row.endswith(b"\n") else row
 
 
 def verify(raw, patch, moves, blobs):
-    expected, _, context = scan(raw)
-    actual, notes, _ = scan(patch)
+    expected, _, context, _ = scan(raw)
+    actual, notes, _, noted = scan(patch)
     require(len(expected) == len(actual))
     if blobs is None:
         require(not moves)
@@ -73,7 +84,8 @@ def verify(raw, patch, moves, blobs):
                 lines[i, side] = list(BytesIO(data))
             source = lines[i, side]
             require(1 <= first <= last <= len(source))
-            contents.append(source[first - 1 : last])
+            rows = source[first - 1 : last]
+            contents.append([*rows[:-1], closed(rows[-1], last == len(source))])
             places.append(f"{clean(path, MAX_PATH_SHOWN)}:{first}-{last}")
             for n in range(first, last + 1):
                 require((i, side, n) not in seen)
@@ -98,6 +110,18 @@ def verify(raw, patch, moves, blobs):
                 side = moved.index(False)
                 n = pair[side]
                 expected[i][side][n] = lines[i, side][n - 1]
-    for before, after in zip(expected, actual, strict=True):
-        for wanted, got in zip(before, after, strict=True):
-            require([wanted[n] for n in sorted(wanted)] == list(got.values()))
+    for i, (before, after) in enumerate(zip(expected, actual, strict=True)):
+        for side, (wanted, got) in enumerate(zip(before, after, strict=True)):
+            wanted, got = [wanted[n] for n in sorted(wanted)], list(got.values())
+            # A listed function can follow the last new line at its old place.
+            if side and wanted and (i, side) in lines:
+                wanted[-1] = closed(wanted[-1], got[-1:] == [wanted[-1] + b"\n"])
+            require(wanted == got)
+    # The patch must show a last newline that was added or removed.
+    for i in {i for i, _ in lines}:
+        ends = [lines[i, side][-1].endswith(b"\n") for side in (0, 1)]
+        path = clean(blobs[i][1][0], MAX_PATH_SHOWN)
+        note = END_NOTES[ends[1]] + f" at the end of the new file: {path}\n".encode()
+        require(
+            ends[0] == ends[1] or noted[i] & {note, (b"-", b"+")[ends[1] < ends[0]]}
+        )
