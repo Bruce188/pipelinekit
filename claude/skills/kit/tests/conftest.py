@@ -37,6 +37,9 @@ def installed(tmp_path_factory):
         "PIPELINEKIT_STATE_DIR",
         "PIPELINEKIT_LOG",
         "PIPELINEKIT_SESSION_CHECK",
+        # The tests may run in a cloud session; the ones about it say so.
+        "CLAUDE_CODE_REMOTE",
+        "CLAUDE_CODE_SESSION_ID",
         "XDG_STATE_HOME",
         "GH_CONFIG_DIR",
         "GH_TOKEN",

@@ -74,6 +74,7 @@ RESUMED = (
     "Then say in one line which ones you archived; with none to archive, say nothing. "
     "Without those tools, as in the CLI, skip this and say nothing about it."
 )
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")  # one that is safe as a file name
 GARDEN_DAYS = 30  # a last run older than this gets the reminder
 GARDEN_EVERY = 7 * 86400  # at most one reminder per project in this time
 GARDEN_MAX_BYTES = 256 * 1024
@@ -434,6 +435,31 @@ def run_checker(checker, env):
     return code, out.decode("utf-8", "replace")
 
 
+def note_cloud_session(data):
+    """In a cloud session, leave a sign that this session runs the settings hooks.
+
+    An empty file named after the session, in the kit's state folder: /kit reads
+    it to say whether the hooks are active there. A fault leaves no sign.
+    """
+    session = data.get("session_id")
+    if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() != "true":
+        return
+    if not (isinstance(session, str) and SESSION_ID.fullmatch(session)):
+        return
+    try:
+        sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+        import kitlog
+
+        folder = os.path.join(kitlog.state_dir(), "cloud-sessions")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        with open(os.path.join(folder, session), "w", encoding="utf-8"):
+            pass
+    except Stopped:
+        raise
+    except Exception:
+        pass
+
+
 def main():
     if os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0":
         return
@@ -444,6 +470,7 @@ def main():
     out = Out()
     try:
         data = hook_input()
+        note_cloud_session(data)
         source = data.get("source")
         if source == "resume":
             out.say(None, RESUMED)

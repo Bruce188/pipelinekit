@@ -1,0 +1,138 @@
+"""The cloud part of /kit: which parts of the kit are active in this cloud
+session, and what holds the rules where one is not.
+
+A setup script writes the kit to ~/.claude, and whether a session loads all of
+it depends on the kind of session. So nothing is taken for granted: a part is
+active when something in this session shows it, not active when the sign is
+missing, and not known when this program cannot see it. Outside a cloud session
+the part is left out. Nothing here is a `[fail]`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+
+from check_base import PLAIN_BRANCH, SESSION, git_value, plural, run, same_path
+from check_core import state_dir
+
+SECTION = "parts"
+HOOKS = "settings hooks and permission rules"
+
+
+def git_hooks_active(c) -> bool:
+    """What git uses in this folder: a repository can set a path of its own."""
+    path = git_value("config", "--get", "core.hooksPath")
+    return same_path(path, c.path("git-hooks")) and os.path.isfile(
+        c.path("git-hooks/commit-msg")
+    )
+
+
+def check_hooks(c, git_hooks: bool) -> None:
+    """session-check.py leaves a file per session it started in."""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    off = os.environ.get("PIPELINEKIT_SESSION_CHECK") == "0"
+    if not SESSION.fullmatch(session) or off:
+        why = "PIPELINEKIT_SESSION_CHECK=0" if off else "this session has no id"
+        c.add(SECTION, "info", f"{HOOKS}: not known ({why})")
+    elif os.path.isfile(os.path.join(state_dir(), "cloud-sessions", session)):
+        c.add(SECTION, "pass", f"{HOOKS}: active, the session-start hook ran")
+    else:
+        held = (
+            "the git hooks refuse a bad commit message, a file over the size "
+            "limit and a push to main; for the rest"
+            if git_hooks
+            else "only"
+        )
+        c.add(
+            SECTION,
+            "warn",
+            f"{HOOKS}: not active, the session-start hook did not run in this "
+            f"session. Instead: {held} CI and branch protection",
+        )
+
+
+def check_git_hooks(c, active: bool) -> None:
+    if active:
+        c.add(SECTION, "pass", "git hooks: active for every commit and push here")
+    else:
+        c.add(
+            SECTION,
+            "warn",
+            "git hooks: not active, git uses another core.hooksPath or none here. "
+            "Instead: only CI and branch protection",
+        )
+
+
+def check_loaded(c, from_skill: bool) -> None:
+    """What only the session itself can see; the skill tells it to look."""
+    if from_skill:
+        c.add(SECTION, "pass", "skills: active, this report comes from one")
+    else:
+        c.add(SECTION, "info", "skills: not known from here; active when /kit is there")
+    c.add(
+        SECTION,
+        "info",
+        "agents: not known from here; active when the session's list of agents has "
+        "kit-judge. Instead: the judge loop with --agents fallback",
+    )
+    c.add(
+        SECTION,
+        "info",
+        "CLAUDE.md: not known from here; active when the session was given "
+        "~/.claude/CLAUDE.md. Instead: the project's own CLAUDE.md and the "
+        "project instructions",
+    )
+
+
+def check_ci(c, top: str) -> None:
+    try:
+        files = os.listdir(os.path.join(top, ".github", "workflows"))
+    except OSError:
+        files = []
+    count = sum(f.endswith((".yml", ".yaml")) for f in files)
+    if count:
+        c.add(SECTION, "pass", f"CI: {plural(count, 'workflow file')} in this checkout")
+    else:
+        c.add(SECTION, "warn", "CI: no workflow in this checkout, so it holds no rule")
+
+
+def check_protection(c) -> None:
+    ref = git_value("symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    branch = ref.removeprefix("refs/remotes/origin/") or "main"
+    if not PLAIN_BRANCH.fullmatch(branch):
+        return
+    state = None
+    if shutil.which("gh"):
+        path = f"repos/{{owner}}/{{repo}}/branches/{branch}"
+        rc, out, _ = run(["gh", "api", path], timeout=10)
+        try:
+            data = json.loads(out) if rc == 0 else None
+        except ValueError:
+            data = None
+        state = data.get("protected") if isinstance(data, dict) else None
+    if state is True:
+        c.add(SECTION, "pass", f"branch protection: GitHub protects {branch}")
+    elif state is False:
+        c.add(
+            SECTION,
+            "warn",
+            f"branch protection: {branch} has none on GitHub, so it holds no rule",
+        )
+    else:
+        c.add(SECTION, "info", "branch protection: not known, GitHub did not say")
+
+
+def check_parts(c, from_skill: bool = False) -> None:
+    if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() != "true":
+        return
+    git_hooks = git_hooks_active(c)
+    check_hooks(c, git_hooks)
+    check_git_hooks(c, git_hooks)
+    check_loaded(c, from_skill)
+    top = git_value("rev-parse", "--show-toplevel")
+    if top and git_value("config", "--get", "remote.origin.url"):
+        check_ci(c, top)
+        if not c.quick:
+            check_protection(c)

@@ -14,6 +14,7 @@ T="$(mktemp -d)"
 trap 'chmod -R u+rw "$T" 2>/dev/null; rm -rf "$T"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
 unset PIPELINEKIT_LOG
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_SESSION_ID # the same report when run in a cloud session
 
 fail() { echo "test_install_edges: $1" >&2; [ -z "${2:-}" ] || cat "$2" >&2; exit 1; }
 # install <case> [CLAUDE_HOME]: install into $T/<case> with --no-serena; the
