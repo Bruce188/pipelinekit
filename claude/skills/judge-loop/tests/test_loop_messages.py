@@ -435,6 +435,7 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         ("stack", "clean", ""),
         ("stack", "moved", "loop.py brief"),
         ("stack", "lower", "ship_stack.py update feat/12-b"),
+        ("stack", "lower dirty", "commit"),
     ],
 )
 def test_follow_pending_steps(sb, kind, state, first, saved):
@@ -468,12 +469,14 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
             path.write_text("# Changed plan\n")
         else:
             sb.change("app.py", 5)
-    if "dirty" in state:
+    if "dirty" in state and "lower" not in state:
         sb.write("app.py", "edited\n")
-    if state == "lower":
+    if "lower" in state:
         sb.git("checkout", "-q", "feat/11-a")
         sb.change("a.py", 6)
         sb.git("checkout", "-q", "feat/12-b")
+        if "dirty" in state:
+            sb.write("b.py", "edited\n")
 
     before = json.loads(sb.run("status", "--json").out)
     roles = before["missing"]
@@ -504,9 +507,12 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
                 assert "then loop.py brief" in advice
         assert "Warning:" in run.out and "Warning:" in status.out
         assert data["warnings"]
+        if state == "lower dirty":
+            for message in (step, data["next"], refusal.last, sb.run("brief").last):
+                assert message.index("commit") < message.index("ship_stack.py update")
         if first == "commit":
             sb.commit()
-        elif state == "lower":
+        if "lower" in state:
             sb.update_stack(step.split("ship_stack.py update ")[1].split()[0])
         elif state == "reset":
             assert "changes.md" in step

@@ -274,6 +274,9 @@ def build_work(loop, n):
     """The work of a build round and whether its base moved."""
     ctx, st = loop.ctx, loop.st
     if ctx.dirty():
+        if st.get("stack"):
+            step = work_repairs(loop, heads_now(ctx, st), True)
+            raise refuse(DIRTY_REASON, step.command)
         raise Exit(2, DIRTY)
     head = ctx.head()
     before = round_base(st)
@@ -763,10 +766,7 @@ def no_score(role, why):
 class WorkCheck:
     reason: str = ""
     notes: tuple = ()
-    dirty: bool = False
-    chain: tuple | None = None
-    unchanged: tuple | None = None
-    empty_plan: bool = False
+    repair: PendingStep | None = None
 
 
 @dataclass(frozen=True)
@@ -806,47 +806,57 @@ def inspect_work(loop):
     if not changed:
         return WorkCheck()
     reason += " after the judges were briefed"
-    chain = unchanged = None
-    # Extra checks explain how to brief again. They must never block a save.
+    return WorkCheck(reason, notes, work_repairs(loop, now, dirty, empty))
+
+
+def work_repairs(loop, now, dirty=False, empty=False):
+    """Collect repairs in brief order. Advice alone must never block saving."""
+    ctx, st = loop.ctx, loop.st
+    fixes, warnings = [], []
+
+    def add(why, fix, notes=()):
+        fixes.append(fix)
+        warnings.extend(notes)
+        warnings.append(f"Warning: {why}.")
+
     try:
-        if not dirty and st.get("stack"):
+        if empty:
+            add("plan.md is missing or empty", "write plan.md")
+        if dirty:
+            add(DIRTY_REASON, DIRTY_STEP)
+        if st.get("stack"):
             chain = chain_problem(ctx, st["stack"], now["heads"])
+            if chain:
+                add(*chain)
+        # Committing or merging already changes the judged commit.
         if (
-            not dirty
-            and not chain
+            not fixes
             and st["rounds"]
             and (loop.kind != "build" or build_base(ctx, st)[0] == round_base(st))
         ):
             unchanged = unchanged_problem(loop, now, st["agents"], change_rows(loop))
+            if unchanged:
+                add(*unchanged)
     except (Exit, GitFailed, OSError):
-        pass
-    return WorkCheck(reason, notes, dirty, chain, unchanged, empty)
+        fixes.append("check the briefed files and repository")
+        return PendingStep(", then ".join([*fixes, "loop.py status"]), tuple(warnings))
+    if fixes:
+        return PendingStep(", then ".join([*fixes, "loop.py brief"]), tuple(warnings))
 
 
 def pending_step(work, missing):
-    """Choose the first usable command from the checks, without doing any I/O."""
     if not work.reason:
         commands = [f"loop.py save {role}" for role in missing]
         return PendingStep(
             ", then ".join([*commands, "loop.py round"]), missing=missing
         )
-    notes = work.notes
-    if work.dirty:
-        why, fix = DIRTY_REASON, DIRTY_STEP
-    elif work.chain:
-        why, fix = work.chain
-    elif work.empty_plan:
-        why, fix = "plan.md is missing or empty", "write plan.md"
-    elif work.unchanged:
-        why, fix, held = work.unchanged
-        notes += held
-    else:
-        warning = (
-            f"Warning: {work.reason}, so loop.py round "
-            "refuses this round until loop.py brief and the judges ran again."
-        )
-        return PendingStep("loop.py brief", (*notes, warning))
-    return PendingStep(f"{fix}, then loop.py brief", (*notes, f"Warning: {why}."))
+    if work.repair:
+        return PendingStep(work.repair.command, work.notes + work.repair.warnings)
+    warning = (
+        f"Warning: {work.reason}, so loop.py round "
+        "refuses this round until loop.py brief and the judges ran again."
+    )
+    return PendingStep("loop.py brief", (*work.notes, warning))
 
 
 def pending_advice(loop, missing=None):
