@@ -907,7 +907,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>gh.refs-write</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code>, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
+<td><code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
 </tr>
 <tr>
 <td><code>gh.ruleset-write</code></td>

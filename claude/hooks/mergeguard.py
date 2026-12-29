@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import posixpath
 import re
 import shlex
 from urllib.parse import unquote
@@ -155,12 +154,6 @@ def command_words(args: list[str]) -> list[tuple[int, str]]:
         elif not (a.startswith("-") and len(a) > 1):
             words.append((i - 1, a))
     return words
-
-
-def api_path(endpoint: str) -> str:
-    """The API path of an endpoint, decoded and without `//` or `/./`."""
-    path = ghguard.path_of(unquote(endpoint))
-    return posixpath.normpath("/" + path).lstrip("/")
 
 
 def merges(text: str) -> bool:
@@ -347,7 +340,7 @@ def left_open(words: list[str]) -> bool:
         return False
     if len(names) < 2 or "$" in names[1]:
         return True
-    path = api_path(names[1])
+    path = ghguard.path_of(names[1])
     return names[0] == "api" and bool(
         PULL_MERGE.search(path) or BRANCH_MERGE.search(path) or path in ghguard.GRAPHQL
     )
@@ -519,7 +512,7 @@ def check(  # noqa: N803
         return
     if first == "api":
         method, endpoint, fields, body = ghguard.read_api(args[words[0][0] + 1 :])
-        path = api_path(endpoint)
+        path = ghguard.path_of(endpoint)
         graphql = path.lower() in ghguard.GRAPHQL
         pull_merge = PULL_MERGE.search(path)
         branch_merge = BRANCH_MERGE.search(path)
