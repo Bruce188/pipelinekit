@@ -361,13 +361,15 @@ def stopped(repo, args, top, pairs, i, failed):
     head, base = name(pr["head"]), name(pr["base"])
     left = ", ".join(name(p["head"]) for p in pairs[i:])
     lines = [
-        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: "
-        f"{failed.text}.",
+        f"STOP: Stopped at {head} (#{pr['number']}): merging {base} into it: {failed}.",
         f"Left: {left}",
     ]
-    if failed.by_hand:
-        where = repo.ref_name(pr["base"])
-        shown_ref = where if plain(where, pr["head"]) else "its base"
+    if isinstance(failed, Failed) and failed.by_hand:
+        try:
+            where = repo.ref_name(pr["base"])
+            shown_ref = where if plain(where, pr["head"]) else "its base"
+        except (Stop, Failed, OSError):
+            shown_ref = "its base"
         lines.append(
             f"The merge was aborted and {head} is as it was. Resolve it by hand: "
             f"on {head} run git merge {shown_ref}, fix the conflicts, commit and "
@@ -420,8 +422,11 @@ def update(args):
     for i, pr in enumerate(pairs):
         try:
             step(repo, pr, trees)
-        except Failed as failed:
-            lines, _ = finish(repo, args, pairs, i)
+        except (Stop, Failed, OSError) as failed:
+            try:
+                lines, _ = finish(repo, args, pairs, i)
+            except (Stop, Failed, OSError) as error:
+                lines = [f"Could not finish the updated branches: {error}"]
             print("\n".join(lines))
             raise Stop("\n".join(stopped(repo, args, top, pairs, i, failed))) from None
     lines, failed = finish(repo, args, pairs, len(pairs))

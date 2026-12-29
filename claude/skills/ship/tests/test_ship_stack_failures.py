@@ -1,0 +1,134 @@
+"""Inject faults only after the stack has passed preflight."""
+
+import os
+import tempfile
+
+import pytest
+from test_ship_stack_update import (
+    HANG,
+    HARD,
+    STACK,
+    Stack,
+    fail_git,
+    git,
+    reads,
+    ship_stack,
+    ship_stack_read,
+    update,
+)
+
+
+@pytest.fixture
+def st(tmp_path, monkeypatch):
+    return Stack(tmp_path, monkeypatch)
+
+
+def check_stop(rc, out, number):
+    head = STACK[number - 1]
+    assert rc == 1, out
+    assert out.count("Stopped at ") == 1, out
+    assert f"STOP: Stopped at {head} (#{number}):" in out
+    assert f"Left: {', '.join(STACK[number - 1 :])}" in out.splitlines()
+    assert 'ship_stack.py" update feat/c --push' in out
+    assert "Traceback" not in out and "Done." not in out
+    assert "is as it was" not in out
+
+
+def test_unreadable_hint_keeps_conflict(st, capsys, monkeypatch):
+    st.fix_on_main("b.txt", "different")
+    state = fail_git(monkeypatch, reads("refs/heads/feat/a"), HARD, phase="stopped")
+    rc, out = update(capsys, "feat/c", "--push")
+    assert state.get("hit")
+    assert "conflicts in b.txt" in out and "git merge its base" in out
+    assert "Stopped at feat/b (#2)" in out and rc == 1
+
+
+@pytest.mark.parametrize("source", ["mkdtemp", "listdir", "run"])
+def test_os_error_during_merge(st, capsys, monkeypatch, source):
+    st.fix_on_main()
+    git(st.work, "worktree", "add", "-q", str(st.tmp / "wt"), "feat/c")
+    step = ship_stack.step
+
+    def fail(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    def inject(repo, pr, trees):
+        with monkeypatch.context() as patch:
+            if pr["number"] == 2:
+                module = {"mkdtemp": tempfile, "listdir": os, "run": ship_stack_read}
+                patch.setattr(module[source], source, fail)
+            return step(repo, pr, trees)
+
+    monkeypatch.setattr(ship_stack, "step", inject)
+    rc, out = update(capsys, "feat/c", "--push")
+    check_stop(rc, out, 2)
+    assert "disk unavailable" in out
+    assert st.on_origin("feat/a") == st.sha("feat/a")
+
+
+def test_finish_error_keeps_original_stop(st, capsys, monkeypatch):
+    st.fix_on_main("b.txt", "different")
+
+    def fail(*args):
+        raise OSError("push unavailable")
+
+    monkeypatch.setattr(ship_stack, "finish", fail)
+    rc, out = update(capsys, "feat/c", "--push")
+    assert rc == 1 and "push unavailable" in out
+    assert "Stopped at feat/b (#2)" in out and "conflicts in b.txt" in out
+    assert "Left: feat/b, feat/c" in out and "update feat/c --push" in out
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD], ids=["hang", "hard"])
+@pytest.mark.parametrize("checked", [False, True], ids=["temporary", "checked"])
+def test_each_merge_git_call(st, capsys, monkeypatch, answer, checked):
+    st.fix_on_main()
+    wt = st.tmp / "wt"
+    if checked:
+        git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
+    trees, before = st.worktrees(), st.pushed()
+    step, run = ship_stack.step, ship_stack_read.run
+    calls = []
+    active = fault = None
+
+    def trace(repo, pr, trees):
+        nonlocal active
+        active = pr["number"]
+        try:
+            return step(repo, pr, trees)
+        finally:
+            active = None
+
+    def inject(cmd, **kwargs):
+        if active and cmd[0] == "git":
+            calls.append((active, cmd[1]))
+            if len(calls) == fault:
+                return answer
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(ship_stack, "step", trace)
+    monkeypatch.setattr(ship_stack_read, "run", inject)
+    assert update(capsys, "feat/c", "--push")[0] == 0
+    clean = calls.copy()
+    assert {n for n, _ in clean} == {1, 2, 3}
+    for fault, (number, command) in enumerate(clean, 1):
+        for branch, oid in before.items():
+            for repo in (st.work, st.origin):
+                git(repo, "update-ref", f"refs/heads/{branch}", oid)
+        if checked:
+            git(wt, "reset", "--hard", "HEAD")
+        calls.clear()
+        rc, out = update(capsys, "feat/c", "--push")
+        assert calls[fault - 1] == (number, command)
+        assert st.worktrees() == trees, (fault, command, out)
+        if rc:
+            check_stop(rc, out, number)
+            for i, branch in enumerate(STACK, 1):
+                expected = before[branch] if i >= number else st.sha(branch)
+                assert st.on_origin(branch) == expected, out
+        fault = None
+        rc, out = update(capsys, "feat/c", "--push")
+        assert rc == 0, out
+        for branch in STACK:
+            assert st.holds(branch, "main")
+            assert st.on_origin(branch) == st.sha(branch)
