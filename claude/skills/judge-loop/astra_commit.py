@@ -135,14 +135,20 @@ def active_settings(
     return left
 
 
-def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
-    """Commit the paths Codex changed, from an index of its own: what the user
-    or session left in the worktree or staged stays as it was."""
+def refuse_secret(changed: list[str]) -> str:
     for p in changed:
         if hit := secret(p):
             why = f"a changed path matches never-stage pattern '{hit}'"
             kitlog(why)
-            return 5, f"astra: refused: {why}; nothing committed [{RULE}]"
+            return f"astra: refused: {why}; nothing committed [{RULE}]"
+    return ""
+
+
+def commit(wt: str, pin: dict, changed: list[str]) -> tuple[int, str]:
+    """Commit the paths Codex changed, from an index of its own: what the user
+    or session left in the worktree or staged stays as it was."""
+    if reason := refuse_secret(changed):
+        return 5, reason
     paths = [p for p in changed if not never_stage(p, patterns())]  # notes, caches
     if not paths:
         return 4, NO_CHANGE

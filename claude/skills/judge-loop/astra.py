@@ -96,6 +96,7 @@ from astra_commit import (  # noqa: E402
     replay_hooks,
     repo_id,
     settle,
+    refuse_secret,
 )
 from astra_git import (  # noqa: E402
     PATCH_FLAGS,
@@ -261,6 +262,15 @@ def secure(
         mine = (m["files"], tuple(m.get("runners") or ()), was)
         rest, lines, kept = settle(wt, pin, *mine)
         settings = active_settings(wt, pin, *mine, known)
+        blocked = pin.get("blocked", {})
+        settings = {
+            **blocked,
+            **{
+                p: why
+                for p, why in settings.items()
+                if not any(under(p.rstrip("/"), q) for q in blocked)
+            },
+        }
         fresh = pin.get("incomplete", set()).difference(known)
     _, also, why_not = disarm(before, roots, dotgit)
     after = snapshot(roots)
@@ -304,6 +314,9 @@ def secure(
         )
     if hooks or named:
         kitlog(f"{who} changed a git hook path", RULE_HOOK)
+    if refusals or settings or kept is None:
+        if reason := refuse_secret(rest):
+            refusals.append(reason)
     if settings or kept is None:
         kitlog("a held-back path could not be taken off the disk", RULE_HOLD)
         if kept is None:
