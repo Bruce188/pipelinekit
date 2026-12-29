@@ -18,17 +18,18 @@ from ship_fixtures import check, gates, last_line, refused, ship
 NEW = "feat/2-new"
 REBASE = (
     "the branch is not shared: git rebase origin/main, "
-    f"run the tests again, then git push -u origin {NEW}"
+    f"run the tests of the touched files again, then git push -u origin {NEW}"
 )
 STEP = (
-    "git merge origin/main (no rebase, no force push), run the tests again, then push"
+    "git merge origin/main (no rebase, no force push), "
+    "run the tests of the touched files again, then push"
 )
 MERGE = f"the branch is shared (pushed to origin): {STEP}"
 PR_MERGE = f"the branch is shared (open pull request #7): {STEP}"
 CONFLICT = (
     "conflicts with origin/main: the branch is shared (open pull request #7): "
     "git merge origin/main, resolve the conflicts and say so in the pull request, "
-    "run the tests again, then push"
+    "run the tests of the touched files again, then push"
 )
 DEFAULT = (
     f"{'':19}no pull request yet: compared with main, the default branch; "
@@ -569,7 +570,9 @@ def test_a_closed_pull_request_does_not_share_the_branch():
     found, behind = ship_behind.check_base(repo, closed)
     assert found["detail"] == (
         "1 commit behind origin/main: the branch is not shared: git rebase "
-        "origin/main, run the tests again, then git push -u origin feat/x"
+        "origin/main, "
+        "run the tests of the touched files again, "
+        "then git push -u origin feat/x"
     )
     assert behind
 
@@ -685,7 +688,7 @@ def test_a_hostile_branch_name_never_reaches_a_command(name):
     assert "git rebase" not in found["detail"] and "git push" not in found["detail"]
     assert found["detail"] == (
         "1 commit behind the base: the branch is not shared: rebase onto the base, "
-        f"run the tests again, then push {ship_behind.NOT_PLAIN}"
+        f"run the tests of the touched files again, then push {ship_behind.NOT_PLAIN}"
     )
 
 
@@ -696,7 +699,9 @@ def test_a_hostile_branch_alone_keeps_the_base_named(name):
     found, _ = ship_behind.check_base(repo, None, "main")
     assert found["detail"] == (
         "1 commit behind origin/main: the branch is not shared: rebase onto the "
-        f"base, run the tests again, then push {ship_behind.NOT_PLAIN}"
+        "base, "
+        "run the tests of the touched files again, "
+        f"then push {ship_behind.NOT_PLAIN}"
     )
 
 
@@ -708,7 +713,8 @@ def test_a_hostile_name_in_a_shared_branch_step(name):
     found, _ = ship_behind.check_base(repo, pr)
     assert found["detail"] == (
         "1 commit behind the base: the branch is shared (open pull request #7): "
-        "merge the base into it (no rebase, no force push), run the tests again, "
+        "merge the base into it (no rebase, no force push), "
+        "run the tests of the touched files again, "
         f"then push {ship_behind.NOT_PLAIN}"
     )
     pr["mergeable"] = "CONFLICTING"
@@ -716,7 +722,9 @@ def test_a_hostile_name_in_a_shared_branch_step(name):
     assert conflict == (
         "conflicts with the base: the branch is shared (open pull request #7): "
         "merge the base into the branch, resolve the conflicts and say so in the "
-        f"pull request, run the tests again, then push {ship_behind.NOT_PLAIN}"
+        "pull request, "
+        "run the tests of the touched files again, "
+        f"then push {ship_behind.NOT_PLAIN}"
     )
 
 

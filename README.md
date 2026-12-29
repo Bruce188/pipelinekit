@@ -40,7 +40,7 @@ The installer merges `claude/config/settings.template.json` into `~/.claude/sett
 | `bash-guard.py` | PreToolUse `Bash` (`if`: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, gh, sleep, while, until, for; with group `merge`, every Bash command) | Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (`--no-verify`, `core.hooksPath`), staging `config/never-stage.txt` paths or bulk staging, sensitive docker mounts, `curl \| sh`, `gh api` writes to branch refs, rulesets and branch protection (`ghguard.py`), and pull request merges outside `ship.py merge` (`mergeguard.py`). Asks before a force push to any branch, `docker --privileged` and DROP/TRUNCATE. Warns on waiting loops (sleep and polling loops) |
 | `block-bare-repo-markers.py` | PreToolUse `Edit`/`Write` | Blocks assembling a bare git repo (HEAD + config/objects/refs) in the working directory or one level down |
 | `post-edit-format.py` | PostToolUse `Edit`/`Write` | Runs the project's own prettier on ts/js/json/yaml |
-| `session-check.py` | SessionStart `startup`, `resume` | On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming `/kit`. In a project whose last `/garden` run is more than 30 days old, a one-line reminder, at most once in 7 days (`Garden reminder: off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off). When something waits in the checkout, one more line counts it: judge loops that stopped for you, loops on hold (waiting for their judges or a usage reset), items waiting for your answer and branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, sends Claude a reminder about finished [side sessions](documentation/sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
+| `session-check.py` | SessionStart `startup`, `resume` | On startup, runs the quick self-check. A healthy install stays silent. Problems get one line naming `/kit`. In a project whose last `/garden` run is more than 30 days old, a one-line reminder, at most once in 7 days (`Garden reminder: off` in the project's `CLAUDE.md` or `PIPELINEKIT_GARDEN=0` turns it off). When something waits in the checkout, one more line counts it: judge loops that stopped for you, loops on hold (waiting for their judges or a usage reset), items waiting for your answer and branches whose last ship round failed (`openwork.py`); a count that runs out of time says what it found so far; `PIPELINEKIT_OPEN_WORK=0` turns that line off. On resume, sends Claude a reminder to go through its [side sessions](documentation/sessions.html). Never blocks. `PIPELINEKIT_SESSION_CHECK=0` switches it all off |
 
 ### Git hooks
 
@@ -80,7 +80,7 @@ asked about or failed on in the last 7 days; `check.py --days N` looks back 1 to
 
 ### CLAUDE.md template
 
-`claude/CLAUDE.md.template` is 102 lines long. It covers your identity,
+`claude/CLAUDE.md.template` is 129 lines long. It covers your identity,
 git rules (conventional commits, no AI attribution, never-stage list, no
 direct pushes to `main`), the `docs/` and `documentation/` split, base-branch
 detection, serena vs Grep, the file size limit, a new session from a handoff
@@ -90,7 +90,8 @@ design system and the host's rules for the output come first; skip it for
 small fixes inside an existing design), the plan, build,
 judge rule and how the agents it starts read files and answer, GitHub issue/PR
 habits with `gh` (a branch up to date with its base before the PR; Claude tests and merges the pull requests it opens; releases
-stay yours), archiving finished side sessions, gardening (friction gets a fix,
+stay yours), independent work at the same time, one side session per issue, in the cloud when it can be, followed up and archived by the session
+that started it, gardening (friction gets a fix,
 a pattern is fixed at its cause, `/garden` reports first), and the deploy CLIs.
 The installer renders it to `~/.claude/CLAUDE.md`.
 
@@ -348,6 +349,8 @@ python3 claude/skills/docs-writer/render.py   # renders every docs-source/*.md; 
 ```
 
 ## Tests
+
+While you work, run only the tests of the files you touched; CI runs all of these. They do not depend on each other, so what you do run can run side by side. With `pip install pytest-xdist`, `python3 -m pytest -n 4` uses four cores; keep to half of what your computer has.
 
 ```bash
 for t in claude/hooks/tests/test_*.sh; do bash "$t"; done   # git hooks

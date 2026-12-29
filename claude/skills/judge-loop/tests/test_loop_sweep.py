@@ -328,13 +328,14 @@ def test_a_stack_start_waits_for_the_sweep(sb):
     run = sb.run("sweep", "save")
     ends(run, 1, "Fix: 1 sweep item.")
     assert run.last.endswith(
-        "Next: one fixer per pull request, bottom first: check out its branch, "
-        "have kit-builder fix only its items of "
+        "Next: one fixer per pull request, at the same time where their items "
+        "touch different files (each in a worktree of its own), else bottom "
+        "first: check out its branch, have kit-builder fix only its items of "
         "docs/loops/feat-12-b/build/sweep.md (pr N), commit and record each "
         "under ## Fixed in that file (N. Fixed: <commit> <what>, or N. Not "
-        "changed: <why>), then merge that branch into the next pull request "
-        "up (python3 ~/.claude/skills/ship/ship_stack.py update <the branch "
-        "above>; never rebase) before the next fixer starts; then loop.py brief"
+        "changed: <why>); then merge up in order (python3 "
+        "~/.claude/skills/ship/ship_stack.py update <top branch>; never rebase); "
+        "then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last
     sweep_file(sb, ITEMS[:1], ["1. Not changed: a.py says so"])

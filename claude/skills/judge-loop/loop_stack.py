@@ -1,4 +1,4 @@
-"""Stacks: issues that touch the same files are built as pull requests, each on
+"""Stacks: issues that name the same files are built as pull requests, each on
 the branch of the one below, and judged together in one loop."""
 
 # ruff: noqa: F403, F405
@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from loop_inputs import *
+from loop_state import Git, stack_branch_error
 
 # The cap of one stack (STACK_MAX_PRS pull requests and these lines), so that
 # a judge's input stays bounded. Past it the stack splits: the part above is
@@ -33,14 +34,16 @@ TYPES = (
     "revert",
 )
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
-STACK_BRANCH = re.compile(r"[a-z]+/([1-9][0-9]{0,8})-[A-Za-z0-9._-]+")
 ISSUES_FORM = (
     'a JSON list of {"issue": N, "type": "feat", "slug": "short-name", '
     '"files": [paths], "after": [issue numbers], "lines": N}'
 )
 STACK_FORM = (
     'a JSON object {"base": "<branch>", "prs": [{"pr": N, "issue": N, '
-    '"branch": "<type>/<issue>-<slug>"}, ...]}, bottom first'
+    '"branch": "<type>/<issue>-<slug>"}, ...]}, bottom first. Only the top may '
+    "use a safe app branch instead (such as claude/app-name-x7), with its issue "
+    "in the issue field. Use Git branch names of up to 80 ASCII letters, digits "
+    "or ._/+@- starting with a letter or digit"
 )
 STACK_READ = (
     "This loop judges a stack of pull requests, each on the branch of the one "
@@ -58,10 +61,11 @@ STACK_ITEMS = (
 )
 FIX_RULE = (
     "Every item names its pull request. A fix pass starts one fixer per pull "
-    "request, bottom-up and one after another: each fixes only its own pull "
-    "request's items, on that branch, and the branch is merged into the next pull "
-    "request up with ship_stack.py update <the branch above> before the next fixer "
-    "starts; never rebased or force pushed. A fix "
+    "request: each fixes only its own pull request's items, on that branch. "
+    "Fixers whose items touch different files run at the same time, each in a "
+    "worktree of its own; fixers of the same file run bottom-up and one after "
+    "another. The branches are merged up in order afterwards with ship_stack.py "
+    "update <top branch>; never rebased or force pushed. A fix "
     "that changes more than 200 lines of one file gets its own fresh fixer."
 )
 
@@ -170,7 +174,7 @@ def overlap(paths, others):
 
 
 def groups(issues):
-    """The issues that touch the same files or wait on each other, together;
+    """The issues that name the same files or wait on each other, together;
     in the order of their first issue."""
     parent = list(range(len(issues)))
 
@@ -230,7 +234,7 @@ def split(issues):
 
 def form_stacks(issues, base, stacked=True):
     """[{"base", "issues", "lines", "part"}]: one stack per group of issues that
-    touch the same files, split at the cap. Without stacks: one per issue."""
+    name the same files, split at the cap. Without stacks: one per issue."""
     if not stacked:
         return [
             {"base": base, "issues": [it], "lines": it["lines"], "part": 0}
@@ -318,6 +322,7 @@ def load_stack(path):
     base = data.get("base")
     if not (isinstance(base, str) and PLAIN_BRANCH.fullmatch(base)):
         raise refuse("the stack file names no base branch", fix)
+    git = Git(Path.cwd())
     prs, seen = [], set()
     for i, entry in enumerate(data["prs"], 1):
         where = f"prs[{i}]"
@@ -328,9 +333,9 @@ def load_stack(path):
             raise refuse(f"{where}.pr is not a pull request number", fix)
         if not positive(issue):
             raise refuse(f"{where}.issue is not an issue number", fix)
-        m = STACK_BRANCH.fullmatch(branch) if isinstance(branch, str) else None
-        if not (m and PLAIN_BRANCH.fullmatch(branch) and int(m.group(1)) == issue):
-            raise refuse(f"{where}.branch is not <type>/{issue}-<slug>", fix)
+        error = stack_branch_error(git, branch, issue, top=i == len(data["prs"]))
+        if error:
+            raise refuse(f"{where}.branch {error}", fix)
         for key in (("pr", pr), ("issue", issue), ("branch", branch)):
             if key in seen:
                 raise refuse(f"{where}.{key[0]} is listed twice", fix)

@@ -483,10 +483,11 @@ def fix_next(st):
 def stack_fix_next(who, work):
     """The Next words of a stack fix pass: one fixer per pull request."""
     return (
-        f"one fixer per pull request, bottom first: check out its branch, have "
-        f"{who} {work}, then merge that branch into the next pull request up "
-        f"(python3 ~/.claude/skills/ship/ship_stack.py update <the branch above>; "
-        f"never rebase) before the next fixer starts; then {BRIEF_WAVE}."
+        "one fixer per pull request, at the same time where their items touch "
+        "different files (each in a worktree of its own), else bottom first: check "
+        f"out its branch, have {who} {work}; then merge up in order (python3 "
+        "~/.claude/skills/ship/ship_stack.py update <top branch>; never rebase); "
+        f"then {BRIEF_WAVE}."
     )
 
 
@@ -598,9 +599,12 @@ def open_counts(st):
     return len(items), sum(1 for it in items if it["kind"] == "blocking")
 
 
+ACCEPTANCE_NEXT = "the acceptance test only if it has not passed on this commit."
+
+
 def after_next(st):
     """What comes after a finished loop: the build, or the acceptance test."""
-    return plan_handover(st) if st["kind"] == "plan" else "the acceptance test."
+    return plan_handover(st) if st["kind"] == "plan" else ACCEPTANCE_NEXT
 
 
 def finish_step(st, left):
@@ -655,7 +659,7 @@ def skipped_line(st):
     return (
         f"Skipped: {short(st['commit'])} ({count(skip.get('files', 0), 'file')}, "
         f"{count(skip.get('lines', 0), 'line')}) is recorded as not judged. "
-        "Next: the acceptance test."
+        f"Next: {ACCEPTANCE_NEXT}"
     )
 
 

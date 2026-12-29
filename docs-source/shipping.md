@@ -9,9 +9,9 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 ## How it works
 
 1. The issue lists acceptance criteria as a checklist.
-2. Claude builds the change, brings in its base, runs the project's tests and opens a draft pull request.
+2. Claude builds the change, brings in its base, runs the tests of the touched files and opens a draft pull request. If the project has CI, CI runs the whole suite. Without CI, the agent finishing the work runs the whole suite once before the last push.
 3. `ship.py green` runs the `green` gate.
-4. `ship.py prepare` keeps the test reports out of git, and a fresh agent, given the criteria and the running build but not the code or the builder's notes, tests the change against each checklist item: a web page with Playwright, a command-line tool or installer in a throwaway directory, an API started and called, a change with nothing user-visible through the test suite and the affected path. A test the session ran itself does not count.
+4. `ship.py prepare` keeps the test reports out of git, and a fresh agent, given the criteria and the running build but not the code or the builder's notes, tests the change against each checklist item: a web page with Playwright, a command-line tool or installer in a throwaway directory, an API started and called, a change with nothing user-visible through the affected path and the tests of the touched files. A test the session ran itself does not count.
 5. Findings are fixed, each bug with a regression test, and the test runs again until it passes.
 6. A finding from a pattern rather than a slip also gets its root cause fixed (the rule, hook, check or test that would have stopped it): in the same pull request when small, else as a new issue.
 7. `ship.py record` notes the result and the items covered for the tested commit, and with a pass whether it is a release. A pass is refused while the tester's report holds a finding of `note` severity, or one called out of scope, that is neither fixed nor filed: a line of its own in the report says `F3: fixed` or `F3: filed as #N`.
@@ -20,7 +20,7 @@ With the kit installed, Claude finishes and merges the pull requests it opens ra
 
 ## The merge gates
 
-The three standard checks run in this order: green base, then acceptance, then review. Each stays on unless `Green base: off`, `Acceptance test: off` or `Combined test: off` stands on its own line in the base branch's `CLAUDE.md`; `/kit` lists those lines.
+The three standard checks count in this order: green base, then acceptance, then review. Once the base is green, the CI run, the acceptance test and a judge round of the same commit start together. That is faster; when the test finds something, the fix is judged in a further round. Each stays on unless `Green base: off`, `Acceptance test: off` or `Combined test: off` stands on its own line in the base branch's `CLAUDE.md`; `/kit` lists those lines.
 
 | Gate | Holds when |
 |------|------------|
@@ -44,7 +44,7 @@ Merging names the tested commit (`--match-head-commit`), so a commit pushed mean
 
 Marking a draft ready, which a merge needs, can start checks, add reviewers or turn on branch protection, so the helper then merges only if the pull request stayed mergeable for the whole settle time (`--settle S`): 30 seconds or, while a check is still to come because none has run or a workflow starts on `ready_for_review`, the `--grace` time when that is longer (90 seconds by default; `--grace 5` leaves it at 30). While it watches it reads the head, the checks, the reviews and whether GitHub can merge; the author, the title and the base were checked before the draft was marked ready and are not checked again. Where a workflow runs on pull requests, a check must have really run by then, not been skipped on the draft, unless `--allow-no-checks` is given. Otherwise it stays ready and unmerged. The last output line is the outcome: `Merged #12 into main ...`, `Not merged: ...` or `STOP: ...`. Two runs end otherwise: `merge --dry-run` with every gate holding ends with `Dry run. Would ...`, and a usage error ends with an `error:` line of argparse and exit code 2 (`ship.py merge: error: ...` for a bad value, `ship.py: error: ...` for an unknown option). The gate table goes to stdout and the waiting lines to stderr, in the order they happen, also through a pipe.
 
-A stack of pull requests merges bottom-up. After each merge, the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into each of them (`gh pr update-branch`). One line names each pull request moved, and each it left alone: someone else's, or one where a command failed, with what to do by hand. Where the repository deletes head branches after a merge, GitHub may move those pull requests itself before the helper looks; then none is named or updated, and their `up-to-date` gate says what to merge. The `stack` gate reads the loop records in `docs/loops/` of every worktree, a local file like the test record.
+A stack of pull requests merges bottom-up, one at a time. After each merge, the helper moves your own open pull requests based on the merged branch to the branch it merged into (`gh pr edit --base`) and merges that branch into each of them (`gh pr update-branch`). One line names each pull request moved, and each it left alone: someone else's, or one where a command failed, with what to do by hand. Where the repository deletes head branches after a merge, GitHub may move those pull requests itself before the helper looks; then none is named or updated, and their `up-to-date` gate says what to merge. The `stack` gate reads the loop records in `docs/loops/` of every worktree, a local file like the test record.
 
 ## The release gate
 

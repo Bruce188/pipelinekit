@@ -216,6 +216,30 @@ def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     assert any(line.startswith("  [tests I2 on #22] ") for line in run.lines), run
 
 
+def test_app_branch_uses_the_stack_issue(sb):
+    top = "claude/app-name-x7"
+    path = build_stack(sb, [STACK[0], (22, 12, top, "b.py")])
+    run = sb.run("start", "build", "--stack", path)
+    assert run.code == 0, run
+    assert sb.state()["stack"]["prs"][-1] == {"pr": 22, "issue": 12, "branch": top}
+    sb.criteria(text=CRITERIA)
+    run = sb.run("brief")
+    assert run.code == 0, run
+
+
+def test_app_branch_only_at_the_top(sb):
+    prs = [(21, 11, "claude/app-name-x7", "a.py"), STACK[1]]
+    run = sb.run("start", "build", "--stack", stack_file(sb, prs))
+    ends(run, 2, "Refused: prs[1].branch is not <type>/11-<slug>.")
+
+
+@pytest.mark.parametrize("name", ["app/..x", "app//x", "app/x.lock", "-x", "app/$x"])
+def test_unsafe_app_branch_is_refused(sb, name):
+    prs = [STACK[0], (22, 12, name, "b.py")]
+    run = sb.run("start", "build", "--stack", stack_file(sb, prs))
+    ends(run, 2, "Refused: prs[2].branch is not a safe Git branch name.")
+
+
 def test_a_stack_starts_on_its_top_branch(sb):
     path = build_stack(sb)
     sb.git("checkout", "-q", "feat/11-a")
@@ -277,10 +301,11 @@ def test_the_stack_map_starts_one_fixer_per_pull_request(sb):
     text = " ".join((sb.root / ROOT / "stack.md").read_text().split())
     assert (
         "Fixes: Every item names its pull request. A fix pass starts one fixer "
-        "per pull request, bottom-up and one after another: each fixes only its "
-        "own pull request's items, on that branch, and the branch is merged into "
-        "the next pull request up with ship_stack.py update <the branch above> "
-        "before the next fixer starts; never rebased or "
+        "per pull request: each fixes only its own pull request's items, on that "
+        "branch. Fixers whose items touch different files run at the same time, "
+        "each in a worktree of its own; fixers of the same file run bottom-up and "
+        "one after another. The branches are merged up in order afterwards with "
+        "ship_stack.py update <top branch>; never rebased or "
         "force pushed. A fix that changes more than 200 lines of one file gets "
         "its own fresh fixer."
     ) in text
@@ -363,11 +388,12 @@ def test_an_item_keeps_its_pull_request_and_the_fix_names_it(sb):
     assert sb.state()["items"][f"{ROLE}:I1"]["pr"] == 21
     assert any(line.startswith(f"  [{ROLE} I1 on #21] ") for line in run.lines), run
     assert run.last.endswith(
-        "Next: one fixer per pull request, bottom first: check out its branch, have "
-        "kit-builder fix only its items (on #N) and commit, then merge that "
-        "branch into the next pull request up (python3 ~/.claude/skills/ship/"
-        "ship_stack.py update <the branch above>; never rebase) before the next "
-        "fixer starts; then loop.py brief --usage-left N --usage-reset <time>."
+        "Next: one fixer per pull request, at the same time where their items touch "
+        "different files (each in a worktree of its own), else bottom first: check "
+        "out its branch, have kit-builder fix only its items (on #N) and commit; "
+        "then merge up in order (python3 ~/.claude/skills/ship/ship_stack.py "
+        "update <top branch>; never rebase); then loop.py brief --usage-left N "
+        "--usage-reset <time>."
     ), run.last
 
 

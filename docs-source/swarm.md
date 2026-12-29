@@ -8,7 +8,7 @@ A swarm is several agents working on one goal at the same time. The kit holds a 
 
 ## No fixed number of workers
 
-The work sets the count. Split the goal into pieces that can be built and judged on their own, then start one worker per independent piece. Two pieces that touch the same files are one piece. A swarm of one is fine; a swarm sized to a number chosen in advance is not.
+The work sets the count. Split the goal into pieces that can be built and judged on their own, then start one worker per independent piece. Two pieces that change the same part of a file, or the same generated file, are one piece. A swarm of one is fine; a swarm sized to a number chosen in advance is not. The [limits on side sessions](sessions.html#how-many-run-at-once) are upper bounds, not a size to reach.
 
 ## Workflows rather than roles
 

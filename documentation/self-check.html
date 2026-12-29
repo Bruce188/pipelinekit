@@ -660,6 +660,10 @@ footer {
 <td>python3, Claude Code and gitleaks versions; whether <code>gh</code> is installed and logged in; a <code>gh</code>, <code>claude</code> or <code>gitleaks</code> that fails on <code>--version</code> is a <code>[warn]</code>, and its output is not shown as a version; whether Playwright for python3 is installed, has a browser downloaded and can start chromium, and in a Node project the Playwright its <code>node_modules</code> hold; WSL; a repository that sets its own <code>core.hooksPath</code>; a Bash sandbox that keeps <code>gh</code> from reading its own login file; a <code>frontend-design</code> plugin enabled next to the kit's copy, as an <code>[info]</code> line that says how to keep one; a GitHub repository in the current directory whose default branch takes a force push or deletion, as a <code>[warn]</code> that names <code>/kit protect</code> (not in <code>--quick</code> or <code>--no-remote</code>; <code>PIPELINEKIT_PROTECT_CHECK=0</code> switches it off). Only the user-level <code>settings.json</code> is read, so a plugin enabled in one project's settings is not reported</td>
 </tr>
 <tr>
+<td>Sessions</td>
+<td>Where the issues of the repository in the current directory are built, and how many at once: the <a href="sessions.html#keep-work-on-your-computer"><code>Cloud: off</code> or <code>Cloud: not &lt;paths&gt;</code> line</a> and the <a href="sessions.html#how-many-run-at-once"><code>Side sessions: N</code> and <code>Cloud sessions: N</code> lines</a> in use, each with the file and line it stands on. A line with another value is named and not used. Without a line it says what holds by default. Information only, also in <code>--quick</code></td>
+</tr>
+<tr>
 <td>Updates</td>
 <td>Whether the remote of the checkout the install was made from has commits this install lacks: <code>up to date</code>, <code>update available</code> or <code>not checked</code>, with the reason. Shown also without <code>--verbose</code>. Information only, never a problem. Not part of <code>--quick</code></td>
 </tr>

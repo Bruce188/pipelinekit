@@ -133,7 +133,7 @@ def test_kit_answer_relays_the_plugin_line():
     assert first.endswith("and stop.")
     fourth = re.search(r"^4\. (.*)$", steps, re.M).group(1)
     assert fourth.startswith(
-        "Mention `[info]` lines only when they explain a problem. Two exceptions:"
+        "Mention `[info]` lines only when they explain a problem. Three exceptions:"
     )
     assert "`/kit update` applies it" in fourth
     assert "always mention the line about a `frontend-design` plugin" in fourth

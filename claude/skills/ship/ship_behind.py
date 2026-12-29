@@ -255,6 +255,10 @@ def shared(repo, pr, base=""):
     return (f"pushed to {show_branch(repo.remote)}" if found else ""), ""
 
 
+# CI runs the whole suite on the push.
+RETEST = "run the tests of the touched files again"
+
+
 def next_step(repo, base, reason):
     """The command that brings the branch up to date; never a force push.
     When a name in it is not plain, the step in words: no command.
@@ -265,19 +269,19 @@ def next_step(repo, base, reason):
         if not plain(repo.remote, base):
             return (
                 f"the branch is shared ({reason}): merge the base into it (no "
-                f"rebase, no force push), run the tests again, then push {NOT_PLAIN}"
+                f"rebase, no force push), {RETEST}, then push {NOT_PLAIN}"
             )
         return (
             f"the branch is shared ({reason}): git merge {target} (no rebase, "
-            "no force push), run the tests again, then push"
+            f"no force push), {RETEST}, then push"
         )
     if not plain(repo.remote, base, repo.branch):
         return (
-            "the branch is not shared: rebase onto the base, run the tests again, "
+            f"the branch is not shared: rebase onto the base, {RETEST}, "
             f"then push {NOT_PLAIN}"
         )
     return (
-        f"the branch is not shared: git rebase {target}, run the tests again, "
+        f"the branch is not shared: git rebase {target}, {RETEST}, "
         f"then git push -u {repo.remote} {repo.branch}"
     )
 
@@ -291,7 +295,7 @@ def conflict_detail(repo, base, reason):
         merge, words = "merge the base into the branch", f" {NOT_PLAIN}"
     return (
         f"conflicts with {target}: {because}{merge}, resolve the conflicts and "
-        f"say so in the pull request, run the tests again, then push{words}"
+        f"say so in the pull request, {RETEST}, then push{words}"
     )
 
 

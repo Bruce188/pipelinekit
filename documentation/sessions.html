@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Side sessions</title>
-<meta name="description" content="When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need attention."><style>
+<meta name="description" content="In Claude Code Desktop, a session can start other sessions. They appear under it in the sidebar. The kit gives each issue its own side session and has the session that started them, the main session, follow each one to its end."><style>
 /* === Reset + variables === */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
@@ -617,8 +617,14 @@ footer {
   <aside class="toc" id="toc">
     <h2 class="toc-heading">On this page</h2>
     <ul>
-      <li class="lvl-2"><a href="#when-claude-archives-one">When Claude archives one</a></li>
-      <li class="lvl-2"><a href="#what-it-never-archives">What it never archives</a></li>
+      <li class="lvl-2"><a href="#when-work-gets-its-own-session">When work gets its own session</a></li>
+      <li class="lvl-3"><a href="#how-many-run-at-once">How many run at once</a></li>
+      <li class="lvl-2"><a href="#where-an-issue-is-built">Where an issue is built</a></li>
+      <li class="lvl-3"><a href="#what-a-cloud-session-can-see">What a cloud session can see</a></li>
+      <li class="lvl-3"><a href="#when-a-cloud-session-does-not-start">When a cloud session does not start</a></li>
+      <li class="lvl-3"><a href="#keep-work-on-your-computer">Keep work on your computer</a></li>
+      <li class="lvl-2"><a href="#how-the-main-session-follows-them-up">How the main session follows them up</a></li>
+      <li class="lvl-2"><a href="#when-a-session-is-archived">When a session is archived</a></li>
       <li class="lvl-2"><a href="#when-a-session-is-opened-again">When a session is opened again</a></li>
       <li class="lvl-2"><a href="#in-the-cli-and-elsewhere">In the CLI and elsewhere</a></li>
       <li class="lvl-2"><a href="#the-desktop-setting">The Desktop setting</a></li>
@@ -630,37 +636,117 @@ footer {
     <header class="page-header">
       <span class="diataxis-chip diataxis-explanation">explanation</span>
       <h1>Side sessions</h1>
-      <p class="description">When Claude starts a side session in Claude Code Desktop, it appears under the starting session in the sidebar. Finished sessions can pile up there, making it hard to see which ones still need attention.</p>
+      <p class="description">In Claude Code Desktop, a session can start other sessions. They appear under it in the sidebar. The kit gives each issue its own side session and has the session that started them, the main session, follow each one to its end.</p>
       <div class="page-meta"></div>
     </header>
 
     <div id="page-content">
-<h2 id="when-claude-archives-one">When Claude archives one</h2>
-<p>Claude only archives side sessions it started. It acts without asking you first, in the same turn it learns that either condition holds.</p>
+<p>A session pays for its whole history on every step. One session per issue keeps that history short, and the issue holds what a fresh session needs to go on.</p>
+<h2 id="when-work-gets-its-own-session">When work gets its own session</h2>
+<p>When you ask for a piece of work, Claude finds or creates the issue, starts one session for it and gives you one line that links both and says <a href="#where-an-issue-is-built">where it runs</a>. The issue holds the goal, the acceptance criteria and the decisions already made.</p>
 <ul>
-<li>The side session's pull request merged or closed.</li>
-<li>The side session reported done and the starting session checked the result by looking at the branch, pull request or files.</li>
+<li>The session has its own branch, and on your computer its own worktree. It ends in one pull request, one stack of pull requests or one stated result.</li>
+<li>A quick question is answered where you asked it. The main session does a small fix itself, and any work you ask it to do there.</li>
+<li>Issues that change the same part of a file, or the same generated file, run one after another, or as one stack in one session, and one line says why. All others are built at the same time, also when they touch the same file, and merged in order.</li>
+<li>A side session builds its own issue and starts no sessions.</li>
 </ul>
-<h2 id="what-it-never-archives">What it never archives</h2>
-<p>The following sessions stay in the sidebar even if they meet one of the conditions above.</p>
+<p>You can also keep a session for ongoing discussion. It writes issues and records decisions in the project's files, and builds nothing.</p>
+<h3 id="how-many-run-at-once">How many run at once</h3>
+<p>At most 3 sessions on your computer and 8 in the cloud run at once. The first limit keeps your computer usable; the second keeps an eye on the usage allowance all sessions share. With under a quarter of that allowance left, Claude starts no new cloud session until it resets.</p>
+<p>Each session counts until it is archived. The other issues wait in the list, by priority, and the next one starts when a place is free. To set other numbers, use <code>Side sessions: N</code> for your computer and <code>Cloud sessions: N</code> for the cloud, from 1 to 99, each on a line of its own in the project's <code>CLAUDE.md</code>:</p>
+<div class="codehilite"><pre><span></span><code>Side sessions: 2
+Cloud sessions: 12
+</code></pre></div>
+
+<p><code>/kit</code> shows both numbers.</p>
+<h2 id="where-an-issue-is-built">Where an issue is built</h2>
+<p>An issue is built in a cloud session by default. Your computer stays free, and the work goes on when it sleeps or restarts. That needs all of these:</p>
 <ul>
-<li>A session that is still working.</li>
-<li>A session the user drove themself.</li>
-<li>A pinned session.</li>
-<li>A session with an open pull request of its own.</li>
-<li>A session waiting on the user.</li>
+<li>the project is on GitHub, and so is the branch the work starts from;</li>
+<li>the main session has a tool that starts cloud sessions, or can hand the brief to a session that has one;</li>
+<li>the issue needs no secret, key, live data, running service or device of your computer;</li>
+<li>the project does not <a href="#keep-work-on-your-computer">keep it local</a>.</li>
+</ul>
+<p>Anything else is built on your computer, and the same line says why. Code that handles money, credentials or production access stays there too, unless the project's <code>CLAUDE.md</code> says such code may be built in the cloud.</p>
+<p>The cloud session does everything that needs computing, so none of it runs on your computer: building, tests and fix passes. It runs the tests of the files it changes; CI runs the whole suite, once. The main session keeps what has to be there: finding or creating the issue, the brief, opening the pull request, reading its records and the CI result, and the merge with its gates.</p>
+<p>The acceptance test and the judges run where the main session runs. They start from the pushed branch and follow the <a href="shipping.html">normal rules</a>.</p>
+<h3 id="what-a-cloud-session-can-see">What a cloud session can see</h3>
+<p>A cloud session works on a fresh clone from GitHub. It sees what is pushed, the project's own <code>CLAUDE.md</code> included, and the brief the main session sends it. It does not see your <code>~/.claude</code>, the conversation in the main session, work that has not been pushed, files git ignores, or the servers and logins of your computer.</p>
+<p>The brief therefore carries the issue, the branch to start from, the name of the new branch (for a stack, of each branch), the files, the checks, the commit rules, what done looks like and the limits. The limits are always the same: push only that new branch (or the name the app gave it), no force push, no pull request, no merge, no settings, no secrets. The text is in <code>~/.claude/skills/kit/cloud-brief.md</code>.</p>
+<p>A cloud session uses the same usage allowance as your other sessions. Several at once use it up faster.</p>
+<h3 id="when-a-cloud-session-does-not-start">When a cloud session does not start</h3>
+<p>Claude says a session runs only once it has really started. When the app refuses or the session does not appear, you read why and what you can do about it, and the issue is built on your computer. A session without the tools to start cloud sessions passes the brief to one that has them, or builds locally and says so.</p>
+<h3 id="keep-work-on-your-computer">Keep work on your computer</h3>
+<p>Put one of these on a line of its own in the project's <code>CLAUDE.md</code>:</p>
+<div class="codehilite"><pre><span></span><code>Cloud: off
+Cloud: not src/payments/, *.sql
+</code></pre></div>
+
+<p><code>Cloud: off</code> keeps every issue on your computer. <code>Cloud: not &lt;paths&gt;</code> keeps issues that change those paths there. The line counts as it stands in your checkout; in <code>~/.claude/CLAUDE.md</code> it counts for every project without a line of its own. The first line wins. <code>/kit</code> shows the line in use, or that there is none or no valid one.</p>
+<h2 id="how-the-main-session-follows-them-up">How the main session follows them up</h2>
+<p>The main session keeps a list in <code>docs/loops/sessions-&lt;name&gt;.md</code> in its checkout, where <code>&lt;name&gt;</code> stands for its work. The list names each issue, its session, its state and the next step. The file is local and on the never-stage list. You can open it at any time to see why a session is waiting.</p>
+<p>Claude goes through the list when a session reports, before it starts another one, before it ends its turn and when you open the main session again. It looks up the real state of each session, so one that went quiet without a report is noticed too. A cloud session can finish without a message, so Claude also looks at its branch. Every session is in one of these states:</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>What the main session does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Working, itself or its agents</td>
+<td>Leaves it alone</td>
+</tr>
+<tr>
+<td>Merged, closed or result delivered</td>
+<td>Checks the result, archives it, starts the next issue</td>
+</tr>
+<tr>
+<td>Pull request open, or a finished branch in the cloud</td>
+<td>Opens the pull request if there is none. Sees it through: checks, review, merge, by the <a href="shipping.html">normal rules</a></td>
+</tr>
+<tr>
+<td>Stopped before it was done</td>
+<td>Sends it the next step once. If there is still no progress, writes what is done and what is left in the issue, archives it and starts a fresh session from the issue. If that one stops too, asks you</td>
+</tr>
+<tr>
+<td>Waiting for the user</td>
+<td>Asks you in the main session, all waiting questions in one list, and passes the answer on</td>
+</tr>
+<tr>
+<td>Waiting for something else, such as a usage limit or another pull request</td>
+<td>Notes what it waits for and picks it up when that is over</td>
+</tr>
+<tr>
+<td>No longer needed</td>
+<td>Says so in the issue and archives it</td>
+</tr>
+</tbody>
+</table>
+<p>While a side session still works, the main session also schedules one check within the hour, if it has a tool that can wake it later.</p>
+<p>An answer you give is passed on as that answer only. It approves nothing else: what needed your yes still needs it, in the session that asks. A permission prompt in a side session stays there for you to answer.</p>
+<h2 id="when-a-session-is-archived">When a session is archived</h2>
+<p>Claude archives a side session without asking you, in the same turn it learns the work is finished or no longer needed. That includes one you typed in, unless you asked to keep it.</p>
+<p>Before archiving, it commits and pushes what is left to the session's branch. For anything that cannot be pushed, such as a file on the never-stage list, it names the file in the issue and keeps a copy outside the session's worktree.</p>
+<p>It never archives:</p>
+<ul>
+<li>a session you opened yourself;</li>
+<li>a pinned session;</li>
+<li>a running session.</li>
 </ul>
 <h2 id="when-a-session-is-opened-again">When a session is opened again</h2>
-<p>If you closed the starting session before it could archive a finished side session, Claude can catch up when you reopen it. Claude lists the side sessions it started, applies the same rules to those still in the sidebar and names the ones it archived in one line. If there are none to archive, Claude says nothing.</p>
+<p>The list is a file, so a reopened main session still has it. Claude goes through it by the same rules and says in one line what changed. If there is nothing to do, Claude says nothing. Without a list, it looks at the side sessions it started.</p>
 <p>The <code>SessionStart</code> hook for <code>session-check.py</code> matches <code>startup|resume</code>. On <code>startup</code> it runs the quick install check, then <a href="self-check.html#when-a-session-starts">counts open work</a> in the checkout. For a single waiting loop you might see <code>pipelinekit: 1 judge loop waits for you (loop.py status --kind build --name 1-live).</code> Set <code>PIPELINEKIT_OPEN_WORK=0</code> to turn off that line.</p>
-<p>On <code>resume</code> the hook sends Claude a fixed reminder about side sessions without displaying a message or running the check. Set <code>PIPELINEKIT_SESSION_CHECK=0</code> to turn off the check, the open-work line and the reminder. The rule in <code>CLAUDE.md</code> still applies as work finishes.</p>
+<p>On <code>resume</code> the hook sends Claude a fixed reminder about side sessions without displaying a message or running the check. Set <code>PIPELINEKIT_SESSION_CHECK=0</code> to turn off the check, the open-work line and the reminder. The rule in <code>CLAUDE.md</code> still applies.</p>
 <h2 id="in-the-cli-and-elsewhere">In the CLI and elsewhere</h2>
-<p>In the CLI and anywhere else without the tools to list and archive sessions, Claude skips this rule silently. You see no message or error about side sessions.</p>
+<p>In the CLI and anywhere else without the tools to start, list, message and archive sessions, Claude skips this rule silently. It works in the session you are in, as before, and you see no message about side sessions.</p>
 <h2 id="the-desktop-setting">The Desktop setting</h2>
 <p>Claude Code Desktop has an optional setting that archives a session when its pull request closes. It works alongside the kit's rule, which also covers finished side sessions that never opened a pull request. <code>/kit</code> mentions the setting as a tip.</p>
 <h2 id="limits">Limits</h2>
-<p>The reminder depends on Desktop sending a <code>SessionStart</code> event with source <code>resume</code> when you reopen the session. Claude acts on your first turn after reopening, so opening the window alone does not archive anything.</p>
-<p>The rule is an instruction for Claude. The hook cannot list or archive sessions itself. Claude skips the confirmation question, but Claude Code may still show a permission prompt for the archive tool.</p>
+<p>The rule is an instruction for Claude. The hook only reminds: it cannot list, message or archive sessions, and it does not check that Claude went through the list before it ended a turn. A session that goes quiet while the main session is idle is noticed at the next scheduled check, or when you next write to the main session or open it again.</p>
+<p>The reminder depends on Desktop sending a <code>SessionStart</code> event with source <code>resume</code> when you reopen the session. Claude acts on your first turn after reopening, so opening the window alone does nothing.</p>
+<p>Claude skips the confirmation question before archiving, but Claude Code may still show a permission prompt for the archive tool.</p>
     </div>
 
     <div class="no-results" id="no-results">

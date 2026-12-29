@@ -465,7 +465,7 @@ def skip_ok(st):
     )
 
 
-STACK_PR_BRANCH = re.compile(r"[a-z]+/[1-9][0-9]{0,8}-[A-Za-z0-9._-]+")
+STACK_BRANCH = re.compile(r"[a-z]+/([1-9][0-9]{0,8})-[A-Za-z0-9._-]+")
 
 
 def heads_ok(heads, prs):
@@ -474,15 +474,28 @@ def heads_ok(heads, prs):
     )
 
 
-def stack_entry_ok(entry):
+def stack_branch_error(git, branch, issue, top):
+    """Apply the same branch rules when starting and resuming a stack."""
+    if not (
+        isinstance(branch, str)
+        and PLAIN_BRANCH.fullmatch(branch)
+        and good_branch(git, branch)
+    ):
+        return "is not a safe Git branch name"
+    match = STACK_BRANCH.fullmatch(branch)
+    if (match and int(match.group(1)) != issue) or (not match and not top):
+        return f"is not <type>/{issue}-<slug>"
+    return None
+
+
+def stack_entry_ok(entry, git, top):
     return (
         isinstance(entry, dict)
         and is_type(entry.get("pr"), int)
         and entry["pr"] > 0
         and is_type(entry.get("issue"), int)
         and entry["issue"] > 0
-        and is_type(entry.get("branch"), str)
-        and bool(STACK_PR_BRANCH.fullmatch(entry["branch"]))
+        and not stack_branch_error(git, entry.get("branch"), entry["issue"], top)
     )
 
 
@@ -563,7 +576,7 @@ def closed_fields_ok(st):
     )
 
 
-def stack_fields_ok(st):
+def stack_fields_ok(st, git):
     """The fields of a stack loop and of waiting; each optional."""
     stack, prs = st.get("stack"), set()
     if stack is not None:
@@ -572,7 +585,10 @@ def stack_fields_ok(st):
             and stack.get("base") == st["base"]
             and isinstance(stack.get("prs"), list)
             and 0 < len(stack["prs"]) <= STACK_MAX_PRS
-            and all(stack_entry_ok(entry) for entry in stack["prs"])
+            and all(
+                stack_entry_ok(entry, git, top=i == len(stack["prs"]))
+                for i, entry in enumerate(stack["prs"], 1)
+            )
             and stack["prs"][-1]["branch"] == st["branch"]
         ):
             return False
@@ -833,7 +849,7 @@ def state_ok(st, kind, name, git):
         return False
     return (
         closed_fields_ok(st)
-        and stack_fields_ok(st)
+        and stack_fields_ok(st, git)
         and budget_fields_ok(st)
         and sweep_fields_ok(st)
         and stop_fields_ok(st)

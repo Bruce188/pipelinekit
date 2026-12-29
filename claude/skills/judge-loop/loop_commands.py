@@ -637,7 +637,7 @@ def cmd_skip(args):
             2,
             "Refused: this branch is already judged "
             f"({outcome_text(old)}). "
-            "Next: the acceptance test.",
+            f"Next: {ACCEPTANCE_NEXT}",
         )
     if not size.exempt and not args.user_ok:
         cause = f", {size.cause}" if size.cause else ""

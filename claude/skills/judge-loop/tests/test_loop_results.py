@@ -86,7 +86,8 @@ def test_messages_walk_a_build_loop(sb):
     assert run.code == 0
     assert run.last == (
         "Done: 10 from every judge in 2 rounds. Next: push the branch, open its pull "
-        "request, loop.py finish, then the acceptance test."
+        "request, loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     )
     ends(sb.run("status"), 0, "Done: 10 from every judge in 2 rounds.")
     ends(sb.run("round"), 2, "Refused: no loop is open here.")
@@ -99,7 +100,8 @@ def test_messages_walk_a_build_loop(sb):
             sb.run(command, "--note", "x", *WHICH),
             2,
             f"Refused: the loop is done; {command} does not apply.",
-            "loop.py finish, then the acceptance test.",
+            "loop.py finish, then "
+            "the acceptance test only if it has not passed on this commit.",
         )
 
 
@@ -113,8 +115,8 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.last == (
         "Budget used: 2 rounds, average 9.0, 1 item left. Next: loop.py leftovers "
         "--file, "
-        "push the branch, open its pull request, loop.py finish, then the acceptance "
-        "test."
+        "push the branch, open its pull request, loop.py finish, then "
+        "the acceptance test only if it has not passed on this commit."
     )
     sb.git("checkout", "-q", "-b", "feat/2-y", "main")
     sb.start_build(rel="b.py")
@@ -127,7 +129,7 @@ def test_the_five_outcome_lines_in_full(sb):
         "Accepted: by the user in round 1 of 2 with 1 item left (0 blocking). "
         "Next: loop.py leftovers --kind build --name feat-2-y --file, push the "
         "branch, open its pull request, loop.py finish --kind build --name "
-        "feat-2-y, then the acceptance test."
+        "feat-2-y, then the acceptance test only if it has not passed on this commit."
     )
     sb.git("checkout", "-q", "-b", "feat/3-z", "main")
     sb.change("c.py", 2)
@@ -136,7 +138,7 @@ def test_the_five_outcome_lines_in_full(sb):
     assert run.code == 0
     assert run.last == (
         f"Skipped: {head[:7]} (1 file, 2 lines) is recorded as not judged. "
-        "Next: the acceptance test."
+        "Next: the acceptance test only if it has not passed on this commit."
     )
     sb.git("checkout", "-q", "-b", "feat/4-w", "main")
     sb.start_build(rel="d.py")
