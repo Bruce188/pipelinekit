@@ -405,10 +405,21 @@ class ReactionClock:
     def __exit__(self, *exc):
         self.page.clock.resume()
 
-    def native(self, condition):
+    def transition(self, selector, prop, budget):
+        # CSS keeps its own timeline. Check the duration and delay requested
+        # by the stylesheet independently of when Chromium paints the frame.
+        self.expect(
+            """({selector, prop, budget}) =>
+                [...document.querySelectorAll(selector)].every(el =>
+                    el.getAnimations().every(a => a.transitionProperty !== prop
+                        || a.effect.getComputedTiming().endTime <= budget))""",
+            {"selector": selector, "prop": prop, "budget": budget},
+        )
+
+    def native(self, condition, arg=None):
         # Allow native scrolling, intersection delivery, clipboard and CSS
         # frames to finish, without granting any widget timer extra time.
-        self.page.wait_for_function(condition)
+        self.page.wait_for_function(condition, arg=arg)
 
     def expect(self, condition, arg=None, *, budget=0, step=None):
         remaining = budget
@@ -782,6 +793,7 @@ def check_diagram(page, settle):
         d.locator(".pkit-ad-layer-btn", has_text="API").click()
         dimmed = d.locator(".pkit-ad-layer.dimmed")
         assert dimmed.count() == 2
+        clock.transition(".pkit-ad-layer.dimmed", "opacity", 5000)
         clock.native(
             "parseFloat(getComputedStyle("
             "document.querySelector('.pkit-ad-layer.dimmed')).opacity) < 0.6"
@@ -791,8 +803,10 @@ def check_diagram(page, settle):
         tip_opacity = (
             "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[2]).opacity"
         )
+        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
         clock.native(f"{tip_opacity} === '0'")
         d.locator(".pkit-ad-chip", has_text="gateway").hover()
+        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
         clock.native(f"{tip_opacity} === '1'")
         page.mouse.move(0, 0)
         d.locator(".pkit-ad-chip", has_text="postgres").focus()  # keyboard users
@@ -800,6 +814,7 @@ def check_diagram(page, settle):
             "getComputedStyle(document.querySelectorAll('.pkit-ad-tooltip')[3]).opacity"
             " === '1'"
         )
+        clock.transition(".pkit-ad-tooltip", "opacity", 5000)
         clock.native(focused)
     settle(focused)
 
@@ -858,11 +873,8 @@ def check_theme(page, settle):
         with clock:
             page.locator("#theme-toggle").click()
             clock.expect(selected, state)
-            # CSS runs on Chromium's timeline. Bound the requested transition,
-            # then allow real frames to paint the final color under load.
-            clock.expect("""() => document.body.getAnimations().every(a =>
-                a.transitionProperty !== 'background-color'
-                || a.effect.getComputedTiming().endTime <= 300)""")
+            clock.transition("body", "background-color", 300)
+            clock.native(theme, state)
         settle(theme, state, ms=300)
     with clock:
         page.reload()
