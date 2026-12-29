@@ -344,7 +344,7 @@ def unsure(state: tuple) -> bool:
 def unchecked(hooks: dict) -> str:
     paths = [p for p, state in hooks.items() if unsure(state)]
     if paths:
-        return "cannot check git hooks; held back for review: " + ", ".join(paths)
+        return "cannot check git hooks; held back for review: " + show_paths(paths)
     return ""
 
 
@@ -513,10 +513,7 @@ def on_disk(path: str, pin: dict):
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as e:
-        warned = pin.setdefault("unreadable", set())
-        if path not in warned:
-            warned.add(path)
-            emit(f"astra: cannot read {path!r}: {e.strerror}", file=sys.stderr)
+        pin.setdefault("read_errors", {})[path] = e.strerror
         return ["unreadable"]
 
 
@@ -567,7 +564,20 @@ def emit(message: str, *, file=None) -> None:
     print(display(message), file=file)
 
 
-NOTED: set[str] = set()  # file names a note was printed for
+def scan_notes(pin: dict) -> None:
+    """Report each kind of warning once across repeated Git scans."""
+    errors = pin.get("read_errors", {})
+    notes = (
+        (f"astra: cannot read {p!r}: {why}" for p, why in errors.items()),
+        pin.get("git_notes", ()),
+        (
+            f"astra: invalid UTF-8 in file name: {p}"
+            for p in pin.get("invalid_names", ())
+        ),
+    )
+    for group in notes:
+        if message := show_paths(map(display, group), "\n"):
+            print(message, file=sys.stderr)
 
 
 def listed(result, pin: dict, prefix: int = 0) -> list[str]:
@@ -581,14 +591,14 @@ def listed(result, pin: dict, prefix: int = 0) -> list[str]:
             if result.returncode or "could not open directory" in line:
                 pin.setdefault("incomplete", set()).add(line)
             else:
-                emit(f"astra: {line}", file=sys.stderr)
+                pin.setdefault("git_notes", []).append(f"astra: {line}")
     paths = [p[prefix:] for p in result.stdout.split("\0") if p]
+    noted = pin.setdefault("invalid_names", {})
     for path in paths:
-        if path in NOTED or path.isascii():
+        if path in noted or path.isascii():
             continue
         if re.search(r"[\udc80-\udcff]", path):
-            NOTED.add(path)
-            emit(f"astra: invalid UTF-8 in file name: {path}", file=sys.stderr)
+            noted[path] = None
     return paths
 
 
@@ -758,6 +768,8 @@ def clean_scratch(path: str) -> None:
     directories. Never open a file or follow a link, even during descent."""
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 
+    failures = []
+
     def empty(fd: int, relative: str) -> bool:
         parent = os.fstat(fd)
         if parent.st_uid != os.geteuid():
@@ -783,10 +795,7 @@ def clean_scratch(path: str) -> None:
             except (OSError, RecursionError) as e:
                 removed = False
                 reason = getattr(e, "strerror", None) or e
-                emit(
-                    f"astra: cannot remove old scratch {label}: {reason}",
-                    file=sys.stderr,
-                )
+                failures.append(f"{label}: {reason}")
         return removed
 
     if not os.access(path, os.W_OK | os.X_OK):
@@ -795,6 +804,11 @@ def clean_scratch(path: str) -> None:
         fd = os.open(path, flags)
         try:
             empty(fd, "")
+            if failures:
+                emit(
+                    f"astra: cannot remove old scratch {show_paths(failures)}",
+                    file=sys.stderr,
+                )
         finally:
             os.close(fd)
     except OSError as e:
@@ -900,7 +914,7 @@ def hold_back(
     read-only). A nested repository is only named: it stays, untracked, out
     of the commit."""
     files = [p for p in paths if not p.endswith("/")]
-    shown = ", ".join(paths)
+    shown = show_paths(paths)
     if not files:
         return f"astra: held back for review, not committed: {shown}", {}
     failed = f"astra: could not hold back {shown}; left on disk, not committed"
@@ -971,8 +985,8 @@ def hold_back(
             except OSError as e:  # active_settings() and active_hooks() refuse
                 pin.setdefault("stuck", {})[p] = e.strerror
                 stuck.append(p)
-    left = f"; left on disk, they held edits from before: {', '.join(kept)}"
-    still = f"; could not be taken off the disk: {', '.join(stuck)}"
+    left = f"; left on disk, they held edits from before: {show_paths(kept)}"
+    still = f"; could not be taken off the disk: {show_paths(stuck)}"
     return (
         f"astra: held back for review in {where}, not committed: {shown} "
         "(configuration under a dot path, a CLAUDE*.md or AGENTS.md; apply it "

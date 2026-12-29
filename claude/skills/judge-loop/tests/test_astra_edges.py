@@ -118,3 +118,32 @@ for i in range(1500):
     code, out = build(box, FAKE_SCRIPT=script)
     assert code == 0 and ".githooks/folder0" in out
     assert out.count("hook folder left for review") == 1 and "and 1495 more" in out
+
+
+def test_many_paths(box):  # noqa: F811
+    wt = box["wt"]
+    head = git(wt, "rev-parse", "HEAD")
+    script = """
+os.mkdir(".githooks")
+for i in range(1500):
+    os.mkdir(f".githooks/folder{i}")
+    os.mkdir(f".githooks/folder{i}/nested")
+    os.mkfifo(f".githooks/pipe{i}")
+    write(f".githooks/file{i}", "held")
+    write(f"untracked{i}", "work")
+"""
+    result = build(box, mode="none", FAKE_SCRIPT=script, **ASCII)
+    status = run(box, "status", **ASCII)
+    for code, out in (result, status):
+        assert code == 5 and ".githooks/pipe0" in out
+        assert "and 1495 more" in out and len(out.encode()) < 4096
+    assert result[1].count("and 1495 more") == 4
+    assert git(wt, "rev-parse", "HEAD") == head
+    (patch,) = (wt / ".astra").glob("held-*.patch")
+    assert b".githooks/file999" in patch.read_bytes()
+    for i in range(1499):
+        (wt / f".githooks/pipe{i}").unlink()
+    code, out = run(box, "status", **ASCII)
+    assert code == 5 and ".githooks/pipe1499" in out
+    (wt / ".githooks/pipe1499").unlink()
+    assert run(box, "status", **ASCII)[0] == 0
