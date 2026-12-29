@@ -78,6 +78,7 @@ def wrap(context, line):
 
 
 def examples():
+    yield from RUNTIME_CALLS
     yield from SPLIT_CALLS
     yield from LIST_CALLS
     yield 'A=(a origin main); git push -o "${A[@]}"'
@@ -379,6 +380,51 @@ def test_override_calls(verdict):
         assert verdict(line) == "allow", line
 
 
+RUNTIME_CALLS = [
+    "X=$(echo --no-verify); git commit $X -m x",
+    "B=$(git branch --show-current); git push origin $B",
+    "B=`git branch --show-current`; git push origin $B",
+    "S=$(git rev-parse HEAD); git cherry-pick $S",
+    "BASE=$(git merge-base HEAD main); git rebase $BASE",
+    "for B in $(echo main); do git push origin $B; done",
+    "f() { local B=$(echo main); git push origin $B; }; f",
+    "f() { git push origin $1; }; f $(echo main)",
+    "bash -c 'git push origin $1' _ $(echo main)",
+    "B=$(echo main); git -c alias.p=push p origin $B",
+    "git push origin ${B:-$(echo main)}",
+    *(
+        f"{setup}; git push origin {ref}"
+        for setup, ref in (
+            ("B=$(echo main)", "$B"),
+            ("export B=$(echo main)", "$B"),
+            ("declare B=$(echo main)", "$B"),
+            ("read B <<<$(echo main)", "$B"),
+            ("read -a a <<<$(echo main)", "${a[0]}"),
+            ("a=($(echo main))", "${a[0]}"),
+            ("a=($(echo main))", "${a[@]}"),
+            ("set -- $(echo main)", "$@"),
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize("line", RUNTIME_CALLS)
+def test_runtime_fields(line, verdict):
+    assert verdict(line) == "parse.unparsable"
+
+
+def test_runtime_data(verdict):
+    for line in (
+        "B=feat/x; git push origin $B",
+        'M=$(cat m); git commit -m "$M"',
+        "F=$(mktemp); git commit -F $F",
+        "X=$(date); echo $X; git status",
+        "B=$(git branch --show-current); echo $B; git log $B",
+        'FLAGS="-q -m x"; git commit $FLAGS',
+    ):
+        assert verdict(line) == "allow", line
+
+
 SPLIT_CALLS = [
     f"M='bad{sep}--no-verify'; git commit {opt}{ref}"
     for sep in (" ", "\t", "\n")
@@ -442,6 +488,10 @@ def test_repository_aliases(tmp_path, verdict, monkeypatch):
         assert verdict(prefix + " lg") == "allow", prefix
     for prefix in ("env -C R", "GIT_DIR=R/.git"):
         assert verdict(prefix + " bash -c 'git pm'") == "git.push-protected"
+    subprocess.run(
+        ["git", "-C", repo, "config", "alias.publish", "!git push origin"], check=True
+    )
+    assert verdict("B=$(echo main); git -C R publish $B") == "parse.unparsable"
     helper = tmp_path / "git-example"
     helper.write_text("#!/bin/sh\nexit 0\n")
     helper.chmod(0o755)

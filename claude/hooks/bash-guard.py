@@ -94,18 +94,17 @@ from shellwords import (  # noqa: E402
     SU,
     UNCLOSED,
     Command,
+    Expands,
     Filled,
     Glob,
     ParseError,
     bulk_spec,
     expand,
     globbed_option,
-    joined,
     name_of,
     pick,
     pipelines,
     reads_stdin_code,
-    rejoin,
     runtime,
     runtime_arg,
     skips_hooks,
@@ -528,8 +527,8 @@ def check_alias(
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
-            walk(pipelines(text), cwd, ctx, text)
+            text = value.lstrip()[1:]
+            walk(with_args(text, [sub, *args], {}), cwd, ctx, text)
             return
         try:
             words = split_words(value)
@@ -544,7 +543,7 @@ def check_git(
     ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
     defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = split_git(argv, cwd, ctx, defs)
-    calls = git_fields(args, ctx, cwd, sub in RUNTIME_VALUES)
+    calls = git_fields(args, ctx, cwd, sub)
     for fields in calls:
         check_args(argv, sub, fields, gcwd, ctx, defs)
 
@@ -1103,7 +1102,7 @@ def check_shell_env(
     for w in assigned:
         value = w.partition("=")[2]
         if name != "read" or var_name(w) != "IFS":
-            ctx["vars"][var_name(w)] = value
+            ctx["vars"][var_name(w)] = Expands(value) if runtime(w) >= 0 else value
         if GIT_RUNS.fullmatch(var_name(w)):
             check_git_runs(value, cwd, ctx, gitrun)
     named = [var_name(w) for w in cmd.prefix + extra]

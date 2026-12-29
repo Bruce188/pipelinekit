@@ -31,10 +31,12 @@ from shellwords import (  # noqa: E402
     CONFIG_SHORT,
     CONFIG_VALUE,
     NAME_OPTION,
+    RUNTIME_VALUES,
     SETTERS,
     SHELLS,
     SU,
     Command,
+    Expands,
     Filled,
     ParseError,
     Quoted,
@@ -1201,10 +1203,13 @@ def shell_values(cmd: Command, assigned: list[str], cwd: str, ctx: dict) -> None
         for w in cmd.prefix:
             if w.startswith("IFS="):
                 ifs = w[4:]
-        if "-a" in argv:
-            arrays[names[0]] = split_fields(line, ifs)
+        limit = -1 if "-a" in argv else len(names) - 1
+        fields = (
+            [Expands(line)] if re.search(MADE, line) else split_fields(line, ifs, limit)
+        )
+        if limit < 0:
+            arrays[names[0]] = fields
         else:
-            fields = split_fields(line, ifs, len(names) - 1)
             for i, key in enumerate(names):
                 values[key] = fields[i] if i < len(fields) else ""
 
@@ -1228,8 +1233,8 @@ def split_fields(value: str, ifs: str, limit: int = -1) -> list[str]:
     return result[:-1] if result[-1] == "" else result
 
 
-def git_fields(args: list[str], ctx: dict, cwd: str, checked: bool):
-    """Check each iteration separately, without multiplying unrelated loops."""
+def git_fields(args: list[str], ctx: dict, cwd: str, sub: str):
+    """Check only loops used by this call."""
     loops = ctx.get("loops", {})
     keys = {
         k
@@ -1238,21 +1243,18 @@ def git_fields(args: list[str], ctx: dict, cwd: str, checked: bool):
         for k in re.findall(r"\$\{?(\w+)", a)
         if loops.get(k)
     }
-    if not any(runtime(a) >= 0 for a in args):
-        yield args
-        return
     if not keys:
-        yield fields_for_call(args, ctx, cwd, checked)
+        yield fields_for_call(args, ctx, cwd, sub)
         return
     for i, words in enumerate(itertools.product(*(loops[k] for k in keys))):
         if i >= 256:
             raise ParseError("too many loop values to check")
         values = {**ctx["vars"], **{key: words[j] for j, key in enumerate(keys)}}
-        yield fields_for_call(args, dict(ctx, vars=values), cwd, checked)
+        yield fields_for_call(args, dict(ctx, vars=values), cwd, sub)
 
 
-def fields_for_call(args: list[str], ctx: dict, cwd: str, checked: bool) -> list[str]:
-    """Keep element boundaries for quoted lists. Split and glob bare fields."""
+def fields_for_call(args: list[str], ctx: dict, cwd: str, sub: str) -> list[str]:
+    """Split and glob only known, unquoted values."""
     from shellwords import DYN, MASK, QUOTE, UNMASK, masked, word_of
 
     values, arrays = ctx["vars"], ctx.get("arrays", {})
@@ -1275,7 +1277,7 @@ def fields_for_call(args: list[str], ctx: dict, cwd: str, checked: bool) -> list
             if many:
                 part = re.fullmatch(r"(@|\w+\[@\])(?::\s*(-?\d+)(?::(\d+))?)?", key)
                 words = arrays.get(part[1].removesuffix("[@]")) if part else None
-                if words is None and not checked:
+                if words is None and sub not in RUNTIME_VALUES:
                     continue
                 if words is None:
                     raise ParseError(
@@ -1294,19 +1296,21 @@ def fields_for_call(args: list[str], ctx: dict, cwd: str, checked: bool) -> list
                 if not -len(items) <= n < len(items):
                     continue
                 words = [items[n]]
-            elif key in values and any(c in values[key] for c in ifs + "*?["):
+            elif key in values and (
+                any(c in values[key] for c in ifs + "*?[")
+                or (sub == "push" and "/" in values[key])
+            ):
                 words = [values[key]]
             else:
                 continue
             fields[-1] += raw[start : match.start()]
             start = match.end()
-            if quoted:
-                parts = [
-                    QUOTE + masked(w) if runtime(w) < 0 else getattr(w, "raw", raw)
-                    for w in words
-                ]
-            else:
-                parts = [p or QUOTE for w in words for p in split_fields(w, ifs)]
+            parts = []
+            for w in words:
+                if quoted or runtime(w) >= 0:
+                    parts.append((DYN if runtime(w) >= 0 else QUOTE) + masked(w))
+                else:
+                    parts.extend(p or QUOTE for p in split_fields(w, ifs))
             if parts:
                 fields[-1] += parts[0]
                 fields.extend(parts[1:])
