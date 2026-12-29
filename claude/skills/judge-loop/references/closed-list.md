@@ -13,7 +13,10 @@ For an install outside `~/.claude`, use the path to `loop.py` from the Commands 
 
 In `questions.md`, both `A:` and `A: default:` leave the question open when the
 answer means the decision is still pending. For example, `T.B.A.`, `not sure`
-and `undecided for now` stop the brief. A reason alone does not settle it.
+and `undecided for now` stop the brief. The whole choice matters. `I am not sure`,
+`to be discussed` and `unknown at this time` leave the question open.
+`unknown-host` and `to be discussed label` name choices. A reason alone
+does not settle the question.
 
 To choose a literal status, quote it and explain why, as in
 `A: default: "not decided", because the database stores that exact status`.
