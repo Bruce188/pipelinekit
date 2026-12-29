@@ -477,6 +477,39 @@ def check_terminal(page):
     def btn(a):
         return t.locator(f'[data-act="{a}"]')
 
+    def assert_stopped(when):
+        assert btn("play").is_enabled() and btn("pause").is_disabled(), (
+            f"playback continued {when}"
+        )
+
+    def watch_stopped(expected, duration_ms, when):
+        assert_stopped(when)
+        assert screen.text_content() == expected, (
+            f"unexpected output {when}: expected {expected!r}, saw {screen.text_content()!r}"
+        )
+        # Record even a brief restart or output erased between checks.
+        changed = t.evaluate_handle(
+            """term => {
+                let changed = false;
+                const observer = new MutationObserver(() => { changed = true; });
+                observer.observe(term.querySelector('[data-tm-screen]'),
+                    {subtree: true, childList: true, characterData: true});
+                const controls = '[data-act="play"], [data-act="pause"]';
+                for (const button of term.querySelectorAll(controls))
+                    observer.observe(button, {attributeFilter: ['disabled']});
+                return () => {
+                    observer.disconnect();
+                    return changed;
+                };
+            }"""
+        )
+        page.clock.run_for(duration_ms)
+        assert not changed.evaluate("check => check()"), (
+            f"output or playback continued {when}: saw {screen.text_content()!r}"
+        )
+        assert screen.text_content() == expected, f"output changed {when}"
+        assert_stopped(when)
+
     assert t.locator("[data-tm-title]").inner_text() == "deploy session"
     # Auto-plays once scrolled into view
     t.scroll_into_view_if_needed()
@@ -511,22 +544,13 @@ def check_terminal(page):
     page.clock.run_for(60 // speed + typing_tick_ms)
     screen.locator(".cmd").wait_for(timeout=10000)
     btn("pause").click()
-    assert btn("play").is_enabled() and btn("pause").is_disabled()
-    # An interrupted command finishes on the next tick. Watch for as long
-    # as typing the entire command would take before resuming.
+    assert_stopped("after Pause")
+    # An interrupted command finishes on the next tick.
     page.clock.run_for(typing_tick_ms)
     paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
-    assert screen.text_content() == paused_at, (
-        f"expected Pause to finish {paused_at!r}, saw {screen.text_content()!r}"
-    )
-    page.clock.run_for(len(TERM_STEPS[1]["text"]) * typing_tick_ms)
-    page.clock.resume()
-    wait_for_paint(page)
-    assert screen.text_content() == paused_at, (
-        f"output kept changing while paused: expected {paused_at!r}, "
-        f"saw {screen.text_content()!r}"
-    )
+    watch_stopped(paused_at, 1000, "after Pause")
     btn("play").click()
+    page.clock.resume()
     page.wait_for_function(
         "document.querySelector('[data-tm-progress]').style.width === '100%'",
         timeout=10000,
@@ -540,9 +564,8 @@ def check_terminal(page):
         arg=TERM_TRANSCRIPT,
         timeout=10000,
     )
-    assert screen.text_content() == TERM_TRANSCRIPT, (
-        f"transcript mismatch:\n{screen.text_content()!r}"
-    )
+    watch_stopped(TERM_TRANSCRIPT, 300, "after playback ended")
+    assert t.locator("[data-tm-progress]").evaluate("el => el.style.width") == "100%"
 
 
 def check_cheatsheet(page):
@@ -725,6 +748,8 @@ def check_theme(page):
         arg=light,
         timeout=10000,
     )
+    # A transient color during the transition must not count as a theme change.
+    page.wait_for_timeout(300)
     assert bg() != light, "dark theme did not change the background"
     page.reload()
     assert page.locator("#theme-label").inner_text() == "Dark", (
@@ -907,6 +932,11 @@ def main() -> int:
                 try:
                     page.goto((docs / f"{pg}.html").as_uri())
                     fn(page)
+                    # Keep watching for delayed errors even on fast displays.
+                    if fn is check_terminal:
+                        page.clock.run_for(50)
+                    else:
+                        page.wait_for_timeout(50)
                     wait_for_paint(page)
                     assert not errors, "; ".join(errors)
                     print(f"  PASS  {name}")
