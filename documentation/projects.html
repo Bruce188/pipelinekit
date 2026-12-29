@@ -650,6 +650,7 @@ curl<span class="w"> </span>-fsSL<span class="w"> </span><span class="s2">"https
 
 <p>It gets the kit into <code>~/.local/share/pipelinekit</code> and runs its installer without serena and with the global git hooks. It asks nothing, needs no login and handles no secret. Do not put one into the field either: everyone who can use the environment can read it.</p>
 <p>Each run replaces installed kit files such as skills and git hooks in <code>~/.claude</code> <strong>without a backup</strong>. Save your edits elsewhere before running setup again. If setup finds local commits, edits or conflicting ignored files in <code>~/.local/share/pipelinekit</code>, save your work and move that folder aside before retrying.</p>
+<p>If a download or checkout stops halfway, run setup again. It can replace an empty, unfinished clone or retry an interrupted update once Git is idle. Leave the Git lock in place so setup can check the interrupted checkout. If setup reports a full disk, free space before retrying. The log may be empty in that case.</p>
 <p><strong>The version.</strong> You choose it in the first line, and the script prints it with its commit. It must be a version that has <code>scripts/cloud/setup.sh</code>; an older one stops at the download.</p>
 <table>
 <thead>

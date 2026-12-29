@@ -218,7 +218,56 @@ download() {
   [[ "$OUT" == *failed* ]] && git -C "$dest" rev-parse --verify -q refs/stash >/dev/null || fail "$OUT"
 }
 
+killed_update() {
+  local point pid i
+  git -C "$K" switch -qc batch
+  mkdir "$K/batch"
+  for ((i=1000; i<3000; i++)); do echo new >"$K/batch/$i"; done
+  echo changed >>"$K/README.md"
+  git -C "$K" add README.md batch
+  git -C "$K" commit -qm 'feat: batch'
+  git -C "$K" switch -q main
+  for point in 1001 1800 2700; do
+    fresh
+    git clone -q "$K" "$dest"
+    setsid bash "$SETUP" batch >/dev/null 2>&1 &
+    pid=$!
+    while [ ! -e "$dest/batch/$point" ]; do
+      kill -0 "$pid" 2>/dev/null || fail "missed checkout"
+    done
+    kill -KILL -- "-$pid"
+    wait "$pid" 2>/dev/null || :
+    [ -f "$dest/.git/index.lock" ] || fail "missed lock"
+    if [ "$point" = 1001 ]; then
+      # Keep an independent Git reader alive without the setup flock.
+      mkfifo "$T/input"
+      exec 8<>"$T/input"
+      git -C "$dest" cat-file --batch <&8 >"$T/reader" &
+      pid=$!
+      echo HEAD >&8
+      while [ ! -s "$T/reader" ]; do kill -0 "$pid" || fail "reader exited"; done
+      run batch
+      kill "$pid"
+      wait "$pid" 2>/dev/null || :
+      exec 8>&-
+      failed "get the kit" "git process is active"
+      [ -f "$dest/.git/index.lock" ] || fail "removed active lock"
+    fi
+    if [ "$point" = 1800 ]; then
+      echo mine >"$dest/README.md"
+      run batch
+      failed "get the kit" "local changes"
+      [ "$(cat "$dest/README.md")" = mine ] || fail "lost edit"
+      cp "$K/README.md" "$dest/"
+    fi
+    run batch
+    [[ "$OUT" == *" installed"* ]] || fail "$OUT"
+    git -C "$dest" diff --exit-code origin/batch || fail "partial tree"
+  done
+}
+
 disk_error
+killed_update
 download
 overlap
 full_again

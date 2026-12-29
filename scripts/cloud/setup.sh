@@ -198,8 +198,150 @@ interrupted_download() {
   [[ $types != *commit* ]]
 }
 
+# The state directory flock is held. A separate Git invocation can still
+# own index.lock. Check Linux process state before touching a partial tree.
+recover_checkout() {
+  local error
+  error="$(python3 - "$KIT_DIR" 2>>"$LOG" <<'PY'
+import hashlib
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+os.chdir(root)
+lock = Path(".git/index.lock")
+journal = Path(".git/pipelinekit-checkout")
+
+def refuse(reason="has local changes"):
+    print(reason)
+    sys.exit(1)
+
+def inside(path):
+    return path == root or root in path.parents
+
+lock_stat = lock.lstat() if lock.exists() else None
+if not Path("/proc/self/fd").is_dir():
+    refuse("cannot check for active git processes")
+for process in Path("/proc").glob("[0-9]*"):
+    try:
+        name = (process / "comm").read_text().strip()
+        if name != "git" and not name.startswith("git-"):
+            continue
+        cwd = (process / "cwd").readlink()
+        args = (process / "cmdline").read_bytes().split(b"\0")
+        env = (process / "environ").read_bytes().split(b"\0")
+        paths = [os.fsdecode(arg) for arg in args[1:] if arg and not arg.startswith(b"-")]
+        paths.extend(os.fsdecode(item.split(b"=", 1)[1]) for item in env
+                     if item.startswith((b"GIT_DIR=", b"GIT_WORK_TREE=")))
+        if (inside(cwd) or any(inside((cwd / path).resolve()) for path in paths)
+                or any(inside(fd.readlink()) for fd in (process / "fd").iterdir())):
+            refuse("another git process is active")
+    except (FileNotFoundError, ProcessLookupError):
+        continue
+
+if not journal.exists():
+    # An interrupted first clone has its own validation below.
+    sys.exit(0)
+
+def git(*args):
+    return subprocess.check_output(["git", "--no-optional-locks", *args])
+
+def tree(commit):
+    result = {}
+    for entry in git("ls-tree", "-rz", commit).split(b"\0")[:-1]:
+        info, path = entry.split(b"\t", 1)
+        mode, _, oid = info.split()
+        result[path] = mode, oid
+    return result
+
+old, new, *protected = journal.read_bytes().split(b"\0")
+head = git("rev-parse", "HEAD").strip()
+if head not in (old, new):
+    refuse()
+if not lock.exists() and head == new:
+    # Git published HEAD. Leave any later edits to the normal status check.
+    journal.unlink()
+    sys.exit(0)
+
+# Git publishes the complete index atomically, just before updating HEAD.
+if lock_stat is None:
+    if git("diff", "--cached", "--name-only", new, "--"):
+        journal.unlink()
+        sys.exit(0)
+    if git("diff", "--name-only", "--"):
+        refuse()
+elif subprocess.call(["git", "diff", "--cached", "--quiet", old, "--"]):
+    refuse()
+
+before, after = tree(old), tree(new)
+changed = set(git("diff", "--no-renames", "--name-only", "-z", old, "--").split(b"\0")[:-1])
+others = set(git("ls-files", "-z", "--others").split(b"\0")[:-1])
+changed.update(others - set(protected))
+added = []
+for path in changed:
+    if before.get(path) == after.get(path) or path in protected:
+        refuse()
+    parent = Path(os.fsdecode(path)).parent
+    if parent.resolve() != root / parent:
+        refuse()
+    if not os.path.lexists(path):
+        # A removal, or the gap between unlink and replacement.
+        if path not in before:
+            refuse()
+        continue
+    if path not in after:
+        refuse()
+    mode, oid = after[path]
+    bits = os.lstat(path).st_mode
+    if stat.S_ISLNK(bits) and mode == b"120000":
+        data = os.readlink(path)
+    elif stat.S_ISREG(bits) and mode == (b"100755" if bits & 0o100 else b"100644"):
+        with open(path, "rb") as stream:
+            data = stream.read()
+    else:
+        refuse()
+    digest = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest().encode()
+    if digest != oid:
+        if not stat.S_ISREG(bits) or not git("cat-file", "blob", oid).startswith(data):
+            refuse()
+    if path not in before:
+        added.append(path)
+
+# Only validated checkout output can be rolled back. Retry the requested
+# version through the ordinary checkout, including its ignored-file guard.
+if lock_stat is not None:
+    if not os.path.samestat(lock_stat, lock.lstat()):
+        refuse("git lock changed")
+    lock.unlink()
+    for path in added:
+        os.unlink(path)
+    changed.difference_update(added)
+if changed:
+    subprocess.run(["git", "--literal-pathspecs", "restore", "--source", old,
+                    "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                   input=b"\0".join(changed), check=True)
+journal.unlink()
+PY
+)" || fail "${error:-cannot verify interrupted checkout}; ${advice}"
+}
+
 checkout() {
-  capture git -C "${KIT_DIR}" checkout --quiet --no-overwrite-ignore "$@"
+  local journal="$KIT_DIR/.git/pipelinekit-checkout" old new rc=0
+  if [ -z "$STAGING" ]; then
+    [ ! -e "$KIT_DIR/.git/index.lock" ] || fail "git index is locked"
+    old="$(kit_git rev-parse HEAD)" && new="$(kit_git rev-parse "${!#}^{commit}")" ||
+      fail "cannot identify checkout commits"
+    { printf '%s\0%s\0' "$old" "$new" && kit_git ls-files -z --others; } 2>>"$LOG" >"$journal.tmp" &&
+      mv -- "$journal.tmp" "$journal" 2>>"$LOG" || fail "cannot record checkout"
+  fi
+  capture git -C "${KIT_DIR}" checkout --quiet --no-overwrite-ignore "$@" || rc=$?
+  if [ -z "$STAGING" ] && [ ! -e "$KIT_DIR/.git/index.lock" ]; then
+    rm -f -- "$journal" 2>>"$LOG" || fail "cannot clear checkout record"
+  fi
+  return "$rc"
 }
 
 get_kit() {
@@ -219,6 +361,9 @@ get_kit() {
       commits="$(kit_git rev-list -1 HEAD --branches --not --remotes=origin --tags)" ||
         fail "cannot check local commits; ${advice}"
       [ -z "${commits}" ] || fail "${KIT_DIR} has local commits; ${advice}"
+      if [ -e "$KIT_DIR/.git/index.lock" ] || [ -e "$KIT_DIR/.git/pipelinekit-checkout" ]; then
+        recover_checkout
+      fi
       changes="$(kit_git --no-optional-locks status --porcelain -uall)" || fail "cannot check for local changes; ${advice}"
       if [ -n "${changes}" ]; then
         stage

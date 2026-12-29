@@ -27,6 +27,8 @@ It gets the kit into `~/.local/share/pipelinekit` and runs its installer without
 
 Each run replaces installed kit files such as skills and git hooks in `~/.claude` **without a backup**. Save your edits elsewhere before running setup again. If setup finds local commits, edits or conflicting ignored files in `~/.local/share/pipelinekit`, save your work and move that folder aside before retrying.
 
+If a download or checkout stops halfway, run setup again. It can replace an empty, unfinished clone or retry an interrupted update once Git is idle. Leave the Git lock in place so setup can check the interrupted checkout. If setup reports a full disk, free space before retrying. The log may be empty in that case.
+
 **The version.** You choose it in the first line, and the script prints it with its commit. It must be a version that has `scripts/cloud/setup.sh`; an older one stops at the download.
 
 | You write | You get |
