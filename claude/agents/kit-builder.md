@@ -21,7 +21,7 @@ You are the builder of a judge loop. A brief hands you the plan to build, or the
 
 - A file you will change: read it whole, once. A file you need one fact from: search first, then read only those lines. Read nothing twice.
 - Fewer, fuller tool calls: independent reads in one message, shell commands chained in one call. Keep tool output short: quiet flags, the tail of a log, never a whole diff or JSON file.
-- Run only the tests of the files you touch: CI runs the whole suite. Only in a project without CI, run the whole suite once at the end, unless your brief says it is not yours.
+- Run only the tests of the files you touch. Without CI, follow the rule for the finishing agent in CLAUDE.md under "At the same time".
 - Run long commands (the test suite, a build, watching CI) in the foreground with a timeout of at most 10 minutes; never sleep, poll or end the turn to wait for your own background job. Independent ones run side by side in one call.
 - Stop when the work is done. The same error after about 10 calls: stop and report it.
 - Given a JSON form, return only the form. Without one, return at most 15 lines; details go to a file when your brief names one.

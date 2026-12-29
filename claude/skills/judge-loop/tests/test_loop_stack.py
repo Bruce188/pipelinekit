@@ -216,6 +216,30 @@ def test_a_stack_runs_combined_judges_between_its_full_rounds(sb):
     assert any(line.startswith("  [tests I2 on #22] ") for line in run.lines), run
 
 
+def test_app_branch_uses_the_stack_issue(sb):
+    top = "claude/app-name-x7"
+    path = build_stack(sb, [STACK[0], (22, 12, top, "b.py")])
+    run = sb.run("start", "build", "--stack", path)
+    assert run.code == 0, run
+    assert sb.state()["stack"]["prs"][-1] == {"pr": 22, "issue": 12, "branch": top}
+    sb.criteria(text=CRITERIA)
+    run = sb.run("brief")
+    assert run.code == 0, run
+
+
+def test_app_branch_only_at_the_top(sb):
+    prs = [(21, 11, "claude/app-name-x7", "a.py"), STACK[1]]
+    run = sb.run("start", "build", "--stack", stack_file(sb, prs))
+    ends(run, 2, "Refused: prs[1].branch is not <type>/11-<slug>.")
+
+
+@pytest.mark.parametrize("name", ["app/..x", "app//x", "app/x.lock", "-x", "app/$x"])
+def test_unsafe_app_branch_is_refused(sb, name):
+    prs = [STACK[0], (22, 12, name, "b.py")]
+    run = sb.run("start", "build", "--stack", stack_file(sb, prs))
+    ends(run, 2, "Refused: prs[2].branch is not a safe Git branch name.")
+
+
 def test_a_stack_starts_on_its_top_branch(sb):
     path = build_stack(sb)
     sb.git("checkout", "-q", "feat/11-a")

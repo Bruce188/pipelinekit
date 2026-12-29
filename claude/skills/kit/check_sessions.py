@@ -49,6 +49,29 @@ SETTINGS = {
 LINE = re.compile(rf"({'|'.join(SETTINGS)}):[ \t]*(.*?)[ \t]*", re.I)
 
 
+def near_name(key: str, name: str) -> bool:
+    """One missing, extra, changed or transposed character."""
+    if abs(len(key) - len(name)) > 1:
+        return False
+    if len(key) > len(name):
+        key, name = name, key
+    i = next((i for i, ch in enumerate(key) if ch != name[i]), len(key))
+    if len(key) < len(name):
+        return key[i:] == name[i + 1 :]
+    return key[i + 1 :] == name[i + 1 :] or (
+        key[i : i + 2][::-1] == name[i : i + 2] and key[i + 2 :] == name[i + 2 :]
+    )
+
+
+def misspelling(content: str) -> str | None:
+    key, colon, value = content.partition(":")
+    if colon and key[:1].isalpha() and len(key) <= max(map(len, SETTINGS)) + 1:
+        for name, (read, _, _) in SETTINGS.items():
+            if near_name(key.lower(), name.lower()) and read(value.strip()) is not None:
+                return name
+    return None
+
+
 def markdown_lines():
     """The judge loop's reader, or None in an install without it."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -86,11 +109,25 @@ def check_sessions(c) -> None:
         for number, content in lines_of(read_text(path)):
             m = LINE.fullmatch(content)
             if not m:
+                if suggestion := misspelling(content):
+                    invalid.add(suggestion)
+                    key = clean(content.partition(":")[0])
+                    c.add(
+                        "sessions",
+                        "info",
+                        f"{shown}:{number} {key}: not understood, use {suggestion}:",
+                    )
                 continue
             name = names[m.group(1).lower()]
             reading, valid, _ = SETTINGS[name]
             value = reading(m.group(2))
-            if value is None:
+            if name in used:
+                c.add(
+                    "sessions",
+                    "info",
+                    f"{name}: {clean(m.group(2))} ({shown}:{number}) ignored",
+                )
+            elif value is None:
                 invalid.add(name)
                 c.add(
                     "sessions",
@@ -98,7 +135,7 @@ def check_sessions(c) -> None:
                     f"{name}: {shown}:{number} is not used, its value is {valid}",
                 )
             else:
-                used.setdefault(name, f"{clean(value)} ({shown}:{number})")
+                used[name] = f"{clean(value)} ({shown}:{number})"
     for name, (_, _, default) in SETTINGS.items():
         none = "no valid line" if name in invalid else "no line"
         c.add("sessions", "info", f"{name}: {used.get(name) or f'{none}, {default}'}")

@@ -96,9 +96,14 @@ def test_the_whole_suite_runs_once_in_ci():
     text = together()
     assert (
         "Locally, run only the tests of the files you touched: CI runs the whole "
-        "suite, once. Only a project without CI gets one full local run, before the "
-        "last push"
+        "suite, once. Without CI, the finishing agent (the one agent that finishes "
+        "the work) runs the whole suite once, before the last push."
     ) in text
+    for rel in ("ship/SKILL.md", "judge-loop/SKILL.md", "kit/cloud-brief.md"):
+        assert "finishing agent" in read(f"claude/skills/{rel}")
+    ship = read("claude/skills/ship/SKILL.md")
+    assert "run the tests there only without CI" not in ship
+    assert "without CI, the whole suite" not in ship
 
 
 def test_no_text_of_the_kit_orders_a_full_local_run_ci_repeats():

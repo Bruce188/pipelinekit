@@ -44,7 +44,7 @@ git rev-parse --verify "$BASE" 2>/dev/null || echo "ERROR: Base branch '$BASE' n
 ## At the same time
 
 - Work waits only for a result it needs. Everything else starts together, in one message: independent checks (tests, lint, types, a build in a folder of its own), the judges of a round and, on one commit, its CI run, its acceptance test and its judge round.
-- Locally, run only the tests of the files you touched: CI runs the whole suite, once. Only a project without CI gets one full local run, before the last push. Tests use the cores they can: at most half of them on the user's computer (`pytest -n 4` of 8), all of them in the cloud.
+- Locally, run only the tests of the files you touched: CI runs the whole suite, once. Without CI, the finishing agent (the one agent that finishes the work) runs the whole suite once, before the last push. Tests use the cores they can: at most half of them on the user's computer (`pytest -n 4` of 8), all of them in the cloud.
 - These wait: the acceptance test and the judges, for a green base; the last judge round, for green CI on its commit; a merge, for every gate; one merge at a time; changes to the same part of a file, or the same generated file, one for the other; a measurement of time, for everything else on the machine.
 
 ## Design

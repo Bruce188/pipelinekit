@@ -222,6 +222,50 @@ def test_kit_names_a_cloud_line_it_cannot_read(kit, tmp_path, value):
     )
 
 
+def test_kit_names_each_ignored_session_line(kit, tmp_path):
+    text = (
+        "Cloud: not src/\nCloud: off\nCloud: not test/\n"
+        "Side sessions: 2\nSide sessions: 5\nCloud sessions: 7\nCloud sessions: 09\n"
+    )
+    _, out = check(kit, "--quick", cwd=repo_with(kit, tmp_path, text))
+    lines = session_lines(out)
+    for line in (
+        "Cloud: not src/ (CLAUDE.md:1)",
+        "Side sessions: 2 (CLAUDE.md:4)",
+        "Cloud sessions: 7 (CLAUDE.md:6)",
+        "Cloud: off (CLAUDE.md:2) ignored",
+        "Cloud: not test/ (CLAUDE.md:3) ignored",
+        "Side sessions: 5 (CLAUDE.md:5) ignored",
+        "Cloud sessions: 09 (CLAUDE.md:7) ignored",
+    ):
+        assert f"[info] {line}" in lines
+
+
+def test_kit_suggests_session_spellings_only_for_settings(kit, tmp_path):
+    text = """Clowd: off
+- Side session: 2
+Cloudsessions: 4
+Clowd: off to a good start.
+We use Side session: 3
+<!--
+Clowd: off
+-->
+```
+Cloudsessions: 1
+```
+    Side session: 3
+#Cloud: off
+"""
+    _, out = check(kit, "--quick", cwd=repo_with(kit, tmp_path, text))
+    lines = session_lines(out)
+    assert [line for line in lines if "not understood" in line] == [
+        "[info] CLAUDE.md:1 Clowd: not understood, use Cloud:",
+        "[info] CLAUDE.md:2 Side session: not understood, use Side sessions:",
+        "[info] CLAUDE.md:3 Cloudsessions: not understood, use Cloud sessions:",
+    ]
+    assert sum("no valid line" in line for line in lines) == 3
+
+
 def test_the_project_wins_over_the_users_own_line(kit, tmp_path):
     with (kit["home"] / "CLAUDE.md").open("a") as f:
         f.write("\nCloud: off\n")

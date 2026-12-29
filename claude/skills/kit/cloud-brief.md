@@ -19,7 +19,7 @@ New branch: `<type>/<issue#>-<slug>` <for a stack, one branch per issue, bottom 
 If the app gave this session a branch name of its own, that one takes the place of the new branch: push it, and name it in your last message. In a stack it takes the place of the top branch; when the app refuses to push the others, push all commits on it, issue by issue, and name the last commit of each issue.
 In a stack, a change to a lower branch is merged up, never rebased.
 Files: <where the change belongs, and what to read first>
-Checks: <the lint commands CI runs, the command for the tests of the touched files, and the failures that were there before>; run independent ones side by side and tests on every core. CI runs the whole suite; do not repeat it. <without CI in the project instead: the full test command, once, on the last commit>
+Checks: <the lint commands CI runs, the command for the tests of the touched files, and the failures that were there before>; run independent ones side by side and tests on every core. CI runs the whole suite; do not repeat it. <without CI, copy the finishing agent rule from CLAUDE.md under "At the same time" and give the full test command>
 Commits: <the commit rules of the project and the user: form, language, sign-offs, what never to commit>
 
 Done when:

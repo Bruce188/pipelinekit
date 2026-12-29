@@ -257,9 +257,8 @@ def test_the_builder_runs_long_commands_in_the_foreground():
     ) in text
     # The whole suite runs in CI; without CI, once.
     assert (
-        "Run only the tests of the files you touch: CI runs the whole suite. Only in "
-        "a project without CI, run the whole suite once at the end, unless your brief "
-        "says it is not yours."
+        "Run only the tests of the files you touch. Without CI, follow the rule "
+        'for the finishing agent in CLAUDE.md under "At the same time".'
     ) in text
 
 
