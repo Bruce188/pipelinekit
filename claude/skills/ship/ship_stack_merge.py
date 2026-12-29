@@ -55,11 +55,11 @@ def read_text(path):
 
 def busy(repo, branch):
     """A rebase or bisect of `branch` going on in some worktree, else ''."""
-    rc, common, _ = git(
+    rc, common, err = git(
         "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo.cwd
     )
     if rc:
-        return ""
+        raise Stop(f"git rev-parse --git-common-dir failed: {why(err, rc)}")
     gitdirs = [common]
     extra = os.path.join(common, "worktrees")
     if os.path.isdir(extra):
