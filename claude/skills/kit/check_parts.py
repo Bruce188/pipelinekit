@@ -81,8 +81,7 @@ def check_git_hooks(c, problem: str) -> None:
         c.add(
             SECTION,
             "warn",
-            f"git hooks: not active, {problem}. "
-            "Instead: only CI and branch protection",
+            f"git hooks: not active, {problem}. Instead: only CI and branch protection",
         )
 
 
