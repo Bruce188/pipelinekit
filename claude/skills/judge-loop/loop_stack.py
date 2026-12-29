@@ -377,10 +377,11 @@ def chain_problem(ctx, stack, heads):
             )
         if below and not ctx.is_ancestor(below[1], sha):
             lower = show_branch(below[0])
+            top = show_branch(stack["prs"][-1]["branch"])
             return (
                 f"{branch} does not hold {lower}, the branch below it",
                 f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
-                f"ship_stack.py update {branch} (never rebase)",
+                f"ship_stack.py update {top} (never rebase)",
             )
         below = (entry["branch"], sha)
     return None

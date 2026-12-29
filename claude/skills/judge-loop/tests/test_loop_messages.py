@@ -9,7 +9,7 @@ import pytest
 from loop_fixtures import BRANCH, HERE, item, nine, result
 from test_loop_issues import fake_gh, later_entry, pr, pushed_with_pr
 from test_loop_owner import LINE, nit, stopped
-from test_loop_stack import ROLE, start_stack
+from test_loop_stack import CRITERIA, ROLE, STACK, build_stack, start_stack
 
 REL = "docs/loops/feat-1-x/build"
 WAITS = "Waits for the owner: [general I1] (money): problem I1"
@@ -432,6 +432,8 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         ("plan", "clean", ""),
         ("plan", "moved", "loop.py brief"),
         ("plan", "reset", "fix the open items"),
+        ("three", "lower", "ship_stack.py update"),
+        ("three", "middle", "ship_stack.py update"),
         ("stack", "clean", ""),
         ("stack", "moved", "loop.py brief"),
         ("stack", "lower", "ship_stack.py update feat/12-b"),
@@ -441,7 +443,11 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
 def test_follow_pending_steps(sb, kind, state, first, saved):
     plan = kind == "plan"
     where = ("plan", "p1") if plan else ("build", None)
-    if kind == "stack":
+    if kind == "three":
+        stack = build_stack(sb, (*STACK, (23, 13, "feat/13-c", "c.py")))
+        assert sb.run("start", "build", "--stack", stack).code == 0
+        sb.criteria(text=CRITERIA + "## #13\n- c works\n")
+    elif kind == "stack":
         start_stack(sb)
     else:
         sb.two_judges()
@@ -471,10 +477,12 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
             sb.change("app.py", 5)
     if "dirty" in state and "lower" not in state:
         sb.write("app.py", "edited\n")
-    if "lower" in state:
-        sb.git("checkout", "-q", "feat/11-a")
-        sb.change("a.py", 6)
-        sb.git("checkout", "-q", "feat/12-b")
+    if "lower" in state or state == "middle":
+        top = sb.branch()
+        _, _, branch, file = STACK[int(state == "middle")]
+        sb.git("checkout", "-q", branch)
+        sb.change(file, 6)
+        sb.git("checkout", "-q", top)
         if "dirty" in state:
             sb.write("b.py", "edited\n")
 
@@ -512,7 +520,7 @@ def test_follow_pending_steps(sb, kind, state, first, saved):
                 assert message.index("commit") < message.index("ship_stack.py update")
         if first == "commit":
             sb.commit()
-        if "lower" in state:
+        if "lower" in state or state == "middle":
             sb.update_stack(step.split("ship_stack.py update ")[1].split()[0])
         elif state == "reset":
             assert "changes.md" in step
