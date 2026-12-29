@@ -1,5 +1,7 @@
 """Issue and coverage declarations must be visible to a reader."""
 
+from pathlib import Path
+
 import pytest
 from ship_checks import coverage_lines
 from ship_links import closed_by, partial_issues, partial_problem, wanted
@@ -68,3 +70,14 @@ def test_disputed_paragraph():
     body = "-\t[a]: b\nx ``a\nCloses #37\n10. x\nb``"
     assert not closed_by(body)
     assert not partial_issues('- ```\na\n  <a title="\nPart of #37\n">')
+
+
+@pytest.mark.parametrize(
+    "doc", ["claude/skills/ship/SKILL.md", "docs-source/shipping.md"]
+)
+def test_final_look(doc):
+    text = (Path(__file__).resolve().parents[4] / doc).read_text()
+    sentence = next(s for s in text.split(". ") if "final check stops" in s)
+    for term in ("unticked", "judge record", "release title", "needs-owner"):
+        assert term in sentence
+    assert "Only changes after" in text
