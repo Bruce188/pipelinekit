@@ -151,3 +151,17 @@ def test_ordinary_directory(box, kind):  # noqa: F811
         else:
             assert git(wt, "show", "HEAD:conf/work") == "payload"
     assert run(box, "status")[0] == 0
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="requires ordinary permissions")
+def test_closed_source(box):  # noqa: F811
+    name = "src/" + "d" * 123
+    path = box["wt"] / name
+    script = f'write("{name}/x", "work")\nos.chmod("{name}", 0)'
+    try:
+        for code, out in (build(box, FAKE_SCRIPT=script), run(box, "status")):
+            assert code in (4, 5) and name in out and "chmod u+rwx" in out, out
+    finally:
+        path.chmod(0o700)
+    assert run(box, "status")[0] == 0
+    assert (path / "x").read_text() == "work"
