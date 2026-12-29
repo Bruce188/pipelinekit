@@ -758,3 +758,72 @@ def test_pruned_commit_cannot_authenticate_a_record(sb):
     skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
     assert "fetch the missing history" in skill
     assert "hand-edited" in skill
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "- ```\ncode\n\n  ",
+        "1. ~~~\n   ",
+        "1. ~~~\n\n   ",
+        "- > text\n  ",
+        "- > text\n",
+        "1. > text\n",
+        "> q\n2. ",
+        "see <pre> here\n",
+        "> # h\n",
+        "> ```\n> ```\n",
+        ">\n",
+        "> q\n***\n",
+        "<pre>\n\n",
+        "<!--\n\n",
+        "<div>\n",
+        "    ",
+    ],
+)
+def test_misplaced_covers(sb, prefix):
+    part(sb, "Covers: two\n\n" + prefix + "Covers: one")
+    done = record_pass(sb)
+    assert done.returncode
+    assert "Covers: one" in done.stderr and "blank line" in done.stderr
+
+
+def test_covers_after_inline_pre(sb):
+    part(sb, "Mention <pre> here.\n\n- **Covers:** one")
+    assert record_pass(sb).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "```\n    ```\n\nCovers: one",
+        "<!--\n--> <!--\n\nCovers: one",
+        "<![CDATA[\n\nCovers: one",
+        "<?xml\n\nCovers: one",
+        "<pre>Covers: one</pre>",
+        "- ~~~~\n  ~~~\n\n  Covers: one",
+    ],
+)
+def test_hidden_coverage_blocks(sb, hidden):
+    part(sb, "Covers: two\n\n" + hidden)
+    done = record_pass(sb)
+    assert done.returncode and "Covers: one" in done.stderr
+
+
+def test_escaped_criterion_after_list_fence(sb):
+    text = r"one \*two\*"
+    part(sb, "- ~~~\n  example\n  ~~~\n\n- Covers: " + text, "- [ ] " + text)
+    assert record_pass(sb).returncode == 0
+
+
+@pytest.mark.parametrize("marker,fence", [("-", "```"), ("1.", "~~~")])
+def test_part_after_list_fence(sb, marker, fence):
+    indent = " " * (len(marker) + 1)
+    example = f"{marker} {fence}\n{indent}Part of #3\n\n{indent}{fence}"
+    body = f"{example}\n\nPart of #1\nCovers: one"
+    sb.state(
+        pr=sb.pr(body=body, closingIssuesReferences=[]),
+        bodies={"1": "- [ ] one\n- [ ] later"},
+    )
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one"]
