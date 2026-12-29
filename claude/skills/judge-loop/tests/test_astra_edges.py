@@ -1,9 +1,10 @@
 """Regression cases for Astra's I/O boundaries."""
 
+import contextlib
 import os
 
 import pytest
-from os_limits import need_non_utf8_names
+from os_limits import need_non_utf8_names, need_path_length
 from test_astra import box, build, git, run  # noqa: F401
 
 ASCII = dict(
@@ -161,20 +162,24 @@ def test_invalid_brief(box):  # noqa: F811
     assert not (box["tmp"] / "argv.json").exists()
 
 
-def test_deep_refusal(box):  # noqa: F811
+@pytest.mark.parametrize("depth", [400, 1500])
+def test_deep_refusal(box, depth):  # noqa: F811
+    deepest = os.fsencode(box["wt"] / "custom") + b"/d" * depth
+    need_path_length(box["wt"], len(deepest))
     git(box["wt"], "config", "core.hooksPath", "custom")
-    script = """
+    script = f"""
 os.mkdir("custom")
-for depth in range(1, 1501):
-    os.mkdir("custom" + "/d" * depth)
+for n in range(1, {depth} + 1):
+    os.mkdir("custom" + "/d" * n)
 """
     try:
         code, out = build(box, FAKE_SCRIPT=script)
         assert code == 5 and "custom" in out and "hello.txt" in out
-        assert "1496 more" in out and len(out) < 2048
+        assert f"and {depth + 1 - 5} more" in out and len(out) < 2048
     finally:
-        for depth in range(1500, 0, -1):
-            os.rmdir(str(box["wt"] / "custom") + "/d" * depth)
+        for n in range(depth, 0, -1):
+            with contextlib.suppress(FileNotFoundError):
+                os.rmdir(str(box["wt"] / "custom") + "/d" * n)
 
 
 def test_review_hook_dependencies(box):  # noqa: F811
