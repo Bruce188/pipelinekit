@@ -181,9 +181,6 @@ def test_a_question_that_is_left_stops_with_the_rule(sb):
                 "to be decided",
                 "tbd",
                 "tba",
-                "todo",
-                "pending",
-                "unknown",
                 "n/a",
                 "no idea",
                 "don't know",
@@ -280,3 +277,40 @@ def test_default_choice_is_listed(sb, answer, shown):
 def test_marks_do_not_supply_an_answer(answer):
     entry = loop.question_entries(f"Q: Which status?\nA: {answer}")[0]
     assert not entry["answered"]
+
+
+def test_question_choices():
+    undecided = ("tbd", "none yet", "not decided", "not yet decided", "undecided")
+    values = ("pending", "unknown", "todo")
+    cases = [
+        ("default: **none** yet", False),
+        ("default: not **decided**", False),
+        ("unknown", True),
+        ("no idea", True),
+        ("waiting for the user", False),
+        ("awaiting the user's answer", False),
+        ("default: unknown, because", False),
+        ("default: pending, because   ", False),
+        ("pending", False),
+        ("\u2003\u00a0", False),
+        *[(f"default: {word}", False) for word in values],
+        *[(f"default: {op}", True) for op in (">=", "<=", "/", "字", "x", "a/b")],
+    ]
+    for word in (*undecided, *values, ">=", "<="):
+        marked = "\u2003".join(f"**{w.upper()}**" for w in word.split())
+        for choice in (word, marked, f"‘{marked}’", f"“{word}”", f"[{word}]"):
+            for prefix in ("", "# ", "- ", "> "):
+                for sep in (", ", " - ", " — ", " – "):
+                    answer = (
+                        f"default: {prefix}{choice}{sep}because new orders start in it"
+                    )
+                    cases.append((answer, word not in undecided))
+                cases.append((f"default: {prefix}{choice}", word in (">=", "<=")))
+    wrong = []
+    for answer, expected in cases:
+        text = f"Q: Status?\nA: {answer}"
+        entry = loop.question_entries(text)[0]
+        listed = expected and answer.startswith("default:")
+        if entry["answered"] != expected or bool(loop.defaults_of(text)) != listed:
+            wrong.append(answer)
+    assert not wrong, wrong[:10]
