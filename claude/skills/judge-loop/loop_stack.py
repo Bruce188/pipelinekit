@@ -359,7 +359,9 @@ def chain_heads(ctx, stack, then):
     heads = stack_tips(ctx, stack)
     problem = chain_problem(ctx, stack, heads)
     if problem:
-        why, fix = problem
+        why, fix, known = problem
+        if not known and then == "loop.py brief":
+            then = "loop.py status"
         raise refuse(why, f"{fix}, then {then}")
     return heads
 
@@ -380,11 +382,9 @@ def chain_problem(ctx, stack, heads):
             repairs.append(f"git switch {branch}")
     if missing:
         repairs.append(f"git switch {top}")
-        if all(heads.values()):
-            link = chain_problem(ctx, stack, heads)
-            if link:
-                repairs.append(link[1])
-        return f"no branch here for {', '.join(missing)}", ", then ".join(repairs)
+        why = f"no branch here for {', '.join(missing)}"
+        if not all(heads.values()):
+            return why, ", then ".join(repairs), False
 
     below = None
     for entry in stack["prs"]:
@@ -392,13 +392,16 @@ def chain_problem(ctx, stack, heads):
         sha = heads[str(entry["pr"])]
         if below and not ctx.is_ancestor(below[1], sha):
             lower = show_branch(below[0])
-            return (
-                f"{branch} does not hold {lower}, the branch below it",
+            if not missing:
+                why = f"{branch} does not hold {lower}, the branch below it"
+            repairs.append(
                 f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
-                f"ship_stack.py update {top} (never rebase)",
+                f"ship_stack.py update {top} (never rebase)"
             )
+            break
         below = (entry["branch"], sha)
-    return None
+    if repairs:
+        return why, ", then ".join(repairs), True
 
 
 def check_stack(ctx, stack, size):
@@ -434,7 +437,7 @@ def stack_heads(loop):
     return chain_heads(loop.ctx, loop.st["stack"], "loop.py brief")
 
 
-def check_criteria(loop):
+def criteria_problem(loop):
     """criteria.md holds the criteria of each issue, under its number."""
     text = loop_file(loop, "criteria.md")
     missing = [
@@ -443,10 +446,10 @@ def check_criteria(loop):
         if not re.search(rf"#{entry['issue']}(?![0-9])", text)
     ]
     if missing:
-        raise refuse(
+        return (
             f"criteria.md names no criteria for {', '.join(missing)}",
-            f"add a section per issue to {loop.rel}/criteria.md (## #N, then its "
-            "criteria), then loop.py brief",
+            f"add a section per issue to {loop.rel}/criteria.md (## #N followed by its "
+            "criteria)",
         )
 
 

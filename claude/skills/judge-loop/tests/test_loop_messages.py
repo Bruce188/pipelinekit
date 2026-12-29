@@ -9,7 +9,15 @@ import pytest
 from loop_fixtures import BRANCH, HERE, item, nine, result
 from test_loop_issues import fake_gh, later_entry, pr, pushed_with_pr
 from test_loop_owner import LINE, nit, stopped
-from test_loop_stack import CRITERIA, ROLE, STACK, build_stack, start_stack
+from test_loop_stack import (
+    CRITERIA,
+    ROLE,
+    STACK,
+    build_stack,
+    nine_on,
+    start_stack,
+    tens,
+)
 
 REL = "docs/loops/feat-1-x/build"
 WAITS = "Waits for the owner: [general I1] (money): problem I1"
@@ -420,145 +428,190 @@ def test_owner_comes_before_every_filing_offer(sb, budget):
         )
 
 
-@pytest.mark.parametrize("saved", ["some", "all"])
-@pytest.mark.parametrize(
-    ("kind", "state", "first"),
-    [
-        ("build", "clean", ""),
-        ("build", "dirty", "commit"),
-        ("build", "moved", "loop.py brief"),
-        ("build", "dirty and moved", "commit"),
-        ("build", "reset owner", "fix the open items"),
-        ("build", "reset", "fix the open items"),
-        ("plan", "clean", ""),
-        ("plan", "moved", "loop.py brief"),
-        ("plan", "reset", "fix the open items"),
-        ("three", "lower", "ship_stack.py update"),
-        ("three", "middle", "ship_stack.py update"),
-        ("stack", "missing", "git switch feat/11-a"),
-        ("stack", "clean", ""),
-        ("stack", "moved", "loop.py brief"),
-        ("stack", "lower", "ship_stack.py update feat/12-b"),
-        ("stack", "lower dirty", "commit"),
-    ],
-)
-def test_follow_pending_steps(sb, kind, state, first, saved):
+def pending_cases():
+    for kind in ("build", "from-plan", "plan", "stack", "three"):
+        states = ["clean", "moved", "reset answered", "reset owner"]
+        if kind in ("stack", "three"):
+            states.append("lower")
+            if kind == "three":
+                states.append("middle")
+            yield kind, "missing"
+            yield kind, "unknown"
+            yield kind, "section"
+        if kind == "from-plan":
+            yield kind, "copy"
+        yield kind, "empty"
+        for state in states:
+            yield kind, state
+            yield kind, f"{state} dirty"
+
+
+def pending_setup(sb, kind, state):
     plan = kind == "plan"
+    stack = kind in ("stack", "three")
     where = ("plan", "p1") if plan else ("build", None)
-    if kind == "three":
-        stack = build_stack(sb, (*STACK, (23, 13, "feat/13-c", "c.py")))
-        assert sb.run("start", "build", "--stack", stack).code == 0
+    if stack:
+        prs = STACK
+        if kind == "three":
+            prs = (*STACK, (23, 13, "feat/13-c", "c.py"))
+        assert sb.run("start", "build", "--stack", build_stack(sb, prs)).code == 0
         sb.criteria(text=CRITERIA + "## #13\n- c works\n")
-    elif kind == "stack":
-        start_stack(sb)
+        file = prs[-1][-1]
     else:
         sb.two_judges()
+        file = "app.py"
         if plan:
             sb.start_plan()
+            file = "README.md"
+        elif kind == "from-plan":
+            sb.start_plan()
+            assert sb.judge({"general": 10, "tests": 10}, "plan", "p1").code == 0
+            assert sb.run("finish").code == 0
+            sb.start_build("--plan-loop", "p1")
         else:
             sb.start_build()
     folder = sb.loopdir(*where)
     path = folder / "plan.md"
+    criteria = folder / "criteria.md"
+    original = criteria.read_bytes()
     if "reset" in state:
-        old = path.read_text() if plan else sb.head()
-        assert sb.judge({"general": nine("I1"), "tests": 10}, *where).code == 1
+        old = path.read_bytes() if plan else sb.head()
+        scores = (
+            tens(**{ROLE: nine_on(21)})
+            if stack
+            else {"general": nine("I1"), "tests": 10}
+        )
+        judged = sb.judge(scores, *where)
+        assert judged.code == 1, judged
         if plan:
             path.write_text("# Revised plan\n")
         else:
-            sb.change("app.py", 4)
-    assert sb.run("brief").code == 0
+            sb.change(file, 4)
+    brief = sb.run("brief")
+    assert brief.code == 0, brief
     if "reset" in state:
         if plan:
-            path.write_text(old)
+            path.write_bytes(old)
         else:
             sb.git("reset", "--hard", old)
-    if "moved" in state:
+    if "moved" in state or state in ("empty", "section"):
         if plan:
             path.write_text("# Changed plan\n")
         else:
-            sb.change("app.py", 5)
-    if "dirty" in state and "lower" not in state:
-        sb.write("app.py", "edited\n")
-    if "lower" in state or state == "middle":
+            sb.change(file, 5)
+    if state.startswith(("lower", "middle")):
         top = sb.branch()
-        _, _, branch, file = STACK[int(state == "middle")]
-        sb.git("checkout", "-q", branch)
-        sb.change(file, 6)
-        sb.git("checkout", "-q", top)
-        if "dirty" in state:
-            sb.write("b.py", "edited\n")
-
-    if state == "missing":
-        sb.git("push", "origin", "feat/11-a")
+        _, _, branch, lower_file = STACK[int(state.startswith("middle"))]
+        sb.git("switch", branch)
+        sb.change(lower_file, 6)
+        sb.git("switch", top)
+    if "dirty" in state:
+        sb.write(file, "edited\n")
+    if state in ("missing", "unknown"):
+        ref = "feat/11-a" if state == "missing" else "feat/11-a:refs/pull/21/head"
+        sb.git("push", "origin", ref)
         sb.git("branch", "-D", "feat/11-a")
+    if state in ("empty", "section"):
+        criteria.write_text("" if state == "empty" else "## #11")
+    if state == "copy":
+        path.write_text("changed")
+    return where, original
 
-    before = json.loads(sb.run("status", "--json").out)
-    roles = before["missing"]
-    assert roles and not before["saved"]
-    if not first:
-        no_answers = sb.run("round")
-        assert no_answers.code == 3
-        assert f"loop.py save {roles[0]}" in no_answers.last
-    for role in roles[:1] if saved == "some" else roles:
+
+def follow_repairs(sb, step, where, original, state):
+    folder = sb.loopdir(*where)
+    if "changes.md" in step:
+        role = ROLE if sb.state(*where).get("stack") else "general"
+        row = "owner" if "owner" in state else "answered"
+        (folder / "changes.md").write_text(f"- r1 [{role} I1] {row}: checked\n")
+        if row == "owner":
+            assert step.index("ask the user") < step.index("loop.py settle")
+            args = step.split("loop.py settle ")[1].split(" or with")[0]
+            args = (
+                args.replace("<role>", role)
+                .replace("<id>", "I1")
+                .replace("<answer>", "accepted")
+            )
+            settled = sb.run("settle", *args.split())
+            assert settled.code == 0, settled
+        step = step.rsplit(", then ", 1)[1]
+    for part in step.rstrip(".").split(", then "):
+        if part == "commit":
+            sb.commit()
+        elif part.startswith("git switch "):
+            sb.git(*part.split()[1:])
+        elif "ship_stack.py update " in part:
+            sb.update_stack(part.split("ship_stack.py update ")[1].split()[0])
+        elif "from pull request" in part:
+            branch, number = part.split()[1], part.split()[-1].strip("#")
+            sb.git("fetch", "origin", f"refs/pull/{number}/head:{branch}")
+        elif part.startswith("restore "):
+            target, source = part.removeprefix("restore ").split(" from ")
+            (sb.root / target).write_bytes((sb.root / source).read_bytes())
+        elif "criteria.md" in part:
+            (folder / "criteria.md").write_bytes(original)
+        else:
+            assert part.startswith(("loop.py brief", "loop.py status")), part
+            followed = sb.run(*part.split()[1:])
+            assert followed.code == 0, followed
+
+
+@pytest.mark.parametrize("saved", ["none", "some", "all"])
+@pytest.mark.parametrize("kind,state", pending_cases())
+def test_follow_pending_steps(sb, kind, state, saved):
+    where, original = pending_setup(sb, kind, state)
+    roles = json.loads(sb.run("status", "--json").out)["missing"]
+    count = {"none": 0, "some": 1, "all": len(roles)}[saved]
+    for role in roles[:count]:
         run = sb.save(role, 10, *where)
         assert run.code == 0, run
     status = sb.run("status")
     data = json.loads(sb.run("status", "--json").out)
-    assert data["next"] == status.last.split("Next: ")[1]
-    step = run.last.split("Next: ")[1]
-    if first:
-        refusal = sb.run("round")
-        assert refusal.code == 2, refusal
-        for advice in (
-            before["next"],
-            data["next"],
-            step,
-            refusal.last.split("Next: ")[1],
-        ):
-            assert first in advice, advice
-            assert "loop.py brief" in advice
-            if first != "loop.py brief":
-                assert "then loop.py brief" in advice
-        assert "Warning:" in run.out and "Warning:" in status.out
-        assert data["warnings"]
-        if state == "missing":
-            for switch in step.split(", then ")[:-1]:
-                sb.git(*switch.split()[1:])
-        if state == "lower dirty":
-            for message in (step, data["next"], refusal.last, sb.run("brief").last):
-                assert message.index("commit") < message.index("ship_stack.py update")
-        if first == "commit":
-            sb.commit()
-        if "lower" in state or state == "middle":
-            sb.update_stack(step.split("ship_stack.py update ")[1].split()[0])
-        elif "reset" in state:
-            assert "changes.md" in step
-            row = "owner" if "owner" in state else "answered"
-            (folder / "changes.md").write_text(f"- r1 [general I1] {row}: checked\n")
-            if row == "owner" and "loop.py settle" in step:
-                assert "ask the user" in step
-                assert (
-                    sb.run(
-                        "settle",
-                        "general",
-                        "I1",
-                        "--done",
-                        "--user-ok",
-                        "--note",
-                        "accepted",
-                    ).code
-                    == 0
-                )
-    else:
-        assert "loop.py save" in before["next"]
-        assert ("loop.py save" if data["missing"] else "loop.py round") in data["next"]
-    command = (
-        step.split("loop.py ")[-1 if first else 1].split(",")[0].rstrip(".").split()
+    step = data["next"]
+    assert status.last.split("Next: ")[1] == step
+    assert len(data["saved"]) == count
+    if state.startswith("clean") and ("dirty" not in state or kind == "plan"):
+        # A partial round offers one missing save. The save names the rest.
+        if data["missing"]:
+            refusal = sb.run("round")
+            assert refusal.code == 3, refusal
+            assert "loop.py save" in step and "loop.py save" in refusal.last
+            if "loop.py brief" in step:
+                args = step.split("loop.py brief")[1].split(" prints")[0]
+                assert sb.run("brief", *args.split()).code == 0
+            role = data["missing"][0]
+            assert role in refusal.last
+            sb.answer(role, result(), *where)
+            args = refusal.last.split("loop.py save ")[1].split(role)[0]
+            run = sb.run("save", *args.split(), role)
+        else:
+            assert step == run.last.split("Next: ")[1]
+        assert run.code == 0, run
+        for part in run.last.split("Next: ")[1].rstrip(".").split(", then "):
+            args = part.split()[1:]
+            if args[0] == "save":
+                sb.answer(args[-1], result(), *where)
+            followed = sb.run(*args)
+            assert followed.code == 0, followed
+        assert args[0] == "round"
+        return
+    refusal = sb.run("round")
+    assert refusal.code == 2, refusal
+    if not count:
+        run = sb.save(roles[0], 10, *where)
+    assert run.code == 0 and "Warning:" in run.out and data["warnings"], run
+    # Equal instructions need a single execution against this checkout.
+    assert step == run.last.split("Next: ")[1]
+    assert step.rstrip(".") == refusal.last.split("Next: ")[1].rstrip(".").removesuffix(
+        ", then judge again"
     )
-    if command[0] == "save":
-        sb.answer(command[1], result(10), *where)
-    followed = sb.run(*command)
-    assert followed.code == 0, followed
+    if state != "moved" and not (kind == "plan" and state == "moved dirty"):
+        brief = sb.run("brief")
+        assert brief.code == 2, brief
+        assert brief.last.split("Next: ")[1] == step
+    if state == "unknown":
+        assert step.endswith("loop.py status.")
+    follow_repairs(sb, step, where, original, state)
 
 
 def test_unreadable_plan_does_not_block_status_or_save(sb):

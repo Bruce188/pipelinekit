@@ -408,9 +408,8 @@ def test_round_after_a_counted_round_points_to_status(sb):
 # A plan copy that changed ---------------------------------------------------------
 
 PLAN_REFUSED = (
-    f"Refused: {FOLDER}/plan.md is not the plan of plan loop p1. Next: tell the "
-    f"user; loop.py abandon --kind build --name {NAME}, then loop.py start build "
-    "--plan-loop p1."
+    f"Refused: {FOLDER}/plan.md is not the plan of plan loop p1. Next: "
+    f"restore {FOLDER}/plan.md from docs/loops/p1/plan/plan.r1.md, then loop.py "
 )
 
 
@@ -430,7 +429,10 @@ def test_a_build_whose_plan_copy_changed_is_refused(sb, command, spoil):
     else:
         path.unlink()
     run = sb.run(command)
-    assert (run.code, run.last) == (2, PLAN_REFUSED), run
+    assert (run.code, run.last) == (
+        2,
+        PLAN_REFUSED + f"brief --kind build --name {NAME}.",
+    ), run
     assert sb.state() == before
 
 
@@ -569,7 +571,10 @@ def test_a_brief_with_uncommitted_work_is_refused(sb):
     sb.start_build()
     (sb.root / "app.py").write_text("not committed\n")
     run = sb.run("brief")
-    assert (run.code, run.last) == (2, loop.DIRTY), run
+    assert (run.code, run.last) == (
+        2,
+        loop.DIRTY.replace("the same command", "loop.py brief"),
+    ), run
     assert sb.pending() == 0
 
 

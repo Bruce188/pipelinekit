@@ -225,44 +225,56 @@ def judge_prompt(loop, role, n, mode, agents, rows, model):
     return "\n".join(lines)
 
 
-def brief_inputs(loop, agents):
-    """criteria.md, the plan (plan loop) and the copied plan (build); or a refusal."""
-    rel = loop.rel
+def empty_criteria(loop):
     criteria = loop.read("criteria.md")
     if not criteria or not criteria.strip():
-        raise Exit(
-            2,
-            f"Refused: {rel}/criteria.md is missing or empty. "
-            "Next: write it, then loop.py brief.",
-        )
-    plan = None
+        return f"{loop.rel}/criteria.md is missing or empty", "write criteria.md"
+
+
+def copy_problem(loop):
+    source = loop.st["plan_loop"]
+    if loop.kind == "build" and source:
+        copy = loop.read("plan.md")
+        if not copy or sha256(copy) != source["sha256"]:
+            return f"{loop.rel}/plan.md is not the plan of plan loop {source['name']}"
+
+
+def restore_copy(loop):
+    """Only point to a source whose bytes still match the judged plan."""
+    source = loop.st["plan_loop"]
+    plan = Loop(loop.ctx, "plan", source["name"])
+    try:
+        n = plan.load()["rounds"][-1]["n"]
+        path = f"plan.r{n}.md"
+        data = plan.read(path)
+        if data and sha256(data) == source["sha256"]:
+            return f"restore {loop.rel}/plan.md from {plan.rel}/{path}"
+    except (Exit, GitFailed, OSError, IndexError):
+        pass
+    return f"recover the judged {loop.rel}/plan.md with SHA-256 {source['sha256']}"
+
+
+def brief_inputs(loop, agents):
+    problem = empty_criteria(loop)
+    if problem:
+        raise input_refusal(loop, problem[0], agents)
     if loop.kind == "plan":
         plan = loop.read("plan.md")
         if not plan or not plan.strip():
-            raise Exit(
-                2,
-                f"Refused: {rel}/plan.md is missing or empty. "
-                f"Next: have {agent_word(agents, 'kit-planner')} write it, then "
-                "loop.py brief.",
-            )
-    plan_copy_ok(loop)
-    return plan
+            raise input_refusal(loop, f"{loop.rel}/plan.md is missing or empty", agents)
+        return plan
+    if why := copy_problem(loop):
+        raise input_refusal(loop, why)
 
 
-def plan_copy_ok(loop):
-    """A build started from a plan loop still holds that plan."""
-    st = loop.st
-    if loop.kind != "build" or not st["plan_loop"]:
-        return
-    copy = loop.read("plan.md")
-    if not copy or sha256(copy) != st["plan_loop"]["sha256"]:
-        name = st["plan_loop"]["name"]
-        raise Exit(
-            2,
-            f"Refused: {loop.rel}/plan.md is not the plan of plan loop {name}. "
-            f"Next: tell the user; loop.py abandon, then loop.py start build "
-            f"--plan-loop {name}.",
-        )
+def input_refusal(loop, why, agents=None):
+    """The check has already refused. Further reads can only improve its advice."""
+    step = work_repairs(loop, agents=agents)
+    if step:
+        for line in step.warnings:
+            if not line.startswith("Warning:"):
+                say(line)
+    return refuse(why, step.command if step else "loop.py status")
 
 
 def build_base(ctx, st):
@@ -274,10 +286,7 @@ def build_work(loop, n):
     """The work of a build round and whether its base moved."""
     ctx, st = loop.ctx, loop.st
     if ctx.dirty():
-        if st.get("stack"):
-            step = work_repairs(loop, heads_now(ctx, st), True)
-            raise refuse(DIRTY_REASON, step.command)
-        raise Exit(2, DIRTY)
+        raise input_refusal(loop, DIRTY_REASON)
     head = ctx.head()
     before = round_base(st)
     base, resolved = build_base(ctx, st)
@@ -413,7 +422,8 @@ def cmd_brief(args):
     if loop.kind == "build":
         work, moved = build_work(loop, n)
         if st.get("stack"):
-            check_criteria(loop)
+            if problem := criteria_problem(loop):
+                raise input_refusal(loop, problem[0])
             work["heads"] = stack_heads(loop)
     else:
         work = {"round": n, "sha256": sha256(plan)}
@@ -789,6 +799,7 @@ def inspect_work(loop):
     """Check the briefed inputs. Only the original work checks can block round."""
     st, ctx = loop.st, loop.ctx
     pending = st["pending"]
+    copy = copy_problem(loop)
     notes, dirty, empty = (), False, False
     if loop.kind == "build":
         now = heads_now(ctx, st)
@@ -806,16 +817,19 @@ def inspect_work(loop):
         now = {"sha256": sha256(plan) if plan else ""}
         changed = not plan_matches(loop, now)
         reason = "the work changed"
-    if not changed:
+    if not changed and not copy:
         return WorkCheck()
     reason += " after the judges were briefed"
-    return WorkCheck(reason, notes, work_repairs(loop, now, dirty, empty))
+    return WorkCheck(copy or reason, notes, work_repairs(loop, now, dirty, empty))
 
 
-def work_repairs(loop, now, dirty=False, empty=False):
+def work_repairs(loop, now=None, dirty=False, empty=False, agents=None):
     """Collect repairs in brief order. Advice alone must never block saving."""
     ctx, st = loop.ctx, loop.st
     fixes, warnings = [], []
+
+    def finish(command):
+        return PendingStep(", then ".join([*fixes, command]), tuple(warnings))
 
     def add(why, fix, notes=()):
         fixes.append(fix)
@@ -823,28 +837,49 @@ def work_repairs(loop, now, dirty=False, empty=False):
         warnings.append(f"Warning: {why}.")
 
     try:
+        if now is None:
+            if loop.kind == "build":
+                dirty = ctx.dirty()
+                now = heads_now(ctx, st)
+            else:
+                plan = loop.read("plan.md")
+                empty = not plan or not plan.strip()
+                now = {"sha256": sha256(plan) if plan else ""}
+        if (problem := empty_criteria(loop)) and not st.get("stack"):
+            add(*problem)
         if empty:
-            add("plan.md is missing or empty", "write plan.md")
+            author = agent_word(agents or st["agents"], "kit-planner")
+            add("plan.md is missing or empty", f"have {author} write plan.md")
+        if why := copy_problem(loop):
+            add(why, restore_copy(loop))
         if dirty:
             add(DIRTY_REASON, DIRTY_STEP)
+        chain = None
         if st.get("stack"):
+            if problem := criteria_problem(loop):
+                add(*problem)
             chain = chain_problem(ctx, st["stack"], now["heads"])
             if chain:
-                add(*chain)
+                why, fix, known = chain
+                add(why, fix)
+                if not known:
+                    return finish("loop.py status")
         # Committing or merging already changes the judged commit.
         if (
-            not fixes
+            not (dirty or chain or empty)
             and st["rounds"]
             and (loop.kind != "build" or build_base(ctx, st)[0] == round_base(st))
         ):
-            unchanged = unchanged_problem(loop, now, st["agents"], change_rows(loop))
+            unchanged = unchanged_problem(
+                loop, now, agents or st["agents"], change_rows(loop)
+            )
             if unchanged:
                 add(*unchanged)
     except (Exit, GitFailed, OSError):
         fixes.append("check the briefed files and repository")
-        return PendingStep(", then ".join([*fixes, "loop.py status"]), tuple(warnings))
+        return finish("loop.py status")
     if fixes:
-        return PendingStep(", then ".join([*fixes, "loop.py brief"]), tuple(warnings))
+        return finish("loop.py brief")
 
 
 def pending_step(work, missing):
@@ -1133,7 +1168,6 @@ def cmd_round(args):
     if not st["pending"]:
         after = "status" if st["rounds"] and open_counts(st)[0] else "brief"
         raise Exit(2, f"Refused: no round is briefed. Next: loop.py {after}.")
-    plan_copy_ok(loop)
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]

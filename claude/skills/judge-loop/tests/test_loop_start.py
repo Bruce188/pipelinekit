@@ -33,14 +33,15 @@ def test_brief_refusals_of_a_plan_in_order(sb):
     assert (run.code, run.last) == (
         2,
         "Refused: docs/loops/p1/plan/criteria.md is missing or empty. "
-        "Next: write it, then loop.py brief.",
+        "Next: write criteria.md, then have kit-planner write plan.md, "
+        "then loop.py brief.",
     )
     sb.criteria("plan", "p1")
     run = sb.run("brief")
     assert (run.code, run.last) == (
         2,
         "Refused: docs/loops/p1/plan/plan.md is missing or empty. "
-        "Next: have kit-planner write it, then loop.py brief.",
+        "Next: have kit-planner write plan.md, then loop.py brief.",
     )
 
 
