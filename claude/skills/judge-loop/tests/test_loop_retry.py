@@ -1099,7 +1099,9 @@ def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
             st["items"]["general:B1"] = dict(
                 first=1, last=1, open=True, settled={}, problem="old"
             )
-        expected = set()
+        # None of these evidence strings names a file. An earlier shown
+        # id wins, otherwise only problem and PR distinguish these rows.
+        expected = {}
         for n in range(20):
             data = {
                 k: rng.choice([None, "same", "other"])
@@ -1112,7 +1114,10 @@ def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
                 pr=rng.choice([1, 2, None]),
             )
             held = loop.held_item("blocking", data, "general", 1, True, (1, 2))
-            expected.add(tuple(held.get(k) for k in fields))
+            identity = "shown" if earlier else (held["problem"], held.get("pr"))
+            first = expected.setdefault(identity, held.copy())
+            if held["about"] == "security":
+                first["about"] = "security"
             st["refused"].append(
                 dict(round=2, judge="general", answer=str(n), items=[held])
             )
@@ -1122,7 +1127,10 @@ def test_random_refused_sequences_keep_each_distinct_item_once(earlier):
             for it in st["items"].values()
             if it["open"]
         ]
-        assert set(actual) == expected and len(actual) == len(expected)
+        assert set(actual) == {
+            tuple(v.get(k) for k in fields) for v in expected.values()
+        }
+        assert len(actual) == len(expected)
 
 
 def test_counted_old_id_does_not_swallow_an_unrelated_refusal(sb):
@@ -1144,10 +1152,13 @@ def test_counted_old_id_does_not_swallow_an_unrelated_refusal(sb):
 def test_refused_problems_against_set_model():
     rng = random.Random(508)
 
-    def finding(key, expected):
+    def finding(key, expected, source):
         path = rng.choice(["a.py:1", "b.py:1", "c.py:2"])
         name = rng.choice(["leak", "loss"])
         kind = rng.choice(["blocking", "improvement"])
+        # Give each distinct problem in this set its own text and file.
+        # Repeated draws across refused answers still name the same problem.
+        path = f"{source}-{name}-{kind}-{path}"
         expected.add((path, name, kind))
         return item(
             "B1",
@@ -1175,8 +1186,8 @@ def test_refused_problems_against_set_model():
             # Start each sequence with a refusal. Later rounds can have none.
             for attempt in range(rng.randrange(int(n == 1), 4)):
                 problems = []
-                for _ in range(rng.randrange(1, 4)):
-                    data = finding(rng.choice(["B1", "B2"]), expected)
+                for slot in range(rng.randrange(1, 4)):
+                    data = finding(rng.choice(["B1", "B2"]), expected, f"r{n}-{slot}")
                     if rng.randrange(2):
                         data.update(pr=None, owner_kind=None)
                     problems.append(
@@ -1192,7 +1203,7 @@ def test_refused_problems_against_set_model():
             )
             for key in ("B1", "B2"):
                 if rng.randrange(2):
-                    data = finding(key, expected)
+                    data = finding(key, expected, "counted")
                     bucket = (
                         "blocking" if data["kind"] == "blocking" else "improvements"
                     )

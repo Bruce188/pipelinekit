@@ -24,7 +24,9 @@ A refused answer can still name a *serious* item: a blocking one, or one about c
 - It closes like any item: a fix and a judge that no longer raises it in the next round, or the user's own decision (`settle ... --done --user-ok`).
 - The next brief of that role lists it, and a judge at 10 is not left out while it is open.
 - Counted ids belong to the role that raised them. Moving a line or rewording a finding keeps its id and any user settlement. A counted judge who raises a settled id again marks it as raised again.
-- The helper matches repeated refused findings by text, evidence, kind and pull request. A counted correction can supply a missing location without reducing severity. When two problems claim one id, the held finding takes the next free id, starting at `<id>-2`.
+- A hold keeps its key unless the hold moves. An id shown open or settled in the brief identifies that problem unless both reports name files and share none. A held blocker and a serious improvement with different problem text stay separate.
+- Otherwise the same role, pull request, problem text (ignoring case and spacing) and set of files identify a repeat, even for a closed item. A retry can supply a missing place. Two findings in one answer stay separate. When two problems claim one id, the hold takes the next free id, starting at `<id>-2`.
+- A repeat keeps the stronger kind and serious topic. A judge's `other` inherits the known topic. A fresh report of a settled item marks it as raised again.
 - For a hold already in the brief, a different file counts as a separate problem only when the judge omits the id from `still_open`. A serious improvement and a blocker stay separate.
 - `accept` and `abandon` see it too: neither drops it.
 - The helper checks nested objects and lists in every field. It keeps each serious finding found inside a mistyped field and each misplaced text separately as `Refused<n>`.

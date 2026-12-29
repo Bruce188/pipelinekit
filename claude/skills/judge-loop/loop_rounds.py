@@ -910,6 +910,8 @@ def update_items(st, role, result, n):
         (entry["id"] if combined else f"{role}:{entry['id']}"): entry
         for entry in result["blocking"] + result["improvements"]
     }
+    before = {k for k, v in st["items"].items() if v["open"]}
+    hold_items(st, n, before, bind_only=True)
     seen = reserve_counted_ids(st, entries, result.get("still_open", ()), n)
     for key, entry in entries.items():
         seen.add(key)
@@ -918,6 +920,7 @@ def update_items(st, role, result, n):
             item = st["items"][key] = {"first": n, "settled": {}}
         elif item["settled"] and not item["settled"]["raised_again"]:
             item["settled"]["raised_again"] = n
+        prior = item.copy() if "refused" in item else None
         item.update(
             kind=entry["kind"],
             problem=entry["problem"],
@@ -941,6 +944,8 @@ def update_items(st, role, result, n):
             item["about"] = entry["about"]
         if "pr" in entry:
             item["pr"] = entry["pr"]
+        if prior:
+            strengthen(item, prior)
         if combined:
             item["judge"] = role
         else:
@@ -948,18 +953,6 @@ def update_items(st, role, result, n):
     mine = covers(role)
     if new_loop(st) and result["read"] == "part":
         seen.update(serious_items(st))
-    # A counted judge may give the exact held finding another id.
-    if st.get("refused"):
-        raised = {
-            problem_identity(key.partition(":")[0], st["items"][key]) for key in entries
-        }
-        for key in seen - entries.keys():
-            item = st["items"][key]
-            if (
-                "refused" in item
-                and problem_identity(key.partition(":")[0], item) in raised
-            ):
-                seen.remove(key)
     for key, item in st["items"].items():
         if key.partition(":")[0] in mine and key not in seen:
             item["open"] = False
