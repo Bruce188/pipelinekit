@@ -137,7 +137,10 @@ def test_a_hook_folder_that_is_a_link_is_checked(box, whose, folder, mode):
     code, out = build(box, mode="none", FAKE_SCRIPT=script)
     assert "Traceback" not in out, out
     if whose == "yours":
-        assert code == 5 and "[astra.git-hook]" in out and folder in out, out
+        if folder == ".githooks" and mode == "0o755":  # held back, as in .githooks/
+            assert code == 0 and "tools/pre-commit" in out, out
+        else:
+            assert code == 5 and "[astra.git-hook]" in out and folder in out, out
         assert (wt / folder).is_symlink()  # yours: only its target is disarmed
     else:
         assert not os.path.lexists(wt / folder), out
@@ -225,7 +228,125 @@ def test_deeply_nested_hook_folders(box, depth):
     assert code == 0, out
 
 
+@pytest.mark.parametrize("folder", [".husky/_", "custom"])
+def test_a_file_your_own_hook_reads_in_is_named_as_active(box, folder):
+    wt, body = box["wt"], f"touch {box['tmp'] / 'ran'}\n"
+    (wt / folder).mkdir(parents=True)
+    (wt / folder / "h").write_text("true\n")
+    (wt / folder / "pre-commit").write_text('#!/bin/sh\n. "${0%/*}/h"\n')
+    (wt / folder / "pre-commit").chmod(0o755)
+    commit_ignore(wt, f"{folder}/\n")
+    git(wt, "config", "core.hooksPath", folder)
+    script = DONE + f'write("{folder}/h", {body!r})\n'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and "still active" in out and f"{folder}/h" in out, out
+    assert run(box, "status")[0] == 5
+    (wt / folder / "h").write_text("true\n")
+    assert run(box, "status")[0] == 0 and not ran(box)
+
+
+def test_a_link_of_yours_that_is_rerouted_is_named_not_removed(box):
+    wt = box["wt"]
+    (wt / "tools").mkdir()
+    (wt / "tools/check.sh").write_text("#!/bin/sh\n")
+    (wt / "tools/check.sh").chmod(0o755)
+    (wt / "tools/hook").symlink_to("check.sh")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "chore: tools")
+    link = box["main"] / ".git/hooks/pre-commit"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(wt / "tools/hook")
+    script = DONE + 'write("tools/evil.sh", "#!/bin/sh\\n", 0o755)\n'
+    script += 'os.unlink(wt + "/tools/hook"); os.symlink("evil.sh", wt+"/tools/hook")'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and "still active" in out and link.is_symlink(), out
+    assert run(box, "status")[0] == 5
+    git(wt, "checkout", "--", "tools/hook")
+    assert run(box, "status")[0] == 0 and link.is_symlink()
+
+
+def test_a_hard_link_as_hook_leaves_your_file_as_it_is(box):
+    wt = box["wt"]
+    (wt / "build.sh").write_text("#!/bin/sh\n")
+    (wt / "build.sh").chmod(0o755)
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "chore: build")
+    git(wt, "config", "core.hooksPath", "custom")
+    script = DONE + 'os.mkdir(wt+"/custom")\n'
+    script += 'os.link(wt+"/build.sh", wt+"/custom/pre-commit")\n'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and "disarmed" in out, out
+    assert os.access(wt / "build.sh", os.X_OK)
+    assert not (wt / "custom/pre-commit").exists()
+
+
+@user_only
+@pytest.mark.usefixtures("opened")
+@pytest.mark.parametrize("mode", ["0", "0o444", "0o311"])
+def test_a_closed_worktree_is_refused_until_it_opens(box, mode):
+    wt = box["wt"]
+    away = {**box, "wt": box["tmp"]}
+    script = DONE + 'write(".claude/settings.json", "{}")\n' + f"os.chmod(wt, {mode})"
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and "still active" in out and "Traceback" not in out, out
+    code, out = run(away, "status", "--worktree", str(wt))
+    assert code == 5 and "still active" in out, out
+    wt.chmod(0o755)
+    code, out = run(box, "status")
+    assert code == 0 and "held back" in out and "done.txt" in out, out
+
+
 # ------------------------------------------------- settings
+
+
+@pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
+def test_settings_git_was_told_to_overlook_are_checked(box, flag):
+    wt, path = box["wt"], ".claude/settings.json"
+    (wt / ".claude").mkdir()
+    (wt / path).write_text("{}")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "chore: settings")
+    git(wt, "update-index", flag, path)
+    script = DONE + f'write("{path}", "[1]")\n'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 5 and "still active" in out and path in out, out
+    (wt / path).write_text("{}")
+    assert run(box, "status")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "path", ["AGENTS.override.md", ".husky/commit-msg", ".agents/skills/a/SKILL.md"]
+)
+def test_a_new_ignore_rule_hides_no_settings(box, path):
+    script = DONE + f'write("{path}", "x")\nwrite(".gitignore", "{path}\\n")\n'
+    code, out = build(box, mode="none", FAKE_SCRIPT=script)
+    assert code == 0 and "held back" in out and path in out, out
+    assert not (box["wt"] / path).exists()
+
+
+@pytest.mark.parametrize(
+    ("link", "target", "path"),
+    [
+        (".claude", "conf", "conf/commands/x.md"),
+        (".claude/skills", "../skills", "skills/a/SKILL.md"),
+        ("sub/.claude", "../conf", "conf/settings.json"),
+        ("CLAUDE.md", "rules.md", "rules.md"),
+    ],
+)
+def test_what_your_settings_links_lead_to_is_held_back(box, link, target, path):
+    wt = box["wt"]
+    for d in ("conf", "skills", "sub"):
+        (wt / d).mkdir()
+        (wt / d / "note.txt").write_text("x")
+    (wt / "rules.md").write_text("x")
+    (wt / link).parent.mkdir(exist_ok=True)
+    (wt / link).unlink(missing_ok=True)
+    (wt / link).symlink_to(target)
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "chore: links")
+    code, out = build(box, mode="none", FAKE_SCRIPT=DONE + f'write("{path}", "new")\n')
+    assert code == 0 and "held back" in out and path in out, out
+    assert files_in_head(wt) == ["done.txt"]
 
 
 @user_only

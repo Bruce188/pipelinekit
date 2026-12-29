@@ -347,11 +347,16 @@ def unchecked(hooks: dict) -> str:
 
 
 def moved(old: tuple | None, new: tuple | None) -> bool:
-    """A link that was not there before, or leads elsewhere now."""
-    if not new or new[0] != "link":
+    """A link that was not there before, or says something else now."""
+    return bool(new) and new[0] == "link" and (not old or old[:2] != new[:2])
+
+
+def rerouted(old: tuple | None, new: tuple | None) -> bool:
+    """Your own link, which leads elsewhere through one that changed. It is
+    not removed, nor is what it leads to disarmed: both may be yours."""
+    if not (old and new and old[0] == new[0] == "link") or len(old) == 2:
         return False
-    # A marker of an older version holds only the link's text.
-    return not old or old[0] != "link" or old[1:3] != new[1 : min(len(old), 3)]
+    return old[1] == new[1] and old[2] != new[2]
 
 
 def hooks_differ(before: dict, after: dict) -> list[str]:
@@ -364,10 +369,7 @@ def hooks_differ(before: dict, after: dict) -> list[str]:
             return True
         if not (old and new and old[0] == new[0] == "link") or moved(old, new):
             return False
-        if len(old) == 2:
-            return True
-        # Your own link to a file that is no hook: the file may change.
-        return not any(can_run(v) or unsure(v) for v in (old, new))
+        return len(old) == 2
 
     return sorted(p for p in {*before, *after} if not same(p))
 
@@ -415,7 +417,10 @@ def disarm(
     for path in changed:
         if path == roots[0] or any(under(path, q) for q in laid):
             continue
-        if moved(before.get(path), after.get(path)):
+        old, new = before.get(path), after.get(path)
+        if rerouted(old, new):
+            laid.append(path)
+        elif moved(old, new):
             laid.append(path)
             step(path, lambda path=path: os.unlink(path))
     after, now = differ()
@@ -423,7 +428,12 @@ def disarm(
         state = after.get(path)
         if path == roots[0] or not state or not can_run(state):
             continue
-        if not any(under(path, q) for q in laid):
+        if any(under(path, q) for q in laid):
+            continue
+        if path not in before and os.lstat(path).st_nlink > 1:
+            # A hard link: the mode is also that of a file of yours.
+            step(path, lambda path=path: os.unlink(path))
+        else:
             mode = stat.S_IMODE(state[3] if state[0] == "link" else state[0])
             step(path, lambda path=path, mode=mode: os.chmod(path, mode & ~0o111))
     return changed, acted, why
@@ -433,9 +443,19 @@ def active_hooks(before: dict, roots: list[str], why: dict) -> dict:
     """The one check that no hook Codex left can run, now or once its folder
     is opened: each path that is still active or cannot be checked, and why.
     Harmless: a path that is gone, a folder that could be listed (what is in
-    it is judged by itself), a file without execute bits, and a link from
-    before that leads to one of these."""
+    it is judged by itself), a file without execute bits that no hook of yours
+    beside it could read in, and a link from before that leads to one of
+    these."""
     after = snapshot(roots)
+    folders = [
+        *roots[1:],
+        *([os.path.join(os.path.dirname(roots[0]), ".githooks")] if roots else []),
+    ]
+    live = [
+        r
+        for r in folders
+        if any(can_run(after.get(os.path.join(r, n), ("",))) for n in HOOK_NAMES)
+    ]
     left: dict = {}
     laid: list[str] = []
     for path in hooks_differ(before, after):
@@ -443,11 +463,18 @@ def active_hooks(before: dict, roots: list[str], why: dict) -> dict:
         if path == roots[0]:
             active = not old or not new or old[1:] != new[1:]
         else:
-            active = bool(new) and (moved(old, new) or can_run(new))
-        behind = any(under(path, q) and moved(before.get(q), after[q]) for q in laid)
+            active = bool(new) and (
+                moved(old, new) or rerouted(old, new) or can_run(new)
+            )
+            helper = bool(new) and (new[0] == "link" or isinstance(new[0], int))
+            if helper and not active and os.path.basename(path) not in HOOK_NAMES:
+                active = any(under(path, r) for r in live)
+                if active:
+                    why = {**why, path: "a hook beside it can run it"}
+        behind = any(under(path, q) for q in laid)
         if active and not behind:
             left[path] = why.get(path, "")
-            if new and new[0] == "link":
+            if moved(old, new) or rerouted(old, new):
                 laid.append(path)
     for path, state in after.items():
         if unsure(state):
@@ -486,14 +513,16 @@ def on_disk(path: str, pin: dict):
         return ["unreadable"]
 
 
+STEERING = frozenset((".githooks", ".husky", ".claude", ".codex", ".agents"))
+
+
 def steering(path: str) -> bool:
-    """A file Claude Code or Codex reads as settings or instructions."""
+    """A git hook, or a file Claude Code or Codex reads as settings or
+    instructions."""
     parts = path.rstrip("/").split("/")
     return (
-        ".githooks" in parts
-        or ".claude" in parts
-        or ".codex" in parts
-        or parts[-1] in (".mcp.json", "AGENTS.md")
+        not STEERING.isdisjoint(parts)
+        or parts[-1] in (".mcp.json", "AGENTS.md", "AGENTS.override.md")
         or fnmatch.fnmatchcase(parts[-1], "CLAUDE*.md")
     )
 
@@ -564,7 +593,8 @@ def all_ignored(wt: str, pin: dict) -> list[str]:
 
 def ignored(wt: str, pin: dict) -> list[str]:
     """The git-ignored files that steer an agent: git status never shows them."""
-    return [p for p in all_ignored(wt, pin) if steering(p)]
+    links = linked_settings(wt, pin)
+    return [p for p in all_ignored(wt, pin) if steering(p) or is_behind(p, links)]
 
 
 def ignored_state(wt: str, pin: dict) -> dict:
@@ -590,24 +620,30 @@ KNOWN = {
 def unlisted(pin: dict, known=()) -> list[str]:
     """The folders git could not list, but for the warnings in known."""
     found = (
-        re.search(r"could not open directory '(.+?)/?': ", line)
+        re.search(r"could not open directory '(.+?)/?': [^:]*$", line, re.S)
         for line in sorted(pin.get("incomplete", set()).difference(known))
     )
     return [m[1] for m in found if m]
 
 
-def linked_settings(wt: str) -> set[str]:
-    """The files in the worktree that a settings path leads to through a link:
-    with .claude a link to conf/, conf/settings.json is what is read."""
+def linked_settings(wt: str, pin: dict) -> set[str]:
+    """Where in the worktree a settings path leads through a link: with
+    .claude a link to conf/, what is read is in conf/."""
     real = os.path.realpath(wt)
+    listed_ = git(wt, "ls-files", "-s", "-z", pin=pin).stdout.split("\0")
+    links = [e.partition("\t")[2] for e in listed_ if e.startswith("120000 ")]
     found = set()
-    for folder in (".claude", ".codex", ""):
-        for name in KNOWN.get(folder, (".mcp.json",)):
-            path = os.path.join(folder, name)
-            leads = os.path.realpath(os.path.join(wt, path))
-            if under(leads, real) and os.path.relpath(leads, real) != path:
+    for path in [*links, *os.listdir(wt)]:
+        full = os.path.join(wt, path)
+        if steering(path) and os.path.islink(full):
+            leads = os.path.realpath(full)
+            if under(leads, real) and leads != real:
                 found.add(os.path.relpath(leads, real))
     return found
+
+
+def is_behind(path: str, links: set[str]) -> bool:
+    return any(under(path.rstrip("/"), t) for t in links)
 
 
 def dirty(wt: str, pin: dict) -> dict:
@@ -640,11 +676,12 @@ def dirty(wt: str, pin: dict) -> dict:
                 paths.append(rel)
             if rel in paths:
                 pin.setdefault("direct", set()).add(rel)
-    for rel in linked_settings(wt).difference(paths):  # git may ignore them
-        if os.path.lexists(os.path.join(wt, rel)) and not git_out(
-            wt, "ls-files", "--", rel, pin=pin
-        ):
-            paths.append(rel)
+    # git status says nothing of a file marked skip-worktree (S) or
+    # assume-unchanged (a small letter).
+    marked = git(wt, "ls-files", "-v", "-z", pin=pin).stdout.split("\0")
+    paths += [
+        e[2:] for e in marked if (e[:1] == "S" or e[:1].islower()) and steering(e[2:])
+    ]
     return {p: on_disk(os.path.join(wt, p), pin) for p in dict.fromkeys(paths)}
 
 

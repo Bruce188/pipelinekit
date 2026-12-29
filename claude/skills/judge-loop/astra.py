@@ -306,6 +306,20 @@ def secure(
     return "; also: ".join(refusals[:1] + more_too), rest, lines, kept
 
 
+def closed(wt: str) -> str:
+    """The refusal when nothing in the worktree can be checked, as Codex
+    closed its top folder; the marker stays."""
+    if os.access(wt, os.R_OK | os.X_OK):
+        return ""
+    kitlog("the worktree cannot be opened after a run", RULE_HOOK)
+    return (
+        f"{REFUSED}cannot open the worktree {wt} after a run, so take its git "
+        "hooks and settings as still active and the run's work as uncommitted; "
+        "nothing committed; open the folder (chmod u+rwx), then run status "
+        f"[{RULE_HOOK}]"
+    )
+
+
 def leftover(start: str) -> str | None:
     """A run in this worktree that was killed before its checks, or whose
     checks left something active: check it against what it saw before Codex
@@ -316,6 +330,9 @@ def leftover(start: str) -> str | None:
     it out)."""
     refused = None
     for path, m in markers(start):
+        if line := closed(m["worktree"]):
+            refused = refused or line
+            continue
         pin: dict = {}
         line, rest, lines, _ = secure(path, m, "a stopped run", pin)
         if pin.get("incomplete"):
@@ -579,6 +596,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     if used_up:
         limit = record_limit(limits, reset)
     emit(f"astra tokens: in {tokens['in']}, out {tokens['out']}")
+    if line := closed(wt):
+        emit(line)
+        return 5
     msg = os.path.join(wt, ".astra", "commit-msg")
     if (
         not os.path.islink(os.path.dirname(msg))
@@ -795,6 +815,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     where = getattr(a, "worktree", None) or getattr(a, "dir", None)
     if where and not (os.path.isdir(where) and os.access(where, os.X_OK)):
+        for _, m in markers(where):
+            if line := closed(m["worktree"]):
+                emit(line)
+                return 5
         emit(f"astra: no such folder, or it cannot be opened: {where}")
         return 2
     # Before any git, bwrap or codex runs: nothing Codex planted on PATH.
