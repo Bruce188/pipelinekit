@@ -281,7 +281,7 @@ def same_program(shown, actual, hidden):
         return shown.startswith(b"#!") == actual.startswith(b"#!") and normalized(
             shown, hidden
         ) == normalized(actual, hidden)
-    except (SyntaxError, ValueError, UnicodeError):
+    except (SyntaxError, ValueError, UnicodeError, RecursionError, MemoryError):
         return False
 
 
@@ -293,22 +293,20 @@ def mark_moved(files, blobs):
         for side, (path, blob) in enumerate(pair):
             try:
                 source = Source(path, blob, hunks, side)
-            except (SyntaxError, ValueError, UnicodeError):
+            except (SyntaxError, ValueError, UnicodeError, RecursionError, MemoryError):
                 continue
             sources[i, side] = source
             for name, lo, hi, signature in source.defs:
-                key = name, b"".join(source.lines[lo : hi + 1])
+                key = i, name, b"".join(source.lines[lo : hi + 1])
                 groups[key][side].append(((i, lo, hi), signature))
 
     moves = []
     hidden = defaultdict(set)
-    for (name, _), (left, right) in groups.items():
+    for (_, name, _), (left, right) in groups.items():
         if len(left) != 1 or len(right) != 1:
             continue
         (old, a_signature), (new, b_signature) = left[0], right[0]
         if a_signature is None or a_signature != b_signature:
-            continue
-        if old[0] != new[0]:
             continue
         move = old, new
         spans = [

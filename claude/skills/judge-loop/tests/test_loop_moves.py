@@ -168,6 +168,8 @@ def execute(source):
     def snapshot(scope):
         values = {}
         for name, value in scope.items():
+            if scope is not ns and name in ("__firstlineno__", "__static_attributes__"):
+                continue
             if isinstance(value, types.FunctionType):
                 values[name] = (
                     type(value),
@@ -291,6 +293,35 @@ def test_misleading_patch_stays_whole(tmp_path, old, new):
     text, kept, total = unmoved(tmp_path, old, new)
     assert kept == total > 0
     assert "Moved unchanged" not in text
+
+
+@pytest.mark.parametrize("fn", [SHORT, "def load():\n" + "    pass\n" * 13])
+@pytest.mark.parametrize("both", [True, False])
+def test_identical_definitions_match_per_file(tmp_path, fn, both):
+    anchor = MORE * 4
+    old = {"a.py": fn + anchor, "b.py": "# b\n" + fn + anchor}
+    new = {
+        "a.py": anchor + fn,
+        "b.py": "# b\n" + (anchor + fn if both else fn + anchor + "q = 7\n"),
+    }
+    text, kept, _ = unmoved(tmp_path, old, new)
+    n = fn.count("\n")
+    assert f"a.py:1-{n} -> a.py:21-{20 + n}" in text
+    if both:
+        assert f"b.py:2-{1 + n} -> b.py:22-{21 + n}" in text
+    assert text.count("Moved unchanged") == 1 + both
+    assert kept == (0 if both else 1)
+    assert changed(text) == ([] if both else ["+q = 7"])
+
+
+@pytest.mark.parametrize("bad", ["x =", "x = " + "+".join(["1"] * 3000)])
+def test_parse_failure_is_local(tmp_path, bad):
+    old = {"a.py": SHORT + MORE, "b.py": SAVE + MORE}
+    new = {"a.py": MORE + SHORT, "b.py": MORE + SAVE + bad + "\n"}
+    text, kept, total = unmoved(tmp_path, old, new)
+    assert (kept, total) == (3, 5)
+    assert "a.py:1-1 -> a.py:6-6" in text
+    assert changed(text) == ["-" + SAVE.strip(), "+" + SAVE.strip(), "+" + bad]
 
 
 def test_rejected_moves_are_local(tmp_path):
