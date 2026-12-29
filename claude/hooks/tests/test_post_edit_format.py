@@ -250,3 +250,13 @@ def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
     out, err = hook.stdout.read(), hook.stderr.read()
     assert hook.returncode == 0 and out == b"" and err == b""
     assert gone(pid)
+
+
+def test_utf8_path_in_ascii_locale(tmp_path, root, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    fake_prettier(root)
+    src = source(root, "src/é.ts")
+    calls, out, err, _ = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"]
+    assert out == err == ""
