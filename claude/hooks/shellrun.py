@@ -38,6 +38,7 @@ from shellwords import (  # noqa: E402
     Filled,
     ParseError,
     Quoted,
+    closing,
     expand,
     fill,
     joined,
@@ -1066,26 +1067,32 @@ def repository_settings(sub: str, args: list[str]):
             yield value
 
 
-def functions(raw: str) -> list[str]:
-    """Names declared by either Bash function syntax."""
-    return re.findall(
-        r"(?<![\w.-])(?:function[ \t]+|(?=[\w.-]+[ \t]*\([ \t]*\)))([\w.-]+)", raw
-    )
+def functions(raw: str) -> dict[str, str]:
+    """Bodies of named functions in either Bash syntax."""
+    bodies = {}
+    for m in re.finditer(
+        r"(?<![\w.-])(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?"
+        r"|([\w.-]+)[ \t]*\([ \t]*\))[ \t\n]*([{(])",
+        raw,
+    ):
+        pair = "{}" if m[3] == "{" else "()"
+        bodies[m[1] or m[2]] = raw[m.end() : closing(raw, m.end(), pair)]
+    return bodies
 
 
-def config_call(argv: list[str], ctx: dict, cwd: str, gitrun: bool) -> bool:
-    """A function inherits its call's assignments. Its body is in the same
-    walk as its call. An alias instead supplies new commands at the call."""
+def config_call(argv: list[str], ctx: dict, cwd: str) -> bool:
+    """Follow calls that inherit a config assignment, stopping at cycles."""
     pending = [argv[0]]
     seen = set()
     while pending:
         name = pending.pop()
-        if gitrun and name in ctx.get("functions", ()):
-            return True
-        if name in seen or name not in ctx["aliases"]:
+        if name in seen:
             continue
         seen.add(name)
-        for pipe in pipelines(ctx["aliases"][name]):
+        body = ctx["aliases"].get(name, ctx.get("functions", {}).get(name))
+        if not body:
+            continue
+        for pipe in pipelines(body):
             for seg in pipe:
                 call = Command(expand(seg, cwd)).argv
                 if runs(call, {"git"}, cwd):

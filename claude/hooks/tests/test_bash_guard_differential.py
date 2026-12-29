@@ -319,6 +319,7 @@ CONFIG_CALLS = [
     for decl in (
         "f() { git commit -m x; }; ",
         "function g { git commit -m x; }; f() { g; }; ",
+        "shopt -s expand_aliases\nalias g='git commit -m x'\nf() { g; }; ",
         "shopt -s expand_aliases\nalias f='git commit -m x'\n",
     )
 ]
@@ -327,7 +328,8 @@ CONFIG_CALLS = [
 def test_config_calls(verdict):
     for line in CONFIG_CALLS:
         assert verdict(line) == "git.config-environment", line
-    assert verdict("f() { npm test; }; HOME=/tmp/h f") == "allow"
+    for suffix in ("", "; git status"):
+        assert verdict("f() { npm test; }; HOME=/tmp/h f" + suffix) == "allow"
 
 
 OVERRIDE_CALLS = [

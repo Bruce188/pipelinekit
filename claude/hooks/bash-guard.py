@@ -1132,13 +1132,13 @@ def check_shell_env(
             "git.config-hookspath",
         )
     keyword = keyword_mode(argv, keyword)
-    if not gitrun and name not in ctx["aliases"]:
-        return keyword
     why = ""
     config = [n for n in named if CONFIG_NAME.fullmatch(n)]
     changed = [n for n in setters if CONFIG_NAME.fullmatch(n)]
-    if config and (isgit or config_call(argv, ctx, cwd, gitrun)):
+    if config and ((isgit and gitrun) or (argv and config_call(argv, ctx, cwd))):
         why = f"{config[0]} is set for git"
+    elif not gitrun:
+        return keyword
     elif isgit and (cmd.cleared or any(CONFIG_NAME.fullmatch(n) for n in cmd.unset)):
         why = "HOME is cleared or unset for git"
     elif (
@@ -1185,7 +1185,7 @@ def walk(
         runs(Command(expand(s, cwd)).argv, {"git"}, cwd) for p in pipes for s in p
     )
     if "(" in raw or "function" in raw:
-        ctx.setdefault("functions", set()).update(functions(raw))
+        ctx.setdefault("functions", {}).update(functions(raw))
     keyword = False
     run_cwd = cwd
     for pipe in pipes:
