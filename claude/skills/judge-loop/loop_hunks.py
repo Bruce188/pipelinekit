@@ -49,7 +49,11 @@ def parse(patch):
             continue
         old_left = int(hit[2]) if hit[2] is not None else 1
         new_left = int(hit[4]) if hit[4] is not None else 1
-        hunk = Hunk(int(hit[1]), int(hit[3]), hit[5])
+        # An empty range names the preceding line. Track the next line
+        # internally so chunks converts back to patch coordinates only once.
+        old = int(hit[1]) + (old_left == 0)
+        new = int(hit[3]) + (new_left == 0)
+        hunk = Hunk(old, new, hit[5])
         while i < len(lines) and (old_left > 0 or new_left > 0):
             body = lines[i]
             tag = body[:1]

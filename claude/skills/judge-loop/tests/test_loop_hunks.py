@@ -533,3 +533,18 @@ def test_random_moves_keep_edits(tmp_path):
             new[f"new{f}.py"] = "\n".join(after) + "\n"
         patch, _, _ = unmoved(folder, old, new)
         assert set(expected) <= set(changed(patch)), trial
+
+
+@pytest.mark.parametrize("create", [True, False])
+def test_empty_side_header_applies(tmp_path, create):
+    files = {"one.txt": "one\n"}
+    old, new = ({}, files) if create else (files, {})
+    patch, _, _ = unmoved(tmp_path, old, new)
+    header = "@@ -0,0 +1,1 @@" if create else "@@ -1,1 +0,0 @@"
+    assert header in patch
+    subprocess.run(
+        ["git", "apply", "--check", "-p2"],
+        input=patch.encode(),
+        cwd=tmp_path / "old",
+        check=True,
+    )
