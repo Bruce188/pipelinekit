@@ -298,6 +298,12 @@ def read_config(
     if len(positional) < 2 or unset:
         return False, None
     key, value = positional[0].lower(), positional[1]
+    if key.startswith("alias.") and re.search(r"[$`]", key):
+        raise Block(
+            "a git alias named at run time cannot be checked",
+            "parse.unparsable",
+            step="write the name of the alias out literally.",
+        )
     if key.startswith(("include.", "includeif.")):
         raise Block(
             "a git include, or an alias read from a variable, cannot be checked",

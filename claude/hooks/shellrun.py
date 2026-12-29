@@ -1,7 +1,9 @@
 """Finds the command text that a command runs, for bash-guard.py: the text of
-`bash -c`, `eval`, `su -c`, `script -c`, `find -exec` and `parallel`, the code
-the line writes to the stdin of a shell, and what git runs itself for `git
-rebase --exec`, `git bisect run` and `git submodule foreach`.
+`bash -c`, `eval`, `trap`, `su -c`, `script -c`, `find -exec` and `parallel`,
+the code the line writes to the stdin of a shell, what an alias stands for,
+and what git runs itself for `git rebase --exec`, `git bisect run`, `git
+submodule foreach`, `git difftool --extcmd` and the variables in GIT_RUNS. It
+also reads the arguments of `git add` and `git update-index`.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -19,10 +21,14 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellwords import (  # noqa: E402
+    ADD_LONG,
     ADDED,
+    ASSIGN,
     BRACES,
     SHELLS,
     SU,
+    UI_LONG,
+    UI_MARK,
     Command,
     Filled,
     ParseError,
@@ -35,6 +41,7 @@ from shellwords import (  # noqa: E402
     rejoin,
     runtime,
     shown_by,
+    var_name,
 )
 
 SU_VALUE = "command session-command user group supp-group shell whitelist-environment"
@@ -240,8 +247,16 @@ def shell_code(argv: list[str], fed: str) -> str | None:
     return joined(["set -k", word], "\n") if word and keyword else word or None
 
 
+def trap_command(args: list[str]) -> str | None:
+    """The text trap runs on a signal, or None when it resets, ignores or
+    lists signals. One word alone, or a number first, names signals."""
+    if len(args) < 2 or args[0][:1] in ("", "-") or args[0].isdigit():
+        return None
+    return args[0]
+
+
 def inner_command(argv: list[str]) -> str | None:
-    """The command text that eval, su, script -c, find -exec, parallel or a
+    """The command text that eval, trap, su, script -c, find -exec, parallel or a
     shell runs, or None. What the line writes to its stdin goes with it."""
     fed = getattr(argv, "fed", "")
     text = command_text(argv, fed)
@@ -257,6 +272,8 @@ def command_text(argv: list[str], fed: str) -> str | None:
     args = argv[2:] if argv[1:2] == ["--"] else argv[1:]
     if name == "eval":
         return joined(args)
+    if name == "trap":
+        return trap_command(args)
     if name in ("source", "."):
         return code_file(args[0], fed) if args else None
     if name in SU or name == "script":  # without a command: a shell
@@ -318,11 +335,44 @@ def rebase_execs(args: list[str]) -> list[str]:
     return out
 
 
+def difftool_commands(args: list[str]) -> list[str]:
+    """The commands git difftool -x/--extcmd runs. An option difftool does not
+    know is one of git diff, with the rest of its word."""
+    out: list[str] = []
+    i = 0
+    while i < len(args) and args[i] != "--":
+        a = args[i]
+        i += 1
+        key, eq, val = a.partition("=")
+        if a[:2] == "--":
+            kind = next((k for k in ("extcmd", "tool") if k.startswith(key[2:])), "")
+            takes = bool(kind) and not eq
+        else:
+            m = re.match(r"-[dgy]*([xt])", a)
+            kind = {"x": "extcmd", "t": "tool"}[m[1]] if m else ""
+            val = a[m.end() :] if m else ""
+            takes = bool(kind) and not val
+        if takes:
+            val, i = (args[i] if i < len(args) else ""), i + 1
+        if kind == "extcmd":
+            out.append(val)
+    return out
+
+
+# The environment variables whose value git runs as a command.
+GIT_RUNS = re.compile(
+    r"(GIT_|GIT_SEQUENCE_)?EDITOR|VISUAL|(GIT_)?PAGER|GIT_EXTERNAL_DIFF"
+    r"|GIT_SSH(_COMMAND)?|(GIT|SSH)_ASKPASS|GIT_PROXY_COMMAND"
+)
+
+
 def run_by_git(sub: str, args: list[str]) -> list[str]:
-    """The commands that git rebase --exec, git bisect run and git submodule
-    foreach run."""
+    """The commands that git rebase --exec, git bisect run, git submodule
+    foreach and git difftool --extcmd run."""
     if sub == "rebase":
         return rebase_execs(args)
+    if sub == "difftool":
+        return difftool_commands(args)
     if sub == "bisect":
         args = [a for k, a in enumerate(args) if (k, a) != (1, "--")]
         return [rejoin(args[1:])] if args[:1] == ["run"] else []
@@ -334,3 +384,104 @@ def run_by_git(sub: str, args: list[str]) -> list[str]:
         args = args[1:]
     # The first word is shell text; the others are its arguments.
     return [joined([args[0], rejoin(args[1:])])] if args else []
+
+
+SHELL_ARGS = "<arguments>"
+
+
+def with_args(text: str, argv: list[str]) -> list[list[list[str]]]:
+    """The pipelines of the alias text `text`, called as `argv`: its arguments
+    go behind the last command."""
+    pipes = pipelines(joined([text, shlex.quote(SHELL_ARGS)]))
+    for seg in (s for p in pipes for s in p if s[-1:] == [SHELL_ARGS]):
+        seg[-1:] = argv[1:]
+        seg.fed = seg.fed or getattr(argv, "fed", "")
+    return pipes
+
+
+def aliases_set(assigned: list[str], old: dict[str, str]) -> list[tuple[str, str]]:
+    """The (name, text) of each shell alias that an assignment to an element
+    of BASH_ALIASES sets; the name is "" when the line does not show it."""
+    out = []
+    for w in assigned:
+        if var_name(w) == "BASH_ALIASES":
+            end = ASSIGN.match(w).end()
+            name = w[:end].partition("[")[2].rpartition("]")[0].strip("'\"")
+            before = old.get(name, "") if w[end - 2] == "+" else ""
+            out.append((name, before + w[end:]))
+    return out
+
+
+def keyword_mode(argv: list[str], on: bool) -> bool:
+    """Whether `set -k` is on after `argv`, given whether it was before."""
+    if name_of(argv) == "set":
+        for k, a in enumerate(argv[1:], 2):
+            if len(a) > 1 and a[0] in "-+":
+                word = "o" in a and argv[k : k + 1] == ["keyword"]
+                on = a[0] == "-" if "k" in a or word else on
+    return on
+
+
+def add_words(args: list[str]) -> tuple[list[str], list[str]]:
+    """The options, by their full names, and the pathspecs of git add."""
+    flags: list[str] = []
+    specs: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            return flags, specs + args[i:]
+        if a.startswith("--"):
+            key, eq, _ = a.partition("=")
+            name = pick(key, ADD_LONG) or key[2:]
+            i += name in ("chmod", "pathspec-from-file") and not eq
+            flags.append(f"--{name}")
+        else:
+            (flags if a[:1] == "-" and len(a) > 1 else specs).append(a)
+    return flags, specs
+
+
+class IndexPaths:
+    """What the arguments of git update-index name: the paths to stage, those
+    of --cacheinfo (`named`, which are from the top), whether --add lets it
+    stage new files, and the option that reads paths from stdin, if any."""
+
+    def __init__(self, args: list[str]) -> None:
+        self.paths: list[str] = []
+        self.named: list[str] = []
+        self.add = marked = False
+        self.stdin = ""
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                self.paths += [] if marked else args[i + 1 :]
+                break
+            if a.startswith("--"):
+                key, eq, val = a.partition("=")
+                name = pick(key, UI_LONG)
+                if name in ("stdin", "index-info"):
+                    self.stdin = self.stdin or name
+                self.add = self.add or name == "add"
+                if name == "cacheinfo":
+                    if not eq:
+                        i += 1
+                        val = args[i] if i < len(args) else ""
+                    if "," in val:
+                        self.named.append(val.split(",", 2)[-1])
+                    else:  # MODE OBJECT PATH, or one word known at run time
+                        self.named.append(args[i + 2] if i + 2 < len(args) else val)
+                        i += 2
+                elif name in ("chmod", "index-version") and not eq:
+                    i += 1
+                elif name in UI_MARK:
+                    marked = True
+            elif (a[:1] != "-" or a == "-") and not marked:
+                self.paths.append(a)
+            i += 1
+
+    def unknown(self) -> str:
+        """The first path to stage that is known only at run time, or ""."""
+        paths = self.named + (self.paths if self.add else [])
+        return next((p for p in paths if runtime(p) >= 0 or re.search("[$`]", p)), "")

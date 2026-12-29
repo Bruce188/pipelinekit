@@ -30,7 +30,8 @@ MASKED = "();<>|&\n'\" \t\r#\\*?[{@!+,}.$"
 MASK = {c: chr(0xE000 + n) for n, c in enumerate(MASKED)}
 QUOTE = "\ue0ff"  # marks a quoted string, so that '' stays an (empty) word
 DYN = "\ue0fe"  # marks where the shell expands: $NAME, ${...}, $(...), `...`
-UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(QUOTE): None, ord(DYN): None}
+FD_VAR = "\ue0fd"  # marks the NAME of a {NAME}>file, which the shell sets
+UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(c): None for c in QUOTE + DYN}
 PRIVATE = re.compile("[\ue000-\ue0ff]")
 PUNCT = set("();<>|&\n")
 SEPS = set(";&|\n()")
@@ -60,7 +61,8 @@ DELIM = re.compile(r"<<(-?)[ \t]*((?:[^\s;&|()<>'\"\\]|\\.|'[^']*'|\"[^\"]*\")+)
 SEQ = re.compile(
     r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?|([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?"
 )
-DESCRIPTOR = re.compile(r"[0-9]+|\{\w+\}")  # before a redirection: 2>x, {fd}>x
+# What may stand before a redirection: 2>x, {fd}>x, {fd[1]}>x.
+DESCRIPTOR = re.compile(r"[0-9]+|\{(\w+)(?:\[[^]]*\])?\}")
 # The operators: a run of those that end a command, or one redirection.
 OPERATORS = re.compile(
     r"(?:&&|\|\||\|&|;;&|;;|;&|&(?!>)|[;|()\n])+|&>>?|<<<|<<|<>|[<>]&|>>|>\||[<>]"
@@ -111,9 +113,11 @@ class Filled(Expands):
 
 class Seg(list):
     """The words of one command. `fed` is the text the line writes to its
-    stdin: a here-document, a here-string, or what echo or printf pipes in."""
+    stdin: a here-document, a here-string, or what echo or printf pipes in.
+    `sets` names the variables that its {NAME}>file redirections set."""
 
     fed = ""
+    sets: tuple[str, ...] = ()
 
 
 def runtime(word: str) -> int:
@@ -291,12 +295,21 @@ def single(cmd: str, i: int, out: list[str]) -> int:
 
 def drop_descriptor(out: list[str]) -> None:
     """Take the file number (2>x) or variable ({fd}>x) glued to a redirection
-    off the end of `out`; a quoted or escaped one is a word of its own."""
+    off the end of `out`; a quoted or escaped one is a word of its own. The
+    variable is left behind as a marked word."""
     k = len(out)
     while k and out[k - 1][-1:] not in WORD_END:
         k -= 1
-    if DESCRIPTOR.fullmatch("".join(out[k:])):
-        out[k:] = [" "]
+    m = DESCRIPTOR.fullmatch("".join(out[k:]))
+    if m:
+        out[k:] = [f" {FD_VAR}{m[1]} " if m[1] else " "]
+
+
+def arithmetic(cmd: str, i: int) -> int:
+    """Where the )) that ends the (( at cmd[i] is, or 0 when the (( opens two
+    subshells."""
+    end = closing(cmd, i + 2)
+    return end if cmd.startswith("))", end) else 0
 
 
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
@@ -354,6 +367,11 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             subs.append(cmd[i + 1 : end])
             out.append(masked(cmd[i : end + 1]))
             i = end + 1
+        elif not dq and c == nxt == "(" and (end := arithmetic(cmd, i)):
+            # A command of its own, with one word: a << in it is no here-document.
+            subs += prepare(cmd[i + 2 : end], here=True)[1]
+            out.append(f"\n{masked('((')} {QUOTE}{masked(cmd[i + 2 : end])}\n")
+            i = end + 2
         elif not dq and cmd.startswith("<<", i):
             here_string = cmd.startswith("<<<", i)
             if not here_string:
@@ -437,6 +455,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
         for t in OPERATORS.findall(tok) if ops else [tok]:
             if ops and set(t) <= SEPS:
                 redirect = ""
+                if seg.sets and not seg:
+                    seg.append(":")  # {NAME}>file alone sets it as well
                 flow.end(seg, t)
                 if seg:
                     pipe.append(seg)
@@ -444,12 +464,12 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 if t.lstrip(")") not in ("|", "|&") and pipe:
                     out.append(pipe)
                     pipe = []
-                if t == "((":
-                    seg.append(t)  # an arithmetic command
             elif ops:  # a redirection: drop it and its target
                 redirect = t
                 if t == "<<":
                     seg.fed = fill(docs.pop(0), repl) if docs else ""
+            elif t[:1] == FD_VAR:
+                seg.sets += (t[1:],)
             elif redirect:
                 if redirect == "<<<":
                     seg.fed = fill(t.translate(UNMASK), repl)
@@ -460,6 +480,8 @@ def pipelines(cmd: str) -> list[list[list[str]]]:
                 for w in braces(t, budget):
                     if w:  # an unquoted word a brace list leaves empty is dropped
                         seg.append(fill(word_of(w), repl))
+    if seg.sets and not seg:
+        seg.append(":")
     flow.end(seg, "")
     if seg:
         pipe.append(seg)
@@ -545,6 +567,8 @@ WRAPPER_POSITIONAL = {"timeout": 1, "flock": 1, "chroot": 1, "taskset": 1, "chrt
 ASSIGN = re.compile(r"[A-Za-z_]\w*(\[[^]]*\])?\+?=")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"}
 KEYWORDS |= {"fi", "done", "esac"}
+OPENERS = {"{", "if", "while", "until", "for", "select", "case"}
+COMPOUND = OPENERS | {"[["}
 
 
 def pick(key: str, names: list[str] | tuple[str, ...]) -> str:
@@ -558,6 +582,15 @@ def pick(key: str, names: list[str] | tuple[str, ...]) -> str:
 
 def name_of(argv: list[str]) -> str:
     return os.path.basename(argv[0]) if argv else ""
+
+
+def as_git(argv: list[str]) -> list[str]:
+    """`argv`, with a program of git's exec path that has a rule here, such as
+    /usr/lib/git-core/git-push, written as `git push`."""
+    name = name_of(argv)
+    if name[:4] != "git-" or name[4:] not in GIT_RULED or isinstance(argv[0], Glob):
+        return argv
+    return argv if runtime(argv[0]) >= 0 else ["git", name[4:], *argv[1:]]
 
 
 class Command:
@@ -575,6 +608,7 @@ class Command:
         self.repl = ""  # xargs -I: the pattern of the word it replaces
         self.added = 2  # how many words xargs adds: one (-n 1), or two for more
         self.shell = False  # sudo -s or -i: a shell runs what follows
+        self.sets = getattr(seg, "sets", ())  # by coproc NAME or {NAME}>file
         words, i = list(seg), 0
         while i < len(words):
             w = words[i]
@@ -583,7 +617,10 @@ class Command:
             elif w == "function":
                 i += 2
             elif w == "coproc":
-                i += 2 if words[i + 2 : i + 3] == ["{"] else 1
+                group = words[i + 2 : i + 3]  # a NAME stands only before one
+                if not group or group[0] in COMPOUND:
+                    self.sets += tuple(words[i + 1 : i + 2])
+                i += 2 if group and group[0] in COMPOUND else 1
             elif ASSIGN.match(w):
                 self.prefix.append(w)
                 i += 1
@@ -592,7 +629,7 @@ class Command:
                 i = self.options(words, i + 1)
             else:
                 break
-        self.argv = Seg(words[i:] or ["sh"] * self.shell)
+        self.argv = Seg(as_git(words[i:]) or ["sh"] * self.shell)
         self.argv.fed = getattr(seg, "fed", "")
 
     def options(self, words: list[str], i: int) -> int:
@@ -628,7 +665,7 @@ class Command:
                 self.effect(name, key, val, words, i + 1)
             else:
                 for k, ch in enumerate(w[1:], 2):
-                    if name == "env" and ch == "i":
+                    if (name, ch) in (("env", "i"), ("exec", "c")):
                         self.cleared = True
                     self.direct = self.direct or (name, ch) == ("watch", "x")
                     self.shell = self.shell or (ch in "si" and name in ("sudo", "doas"))
@@ -744,7 +781,6 @@ def shown_by(text: str) -> str:
     return joined([written(p[-1]) for p in pipelines(text)], "\n")
 
 
-OPENERS = {"{", "if", "while", "until", "for", "select", "case"}
 CLOSERS = {"}", "fi", "done", "esac"}
 
 
@@ -806,7 +842,7 @@ def expand(seg: list[str], cwd: str) -> list[str]:
     """seg with each wildcard replaced by the file names it matches, sorted,
     as the shell does; a wildcard that matches nothing stays as it is."""
     out = Seg()
-    out.fed = getattr(seg, "fed", "")
+    out.fed, out.sets = getattr(seg, "fed", ""), getattr(seg, "sets", ())
     for w in seg:
         if not (isinstance(w, Glob) and WILD.search(w.raw)):
             out.append(w)
@@ -842,6 +878,10 @@ SETTERS = {
     "readarray": "dnOsuCc",
 }
 
+# Builtins that set the variable one option names: that option, then the others
+# that take a value.
+NAME_OPTION = {"printf": "v", "wait": "p", "compgen": "VAGWPSFCXo"}
+
 
 def var_name(word: str) -> str:
     """The variable an assignment such as NAME=v, NAME+=v or NAME[1]=v sets."""
@@ -852,19 +892,20 @@ def names_set(argv: list[str]) -> list[str]:
     """The variables a builtin such as export, read, for or printf -v sets.
     For declare -n, the variable a name refers to counts as well."""
     name, args = name_of(argv), argv[1:]
-    if name == "printf":
-        for k, a in enumerate(args):
-            if a == "-v":
-                return args[k + 1 : k + 2]
-            if a.startswith("-v"):
-                return [a[2:]]
-            if a == "--" or not a.startswith("-"):
-                break
-        return []
+    if name in NAME_OPTION:
+        names, takes = [], NAME_OPTION[name]
+        while args and args[0][:1] == "-" and args[0] != "--":
+            a, args = args[0], args[1:]
+            k = next((k for k, ch in enumerate(a) if ch in takes), 0)
+            if k and k == len(a) - 1:
+                a, args = a + "".join(args[:1]), args[1:]
+            if k and a[k] == takes[0]:
+                names.append(var_name(a[k + 1 :]))
+        return names
     if name in ("for", "select"):
         return args[:1]
     if name == "getopts":
-        return args[1:2]
+        return args[2:3] if args[:1] == ["--"] else args[1:2]
     if name not in SETTERS:
         return []
     takes, out, i = SETTERS[name], [], 0
@@ -892,14 +933,29 @@ def names_set(argv: list[str]) -> list[str]:
     return names
 
 
-_CONFIG = r"(?:HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*)"
-# An arithmetic assignment to one of those, as in (( HOME = 1 )) or let.
+# An arithmetic assignment, as in (( HOME = 1 )) or let.
 ARITH = re.compile(
-    rf"(?<![\w$]){_CONFIG}\s*(?:[-+*/%&|^]|<<|>>|\*\*)?=(?!=)"
-    rf"|(?:\+\+|--)\s*{_CONFIG}\b|(?<![\w$]){_CONFIG}\s*(?:\+\+|--)"
+    r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^]]*\])?\s*"
+    r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)"
 )
+COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
 # ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
-DEFAULT_SET = re.compile(rf"\$\{{{_CONFIG}:?=")
+DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
+
+
+def names_changed(words: list[str], cmd: Command) -> list[str]:
+    """Every variable a segment sets other than by an assignment in front: the
+    ones a builtin, `coproc NAME`, {NAME}>file, arithmetic or ${NAME:=...}
+    names. `words` is the whole segment, cmd.argv the command that runs."""
+    argv = cmd.argv
+    name = name_of(argv)
+    out = names_set(argv) + list(cmd.sets)
+    # [[ reads its words as arithmetic only next to one of COMPARES.
+    if name in ("((", "let") or (name == "[[" and COMPARES & set(argv)):
+        out += [m[1] or m[2] for w in argv[1:] for m in ARITH.finditer(w)]
+    return out + [
+        m[1] for w in words if runtime(w) >= 0 for m in DEFAULT_SET.finditer(w)
+    ]
 
 
 # ---------------------------------------------------------------- git
@@ -1269,6 +1325,11 @@ RUNTIME_VALUES = {
     "revert": ("mX", "mainline strategy strategy-option cleanup"),
     "push": ("o", "push-option receive-pack exec recurse-submodules"),
 }
+
+
+# The git commands with a rule, for as_git().
+GIT_RULED = {"add", "bisect", "commit-tree", "config", "difftool", "fast-import"}
+GIT_RULED |= {"remote", "stage", "submodule", "update-index", *RUNTIME_VALUES}
 
 
 def value_letter(word: str, short: str) -> int:

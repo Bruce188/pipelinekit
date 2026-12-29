@@ -702,10 +702,11 @@ done
 # homes its rules are the kit's own, and the helper commands its text gives,
 # filled in the way Claude Code fills them in, run the installed helpers from a
 # project's root. Without the markdown package render.py stops with the
-# install hint, which still shows it ran from that home.
+# install hint, which still shows it ran from that home. With the package it
+# renders guide.md over guide.html, so both hold a part the richness check wants.
 DW="$T/dw-project"
 mkdir -p "$DW/docs-source" "$DW/documentation"
-printf '# Guide\n\nA page.\n\n## One\n\nText.\n' >"$DW/docs-source/guide.md"
+printf '# Guide\n\nA page.\n\n## One\n\n<details><summary>More</summary>Text.</details>\n' >"$DW/docs-source/guide.md"
 cp "$REPO_ROOT/documentation/index.html" "$DW/documentation/guide.html"
 # shellcheck disable=SC2016 # the rules name ${CLAUDE_SKILL_DIR} literally
 dw_rules='allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python3 "${CLAUDE_SKILL_DIR}/render.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/verify_toc.py" *), Bash(python3 "${CLAUDE_SKILL_DIR}/richness_check.py" *)'
