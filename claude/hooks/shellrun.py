@@ -25,6 +25,10 @@ from shellwords import (  # noqa: E402
     ADDED,
     ASSIGN,
     BRACES,
+    CONFIG_LONG,
+    CONFIG_MODES,
+    CONFIG_SHORT,
+    CONFIG_VALUE,
     NAME_OPTION,
     SETTERS,
     SHELLS,
@@ -681,3 +685,45 @@ def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
                 seen.add(ref)
                 expressions.append(ctx["vars"][ref])
     return out
+
+
+def config_args(args: list[str]) -> tuple[str, set[str], list[str]]:
+    mode = args[0] if args and args[0] in CONFIG_MODES else ""
+    opts: set[str] = {mode} if mode else set()
+    positional: list[str] = []
+    i = 1 if mode else 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            positional += args[i + 1 :]
+            break
+        if a.startswith("--"):
+            key, eq, _ = a.partition("=")
+            name = pick(key, CONFIG_LONG) or key[2:]
+            opts.add(name)
+            if name in CONFIG_VALUE and not eq:
+                i += 1
+        elif a.startswith("-") and len(a) > 1:
+            for j, ch in enumerate(a[1:]):
+                opts.add(CONFIG_SHORT.get(ch, ch))
+                if ch == "f":
+                    if j == len(a) - 2:
+                        i += 1
+                    break
+        else:
+            positional.append(a)
+        i += 1
+    return mode, opts, positional
+
+
+# Git settings whose values are commands, including per-driver helpers.
+CONFIG_COMMAND = re.compile(
+    r"pager\..+|.+\.(?:editor|pager|askpass|.*command|gitproxy|fsmonitor|helper|"
+    r"external|textconv|driver|cmd|program|difffilter|recentobjectshook|"
+    r"uploadpack|receivepack|packobjectshook|update|process|clean|smudge)|"
+    r"(?:browser|difftool|mergetool|man)\..+\.path"
+)
+PUSH_SETTING = re.compile(
+    r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
+    r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
+)

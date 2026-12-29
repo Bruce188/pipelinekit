@@ -77,10 +77,13 @@ from collections.abc import Iterator
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from shellrun import (  # noqa: E402
+    CONFIG_COMMAND,
     GIT_RUNS,
+    PUSH_SETTING,
     IndexPaths,
     add_words,
     aliases_set,
+    config_args,
     inner_command,
     keyword_mode,
     names_changed,
@@ -94,11 +97,7 @@ from shellwords import (  # noqa: E402
     COMMIT_LONG,
     COMMIT_VALUE,
     COMMIT_WITH_ARG,
-    CONFIG_LONG,
-    CONFIG_MODES,
     CONFIG_READS,
-    CONFIG_SHORT,
-    CONFIG_VALUE,
     CONFIG_WRITES,
     GIT_COMMON,
     PUSH_LONG,
@@ -439,7 +438,11 @@ def check_setting(
         raise Block(
             "git -c core.hooksPath=... bypasses the git hooks", "git.hookspath-option"
         )
-    key, _, value = setting.partition("=")
+    key, _, value = (
+        setting.rpartition("=")
+        if how == "--config-env" and "=" in setting
+        else setting.partition("=")
+    )
     if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
         raise Block(
             "a git config setting named at run time cannot be checked",
@@ -457,10 +460,12 @@ def check_setting(
         )
     if by_name:
         value = ctx["vars"].get(value, os.environ.get(value, ""))
-    if key.startswith("alias."):
+    if PUSH_SETTING.fullmatch(key):
+        ctx.setdefault("push_settings", []).append((key, value))
+    elif key.startswith("alias."):
         defs[key[6:]] = value
         check_alias_def(value, cwd, ctx)
-    else:
+    elif CONFIG_COMMAND.fullmatch(key):
         check_value(value, cwd, ctx)
 
 
@@ -532,6 +537,7 @@ def check_alias(
 def check_git(
     argv: list[str], cwd: str, ctx: dict, defs: dict[str, str] | None = None
 ) -> None:
+    ctx = dict(ctx, push_settings=list(ctx.get("push_settings", ())))
     defs = dict(ctx["defs"]) if defs is None else defs
     sub, args, gcwd = split_git(argv, cwd, ctx, defs)
     if skips_hooks(args):
@@ -570,6 +576,18 @@ def check_subcommand(
     elif sub == "remote" and args and args[0] in ("add", "set-url"):
         raise Block(f"git remote {args[0]} is not allowed", "git.remote-change")
     elif sub == "push":
+        settings = ctx.get("push_settings", [])
+        for key, value in settings:
+            if key.endswith(".push"):
+                check_push(["origin", "--", value], gcwd)
+        if settings:
+            many = any(
+                k.endswith(".mirror") or (k == "push.default" and v == "matching")
+                for k, v in settings
+            )
+            if many:
+                raise Block("git config may push multiple branches", "git.push-all")
+            raise Block("git config overrides the push destination", "git.push-remote")
         check_push(args, gcwd)
     elif sub in ("add", "stage"):
         check_add(args, gcwd, ctx)
@@ -779,31 +797,7 @@ def check_update_index(args: list[str], cwd: str, ctx: dict) -> None:
 
 
 def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
-    mode = args[0] if args and args[0] in CONFIG_MODES else ""
-    opts: set[str] = {mode} if mode else set()
-    positional: list[str] = []
-    i = 1 if mode else 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            positional += args[i + 1 :]
-            break
-        if a.startswith("--"):
-            key, eq, _ = a.partition("=")
-            name = pick(key, CONFIG_LONG) or key[2:]
-            opts.add(name)
-            if name in CONFIG_VALUE and not eq:
-                i += 1
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:]):
-                opts.add(CONFIG_SHORT.get(ch, ch))
-                if ch == "f":
-                    if j == len(a) - 2:
-                        i += 1
-                    break
-        else:
-            positional.append(a)
-        i += 1
+    mode, opts, positional = config_args(args)
     if opts & CONFIG_READS:
         return
     if "edit" in opts:
@@ -850,7 +844,7 @@ def check_git_config(args: list[str], cwd: str, ctx: dict) -> None:
         )
     if key.startswith("alias."):
         check_alias_def(value, cwd, ctx)
-    else:
+    elif CONFIG_COMMAND.fullmatch(key):
         check_value(value, cwd, ctx)
 
 

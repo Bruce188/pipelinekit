@@ -473,3 +473,51 @@ def test_override_in_input(env, body):
             verdict(env, f"{body}\n{reader}; git push origin feat")
             == "git.override-variable"
         )
+
+
+@pytest.mark.parametrize(
+    "key,value,want",
+    [
+        ("remote.origin.push", "HEAD:main", PROTECTED),
+        ("remote.team.one.PUSH", "+HEAD:refs/heads/master", PROTECTED),
+        ("remote.origin.push", ":main", PROTECTED),
+        ("remote.origin.push", "refs/heads/*:refs/heads/*", "git.push-all"),
+        ("remote.origin.push", "HEAD:feat", "git.push-remote"),
+        ("remote.origin.url", "elsewhere", "git.push-remote"),
+        ("remote.origin.pushurl", "elsewhere", "git.push-remote"),
+        ("remote.origin.mirror", "true", "git.push-all"),
+        ("url.ssh://host/.insteadOf", "origin", "git.push-remote"),
+        ("url.elsewhere.pushInsteadOf", "origin", "git.push-remote"),
+        ("branch.topic.pushRemote", "upstream", "git.push-remote"),
+        ("remote.pushDefault", "elsewhere", "git.push-remote"),
+        ("push.default", "matching", "git.push-all"),
+    ],
+)
+def test_configured_push(env, key, value, want):
+    for option in (
+        f"-c '{key}={value}'",
+        f"--config-env={key}=V",
+        f"--config-env {key}=V",
+    ):
+        assert verdict(env, f"V='{value}' git {option} push origin") == want
+    assert verdict(env, f"git -c '{key}={value}' status") == "allow"
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        (
+            "git config --add remote.origin.fetch "
+            "'+refs/pull/*/head:refs/remotes/origin/pr/*'",
+            "allow",
+        ),
+        ("git config core.excludesFile '*.x'", "allow"),
+        ('git config user.name "$NAME"', "allow"),
+        ("git config set user.name 'git push origin main'", "allow"),
+        ("git config core.editor 'git push origin main'", PROTECTED),
+        ("git -c remote.origin.push=HEAD:main -c alias.p=push p origin", PROTECTED),
+        ("git --config-env=remote.origin.push=UNKNOWN push origin", "git.push-remote"),
+    ],
+)
+def test_config_data_and_commands(env, line, want):
+    assert verdict(env, line) == want
