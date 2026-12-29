@@ -12,7 +12,7 @@ Each one found is a dict:
   parts    {name: characters} of what was put back before that call
   tool_note  coverage of tool definitions when fields are missing
 
-A transcript can reach hundreds of MB, so it is read from the end in chunks,
+A transcript can reach hundreds of MB, so it is read once in chunks,
 and no line over LINE_CAP is taken in. `end` is a time.monotonic() value. The
 row shapes differ by Claude Code version: a field that is missing or unknown is
 left out. No session text is returned. Used by
@@ -21,18 +21,19 @@ fresh-session.py and by the kit skill's check_context.py. Stdlib only.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
+import re
 import time
+from collections import deque
 from datetime import datetime
-from itertools import islice
 
 MAX_TRANSCRIPT = 1024 * 1024 * 1024  # a longer transcript is not scanned
 LINE_CAP = 4 * 1024 * 1024  # a longer transcript line is skipped
-CHUNK = 1024 * 1024  # bytes read at a time on the way back
+CHUNK = 1024 * 1024  # bytes read at a time
 SCHEMA_KEYS = ("schema", "input_schema", "inputSchema")
-MARKER = b'"compact'  # compact_boundary or compactMetadata if subtype is lost
+# Match even a truncated key or subtype, but ignore escaped quotes in prose.
+MARKER = re.compile(rb'"compact(?<!\\"compact)')
 # What an attachment row puts back: its type, the part it counts for, the field.
 PARTS = {
     "invoked_skills": ("skills", "skills"),
@@ -111,41 +112,6 @@ def in_time(end):
         raise TimeoutError
 
 
-def lines(fh, end, *, binary=False):
-    """Numbered lines up to LINE_CAP, as bytes if binary, otherwise text.
-    Longer lines leave gaps in the numbering. Raises TimeoutError past end."""
-    n = 0
-    while True:
-        in_time(end)
-        raw = fh.readline(LINE_CAP)
-        if not raw:
-            return
-        if len(raw) == LINE_CAP and not raw.endswith(b"\n"):
-            while raw and not raw.endswith(b"\n"):  # the rest of a long line
-                in_time(end)
-                raw = fh.readline(LINE_CAP)
-            n += 1
-            continue
-        yield n, raw if binary else raw.decode("utf-8", "replace")
-        n += 1
-
-
-def find_back(fh, needle, stop, end, low=0):
-    """Where needle last starts in the bytes from low up to stop, or -1."""
-    high = stop
-    while high > low:
-        in_time(end)
-        start = max(high - CHUNK, low)
-        fh.seek(start)
-        # Some bytes more, for a needle that crosses the edge of the chunk.
-        data = fh.read(min(high + len(needle) - 1, stop) - start)
-        at = data.rfind(needle)
-        if at >= 0:
-            return start + at
-        high = start
-    return -1
-
-
 class DamagedBoundary(Exception):
     """The next older compaction cannot safely stand in for this one."""
 
@@ -161,26 +127,6 @@ def readable(entry):
 
 def is_boundary(entry):
     return entry.get("subtype") == "compact_boundary" or "compactMetadata" in entry
-
-
-def boundaries(fh, size, end):
-    """(offset, entry) of each compaction row, the last one first."""
-    stop = size
-    while (hit := find_back(fh, MARKER, stop, end)) >= 0:
-        low = max(hit - LINE_CAP, 0)
-        start = find_back(fh, b"\n", hit, end, low) + 1
-        if start == 0 and low > 0:  # inside a line over the cap
-            raise DamagedBoundary
-        fh.seek(start)
-        raw = fh.readline(LINE_CAP)
-        entry = decode_entry(raw)
-        if not readable(entry) or (len(raw) == LINE_CAP and not raw.endswith(b"\n")):
-            raise DamagedBoundary
-        if not entry.get("isSidechain") and is_boundary(entry):
-            if entry["type"] != "system":
-                raise DamagedBoundary
-            yield start, entry
-        stop = start
 
 
 def characters(value, field="content"):
@@ -298,91 +244,171 @@ def put_back(entry, tools):
     return part, characters(value)
 
 
-def restart_after(fh, offset, end):
-    """(tokens of the first call after the compaction row at offset, parts
-    put back before it, tool coverage note). Zero tokens means unknown."""
-    fh.seek(offset)
-    parts, tools = {}, {}
-    # A gap can hide the first call and any part. A malformed field affects
-    # only its own total. Missing tool fields have explicit coverage labels.
-    incomplete_tools = False
-    ancestors = set()
-    for expected, (n, line) in enumerate(lines(fh, end, binary=True)):
-        entry = decode_entry(line)
-        if n != expected or not readable(entry):
-            return 0, {}, ""
-        if entry.get("isSidechain"):
-            continue
-        if n and is_boundary(entry):
-            return 0, {}, ""
-        # Older transcripts omit links. A recorded parent must be reachable
-        # since the boundary, even when the gap precedes a later user turn.
-        parent = entry.get("parentUuid")
-        if (
-            n
-            and "parentUuid" in entry
-            and (not isinstance(parent, str) or parent not in ancestors)
-        ):
-            return 0, {}, ""
+class Restart:
+    """Track only the open interval from a boundary to its first main call."""
+
+    def __init__(self, offset, entry):
+        data = entry.get("compactMetadata")
+        pre = data.get("preTokens") if isinstance(data, dict) else None
+        self.result = {
+            "pre": pre if valid_count(pre) else 0,
+            "restart": 0,
+            "at": epoch(entry.get("timestamp")),
+            "offset": offset,
+            "parts": {},
+            "tool_note": "",
+        }
+        self.parts = {}
+        self.tools = {}
+        self.incomplete = False
+        self.ancestors = set()
+        self.link(entry)
+
+    def link(self, entry):
         uuid = entry.get("uuid")
         if isinstance(uuid, str) and uuid:
-            ancestors.add(uuid)
-        if n == 0:
-            continue
+            self.ancestors.add(uuid)
+
+    def more(self, entry):
+        """False closes this interval. Publish no parts across a gap."""
+        if not readable(entry):
+            return False
+        if entry.get("isSidechain"):
+            return True
+        if is_boundary(entry):
+            return False
+        parent = entry.get("parentUuid")
+        if "parentUuid" in entry and (
+            not isinstance(parent, str) or parent not in self.ancestors
+        ):
+            return False
+        self.link(entry)
         if entry["type"] == "assistant":
-            tokens = context_of(entry)
-            break
+            self.finish(context_of(entry))
+            return False
         if entry["type"] == "user" and any(
             block.get("type") == "tool_result" for block in blocks(entry)
         ):
-            return 0, {}, ""
-        part, count = put_back(entry, tools)
+            return False
+        part, count = put_back(entry, self.tools)
         if part == "tool definitions" and count is None:
-            incomplete_tools = True
+            self.incomplete = True
         elif count:
-            parts[part] = parts.get(part, 0) + count
-    else:
-        return 0, {}, ""
+            self.parts[part] = self.parts.get(part, 0) + count
+        return True
 
-    if not tools:
-        return tokens, parts, ""
-    parts["tool definitions"] = sum(
-        tool.get("text", 0) + tool.get("schema", 0) or len(name)
-        for name, tool in tools.items()
-    )
-    note = coverage(tools)
-    if incomplete_tools:
-        note = f"incomplete, {note}" if note else "incomplete"
-    return tokens, parts, note
+    def finish(self, tokens):
+        note = ""
+        if self.tools:
+            self.parts["tool definitions"] = sum(
+                tool.get("text", 0) + tool.get("schema", 0) or len(name)
+                for name, tool in self.tools.items()
+            )
+            note = coverage(self.tools)
+            if self.incomplete:
+                note = f"incomplete, {note}" if note else "incomplete"
+        self.result.update(restart=tokens, parts=self.parts, tool_note=note)
+
+
+def chunks(fh, remaining, tail, end):
+    """Row-aligned batches. The hook already has the tail in memory.
+    Represent an oversized row by one gap, preserving offsets and numbering.
+    """
+    offset = 0
+    partial = bytearray()
+    length = 0
+    marked = False
+    while remaining or tail:
+        in_time(end)
+        if remaining:
+            data = fh.read(min(CHUNK, remaining, LINE_CAP))
+            if not data:
+                raise OSError("transcript shortened")
+            remaining -= len(data)
+        else:
+            data, tail = tail, b""
+        if length:
+            cut = data.find(b"\n") + 1
+            piece = data[: cut or len(data)]
+            length += len(piece)
+            partial.extend(piece)
+            oversized = length > LINE_CAP or (length == LINE_CAP and not cut)
+            if oversized:
+                # Retain only enough overlap for a marker crossing the edge.
+                marked = marked or bool(MARKER.search(partial))
+                del partial[: -len(b'\\"compact')]
+            if not cut and (remaining or tail):
+                continue
+            if oversized:
+                # One unreadable row. A marker also invalidates older restarts.
+                yield offset, b'"compact\n' if marked else b"\n"
+            else:
+                yield offset, bytes(partial)
+            offset += length
+            partial.clear()
+            length, marked = 0, False
+            data = data[len(piece) :]
+        cut = data.rfind(b"\n") + 1
+        if cut:
+            yield offset, data[:cut]
+            offset += cut
+        partial.extend(data[cut:])
+        length = len(partial)
+    if length:
+        if length >= LINE_CAP:
+            yield offset, b'"compact\n' if MARKER.search(partial) else b"\n"
+        else:
+            yield offset, bytes(partial)
+
+
+def history(batches, want, end, visit=None):
+    """Share each batch with the prompt scan. A damaged marker invalidates
+    older results, but a later intact boundary can still start a new interval.
+    """
+    found = deque(maxlen=want)
+    active = None
+    damaged = False
+    for offset, data in batches:
+        if visit:
+            visit(data)
+        if active is None and not MARKER.search(data):
+            continue
+        for line in data.splitlines(keepends=True):
+            marker = MARKER.search(line)
+            if marker or active:
+                in_time(end)
+                valid = len(line) < LINE_CAP or (
+                    len(line) == LINE_CAP and line.endswith(b"\n")
+                )
+                entry = decode_entry(line) if valid else None
+                if active and not active.more(entry):
+                    active = None
+                if marker:
+                    if not readable(entry) or (
+                        not entry.get("isSidechain")
+                        and is_boundary(entry)
+                        and entry["type"] != "system"
+                    ):
+                        found.clear()
+                        damaged = True
+                    elif not entry.get("isSidechain") and is_boundary(entry):
+                        active = Restart(offset, entry)
+                        found.append(active.result)
+                        damaged = False
+            offset += len(line)
+    in_time(end)
+    if damaged:
+        raise DamagedBoundary
+    return list(found)
 
 
 def compactions(path, want, end):
-    """The last `want` compactions, oldest first. Out of time, those it got to;
-    none for a transcript over MAX_TRANSCRIPT."""
-    found = []
-    with contextlib.suppress(DamagedBoundary):
-        found.extend(islice(newest_first(path, end), want))
-    return found[::-1]
-
-
-def newest_first(path, end):
-    """Read until the caller has enough or time runs out."""
+    """The last want compactions, oldest first."""
     with open(path, "rb") as fh:
-        size = fh.seek(0, os.SEEK_END)
+        size = os.path.getsize(path)
         if size > MAX_TRANSCRIPT:
-            return
+            return []
         try:
-            for offset, entry in boundaries(fh, size, end):
-                restart, parts, note = restart_after(fh, offset, end)
-                data = entry.get("compactMetadata")
-                pre = data.get("preTokens") if isinstance(data, dict) else None
-                yield {
-                    "pre": pre if valid_count(pre) else 0,
-                    "restart": restart,
-                    "at": epoch(entry.get("timestamp")),
-                    "offset": offset,
-                    "parts": parts,
-                    "tool_note": note,
-                }
-        except TimeoutError:
-            pass
+            return history(chunks(fh, size, b"", end), want, end)
+        except (DamagedBoundary, TimeoutError):
+            return []

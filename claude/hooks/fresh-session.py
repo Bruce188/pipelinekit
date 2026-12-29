@@ -33,7 +33,6 @@ transcript.py, next to this file, reads the transcript.
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import re
@@ -43,7 +42,7 @@ import time
 sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
 try:
     import transcript
-    from transcript import blocks, context_of, epoch, lines, parse
+    from transcript import blocks, context_of, epoch, parse
 except ImportError:
     transcript = None  # main() records it; the turn ends as usual
 
@@ -62,7 +61,6 @@ STALE_HOURS = 6  # a background task with no notification after this is over
 KEEP_DAYS = 30  # state files older than this are removed
 LAUNCHED = ("Async agent launched", "Command running in background")
 LATER = " Ask Claude for a hand-off to move to a fresh session."
-SCAN_MARKER = re.compile(rb'"(?:user|queued_command|run_in_background)"')
 NOTIFIED = re.compile(r"<tool-use-id>([^<\s]{1,200})</tool-use-id>")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 MOVE = (
@@ -134,12 +132,9 @@ def hook_input():
     return data if isinstance(data, dict) else {}
 
 
-def last_call(path):
-    """(tokens the last call sent, entrypoint), read from the transcript's end."""
-    with open(path, "rb") as fh:
-        size = fh.seek(0, os.SEEK_END)
-        fh.seek(max(size - TAIL, 0))
-        lines = fh.read().splitlines()
+def last_call(tail, size):
+    """Last call and entrypoint in the bounded suffix already read."""
+    lines = tail.splitlines()
     if size > TAIL:
         lines = lines[1:]  # the first line is cut
     tokens, entrypoint = None, ""
@@ -194,51 +189,178 @@ def result_text(block):
     return content.lstrip()[:100] if isinstance(content, str) else ""
 
 
-def scan_lines(fh, end, seen):
-    """Skip blocks without possible prompts, launches or notifications.
-    Keep whole rows together and preserve line numbers for prompts without ids.
+def candidate(line, need_prompt, need_time):
+    """Check fields that could affect the result before decoding JSON."""
+    if '"run_in_background"' in line:
+        return True
+    if '"user"' not in line and '"queued_command"' not in line:
+        return False
+    if need_time and '"timestamp"' in line:
+        return True
+    if need_prompt and (
+        '"queued_command"' in line or ('"message"' in line and '"content"' in line)
+    ):
+        return True
+    # Escaped identifiers or message text can hide a task event.
+    if "\\" in line and "\\u" in line:
+        return True
+    return "tool" in line and (
+        "<tool-use-id>" in line
+        or '"is_error"' in line
+        or LAUNCHED[0] in line
+        or LAUNCHED[1] in line
+    )
+
+
+def event(line):
+    squeezed = line.replace(" ", "")
+    if (
+        '"run_in_background":true' in squeezed
+        or '"type":"user"' in squeezed
+        or '"queued_command"' in squeezed
+    ):
+        return parse(line)
+    return None
+
+
+class Session:
+    """Only the last prompt and timestamp in each batch can survive.
+    Keep task events in file order, including those before the first call.
     """
-    base = 0
-    while True:
-        transcript.in_time(end)
-        data = fh.read(transcript.CHUNK)
-        if not data:
+
+    def __init__(self):
+        self.first = self.at = None
+        self.last_prompt = ""
+        self.started, self.failed, self.done = {}, set(), set()
+        self.base = 0
+
+    def visit(self, data):
+        if self.first == 0:
             return
-        if not data.endswith(b"\n"):
-            data += fh.readline(transcript.LINE_CAP)
-            # If the last row exceeds the cap, lines skips its prefix. Discard
-            # the rest here so the next block still starts on a row boundary.
-            tail = data
-            while tail and not tail.endswith(b"\n"):
-                transcript.in_time(end)
-                tail = fh.readline(transcript.LINE_CAP)
-        if not seen["first"] or SCAN_MARKER.search(data):
-            for n, line in lines(io.BytesIO(data), end):
-                yield base + n, line
-        base += data.count(b"\n") + (not data.endswith(b"\n"))
+        # Test the same three event markers in bulk before allocating rows.
+        # A hit still needs the per-line filter, never a second file read.
+        if (
+            self.first
+            and b'"user"' not in data
+            and b'"queued_command"' not in data
+            and b'"run_in_background"' not in data
+        ):
+            self.base += data.count(b"\n") + (not data.endswith(b"\n"))
+            return
+        rows = data.decode("utf-8", "replace").split("\n")
+        if not rows[-1]:
+            rows.pop()
+        base = self.base
+        self.base += len(rows)
+        # Until the first main call, even a row without an event marker
+        # can supply the fallback timestamp or a background task.
+        first_call = -1
+        if self.first is None:
+            first_call = len(rows) - 1
+            for index, line in enumerate(rows):
+                if "assistant" not in line and "\\u" not in line:
+                    continue
+                entry = parse(line)
+                if entry and entry.get("type") == "assistant":
+                    first_call = index
+                    self.first = context_of(entry)
+                    if not self.first:
+                        return
+                    break
+
+        # A repeated row has the same task ids, status and launch time.
+        # Decode it once per batch, but replay every event in order.
+        decoded = {}
+        chosen = []
+        prompt = timestamp = False
+        for n in range(len(rows) - 1, -1, -1):
+            line = rows[n]
+            if n <= first_call:
+                if not (
+                    "tool" in line
+                    or "\\u" in line
+                    or (not timestamp and '"timestamp"' in line)
+                    or (not prompt and ('"user"' in line or '"queued_command"' in line))
+                ):
+                    continue
+                entry = parse(line)
+            else:
+                if not candidate(line, not prompt, not timestamp):
+                    continue
+                if line not in decoded:
+                    decoded[line] = event(line)
+                entry = decoded[line]
+            if entry is None:
+                continue
+            at = epoch(entry["timestamp"]) if "timestamp" in entry else None
+            if not timestamp and at:
+                self.at = at
+                timestamp = True
+            if not prompt and self.prompt(base + n, entry):
+                prompt = True
+            chosen.append((entry, at))
+        for entry, at in reversed(chosen):
+            self.tasks(entry, at)
+
+    def prompt(self, n, entry):
+        if queued_prompt(entry) or (
+            is_prompt(entry) and not entry.get("isCompactSummary")
+        ):
+            uuid = entry.get("uuid")
+            prompt = uuid if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid) else n
+            self.last_prompt = str(prompt)
+            return True
+        return False
+
+    def tasks(self, entry, at):
+        self.done.update(notified(entry))
+        for block in blocks(entry):
+            kind = block.get("type")
+            args = block.get("input")
+            if kind == "tool_use" and isinstance(args, dict):
+                if args.get("run_in_background") is True:
+                    tid = block.get("id")
+                    if isinstance(tid, str):
+                        self.started[tid] = at
+            elif kind == "tool_result":
+                tid = block.get("tool_use_id")
+                if not isinstance(tid, str):
+                    continue
+                if block.get("is_error") is True:
+                    self.failed.add(tid)
+                elif result_text(block).startswith(LAUNCHED):
+                    self.started.setdefault(tid, at)
+
+    def result(self, path):
+        since = time.time() - STALE_HOURS * 3600
+        unknown = self.at or os.path.getmtime(path)
+        running = {
+            tid
+            for tid, at in self.started.items()
+            if tid not in self.failed
+            and tid not in self.done
+            and (at or unknown) > since
+        }
+        return self.first, self.last_prompt, running
 
 
-def scan(path, end):
-    """(first call's tokens, id of the last prompt, background
-    tasks still running); None when the transcript is too long to scan in
-    time."""
-    if os.path.getsize(path) > transcript.MAX_TRANSCRIPT:
+def scan(path, end, *, tail=b"", visit=True, restarts=None):
+    """Collect prompts and active jobs alongside the latest two restarts."""
+    size = os.path.getsize(path)
+    if size > transcript.MAX_TRANSCRIPT or size < len(tail):
         return None
-    seen = {"first": None, "prompt": "", "at": None}
-    started, failed, done = {}, set(), set()
+    session = Session()
     with open(path, "rb") as fh:
         try:
-            read_lines(scan_lines(fh, end, seen), seen, started, failed, done)
+            batches = transcript.chunks(fh, size - len(tail), tail, end)
+            found = transcript.history(
+                batches, 2, end, session.visit if visit else None
+            )
+            if restarts is not None:
+                restarts.extend(found)
         except TimeoutError:
             return None
-    since = time.time() - STALE_HOURS * 3600
-    unknown = seen["at"] or os.path.getmtime(path)
-    running = {
-        tid
-        for tid, at in started.items()
-        if tid not in failed and tid not in done and (at or unknown) > since
-    }
-    return seen["first"], seen["prompt"], running
+    return session.result(path)
 
 
 def queued(entry):
@@ -266,51 +388,6 @@ def notified(entry):
 def queued_prompt(entry):
     text = queued(entry)
     return bool(text) and not text.lstrip().startswith("<task-notif")
-
-
-def read_lines(numbered, seen, started, failed, done):
-    """Fill seen (first, prompt, last timestamp), started (id:
-    launch time), failed and done."""
-    for n, line in numbered:
-        squeezed = line.replace(" ", "") if seen["first"] else ""
-        if seen["first"] and not (
-            '"run_in_background":true' in squeezed
-            or '"type":"user"' in squeezed
-            or '"queued_command"' in squeezed
-        ):
-            continue
-        entry = parse(line)
-        if entry is None:
-            continue
-        if seen["first"] is None and entry.get("type") == "assistant":
-            seen["first"] = context_of(entry)
-            if not seen["first"]:
-                return
-        if queued_prompt(entry) or (
-            is_prompt(entry) and not entry.get("isCompactSummary")
-        ):
-            uuid = entry.get("uuid")
-            prompt = uuid if isinstance(uuid, str) and SAFE_ID.fullmatch(uuid) else n
-            seen["prompt"] = str(prompt)
-        done.update(notified(entry))
-        at = epoch(entry.get("timestamp"))
-        seen["at"] = at or seen["at"]
-        for block in blocks(entry):
-            kind = block.get("type")
-            args = block.get("input")
-            if kind == "tool_use" and isinstance(args, dict):
-                if args.get("run_in_background") is True:
-                    tid = block.get("id")
-                    if isinstance(tid, str):
-                        started[tid] = at
-            elif kind == "tool_result":
-                tid = block.get("tool_use_id")
-                if not isinstance(tid, str):
-                    continue
-                if block.get("is_error") is True:
-                    failed.add(tid)
-                elif result_text(block).startswith(LAUNCHED):
-                    started.setdefault(tid, at)
 
 
 def state_file(session):
@@ -400,15 +477,12 @@ def suggestion(tokens, first):
     )
 
 
-def no_room(path, end, warned):
+def no_room(found, warned):
     """Only the latest boundary can trigger a warning."""
-    rows = transcript.newest_first(path, end)
+    rows = reversed(found)
     now = next(rows, None)
     if now and now["offset"] > warned and now["pre"] and now["restart"]:
-        try:
-            previous = next(rows, None)
-        except transcript.DamagedBoundary:
-            previous = None
+        previous = next(rows, None)
         twice = (
             previous is not None
             and previous["at"] is not None
@@ -470,7 +544,14 @@ def main():
     if not isinstance(path, str) or not os.path.isfile(path):
         return
     end = time.monotonic() + SCAN_SECONDS
-    tokens, entrypoint = last_call(path)
+    length = os.path.getsize(path)
+    if length > transcript.MAX_TRANSCRIPT:
+        return
+    prefix = max(0, length - TAIL)
+    with open(path, "rb") as fh:
+        fh.seek(prefix)
+        tail = fh.read(TAIL)
+    tokens, entrypoint = last_call(tail, length)
     if entrypoint.startswith("sdk"):
         return
     state = state_file(data.get("session_id"))
@@ -489,24 +570,34 @@ def main():
     previous = saved.get("prompt")
     if isinstance(previous, str) and SAFE_ID.fullmatch(previous):
         seen["prompt"] = previous
+    suggest = tokens > LIMIT and (
+        before is None or abs(tokens - before) >= REPEAT_GROWTH
+    )
     try:
-        full = no_room(path, end, warned)
-    except transcript.DamagedBoundary:
+        # A full restart in the suffix needs only the earlier boundary time.
+        # Exclude a possibly cut first line until its prefix is available.
+        cut = (tail.find(b"\n") + 1 or len(tail)) if prefix else 0
+        visit = suggest
+        if prefix and suggest:
+            recent = transcript.history([(prefix + cut, tail[cut:])], 2, end)
+            visit = not no_room(recent, warned)
+        restarts = []
+        result = scan(path, end, tail=tail, visit=visit, restarts=restarts)
+        if result is None:
+            if visit:
+                with contextlib.suppress(OSError):
+                    remember(state, **seen)
+            return
+        full = no_room(restarts, warned)
+    except (transcript.DamagedBoundary, TimeoutError):
         return
     if full:
         line, seen["full"] = full
         notify(state, seen, line, FULL_OFFER, path)
         return
-    if tokens <= LIMIT:
+    if not suggest:
         return
-    if before is not None and abs(tokens - before) < REPEAT_GROWTH:
-        return  # before the scan, which can take seconds
-    found = scan(path, end)
-    if found is None:  # too long to scan: wait for the next 25k before trying
-        with contextlib.suppress(OSError):
-            remember(state, **seen)
-        return
-    first, prompt, running = found
+    first, prompt, running = result
     if running or not first or seen.get("prompt") == prompt:
         return
     seen["prompt"] = prompt
