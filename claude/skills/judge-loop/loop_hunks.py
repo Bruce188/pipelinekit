@@ -1,6 +1,6 @@
 """The move filter of hunks.patch: a diff without the lines that only moved.
 
-A line only moved when its text, ignoring indentation, was removed in one hunk
+A line only moved when its exact text and line ending were removed in one hunk
 and added in another, inside a block of at least MIN_BLOCK letters or digits. A
 text removed and added in the same hunk is an edit in place (indentation, line
 ends, the newline at the end of a file), never a move.
@@ -70,8 +70,11 @@ def parse(patch):
     return files
 
 
-def key(line):
-    return line[1:].strip()
+def key(hunk, j):
+    """Include whitespace and the final newline in a move's identity."""
+    text = hunk.lines[j][1:]
+    unterminated = j + 1 < len(hunk.lines) and hunk.lines[j + 1].startswith(b"\\")
+    return text if unterminated else text + b"\n"
 
 
 def runs(hunk):
@@ -94,20 +97,20 @@ def mark_moved(files):
     in_place = []
     for hunk in hunks:
         sides = {b"-": set(), b"+": set()}
-        for line in hunk.lines:
-            if line[:1] in sides and key(line):
-                sides[line[:1]].add(key(line))
+        for j, line in enumerate(hunk.lines):
+            if line[:1] in sides:
+                sides[line[:1]].add(key(hunk, j))
         here = sides[b"-"] & sides[b"+"]
         in_place.append(here)
-        for line in hunk.lines:
-            k = key(line)
+        for j, line in enumerate(hunk.lines):
+            k = key(hunk, j)
             if line[:1] in seen and k and k not in here:
                 seen[line[:1]][k] += 1
     pool = {k: min(n, seen[b"+"][k]) for k, n in seen[b"-"].items() if k in seen[b"+"]}
     left = {b"-": Counter(pool), b"+": Counter(pool)}
     for hunk, here in zip(hunks, in_place, strict=True):
         for j, line in enumerate(hunk.lines):
-            tag, k = line[:1], key(line)
+            tag, k = line[:1], key(hunk, j)
             if tag in left and k and k not in here and left[tag][k] > 0:
                 left[tag][k] -= 1
                 hunk.moved[j] = True
@@ -118,7 +121,7 @@ def mark_moved(files):
 def keep_blocks(hunk, run):
     """Unmark moved lines in blocks of fewer than MIN_BLOCK letters or digits;
     mark blank lines whose non-blank neighbours in the run all moved."""
-    filled = [j for j in run if key(hunk.lines[j])]
+    filled = [j for j in run if hunk.lines[j][1:]]
     block: list[int] = []
     for j in [*filled, None]:
         if j is not None and hunk.moved[j]:
@@ -133,14 +136,17 @@ def keep_blocks(hunk, run):
     for order in (run, run[::-1]):
         last = None
         for j in order:
-            if key(hunk.lines[j]):
+            if hunk.lines[j][1:]:
                 last = j
             else:
                 near.setdefault(j, [])
                 if last is not None:
                     near[j].append(last)
     for j, found in near.items():
-        hunk.moved[j] = bool(found) and all(hunk.moved[b] for b in found)
+        # Separator lines at a block boundary go with the block. Inside it,
+        # only omit an empty line if the other side also had one.
+        matched = hunk.moved[j] or len(found) == 1
+        hunk.moved[j] = matched and bool(found) and all(hunk.moved[b] for b in found)
 
 
 def kept_lines(hunk):

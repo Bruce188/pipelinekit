@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 import subprocess
 import time
@@ -478,3 +479,57 @@ def test_the_docs_describe_the_budget_and_the_count():
         text = path.read_text()
         for words in ("hunks.patch", "about 30 tool calls", "--calls"):
             assert words in text, (path.name, words)
+
+
+def test_moved_return_inside_loop(tmp_path):
+    original = (
+        "def total(values):\n"
+        "    subtotal = 0\n"
+        "    for value in values:\n"
+        "        subtotal += value\n"
+        "    return subtotal\n"
+    )
+    edited = original.replace("    return", "        return")
+    patch, kept, total = unmoved(tmp_path, {"a.py": original}, {"b.py": edited})
+    assert (kept, total) == (2, 10)
+    assert changed(patch) == ["-    return subtotal", "+        return subtotal"]
+
+
+@pytest.mark.parametrize("suffix", [" ", "\t", "\r", "\n"])
+def test_moved_line_end_change(tmp_path, suffix):
+    line = "return compute_the_total_value(x)"
+    old = line if suffix == "\n" else line + "\n"
+    new = line + suffix if suffix == "\n" else line + suffix + "\n"
+    _, kept, total = unmoved(tmp_path, {"a.py": old}, {"b.py": new})
+    assert kept == total == 2
+
+
+def test_random_moves_keep_edits(tmp_path):
+    rng = random.Random(273)
+    for trial in range(40):
+        folder = tmp_path / str(trial)
+        folder.mkdir()
+        old, new, expected = {}, {}, []
+        for f in range(rng.randint(1, 5)):
+            before, after = [], []
+            for i in range(rng.randint(5, 40)):
+                line = f"    value_{f}_{i} = calculate_something({i})"
+                edit = rng.choice(
+                    [
+                        line,
+                        line,
+                        line,
+                        line.lstrip(),
+                        "\t" + line,
+                        line + " ",
+                        line + "1",
+                    ]
+                )
+                before.append(line)
+                after.append(edit)
+                if line != edit:
+                    expected.extend(["-" + line, "+" + edit])
+            old[f"old{f}.py"] = "\n".join(before) + "\n"
+            new[f"new{f}.py"] = "\n".join(after) + "\n"
+        patch, _, _ = unmoved(folder, old, new)
+        assert set(expected) <= set(changed(patch)), trial
