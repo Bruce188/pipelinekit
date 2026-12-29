@@ -47,6 +47,8 @@ when they are plain (letters, digits and . _ / + @ -).
 
 Exit code: 0 done, 1 stopped or refused, 2 could not run (not a repository, a
 remote that is not on GitHub, gh missing or failing).
+A temporary worktree that could not be removed is named in a note and does
+not change the exit code.
 """
 
 from __future__ import annotations

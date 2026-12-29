@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import tempfile
+from contextlib import suppress
 
 from ship_base import short
 from ship_behind import plain
@@ -266,16 +268,50 @@ def merge_step(repo, pr, trees):
             )
         return new
     finally:
-        # A failed abort can leave a dirty detached tree. Git can unregister
-        # this specific worktree even after its temporary folder is gone.
-        removed = False
+        cleanup(repo.cwd, tmp)
+
+
+def cleanup(cwd, tmp):
+    """Retry after discarding our detached tree, preserving the merge result."""
+
+    def remove():
         try:
-            rc, _, _ = git("worktree", "remove", tmp, cwd=repo.cwd)
-            removed = rc == 0
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-            if not removed:
-                git("worktree", "remove", tmp, cwd=repo.cwd)
+            rc, _, err = git("worktree", "remove", tmp, cwd=cwd)
+            return why(err, rc) if rc else ""
+        except OSError as error:
+            return why(str(error), 1)
+
+    reason = remove()
+    with suppress(OSError):
+        shutil.rmtree(tmp)
+    if not reason or not (reason := remove()):
+        return
+
+    path = shlex.quote(tmp)
+    status = "may still be registered"
+    command = f"git worktree remove {path}"
+    try:
+        rc, out, _ = git("worktree", "list", "--porcelain", "-z", cwd=cwd)
+        if not rc:
+            for record in out.split("\0\0"):
+                tree, *fields = record.split("\0")
+                if tree.startswith("worktree ") and os.path.realpath(
+                    tree.removeprefix("worktree ")
+                ) == os.path.realpath(tmp):
+                    status = "is still registered"
+                    if any(field.split(" ")[0] == "locked" for field in fields):
+                        command = f"git worktree unlock {path} && {command}"
+                    break
+            else:
+                return
+    except OSError:
+        pass
+    if " -f" in reason or "--f" in reason or "prune" in reason:
+        reason = "git worktree remove failed"
+    advice = f"Remove it with: {command}"
+    if os.path.lexists(tmp):
+        advice = f"Delete the folder {path} first, then run: {command}"
+    print(f"Note: the temporary worktree {path} {status}: {reason}. {advice}")
 
 
 def step(repo, pr, trees):
