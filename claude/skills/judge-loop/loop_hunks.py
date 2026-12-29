@@ -184,6 +184,14 @@ def bindings(body):
     return counts
 
 
+def bound_names(body, scope=()):
+    """The qualified names bound in a scope and in every class below it."""
+    yield from ((*scope, name) for name in bindings(body))
+    for node in (node for statement in body for node in scope_nodes(statement)):
+        if isinstance(node, ast.ClassDef):
+            yield from bound_names(node.body, (*scope, node.name))
+
+
 def python_definitions(tree):
     postponed = any(
         isinstance(node, ast.ImportFrom)
@@ -271,6 +279,7 @@ class Source:
             for name, lo, hi, signature in self.defs
             if signature is not None
         }
+        self.names = set(bound_names(tree.body))
         self.classes = dict(class_scopes(tree.body))
         self.scopes = {(): self.free_lines(tree.body, len(self.lines))}
         for name, node in self.classes.items():
@@ -327,16 +336,17 @@ def padding(a, b, x, y, step):
 
 
 def split_context(hunk, used, plain):
-    """Show a context row that is hidden on one side only as a change, or
-    return False unless its other side is a line of a function that is plain in
-    both files. A row hidden on both sides reads the same either way. used and
-    plain hold the hidden lines and the lines of such functions, by side."""
-    rows, a, b = [], hunk.old, hunk.new
+    """Show a context row that is hidden on one side only as a change. Return
+    the {(side, line)} hidden where the other side is no line of a function that
+    is plain in each version that has its name. A row hidden on both sides reads
+    the same either way. used and plain hold the hidden lines and the lines of
+    such functions, by side."""
+    rows, a, b, refused = [], hunk.old, hunk.new, set()
     for row, moved in zip(hunk.lines, hunk.moved, strict=True):
         if row.startswith(b" ") and (a in used[0] or b in used[1]):
             hidden = a in used[0], b in used[1]
             if not all(hidden) and (a, b)[hidden[0]] not in plain[hidden[0]]:
-                return False
+                refused.add((hidden.index(True), (a, b)[hidden[1]]))
             rows.append((b"-" + row[1:], hidden[0]))
             rows.append((b"+" + row[1:], hidden[1]))
         else:
@@ -345,7 +355,7 @@ def split_context(hunk, used, plain):
         b += row.startswith((b" ", b"+"))
     hunk.lines = [row for row, _ in rows]
     hunk.moved = [moved for _, moved in rows]
-    return True
+    return refused
 
 
 def reorder(hunk, spans, new, end_line):
@@ -452,10 +462,11 @@ def change_count(lines, moved=()):
     return sum(row[:1] in (b"+", b"-") for row in lines) - sum(moved)
 
 
-def mark_moved(files, blobs):
+def mark_moved(files, blobs, skip=frozenset()):
     """Match unique qualified names, exact bytes, syntax and future imports. Only
-    a missing newline at the end of the file is no difference. Return the moves
-    and {file index: the last line end that the visible changes do not show}."""
+    a missing newline at the end of the file is no difference. The functions named
+    in skip are shown. Return the moves and {file index: the last line end that
+    the visible changes do not show}."""
     sources = {}
     groups = defaultdict(lambda: ([], []))
     for i, ((_, hunks), pair) in enumerate(zip(files, blobs, strict=True)):
@@ -474,7 +485,7 @@ def mark_moved(files, blobs):
     hidden = defaultdict(set)
     placed = defaultdict(dict)
     for (_, name, _), (left, right) in groups.items():
-        if len(left) != 1 or len(right) != 1:
+        if len(left) != 1 or len(right) != 1 or name in skip:
             continue
         (old, a_signature), (new, b_signature) = left[0], right[0]
         if a_signature is None or a_signature != b_signature:
@@ -509,15 +520,22 @@ def mark_moved(files, blobs):
         first, size = old.start - before, len(old) + before + after
         placed[i][first] = size, name[:-1]
 
-    rejected, ends = set(), {}
+    rejected, retried, ends = set(), [], {}
     for i, names in hidden.items():
         hunks = files[i][1]
         raw = [hunk.lines for hunk in hunks]
         pair = sources[i, 0], sources[i, 1]
-        both = pair[0].plain.keys() & pair[1].plain.keys()
         used = [src.used for src in pair]
-        plain = [{n for name in both for n in src.plain[name]} for src in pair]
-        clear = all([split_context(hunk, used, plain) for hunk in hunks])
+        plain = [
+            {
+                n
+                for name, span in src.plain.items()
+                if name in other.plain or name not in other.names
+                for n in span
+            }
+            for src, other in (pair, pair[::-1])
+        ]
+        refused = set().union(*(split_context(hunk, used, plain) for hunk in hunks))
         for hunk in hunks:
             reorder(hunk, placed[i], pair[1], pair[0].open_end)
         rows = judge_file(hunks, *pair)
@@ -525,7 +543,7 @@ def mark_moved(files, blobs):
         # Rows split from context must not cost more than the hiding saves.
         kept = sum(change_count(hunk.lines, hunk.moved) for hunk in hunks)
         if (
-            not clear
+            refused
             or kept >= sum(map(change_count, raw))
             or not all(row.endswith(b"\n") for row in rows[:-1])
             or not same_program(shown, actual, names)
@@ -533,9 +551,17 @@ def mark_moved(files, blobs):
             rejected.add(i)
             for hunk, lines in zip(hunks, raw, strict=True):
                 hunk.lines, hunk.moved = lines, [False] * len(lines)
+            # Try once more without the functions that hold a refused line or the
+            # old end without a newline: rows after it can be in the way.
+            refused.add((0, pair[0].open_end))
+            again = {n for n in names for s, k in refused if k in pair[s].plain[n]}
+            if again and not skip:
+                found, end = mark_moved([files[i]], [blobs[i]], again)
+                retried += [tuple((i, *place[1:]) for place in move) for move in found]
+                ends.update((i, note) for note in end.values())
         elif shown.endswith(b"\n") != actual.endswith(b"\n"):
             ends[i] = "Newline" if actual.endswith(b"\n") else "No newline"
-    return [move for move in moves if move[0][0] not in rejected], ends
+    return [move for move in moves if move[0][0] not in rejected] + retried, ends
 
 
 def location(blobs, side, place):

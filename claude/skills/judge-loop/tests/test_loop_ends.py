@@ -127,6 +127,82 @@ def test_class_and_functions_change_places(tmp_path, ends, size, gap):
     assert not any("ann" in row or "bob" in row for row in changed(text))
 
 
+def ones(names, size=3):
+    """Functions that all end in the same row."""
+    return "".join(function(name, size, "return 1") for name in names.split())
+
+
+@pytest.mark.parametrize("method", [False, True])
+@pytest.mark.parametrize("size", [3, 30])
+@pytest.mark.parametrize(
+    "old,new,ends,listed,shown",
+    [
+        *(
+            ("ann dan joe", "joe dan", ends, "joe", "ann")
+            for ends in [(False, False), (True, True)]
+        ),
+        ("joe dan", "ann dan joe", (False, False), "joe", "ann"),
+        ("eve bob kim", "bob kim eve ann", (True, True), "eve", "ann"),
+    ],
+)
+def test_move_beside_an_added_or_deleted_function(
+    tmp_path, old, new, ends, listed, shown, size, method
+):
+    """Git matches the last row of the moved function with that of the other."""
+    old, new = (nested(ones(side, size), method) for side in (old, new))
+    text, names, kept, total = check(tmp_path, old, new, ends)
+    assert listed in names and shown not in names
+    assert kept == size < total
+    # Only the added or deleted function is shown, and all of it. Git may start
+    # with the equal last row of the function above.
+    rows = changed(text)
+    assert len({row[0] for row in rows}) == 1
+    want = nested(ones(shown, size), method).splitlines()[method:]
+    assert sorted(row[1:] for row in rows) == sorted(want)
+
+
+WRAPPED = "@register\n" + ones("ann")
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # Decorated in the only version that has it.
+        (WRAPPED + ones("dan joe"), ones("joe dan")),
+        # Plain in one version, another kind of name in the other one.
+        (ones("ann dan joe"), "ann = 1\n" + ones("joe dan")),
+        (ones("ann dan joe"), "class ann: pass\n" + ones("joe dan")),
+        (ones("ann dan joe"), "if x:\n    def ann(): pass\n" + ones("joe dan")),
+        # The same for a method of a class in another block.
+        (
+            nested(ones("ann dan"), True) + ones("joe eve"),
+            "if x:\n    class C:\n        def ann(): pass\n" + ones("eve joe"),
+        ),
+    ],
+)
+def test_a_row_shared_with_another_kind_of_function_is_refused(tmp_path, old, new):
+    text, names, kept, total = check(tmp_path, old, new, (False, False))
+    assert names == set() and kept == total
+
+
+def test_a_function_added_after_the_old_end_does_not_hide_a_move(tmp_path):
+    """The long last function stays in place; only its end changed."""
+    old = ones("joe") + ones("ola", 30)
+    new = ones("ola", 30) + ones("sam joe")
+    text, names, kept, total = check(tmp_path, old, new, (True, True))
+    assert names == {"joe"} and kept < total
+    assert not any("joe" in row or "ola" in row for row in changed(text))
+
+
+def test_a_refused_row_costs_only_its_own_function(tmp_path):
+    lea, sam = function("lea", 6), function("sam", 8)
+    old = WRAPPED + ones("dan joe") + ROWS * 4 + lea + sam
+    new = ones("joe dan") + ROWS * 4 + sam + lea
+    text, names, kept, total = check(tmp_path, old, new, (False, False))
+    assert names == {"lea"} and kept == total - 12
+    assert sum("def joe" in row for row in changed(text)) == 2
+
+
 @pytest.mark.parametrize("ends", CUTS[1:])
 @pytest.mark.parametrize("size", [1, 2, 6])
 def test_an_end_in_place_is_no_move(tmp_path, size, ends):
