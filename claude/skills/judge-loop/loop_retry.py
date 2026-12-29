@@ -186,7 +186,7 @@ def is_sorted(value, about):
     )
 
 
-def recover_items(data, about, rel, scope="result"):
+def recover_items(data, about, rel, scope="result", known=None):
     """Walk even malformed fields. Only trust ids in item lists or named extras."""
     found, clean = [], True
     filename = rel.rpartition("/")[2]
@@ -216,6 +216,13 @@ def recover_items(data, about, rel, scope="result"):
                 clean = False
             continue
 
+        if (
+            known
+            and scope == "item"
+            and value.get("about") == "other"
+            and isinstance(value.get("id"), str)
+        ):
+            value = dict(value, about=known.get(value["id"], "other"))
         if blocking or is_serious(value, about):
             kind = (
                 "blocking"
@@ -277,7 +284,7 @@ def objects_in(text):
         at = text.find("{", end)
 
 
-def salvage(text, about, rel):
+def salvage(text, about, rel, known=None):
     """([(kind, entry)], clean): the serious items of an answer that is not one JSON
     object, and whether all the rest of it can be read as clean."""
     out, parts, last, clean_items = [], [], 0, True
@@ -290,7 +297,7 @@ def salvage(text, about, rel):
             scope = "item"
         elif set(value) == ANSWERS:
             scope = "answers"
-        items, clean = recover_items(value, about, rel, scope)
+        items, clean = recover_items(value, about, rel, scope, known)
         out.extend(items)
         clean_items = clean_items and clean
     rest = FORM_PART.sub(" ", "".join([*parts, text[last:]]))
@@ -329,7 +336,7 @@ def held_item(kind, entry, judge, at, about, prs):
     return out
 
 
-def serious_of(raw, judge, about, prs, rel):
+def serious_of(raw, judge, about, prs, rel, known=None):
     """What a refused answer keeps open: its serious items (blocking, or in a loop of
     schema 2 about correctness, security or money), and one item that points at the
     kept answer, rel, unless all the rest of it can be read as clean."""
@@ -341,9 +348,9 @@ def serious_of(raw, judge, about, prs, rel):
     except (ValueError, RecursionError):
         data = None
     if isinstance(data, (dict, list)):
-        found, is_clean = recover_items(data, about, rel)
+        found, is_clean = recover_items(data, about, rel, known=known)
     else:
-        found, is_clean = salvage(text, about, rel)
+        found, is_clean = salvage(text, about, rel, known)
     if len(found) > MAX_ITEMS:
         found, is_clean = found[:MAX_ITEMS], False
     out = [
@@ -407,7 +414,12 @@ def keep_refused(loop, role, meta, raw, err, tokens, mode):
         "reason": err.reason,
         "missing": what_missed(loop, err, mode),
         "items": serious_of(
-            raw, role, new_loop(st), stack_prs(st), f"{loop.rel}/{sub}"
+            raw,
+            role,
+            new_loop(st),
+            stack_prs(st),
+            f"{loop.rel}/{sub}",
+            open_abouts(st, role),
         ),
     }
     if tokens is not None:
@@ -451,160 +463,159 @@ HELD_FIELDS = ("problem", "evidence", "fix", "check", "kind", "label", "about", 
 
 
 def problem_identity(role, item):
-    return (role, *(item.get(k) for k in HELD_FIELDS))
+    files = frozenset(
+        m[1].removeprefix("./")
+        for m in FILE_LINE.finditer(item.get("evidence", ""))
+        if LETTER.search(m[1])
+    )
+    return role, item.get("pr"), " ".join(item["problem"].casefold().split()), files
 
 
-def problem_key(st, role, entry):
-    """Deduplicate refused findings without taking a counted id."""
+def problem_key(st, role, entry, shown, claimed, *, correcting=False):
+    """Match one finding, using each destination at most once per answer."""
+    if "key" in entry:
+        return entry["key"]
+    name = entry["id"].rpartition(":")[-1]
+    preferred = f"{role}:{name}"
     identity = problem_identity(role, entry)
-    match = None
-    for key, item in st["items"].items():
-        if problem_identity(key.partition(":")[0], item) != identity:
+    items = st["items"]
+    if preferred in shown and preferred not in claimed:
+        old = items[preferred]
+        prior = problem_identity(role, old)
+        improvement = old if old.get("kind") == "improvement" else entry
+        separate = (
+            old.get("kind") != entry["kind"]
+            and improvement["kind"] == "improvement"
+            and improvement.get("about") in SERIOUS
+            and prior[2] != identity[2]
+        )
+        if not separate and not (
+            prior[3] and identity[3] and prior[3].isdisjoint(identity[3])
+        ):
+            return preferred
+    for key, item in items.items():
+        if key in claimed:
             continue
-        if item["open"] and "refused" not in item:
+        prior = problem_identity(key.partition(":")[0], item)
+        if prior == identity:
             return key
-        if "refused" in item:
-            match = key
-    if match:
-        return match
-    preferred = f"{role}:{entry['id']}"
-    if "kind" not in st["items"].get(preferred, {}):
-        return preferred
-    return f"{role}:{free_id(st, role, entry['id'])}"
+        # A corrected answer can supply a place missing from the refusal.
+        if (
+            correcting
+            and key == preferred
+            and "refused" not in item
+            and not identity[3]
+            and prior[:3] == identity[:3]
+        ):
+            return key
+    return f"{role}:{free_id(st, role, name)}"
 
 
-def different_files(old, new):
-    def files(item):
-        return {
-            m[1].removeprefix("./")
-            for m in FILE_LINE.finditer(item["evidence"])
-            if LETTER.search(m[1])
-        }
-
-    a, b = files(old), files(new)
-    return bool(a and b and a.isdisjoint(b))
+def move_hold(st, key, dest):
+    st["items"][dest] = st["items"].pop(key)
+    accepted = st.get("accepted_open", {})
+    if key in accepted:
+        accepted[dest] = accepted.pop(key)
+    for refusal in st["refused"]:
+        for held in refusal["items"]:
+            if held.get("key") == key:
+                held["key"] = dest
 
 
 def reserve_counted_ids(st, entries, still_open, n):
-    """Move a conflicting hold out of the way before recording any counted id."""
+    """Counted ids stay fixed. Move only holds that conflict or change id."""
+    items = st["items"]
     moved = set()
+    if not st.get("refused"):
+        return moved
     for key, entry in entries.items():
-        item = st["items"].get(key)
-        if not item or "refused" not in item or not item["open"]:
-            continue
-        # A hold gathered while waiting for this answer was never in its
-        # original brief. hold_items will reconcile it with the whole result.
-        if (
-            item["first"] == n
-            and not item["settled"]
-            and key not in st.get("accepted_open", {})
-        ):
-            del st["items"][key]
-            continue
-        # A serious improvement and a blocker are independent findings.
-        improvement = entry if entry["kind"] == "improvement" else item
-        distinct = item["kind"] != entry["kind"] and improvement.get("about") in SERIOUS
-        if not distinct and (
-            entry["id"] in still_open or not different_files(item, entry)
-        ):
+        item = items.get(key)
+        if not item or "refused" not in item:
             continue
         role, _, name = key.partition(":")
+        shown = (
+            {key} if item["first"] < n and (item["open"] or item["settled"]) else set()
+        )
+        if (
+            entry["id"] in still_open
+            or problem_key(st, role, entry, shown, set()) == key
+        ):
+            continue
         dest = f"{role}:{free_id(st, role, name, entries)}"
-        st["items"][dest] = st["items"].pop(key)
-        accepted = st.get("accepted_open", {})
-        if key in accepted:
-            accepted[dest] = accepted.pop(key)
-        for refusal in st["refused"]:
-            for held in refusal["items"]:
-                if held.get("key") == key:
-                    held["key"] = dest
+        move_hold(st, key, dest)
         moved.add(dest)
+    for key, entry in entries.items():
+        if key in items:
+            continue
+        role = key.partition(":")[0]
+        source = problem_key(st, role, entry, set(), entries.keys())
+        if "refused" in items.get(source, {}):
+            move_hold(st, source, key)
+            moved.discard(source)
     return moved
 
 
+def strengthen(item, finding):
+    if finding["kind"] == "blocking":
+        item.update(kind="blocking", label="blocker")
+    if item.get("about") not in SERIOUS and finding.get("about") in SERIOUS:
+        item["about"] = finding["about"]
+    item["needed"] = True
+
+
 def hold(st, entry, held, key):
-    """Keep the refused finding open alongside the counted answer."""
+    """Keep counted history and a settlement made after this refusal."""
     n = entry["round"]
     item = st["items"].get(key)
-    raised = item and item["open"] and item["last"] == n
-    if item is None:
+    if item is None or "kind" not in item:
         item = st["items"][key] = {"first": n, "settled": {}}
-    elif item["settled"] and not raised and "key" not in held:
-        item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
-    kind, about = item.get("kind"), item.get("about")
-    if not raised:
         item.update({name: held[name] for name in HELD_FIELDS if name in held})
         item["refused"] = entry["answer"]
         if is_combined(entry["judge"]):
             item["judge"] = entry["judge"]
-        else:
-            item.pop("judge", None)
-    if "blocking" in (kind, held["kind"]):
-        item.update(kind="blocking", label="blocker")
-    if "about" in held:
-        serious = [x for x in (held["about"], about) if x in SERIOUS]
-        item["about"] = (serious or ["other"])[0]
-    item.update(last=n, open=True, needed=True)
+    elif item["settled"] and "key" not in held:
+        item["settled"]["raised_again"] = item["settled"]["raised_again"] or n
+    strengthen(item, held)
+    if "refused" in item:
+        item.update(last=n, open=True)
     held["key"] = key
 
 
-def hold_items(st, n, before):
-    """Every serious item a refused answer of round n named is open."""
-    counted = {
-        key: item
+def hold_items(st, n, before, *, bind_only=False):
+    """Only ids visible before this round can identify reworded problems."""
+    shown = {
+        key
         for key, item in st["items"].items()
-        if item["last"] == n and "refused" not in item and item["open"]
+        if item["first"] < n and (key in before or item["settled"])
     }
-    claimed = {}
     for entry in st.get("refused", []):
         if entry["round"] != n:
             continue
+        claimed = set()
         for held in entry["items"]:
-            identity = problem_identity(held["role"], held)
-            if identity in claimed:
-                held["key"] = claimed[identity]
+            key = problem_key(
+                st, held["role"], held, shown, claimed, correcting=not bind_only
+            )
+            if bind_only and key not in st["items"]:
                 continue
-            key = problem_key(st, held["role"], held)
-            if key not in before and key not in counted:
-                matches = [
-                    k
-                    for k, item in counted.items()
-                    if k.partition(":")[0] == held["role"] and corrects(item, held)
-                ]
-                if len(matches) == 1:
-                    key = matches[0]
-            counted.pop(key, None)
-            # An earlier counted item can still be open on a partial read.
-            # Its history and user decision belong to the counted answer.
-            existing = st["items"].get(key)
+            # A full read can retire the counted id without accounting for
+            # different text in the refusal. Move that hold off the closed id.
+            known = st["items"].get(key)
             if (
-                existing
-                and "kind" in existing
-                and "refused" not in existing
-                and existing["last"] < n
+                not bind_only
+                and known
+                and not known["open"]
+                and not known["settled"]
+                and "refused" not in known
+                and key in before
+                and problem_identity(held["role"], known)
+                != problem_identity(held["role"], held)
             ):
-                held["key"] = key
-            else:
-                hold(st, entry, held, key)
-            claimed[identity] = key
-
-
-def corrects(item, held):
-    """A judge can fill in a missing place or downgrade the same finding."""
-    if any(item.get(k) != held.get(k) for k in ("problem", "fix", "check", "pr")):
-        return False
-    if item["kind"] != held["kind"]:
-        return (
-            item["kind"] != "blocking"
-            and item.get("about") not in SERIOUS
-            and item["evidence"] == held["evidence"]
-        )
-    return (
-        item.get("about") == held.get("about")
-        and item.get("label") == held.get("label")
-        and not names_a_place(held["evidence"])
-        and names_a_place(item["evidence"])
-    )
+                moved = dict(held)
+                moved.pop("key", None)
+                key = problem_key(st, held["role"], moved, set(), claimed)
+            hold(st, entry, held, key)
+            claimed.add(key)
 
 
 def gather_now(loop, *, save=True):
