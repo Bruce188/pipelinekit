@@ -28,11 +28,43 @@ RESULT_FIELDS = {
 }
 
 
+ANSWER_FIELDS = ("win", "risk", "complexity")
+ITEM_LISTS = ("blocking", "improvements", "later")
+ITEM_FIELDS = {
+    "id",
+    "label",
+    "problem",
+    "evidence",
+    "fix",
+    "check",
+    "needed_for_10",
+    "owner_kind",
+    "about",
+    "pr",
+}
+
+
+def result_objects(data):
+    """The objects with fixed keys. Dimension names are chosen by the judge."""
+    yield "", data, RESULT_FIELDS
+    if isinstance(data.get("answers"), dict):
+        yield "answers.", data["answers"], ANSWER_FIELDS
+    for name in ITEM_LISTS:
+        if isinstance(data.get(name), list):
+            for i, item in enumerate(data[name], 1):
+                if isinstance(item, dict):
+                    yield f"{name}[{i}].", item, ITEM_FIELDS
+
+
 def unexpected_fields(data):
-    """Extra lists and objects could contain findings that would escape scoring."""
-    for key, value in data.items():
-        if key not in RESULT_FIELDS and isinstance(value, (list, dict)) and value:
-            yield key, value
+    """Share the same paths and content rule between scoring and recovery."""
+    for path, obj, fields in result_objects(data):
+        for key, value in obj.items():
+            if key in fields or value is None or value in ([], {}):
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            yield path, obj, key, value
 
 
 def once(pairs):
@@ -166,9 +198,9 @@ def check_result(
     if not isinstance(data, dict):
         raise NoScore("json", NOT_ONE_OBJECT)
 
-    for key, _ in unexpected_fields(data):
+    for path, _, key, _ in unexpected_fields(data):
         raise NoScore(
-            shown_value(key) or '""',
+            path + (shown_value(key) or '""'),
             'unknown field; put items in "blocking" or "improvements"',
         )
 
@@ -292,10 +324,7 @@ def check_result(
         raise NoScore("answers", MISSING)
     if not isinstance(data["answers"], dict):
         raise NoScore("answers", WRONG_TYPE)
-    answers = {
-        key: _text(data["answers"], key, "answers")
-        for key in ("win", "risk", "complexity")
-    }
+    answers = {key: _text(data["answers"], key, "answers") for key in ANSWER_FIELDS}
 
     read = mode if mode in READS else "full"
     if "read" in data:

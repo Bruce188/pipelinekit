@@ -911,3 +911,83 @@ def test_misplaced_items(sb, key, single):
     assert sb.save("general", 10).code == 0
     assert sb.run("round").code == 1
     assert loop.serious_open(sb.state()) == ["general:X1"]
+
+
+@pytest.mark.parametrize(
+    "where", ["top", "answers", "improvements", "later", "blocking"]
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "SQL injection at app.py:1",
+        item("X1", label="blocker", about="security"),
+        [item("X1", label="blocker", about="security")],
+        "",
+        [],
+        {},
+        None,
+        "  ",
+        0,
+        False,
+    ],
+)
+def test_unknown_content(where, value):
+    data = json.loads(result())
+    target = data
+    if where == "answers":
+        target = data[where]
+    elif where != "top":
+        target = item("I1", label="nit", about="other", needed_for_10=False)
+        if where == "blocking":
+            target["label"] = "blocker"
+            data.update(overall=9, verdict="CHANGES")
+        data.setdefault(where, []).append(target)
+    target["findings"] = value
+    raw = json.dumps(data).encode()
+    if value is None or value in ("", [], {}, "  "):
+        assert loop.check_result(raw, "general", about={})
+        return
+    with pytest.raises(loop.NoScore, match="findings"):
+        loop.check_result(raw, "general", about={})
+    held = loop.serious_of(raw, "general", True, (), "answer.json")
+    assert any(e["id"] != "I1" for e in held)
+    if isinstance(value, (list, dict)):
+        assert any(e["id"] == "X1" for e in held)
+    if isinstance(value, str):
+        assert any(e["evidence"] == "answer.json:1" for e in held)
+
+
+@pytest.mark.parametrize("key", ["Blocking", "findings", "answers"])
+def test_misplaced_blocker_stays_open(sb, key):
+    briefed(sb)
+    data = json.loads(result())
+    if key == "answers":
+        data[key]["blocking"] = [item("X1")]
+    else:
+        data[key] = "SQL injection at app.py:1"
+    raw = json.dumps(data).encode()
+    assert sb.save("general", raw).code == 3
+    assert sb.stored("general", ext="refused1.txt").read_bytes() == raw
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == [
+        "general:X1" if key == "answers" else "general:Refused1"
+    ]
+
+
+def test_all_documented_result_fields():
+    raw = result(
+        9,
+        judge="general",
+        dimensions={"custom dimension": 9},
+        blocking=[item("B1", pr=2, owner_kind="none", about="security")],
+        improvements=[item("I1", pr=2, owner_kind="none", needed_for_10=False)],
+        later=[item("L1", pr=2, owner_kind="none")],
+        still_open=["B1"],
+        read="part",
+        unread="docs",
+    )
+    checked = loop.check_result(
+        raw, "general", open_ids=["B1"], prs=[2], kinds=["scope"], about={}
+    )
+    assert checked["overall"] == 9
