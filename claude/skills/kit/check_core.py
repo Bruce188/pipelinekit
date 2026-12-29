@@ -137,12 +137,36 @@ def check_settings(c: Check) -> None:
                     bad.append(f"a hook under {where} has a command that is not text")
                     continue
                 if check_runs:
-                    found = check_runs.start(h)
-                    path = os.path.join(found.folder, found.script) if found else ""
+                    if check_runs.invalid_unicode(h):
+                        bad.append(f"a hook under {where} contains invalid Unicode")
+                        continue
+                    call = check_runs.invocation(h, event, g.get("matcher"))
+                    if call and os.path.realpath(call.script) in kit_paths:
+                        if not call.runs and h.get("type") == "command":
+                            c.add(
+                                "install",
+                                "warn",
+                                f"settings.json: a hook under {where} "
+                                "cannot enter its working directory",
+                                fix=REPAIR_FIX,
+                            )
+                    elif not call and any(
+                        n in word
+                        for word in [cmd or "", *as_list(h.get("args"))]
+                        if isinstance(word, str)
+                        for n in HOOKS
+                    ):
+                        c.add(
+                            "install",
+                            "warn",
+                            "settings.json: cannot verify a kit hook "
+                            f"reference under {where}",
+                            fix="review the command in settings.json",
+                        )
                     if (
-                        os.path.isabs(path)
-                        and check_runs.UNKNOWN not in path
-                        and os.path.realpath(path) in kit_paths
+                        call
+                        and call.runs
+                        and os.path.realpath(call.script) in kit_paths
                     ):
                         for switch in check_runs.switched_off(h):
                             feature = check_runs.SWITCHES[switch.partition("=")[0]][1]

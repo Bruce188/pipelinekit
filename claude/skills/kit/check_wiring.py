@@ -15,6 +15,7 @@ import json
 import os
 import re
 
+import check_runs
 import hook_command
 
 # A test keeps these equal to the entry in settings.template.json.
@@ -45,10 +46,8 @@ def session_entries(settings: dict, hooks_dir: str) -> list[dict]:
     for g in groups if isinstance(groups, list) else ():
         entries = g.get("hooks") if isinstance(g, dict) else None
         for h in entries if isinstance(entries, list) else ():
-            script = os.path.normpath(
-                hook_command.expand(hook_command.entry(h)[0] or ".")
-            )
-            if script == os.path.join(where, SESSION_HOOK):
+            call = check_runs.invocation(h, SESSION_EVENT, g.get("matcher"))
+            if call and call.script == os.path.join(where, SESSION_HOOK):
                 found.append(h)
     return found
 

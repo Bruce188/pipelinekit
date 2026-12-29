@@ -576,19 +576,21 @@ SETTINGS="$CLAUDE_HOME/settings.json"
 [[ -f "$SETTINGS" ]] && cp -p "$SETTINGS" "$SETTINGS.bak-$TS"
 CLAUDE_HOME="$CLAUDE_HOME" python3 -I - "$SETTINGS" "$REPO_ROOT/claude/config/settings.template.json" \
   "$REPO_ROOT/claude/skills/kit" <<'PY'
-import json, os, re, shlex, sys
+import json, os, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the checkout
 sys.path.insert(0, sys.argv[3])
 from check import home_rules  # as the self-check reads rules
-from hook_command import entry, program, split, words  # read as a shell reads a command
+from check_runs import invocation
+from hook_command import read_settings, render_settings
 
 path = sys.argv[1]
 home = os.environ["CLAUDE_HOME"]
 hooks_dir = os.path.join(home, "hooks")
 if os.path.exists(path):
     try:
-        data = json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8", newline="") as source:
+            data, spans = read_settings(source.read())
     except json.JSONDecodeError as exc:
         sys.exit(f"[install][error] {path} is not valid JSON ({exc}); fix it and re-run")
 else:
@@ -605,27 +607,9 @@ REMOVED = {"block-dangerous-commands.sh", "block-push-main.sh", "block-stage-sen
            "_pathguard.py", "_promptguard.py", "_never_stage_match.py",
            "post-edit-format.sh"}
 
-prefixes = (hooks_dir + "/", "~/.claude/hooks/", "$HOME/.claude/hooks/", "${HOME}/.claude/hooks/")
-
-def script(h):
-    # None unless the entry surely runs a plain file under the hooks folder.
-    first = entry(h)[0]
-    name = next((first[len(p):] for p in prefixes if first.startswith(p)), None)
-    return name if name and re.fullmatch(r"[\w./-]+", name) else None
-
-def extended(h):
-    # Words after the script, a second command after ; && | and the like, or
-    # a script inside a command string (bash -c "..."). An entry with "args"
-    # runs its command whole, without a shell: nothing more.
-    if "args" in h:
-        return False
-    cmd = h["command"]
-    lexer = shlex.shlex(" ".join(cmd.split()), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        return bool(split(cmd)[1]) or len(list(lexer)) != len(words(cmd)) or program(cmd) not in words(cmd)
-    except ValueError:
-        return True
+# Only an identified invocation can be replaced. Keep the original JSON of
+# entries we leave in place, including the spelling of escapes and whitespace.
+preserved = {}
 
 hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
 removed = []
@@ -634,17 +618,19 @@ for event in list(hooks):
     for g in hooks[event] if isinstance(hooks[event], list) else []:
         kept = []
         for h in g.get("hooks", []) if isinstance(g, dict) else []:
-            name = script(h)
-            if name is None:
-                kept.append(h)
-            elif name in KIT_SCRIPTS:
-                # Re-added from the template below; named when it did more.
-                if extended(h):
+            call = invocation(h, event, g.get("matcher"))
+            if call and os.path.dirname(call.script) == os.path.normpath(hooks_dir):
+                name = os.path.basename(call.script)
+                if name in KIT_SCRIPTS and h.get("type") == "command":
+                    if call.around or ("args" not in h and call.args):
+                        removed.append(h["command"])
+                    continue
+                if name in REMOVED or (name not in KIT_SCRIPTS and not os.path.isfile(call.script)):
                     removed.append(h["command"])
-            elif name in REMOVED or not os.path.isfile(os.path.join(hooks_dir, name)):
-                removed.append(h.get("command"))
-            else:
-                kept.append(h)
+                    continue
+            kept.append(h)
+            if isinstance(h, dict):
+                preserved[id(h)] = spans[id(h)]
         if kept:
             groups.append({**g, "hooks": kept})
     if groups:
@@ -693,8 +679,7 @@ data.pop("includeCoAuthoredBy", None)  # deprecated; attribution covers it
 
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
+    f.write(render_settings(data, preserved) + "\n")
 os.replace(tmp, path)
 print(f"[install] settings.json: {added} kit hooks, -{len(removed)} stale hook entries, "
       f"{len(tmpl['permissions']['deny'])} deny + {len(tmpl['permissions']['ask'])} ask rules, "

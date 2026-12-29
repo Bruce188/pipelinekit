@@ -16,6 +16,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 from typing import NamedTuple
 
 PYTHON = re.compile(r"python(3(\.\d+)?)?")
@@ -118,6 +119,7 @@ class Started(NamedTuple):
     args: list[str]
     folder: str = ""  # the one a `cd` or `env -C` went to
     assignments: tuple[str, ...] = ()
+    blocked: bool = False
     around: bool = False  # a redirection or another command around it
 
 
@@ -137,6 +139,7 @@ def of_line(line: str, depth: int) -> Started | None:
         return None
     group = re.fullmatch(r"[ \t]*\{[ \t]+(.+);[ \t]+\}[ \t]*", line)
     parts, folder = commands(line), ""
+    blocked = False
     if group:
         # Require literal reserved words and a real terminating semicolon.
         if len(parts) != 2 or parts[-1] != (["}"], False, "") or parts[0][2] != ";":
@@ -146,7 +149,13 @@ def of_line(line: str, depth: int) -> Started | None:
         if words == ["true"] and after == "&&" and not moved:
             continue
         go = words[:1] == ["cd"] and len(words) == 2 and not moved
-        if go and after in ("&&", ";", "\n") and accessible(words[1]):
+        if (
+            go
+            and after in ("&&", ";", "\n")
+            and os.path.isabs(words[1])
+            and UNKNOWN not in words[1]
+        ):
+            blocked |= after == "&&" and not accessible(words[1])
             folder = words[1]
             continue
         found = of_words(words, depth, in_shell=True)
@@ -154,7 +163,9 @@ def of_line(line: str, depth: int) -> Started | None:
             return None
         more = moved or after not in ("", ";", "\n") or i + 1 < len(parts)
         return found._replace(
-            folder=found.folder or folder, around=found.around or more
+            blocked=blocked or found.blocked,
+            folder=found.folder or folder,
+            around=found.around or more,
         )
     return None
 
@@ -169,15 +180,65 @@ def of_words(words: list[str], depth: int, in_shell: bool) -> Started | None:
     return found and found._replace(assignments=tuple(bindings) + found.assignments)
 
 
+DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?")
+SIGNALS = {sig.name.removeprefix("SIG") for sig in signal.Signals}
+
+
+def timeout_command(rest: list[str]) -> list[str]:
+    """Strip recognized timeout options and one duration, or reject the line."""
+    while rest and rest[0].startswith("-"):
+        flag, rest = rest[0], rest[1:]
+        if flag == "--":
+            break
+        if flag in ("--foreground", "--preserve-status", "-v", "--verbose"):
+            continue
+        option = re.fullmatch(r"(-[ks]|--kill-after=?|--signal=?)(.*)", flag)
+        if not option:
+            return []
+        key, value = option.groups()
+        if key.startswith("--") and bool(value) != key.endswith("="):
+            return []
+        if not value and rest:
+            value, rest = rest[0], rest[1:]
+        if key.startswith(("-k", "--kill")):
+            if not DURATION.fullmatch(value):
+                return []
+        elif value.upper().removeprefix("SIG") not in SIGNALS and not (
+            re.fullmatch(r"[0-9]{1,2}", value) and int(value) < signal.NSIG
+        ):
+            return []
+    return rest[1:] if rest and DURATION.fullmatch(rest[0]) else []
+
+
+def wrapper(name: str, rest: list[str]) -> list[str]:
+    if name == "timeout":
+        return timeout_command(rest)
+    if name == "nice":
+        if (
+            rest[:1] == ["-n"]
+            and len(rest) > 1
+            and re.fullmatch(r"[+-]?[0-9]+", rest[1])
+        ):
+            rest = rest[2:]
+        elif rest and re.fullmatch(r"(?:--adjustment=|-n|-)[+-]?[0-9]+", rest[0]):
+            rest = rest[1:]
+    if name in ("time", "command") and rest[:1] == ["-p"]:
+        rest = rest[1:]
+    if rest[:1] == ["--"]:
+        return rest[1:]
+    return [] if rest and rest[0].startswith("-") else rest
+
+
 def program(words: list[str], depth: int, in_shell: bool) -> Started | None:
     if not words or UNKNOWN in words[0] or depth > MAX_DEPTH:
         return None
     first, rest = words[0], words[1:]
     name = os.path.basename(first)
-    if name == "nohup" or (in_shell and first in ("exec", "command")):
-        if not rest or rest[0].startswith("-"):
+    builtin = in_shell and first in ("exec", "command", "time")
+    if builtin or name in ("timeout", "nice", "nohup", "time"):
+        if not builtin and not shutil.which(first):
             return None
-        return of_words(rest, depth + 1, in_shell=False)
+        return of_words(wrapper(name, rest), depth + 1, in_shell=False)
     if name not in ("env", "bash", "sh") and not PYTHON.fullmatch(name):
         # A name without a slash is looked up on PATH, where no kit hook is.
         return Started(first, rest) if "/" in first else None
@@ -205,7 +266,7 @@ def of_env(rest: list[str], depth: int) -> Started | None:
     bindings = []
     while rest and (rest[0].startswith("-") or ASSIGN.fullmatch(rest[0])):
         if rest[0] == "-C" and len(rest) > 1:
-            if folder or not accessible(rest[1]):
+            if folder or not os.path.isabs(rest[1]) or UNKNOWN in rest[1]:
                 return None
             folder, rest = rest[1], rest[2:]
         elif rest[0] == "-u" and len(rest) > 1 and rest[1] not in ("HOME", "PATH"):
@@ -223,13 +284,22 @@ def of_env(rest: list[str], depth: int) -> Started | None:
             return None
     found = of_words(rest, depth + 1, in_shell=False)
     return found and found._replace(
-        folder=found.folder or folder, assignments=tuple(bindings) + found.assignments
+        blocked=found.blocked or bool(folder and not accessible(folder)),
+        folder=found.folder or folder,
+        assignments=tuple(bindings) + found.assignments,
     )
+
+
+def invalid_unicode(hook: dict) -> bool:
+    """JSON permits lone surrogate escapes that cannot form a command."""
+    args = hook.get("args")
+    values = [hook.get("command"), *(args if isinstance(args, list) else [])]
+    return any(isinstance(v, str) and re.search(r"[\ud800-\udfff]", v) for v in values)
 
 
 def start(hook: dict) -> Started | None:
     command, given = hook.get("command"), hook.get("args")
-    if not isinstance(command, str) or UNKNOWN in command:
+    if not isinstance(command, str) or UNKNOWN in command or invalid_unicode(hook):
         return None
     if "args" in hook:
         if not isinstance(given, list) or not all(
@@ -269,19 +339,49 @@ def switched_off(hook: dict) -> list[str]:
     return [k + "=0" for k in keys if values.get(k) == "0"]
 
 
-def runs(hook: object, script: str, args: list[str]) -> str:
-    """`runs` when the entry starts the script with these arguments, `around`
-    when a redirection or another command around it can change what the script
-    reads or what its answer does, else nothing: it does not surely start it."""
-    if not isinstance(hook, dict) or hook.get("type") != "command":
-        return ""
+class Invocation(NamedTuple):
+    event: str
+    matcher: object
+    condition: object
+    script: str
+    args: tuple[str, ...]
+    runs: bool
+    around: bool
+
+
+def invocation(
+    hook: object, event: str = "", matcher: object = ""
+) -> Invocation | None:
+    """Resolve shell and argv forms without executing any part of the command."""
+    if not isinstance(hook, dict):
+        return None
     found = start(hook)
     if found is None:
-        return ""
+        return None
     path = os.path.join(found.folder, found.script)
-    if UNKNOWN in path or not os.path.isabs(path) or found.args != args:
+    if (
+        UNKNOWN in path
+        or not os.path.isabs(path)
+        or any(UNKNOWN in a for a in found.args)
+    ):
+        return None
+    return Invocation(
+        event,
+        matcher,
+        hook.get("if"),
+        os.path.normpath(path),
+        tuple(found.args),
+        not found.blocked and hook.get("type", "command") == "command",
+        found.around,
+    )
+
+
+def runs(hook: object, script: str, args: list[str]) -> str:
+    """Match an invocation, flagging extra commands that can change its answer."""
+    found = invocation(hook)
+    if not found or not found.runs or found.args != tuple(args):
         return ""
-    if os.path.realpath(path) != os.path.realpath(script):
+    if os.path.realpath(found.script) != os.path.realpath(script):
         return ""
     return "around" if found.around else "runs"
 

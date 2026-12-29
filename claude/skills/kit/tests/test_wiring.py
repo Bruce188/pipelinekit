@@ -219,3 +219,170 @@ def test_more_time_keeps_the_session_hook_wired(kit):
     change_session_entry(kit, lambda h: h.update(timeout=60))
     rc, out = check(kit, "--quick")
     assert rc == 0 and "Result: healthy" in out, out
+
+
+def guard_group(data):
+    return next(
+        g["hooks"]
+        for g in data["hooks"]["PreToolUse"]
+        if any(h.get("args") == ["git", "git"] for h in g["hooks"])
+    )
+
+
+def wrapped(h, form):
+    import shlex
+
+    copy = h.copy()
+    copy["command"] = form.format(shlex.join([h["command"], *copy.pop("args", [])]))
+    return copy
+
+
+def test_timeout_still_runs(kit):
+    def edit(data):
+        for groups in data["hooks"].values():
+            for group in groups:
+                for h in group["hooks"]:
+                    if h.get("args") == ["git", "git"] or h["command"].endswith(
+                        "session-check.py"
+                    ):
+                        h.update(wrapped(h, "timeout 5 {}"))
+                        h.pop("args", None)
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    assert "edited" in out
+
+
+def test_surrogate_in_command(kit):
+    add_hook(kit, "/bad/\ud800")
+    rc, out = check(kit, "--quick")
+    assert rc != 2 and "invalid Unicode" in out and "Result:" in out, out
+    assert "Traceback" not in out
+
+
+def test_prompt_is_not_a_second_run(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            dict(
+                next(h for h in hooks if h.get("args") == ["git", "git"]), type="prompt"
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "wired 2 times" not in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize("form", ["{}", "python3 {}", "true && {}"])
+def test_equivalent_duplicate(kit, form):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            wrapped(next(h for h in hooks if h.get("args") == ["git", "git"]), form)
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "bash-guard.py is wired 2 times" in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize(
+    "form", ["timeout 5 {}", "cd /nonexistent && {}", "env -C /nonexistent {}"]
+)
+def test_repair_replaces_wrapper(kit, form):
+    path = kit["home"] / "settings.json"
+    original = json.loads(path.read_text())["hooks"]
+
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h.get("args") == ["git", "git"])
+        hooks[hooks.index(h)] = wrapped(h, form)
+
+    edit_json(kit, "settings.json", edit)
+    if "nonexistent" in form:
+        assert "no longer wired" in check(kit, "--quick")[1]
+    reinstall(kit)
+    assert json.loads(path.read_text())["hooks"] == original
+
+
+def reinstall(kit):
+    subprocess.run(
+        ["bash", str(REPO / "scripts/install.sh"), "--no-serena"],
+        env=kit["env"],
+        capture_output=True,
+        check=True,
+    )
+
+
+def test_seeded_repair(kit):
+    import random
+
+    rng = random.Random(484)
+    forms = [
+        "timeout --foreground -k 2 5 {}",
+        "env {}",
+        "nice -n 2 {}",
+        "nohup {}",
+        "exec {}",
+        "command {}",
+        "time {}",
+        "bash -c '{}'",
+        "sh -c '{}'",
+        "python3 {}",
+        "true && {}",
+        "{{ {}; }}",
+    ]
+    path = kit["home"] / "settings.json"
+    data = json.loads(path.read_text())
+    original = json.loads(path.read_text())["hooks"]
+    entries = [g["hooks"] for groups in data["hooks"].values() for g in groups]
+    rng.shuffle(forms)
+    for hooks in entries:
+        for i, h in enumerate(hooks):
+            hooks[i] = wrapped(
+                h,
+                forms.pop()
+                if forms
+                else rng.choice(["timeout 5 {}", "nice {}", "env python3 {}"]),
+            )
+    script = str(kit["home"] / "hooks/bash-guard.py")
+    own = [
+        {"type": "command", "command": prefix + script}
+        for prefix in (
+            "echo ",
+            "python3 -m py_compile ",
+            "timeout --bad 5 ",
+            "python3 '",
+        )
+    ]
+    data["hooks"]["Custom"] = [{"hooks": own}]
+    raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
+    text = json.dumps(data)
+    for h, line in zip(own, raw, strict=True):
+        text = text.replace(json.dumps(h), line)
+    path.write_text(text)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    assert path.read_text() == text
+    reinstall(kit)
+    after = path.read_text()
+    hooks = json.loads(after)["hooks"]
+    assert hooks.pop("Custom") == [{"hooks": own}]
+    assert hooks == original
+    assert all(line in after for line in raw)
+    assert "[warn]" in check(kit, "--quick")[1]
+
+
+def test_blocked_leftover_is_reported(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            wrapped(
+                next(h for h in hooks if h.get("args") == ["git", "git"]),
+                "cd /nonexistent && {}",
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[warn]" in out and "wired 2 times" not in out, out
