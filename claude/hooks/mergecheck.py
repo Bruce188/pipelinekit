@@ -7,8 +7,9 @@
       .gitleaksignore. Each comes from HEAD, or from the merge when it takes
       the file unchanged from a base branch on origin. HEAD... are the commits
       merged. Exit 1, with the reason, when a rules file cannot be had.
-  mergecheck.py hidden HOOK
-      warn about staged text files that a git attribute hides from gitleaks
+  mergecheck.py hidden HOOK --staged | --log-opts=OPTIONS
+      warn about text files that a git attribute hides from the gitleaks scan
+      with that option: staged ones, or those of the commits git log lists
 
 bash-guard.py calls beyond_base() for the never-stage list. Stdlib only.
 """
@@ -106,19 +107,25 @@ def rules(folder: str, heads: list[str]) -> None:
 # ---------------------------------------------------------------- attributes
 
 
-def hidden() -> list[str]:
-    """The staged text files whose diff git keeps from gitleaks, by the
+def hidden(what: str) -> list[str]:
+    """The text files whose diff git keeps from the scan of `what`, by the
     attributes that hold in this environment: marked binary, or read through a
     diff driver that is binary or converts the text."""
-    raw = fs.git(
-        "diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames",
-        "--diff-filter=d",
-    ).split(b"\0")  # fmt: skip
-    blobs = {}
-    for head, path in fs.paired(raw[:-1:2], raw[1::2]):
+    command = ["diff", "--cached"]
+    if what != "--staged":
+        options = what[len("--log-opts=") :].split()
+        command = ["log", "--format=", "--no-show-signature", *options]
+    # Before the options: --not and --remotes hold for the commits after them.
+    command[1:1] = ["--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=d"]
+    blobs: dict[bytes, set[str]] = {}
+    fields = iter(fs.git(*command).split(b"\0"))
+    for head in fields:
+        if head[:1] != b":":  # git log also ends each commit
+            continue
+        path = next(fields)
         _, mode, _, sha, _ = head.decode().split()
         if mode in fs.REGULAR:
-            blobs[path] = sha
+            blobs.setdefault(path, set()).add(sha)
     if not blobs:
         return []
     data = b"".join(path + b"\0" for path in blobs)
@@ -143,17 +150,20 @@ def hidden() -> list[str]:
                 drivers.add(name)
     paths = [p for p, value in marked.items() if value == "unset" or value in drivers]
     # What is binary by its content is never scanned, whatever the attributes.
-    sizes = fs.sizes([blobs[p] for p in paths])
-    return [fs.decoded(p) for p, size in fs.paired(paths, sizes) if size and size[1]]
+    found = [(p, sha) for p in paths for sha in blobs[p]]
+    sizes = fs.sizes([sha for _, sha in found])
+    text = {p for (p, _), size in fs.paired(found, sizes) if size and size[1]}
+    return [fs.decoded(p) for p in paths if p in text]
 
 
-def warn_hidden() -> None:
-    paths = hidden()
+def warn_hidden(what: str) -> None:
+    paths = hidden(what)
+    files = "staged files" if what == "--staged" else "files of the incoming commits"
     if paths:
         names = ", ".join(fs.shown(p) for p in paths[:5])
         more = f" and {len(paths) - 5:,} more" if len(paths) > 5 else ""
         fs.warn(
-            "a git attribute hides these staged files from the secret scan, so "
+            f"a git attribute hides these {files} from the secret scan, so "
             f"they were NOT scanned: {names}{more}"
         )
 
@@ -210,8 +220,8 @@ def main(argv: list[str]) -> int:
     fs.HOOK = argv[1]
     sys.stderr.reconfigure(errors="backslashreplace")
     try:
-        if argv[0] == "hidden":
-            warn_hidden()
+        if argv[0] == "hidden" and len(argv) == 3:
+            warn_hidden(argv[2])
         elif argv[0] == "rules" and len(argv) > 2:
             rules(argv[2], argv[3:])
         else:

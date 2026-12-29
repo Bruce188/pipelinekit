@@ -113,11 +113,9 @@ plain_scan() (
   # Git 2.43+ can read attributes from the empty tree instead of the worktree.
   GIT_ATTR_SOURCE=$(git hash-object -t tree --stdin </dev/null) || return 4
   export GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1
-  if [ "$2" = --staged ]; then
-    # An older git still reads the worktree's: name what they hide.
-    python3 -I "$(dirname "$(realpath "$0")")/../hooks/mergecheck.py" hidden "${hook}" ||
-      echo "${hook}: warning: cannot tell whether git attributes hide staged files from the secret scan" >&2
-  fi
+  # An older git still reads the worktree's: name what they hide.
+  python3 -I "$(dirname "$(realpath "$0")")/../hooks/mergecheck.py" hidden "${hook}" "$2" ||
+    echo "${hook}: warning: cannot tell whether git attributes hide files from the secret scan" >&2
   gitleaks "$@"
 )
 
