@@ -1278,13 +1278,17 @@ def test_the_handoff_file_and_the_compacted_session_rule_are_stated():
     assert "`docs/loops/handoff-<name>.md`" in last
 
 
-def test_the_stack_merge_up_command_runs_without_a_prompt():
+@pytest.mark.parametrize("home", ["~/.claude", "/opt/another-kit"])
+def test_the_stack_merge_up_command_runs_without_a_prompt(home, monkeypatch):
     sys.path.insert(0, str(HERE.parent))
     import loop_results
 
+    folder = Path(home).expanduser() / "skills/judge-loop"
+    monkeypatch.setattr(loop.loop_state, "skill_dir", lambda: folder)
     text = loop_results.stack_fix_next("kit-builder", "fix its items")
     (cmd,) = re.findall(r"\((python3 \S+/ship_stack\.py update [^;]+);", text)
-    rules = re.findall(r"Bash\(([^()]*)\)", skill().split("---")[1])
+    installed = skill().split("---")[1].replace("~/.claude", home)
+    rules = re.findall(r"Bash\(([^()]*)\)", installed)
     assert any(r.endswith(" *") and cmd.startswith(r[:-1]) for r in rules), (
         cmd,
         rules,

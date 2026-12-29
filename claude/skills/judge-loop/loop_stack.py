@@ -360,8 +360,8 @@ def chain_heads(ctx, stack, then):
             lower = show_branch(below[0])
             raise refuse(
                 f"{branch} does not hold {lower}, the branch below it",
-                f"merge {lower} into {branch} with python3 ~/.claude/skills/ship/"
-                f"ship_stack.py update {branch} (never rebase), then {then}",
+                f"merge {lower} into {branch} with python3 {stack_script()} "
+                f"update {branch} (never rebase), then {then}",
             )
         heads[str(entry["pr"])] = sha
         below = (entry["branch"], sha)

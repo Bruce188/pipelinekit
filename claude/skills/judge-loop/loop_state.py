@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -311,6 +312,14 @@ def agents_dir():
 
 def skill_dir():
     return Path(os.path.abspath(__file__)).parent
+
+
+def stack_script():
+    """Path in the form installed in the judge-loop skill's allowed-tools rule."""
+    skills = skill_dir().parent
+    if skills == Path.home() / ".claude/skills":
+        return "~/.claude/skills/ship/ship_stack.py"
+    return shlex.quote(str(skills / "ship/ship_stack.py"))
 
 
 def utc_stamp():

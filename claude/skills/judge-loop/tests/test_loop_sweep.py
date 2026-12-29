@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 
-from loop_fixtures import HERE, ends, loop, result
+from loop_fixtures import HERE, STACK_SCRIPT, ends, loop, result
 from test_loop_stack import CRITERIA, build_stack
 
 REPO = HERE.parents[3]
@@ -333,7 +333,7 @@ def test_a_stack_start_waits_for_the_sweep(sb):
         "docs/loops/feat-12-b/build/sweep.md (pr N), commit and record each "
         "under ## Fixed in that file (N. Fixed: <commit> <what>, or N. Not "
         "changed: <why>), then merge that branch into the next pull request "
-        "up (python3 ~/.claude/skills/ship/ship_stack.py update <the branch "
+        f"up (python3 {STACK_SCRIPT} update <the branch "
         "above>; never rebase) before the next fixer starts; then loop.py brief"
         " --usage-left N --usage-reset <time>."
     ), run.last

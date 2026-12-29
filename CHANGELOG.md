@@ -152,6 +152,11 @@
   without the tag, instead of waiting.
 - kit: a `gh`, `claude` or `gitleaks` that fails on `--version` is a warning,
   not a pass.
+- Stack updates preserve unrelated worktrees and stop before pushing on
+  incomplete checks. Pre-push checks continue after individual lookup failures.
+  Recovery commands use the installed kit, and docs checks catch broken
+  cross-page links
+  ([#512](https://github.com/Bruce188/pipelinekit/issues/512)).
 
 ## 0.1.0 — 2026-11-03
 

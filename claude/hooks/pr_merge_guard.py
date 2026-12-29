@@ -16,10 +16,8 @@ with `ssh -G`; one that names github but does not resolve to it is skipped with
 a line saying so. gh is always given the host (--repo github.com/owner/name),
 and $GH_HOST is kept from it for a github.com remote. The check fails open:
 without gh, when gh fails or gives no answer within TIMEOUT seconds, or when a
-branch has more than LIMIT open pull requests into it, that branch is not
-checked, nor are the branches after it (gh is not asked again), and one line
-says so and why; the push goes on unless a branch checked before holds an
-open pull request's head. Human override:
+branch reaches LIMIT open pull requests, the check names what it skipped.
+Other branches are still checked. Any match refuses the push. Human override:
 ALLOW_PR_MERGE_PUSH=1, logged as an override. Exit 3 refuses; any other exit
 lets the push through. Stdlib only.
 """
@@ -29,8 +27,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 HOOK = "pre-push"
@@ -252,6 +252,23 @@ def skipped(why: str, logged: bool = True, goes_on: bool = True) -> int:
     return 0
 
 
+def rewritten(remote: str, url: str) -> bool:
+    """Git passes the expanded URL to pre-push. Compare it with the raw setting."""
+    for key in ("pushurl", "url"):
+        p = subprocess.run(
+            ["git", "config", "--get-all", f"remote.{remote}.{key}"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SSH_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if p.returncode == 0:
+            return url not in p.stdout.splitlines()
+    return False
+
+
 def check(argv: list[str], stdin: str) -> int:
     url = argv[1] if len(argv) > 1 else ""
     remote = argv[0] if argv and argv[0] != url else ""
@@ -259,20 +276,20 @@ def check(argv: list[str], stdin: str) -> int:
     if not refs:
         return 0
     repo, note = resolve(url, os.environ.get("GH_HOST", ""))
+    if not repo and remote and rewritten(remote, url):
+        note = f"remote {plain(remote)} was rewritten outside GitHub (url.*.insteadOf)"
     if note:
         return skipped(note, logged=False)
     if not repo:
         return 0
     hits, skips = [], []
-    for i, (branch, tip) in enumerate(refs):
+    failures: dict[str, list[str]] = {}
+    for branch, tip in refs:
         try:
             prs = open_prs(repo, branch)
         except Skip as err:
-            # gh missing, failing or slow fails the same way for every branch
-            # left: one line names them all, and gh is not asked again.
-            left = ", ".join(plain(b) for b, _ in refs[i:])
-            skips.append(f"{err} ({left} not checked)")
-            break
+            failures.setdefault(str(err), []).append(plain(branch))
+            continue
         found = [(branch, pr) for pr in prs if holds(tip, pr.get("headRefOid"))]
         if not found and len(prs) >= LIMIT:
             skips.append(
@@ -280,13 +297,20 @@ def check(argv: list[str], stdin: str) -> int:
                 f"it and only the first {LIMIT} were read"
             )
         hits += found
-    # The branches that could not be checked are skipped on one line; a hit on
-    # a branch checked before still refuses.
+    for error, branches in failures.items():
+        skips.append(f"{error} ({', '.join(branches)} not checked)")
     for why in skips:
         skipped(why, logged="not installed" not in why, goes_on=not hits)
     if not hits:
         return 0
     override = os.environ.get("ALLOW_PR_MERGE_PUSH") == "1"
+    home = Path(__file__).resolve().parents[1]
+    script = home / "skills/ship/ship_stack.py"
+    command = (
+        "~/.claude/skills/ship/ship_stack.py"
+        if home == Path.home() / ".claude"
+        else shlex.quote(str(script))
+    )
     for branch, pr in hits:
         number, head, base = (
             plain(pr.get("number")),
@@ -312,8 +336,7 @@ def check(argv: list[str], stdin: str) -> int:
             "to date by merging each base into the branch built on it "
             f"(git merge {base} on {head}), never the other way round: undo the "
             f"merge on {base} (git branch -f {base} {where} when it holds no "
-            "other work), then run python3 ~/.claude/skills/ship/ship_stack.py "
-            f"update {head} "
+            f"other work), then run python3 {command} update {head} "
             f"(humans: ALLOW_PR_MERGE_PUSH=1) [{RULE}]",
             file=sys.stderr,
         )
