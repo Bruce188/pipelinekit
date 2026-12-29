@@ -372,6 +372,46 @@ def render(proj: Path) -> None:
 # Each check gets a fresh page already at widgets.html (or index.html).
 
 
+class ReactionClock:
+    """Freeze widget timers before dispatch, independently of Playwright's timeout.
+
+    A synchronous response must already be present at virtual time zero.
+    Advance only the allowed widget time for debounced or animated responses.
+    Leave the clock running at real speed during stability checks.
+    """
+
+    def __init__(self, page):
+        self.page = page
+        # Keep native time available to synchronous code (including a blocking
+        # handler that spins on performance.now() or Date.now()).
+        native = page.evaluate_handle(
+            "() => ({now: performance.now.bind(performance), Date})"
+        )
+        page.clock.install(time=0)
+        self.now = page.evaluate_handle("() => Date.now.bind(Date)")
+        page.evaluate(
+            "native => { performance.now = native.now; window.Date = native.Date; }",
+            native,
+        )
+
+    def __enter__(self):
+        # pause_at takes epoch seconds. Jump forward before the user action,
+        # never between dispatch and the assertion.
+        self.page.clock.pause_at(self.now.evaluate("now => now()") / 1000 + 60)
+        return self
+
+    def __exit__(self, *exc):
+        self.page.clock.resume()
+
+    def expect(self, condition, arg=None, *, budget=0, step=None):
+        remaining = budget
+        while not self.page.evaluate(condition, arg):
+            assert remaining, f"no response within {budget} ms: {condition} {arg!r}"
+            tick = min(step or budget, remaining)
+            self.page.clock.run_for(tick)
+            remaining -= tick
+
+
 def check_tabs(page, settle):
     tabs = page.locator(".pkit-cmp-tab")
     assert tabs.count() == 2
@@ -548,44 +588,30 @@ def check_terminal(page, settle):
     btn("speed").click()
     btn("speed").click()  # 4x
     assert btn("speed").inner_text() == "4×"
-    # Measure from click dispatch to the controls stopping, excluding time
-    # waiting for Playwright to deliver the click. Keep the native clock.
-    pause_latency = btn("pause").evaluate_handle(
-        """pause => {
-            const now = performance.now.bind(performance);
-            let elapsed;
-            document.addEventListener('click', function measure(event) {
-                if (!pause.contains(event.target)) return;
-                document.removeEventListener('click', measure, true);
-                const start = now();
-                const observer = new MutationObserver(() => {
-                    if (pause.disabled) {
-                        elapsed = now() - start;
-                        observer.disconnect();
-                    }
-                });
-                observer.observe(pause, {attributeFilter: ['disabled']});
-            }, true);
-            return () => elapsed;
-        }"""
-    )
-    # Freeze playback so Pause always lands mid-command.
-    page.clock.install(time=0)
-    page.clock.pause_at(60)
-    # typeChunk waits 60 ms after the prompt and 40 ms per character at 1×.
-    speed = 4
-    typing_tick_ms = 40 // speed
-    btn("play").click()
-    page.clock.run_for(60 // speed + typing_tick_ms)
-    screen.locator(".cmd").wait_for(timeout=10000)
-    btn("pause").click()
-    # An interrupted command finishes on the next tick.
-    page.clock.run_for(typing_tick_ms)
-    page.clock.resume()
-    page.wait_for_function("read => read() !== undefined", arg=pause_latency)
-    latency = pause_latency.evaluate("read => read()")
-    # Leave scheduling headroom while rejecting a 400 ms blocking handler.
-    assert latency < 300, f"Pause took {latency} ms"
+    # Timers stay frozen from Play through Pause. Also bound renderer CPU
+    # consumption so a blocking handler cannot masquerade as synchronous.
+    clock = ReactionClock(page)
+    metrics = page.context.new_cdp_session(page)
+    metrics.send("Performance.enable", {"timeDomain": "threadTicks"})
+
+    def cpu_ms():
+        values = metrics.send("Performance.getMetrics")["metrics"]
+        return next(v["value"] for v in values if v["name"] == "ThreadTime") * 1000
+
+    with clock:
+        btn("play").click()
+        # At 4x the prompt takes 15 ms and each character takes 10 ms.
+        clock.expect(
+            "!!document.querySelector('[data-tm-screen] .cmd')", budget=120, step=25
+        )
+        start = cpu_ms()
+        btn("pause").click()
+        clock.expect("""() =>
+            document.querySelector('.pkit-term [data-act="pause"]').disabled
+            && !document.querySelector('.pkit-term [data-act="play"]').disabled""")
+        elapsed = cpu_ms() - start
+        assert elapsed < 40, f"Pause consumed {elapsed:.1f} ms of renderer CPU"
+        page.clock.run_for(10)
     paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
     settle(stopped, {"text": paused_at, "width": "25%"}, ms=1000, watch=watch_stopped)
     btn("play").click()
