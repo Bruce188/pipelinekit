@@ -3,7 +3,8 @@ tested gate names every criterion no passing round covered."""
 
 import json
 
-from ship_fixtures import BRANCH, gates, last_line, refused
+import pytest
+from ship_fixtures import BRANCH, gates, last_line, ref, refused
 
 
 def record_pass(sb, *more):
@@ -186,8 +187,9 @@ def test_part_refuses_any_unknown_name(sb):
 def test_closing_after_a_part_requires_the_rest(sb):
     part(sb, "Covers: one")
     assert record_pass(sb).returncode == 0
-    sb.state(pr=sb.pr(body="Closes #1\nCovers: one"),
-             bodies={"1": "- [ ] one\n- [ ] two"})
+    sb.state(
+        pr=sb.pr(body="Closes #1\nCovers: one"), bodies={"1": "- [ ] one\n- [ ] two"}
+    )
     assert tested_now(sb)["state"] == "fail"
 
 
@@ -201,7 +203,9 @@ def test_part_instructions():
     from pathlib import Path
 
     skill = (Path(__file__).parents[1] / "SKILL.md").read_text()
-    assert any("Part of #N" in line and "Covers:" in line for line in skill.splitlines())
+    assert any(
+        "Part of #N" in line and "Covers:" in line for line in skill.splitlines()
+    )
 
 
 def test_part_cannot_swap_issue_numbers(sb):
@@ -212,3 +216,95 @@ def test_part_cannot_swap_issue_numbers(sb):
     assert tested_now(sb)["state"] == "fail"
     sb.state(bodies={"1": body})
     assert tested_now(sb)["state"] == "fail"
+
+
+@pytest.mark.parametrize(
+    "closing", ["Closes o/r#1", "Closes https://github.com/o/r/issues/1", ""]
+)
+def test_closing_overrides_part(sb, closing):
+    part(sb, "Covers: one")
+    assert record_pass(sb).returncode == 0
+    pr = sb.pr(
+        body=f"Part of #1\nCovers: one\n{closing}",
+        closingIssuesReferences=[] if closing else [ref(1)],
+    )
+    sb.state(pr=pr, bodies={"1": "- [x] one\n- [x] two"})
+    assert "#1 two" in tested_now(sb)["detail"]
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one", "#1 two"]
+
+
+def test_sidebar_adds_another_issue(sb):
+    sb.state(pr=sb.pr(closingIssuesReferences=[ref(1), ref(2)]))
+    assert record_pass(sb).returncode == 0
+    assert "#2 it works" in rounds(sb)[-1]["criteria"]
+
+
+@pytest.mark.parametrize("refs", [None, "bad", [{}]])
+def test_unreadable_closing_list(sb, refs):
+    sb.state(pr=sb.pr(closingIssuesReferences=refs))
+    done = record_pass(sb)
+    assert done.returncode == 1
+    assert "cannot read" in done.stderr and "closing" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("line", "hint"), [("", "Covers:"), ("Covers: typo", "no matching criterion in #1")]
+)
+def test_unnumbered_part(sb, line, hint):
+    other_branch(sb)
+    pr = sb.pr(
+        headRefName="feat/thing", body="Closes #2", closingIssuesReferences=[ref(2)]
+    )
+    sb.state(pr=pr)
+    assert record_pass(sb).returncode == 0
+    sb.state(pr=dict(pr, body=f"Closes #2\nPart of #1\n{line}"))
+    assert hint in tested_now(sb)["detail"]
+    assert hint in record_pass(sb).stderr
+
+
+@pytest.mark.parametrize("when", ["before", "on_view", "on_ready_view"])
+def test_merge_rereads_closing_issues(sb, when):
+    bodies = {"1": "- [x] one\n- [x] two", "2": "- [x] other"}
+    pr = sb.pr(
+        body="Part of #1\nCovers: one\nCloses #2", closingIssuesReferences=[ref(2)]
+    )
+    sb.state(pr=pr, bodies=bodies)
+    sb.passed()
+    sb.state(
+        pr=sb.pr(body="Closes #1\nCloses #2", closingIssuesReferences=[ref(1), ref(2)]),
+        bodies=bodies,
+    )
+    if when != "before":
+        state = sb.fake / "state.json"
+        later = sb.fake / "later.json"
+        state.rename(later)
+        hook = {"1" if when == "on_view" else "0": ["cp", str(later), str(state)]}
+        sb.state(pr=pr, bodies=bodies, **{when: hook})
+    done = sb.ship("merge", "--stay")
+    assert not sb.calls("pr merge"), done.stdout
+    assert done.returncode == 1 and "#1 two" in last_line(done), done.stdout
+
+
+def test_left_counts_only_unticked_uncovered(sb):
+    part(sb, "Covers: three", "- [x] one\n- [X] two\n- [ ] three\n- [ ] four")
+    sb.passed()
+    assert "1 left for later" in tested_now(sb)["detail"]
+
+
+def test_formatted_covers(sb):
+    part(sb, "  - cOvErS: `one`\n  Covers: two")
+    assert record_pass(sb).returncode == 0
+    assert rounds(sb)[-1]["criteria"] == ["#1 one", "#1 two"]
+
+
+def test_empty_formatted_covers(sb):
+    part(sb, "Covers: one\n * COVERS: ``")
+    assert record_pass(sb).returncode == 1
+
+
+def test_ambiguous_follow_up(sb):
+    sb.state(bodies={"1": "- [ ] check\n- [ ] check #12"})
+    sb.passed()
+    sb.state(bodies={"1": "- [ ] check #13\n- [ ] check #12"})
+    assert "#1 check #13" in tested_now(sb)["detail"]
