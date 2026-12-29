@@ -821,3 +821,73 @@ PUSH_SETTING = re.compile(
     r"remote\..+\.(?:push|url|pushurl|mirror)|url\..+\.(?:push)?insteadof|"
     r"branch\..+\.pushremote|remote\.pushdefault|push\.default"
 )
+
+
+class Cases:
+    """Track case headers and arms while read() consumes shell words.
+
+    Pattern parentheses and pipes are data. Drop the pattern at its final
+    parenthesis, keeping the substitutions already collected by read().
+    """
+
+    def __init__(self) -> None:
+        self.stack: list[str] = []
+        self.word = self.pattern = self.depth = 0
+        self.command = True
+        self.name = False
+
+    def boundary(self, out: list[str], cmd: str, i: int) -> bool:
+        word = "".join(out[self.word :])
+        c = cmd[i]
+        state = self.stack[-1] if self.stack else ""
+        if state == "pattern" and word == "esac" and self.word == self.pattern:
+            self.stack.pop()
+        elif state == "pattern":
+            if c == ")" and not self.depth:
+                del out[self.pattern :]
+                out.append("\n")
+                self.word = len(out)
+                self.stack[-1] = "body"
+                self.command = True
+                return True
+            if c == "(" and self.word != self.pattern:
+                self.depth += 1
+            elif c == ")":
+                self.depth -= 1
+            if not word and c.isspace() and self.pattern == self.word:
+                self.pattern += 1
+        elif state == "subject" and word:
+            self.stack[-1] = "in"
+        elif state == "in" and word == "in":
+            self.stack[-1] = "pattern"
+            self.pattern = len(out) + 1
+        elif word and self.command:
+            if self.name and word not in ("{", "case"):
+                self.name = False
+                self.word = len(out) + 1
+                return False
+            self.name = word in ("function", "coproc")
+            if word == "case":
+                self.stack.append("subject")
+            elif state == "body" and word == "esac":
+                self.stack.pop()
+            self.command = self.name or word in (
+                "!",
+                "{",
+                "if",
+                "while",
+                "until",
+                "then",
+                "do",
+                "else",
+                "elif",
+                "time",
+            )
+        if self.stack[-1:] == ["body"] and cmd.startswith((";;", ";&"), i):
+            self.stack[-1] = "pattern"
+            self.pattern = len(out) + (3 if cmd.startswith(";;&", i) else 2)
+        if c in "();&|\n":
+            self.name = False
+            self.command = True
+        self.word = len(out) + 1
+        return False

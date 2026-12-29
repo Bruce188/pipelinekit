@@ -233,8 +233,6 @@ def bodies(
 def closing(cmd: str, i: int, pair: str = "()") -> int:
     """Index of the bracket that closes the one just before cmd[i], or len(cmd)."""
     depth, quote = 1, ""
-    pending: list[tuple[str, bool, bool, int]] = []
-    docs: list[str] = []
     while i < len(cmd):
         c = cmd[i]
         if c == "\\" and quote != "'":
@@ -245,14 +243,8 @@ def closing(cmd: str, i: int, pair: str = "()") -> int:
             quote, i = "$'", i + 1
         elif c in "'\"`":
             quote = c
-        elif cmd.startswith("<<<", i):
-            i += 2
-        elif cmd.startswith("<<", i):
-            heredoc(cmd, i, pending, docs)
-            i += 1
-        elif c == "\n" and pending:
-            i = bodies(cmd, i, pending, None, docs)
-            continue
+        elif cmd.startswith(("$(", "<(", ">("), i):
+            i = command_end(cmd, i + 2)
         elif c == pair[0]:
             depth += 1
         elif c == pair[1]:
@@ -332,8 +324,16 @@ def limited(read: Callable) -> Callable:
     return wrapped
 
 
-@limited
+def command_end(cmd: str, i: int) -> int:
+    return read(cmd, False, i)[3]
+
+
 def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
+    return read(cmd, here, 0)[:3]
+
+
+@limited
+def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], int]:
     """Read quotes, escapes, comments and here-documents as the shell does.
     Returns the text for tokenize(), with what was quoted masked, the commands
     inside the substitutions ($(...), `...`, <(...), >(...), $[...]) and
@@ -344,9 +344,18 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
     docs: list[str] = []
     pending: list[tuple[str, bool, bool, int]] = []
     dq = here
-    i, n = 0, len(cmd)
+    cases = None
+    if not here and "case" in cmd:
+        from shellrun import Cases
+
+        cases = Cases()
+    depth = 0
+    i, n = start, len(cmd)
     while i < n:
         c, nxt = cmd[i], cmd[i + 1 : i + 2]
+        if cases and not dq and c in WORD_END and cases.boundary(out, cmd, i):
+            i += 1
+            continue
         if not dq and c in "<>" and nxt != "(":
             drop_descriptor(out)
         if c == "\\":
@@ -366,7 +375,7 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
         elif not dq and c == "$" and nxt == '"':
             i += 1  # $"..." is read as a plain "..." string
         elif (c == "$" and nxt in ("(", "[")) or (not dq and c in "<>" and nxt == "("):
-            end = closing(cmd, i + 2, "[]" if nxt == "[" else "()")
+            end = closing(cmd, i + 2, "[]") if nxt == "[" else command_end(cmd, i + 2)
             inner = cmd[i + 2 : end]
             if nxt == "[" or (c == "$" and inner.startswith("(")):
                 inner = f"(({inner}))" if nxt == "[" else f"({inner})"
@@ -431,13 +440,17 @@ def prepare(cmd: str, here: bool = False) -> tuple[str, list[str], list[str]]:
             out.append(c)
             i = bodies(cmd, i, pending, subs, docs)
         else:
+            if start and not dq:
+                if c == ")" and not depth:
+                    break
+                depth += (c == "(") - (c == ")")
             if c == "$" and EXPANDS.match(nxt):
                 out.append(DYN)
             out.append(MASK.get(c, c) if dq else c)
             i += 1
     if dq and not here:
         raise ParseError(UNCLOSED)
-    return "".join(out), subs, docs
+    return "".join(out), subs, docs, i
 
 
 def sequence(body: str) -> list[str] | None:
