@@ -99,7 +99,32 @@ def settle(
             "astra: left uncommitted, they held edits or were git-ignored before "
             "the run: " + show_paths(mine)
         )
-    return [p for p in rest if p not in mine], lines, kept
+    ready, skipped = [], {}
+    for p in rest:
+        if p in mine:
+            continue
+        folder = nested_repo(wt, p)
+        if folder and not secret(p):
+            skipped[p] = skipped[folder + "/"] = None
+        else:
+            ready.append(p)
+    if skipped:
+        lines.append(
+            "astra: left uncommitted with a nested repository: " + show_paths(skipped)
+        )
+    return ready, lines, kept
+
+
+def nested_repo(wt: str, name: str) -> str:
+    rel = ""
+    for part in name.split("/"):
+        rel = os.path.join(rel, part)
+        path = os.path.join(wt, rel)
+        if os.path.islink(path) or not os.path.isdir(path):
+            break
+        if os.path.lexists(os.path.join(path, ".git")):
+            return rel
+    return ""
 
 
 def active_settings(
@@ -177,7 +202,33 @@ def commit_from(wt: str, side: dict, paths: list[str]) -> tuple[int, str]:
     # An unborn branch starts from an empty index.
     if born and (p := git(wt, "read-tree", "HEAD", pin=side)).returncode:
         return failed("read-tree", p)
-    if (p := git(wt, "add", "-A", *SPEC, pin=side, input=literal(paths))).returncode:
+    # A tracked file turned into a folder. Stage just its deletion here.
+    folders = [
+        p
+        for p in paths
+        if not os.path.islink(os.path.join(wt, p))
+        and os.path.isdir(os.path.join(wt, p))
+    ]
+    if folders:
+        removed = git(
+            wt,
+            "update-index",
+            "--force-remove",
+            "-z",
+            "--stdin",
+            pin=side,
+            text=False,
+            input=b"".join(os.fsencode(p) + b"\0" for p in folders),
+        )
+        if removed.returncode:
+            return failed("update-index", removed)
+    leaves = [p for p in paths if p not in folders]
+    if (
+        leaves
+        and (
+            p := git(wt, "add", "-A", *SPEC, pin=side, input=literal(leaves))
+        ).returncode
+    ):
         return failed("add", p)
     out = git(wt, "diff", "--cached", "--name-only", "-z", pin=side)
     if out.returncode:
