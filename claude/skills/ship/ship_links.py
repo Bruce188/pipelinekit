@@ -137,17 +137,25 @@ def partial_issues(body):
     return list(dict.fromkeys(int(m["n"]) for m in PART.finditer(prose(body))))
 
 
-DECLARATION = re.compile(
-    KEYWORD
-    + r"(?:[\w.-]+/[\w.-]+#|https?://[^\s]+/issues/|#)\d+|(?<!\w)covers(?:\*\*|__)?\s*:",
-    re.I,
-)
+REPOSITORY = r"[\w-]+/[\w.-]+"
+COVERAGE_MARKER = re.compile(r"(?<!\w)(?:__)?covers(?:\*\*|__)?\s*:", re.I)
+
+
+def closing_reference():
+    host = re.escape(os.environ.get("GH_HOST") or "github.com")
+    return re.compile(
+        KEYWORD
+        + rf"(?:(?P<short>{REPOSITORY})?#|https://{host}/(?P<url>{REPOSITORY})/issues/)"
+        + ISSUE_NUMBER,
+        re.I,
+    )
 
 
 def visibility_problem(body):
+    closing = closing_reference()
     for number, raw, _, reason, shown in visible_lines(body):
         if reason.startswith("ambiguous") and (
-            PART.search(shown) or DECLARATION.search(shown)
+            PART.search(shown) or closing.search(shown) or COVERAGE_MARKER.search(shown)
         ):
             return (
                 f"line {number} ({reason}): {raw.strip()}. "
@@ -224,25 +232,17 @@ def closing_issues(data, here):
     if not isinstance(refs, list):
         return None
     issues = set()
-    repo = r"[\w-]+/[\w.-]+"
     for item in refs:
         if not isinstance(item, dict) or type(item.get("number")) is not int:
             return None
         if item["number"] <= 0:
             return None
         name = issue_repository(item)
-        if "repository" in item and not re.fullmatch(repo, name):
+        if "repository" in item and not re.fullmatch(REPOSITORY, name):
             return None
         issues.add((name, item["number"]))
 
-    host = re.escape(os.environ.get("GH_HOST") or "github.com")
-    reference = re.compile(
-        KEYWORD
-        + rf"(?:(?P<short>{repo})?#|https://{host}/(?P<url>{repo})/issues/)"
-        + ISSUE_NUMBER,
-        re.I,
-    )
-    for m in reference.finditer(prose(data.get("body"))):
+    for m in closing_reference().finditer(prose(data.get("body"))):
         issues.add(((m["short"] or m["url"] or "").lower(), int(m["n"])))
     return {("" if name == here.lower() else name, n) for name, n in issues}
 

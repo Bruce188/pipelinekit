@@ -503,7 +503,7 @@ FORMAT = re.compile(r"</?(?:a|b|br|em|i|s|span|strong|sub|sup|u) */?>", re.I | r
 COMMENT = re.compile(r"<!--(?!>|->)(?:(?!--).)*-->")
 LINK = re.compile(r"!?\[(?:\\.|[^\[\]\\`<])*\]\(")
 INDENT = re.compile(r"^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*")
-DELIMITER = re.compile(r"(?=.*\|)(?=.*-)[ |:-]+$")
+DELIMITER = re.compile(r"(?=.*[|:])(?=.*-)[ |:-]+$")
 
 
 def unsupported(raw, label):
@@ -535,6 +535,8 @@ def unsupported(raw, label):
             end = link_end(raw, link.end())
             if not end or any(c in raw[link.end() : end] for c in "[]`"):
                 return "complex link"
+            if raw.startswith(("(", ")"), end) and raw.count("(") != raw.count(")"):
+                return "unbalanced link parentheses"
             pos = end
         else:
             return "HTML" if raw[pos] == "<" else "bracket or incomplete link"
@@ -543,6 +545,23 @@ def unsupported(raw, label):
 
 # Raw HTML elements can swallow text beyond a paragraph in an HTML reader.
 ELEMENT = re.compile(r"<(/?)([a-z][\w-]*)(?=[\s/>]|$)([^<>]*)", re.I)
+OPAQUE = frozenset(
+    ("style", "script", "title", "textarea", "template", "svg", "iframe")
+)
+
+
+def update_elements(raw, elements):
+    # A tag in a code span, comment, attribute or link target is inert.
+    starts = {a for a, _ in inline_ranges(raw, ())}
+    for tag in ELEMENT.finditer(raw):
+        if tag.start() not in starts and INLINE_HTML.match(raw, tag.start()):
+            continue
+        name = tag[2].lower()
+        if tag[1]:
+            if elements and elements[-1] == name:
+                elements.pop()
+        elif name in OPAQUE or re.search(r"\bhidden\b", tag[3], re.I):
+            elements.append(name)
 
 
 def block_problems(rows):
@@ -565,22 +584,8 @@ def block_problems(rows):
             footnote |= "[^" in raw and "]:" in raw
             issue = unsupported(raw, label)
             problem = problem or issue
-            if (issue or elements) and reason != "HTML comment":
-                for tag in ELEMENT.finditer(raw):
-                    name = tag[2].lower()
-                    if tag[1]:
-                        if elements and elements[-1] == name:
-                            elements.pop()
-                    elif name in {
-                        "style",
-                        "script",
-                        "title",
-                        "textarea",
-                        "template",
-                        "svg",
-                        "iframe",
-                    } or re.search(r"\bhidden\b", tag[3], re.I):
-                        elements.append(name)
+            if "<" in raw and (issue or elements) and reason != "HTML comment":
+                update_elements(raw, elements)
         yield from repeat("ambiguous " + problem if problem else "", len(run))
 
 

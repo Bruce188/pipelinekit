@@ -93,3 +93,28 @@ def test_presentation():
         "Part of #1 <!-- note -->",
     ):
         assert partial_issues(text) == [1]
+
+
+@pytest.mark.parametrize("delimiter", [":-", "-:", ":--:"])
+def test_one_column(delimiter):
+    body = f"header\n{delimiter}\nx|Closes #1"
+    assert not closed_by(body)
+    assert "table delimiter" in partial_problem(body)
+
+
+def test_bold_coverage_problem():
+    assert "line 1" in partial_problem("__Covers:__ one\n[x]")
+
+
+def test_code_does_not_open_html():
+    assert partial_issues("[x] `<style>`\n\nPart of #1") == [1]
+
+
+def test_extra_parenthesis():
+    assert "link" in partial_problem("[Part of #1](url))")
+
+
+def test_undecided_coverage_reports_the_line():
+    errors = []
+    assert not list(covered_names('[r]: ( "Covers: one"', [], errors))
+    assert "line 1" in errors[0] and "link definition" in errors[0]
