@@ -656,6 +656,13 @@ def miss_exit(role, reason, why, misses, answer):
     )
 
 
+def say_pending_advice(loop):
+    step = pending_advice(loop)
+    for line in step.warnings:
+        say(line)
+    return step
+
+
 def cmd_save(args):
     tokens = whole(args.tokens, "--tokens")
     ctx = Ctx()
@@ -675,10 +682,11 @@ def cmd_save(args):
         raise Exit(2, "Refused: no round is briefed. Next: loop.py brief.")
     mode = pending.get("modes", {}).get(role, "full")
     if mode == "skipped":
+        step = say_pending_advice(loop)
         raise Exit(
             2,
             f"Refused: {role} is skipped in this round. "
-            f"Next: {pending_advice(loop).command}.",
+            f"Next: {step.command}.",
         )
     n = pending["round"]
     answer = f"{loop.rel}/judge/in/r{n}_{role}.txt"
@@ -733,9 +741,7 @@ def cmd_save(args):
     if tokens is not None:
         meta["tokens"] = tokens
     loop.write(f"judge/r{n}_{role}.meta", json.dumps(meta, sort_keys=True) + "\n")
-    step = pending_advice(loop)
-    for line in step.warnings:
-        say(line)
+    step = say_pending_advice(loop)
     if result is None:
         raise miss_exit(role, reason, why, misses, answer)
     after = step.command

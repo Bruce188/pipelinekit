@@ -696,3 +696,21 @@ def test_follow_checkout_steps(sb, checkout):
         assert sb.run("start", "build").code == 0
     sb.git("switch", back.split()[-1])
     assert sb.run(*command.split()[1:]).code == 0
+
+
+def test_skipped_save_lists_items_after_reset(sb):
+    sb.two_judges()
+    sb.start_build()
+    old = sb.head()
+    folder = sb.loopdir()
+    (folder / "map.md").write_text("code | app.py | tests\n")
+    assert sb.judge({"general": 10, "tests": nine("T1")}).code == 1
+    sb.change("app.py", 4)
+    assert sb.run("brief").code == 0
+    sb.git("reset", "--hard", old)
+    run = sb.save("general", 10)
+    assert run.code == 2 and "skipped" in run.last
+    assert "for each item listed above" in run.last
+    assert "[tests T1] holds the round" in run.out
+    (folder / "changes.md").write_text("- r1 [tests T1] answered: checked\n")
+    assert sb.run("brief").code == 0
