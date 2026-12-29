@@ -4,7 +4,9 @@
 Formats ts/tsx/js/jsx/json/yaml files with node_modules/.bin/prettier from
 the nearest folder upward that holds a package.json. Files under
 node_modules, .git, dist or build are left alone, and so is a project without
-its own prettier. A prettier that runs longer than 5 s is stopped.
+its own prettier. A prettier that another user could have put there is not run,
+and one that runs longer than 5 s is stopped, each with one event in the kit's
+log.
 
 Formatting never blocks an edit: the hook prints nothing and always exits 0.
 Python and .NET are left to their own tooling (ruff/black and dotnet format
@@ -17,6 +19,7 @@ import contextlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 
@@ -25,12 +28,8 @@ SKIPPED = {b"node_modules", b".git", b"dist", b"build"}
 LIMIT = 5  # seconds
 
 
-def edited_file(raw: bytes) -> bytes | None:
+def edited_file(event: object) -> bytes | None:
     """The edited file's path when the hook should format it, else None."""
-    try:
-        event = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
-        return None
     given = event.get("tool_input") if isinstance(event, dict) else None
     path = given.get("file_path") if isinstance(given, dict) else None
     if not isinstance(path, str) or not path.endswith(EXTENSIONS):
@@ -44,6 +43,21 @@ def edited_file(raw: bytes) -> bytes | None:
     return path if os.path.isfile(path) else None
 
 
+def untrusted(prettier: bytes) -> str:
+    """Why another user than this one and root could have put `prettier` there,
+    or "": who owns it, .bin, node_modules and the project folder, and whether
+    anyone can write to one of those folders."""
+    path = prettier
+    for _ in range(4):
+        st = os.stat(path)
+        if st.st_uid not in (0, os.geteuid()):
+            return f"another user owns {os.fsdecode(path)}"
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IWOTH:
+            return f"anyone can write to {os.fsdecode(path)}"
+        path = os.path.dirname(path)
+    return ""
+
+
 def prettier_for(path: bytes) -> bytes | None:
     """node_modules/.bin/prettier beside the nearest package.json upward."""
     folder = os.path.dirname(os.path.abspath(path))
@@ -53,19 +67,33 @@ def prettier_for(path: bytes) -> bytes | None:
             return None
         folder = parent
     prettier = os.path.join(folder, b"node_modules", b".bin", b"prettier")
-    if os.path.isfile(prettier) and os.access(prettier, os.X_OK):
-        return prettier
-    return None
+    found = os.path.isfile(prettier) and os.access(prettier, os.X_OK)
+    return prettier if found else None
 
 
 def stop(signum: int, frame: object) -> None:
     raise SystemExit(0)  # runs main's cleanup, which stops prettier
 
 
+def warn(rule: str, reason: str, event: dict) -> None:
+    sys.dont_write_bytecode = True  # leave no __pycache__ beside the hooks
+    # With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import kitlog
+
+    reason += "; the file stays as written"
+    kitlog.log("post-edit-format", "warn", rule, reason, event)
+
+
 def main() -> None:
-    path = edited_file(sys.stdin.buffer.read())
+    event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    path = edited_file(event)
     prettier = path and prettier_for(path)
     if not prettier:
+        return
+    why = untrusted(prettier)
+    if why:
+        warn("format.untrusted", f"prettier was not run: {why}", event)
         return
     # Its own process group, so a prettier behind a wrapper that does not
     # exec is stopped with all its children: at the limit, and when Claude
@@ -84,17 +112,20 @@ def main() -> None:
         start_new_session=True,
         preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, signals),
     )
+    late = False
     try:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
         proc.wait(timeout=LIMIT)
     except subprocess.TimeoutExpired:
-        pass
+        late = True
     finally:
         signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         if proc.poll() is None:
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+    if late:
+        warn("format.timeout", f"prettier was stopped after {LIMIT} s", event)
 
 
 if __name__ == "__main__":

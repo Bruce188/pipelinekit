@@ -24,6 +24,9 @@ import os
 import sys
 from pathlib import Path
 
+# With PYTHONSAFEPATH set, Python leaves this folder out of sys.path.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
 MARKERS = ("HEAD", "config", "objects", "refs")
 REPORTS = ("stop-report.md", "closing-report.md", "stop.md", "report.md")
 MARKER_STEP = (
