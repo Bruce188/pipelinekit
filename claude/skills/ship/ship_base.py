@@ -698,41 +698,33 @@ def stop_reason(rounds):
 
 def commit_tree(repo, commit):
     """Read the root tree, including file modes and submodule commits."""
-    rc, tree, _ = repo.try_git("rev-parse", "--verify", f"{commit}^{{tree}}")
-    if rc or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tree):
+    rc, row, _ = repo.try_git("log", "-1", "--format=%H %T", commit, "--")
+    oid, _, tree = row.partition(" ")
+    if rc or oid != commit or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tree):
         raise ToolError(f"cannot read the tree of {short(commit)}")
     return tree
 
 
 def record_mismatch(repo, entry, head):
     """Why a round does not cover head, or '' for a verified match."""
+    retry = "test again and run ship.py record"
     commit = entry.get("commit")
     if not isinstance(commit, str) or not re.fullmatch(
         r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit
     ):
-        return "cannot read the tested commit"
+        return f"cannot read the tested commit: {retry}"
     if "tree" in entry:
         try:
             if entry["tree"] != commit_tree(repo, commit):
-                return "recorded tree does not match the tested commit, test again"
+                return f"recorded tree does not match the tested commit: {retry}"
             if commit == head or entry["tree"] == commit_tree(repo, head):
                 return ""
         except ToolError as exc:
-            return str(exc)
+            return f"{exc}: fetch the missing history or {retry}"
     # Older records have no tree to verify, so only the exact commit counts.
     if commit != head:
         return f"passed on {short(commit)}, the head is now {short(head)}: test again"
     return ""
-
-
-def marked_release(repo, rounds, head):
-    """A later no cannot lift a yes for the same content."""
-    return any(
-        r.get("release") == "yes"
-        # Damaged tree metadata must never lift a stop on the exact commit.
-        and (r.get("commit") == head or not record_mismatch(repo, r, head))
-        for r in reversed(rounds)
-    )
 
 
 def cmd_record(args, repo, behind=None, green=None, criteria=None):
@@ -740,7 +732,7 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
     branch is not up to date with its base, or that could not be checked), or
     ''; a pass is not recorded while it says something. `green`: the same for
     CI on the base. `criteria`: (the acceptance criteria the pass covers,
-    why there are none to test against)."""
+    why there are none to test against, base branch and PR number)."""
     if repo.branch in {repo.default_branch(), "main", "master"}:
         raise ToolError(
             f"{repo.branch} is not the branch of a pull request: record the test "
@@ -754,17 +746,17 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
         )
         return EXIT_FAIL
     covered = []
+    base, number = "", None
     if args.result == "pass":
         reason = (behind and behind()) or (green and green()) or ""
         if not reason and criteria:
-            covered, reason = criteria()
+            covered, reason, base, number = criteria()
         if reason:
             print(f"ship: not recorded: {reason}", file=sys.stderr)
             return EXIT_FAIL
     path = repo.record_file
     data = load_record(path)
     rounds = data["rounds"]
-    said_yes = marked_release(repo, rounds, repo.head)
     rounds.append(
         {
             "round": len(rounds) + 1,
@@ -778,6 +770,8 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
     )
+    if base:
+        rounds[-1].update(base=base, pr=number)
     if covered:
         rounds[-1]["criteria"] = covered
     data.update(schema=SCHEMA, branch=repo.branch)
@@ -790,11 +784,6 @@ def cmd_record(args, repo, behind=None, green=None, criteria=None):
         f"({args.tester}){left}"
     )
     print(f"Record: {path.relative_to(repo.root).as_posix()}")
-    if said_yes and args.release != "yes":
-        print(
-            "Note: an earlier round for this content says this is a release; "
-            "that stays until the content changes."
-        )
     reason = stop_reason(rounds)
     if reason:
         print(f"STOP: {reason}. Tell the user what is stuck instead of trying again.")

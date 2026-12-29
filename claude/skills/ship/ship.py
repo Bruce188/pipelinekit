@@ -340,8 +340,9 @@ def watch(repo, number, timeout, settle=0, marked=False, expected=False):
         head, base = pr.get("headRefOid") or "", pr.get("baseRefName")
         if head != repo.head:
             detail = (
-                f"the head of #{number} is now {short(head)}, the tested commit "
-                f"is {short(repo.head)}: pull and test again"
+                f"the head of #{number} is now {short(head)}, "
+                f"local HEAD {short(repo.head)}. Pull and check status, "
+                "then test again if the content changed"
             )
             return gate("current", "fail", detail)
         review = review_gate(pr)
@@ -460,8 +461,10 @@ def live_gates(repo, pr, followups):
     criteria = criteria_gate(repo, pr)
     tested = tested_gate(repo, repo.head, pr, pr["baseRefName"])
     after, error = links(repo, number)
-    if not error and (repo.pr_change or before != after) and all(
-        g["state"] == "pass" for g in (linked, criteria, tested)
+    if (
+        not error
+        and (repo.pr_change or before != after)
+        and all(g["state"] == "pass" for g in (linked, criteria, tested))
     ):
         change = "body" if before["body"] != after["body"] else "closing issues"
         detail = repo.pr_change or f"pull request #{number} {change} changed"
@@ -747,9 +750,10 @@ def cmd_record_current(args, repo):
         pr = repo.pr()
         base = pick_base(repo, pr, asked, "record")[0]
         if off_checks(repo, base).get("acceptance test"):
-            return [], ""
-        items, error, _ = current_criteria(repo, pr)
-        return items, error
+            items, error = [], ""
+        else:
+            items, error, _ = current_criteria(repo, pr)
+        return items, error, base, (pr or {}).get("number")
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

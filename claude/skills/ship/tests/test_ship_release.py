@@ -867,24 +867,23 @@ def test_damaged_tree_cannot_lift_release_on_exact_commit(sb):
     refused(sb, "release", 3)
 
 
-def test_later_no_on_same_tree_warns_and_still_stops(sb):
+def test_later_no_on_same_tree_replaces_yes(sb):
     sb.passed("yes")
     sb.commit("chore: empty")
     sb.git("push", "-q")
     sb.state()
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 0, done.stderr
-    assert "says this is a release" in done.stdout
-    refused(sb, "release", 3)
+    assert "says this is a release" not in done.stdout
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
 
 
 def test_a_release_answer_stays_until_content_changes(sb):
     sb.passed("yes")
     done = sb.ship("record", "--result", "pass", "--release", "no")
     assert done.returncode == 0, done.stderr
-    assert "says this is a release; that stays until the content changes" in done.stdout
-    assert gates(sb.ship("status", "--json"))["release"]["state"] == "fail"
-    refused(sb, "release", 3)
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
+    sb.passed("yes")
     (sb.work / "fix").write_text("fixed")
     sb.git("add", "fix")
     sb.commit("fix: the last finding")
@@ -1080,3 +1079,29 @@ def test_wait_does_not_sleep_past_its_timeout(sb):
     done = sb.ship("wait", "--timeout", "1", SHIP_POLL_SECONDS="15")
     assert done.returncode == 1 and "still running after 1 s" in done.stdout
     assert time.monotonic() - start < 6
+
+
+@pytest.mark.parametrize("target", [{"number": 8}, {"baseRefName": "develop"}])
+def test_release_answer_belongs_to_its_target(sb, target):
+    sb.git("push", "-q", "origin", "main:develop")
+    sb.passed("yes")
+    sb.state(pr=sb.pr(**target))
+    found = gates(sb.ship("status", "--json"))
+    assert "test record says this is a release" not in found["release"]["detail"]
+    assert found["release"]["state"] == "fail"
+    assert "--release" in found["release"]["detail"]
+    sb.passed("no")
+    assert gates(sb.ship("status", "--json"))["release"]["state"] == "pass"
+
+
+def test_missing_answer_does_not_cancel_an_earlier_yes(sb):
+    sb.passed("yes")
+    sb.commit("chore: empty")
+    sb.git("push", "-q")
+    sb.state()
+    sb.passed("yes")
+    path = sb.work / "docs/uat/feat-1-thing.json"
+    data = json.loads(path.read_text())
+    del data["rounds"][-1]["release"]
+    path.write_text(json.dumps(data))
+    refused(sb, "release", 3)
