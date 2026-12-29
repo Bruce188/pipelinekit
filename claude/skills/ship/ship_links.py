@@ -97,11 +97,16 @@ def prose(body, *, keep_inline=False):
     """Drop code and HTML comments, keeping inline code for checklist text."""
     groups = []
     for rows in paragraphs(body if isinstance(body, str) else ""):
-        text = "\n".join(
-            raw if not reason or (keep_inline and reason == "quote") else ""
-            for _, raw, _, reason in rows
-        )
-        groups.append(inline_text(text, keep_inline))
+        text = "\n".join(row[1] for row in rows)
+        visible = inline_text(text, keep_inline)
+        if keep_inline:
+            if rows[0][3] in ("", "quote"):
+                groups.append(visible)
+        else:
+            groups.extend(
+                line if not row[3] else ""
+                for line, row in zip(visible.split("\n"), rows, strict=True)
+            )
     return "\n".join(groups)
 
 
