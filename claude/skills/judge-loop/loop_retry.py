@@ -105,48 +105,10 @@ def what_missed(loop, err, mode):
 # The serious items of a refused answer ------------------------------------------
 
 
-def entries_of(value):
-    """The entries of a list of the answer; a single one outside a list too."""
-    if isinstance(value, list):
-        return value
-    return [value] if value else []
-
-
 def is_serious(entry, about):
     return isinstance(entry, dict) and (
         entry.get("label") == "blocker" or (about and entry.get("about") in SERIOUS)
     )
-
-
-def recover_items(data, about):
-    """Move recognizable findings to their lists. Flag any unclear remainder
-    so the kept answer itself stays open for review."""
-    clean = True
-    for _, obj, key, value in list(unexpected_fields(data)):
-        del obj[key]
-        entries = value if isinstance(value, list) else [value]
-        for entry in entries:
-            if key.casefold() == "blocking":
-                name = "blocking"
-            elif is_serious(entry, about):
-                name = "improvements"
-            else:
-                clean = False
-                continue
-            data[name] = entries_of(data.get(name))
-            data[name].append(entry)
-    return clean
-
-
-def named_serious(data, about):
-    """[(kind, entry)] of the serious items in one parsed answer."""
-    out = [("blocking", entry) for entry in entries_of(data.get("blocking"))]
-    for name in ("improvements", "later"):
-        for entry in entries_of(data.get(name)):
-            if is_serious(entry, about):
-                blocks = entry.get("label") == "blocker"
-                out.append(("blocking" if blocks else "improvement", entry))
-    return out
 
 
 # A refused answer is held unless it can be read as clean. The rule names what is
@@ -225,48 +187,80 @@ def is_sorted(value, about):
     )
 
 
-def is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def recover_items(data, about, rel, scope="result"):
+    """Walk even malformed fields. Only trust ids in item lists or named extras."""
+    found, clean = [], True
+    filename = rel.rpartition("/")[2]
+    raised, still_open = set(), []
 
-
-def is_plain_field(key, value, raised):
-    """True for a field of an answer, beside its items, that holds what the form asks
-    there; `raised` are the ids of its items."""
-    if value is None or value in ("", [], {}):
-        return True
-    if key == "dimensions":
-        return isinstance(value, dict) and all(map(is_number, value.values()))
-    if key == "answers":
-        return (
-            isinstance(value, dict)
-            and set(value) <= ANSWERS
-            and all(isinstance(answer, str) for answer in value.values())
+    def hold_text(text):
+        found.append(
+            (
+                "blocking",
+                {
+                    "problem": f"{filename} cannot be read as clean: {text}",
+                    "evidence": f"{rel}:1",
+                },
+            )
         )
-    if key == "still_open":
-        return isinstance(value, list) and all(x in raised for x in value)
-    if key == "unread":
-        return isinstance(value, str)
-    if key != "overall" and key not in WORDS_OF:
-        return False
-    if isinstance(value, str):
-        return value in WORDS_OF.get(key, ()) or is_clean_text(value)
-    return is_number(value)
 
+    stack = [(data, scope, False)]
+    while stack:
+        value, scope, blocking = stack.pop()
+        if isinstance(value, list):
+            stack.extend((v, scope, blocking) for v in reversed(value))
+            continue
+        if not isinstance(value, dict):
+            if isinstance(value, str) and value.strip():
+                hold_text(value)
+            elif not empty_extra(value):
+                clean = False
+            continue
 
-def is_clean_answer(data, about):
-    """True when a parsed answer says nothing outside its sorted items and the fields
-    of the form. Its serious items are held one by one (named_serious)."""
-    listed = [e for name in ITEM_LISTS for e in entries_of(data.get(name))]
-    raised = [e.get("id") for e in listed if isinstance(e, dict)]
-    return all(
-        is_sorted(entry, about) or is_serious(entry, about)
-        for name in ITEM_LISTS[1:]
-        for entry in entries_of(data.get(name))
-    ) and all(
-        is_plain_field(key, value, raised)
-        for key, value in data.items()
-        if key not in ITEM_LISTS
-    )
+        if blocking or is_serious(value, about):
+            kind = (
+                "blocking"
+                if blocking or value.get("label") == "blocker"
+                else "improvement"
+            )
+            entry = value if scope in ("item", "extra") else dict(value, id="")
+            found.append((kind, entry))
+            scope = "item"
+        elif scope == "item" and not is_sorted(value, about):
+            clean = False
+        if scope == "item" and isinstance(value.get("id"), str):
+            raised.add(value["id"])
+        for key, child in reversed(value.items()):
+            if empty_extra(child):
+                continue
+            spec = FIELD_TYPES.get(scope, {}).get(key)
+            if field_type_matches(child, NUMBER) and (scope == "dimensions" or spec):
+                # A misplaced number invalidates a score but names no finding.
+                continue
+            if not spec or not field_type_matches(child, spec[0]):
+                nested = "misplaced" if spec or scope == "misplaced" else "extra"
+                stack.append((child, nested, key.casefold() == "blocking"))
+            elif scope == "result":
+                if key in ITEM_LISTS:
+                    stack.append((child, "item", key == "blocking"))
+                elif key in ("answers", "dimensions"):
+                    stack.append((child, key, False))
+                elif key == "still_open":
+                    for item in child:
+                        if isinstance(item, str):
+                            still_open.append(item)
+                        else:
+                            stack.append((item, "misplaced", False))
+                elif (
+                    key in WORDS_OF
+                    and child not in WORDS_OF[key]
+                    and not is_clean_text(child)
+                ):
+                    hold_text(child)
+    for text in still_open:
+        if text not in raised:
+            hold_text(text)
+    return found, clean
 
 
 def objects_in(text):
@@ -284,7 +278,7 @@ def objects_in(text):
         at = text.find("{", end)
 
 
-def salvage(text, about):
+def salvage(text, about, rel):
     """([(kind, entry)], clean): the serious items of an answer that is not one JSON
     object, and whether all the rest of it can be read as clean."""
     out, parts, last, clean_items = [], [], 0, True
@@ -292,14 +286,14 @@ def salvage(text, about):
     for start, end, value in objects_in(text):
         parts.append(text[last:start])
         last = end
-        if any(name in value for name in ITEM_LISTS):
-            out += named_serious(value, about)
-            clean_items = clean_items and is_clean_answer(value, about)
-        elif is_serious(value, about):
-            blocks = value.get("label") == "blocker"
-            out.append(("blocking" if blocks else "improvement", value))
-        elif not is_sorted(value, about) and set(value) != ANSWERS:
-            clean_items = False
+        scope = "result"
+        if is_serious(value, about) or is_sorted(value, about):
+            scope = "item"
+        elif set(value) == ANSWERS:
+            scope = "answers"
+        items, clean = recover_items(value, about, rel, scope)
+        out.extend(items)
+        clean_items = clean_items and clean
     rest = FORM_PART.sub(" ", "".join([*parts, text[last:]]))
     return out, clean_items and is_clean_text(rest)
 
@@ -347,12 +341,10 @@ def serious_of(raw, judge, about, prs, rel):
         data = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         data = None
-    if isinstance(data, dict):
-        recovered = recover_items(data, about)
-        found = named_serious(data, about)
-        is_clean = recovered and is_clean_answer(data, about)
+    if isinstance(data, (dict, list)):
+        found, is_clean = recover_items(data, about, rel)
     else:
-        found, is_clean = salvage(text, about)
+        found, is_clean = salvage(text, about, rel)
     if len(found) > MAX_ITEMS:
         found, is_clean = found[:MAX_ITEMS], False
     out = [
