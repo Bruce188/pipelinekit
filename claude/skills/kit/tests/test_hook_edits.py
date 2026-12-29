@@ -77,3 +77,15 @@ class Edits(unittest.TestCase):
         self.assertEqual(self.report([other])[0]["fix"], core.REPAIR_FIX)
         edited = dict(other, command=self.command, args=["git", "git"])
         self.assertEqual(self.report([other, edited])[0]["fix"], core.KEPT_ARGS_FIX)
+
+    def test_wrappers(self):
+        for form, expected in [
+            ("true && %s", "runs"),
+            ("{ %s; }", "runs"),
+            ("timeout 5 %s", ""),
+            ("'{' %s; }", ""),
+            ("{ %s; true; }", ""),
+        ]:
+            entry = {"command": form % self.command, "type": "command"}
+            actual = check_runs.runs(entry, str(self.script), ["git", "git"])
+            self.assertEqual(actual, expected, form)

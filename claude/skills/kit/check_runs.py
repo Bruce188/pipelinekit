@@ -134,8 +134,16 @@ def of_line(line: str, depth: int) -> Started | None:
     """What a line for `sh` starts; None when this cannot tell."""
     if len(line) > MAX_COMMAND:
         return None
+    group = re.fullmatch(r"[ \t]*\{[ \t]+(.+);[ \t]+\}[ \t]*", line)
     parts, folder = commands(line), ""
+    if group:
+        # Require literal reserved words and a real terminating semicolon.
+        if len(parts) != 2 or parts[-1] != (["}"], False, "") or parts[0][2] != ";":
+            return None
+        parts = commands(group[1])
     for i, (words, moved, after) in enumerate(parts):
+        if words == ["true"] and after == "&&" and not moved:
+            continue
         go = words[:1] == ["cd"] and len(words) == 2 and not moved
         if go and after in ("&&", ";", "\n") and accessible(words[1]):
             folder = words[1]
