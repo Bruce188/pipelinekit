@@ -296,3 +296,61 @@ def test_wrapper_options(env, line):
 
 def test_env_split_comment(env):
     assert verdict(env, "env -S 'git status # --no-verify'") == "allow"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        *(
+            f"{runner} {args} 'git push origin main'"
+            for runner in ("su", "runuser")
+            for args in (
+                "root -- -c",
+                "-- root -c",
+                "- root -- -xc --",
+                "root -c true -c",
+                "-ps/bin/sh root --session-c",
+                "root --com",
+                "-g0 -G 0 -wX -lc",
+            )
+        ),
+        "runuser --us=root -- git push origin main",
+        "script log -qec 'git push origin main'",
+        "script -c true --com='git push origin main'",
+        "script -- git push origin main",
+        "fish -c true -c'git push origin main'",
+        "fish --comm='git push origin main'",
+        "fish -C 'git push origin main' -c true",
+        "su -s /bin/fish root -- -c'git push origin main'",
+        "zsh --emulate sh -c 'git push origin main'",
+        "zsh -opipefail -c 'git push origin main'",
+        "bash -c -c 'git push origin main'",
+        "fish -P -c 'git push origin main'",
+        "fish -o log -p profile -d debug -fcmd -c 'git push origin main'",
+        "script -qt 2 log git push origin main",
+        "script -- log git push origin main",
+        "fish --debug-output log --features x -lc'git push origin main'",
+        "fish --init-com='git push origin main' --command=true",
+        "fish -- /dev/stdin <<< 'git push origin main'",
+        "script -q log git push origin main",
+        "script -q -- 'git push origin main'",
+        "script -aE auto -Ilog -O out -Ttime -m advanced -o2 -c'git push origin main'",
+        "script --log-i=log --ech auto --outp 2 --comm 'git push origin main'",
+        "runuser -u root -- bash -c 'git push origin main'",
+        "zsh -fc -- 'git push origin main'",
+        "ksh -c -- 'git push origin main'",
+        "dash -ec 'git push origin main'",
+        "bash --rcfile file -xc -- 'git push origin main'",
+        "eval -- git push origin main",
+        "trap -- 'git push origin main' EXIT",
+        "source -- /dev/stdin <<< 'git push origin main'",
+        ". -- /dev/stdin <<< 'git push origin main'",
+        "parallel --jo 2 -- ::: 'git push origin main'",
+        *(
+            f"find -- . -{op} git push origin main \\;"
+            for op in ("exec", "execdir", "ok", "okdir")
+        ),
+    ],
+)
+def test_runner_options(env, line):
+    assert verdict(env, line) in {PROTECTED, "git.config-environment", UNREADABLE}

@@ -51,6 +51,8 @@ SU_LONG = SU_VALUE.split() + ["login", "preserve-environment", "pty", "fast"]
 def su_command(argv: list[str]) -> str | None:
     """The command su or runuser runs, or None for a login shell."""
     pos: list[str] = []
+    command = None
+    shell = "sh"
     user, i = False, 1
     while i < len(argv):
         w = argv[i]
@@ -64,7 +66,9 @@ def su_command(argv: list[str]) -> str | None:
             if key in SU_VALUE.split() and not eq and i < len(argv):
                 val, i = argv[i], i + 1
             if key in ("command", "session-command"):
-                return val
+                command = val
+            if key == "shell":
+                shell = val
             user = user or key == "user"
         elif w.startswith("-") and len(w) > 1:
             for k, ch in enumerate(w[1:], 2):
@@ -73,12 +77,19 @@ def su_command(argv: list[str]) -> str | None:
                     if not val and i < len(argv):
                         val, i = argv[i], i + 1
                     if ch == "c":
-                        return val
+                        command = val
+                    if ch == "s":
+                        shell = val
                     user = user or ch == "u"
                     break
         else:
             pos.append(w)
-    return shlex.join(pos) if name_of(argv) == "runuser" and user and pos else None
+    if user and name_of(argv) == "runuser":
+        return rejoin(pos) if pos else None
+    if command is not None:
+        return command
+    # After the login name, su passes the remaining operands to the shell.
+    return shell_code([shell, *pos[2 if pos[:1] == ["-"] else 1 :]], "")
 
 
 # The options of script that take a value, by long name, and their letter.
@@ -97,31 +108,48 @@ FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 
 def script_command(args: list[str]) -> str | None:
     """The text script -c runs, or None. script takes its options anywhere."""
+    command = None
+    file_end = 0
     i = 0
     while i < len(args):
         w = args[i]
         i += 1
         if w == "--":
-            break
+            if command is not None:
+                return command
+            if len(args) == i + 1:
+                return args[i]
+            # util-linux puts the command after --, BSD may put the log first.
+            choices = [rejoin(args[i:])]
+            if not file_end and i + 1 < len(args):
+                choices.append(rejoin(args[i + 1 :]))
+            return joined(choices, "\n") or None
         if w.startswith("--"):
             key, eq, val = w[2:].partition("=")
             ch = SCRIPT_ARGS.get(pick(key, list(SCRIPT_ARGS)), "")
             if ch and not eq:
                 val, i = (args[i] if i < len(args) else ""), i + 1
             if ch == "c":
-                return val
+                command = val
         elif w.startswith("-") and len(w) > 1:
             for k, ch in enumerate(w[1:], 2):
-                if ch == "t":  # -t[file]: the rest is its file
+                if ch == "t":  # -t[file] on Linux, -t seconds on BSD
+                    if k == len(w) and i < len(args) and args[i].isdigit():
+                        i += 1
                     break
                 if ch in SCRIPT_ARGS.values():
                     val = w[k:]
                     if not val:
                         val, i = (args[i] if i < len(args) else ""), i + 1
                     if ch == "c":
-                        return val
+                        command = val
                     break
-    return None
+        elif not file_end:
+            file_end = i
+    # BSD script takes a filename followed by the command and its argv.
+    if command is None and file_end:
+        return rejoin(args[file_end:]) or None
+    return command
 
 
 def find_commands(args: list[str]) -> list[list[str]]:
@@ -167,7 +195,7 @@ def parallel_commands(args: list[str], fed: str) -> list[str]:
         if w == "--":
             break
         if w.startswith("--"):
-            takes = w[2:] in PARALLEL_LONG.split()
+            takes = bool(pick(w, PARALLEL_LONG.split()))
             sure = sure and (takes or "=" in w)
             adds = adds and w not in ("--pipe", "--spreadstdin", "--pipe-part")
         else:
@@ -214,9 +242,57 @@ def code_file(path: str, fed: str) -> str | None:
     return None
 
 
+def fish_code(args: list[str], fed: str) -> str | None:
+    """Fish runs every init-command and every command, including attached ones."""
+    commands = []
+    run = False
+    i = 0
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if w == "--":
+            break
+        if not w.startswith("-"):
+            i -= 1
+            break
+        if w.startswith("--"):
+            key, eq, val = w.partition("=")
+            opt = pick(
+                key,
+                [
+                    "command",
+                    "init-command",
+                    "debug",
+                    "debug-output",
+                    "features",
+                    "profile",
+                    "profile-startup",
+                ],
+            )
+            takes = bool(opt and not eq)
+        else:
+            m = re.search("[cCdDfop]", w)
+            if not m:
+                continue
+            opt, val = m[0], w[m.end() :]
+            takes = not val
+        if takes and i < len(args):
+            val, i = args[i], i + 1
+        if opt in ("command", "init-command", "c", "C"):
+            commands.append(val)
+            run = run or opt in ("command", "c")
+    if not run:
+        script = code_file(args[i], fed) if i < len(args) else fed
+        if script:
+            commands.append(script)
+    return joined(commands, "\n") or None
+
+
 def shell_code(argv: list[str], fed: str) -> str | None:
     """The code a shell runs: the text of -c, or what the line writes to its
     stdin when it names no script."""
+    if name_of(argv) == "fish":
+        return fish_code(argv[1:], fed)
     run = keyword = stdin = False
     word = None
     i = 1
@@ -228,15 +304,15 @@ def shell_code(argv: list[str], fed: str) -> str | None:
             break
         if w.startswith("--"):
             key, eq, val = w.partition("=")
-            if key == "--command" and name_of(argv) == "fish":
-                return val if eq else (argv[i] if i < len(argv) else None)
-            i += key in ("--rcfile", "--init-file") and not eq
+            i += key in ("--rcfile", "--init-file", "--emulate") and not eq
         elif w[:1] in "-+" and len(w) > 1:
-            for ch in w[1:]:
+            for k, ch in enumerate(w[1:], 2):
                 run = run or ch == "c"
                 stdin = stdin or ch == "s"
                 keyword = keyword or (ch == "k" and w[0] == "-")
-                if ch in "oO":
+                if ch == "o" or (ch == "O" and name_of(argv) == "bash"):
+                    if k < len(w) and name_of(argv) in ("zsh", "ksh"):
+                        break
                     keyword = keyword or argv[i : i + 1] == ["keyword"]
                     i += 1
         else:
