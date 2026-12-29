@@ -570,38 +570,55 @@ def check_terminal(page, settle):
     }"""
 
     assert t.locator("[data-tm-title]").inner_text() == "deploy session"
-    # Auto-plays once scrolled into view
-    t.scroll_into_view_if_needed()
-    page.wait_for_function(
-        "document.querySelector('[data-tm-screen]').textContent.length > 3",
-    )
-    # Restart, then step through prompt + command: the command must be typed out.
-    btn("restart").click()
-    assert screen.text_content() == ""
-    btn("step").click()
-    btn("step").click()
-    page.wait_for_function(
-        "document.querySelector('[data-tm-screen]').textContent"
-        " === '$ deployctl push --env staging\\n'",
-    )
-    # Restart + immediate Play must not run two playbacks at once (duplicated output)
-    btn("play").click()
-    settle("() => !!document.querySelector('[data-tm-screen] .out-info')")
-    btn("restart").click()
-    btn("speed").click()
-    btn("speed").click()  # 4x
-    assert btn("speed").inner_text() == "4×"
+    clock = ReactionClock(page)
+    paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
+    uploaded = "() => !!document.querySelector('[data-tm-screen] .out-info')"
+    with clock:
+        t.scroll_into_view_if_needed()
+        # Let Chromium deliver the intersection, however busy the host is.
+        # Only then advance timers belonging to the auto-play response.
+        page.wait_for_function("""() => new Promise(resolve => {
+            const io = new IntersectionObserver(entries => {
+                if (entries.some(e => e.isIntersecting)) {
+                    io.disconnect();
+                    resolve(true);
+                }
+            }, {threshold: 0.4});
+            io.observe(document.querySelector('.pkit-term'));
+        })""")
+        clock.expect(
+            "document.querySelector('[data-tm-screen]').textContent.length > 3",
+            budget=3000,
+            step=100,
+        )
+        btn("restart").click()
+        assert screen.text_content() == ""
+        btn("step").click()
+        btn("step").click()
+        clock.expect(
+            "text => document.querySelector('[data-tm-screen]').textContent === text",
+            paused_at,
+            budget=5000,
+            step=200,
+        )
+        btn("play").click()
+        clock.expect(uploaded, budget=150)
+    settle(uploaded)
     # Timers stay frozen from Play through Pause. Also bound renderer CPU
     # consumption so a blocking handler cannot masquerade as synchronous.
-    clock = ReactionClock(page)
     metrics = page.context.new_cdp_session(page)
     metrics.send("Performance.enable", {"timeDomain": "threadTicks"})
 
     def cpu_ms():
         values = metrics.send("Performance.getMetrics")["metrics"]
-        return next(v["value"] for v in values if v["name"] == "ThreadTime") * 1000
+        return next(v["value"] for v in values if v["name"] == "ScriptDuration") * 1000
 
     with clock:
+        btn("restart").click()
+        assert screen.text_content() == ""
+        btn("speed").click()
+        btn("speed").click()
+        assert btn("speed").inner_text() == "4×"
         btn("play").click()
         # At 4x the prompt takes 15 ms and each character takes 10 ms.
         clock.expect(
@@ -613,14 +630,21 @@ def check_terminal(page, settle):
             document.querySelector('.pkit-term [data-act="pause"]').disabled
             && !document.querySelector('.pkit-term [data-act="play"]').disabled""")
         elapsed = cpu_ms() - start
-        assert elapsed < 40, f"Pause consumed {elapsed:.1f} ms of renderer CPU"
+        assert elapsed < 15, f"Pause consumed {elapsed:.1f} ms of script CPU"
         page.clock.run_for(10)
-    paused_at = TERM_TRANSCRIPT.splitlines(keepends=True)[0]
-    settle(stopped, {"text": paused_at, "width": "25%"}, ms=1000, watch=watch_stopped)
-    btn("play").click()
-    settle(
-        stopped, {"text": TERM_TRANSCRIPT, "width": "100%"}, ms=350, watch=watch_stopped
-    )
+        paused = {"text": paused_at, "width": "25%"}
+        clock.expect(stopped, paused, budget=140, step=10)
+    settle(stopped, paused, ms=1000, watch=watch_stopped)
+    finished = {"text": TERM_TRANSCRIPT, "width": "100%"}
+    with clock:
+        btn("play").click()
+        clock.expect(
+            "document.querySelector('[data-tm-progress]').style.width === '100%'",
+            budget=10000,
+            step=100,
+        )
+        clock.expect(stopped, finished, budget=5000, step=10)
+    settle(stopped, finished, ms=350, watch=watch_stopped)
 
 
 def check_cheatsheet(page, settle):
