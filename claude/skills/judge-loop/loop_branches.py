@@ -100,6 +100,7 @@ def missing_refs(text, numbers):
 class BranchChecks:
     lines: list[str] = field(default_factory=list)
     repairs: set[str] = field(default_factory=set)
+    fetches: list[str] = field(default_factory=list)
 
     def report(self, repair, line):
         self.lines.append(line)
@@ -170,8 +171,20 @@ def branch_problems(loop, numbers, every=True):
                 upstream = ctx.resolve(head)
                 has_up = bool(upstream)
             if not has_up:
+                number = pr.get("number")
+                repair = "gh"
+                if (
+                    type(number) is int
+                    and number > 0
+                    and isinstance(head, str)
+                    and SHA.fullmatch(head)
+                ):
+                    out.fetches.append(
+                        f"git fetch {ctx.remote} refs/pull/{number}/head"
+                    )
+                    repair = "fetch"
                 out.report(
-                    "verify",
+                    repair,
                     f"{shown}: cannot verify the push against the merged "
                     f"pull request #{pr.get('number')}",
                 )

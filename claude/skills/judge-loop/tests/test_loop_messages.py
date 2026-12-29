@@ -714,3 +714,23 @@ def test_skipped_save_lists_items_after_reset(sb):
     assert "[tests T1] holds the round" in run.out
     (folder / "changes.md").write_text("- r1 [tests T1] answered: checked\n")
     assert sb.run("brief").code == 0
+
+
+def test_finish_after_fetching_missing_merged_head(sb):
+    sb.start_build()
+    assert sb.judge({"general": 10}).code == 0
+    sb.git("push", "origin", BRANCH)
+    remote = f"--git-dir={sb.origin}"
+    tree = sb.git("rev-parse", "HEAD^{tree}")
+    head = sb.git(remote, "commit-tree", tree, "-p", sb.head(), "-m", "later")
+    sb.git(remote, "update-ref", "refs/pull/7/head", head)
+    sb.git("push", "origin", "--delete", BRANCH)
+    assert not sb.git("rev-parse", "--verify", "-q", f"{head}^{{commit}}", check=False)
+    fake_gh(sb, prs=[dict(pr(7, "MERGED"), headRefOid=head)])
+    stopped = sb.run("finish")
+    assert stopped.code == 3, stopped
+    step = stopped.last.split("Next: ")[1]
+    assert "git fetch origin refs/pull/7/head" in step, step
+    fetch, retry = step.rstrip(".").split("; then ")
+    sb.git(*fetch.split("git ")[1].split())
+    assert sb.run(*retry.split()[1:]).code == 0

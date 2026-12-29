@@ -1061,9 +1061,8 @@ def branch_steps(branches, unchecked=False):
         actions.append("open its pull request or reopen it")
     if "references" in branches.repairs:
         actions.append("list the missing issue numbers in the pull request body")
-    if "verify" in branches.repairs:
-        actions.append("verify the push against the merged pull request")
     steps = [", ".join(actions)] if actions else []
+    steps.extend(branches.fetches)
     if unchecked or "gh" in branches.repairs:
         steps.append("fix gh (gh auth status)")
     return steps
