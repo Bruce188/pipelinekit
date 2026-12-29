@@ -11,7 +11,6 @@ import os
 
 from loop_sweep import *
 
-ROUND_LOG = "rounds.jsonl"
 UNLABELLED = "unlabelled"
 
 

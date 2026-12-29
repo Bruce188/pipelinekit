@@ -845,6 +845,9 @@ def state_ok(st, kind, name, git):
     )
 
 
+ROUND_LOG = "rounds.jsonl"
+
+
 class Loop:
     """One loop folder, docs/loops/<name>/<kind>, and its state."""
 
@@ -999,7 +1002,35 @@ class Loop:
         if not fits:
             raise unreadable
         self.st = st
+        self.reconcile_log()
         return st
+
+    def reconcile_log(self):
+        """A crash can leave one atomic log append ahead of state.json."""
+        data = self.read(ROUND_LOG)
+        if not data:
+            return
+        prefix, _, tail = data.removesuffix(b"\n").rpartition(b"\n")
+        try:
+            last = json.loads(tail)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(last, dict) or type(last.get("round")) is not int:
+            return
+        if "stop" in last:
+            stop = self.st.get("stop") or {}
+            if last["stop"] in self.st.get("passed_stops", []) or (
+                last["stop"] == stop.get("rule") and last["round"] == stop.get("round")
+            ):
+                return
+        elif "labels" not in last or last["round"] <= len(self.st["rounds"]):
+            return
+        # Recovery precedes this command's undo journal. A refused save must
+        # restore the recovered log, never the interrupted append.
+        if prefix:
+            write_atomic(self.path(ROUND_LOG), prefix + b"\n")
+        else:
+            self.path(ROUND_LOG).unlink()
 
     def keep_items(self, results=False):
         """The next step that keeps the open items after a refused save;
