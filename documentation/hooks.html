@@ -618,6 +618,7 @@ footer {
     <h2 class="toc-heading">On this page</h2>
     <ul>
       <li class="lvl-2"><a href="#guard-hooks-and-permissions">Guard hooks and permissions</a></li>
+      <li class="lvl-3"><a href="#what-bash-guard-py-does-not-see">What bash-guard.py does not see</a></li>
       <li class="lvl-3"><a href="#the-never-stage-list">The never-stage list</a></li>
       <li class="lvl-2"><a href="#git-hooks">Git hooks</a></li>
       <li class="lvl-3"><a href="#file-size-limit">File size limit</a></li>
@@ -657,7 +658,7 @@ footer {
 </tr>
 <tr>
 <td><code>bash-guard.py</code></td>
-<td>PreToolUse <code>Bash</code> (<code>if</code>: git, docker, podman, curl, wget, psql, mysql, mariadb, sqlite3, gh, sleep, while, until, for; with group <code>merge</code>, every Bash command)</td>
+<td>PreToolUse <code>Bash</code>, one entry for every command</td>
 <td>Blocks pushes to other remotes or main, remote changes, global git config writes, hook bypasses (<code>--no-verify</code> or a prefix git takes of it, <code>core.hooksPath</code>, a git alias, include or config value that hides one, <code>HOME</code> or <code>GIT_CONFIG_*</code> changed for git), commits made without <code>git commit</code>, staging <code>config/never-stage.txt</code> paths or bulk staging, sensitive docker mounts, <code>curl \| sh</code>, and <code>gh api</code> writes to branch refs, rulesets and branch protection (checked by <code>ghguard.py</code>, which <code>bash-guard.py</code> loads for a <code>gh</code> command), and a pull request merged other than through <code>ship.py merge</code>: <code>gh pr merge</code> in any form, or the merge API through <code>gh api</code>, curl or wget (checked by <code>mergeguard.py</code>). Asks before a force push to any branch, <code>docker --privileged</code> and DROP/TRUNCATE. Warns on waiting loops</td>
 </tr>
 <tr>
@@ -677,6 +678,8 @@ footer {
 </tr>
 </tbody>
 </table>
+<p><code>bash-guard.py</code> has a single entry without an <code>if</code> pattern. Claude Code matches a pattern such as <code>Bash(git *)</code> only against the commands it can read itself, so it misses one inside <code>bash -c</code>, <code>sh -c</code>, <code>eval</code> or <code>find -exec</code>, or a program named by its path. The hook reads the whole command and runs every group of rules on it, so a command gets one answer and at most one line in the event log. A command that names nothing the rules are about, such as <code>ls</code>, passes before it is parsed. An installation from before this change had 15 entries; the next run of the installer replaces them with this one.</p>
+<p>A command name known only at run time, such as <code>$X</code>, is refused, unless the line itself shows what it is: <code>$HOME/bin/tool</code>, or a variable the line sets once to a plain word (<code>PY=.venv/bin/python; $PY x.py</code>), when the line names no program the rules are about.</p>
 <details>
 <summary>How deny and ask behave in bypassPermissions mode</summary>
 <ul>
@@ -688,16 +691,36 @@ footer {
 <li><code>.env.example</code>, <code>.env.sample</code> and <code>.env.template</code> are carved out with <code>!</code> rules. Outside the current directory only an exact <code>.env</code> is denied.</li>
 </ul>
 </details>
+<h3 id="what-bash-guard-py-does-not-see">What bash-guard.py does not see</h3>
+<p><code>bash-guard.py</code> stops mistakes. It is not a sandbox: someone who hides a command on purpose gets past it. The git hooks and branch protection on the server cover what it misses.</p>
+<p>It reads the command line, not what the programs on it do. On that line it also checks:</p>
+<ul>
+<li>the text of <code>bash -c</code>, <code>eval</code> and <code>trap</code>, and the code the line writes to a shell's stdin (a here-document, a here-string, <code>echo</code> or <code>printf</code> piped into it)</li>
+<li>a shell alias (<code>alias</code> or <code>BASH_ALIASES[name]=</code>) and a git alias, including a chain where a trailing space or tab in a shell alias makes Bash expand the next word</li>
+<li>Bash 5.3 command substitutions such as <code>${ cmd; }</code>, and the config variables a function or alias passes to git</li>
+<li>what <code>xargs</code>, <code>find -exec</code>, <code>parallel</code>, <code>git bisect run</code>, <code>git submodule foreach</code>, <code>git rebase --exec</code> and <code>git difftool --extcmd</code> run</li>
+<li>the commands git takes from its config or from <code>GIT_EDITOR</code>, <code>GIT_SEQUENCE_EDITOR</code>, <code>EDITOR</code>, <code>VISUAL</code>, <code>GIT_PAGER</code>, <code>PAGER</code>, <code>GIT_EXTERNAL_DIFF</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code> and <code>GIT_ASKPASS</code></li>
+<li>a program of git's exec path, such as <code>/usr/lib/git-core/git-push</code>, as the git command it is</li>
+</ul>
+<p>It does not see:</p>
+<ul>
+<li>the content of a script file (<code>bash deploy.sh</code>, <code>npm run release</code>)</li>
+<li>code for another interpreter (<code>python3 -c</code>, <code>node -e</code>), except a pull request merge in it</li>
+<li>a value made at run time, except as a command name, a git subcommand, a path of <code>git add</code> or <code>git update-index --add</code>, or an argument of a git command that runs hooks or pushes. Those are refused unless the value belongs to an option such as <code>-m</code>. The guard still needs to see commands, remote destinations and pathspec files</li>
+<li>the contents of an unquoted <code>$M</code> after <code>-m</code> when the command line does not set <code>M</code>. For a value assigned on the line, the guard checks the words that splitting and wildcard expansion can add. Quote <code>"$M"</code> to pass one message</li>
+<li>text that another program runs: <code>busybox sh -c</code>, <code>ssh HOST CMD</code>, <code>npx -c</code>, <code>tmux</code>, <code>at</code>, <code>make</code></li>
+<li>the callbacks of <code>mapfile -C</code> and <code>complete -C</code></li>
+</ul>
 <h3 id="the-never-stage-list">The never-stage list</h3>
-<p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. Two layers hold it:</p>
+<p><code>config/never-stage.txt</code> is the single list of paths that must not be committed. It is gitignore-style, with <code>!</code> negation, and covers env files, credentials, keys, and the local <code>docs/</code> workflow notes. A pattern ending in <code>/</code> matches a directory, including a nested repository staged as a gitlink. Two layers hold it:</p>
 <ul>
 <li><code>bash-guard.py</code> refuses Claude's <code>git add</code> of a listed path (also with <code>-f</code>), a <code>git update-index --add</code> or <code>--cacheinfo</code> of one, and a <code>git commit -a</code> or <code>git commit &lt;path&gt;</code> that would stage one (<code>[git.never-stage]</code>).</li>
-<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git restore --staged -- &lt;path&gt;</code> line; the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
+<li>The global <code>pre-commit</code> git hook refuses any commit that adds or changes a listed path, however it was staged: from a terminal, by a tool that does not go through Claude Code, or earlier, so that it is already in the index (<code>[pre-commit.never-stage]</code>). The refusal names each path and the pattern it matches, and ends with a <code>Next: git reset -q -- &lt;path&gt;</code> line (<code>:/&lt;path&gt;</code> in a subfolder, as for a secret gitleaks finds); the files stay on disk. A commit that removes a tracked listed path goes through. When the hook cannot read the list it warns, records <code>[pre-commit.never-stage-failed]</code> and lets the commit through, as the file size check does; <code>/kit</code> reports the missing list. A <code>git merge</code> without conflicts runs <code>pre-merge-commit</code> instead, which refuses the same paths in what the merge brings in and leaves the merge unfinished, with a <code>Next: git merge --abort</code> line. Git runs neither hook for rebase, cherry-pick, revert, am or stash.</li>
 </ul>
 <p>Where <code>core.ignorecase</code> is set, as git does on Windows and macOS, both layers match a path in any case, so <code>.ENV</code> counts as <code>.env</code>.</p>
 <p>Edit the copy in <code>~/.claude/config/</code> to change it for your machine. The installer overwrites that copy on the next run, so put changes you want to keep in the repo's <code>claude/config/never-stage.txt</code>.</p>
 <h2 id="git-hooks">Git hooks</h2>
-<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in.</p>
+<p><code>claude/git-hooks/</code> is installed to <code>~/.claude/git-hooks</code> and, if you agree, set as the global <code>core.hooksPath</code>. Each hook runs the repository's own <code>.git/hooks/&lt;name&gt;</code> or <code>.githooks/&lt;name&gt;</code> afterwards. <code>pre-merge-commit</code> runs <code>.githooks/pre-merge-commit</code> only when it is the executable file the current commit has: the merge has already written the incoming files, so a merge never runs a hook it brings in. The hook or its folder may be a symbolic link within the repository. Each link and the executable it leads to must match the current commit.</p>
 <table>
 <thead>
 <tr>
@@ -726,7 +749,7 @@ footer {
 </table>
 <p>A repo with its own local <code>core.hooksPath</code> (husky, the pre-commit framework, or a manual setting) bypasses these. Run <code>git config --show-origin core.hooksPath</code> inside it to check.</p>
 <h3 id="file-size-limit">File size limit</h3>
-<p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that; a file already over the limit only warns. It leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
+<p><code>pre-commit</code> and <code>pre-merge-commit</code> refuse a commit or a merge that adds a hand-written file over 1,500 lines or 50,000 bytes, or takes one past that. A merge treats a file as new if the current branch lacks it, including under its old name. An existing file over the limit in any parent only warns. Files merged unchanged from a <a href="file-size.html#how-merges-count-existing-files">base branch</a> also only warn. The secret scan still runs. The size check leaves out generated, vendored, lock and data files, and the project and designer files an IDE writes. <a href="file-size.html">File size limit</a> says what is counted, which files are exempt by default and how a project exempts more.</p>
 <h2 id="rule-ids-and-the-event-log">Rule ids and the event log</h2>
 <p>Every refusal names the id of its rule in square brackets and ends with one <code>Next:</code> line that names the step to take:</p>
 <div class="codehilite"><pre><span></span><code>BLOCKED: git commit --no-verify skips the git hooks [git.no-verify]
@@ -749,7 +772,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>parse.unparsable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of <code>-m</code>) that is only known at run time, or a <code>gh api</code> call the <code>gh</code> group cannot read in full (a flag before <code>api</code>, an endpoint, method or GraphQL query known only at run time, words <code>xargs</code> adds); for group <code>merge</code>, code fed to a shell that is made at run time (a printf format, <code>$(...)</code>, <code>base64 -d</code>, an unquoted heredoc with <code>$</code>), a gh command word with a glob or one <code>xargs</code> fills in, <code>gh alias import</code>, a write to gh's <code>config.yml</code> other than through <code>gh alias set</code>, and a curl or wget call to GitHub's API whose URL or body is known only at run time</td>
+<td>The command could not be parsed, for example unbalanced quotes, or it holds a NUL character or an unpaired surrogate or nests more than 100 levels deep, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after <code>-m</code>) that is only known at run time, also one that <code>xargs</code>, <code>find -exec</code> or <code>parallel</code> adds, or a shell alias set in a way that does not show its text, or a <code>gh api</code> call the <code>gh</code> group cannot read in full (a flag before <code>api</code>, an endpoint, method or GraphQL query known only at run time, words <code>xargs</code> adds); for the merge rule, code fed to a shell that is made at run time (a printf format, <code>$(...)</code>, <code>base64 -d</code>, an unquoted heredoc with <code>$</code>), a gh command word with a glob or one <code>xargs</code> fills in, <code>gh alias import</code>, a write to gh's <code>config.yml</code> other than through <code>gh alias set</code>, and a curl or wget call to GitHub's API whose URL or body is known only at run time</td>
 </tr>
 <tr>
 <td><code>git.no-verify</code></td>
@@ -779,19 +802,19 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-environment</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>HOME</code>, <code>XDG_CONFIG_HOME</code> or a <code>GIT_CONFIG_*</code> variable set or changed in a command that runs git, or git run under <code>env -i</code>, <code>sudo</code> or <code>su</code>: git would read another config</td>
+<td><code>HOME</code>, <code>XDG_CONFIG_HOME</code> or a <code>GIT_CONFIG_*</code> variable set or changed in a command that runs git, or git run under <code>env -i</code>, <code>exec -c</code>, <code>sudo</code> or <code>su</code>: git would read another config</td>
 </tr>
 <tr>
 <td><code>git.config-indirect</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
+<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, writing one that hides <code>core.hooksPath</code> in a <code>-c</code> or <code>--config-env</code> option or has an <code>--exec-path</code>, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
 </tr>
 <tr>
 <td><code>git.override-variable</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), naming one anywhere in a command that runs git, or a variable name built at run time</td>
+<td>Setting a human-only override of the git hooks (<code>ALLOW_MAIN_PUSH</code>, <code>ALLOW_PR_MERGE_PUSH</code> or <code>PIPELINEKIT_ALLOW_SECRET</code>), also through a builtin, arithmetic or <code>${NAME:=...}</code>, naming one anywhere in a command that runs git (the message of a commit may), or setting a variable by a computed name on a line that runs git or contains an override name or prefix such as <code>ALLOW_MAIN_</code></td>
 </tr>
 <tr>
 <td><code>git.remote-change</code></td>
@@ -803,13 +826,13 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.push-remote</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A push to a remote other than <code>origin</code></td>
+<td>A push to a remote other than <code>origin</code>, or one that a <code>-c</code> or <code>--config-env</code> setting (<code>remote.origin.pushurl</code>, <code>url.&lt;x&gt;.insteadOf</code>, <code>remote.pushDefault</code>, ...) sends elsewhere; <code>git send-pack</code> and <code>git http-push</code>, which skip the <code>pre-push</code> hook</td>
 </tr>
 <tr>
 <td><code>git.push-protected</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A direct push to <code>main</code> or <code>master</code></td>
+<td>A direct push to <code>main</code> or <code>master</code>, or one that deletes it (<code>:main</code>, <code>--delete main</code>)</td>
 </tr>
 <tr>
 <td><code>git.push-all</code></td>
@@ -851,7 +874,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.add-expansion</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>A <code>git add</code> path with <code>$</code> or a backtick in it</td>
+<td>A path of <code>git add</code>, <code>git update-index --add</code> or <code>--cacheinfo</code> with <code>$</code> or a backtick in it</td>
 </tr>
 <tr>
 <td><code>git.pathspec-file</code></td>
@@ -905,7 +928,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>gh.refs-write</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td><code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code>, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
+<td><code>gh api</code> that creates, moves or deletes a git ref (<code>git/refs</code> also written <code>git%2Frefs</code> or <code>git//refs</code>, as for the paths of the three rows below, with <code>-X</code>/<code>--method</code> PATCH, PUT, POST or DELETE, or fields that make it a POST), or a GraphQL <code>createRef</code>, <code>updateRef(s)</code> or <code>deleteRef</code> mutation: a branch moved past the git hooks and the push rules</td>
 </tr>
 <tr>
 <td><code>gh.ruleset-write</code></td>
@@ -935,7 +958,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>wait.poll-loop</code></td>
 <td><code>bash-guard</code></td>
 <td>warn</td>
-<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. The command runs; <code>bash-guard.py</code> says which entry notes it</td>
+<td>A waiting loop: a <code>while</code>/<code>until</code> loop that sleeps, spins idle on a command or breaks out of <code>while true</code>/<code>until false</code>, or a <code>for</code> loop that sleeps and breaks. The command runs</td>
 </tr>
 <tr>
 <td><code>bare-repo.marker</code></td>
@@ -1016,6 +1039,12 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td>An emoji in the message</td>
 </tr>
 <tr>
+<td><code>commit-msg.check-failed</code></td>
+<td><code>commit-msg</code></td>
+<td>error</td>
+<td>The message could not be checked, because <code>python3</code> is missing or failed; the commit is refused. Nothing is logged without <code>python3</code></td>
+</tr>
+<tr>
 <td><code>pre-commit.never-stage</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>block</td>
@@ -1055,7 +1084,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>pre-commit.file-size-over</code></td>
 <td><code>pre-commit</code>, <code>pre-merge-commit</code></td>
 <td>warning, not logged</td>
-<td>A file already over the limit changed; the commit or merge goes on</td>
+<td>An existing file was already over the limit in a parent, or a merge brings in a file unchanged from a base branch</td>
 </tr>
 <tr>
 <td><code>pre-commit.file-size-failed</code></td>

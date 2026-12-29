@@ -502,6 +502,7 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
     alone.mkdir()
     shutil.copy(GUARD, alone / "bash-guard.py")
     shutil.copy(HOOKS / "shellwords.py", alone / "shellwords.py")
+    shutil.copy(HOOKS / "shellrun.py", alone / "shellrun.py")
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=alone / GUARD.name
     )
@@ -515,7 +516,7 @@ def test_guard_works_without_the_log_helper(env, tmp_path):
 def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name in ("bash-guard.py", "kitlog.py", "shellwords.py"):
+    for name in ("bash-guard.py", "kitlog.py", "shellrun.py", "shellwords.py"):
         shutil.copy(HOOKS / name, hooks / name)
     p = raw(
         env, "git commit --no-verify -m x", tmp_path / "s", guard=hooks / GUARD.name
@@ -524,6 +525,7 @@ def test_logging_leaves_nothing_beside_the_hooks(env, tmp_path):
     assert sorted(f.name for f in hooks.iterdir()) == [
         "bash-guard.py",
         "kitlog.py",
+        "shellrun.py",
         "shellwords.py",
     ]
 
@@ -562,7 +564,7 @@ def test_every_refusal_has_a_rule_id():
         assert rule.split(".")[0] in ("git", "docker", "fetch", "sql", "gh", "parse"), (
             rule
         )
-    assert len(git_hook_rules()) == 18, git_hook_rules()
+    assert len(git_hook_rules()) == 19, git_hook_rules()
 
 
 def test_the_docs_list_exactly_the_rule_ids_the_hooks_use():

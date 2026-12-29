@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -138,7 +139,9 @@ def test_a_log_that_cannot_be_moved_still_records_up_to_a_limit(
         pytest.skip("root writes into a read-only directory")
     monkeypatch.setattr(kitlog, "MAX_BYTES", 400)
     monkeypatch.setattr(kitlog, "MAX_UNROTATED", 1600)
-    assert kitlog.log("bash-guard", "block", "git.no-verify", "first")
+    # The size of a line must not depend on where the checkout is.
+    data = {"cwd": "/work"}
+    assert kitlog.log("bash-guard", "block", "git.no-verify", "first", data)
     if how == "directory in the way":
         (state / "events.jsonl.1").mkdir()
     else:
@@ -146,7 +149,7 @@ def test_a_log_that_cannot_be_moved_still_records_up_to_a_limit(
     cur = state / "events.jsonl"
     try:
         written = [
-            kitlog.log("bash-guard", "block", "git.no-verify", f"event {i}")
+            kitlog.log("bash-guard", "block", "git.no-verify", f"event {i}", data)
             for i in range(40)
         ]
     finally:
@@ -298,6 +301,8 @@ def test_cli_exits_zero_when_the_log_cannot_be_written(tmp_path):
         ("https://h.example/o/r.git%3Ftoken=SECRET", "https://h.example/o/r.git"),
         ("https://h.example/o/r.git%3ftoken=SECRET", "https://h.example/o/r.git"),
         ("https://h.example/o/r.git%23SECRET", "https://h.example/o/r.git"),
+        ("https://h.example/o/r.git%3Btok=SECRET", "https://h.example/o/r.git"),
+        ("https://u1:p@s/SECRET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("https://u1:SEC/RET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("https://u1:S/E/C@R/ET@h.example/o/r.git", "https://h.example/o/r.git"),
         ("ssh://u1:SEC/RET@h.example:22/o/r.git", "ssh://h.example:22/o/r.git"),
@@ -357,3 +362,180 @@ def test_letters_that_draw_as_nothing_are_not_logged(state):
     (e,) = events(state)
     assert (e["reason"], e["session"], e["tool_use_id"]) == ("a b", "s 1", "t")
     assert (e["cwd"], e["prog"]) == ("/ w", "g")
+
+
+def test_literal_state_paths_are_listed():
+    # Also catch new writers outside the paths exercised below.
+    pattern = re.compile(r"""join\((?:kitlog\.)?state_dir\(\),\s*['"]([^'"]+)['"]""")
+    for root in (HOOKS.parent, HOOKS.parents[1] / "scripts"):
+        for path in root.rglob("*.py"):
+            if "tests" not in path.parts:
+                for name in pattern.findall(path.read_text(encoding="utf-8")):
+                    assert name in kitlog.OWN_FILES, (path, name)
+
+
+def test_state_writers_use_private_known_files(state):
+    state.mkdir()
+    state.chmod(0o755)
+    tmp = state / "update.json.tmp"
+    tmp.touch()
+    tmp.chmod(0o644)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import runpy; "
+            "runpy.run_path('session-check.py')['reminded_recently']('.', 100); "
+            "runpy.run_path('../skills/kit/check.py')['store_answer']('.', 'feat', "
+            "dict(checked_at=100, state='gone', commit=''))",
+        ],
+        cwd=HOOKS,
+        check=True,
+    )
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert {"update.json", "garden-reminders.json"} <= {p.name for p in state.iterdir()}
+    assert {p.name for p in state.iterdir()} <= kitlog.OWN_FILES
+    assert mode(state) == 0o700
+    for p in state.iterdir():
+        assert mode(p) == 0o600, p
+
+
+def test_rotation_closes_an_existing_public_log(state, monkeypatch):
+    state.mkdir()
+    log = state / "events.jsonl"
+    log.write_text("old")
+    log.chmod(0o644)
+    monkeypatch.setattr(kitlog, "MAX_BYTES", 3)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert mode(state / "events.jsonl.1") == mode(log) == 0o600
+
+
+def test_remote_secrets_in_log_and_manifest(state):
+    spec = importlib.util.spec_from_file_location(
+        "check_base", HOOKS.parent / "skills/kit/check_base.py"
+    )
+    manifest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(manifest)
+    cases = [
+        ("git@example.com:r.git;tok=X", "git@example.com:r.git"),
+        ("u:pa/S@host:path", "host:path"),
+        ("https://u:pa/ss word@host/r.git", "https://host/r.git"),
+        ("https://u:" + "a" * 4100 + "@h/r", "https://h/r"),
+        ("https://h/r.git&token=X", "https://h/r.git"),
+        ("https://h/r.git%253Ftoken=X", "https://h/r.git"),
+    ]
+    for user in ("", "user:"):
+        for sep in ("", "/"):
+            secret = user + "a" * 250 + sep + "b" * 250
+            cases.append((f"https://{secret}@host/o/r.git", "https://host/o/r.git"))
+    for url, kept in cases:
+        assert manifest.without_credentials(url) == kept
+        assert (
+            kitlog.event("bash-guard", "block", "git.push-remote", url)["reason"]
+            == kept
+        )
+    plain = "push to https://h:8443/x failed; ask bob@example.com"
+    assert kitlog.without_credentials(plain) == plain
+
+
+def test_hostile_reason_finishes_promptly():
+    import time
+
+    start = time.monotonic()
+    for reason in ("a" * 4000, "a:" * 2000, "//" * 2000, "a/" * 2000):
+        assert kitlog.without_credentials(reason) == reason
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize("permissions", [0o644, 0o444, 0o222, 0o700, 0o666])
+def test_private_modes_on_both_logs(state, permissions):
+    state.mkdir()
+    logs = [state / "events.jsonl", state / "events.jsonl.1"]
+    for log in logs:
+        log.touch()
+        log.chmod(permissions)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert all(mode(log) == 0o600 for log in logs)
+
+
+@pytest.mark.parametrize("kind", ["regular", "symlink", "hardlink", "foreign"])
+def test_rotated_log_in_mixed_directory(state, monkeypatch, kind):
+    state.mkdir()
+    state.chmod(0o755)
+    other = state / "notes"
+    other.write_text("unchanged")
+    other.chmod(0o644)
+    old = state / "events.jsonl.1"
+    if kind == "symlink":
+        old.symlink_to(other)
+    elif kind == "hardlink":
+        os.link(other, old)
+    else:
+        old.write_text("old")
+        old.chmod(0o644)
+    if kind == "foreign":
+        original = os.fstat
+
+        def stat_fd(fd):
+            st = original(fd)
+            if st.st_ino == old.stat().st_ino:
+                return os.stat_result((*st[:4], st.st_uid + 1, *st[5:]))
+            return st
+
+        monkeypatch.setattr(os, "fstat", stat_fd)
+    assert kitlog.log("bash-guard", "ask", "sql.destructive")
+    assert mode(old) == (0o600 if kind == "regular" else 0o644)
+    if kind != "regular":
+        monkeypatch.setattr(kitlog, "MAX_BYTES", 1)
+        assert kitlog.log("bash-guard", "ask", "sql.destructive")
+        assert mode(old) == 0o644
+    assert mode(state) == 0o755 and mode(other) == 0o644
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://u:SECRET@h.example/o/r",
+        "https:/u:SECRET@h.example/r",
+        "//u:SECRET@h.example/r",
+        "u:SECRET@h.example:r",
+        "https://SECRET@h.example/r",
+        "https://u:pa SECRET/x@h.example/r",
+        "https://u:pa; SECRET@h.example/r",
+        "https://u:pa SECRET;@h.example/r",
+        "https://u:pa/ SECRET@h.example/r",
+        "https://h.example/r;tok='SECRET'",
+        'https://h.example/r;tok="SECRET"',
+        "https://h.example/r?tok='SECRET'",
+        "https://u:SECRET@h.example/r#SECRET",
+    ],
+)
+def test_embedded_credentials(url):
+    for before in "'\"([{<=,;/\x60":
+        for after in "'\")]}>=,;/\x60":
+            reason = f"origin={before}{url}{after}"
+            assert "SECRET" not in kitlog.without_credentials(reason), reason
+
+
+def test_redaction_leaves_quoted_prose():
+    text = "'https://host/path?tok=SECRET' failed, ask 'support'"
+    assert (
+        kitlog.without_credentials(text) == "'https://host/path' failed, ask 'support'"
+    )
+
+
+def test_quoted_url_through_hooks(state):
+    url = "https://u:SECRET@h.example"
+    cli(state, "bash-guard", "block", "git.push-remote", f"origin='{url}/o/r'")
+    cmd = f"""git add "url='{url}/.env" """
+    p = subprocess.run(
+        [str(HOOKS / "bash-guard.py")],
+        input=json.dumps({"tool_input": {"command": cmd}}),
+        text=True,
+        capture_output=True,
+        env=dict(os.environ, CLAUDE_HOME=str(HOOKS.parent)),
+    )
+    assert p.returncode == 2
+    assert len(events(state)) == 2
+    assert "SECRET" not in (state / "events.jsonl").read_text()

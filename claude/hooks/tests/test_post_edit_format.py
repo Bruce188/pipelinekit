@@ -6,8 +6,10 @@ prettier that hangs is stopped after 5 s.
 
 import json
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -144,6 +146,27 @@ def test_does_nothing_without_package_json(tmp_path):
     assert run_hook(tmp_path, edit(source(loose)))[0] == []
 
 
+def test_formats_and_stops_a_hang_without_timeout(tmp_path, root, monkeypatch):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").symlink_to(sys.executable)
+    for name in ("sh", "sleep"):
+        (tools / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv("PATH", str(tools))
+    assert shutil.which("timeout") is None
+    src = source(root)
+    fake_prettier(root, 'echo "// formatted" >> "$3"')
+    assert run_hook(tmp_path, edit(src))[0] == [f"--write -- {src}"]
+    assert src.read_text().endswith("// formatted\n")
+
+    pidfile = tmp_path / "formatter.pid"
+    fake_prettier(root, f'echo $$ > "{pidfile}"\nexec sleep 30')
+    _, out, err, took = run_hook(tmp_path, edit(src))
+    assert out == err == ""
+    assert 4 < took < 15, took
+    assert gone(int(pidfile.read_text()))
+
+
 def test_survives_a_hanging_prettier(tmp_path, root):
     fake_prettier(root, "exec sleep 30")
     src = source(root)
@@ -227,3 +250,13 @@ def test_a_stopped_hook_stops_prettier_too(tmp_path, root, sig):
     out, err = hook.stdout.read(), hook.stderr.read()
     assert hook.returncode == 0 and out == b"" and err == b""
     assert gone(pid)
+
+
+def test_utf8_path_in_ascii_locale(tmp_path, root, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C")
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    fake_prettier(root)
+    src = source(root, "src/é.ts")
+    calls, out, err, _ = run_hook(tmp_path, edit(src))
+    assert calls == [f"--write -- {src}"]
+    assert out == err == ""
