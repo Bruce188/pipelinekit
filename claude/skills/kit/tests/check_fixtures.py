@@ -4,6 +4,8 @@ change an installed kit."""
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -66,3 +68,32 @@ def add_hook(kit, command, **fields):
         data["hooks"].setdefault("SessionStart", []).append(entry)
 
     edit_json(kit, "settings.json", change)
+
+
+def path_with(folder, name):
+    """PATH with a stand-in for a program in front: macOS has no `timeout`.
+
+    The check only looks the program up, so a stand-in that runs fails.
+    """
+    folder.mkdir()
+    program = folder / name
+    program.write_text("#!/bin/sh\nexit 125\n")
+    program.chmod(0o755)
+    return os.pathsep.join([str(folder), os.environ["PATH"]])
+
+
+def path_without(folder, name):
+    """PATH without a program: a folder that has it becomes one of links to the rest."""
+    parts = []
+    for i, part in enumerate(os.environ["PATH"].split(os.pathsep)):
+        if shutil.which(name, path=part):
+            links = folder / str(i)
+            links.mkdir(parents=True)
+            for program in Path(part).iterdir():
+                if program.name != name:
+                    (links / program.name).symlink_to(program)
+            part = str(links)
+        parts.append(part)
+    path = os.pathsep.join(parts)
+    assert not shutil.which(name, path=path)
+    return path

@@ -17,6 +17,8 @@ import os
 import re
 import shlex
 
+import check_runs
+
 INTERPRETER = re.compile(r"python3?(\.\d+)?|bash|sh|env")
 # What comes between an interpreter and the script: options, env's NAME=value.
 BEFORE_SCRIPT = re.compile(r"-.*|[A-Za-z_][A-Za-z0-9_]*=.*")
@@ -118,7 +120,7 @@ def times_run(matchers: list[frozenset[str] | None]) -> int:
 
 
 def wired_twice(
-    hooks: object, hooks_dir: str, names: tuple[str, ...]
+    hooks: object, hooks_dir: str, names: tuple[str, ...], *, require_type: bool = False
 ) -> list[tuple[str, str, int]]:
     """(event, hook, times) for each kit hook that runs more than once on one call.
 
@@ -134,14 +136,110 @@ def wired_twice(
         for g in groups if isinstance(groups, list) else ():
             entries = g.get("hooks") if isinstance(g, dict) else None
             for h in entries if isinstance(entries, list) else ():
-                script, rest = entry(h)
-                script = os.path.normpath(expand(script)) if script else ""
-                name = os.path.basename(script)
-                if os.path.dirname(script) != where or name not in names:
+                # Standalone callers may supply command-only records. Live
+                # settings must explicitly declare a command hook.
+                if not require_type and isinstance(h, dict) and "type" not in h:
+                    h = dict(h, type="command")
+                call = check_runs.invocation(h, str(event), g.get("matcher"))
+                if not call or not call.runs:
                     continue
-                args = h.get("args") if isinstance(h.get("args"), list) else []
-                how = json.dumps([rest, args, h.get("if")], default=str)
-                key = (str(event), name, how)
-                seen.setdefault(key, []).append(matched(g.get("matcher")))
+                folder, name = os.path.split(call.script)
+                if folder != where or name not in names:
+                    continue
+                how = json.dumps([call.args, call.condition], default=str)
+                key = (call.event, name, how)
+                seen.setdefault(key, []).append(matched(call.matcher))
     counted = [(event, name, times_run(m)) for (event, name, _), m in seen.items()]
     return [(event, name, n) for event, name, n in counted if n > 1]
+
+
+def object_spans(text: str):
+    """JSON object boundaries in decoder order, ignoring braces inside strings."""
+    stack = []
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', text):
+        if token[0] == "{":
+            stack.append(token.start())
+        elif token[0] == "}":
+            yield stack.pop(), token.end()
+
+
+def read_settings(text: str) -> tuple[dict, dict]:
+    """Record the source of each object so retained hooks can round-trip."""
+    spans = iter(object_spans(text))
+    originals = {}
+
+    def record(obj):
+        start, end = next(spans)
+        originals[id(obj)] = text[start:end]
+        return obj
+
+    return json.loads(text, object_hook=record), originals
+
+
+def render_settings(data: dict, preserved: dict) -> str:
+    """Splice retained hook objects back into the freshly indented settings."""
+    rendered = json.dumps(data, indent=2)
+    if not preserved:
+        return rendered
+
+    def objects(value):
+        if isinstance(value, (list, dict)):
+            for child in value.values() if isinstance(value, dict) else value:
+                yield from objects(child)
+            if isinstance(value, dict):
+                yield value
+
+    parts = []
+    last = 0
+    spans = iter(object_spans(rendered))
+    for obj in objects(data):
+        start, end = next(spans)
+        if id(obj) in preserved:
+            parts.extend([rendered[last:start], preserved[id(obj)]])
+            last = end
+    return "".join([*parts, rendered[last:]])
+
+
+def malformed_kit_hooks(data: dict, folder: str, names) -> set[int]:
+    """Only replace malformed arguments when the executable is unambiguous."""
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    scripts = {os.path.normpath(os.path.join(folder, n)) for n in names}
+    replace = set()
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        for group, g in enumerate(groups if isinstance(groups, list) else (), 1):
+            entries = g.get("hooks") if isinstance(g, dict) else None
+            for index, h in enumerate(entries if isinstance(entries, list) else (), 1):
+                if not isinstance(h, dict) or not re.search(
+                    r"[\ud800-\udfff]", json.dumps(h, ensure_ascii=False)
+                ):
+                    continue
+
+                # Never drop a character to make a script path match. Keep a
+                # marker in the parsed word and never execute the result.
+                def marked(value):
+                    if isinstance(value, str):
+                        return re.sub(r"[\ud800-\udfff]", "\ufffd", value)
+                    return value
+
+                probe = dict(h, command=marked(h.get("command")))
+                if isinstance(h.get("args"), list):
+                    probe["args"] = [marked(a) for a in h["args"]]
+                call = check_runs.invocation(probe)
+                if (
+                    call
+                    and call.runs
+                    and not call.around
+                    and call.script in scripts
+                    and (
+                        not check_runs.invalid_unicode(h)
+                        or any("\ufffd" in arg for arg in call.args)
+                    )
+                ):
+                    replace.add(id(h))
+                    continue
+                raise SystemExit(
+                    f"[install][error] settings.json: {ascii(event)} group {group}, "
+                    f"entry {index} contains invalid Unicode. Replace the lone "
+                    "surrogate to fix it, then rerun the installer."
+                )
+    return replace

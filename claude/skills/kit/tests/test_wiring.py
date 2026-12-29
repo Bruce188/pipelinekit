@@ -5,11 +5,21 @@ check_wiring.py; the install comes from conftest.py.
 
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 
 import pytest
-from check_fixtures import KIT, REPO, add_hook, check, edit_json, git_config
+from check_fixtures import (
+    KIT,
+    REPO,
+    add_hook,
+    check,
+    edit_json,
+    git_config,
+    path_with,
+    path_without,
+)
 
 sys.path.insert(0, str(KIT))
 _spec = importlib.util.spec_from_file_location("check_wiring", KIT / "check_wiring.py")
@@ -200,3 +210,345 @@ def test_the_checkout_is_named_once(kit):
     assert "checkout" not in d["kit"]
     assert json.dumps(d).count(str(REPO)) == 1, out
     assert d["repair"].startswith(f"bash {REPO}/scripts/install.sh")
+
+
+def guard_group(data):
+    return next(
+        g["hooks"]
+        for g in data["hooks"]["PreToolUse"]
+        if any(h["command"].endswith("/bash-guard.py") for h in g["hooks"])
+    )
+
+
+def wrapped(h, form):
+    copy = h.copy()
+    copy["command"] = form.format(shlex.join([h["command"], *copy.pop("args", [])]))
+    return copy
+
+
+@pytest.fixture
+def timeout_program(kit, tmp_path, monkeypatch):
+    """A `timeout` on the PATH of the check and the installer, on every system."""
+    monkeypatch.setitem(kit["env"], "PATH", path_with(tmp_path / "bin", "timeout"))
+
+
+@pytest.mark.usefixtures("timeout_program")
+def test_timeout_still_runs(kit):
+    def edit(data):
+        for groups in data["hooks"].values():
+            for group in groups:
+                for h in group["hooks"]:
+                    if h["command"].endswith("/bash-guard.py") or h["command"].endswith(
+                        "session-check.py"
+                    ):
+                        h.update(wrapped(h, "timeout 5 {}"))
+                        h.pop("args", None)
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    assert "edited" in out
+
+
+def test_surrogate_in_command(kit):
+    add_hook(kit, "/bad/\ud800")
+    rc, out = check(kit, "--quick")
+    assert rc != 2 and "invalid Unicode" in out and "Result:" in out, out
+    assert "Traceback" not in out
+
+
+def test_prompt_is_not_a_second_run(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            dict(
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")),
+                type="prompt",
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "wired 2 times" not in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize("form", ["{}", "python3 {}", "true && {}"])
+def test_equivalent_duplicate(kit, form):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            wrapped(
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")), form
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    assert "bash-guard.py is wired 2 times" in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize(
+    "form", ["timeout 5 {}", "cd /nonexistent && {}", "env -C /nonexistent {}"]
+)
+@pytest.mark.usefixtures("timeout_program")
+def test_repair_replaces_wrapper(kit, form):
+    path = kit["home"] / "settings.json"
+    original = json.loads(path.read_text())["hooks"]
+
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks[hooks.index(h)] = wrapped(h, form)
+
+    edit_json(kit, "settings.json", edit)
+    if "nonexistent" in form:
+        assert "no longer wired" in check(kit, "--quick")[1]
+    reinstall(kit)
+    assert json.loads(path.read_text())["hooks"] == original
+
+
+@pytest.mark.parametrize("extra", [False, True])
+@pytest.mark.parametrize(
+    "missing, form",
+    [
+        ("timeout", "timeout 5 {}"),
+        ("timeout", "env timeout -k 2 5 {}"),
+        ("nice", "nice -n 2 {}"),
+    ],
+)
+def test_repair_replaces_a_missing_wrapper(
+    kit, tmp_path, monkeypatch, missing, form, extra
+):
+    monkeypatch.setitem(kit["env"], "PATH", path_without(tmp_path / "bin", missing))
+    path = kit["home"] / "settings.json"
+    data = json.loads(path.read_text())
+    original = json.loads(path.read_text())["hooks"]
+    hooks = guard_group(data)
+    at = next(i for i, h in enumerate(hooks) if h["command"].endswith("/bash-guard.py"))
+    # Beside the installed entry it is no second run; in its place, no run at all.
+    hooks[at : at + (not extra)] = [wrapped(hooks[at], form)]
+    script = kit["home"] / "hooks" / "bash-guard.py"
+    own = [
+        {"type": "command", "command": command}
+        for command in (
+            f"{missing} --bad 5 {script}",
+            f"no-such-wrapper 5 {script}",
+            f"{missing} 5 /bin/echo mine",
+        )
+    ]
+    data["hooks"]["Custom"] = [{"hooks": own}]
+    raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
+    text = json.dumps(data)
+    for h, line in zip(own, raw, strict=True):
+        text = text.replace(json.dumps(h), line)
+    path.write_text(text)
+
+    rc, out = check(kit, "--quick")
+    assert rc == (0 if extra else 1), out
+    assert ("no longer wired" in out) is not extra, out
+    assert "PreToolUse cannot start: a folder or program it needs is missing" in out
+    assert "wired 2 times" not in out, out
+    reinstall(kit)
+    after = path.read_text()
+    hooks = json.loads(after)["hooks"]
+    assert hooks.pop("Custom") == [{"hooks": own}]
+    assert hooks == original
+    assert all(line in after for line in raw)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out and "cannot start" not in out, out
+
+
+def reinstall(kit):
+    subprocess.run(
+        ["bash", str(REPO / "scripts/install.sh"), "--no-serena"],
+        env=kit["env"],
+        capture_output=True,
+        check=True,
+    )
+
+
+@pytest.mark.usefixtures("timeout_program")
+def test_seeded_repair(kit):
+    import random
+
+    rng = random.Random(484)
+    forms = [
+        "timeout --foreground -k 2 5 {}",
+        "env {}",
+        "nice -n 2 {}",
+        "nohup {}",
+        "exec {}",
+        "command {}",
+        "time {}",
+        "bash -c '{}'",
+        "sh -c '{}'",
+        "python3 {}",
+        "true && {}",
+        "{{ {}; }}",
+    ]
+    path = kit["home"] / "settings.json"
+    data = json.loads(path.read_text())
+    original = json.loads(path.read_text())["hooks"]
+    entries = [g["hooks"] for groups in data["hooks"].values() for g in groups]
+    rng.shuffle(forms)
+    for hooks in entries:
+        for i, h in enumerate(hooks):
+            hooks[i] = wrapped(
+                h,
+                forms.pop()
+                if forms
+                else rng.choice(["timeout 5 {}", "nice {}", "env python3 {}"]),
+            )
+    script = str(kit["home"] / "hooks/bash-guard.py")
+    own = [
+        {"type": "command", "command": prefix + script}
+        for prefix in (
+            "echo ",
+            "python3 -m py_compile ",
+            "timeout --bad 5 ",
+            "python3 '",
+        )
+    ]
+    data["hooks"]["Custom"] = [{"hooks": own}]
+    raw = [json.dumps(h, separators=(", ", " : ")) for h in own]
+    text = json.dumps(data)
+    for h, line in zip(own, raw, strict=True):
+        text = text.replace(json.dumps(h), line)
+    path.write_text(text)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    assert path.read_text() == text
+    reinstall(kit)
+    after = path.read_text()
+    hooks = json.loads(after)["hooks"]
+    assert hooks.pop("Custom") == [{"hooks": own}]
+    assert hooks == original
+    assert all(line in after for line in raw)
+    assert "[warn]" in check(kit, "--quick")[1]
+
+
+def test_blocked_leftover_is_reported(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        hooks.append(
+            wrapped(
+                next(h for h in hooks if h["command"].endswith("/bash-guard.py")),
+                "cd /nonexistent && {}",
+            )
+        )
+
+    edit_json(kit, "settings.json", edit)
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[warn]" in out and "wired 2 times" not in out, out
+
+
+def test_missing_type_does_not_count_as_another_run(kit):
+    def edit(data):
+        hooks = guard_group(data)
+        copy = next(h for h in hooks if h["command"].endswith("/bash-guard.py")).copy()
+        del copy["type"]
+        hooks.append(copy)
+
+    edit_json(kit, "settings.json", edit)
+    assert "wired 2 times" not in check(kit, "--quick")[1]
+
+
+@pytest.mark.parametrize(
+    "prefix,field,expected",
+    [
+        ("timeout .001", 15, "0.001"),
+        ("timeout -s KILL .02s", 15, "0.02"),
+        ("timeout 0 env timeout .001m", 15, "0.06"),
+        ("timeout .00001h timeout 5", 15, "0.036"),
+        ("timeout .000001d", 0.02, "0.02"),
+        ("timeout .000001d", 15, "0.0864"),
+        ("timeout .02 timeout .001", 0.01, "0.001"),
+        ("timeout 0.02", 15, "0.02"),
+        ("timeout 5", 15, None),
+        ("timeout 0", 15, None),
+        ("timeout -k .001 1m", 15, None),
+    ],
+)
+@pytest.mark.usefixtures("timeout_program")
+def test_wrapper_budget(kit, prefix, field, expected):
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks[hooks.index(h)] = dict(wrapped(h, prefix + " {}"), timeout=field)
+
+    edit_json(kit, "settings.json", edit)
+    path = kit["home"] / "settings.json"
+    before = path.read_bytes()
+    rc, out = check(kit, "--quick")
+    assert rc == 0 and "[fail]" not in out, out
+    warnings = [s for s in out.splitlines() if "[warn]" in s and "timeout" in s]
+    if expected:
+        assert len(warnings) == 1 and f"timeout={expected}" in warnings[0], out
+    else:
+        assert not warnings and "Result: healthy" in out, out
+    assert path.read_bytes() == before
+
+
+@pytest.mark.usefixtures("timeout_program")
+def test_session_wrapper_budget(kit):
+    def change(h):
+        h.update(wrapped(h, "timeout .001 {}"))
+        h.pop("args", None)
+
+    change_session_entry(kit, change)
+    rc, out = check(kit, "--quick", "--json")
+    assert rc == 0 and "Traceback" not in out, out
+    assert "0.001" in str(json.loads(out)), out
+
+
+@pytest.mark.parametrize("argv", [True, False])
+def test_repair_surrogate_in_kit_argument(kit, argv):
+    path = kit["home"] / "settings.json"
+    original = json.loads(path.read_text())["hooks"]
+
+    def edit(data):
+        hooks = guard_group(data)
+        h = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        if argv:
+            h["args"] = ["git", "git\ud800"]
+        else:
+            hooks[hooks.index(h)] = wrapped(h, "{} git git\ud800")
+
+    edit_json(kit, "settings.json", edit)
+    before = path.read_bytes()
+    rc, out = check(kit, "--json", "--quick")
+    assert rc == 1 and "invalid Unicode" in str(json.loads(out)), out
+    assert path.read_bytes() == before
+    subprocess.run(
+        shlex.split(json.loads(out)["repair"]),
+        env=kit["env"],
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(path.read_text())["hooks"] == original
+
+
+@pytest.mark.parametrize("kind", ["command", "args", "prompt"])
+def test_repair_stops_before_changing_user_surrogate(kit, kind):
+    home = kit["home"]
+    path = home / "settings.json"
+    data = json.loads(path.read_text())
+    own = {
+        "type": "command",
+        "command": f"echo {home}/hooks/bash-guard.py git git\ud800",
+    }
+    if kind == "args":
+        own = {"type": "command", "command": "/bin/echo", "args": ["bad\ud800"]}
+    if kind == "prompt":
+        own = {"type": "prompt", "prompt": "bad\ud800"}
+    data["hooks"]["Custom"] = [{"hooks": [own]}]
+    path.write_text(json.dumps(data))
+    before = {p: p.stat().st_mtime_ns for p in home.rglob("*")}
+    result = subprocess.run(
+        ["bash", str(REPO / "scripts/install.sh"), "--no-serena"],
+        env=kit["env"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and "Traceback" not in result.stderr
+    for word in ("Custom", "entry 1", "invalid Unicode", "settings.json", "fix"):
+        assert word in result.stderr, result.stderr
+    assert before == {p: p.stat().st_mtime_ns for p in home.rglob("*")}
