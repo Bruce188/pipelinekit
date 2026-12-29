@@ -134,7 +134,9 @@ def hook_input():
 
 def last_call(tail, size):
     """Last call and entrypoint in the bounded suffix already read."""
-    lines = tail.splitlines()
+    lines = tail.split(b"\n")
+    if not lines[-1]:
+        lines.pop()
     if size > TAIL:
         lines = lines[1:]  # the first line is cut
     tokens, entrypoint = None, ""

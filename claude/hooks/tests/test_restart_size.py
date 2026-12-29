@@ -581,15 +581,19 @@ def test_unfinished_restart_suppresses_older_warning(home, tmp_path):
 
 
 def context_report(tmp_path, *rows):
+    folder = tmp_path / "projects/project"
+    folder.mkdir(parents=True)
+    transcript(folder, boundary(), *rows, call(80_000))
+    return kit_lines(tmp_path)[-1]
+
+
+def kit_lines(tmp_path):
     kit = HOOKS.parent / "skills/kit"
     sys.path.insert(0, str(kit))
     try:
         import check_context
     finally:
         sys.path.pop(0)
-    folder = tmp_path / "projects/project"
-    folder.mkdir(parents=True)
-    transcript(folder, boundary(), *rows, call(80_000))
     lines = []
     report = SimpleNamespace(
         home=str(tmp_path),
@@ -597,7 +601,19 @@ def context_report(tmp_path, *rows):
         add=lambda section, level, text: lines.append(text),
     )
     check_context.check(report, ["project"])
-    return lines[-1]
+    return lines
+
+
+def test_cr_between_tokens(home, tmp_path):
+    folder = tmp_path / "projects/project"
+    folder.mkdir(parents=True)
+    path = transcript(folder, *compacted(90000, pre=100000))
+    raw = path.read_bytes().replace(b'"usage":', b'"usage":\r')
+    path.write_bytes(raw.replace(b"\n", b"\r\n"))
+    assert "90%" in kit_lines(tmp_path)[0]
+    assert "restarted at 90k" in run(home, path)["systemMessage"]
+    hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
+    assert hook["last_call"](raw, len(raw))[0] == 90000
 
 
 @pytest.mark.parametrize("field", ["schema", "input_schema", "inputSchema"])
