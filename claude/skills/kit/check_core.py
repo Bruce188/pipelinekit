@@ -856,14 +856,16 @@ def probe(c: Check) -> None:
         with open(bad, "w", encoding="utf-8") as f:
             f.write("updated some stuff\n")
 
-        def git_hook(rel: str, args: list[str], stdin: str = "") -> str:
-            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=env, cwd=repo)
-            return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
-
-        # Only the staged fixtures use this PATH. A slow secret scan must not
-        # spend the hook's timeout before the file size check runs.
+        # Only the pre-commit and pre-merge-commit probes use this PATH. A slow
+        # gitleaks must not spend the hook's timeout before the file size check
+        # runs; pre-merge-commit asks its version with nothing staged, too.
         os.symlink("/usr/bin/true", os.path.join(tmp, "gitleaks"))
         staged_path = tmp + os.pathsep + env.get("PATH", os.defpath)
+
+        def git_hook(rel: str, args: list[str], stdin: str = "", path: str = "") -> str:
+            at = dict(env, PATH=path) if path else env
+            rc, _, _ = run([c.path(rel), *args], stdin=stdin, env=at, cwd=repo)
+            return "cannot start" if rc is None else "accept" if rc == 0 else "reject"
 
         def refusing_hook(rel: str, rule: str) -> str:
             """git_hook() for a check that refuses a staged file: a refusal
@@ -905,9 +907,9 @@ def probe(c: Check) -> None:
         # through, then refuses a staged .env, and, with only that file staged,
         # a file over the limit.
         staged = {
-            n: [("nothing staged", "accept", git_hook(f"git-hooks/{n}", []))]
+            n: [("nothing staged", "accept", git_hook(rel, [], path=staged_path))]
             for n in ("pre-commit", "pre-merge-commit")
-            if f"git-hooks/{n}" not in c.broken
+            if (rel := f"git-hooks/{n}") not in c.broken
         }
         cases = []  # (file, content, label, what is probed, rule)
         if not {"hooks/bash-guard.py", "config/never-stage.txt"} & c.broken:
