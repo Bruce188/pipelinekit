@@ -208,6 +208,9 @@ def wait_for_ci(repo, timeout, grace=None, no_checks_ok=False):
         pr = repo.pr()
         if pr is None or pr.get("state") != "OPEN":
             return gate("ci", "fail", f"no open pull request for {repo.branch}"), pr
+        if repo.merge_pr and not repo.merge_pr.get("isDraft") and pr.get("isDraft"):
+            detail = f"#{pr['number']} was turned into a draft"
+            return gate("ci", "fail", detail), pr
         if expected is None:  # the base is known from the first answer on
             base = pr.get("baseRefName")
             expected = repo.expects_checks(base) and not no_checks_ok
@@ -469,10 +472,19 @@ def recheck(repo, pr, args):
     return fresh, gates
 
 
-def restore_draft(repo, number):
+def restore_draft(repo, number, pr):
+    if pr and pr.get("isDraft"):
+        return
+    if pr and pr.get("state") == "MERGED":
+        return
+    if pr and pr.get("state") == "CLOSED":
+        print(f"#{number} is still marked ready.")
+        return
     rc, out, err = repo.gh("pr", "ready", number, "--undo")
     if rc:
         print(f"Could not restore draft #{number}: {said(err or out, rc)}")
+    else:
+        print(f"Restored draft #{number}.")
 
 
 def finish(args, repo, pr):
@@ -493,39 +505,58 @@ def finish(args, repo, pr):
             first = f"mark #{number} ready, watch it for {settle:g} s, then "
         print(f"Dry run. Would {first}run: gh {shlex.join(cmd)}")
         return 0
-    undrafted = ""
     if draft:
         rc, out, err = repo.gh("pr", "ready", number)
         if rc:
             why = said(err or out, rc).rstrip(".")
             print(f"Not merged: gh pr ready failed: {why}.")
             return EXIT_TOOL
-        undrafted = f" #{number} is no longer a draft."
     # Marking the draft ready starts a run only where a workflow runs on pull
     # requests: only there must a check have run by the end of the watch.
     expected = repo.runs_on_prs(base) and not args.allow_no_checks
     try:
         latest, problem = watch(repo, number, args.timeout, settle, draft, expected)
         if problem:
-            if draft and problem["gate"] not in ("pr", "draft"):
-                restore_draft(repo, number)
+            if draft:
+                restore_draft(repo, number, latest)
             print(f"Not merged: {problem['detail']}.")
             return EXIT_FAIL
         repo, gates = recheck(repo, latest, args)
+        if verdict(gates):
+            if draft:
+                restore_draft(repo, number, latest)
+            print(render(repo, latest, gates))
+            return refuse_merge(args, repo, latest, gates)
+        # No other reads between this snapshot and the head-pinned merge.
+        pr = repo.pr()
     except ToolError:
         if draft:
-            restore_draft(repo, number)
+            restore_draft(repo, number, None)
         raise
-    if verdict(gates):
+    if pr != latest:
         if draft:
-            restore_draft(repo, number)
-        print(render(repo, latest, gates))
-        return refuse_merge(args, repo, latest, gates)
-    pr = latest
+            restore_draft(repo, number, pr)
+        if not pr or pr.get("state") != "OPEN":
+            print(f"Not merged: #{number} is no longer open.")
+        elif pr.get("isDraft"):
+            print(f"Not merged: #{number} was turned into a draft.")
+        elif (review := review_gate(pr))["stop"]:
+            print(refusal([review]))
+            return EXIT_STOP
+        else:
+            fields = sorted(
+                k for k in pr.keys() | latest.keys() if pr.get(k) != latest.get(k)
+            )
+            print(
+                f"Not merged: #{number} changed after the gates: {', '.join(fields)}."
+            )
+        return EXIT_FAIL
     rc, out, err = repo.gh(*cmd, timeout=120)
     if rc:
+        if draft:
+            restore_draft(repo, number, pr)
         why = said(err or out, rc).rstrip(".")
-        print(f"Not merged: gh pr merge failed: {why}.{undrafted}")
+        print(f"Not merged: gh pr merge failed: {why}.")
         return EXIT_FAIL
     done = f"Merged #{number} into {base} ({method}) at {short(repo.head)}."
     # Said at once: the follow-up below can take a while, and the merge stands

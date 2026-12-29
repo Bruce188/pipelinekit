@@ -98,6 +98,8 @@ elif kind == ["pr", "ready"]:
         sys.exit(state["ready_error"])
     ready = os.path.join(d, "ready")
     if "--undo" in args:
+        if state.get("undo_error"):
+            sys.exit(state["undo_error"])
         os.unlink(ready)
     else:
         open(ready, "w").close()

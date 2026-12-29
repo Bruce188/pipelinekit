@@ -371,7 +371,8 @@ def test_merge_reports_a_refusal_by_github(sb):
     done = sb.ship("merge")
     assert done.returncode == 1
     assert last_line(done).startswith("Not merged: gh pr merge failed: Pull request")
-    assert last_line(done).endswith("#7 is no longer a draft.")
+    assert "Restored draft #7" in done.stdout
+    assert ["pr", "ready", "7", "--undo"] in sb.calls("pr ready")
     assert sb.git("branch", "--show-current") == BRANCH
 
 
@@ -579,10 +580,10 @@ def test_the_kit_template_names_the_opt_out_without_opting_out(sb):
 # ---------------------------------------------------------------- after marking ready
 
 
-def test_merge_reads_twice_after_marking_ready(sb):
+def test_merge_watches_twice_then_reads_again_after_gates(sb):
     sb.passed()
     assert sb.ship("merge", "--settle", "0").returncode == 0
-    assert sb.views_after_ready() == 2
+    assert sb.views_after_ready() == 3
 
 
 def test_merge_watches_for_the_settle_time(sb):
