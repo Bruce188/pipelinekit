@@ -32,17 +32,20 @@ HOME = re.compile(
     r"(?P<path>"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
-    r"|[\\/]+(?:home|Users))[\\/]+"
+    r"|[\\/]+(?:home|Users))[\\/]+(?![\\/])"
     r"(?:\\+[^\w/\\\r\n]|[^\\/\r\n,;]|,(?!\s))+?"
     r"(?<!\s)(?=/|\\+\w)"
     r"|/(?:home|Users)/[\w.-]+"
     r"|[A-Za-z]:\\+Users\\+[^\\\r\n,;]+"
     r")"
 )
-ROOT_HOME = re.compile(r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
+# A second separator can introduce a local path after a repository
+# component. Later starts in the same run cannot add a match.
+RUN_START = r"(?<![\\/][\\/])"
+ROOT_HOME = re.compile(RUN_START + r"(?<![A-Za-z0-9_.])[\\/]+root(?=[\\/])")
 # Folders that name a machine or a session, with all that is below them.
 PLACE = re.compile(
-    rf"(?<![A-Za-z0-9_.~-])[\\/]+(?:private[\\/]+)?"
+    RUN_START + rf"(?<![A-Za-z0-9_.~-])[\\/]+(?:private[\\/]+)?"
     rf"(?:tmp|var[\\/]+folders|mnt|media|Volumes|workspaces?|run[\\/]+user)"
     rf"[\\/]+{PART}{REST}"
 )
@@ -63,7 +66,7 @@ CREDENTIALS = (
 # home prefixes are checked across the entire text, including request targets.
 VERB = r"(?<![^\W_])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)[*_~`]*\s+"
 WEB = re.compile(
-    r"(?:\bhttps?://|(?:\b[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/"
+    r"(?:\bhttps?://|(?:(?<![\w.-])[\w.-]+|\[[a-f0-9:]+\]):[0-9]+/"
     rf"|{VERB}(?:\\*[\"'])?/"
     r"|(?<![\w./-])/(?:api|v[0-9]+)/)"
     r"[^\s\"'<>?#]*",
@@ -138,7 +141,7 @@ ESCAPE = re.compile(
     r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>[0-7]{1,3})"
     r"""|(?P<short>[\\/"'nrtbfva]))"""
     r"|&#(?:[xX][a-fA-F0-9]+|[0-9]+);?"
-    rf"|&(?P<entity>{ENTITY_NAMES});?"
+    rf"|&(?=[a-zA-Z])(?P<entity>{ENTITY_NAMES});?"
 )
 DECODE_LIMIT = 12
 
@@ -283,6 +286,11 @@ def readings(token, offset):
 
 def raw_readings(text, tokens):
     """Keep whole-field context, then explore independent orders per token."""
+    # A pure run of quoting slashes halves at each decoding step.
+    # Mask an over-depth token before building any intermediate maps.
+    if len(text) > 2**DECODE_LIMIT and not text.strip("\\"):
+        yield None, (0, len(text))
+        return
     yield from layers(text)
     if not ESCAPE.search(text):
         return
@@ -404,7 +412,10 @@ class Hider:
         ]
         home = "|".join(forms) or "(?!)"
         starts = re.escape("".join(sorted({p[0] for p in paths})))
-        self.home = re.compile(rf"(?=[{starts}/\\-]|[a-z]-)(?:{home})(?!\w|\\+ )", re.I)
+        self.home = re.compile(
+            rf"(?:(?![\\/])|{RUN_START})(?=[{starts}/\\-]|[a-z]-)(?:{home})(?!\w|\\+ )",
+            re.I,
+        )
         variants = logins | {dashed(n) for n in logins if dashed(n).strip("-")}
         variants.update(re.sub(r"[._]", sep, n) for n in logins for sep in "._")
         private = "|".join(spelling(n) for n in sorted(variants, key=len, reverse=True))
