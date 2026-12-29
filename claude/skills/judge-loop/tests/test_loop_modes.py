@@ -304,14 +304,23 @@ def test_the_guard_when_every_judge_is_skipped(sb):
     rnd["scores"]["tests"] = 10
     rnd["average"] = 10.0
     sb.put_state(st)
+    # An explanation allows another brief, but the improvement is still open.
+    (sb.loopdir() / "changes.md").write_text("- r1 [tests T1] answered: see app.py\n")
+    run = sb.run("brief")
+    assert (run.code, run.last) == (
+        2,
+        "Refused: no judge has anything to read. "
+        "Next: tell the user; loop.py abandon, then loop.py start again.",
+    )
     assert (
         sb.run("settle", "--done", "tests", "T1", "--note", "fine as it is").code == 0
     )
     run = sb.run("brief")
     assert (run.code, run.last) == (
         2,
-        "Refused: no judge has anything to read. "
-        "Next: tell the user; loop.py abandon, then loop.py start again.",
+        "Refused: every judge is at 10 and no item is open. "
+        "Next: ask the user to accept the work, then with their yes, "
+        "loop.py accept --note <summary>.",
     )
 
 
