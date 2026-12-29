@@ -16,7 +16,6 @@ import json
 import os
 import re
 import socket
-from urllib.parse import unquote
 
 from ship_records import Refused
 
@@ -126,8 +125,14 @@ def spelling(value):
 ENTITIES = {k.rstrip(";"): v for k, v in html.entities.html5.items()}
 ENTITY_NAMES = "|".join(sorted(ENTITIES, key=len, reverse=True))
 SHORT = dict(zip("nrtbfva", "\n\r\t\b\f\v\a", strict=True))
+# Match a single UTF-8 character, including a mixture of byte spellings.
+# Octal escapes have variable width, so only three digits can be high bytes.
+BYTE = re.compile(r"(?:%|\\[xX])[a-fA-F0-9]{2}|\\[0-3][0-7]{2}")
+LEAD = r"(?:(?:%|\\[xX])[c-fC-F][a-fA-F0-9]|\\3[0-7]{2})"
+CONT = r"(?:(?:%|\\[xX])[89aAbB][a-fA-F0-9]|\\2[0-7]{2})"
 ESCAPE = re.compile(
-    r"(?P<percent>(?:%[a-fA-F0-9]{2})+)"
+    rf"(?P<utf8>{LEAD}{CONT}{{1,3}})"
+    r"|%(?P<percent>[a-fA-F0-9]{2})"
     r"|\\(?:[u](?P<unicode>[a-fA-F0-9]{4})|U(?P<long>[a-fA-F0-9]{8})"
     r"|[xX](?P<byte>[a-fA-F0-9]{2})|(?P<octal>[0-7]{1,3})"
     r"""|(?P<short>[\\/"'nrtbfva]))"""
@@ -139,9 +144,22 @@ DECODE_LIMIT = 12
 
 def expansion(hit):
     """Yield decoded characters and the width of their source spelling."""
+    if hit["utf8"]:
+        parts = BYTE.findall(hit[0])
+        data = bytes(
+            int(part[-2:], 16)
+            if part[0] == "%" or part[1] in "xX"
+            else int(part[1:], 8)
+            for part in parts
+        )
+        for char in data.decode("utf8", "surrogateescape"):
+            size = len(char.encode("utf8", "surrogateescape"))
+            width = sum(map(len, parts[:size]))
+            del parts[:size]
+            yield char, width
+        return
     if hit["percent"]:
-        for char in unquote(hit[0], errors="surrogateescape"):
-            yield char, 3 * len(char.encode("utf8", "surrogateescape"))
+        yield chr(int(hit["percent"], 16)), 3
         return
     if hit["entity"]:
         word = ENTITIES[hit["entity"]]
@@ -225,7 +243,7 @@ def alternatives(text, spans):
                 text[:start] + word + text[end:],
                 spans[:start] + (span,) * len(word) + spans[end:],
             )
-            # A percent run also has a reading starting at its next byte.
+            # Subsequent bytes have their own starting positions.
             break
         # A following digit can belong to the surrounding text.
         if hit["octal"] or (hit[0].startswith("&#") and not hit[0].endswith(";")):

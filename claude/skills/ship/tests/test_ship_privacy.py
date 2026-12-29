@@ -102,3 +102,11 @@ def test_repository_paths(monkeypatch):
         leaf = rng.choice(["index.tsx", "page.tsx", "list.py", "docs/readme"])
         text = f"see {base}/{folder}/{leaf} and docs/guide now"
         assert hide(text) == text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [r"sam\303\253ple", r"sam\xc3\xabple", r"sam%C3\253ple", r"sam\xc3%25ABple"],
+)
+def test_utf8_bytes(value):
+    check(value, "***", "samëple")
