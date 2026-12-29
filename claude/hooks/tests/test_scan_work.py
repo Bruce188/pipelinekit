@@ -100,9 +100,37 @@ def test_irrelevant_history_work(tmp_path, monkeypatch, kind):
     monkeypatch.setattr(reader, "open", lambda *_: Stream(data), raising=False)
     monkeypatch.setitem(hook["scan"].__globals__, "open", lambda *_: Stream(data))
     assert reader.compactions(path, 5, float("inf")) == []
-    assert consumed <= len(data) + 32
+    assert consumed == len(data)
+    assert parsed == 0
     consumed = 0
     parsed = 0
     assert hook["scan"](path, float("inf")) == (20000, "last", set())
-    assert consumed <= len(data)
+    assert consumed == len(data)
     assert parsed <= 10
+
+    # Include the last-call lookup. Its suffix must be reused by both scans.
+    consumed = parsed = 0
+    namespace = hook["main"].__globals__
+    payload = {"session_id": "sample", "transcript_path": str(path)}
+    sent = []
+    monkeypatch.setitem(namespace, "TAIL", reader.CHUNK)
+    monkeypatch.setitem(namespace, "hook_input", lambda: payload)
+    monkeypatch.setitem(namespace, "last_suggestion", lambda _: None)
+    monkeypatch.setitem(namespace, "notify", lambda *args: sent.append(args))
+    hook["main"]()
+    assert len(sent) == 1
+    assert consumed == len(data)
+    assert parsed <= 10
+
+
+def test_mixed_history_across_small_batches(tmp_path, monkeypatch):
+    monkeypatch.setattr(reader, "CHUNK", 127)
+    hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
+    path = tmp_path / "session.jsonl"
+    data = mix(520, 200) + row(call(30000, background("pending")))
+    path.write_bytes(row(call(20000)) + data + row(prompt(None)))
+    assert hook["scan"](path, float("inf")) == (
+        20000,
+        str(1 + data.count(b"\n")),
+        {"pending"},
+    )

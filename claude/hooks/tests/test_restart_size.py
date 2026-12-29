@@ -837,15 +837,14 @@ def test_large_session_skips_irrelevant_history(home, tmp_path, monkeypatch, wid
         call(150_000),
     )
     processed = 0
-    original = reader.lines
+    original = reader.decode_entry
 
-    def counted(*args, **kwargs):
+    def counted(line):
         nonlocal processed
-        for n, line in original(*args, **kwargs):
-            processed += len(line)
-            yield n, line
+        processed += len(line)
+        return original(line)
 
-    monkeypatch.setattr(reader, "lines", counted)
+    monkeypatch.setattr(reader, "decode_entry", counted)
     hook = runpy.run_path(str(HOOKS / "fresh-session.py"))
     assert hook["scan"](path, float("inf")) == (20_000, "last", set())
     assert processed < path.stat().st_size // 2
