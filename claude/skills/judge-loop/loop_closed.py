@@ -258,6 +258,8 @@ def round_ids(loop, rnd):
 
 
 def cmd_close(args):
+    from loop_commands import next_text
+
     ctx = Ctx()
     loop = pick(ctx, args, "close")
     st = loop.st
@@ -277,11 +279,11 @@ def cmd_close(args):
         raise Exit(
             2,
             f"Refused: round {st['pending']['round']} is briefed. "
-            "Next: loop.py round, then loop.py close --from N.",
+            f"Next: {next_text(loop)}",
         )
     total = len(st["rounds"])
     if not total:
-        raise Exit(2, "Refused: no round is counted yet. Next: loop.py brief.")
+        raise Exit(2, f"Refused: no round is counted yet. Next: {next_text(loop)}")
     value = args.from_round or ""
     if not re.fullmatch(r"[0-9]{1,6}", value) or not 1 <= int(value) <= total:
         raise Exit(
@@ -308,10 +310,7 @@ def cmd_close(args):
     write_followups(loop)
     loop.save()
     k, b = open_counts(st)
-    if st["outcome"] != "open":
-        after = "loop.py status."
-    else:
-        after = fix_next(st) if k else f"{BRIEF_WAVE}."
+    after = "loop.py status." if st["outcome"] != "open" else next_text(loop)
     raise Exit(
         0,
         f"Closed: the list of round {m}; {count(k, 'item')} stay open ({b} blocking), "

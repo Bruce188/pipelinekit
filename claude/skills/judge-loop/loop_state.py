@@ -1264,6 +1264,8 @@ def check_branch(loop):
         why, fix = problem
         from loop_start import can_start_build
 
-        if can_start_build():
+        if loop.st["outcome"] in ("skip", "abandoned") or loop.st.get("finished"):
+            fix = "loop.py status"
+        elif can_start_build():
             fix += ", or loop.py start build here"
         raise Exit(2, f"Refused: {why}. Next: {fix}.")

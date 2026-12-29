@@ -340,10 +340,13 @@ def held_check(loop, briefing):
         if briefing:
             del st["held"]
             return
+        from loop_commands import next_text
+
         raise Exit(
             2,
             f"Refused: {loop.rel}/plan.md changed beyond issue numbers since round "
-            f"{hold['round']}, so it is judged again. Next: loop.py brief.",
+            f"{hold['round']}, so it is judged again. "
+            f"Next: {next_text(loop, refusal=True)}",
         )
     lines = unfiled_work(loop)
     if lines and briefing:

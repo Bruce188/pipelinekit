@@ -663,6 +663,13 @@ def say_pending_advice(loop):
     return step
 
 
+def no_brief(loop):
+    from loop_commands import next_text
+
+    step = next_text(loop, refusal=True)
+    return Exit(2, f"Refused: no round is briefed. Next: {step}")
+
+
 def cmd_save(args):
     tokens = whole(args.tokens, "--tokens")
     ctx = Ctx()
@@ -679,7 +686,7 @@ def cmd_save(args):
         )
     pending = st["pending"]
     if not pending or st["outcome"] != "open":
-        raise Exit(2, "Refused: no round is briefed. Next: loop.py brief.")
+        raise no_brief(loop)
     mode = pending.get("modes", {}).get(role, "full")
     if mode == "skipped":
         step = say_pending_advice(loop)
@@ -828,7 +835,16 @@ def inspect_work(loop):
     return WorkCheck(copy or reason, notes, work_repairs(loop, now, dirty, empty))
 
 
-def work_repairs(loop, now=None, dirty=False, empty=False, agents=None):
+def work_repairs(
+    loop,
+    now=None,
+    dirty=False,
+    empty=False,
+    agents=None,
+    *,
+    brief="loop.py brief",
+    fixing=False,
+):
     """Collect repairs in brief order. Advice alone must never block saving."""
     ctx, st = loop.ctx, loop.st
     fixes, warnings = [], []
@@ -871,7 +887,7 @@ def work_repairs(loop, now=None, dirty=False, empty=False, agents=None):
                     return finish("loop.py status")
         # Committing or merging already changes the judged commit.
         if (
-            not (dirty or chain or empty)
+            not (dirty or chain or empty or fixing)
             and st["rounds"]
             and (loop.kind != "build" or build_base(ctx, st)[0] == round_base(st))
         ):
@@ -884,7 +900,7 @@ def work_repairs(loop, now=None, dirty=False, empty=False, agents=None):
         fixes.append("check the briefed files and repository")
         return finish("loop.py status")
     if fixes:
-        return finish("loop.py brief")
+        return finish(brief)
 
 
 def pending_step(work, missing):
@@ -1171,8 +1187,7 @@ def cmd_round(args):
         held_check(loop, briefing=False)
         raise Exit(0, closing_line(loop))
     if not st["pending"]:
-        after = "status" if st["rounds"] and open_counts(st)[0] else "brief"
-        raise Exit(2, f"Refused: no round is briefed. Next: loop.py {after}.")
+        raise no_brief(loop)
     check_work(loop)
     results = stored_results(loop, st["pending"]["round"])
     was_closed, budget = st.get("closed"), st["budget"]

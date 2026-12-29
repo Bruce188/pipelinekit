@@ -588,6 +588,8 @@ def waiting_line(st):
 
 
 def cmd_wait(args):
+    from loop_commands import next_text
+
     ctx = Ctx()
     loop = pick(ctx, args, "wait")
     st = loop.st
@@ -602,8 +604,8 @@ def cmd_wait(args):
     what = "stack" if st.get("stack") else f"{loop.kind} loop"
     raise Exit(
         0,
-        f"Waiting: the {what} {loop.name} waits for its judges ({note}). Next: go on "
-        "with other work; loop.py brief once the judges can run again.",
+        f"Waiting: the {what} {loop.name} waits for its judges ({note}). "
+        f"Next: {next_text(loop)}",
     )
 
 
