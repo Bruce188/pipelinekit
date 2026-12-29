@@ -512,6 +512,8 @@ def kit_settings(repo: str, home: str) -> dict:
             "matcher": g.get("matcher", ""),
             "command": h.get("command", ""),
             "args": h.get("args", []),
+            "entry": h,
+            "group": {k: v for k, v in g.items() if k != "hooks"},
         }
         for event, groups in tmpl.get("hooks", {}).items()
         for g in groups

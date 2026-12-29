@@ -98,3 +98,34 @@ class Edits(unittest.TestCase):
                 self.assertIn(switch, check_runs.switched_off(entry))
                 entry["command"] = entry["command"].replace("=0", "=no")
                 self.assertFalse(check_runs.switched_off(entry))
+
+    def test_fields(self):
+        entry = {
+            "type": "command",
+            "command": str(self.script),
+            "args": ["git", "git"],
+            "timeout": 15,
+            "if": "Bash(git *)",
+            "onFailure": "block",
+        }
+        for key, value in [
+            ("type", "prompt"),
+            ("if", "Never"),
+            ("timeout", 0.001),
+            ("async", True),
+            ("shell", "powershell"),
+            ("onFailure", "ignore"),
+            ("future", {"nested": [1]}),
+        ]:
+            for quick in (True, False):
+                changed = dict(entry, **{key: value})
+                items = self.report([changed], quick)
+                self.assertTrue(
+                    any(
+                        key in i["msg"] and i["level"] in ("warn", "fail")
+                        for i in items
+                    ),
+                    (key, items),
+                )
+        for h in (entry, dict(entry, timeout=30), dict(entry, **{"async": False})):
+            self.assertFalse([i for i in self.report([h]) if i["level"] != "pass"])

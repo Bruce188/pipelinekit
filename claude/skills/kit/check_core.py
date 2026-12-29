@@ -474,22 +474,54 @@ KEPT_ARGS_FIX = (
 )
 
 
-def edited_entry(c: Check, e: dict) -> str:
-    """How an entry the user edited still runs the kit entry e: `runs`, or
-    `around` with more around the script. Else `args` when only the "args" it
-    kept are in the way, or nothing."""
-    if not check_runs:
-        return ""
-    script, args = e.get("command") or "", as_list(e.get("args"))
-    found = set()
-    for g in as_list(as_dict(c.settings.get("hooks")).get(e.get("event"))):
-        g = as_dict(g)
-        if check_runs.same_matcher(g.get("matcher", ""), e.get("matcher") or ""):
-            for h in as_list(g.get("hooks")):
-                found.add(check_runs.runs(h, script, args))
-                if check_runs.kept_args(h, script, args):
-                    found.add("args")
-    return next((how for how in ("runs", "around", "args") if how in found), "")
+def edited_entry(c: Check, e: dict) -> tuple[str, str]:
+    """Prefer a complete invocation over any weaker or unrelated sibling."""
+    script, args = e["command"], as_list(e.get("args"))
+    matcher = e.get("matcher", "")
+    candidates = []
+    hint = detail = ""
+    for group in as_list(as_dict(c.settings.get("hooks")).get(e["event"])):
+        g = as_dict(group)
+        actual = g.get("matcher", "")
+        for h in as_list(g.get("hooks")):
+            if not isinstance(h, dict):
+                continue
+            exact = h.get("command") == script and h.get("args") == args
+            how = "same" if exact and matcher == actual else "runs"
+            if not exact:
+                if not check_runs:
+                    continue
+                # Check execution fields separately, even on a rewritten line.
+                invocation = dict(h, type="command", shell="bash")
+                how = check_runs.runs(invocation, script, args)
+                if not how:
+                    if matcher == actual and check_runs.kept_args(h, script, args):
+                        hint = "args"
+                    if (
+                        check_wiring
+                        and h.get("if") == check_wiring.baseline(e).get("if")
+                        and actual == matcher
+                    ):
+                        if h.get("command") == script:
+                            detail = "args=" + check_wiring.shown(h.get("args"))
+                        elif h.get("args") == args or len(as_list(g.get("hooks"))) == 1:
+                            detail = "command=" + check_wiring.shown(h.get("command"))
+                    continue
+            if check_wiring:
+                if not check_wiring.covers(actual, matcher):
+                    detail = "matcher=" + check_wiring.shown(actual)
+                    continue
+                issues = check_wiring.differences(e, g, h)
+            elif matcher != actual:
+                continue
+            else:
+                issues = []
+            if how == "same" and not issues:
+                return how, ""
+            candidates.append((len(issues), how == "around", how, ", ".join(issues)))
+    if candidates:
+        return min(candidates)[2:]
+    return hint, detail
 
 
 def drift_edited(c: Check, how: str, label: str, n: int) -> None:
@@ -515,23 +547,11 @@ def drift_edited(c: Check, how: str, label: str, n: int) -> None:
 def drift_settings(c: Check, kit: dict) -> None:
     if c.settings is None:
         return  # reported by the install section
-    wired = set()
-    for event, groups in as_dict(c.settings.get("hooks")).items():
-        for g in as_list(groups):
-            for h in as_list(as_dict(g).get("hooks")):
-                h = as_dict(h)
-                matcher = as_dict(g).get("matcher", "")
-                wired.add(
-                    wiring(event, matcher, h.get("command", ""), h.get("args", []))
-                )
     # A hooks block of the wrong type is named by the install section.
     entries = [as_dict(e) for e in as_list(kit.get("hooks"))] if c.hooks_block else []
     lost = odd = 0
     edited: dict[tuple[str, str], int] = {}
     for e in entries:
-        key = (e.get("event"), e.get("matcher"), e.get("command"))
-        if wiring(*key, e.get("args", [])) in wired:
-            continue
         lost += 1
         event = plain(e.get("event"), PLAIN_EVENT)
         matcher = e.get("matcher") or ""
@@ -545,7 +565,20 @@ def drift_settings(c: Check, kit: dict) -> None:
         ):
             odd += 1
             continue
-        how = edited_entry(c, e)
+        how, detail = edited_entry(c, e)
+        if how and how != "args" and detail:
+            label = " ".join([name, *args])
+            c.add(
+                "drift",
+                "warn",
+                f"settings.json: the kit's {event} entry for {label} has {detail}",
+                fix=REPAIR_FIX,
+            )
+            if how != "around":
+                continue
+        if how == "same":
+            lost -= 1
+            continue
         if how in ("runs", "around"):
             lost -= 1
             key = (how, f"{event} {matcher} -> {name}")
@@ -555,7 +588,8 @@ def drift_settings(c: Check, kit: dict) -> None:
             "drift",
             "fail",
             f"settings.json: kit hook no longer wired: "
-            f"{event} {matcher} -> {' '.join([name, *args])}",
+            f"{event} {matcher} -> {' '.join([name, *args])}"
+            + (f" ({detail})" if detail else ""),
             fix=KEPT_ARGS_FIX if how == "args" else REPAIR_FIX,
         )
     for (how, label), n in edited.items():
