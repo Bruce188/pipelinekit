@@ -25,7 +25,8 @@ def replace(name, kind):
         script += 'subprocess.run(["git", "init", "-q", p], check=True)\n'
         if kind == "repo":
             script += (
-                'subprocess.run(["git", "-C", p, "commit", "--allow-empty", '
+                'subprocess.run(["git", "-C", p, "-c", "user.name=T", '
+                '"-c", "user.email=t@example.com", "commit", "--allow-empty", '
                 '"-qm", "start"], check=True)\n'
             )
     if kind in ("secret", "ignored"):
