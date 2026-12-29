@@ -11,60 +11,64 @@ from loop_start import *
 # The result rules -----------------------------------------------------------
 
 
-RESULT_FIELDS = {
-    "judge",
-    "overall",
-    "dimensions",
-    "blocking",
-    "improvements",
-    "later",
-    "still_open",
-    "verdict",
-    "read",
-    "unread",
-    "answers",
-    "win",
-    "risk",
-}
-
-
 ANSWER_FIELDS = ("win", "risk", "complexity")
 ITEM_LISTS = ("blocking", "improvements", "later")
-ITEM_FIELDS = {
-    "id",
-    "label",
-    "problem",
-    "evidence",
-    "fix",
-    "check",
-    "needed_for_10",
-    "owner_kind",
-    "about",
-    "pr",
+NUMBER = (int, float)
+FIELD_TYPES = {
+    "result": {
+        "judge": (str, NOT_A_STRING),
+        "overall": (NUMBER, NOT_A_NUMBER),
+        "dimensions": (dict, WRONG_TYPE),
+        "answers": (dict, WRONG_TYPE),
+        "verdict": (str, NOT_A_VERDICT),
+        "read": (str, WRONG_TYPE),
+        "unread": (str, NOT_A_STRING),
+        "win": (str, WRONG_TYPE),
+        "risk": (str, WRONG_TYPE),
+        "still_open": (list, WRONG_TYPE),
+        **dict.fromkeys(ITEM_LISTS, (list, WRONG_TYPE)),
+    },
+    "answers": dict.fromkeys(ANSWER_FIELDS, (str, NOT_A_STRING)),
+    "item": {
+        **dict.fromkeys(
+            ("id", "problem", "evidence", "fix", "check"), (str, NOT_A_STRING)
+        ),
+        "label": (str, NOT_A_LABEL),
+        "about": (str, NOT_AN_ABOUT),
+        "owner_kind": (str, NOT_AN_OWNER_KIND),
+        "needed_for_10": (bool, WRONG_TYPE),
+        "pr": (int, WRONG_TYPE),
+    },
 }
 
 
-def result_objects(data):
-    """The objects with fixed keys. Dimension names are chosen by the judge."""
-    yield "", data, RESULT_FIELDS
-    if isinstance(data.get("answers"), dict):
-        yield "answers.", data["answers"], ANSWER_FIELDS
-    for name in ITEM_LISTS:
-        if isinstance(data.get(name), list):
-            for i, item in enumerate(data[name], 1):
-                if isinstance(item, dict):
-                    yield f"{name}[{i}].", item, ITEM_FIELDS
+def empty_extra(value):
+    return (
+        value is None
+        or value in ([], {})
+        or (isinstance(value, str) and not value.strip())
+    )
 
 
-def unexpected_fields(data):
-    """Share the same paths and content rule between scoring and recovery."""
-    for path, obj, fields in result_objects(data):
-        for key, value in obj.items():
-            if key in fields or value is None or value in ([], {}):
-                continue
-            if isinstance(value, str) and not value.strip():
-                continue
-            yield path, obj, key, value
+def field_type_matches(value, kind):
+    # JSON booleans are not numbers, despite bool inheriting from int.
+    return isinstance(value, kind) and (kind is bool or not isinstance(value, bool))
+
+
+def check_fields(obj, scope, path=""):
+    """Check optional fields too, even when this loop does not use them."""
+    for key, value in obj.items():
+        spec = FIELD_TYPES[scope].get(key)
+        if spec is None:
+            if not empty_extra(value):
+                raise NoScore(
+                    path + (shown_value(key) or '""'),
+                    'unknown field; put items in "blocking" or "improvements"',
+                )
+            continue
+        kind, error = spec
+        if not field_type_matches(value, kind):
+            raise NoScore(path + key, error)
 
 
 def once(pairs):
@@ -77,7 +81,7 @@ def once(pairs):
 
 
 def _number(value, field):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not field_type_matches(value, NUMBER):
         raise NoScore(field, NOT_A_NUMBER)
     if isinstance(value, float) and not math.isfinite(value):
         raise NoScore(field, NOT_A_NUMBER)
@@ -95,8 +99,6 @@ def _text(item, key, field):
     if key not in item:
         raise NoScore(name, MISSING)
     value = item[key]
-    if not isinstance(value, str):
-        raise NoScore(name, NOT_A_STRING)
     if not value.strip():
         raise NoScore(name, EMPTY)
     if len(value) > MAX_FIELD:
@@ -109,7 +111,7 @@ def _label(item, name, field):
     if "label" not in item:
         raise NoScore(f"{field}.label", MISSING)
     label = item["label"]
-    if not isinstance(label, str) or label not in LABELS:
+    if label not in LABELS:
         raise NoScore(f"{field}.label", NOT_A_LABEL)
     if (label == "blocker") != (name == "blocking"):
         raise NoScore(f"{field}.label", WRONG_LIST)
@@ -121,7 +123,7 @@ def _owner_kind(item, field, kinds):
     if "owner_kind" not in item:
         raise NoScore(f"{field}.owner_kind", MISSING)
     kind = item["owner_kind"]
-    if not isinstance(kind, str) or (kind != "none" and kind not in kinds):
+    if kind != "none" and kind not in kinds:
         raise NoScore(f"{field}.owner_kind", NOT_AN_OWNER_KIND)
     return kind
 
@@ -131,7 +133,7 @@ def _about(item, field):
     if "about" not in item:
         raise NoScore(f"{field}.about", MISSING)
     about = item["about"]
-    if not isinstance(about, str) or about not in ABOUTS:
+    if about not in ABOUTS:
         raise NoScore(f"{field}.about", NOT_AN_ABOUT)
     return about
 
@@ -141,7 +143,7 @@ def _verdict(data, entries):
     if "verdict" not in data:
         raise NoScore("verdict", MISSING)
     verdict = data["verdict"]
-    if not isinstance(verdict, str) or verdict not in VERDICTS:
+    if verdict not in VERDICTS:
         raise NoScore("verdict", NOT_A_VERDICT)
     if verdict == "APPROVE" and any(e.get("label") in REAL_LABELS for e in entries):
         raise NoScore("verdict", APPROVE_WITH_CATCH)
@@ -198,11 +200,7 @@ def check_result(
     if not isinstance(data, dict):
         raise NoScore("json", NOT_ONE_OBJECT)
 
-    for path, _, key, _ in unexpected_fields(data):
-        raise NoScore(
-            path + (shown_value(key) or '""'),
-            'unknown field; put items in "blocking" or "improvements"',
-        )
+    check_fields(data, "result")
 
     if "overall" not in data:
         raise NoScore("overall", MISSING)
@@ -211,8 +209,6 @@ def check_result(
     if "dimensions" not in data:
         raise NoScore("dimensions", MISSING)
     dimensions = data["dimensions"]
-    if not isinstance(dimensions, dict):
-        raise NoScore("dimensions", WRONG_TYPE)
     if len(dimensions) > MAX_DIMENSIONS:
         raise NoScore("dimensions", TOO_MANY)
     for i, (name, value) in enumerate(dimensions.items(), 1):
@@ -223,12 +219,8 @@ def check_result(
     for name in ("blocking", "improvements"):
         if name not in data:
             raise NoScore(name, MISSING)
-        if not isinstance(data[name], list):
-            raise NoScore(name, WRONG_TYPE)
         lists[name] = data[name]
     if "later" in data:
-        if not isinstance(data["later"], list):
-            raise NoScore("later", WRONG_TYPE)
         lists["later"] = data["later"]
     if sum(len(entries) for entries in lists.values()) > MAX_ITEMS:
         raise NoScore("improvements", TOO_MANY)
@@ -240,11 +232,10 @@ def check_result(
             field = f"{name}[{i}]"
             if not isinstance(item, dict):
                 raise NoScore(field, WRONG_TYPE)
+            check_fields(item, "item", field + ".")
             if "id" not in item:
                 raise NoScore(f"{field}.id", MISSING)
             item_id = item["id"]
-            if not isinstance(item_id, str):
-                raise NoScore(f"{field}.id", NOT_A_STRING)
             if is_combined(role):
                 owner, _, bare = item_id.partition(":")
                 if owner not in covers(role) or not ITEM_ID.fullmatch(bare):
@@ -268,8 +259,6 @@ def check_result(
             if kinds and _owner_kind(item, field, kinds) != "none":
                 entry["owner_kind"] = item["owner_kind"]
             if "needed_for_10" in item:
-                if not isinstance(item["needed_for_10"], bool):
-                    raise NoScore(f"{field}.needed_for_10", WRONG_TYPE)
                 entry["needed_for_10"] = item["needed_for_10"]
             if about is not None:
                 entry["about"] = _about(item, field)
@@ -302,8 +291,6 @@ def check_result(
     still_open = []
     if "still_open" in data:
         entries = data["still_open"]
-        if not isinstance(entries, list):
-            raise NoScore("still_open", WRONG_TYPE)
         for i, item_id in enumerate(entries, 1):
             if not isinstance(item_id, str):
                 raise NoScore(f"still_open[{i}]", WRONG_TYPE)
@@ -315,15 +302,12 @@ def check_result(
     for key in ("win", "risk"):
         if key not in data:
             raise NoScore(key, MISSING)
-        if not isinstance(data[key], str):
-            raise NoScore(key, WRONG_TYPE)
         if data[key] not in LEVELS:
             raise NoScore(key, NOT_A_LEVEL)
         levels[key] = data[key]
     if "answers" not in data:
         raise NoScore("answers", MISSING)
-    if not isinstance(data["answers"], dict):
-        raise NoScore("answers", WRONG_TYPE)
+    check_fields(data["answers"], "answers", "answers.")
     answers = {key: _text(data["answers"], key, "answers") for key in ANSWER_FIELDS}
 
     read = mode if mode in READS else "full"
@@ -334,11 +318,8 @@ def check_result(
     if "unread" in data:
         _text(data, "unread", "")
 
-    if "judge" in data:
-        if not isinstance(data["judge"], str):
-            raise NoScore("judge", NOT_A_STRING)
-        if data["judge"] != role:
-            raise NoScore("judge", NOT_THE_ROLE)
+    if "judge" in data and data["judge"] != role:
+        raise NoScore("judge", NOT_THE_ROLE)
 
     named = items["blocking"] + [
         e for e in items["improvements"] if e.get("needed_for_10") is not False
@@ -524,8 +505,6 @@ def is_cut(item):
 def item_pr(item, field, prs):
     if "pr" not in item:
         raise NoScore(field, MISSING)
-    if not is_type(item["pr"], int):
-        raise NoScore(field, WRONG_TYPE)
     if item["pr"] not in prs:
         raise NoScore(field, NOT_IN_STACK)
     return item["pr"]

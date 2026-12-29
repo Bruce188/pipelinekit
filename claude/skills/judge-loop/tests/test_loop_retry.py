@@ -4,6 +4,7 @@ happens to an answer save refuses for its form."""
 from __future__ import annotations
 
 import json
+import random
 import re
 import time
 from pathlib import Path
@@ -991,3 +992,84 @@ def test_all_documented_result_fields():
         raw, "general", open_ids=["B1"], prs=[2], kinds=["scope"], about={}
     )
     assert checked["overall"] == 9
+
+
+def test_blocker_in_any_field():
+    rng = random.Random(506)
+    fields = [
+        "id",
+        "problem",
+        "fix",
+        "check",
+        "evidence",
+        "label",
+        "about",
+        "pr",
+        "needed_for_10",
+        "owner_kind",
+    ]
+    for name in ("blocking", "improvements", "later"):
+        for field in rng.sample(fields, len(fields)):
+            for depth in (0, rng.randint(2, 12)):
+                data = json.loads(result())
+                target = item("I1", label="nit", about="other", needed_for_10=False)
+                if name == "blocking":
+                    target["label"] = "blocker"
+                data[name] = [target]
+                value = item("X1", label="blocker", problem="orders lost")
+                for _ in range(depth):
+                    value = rng.choice([[value], {"details": value}])
+                target[field] = value
+                raw = json.dumps(data).encode()
+                with pytest.raises(loop.NoScore, match=field):
+                    loop.check_result(raw, "general", about={})
+                held = loop.serious_of(raw, "general", True, (), "answer.json")
+                assert any(
+                    e["problem"] == "orders lost" and e["id"].startswith("Refused")
+                    for e in held
+                ), (name, field, held)
+
+
+@pytest.mark.parametrize("field", ["pr", "owner_kind", "needed_for_10"])
+def test_nested_findings_survive_clean_retry(sb, field):
+    briefed(sb)
+    nit = item("I1", label="nit", about="other", needed_for_10=False)
+    nit[field] = {
+        "notes": [
+            item("X1", label="blocker", problem="orders lost"),
+            "the login is open",
+        ]
+    }
+    run = sb.save("general", result(improvements=[nit]))
+    assert run.code == 3 and "orders lost" in run.out and "the login is open" in run.out
+    assert sb.save("general", 10).code == 0
+    assert sb.run("round").code == 1
+    assert loop.serious_open(sb.state()) == ["general:Refused1", "general:Refused2"]
+
+
+def test_misplaced_findings_in_the_rest_of_the_form():
+    blocker = item("X1", label="blocker", problem="orders lost")
+    for scope in ("result", "answers"):
+        for key in loop.FIELD_TYPES[scope]:
+            data = json.loads(result())
+            target = data if scope == "result" else data["answers"]
+            target[key] = blocker
+            raw = json.dumps(data).encode()
+            with pytest.raises(loop.NoScore):
+                loop.check_result(raw, "general", about={})
+            held = loop.serious_of(raw, "general", True, (), "answer.json")
+            assert [(e["id"], e["problem"]) for e in held] == [
+                ("Refused1", "orders lost")
+            ], key
+
+
+def test_each_misplaced_text_is_held():
+    raw = result(
+        read="login bypass",
+        verdict="lost updates",
+        still_open=["orders lost", "duplicate charges"],
+    )
+    held = loop.serious_of(raw, "general", True, (), "answer.json")
+    assert len(held) == 4
+    for problem in ("login bypass", "lost updates", "orders lost", "duplicate charges"):
+        assert any(problem in e["problem"] for e in held)
