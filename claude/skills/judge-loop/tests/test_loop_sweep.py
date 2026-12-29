@@ -503,3 +503,30 @@ def test_saved_stack_from_before_pr_validation(sb):
     sb.put_state(state)
     run = sb.run("brief")
     assert run.code == 0 and MARK not in run.lines, run
+
+
+def test_misplaced_sweep_rows(tmp_path):
+    path = tmp_path / "sweep.md"
+
+    class Sweep:
+        rel = "build"
+        st = {}
+
+        def read(self, name, limit):
+            return path.read_bytes()
+
+    rng = random.Random(33404)
+    for _ in range(1000):
+        sections = [[], ["## Items"], ["## Other"], ["## Fixed"]]
+        for n in range(1, rng.randint(2, 9)):
+            choices = [0, 2, 3] if n == 1 else range(4)
+            sections[rng.choice(choices)].append(f"{n}. {rng.choice(ITEMS)}")
+        lines = sum(sections, [])
+        path.write_text("\n".join(lines))
+        first = (sections[0] + sections[2][1:] + sections[3][1:])[0]
+        with pytest.raises(loop.Exit) as error:
+            loop.read_list(Sweep(), saving=True)
+        assert (
+            error.value.code == 2
+            and f"line {lines.index(first) + 1}:" in error.value.line
+        )

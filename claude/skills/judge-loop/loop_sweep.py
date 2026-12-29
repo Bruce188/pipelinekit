@@ -143,13 +143,25 @@ def sweep_fix_next(loop):
 # The list ---------------------------------------------------------------------
 
 
-def sections(text):
+def sections(text, rel, saving):
     """{heading: lines} of the ## sections of a markdown text."""
     out, name = {}, None
     for number, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
             name = line[3:].strip()
             out.setdefault(name, [])
+        elif (
+            saving
+            and name != "Items"
+            and not (name == "Fixed" and FIXED_LINE.fullmatch(line.rstrip()))
+            and (ITEM_LINE.fullmatch(line.strip()) or line.count("|") >= 3)
+        ):
+            missing = " has no ## Items line." if "## Items" not in text else ""
+            raise Exit(
+                2,
+                f"Refused: {rel}{missing} line {number}: {clean(line)}. "
+                "Next: put each item under ## Items.",
+            )
         elif name is not None:
             out[name].append((number, line))
     return out
@@ -165,7 +177,7 @@ def read_list(loop, *, saving=False):
             f"Refused: {rel} is missing or empty. Next: have the sweep agent write "
             "it (loop.py brief prints its brief), then loop.py sweep save.",
         )
-    parts = sections(data.decode("utf-8", "replace"))
+    parts = sections(data.decode("utf-8", "replace"), rel, saving)
     if "Items" not in parts:
         raise Exit(
             2,

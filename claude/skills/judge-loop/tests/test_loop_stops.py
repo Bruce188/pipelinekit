@@ -754,3 +754,19 @@ loop.main(["round"])
     assert sb.run("round").code == 1
     assert sb.rounds() == 1
     assert log.read_bytes() == record
+
+
+def test_retry_brief_replaces_interrupted_stop(sb):
+    first_round(sb, nits=True)
+    sb.change("big.py", 500, tag="code")
+    state = sb.loopdir() / "state.json"
+    before = state.read_bytes()
+    log = sb.loopdir() / "rounds.jsonl"
+    counted = log.read_bytes()
+    assert sb.run("brief", "--fix-tokens", "700").code == 3
+    state.write_bytes(before)
+    assert sb.run("brief", "--fix-tokens", "701").code == 3
+    assert log.read_bytes().startswith(counted)
+    assert [
+        json.loads(row) for row in log.read_bytes()[len(counted) :].splitlines()
+    ] == [{"stop": "growth", "round": 1, "fix_tokens": 701}]

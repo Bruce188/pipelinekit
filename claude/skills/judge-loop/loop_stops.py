@@ -93,8 +93,9 @@ def labels_line(rnd):
 def log_line(loop, record):
     old = loop.read(ROUND_LOG) or b""
     # The log is written before state.json. A crash can leave this round
-    # already logged, and a retried round may have updated results.
-    if "stop" not in record and old:
+    # or stop already logged. Keep the counted round when logging its stop.
+    if old:
+        kind = "stop" if "stop" in record else "labels"
         prefix, _, tail = old.removesuffix(b"\n").rpartition(b"\n")
         try:
             last = json.loads(tail)
@@ -102,7 +103,7 @@ def log_line(loop, record):
             last = None
         if (
             isinstance(last, dict)
-            and "labels" in last
+            and kind in last
             and last.get("round") == record["round"]
         ):
             old = prefix + b"\n" if prefix else b""
