@@ -140,9 +140,13 @@ The export does not send a line that holds a coded character, whatever the line 
 - An HTML entity, by number or by name, with or without its semicolon: `&#105;`, `&#x69;`, `&period;` or `&lt`.
 - Characters that together are the bytes of one UTF-8 character, such as `Ã«`.
 
-When a code is cut over two or more lines, all of them are left out, unless an empty line lies between its parts. For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
+When a code is cut over two or more lines, all of them are left out, unless an empty line lies between its parts. The later lines can start with marks of a diff, a quote, a comment, a list or a table, such as `+`, `-`, `>`, `#`, `//`, `"`, `*`, `|` or `1.`, several in a row too. Terminal colours, invisible characters and the line separator U+2028 inside a code do not hide it.
 
-In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses and tokens. A final scan stops the export and names the file and field if private text remains.
+A normal Windows path stays, although `\de` in `C:\dev\app` could be a CSS code: a path from a drive letter or a network share, or a relative one with several parts. Only its private part is hidden. The line is still left out when the path, with its separators read as codes, gives a name, login, home folder, address or token that has to be hidden, such as `C:\work\jan\2ekwist` for the login `jan.kwist`. It is also left out when the path has only numbers for names, such as `C:\2024\1`, and for numbers in a relative path.
+
+For each file the export prints how many lines it left out, why, and where they are. A coded character in the name of a JSON field stops the export, which then names the place. Short escapes such as `\n` and `\t`, and regex classes such as `\d`, stay.
+
+In all other lines the export hides home folders, dashed project folders, local logins and machine names. It also hides temporary and mounted folders, e-mail addresses (with letters of any script) and tokens. A name with a space in it is also found when it goes on in the next line behind such marks, and a home folder right behind the `+` or `-` of a diff. The name of the remote in the loop's base ref becomes `origin` and the name of its plan loop becomes `plan` when they hold private text. A final scan stops the export and names the file and field if private text remains.
 
 The rule does not find private text in base64, hex dumps, lists of character codes, quoted-printable text (`=69`), `U+0069` notation or look-alike letters. Do not put such text in a record.
 

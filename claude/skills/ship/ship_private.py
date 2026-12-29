@@ -2,7 +2,10 @@
 
 An export can land in a public repository. Every text in it goes through
 `hide`: a line that holds a coded character is left out, whatever it says, so
-nothing here has to read codes. In the other lines home folders, temporary and
+almost nothing here has to read codes. Only the separators of a Windows path look
+like codes; such a line goes when they read as something private. A code or a name
+cut over lines is found behind what `LEAD` says a line can start with. In the
+other lines home folders, temporary and
 mounted folders, e-mail addresses, tokens, and the login and host name of the
 machine become short marks. No mark is longer than what it stands for, so a
 text stays within the length the judge loop reads back. `left` names what is
@@ -21,7 +24,7 @@ import socket
 import unicodedata
 from bisect import bisect_left, bisect_right
 from functools import lru_cache
-from itertools import accumulate
+from itertools import accumulate, product
 
 from ship_records import Refused
 
@@ -60,6 +63,31 @@ CODED = re.compile(
 )
 CODE_START = re.compile(r"[\\%&`\xc2-\xf4]")
 BREAK = re.compile(r"(\r\n|\r|\n)")
+
+# What a line can hold before its own words: marks of a diff, a quote, a comment,
+# a list or a table, several in a row too. A ; is none, since it ends a code. Every
+# check that reads over a line break, or at the start of a line, takes it from here.
+BLANK = r"[ \t\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+LEAD = (
+    rf"""(?:{BLANK}|[+\-<>#/*|"':!~$•‣◦▪·–—]|[0-9]{{1,4}}[.)]{BLANK}"""
+    rf"""|\[[ xX]\]{BLANK})*"""
+)
+LINE_LEAD = re.compile(LEAD)
+# And behind them: the end of a quote or of a table row.
+TAIL = " \t\"'|+"
+# A break that is no line of its own in an editor.
+SOFT = r"\v\f\x1c-\x1e\x85\u2028\u2029"
+SOFT_BREAK = re.compile(f"[{SOFT}]+")
+# The start of a code at the end of a line: it can go on in the next one. Letters
+# such as \xe9 are common, so there the next line has to go on with a byte.
+OPEN = (
+    r"\\(?<!\\\\)\\*(?:[xXuUNo]\{[^{}\r\n]*|[0-9a-zA-Z]{0,9})"
+    r"|`(?:u(?:\{[^{}\r\n]*)?)?|%[0-9a-zA-Z]{0,5}|&[#0-9a-zA-Z]*"
+)
+BYTES = r"[\xc2-\xf4][\x80-\xbf]{0,2}"
+END = rf"[^\S\r\n]*(?:[{TAIL}]+[^\S\r\n]*)?(?:\r\n?|\n)"
+OPEN_LINE = re.compile(rf"(?:{OPEN})(?={END})|{BYTES}(?={END}{LEAD}[\x80-\xbf])")
+OPEN_END = re.compile(rf"(?:{OPEN}|{BYTES})\Z")
 MAX_PLACES = 100  # named in one line of the report
 MARKS = 256  # combining marks in a row: no word has more, and they are slow to compose
 # \n, \t or \w: the letter sticks to what follows it.
@@ -77,12 +105,16 @@ PART = r"[^\\/\s\"'`<>|:*?,;()\[\]{}]+"
 REST = rf"(?:[\\/]+{PART})*"
 # file:///x is the path /x.
 FILE_URL = re.compile(r"\bfile:(?://)?(?=[\\/])", re.I)
+# A mark of a diff or a comment right before a path, at the start of a line.
+MARKED = re.compile(
+    rf"^(?=\S){LEAD}(?:(?<=[+\-<>#*|])(?<!\*\*)(?=[\\/])|(?=[A-Za-z]:[\\/]))", re.M
+)
 # Unknown names require a filesystem signal. In particular, lowercase
 # /users/ is common in API routes, and prose after a path is not a name.
 HOME = re.compile(
     # A compiler include flag and a remote editor authority also introduce
     # absolute paths. Ordinary repository components never do.
-    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-I)|vscode-remote://[^/\s]+)"""
+    r"""(?=[\\/v]|[A-Za-z]:)(?:(?<![^\s=:("'<>|\x60\[{,;])|(?<=-I)|(?<=[\s"'][+-])|vscode-remote://[^/\s]+)"""
     r"(?P<path>"
     rf"(?:[\\/]+(?:wsl\$|wsl\.localhost)[\\/]+{PART})?"
     r"(?:(?:[A-Za-z]:|[\\/]+mnt[\\/]+[a-z])[\\/]+(?i:Users|Documents and Settings)"
@@ -117,11 +149,18 @@ SHORT_BEFORE_PATH = re.compile(
     rf"|[\\/]+(?:home|Users|root|wsl[$.]|private|{LOCAL_NAMES}))"
 )
 PLACE = re.compile(
-    rf"[\\/](?<![\\/][\\/][\\/])(?<![A-Za-z0-9_.~-].)[\\/]*(?:private[\\/]+)?"
-    rf"(?:{LOCAL_NAMES})[\\/]+{PART}{REST}"
+    # A - before it can be the mark of a diff.
+    rf"[\\/](?<![\\/][\\/][\\/])(?:(?<![A-Za-z0-9_.~-].)|(?<=^-.)|(?<=[\s\"'+<>#*|]-.))"
+    rf"[\\/]*(?:private[\\/]+)?"
+    rf"(?:{LOCAL_NAMES})[\\/]+{PART}{REST}",
+    re.M,
 )
+# A letter of any script, with marks and joiners behind it.
+MARK = r"\u0300-\u036f\u0483-\u0487\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0900-\u0dff"
+MARK += r"\xad\u200b-\u200d\u2060\ufeff"
 EMAIL = re.compile(
-    r"(?<![A-Za-z0-9_.+%-])[A-Za-z0-9_.+%-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
+    rf"(?<![\w.+%{MARK}-])[\w.+%{MARK}-]+@"
+    rf"(?:[\w{MARK}{''.join(map(chr, HYPHENS))}-]+\.)+(?:[^\W\d_][{MARK}]*){{2,}}"
 )
 SECRET = re.compile(
     r"(?=[gsxA-])(?:\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -129,6 +168,8 @@ SECRET = re.compile(
     r"|AIza[0-9A-Za-z_-]{30,})"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
 )
+SECRET_START = re.compile(r"gh[pousr]_|github_pat_|sk-|xox|AKIA|AIza|-----BEGIN")
+LOCAL_WORD = re.compile(rf"[\\/](?:root|{LOCAL_NAMES})[\\/]")
 CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
@@ -160,6 +201,23 @@ FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
     ("a local folder", PLACE, "[path]"),
 )
+# A normal Windows path: from a drive, a share, a home folder that is hidden
+# already or the checkout, or relative with several parts. No part holds a line
+# break or a character that Windows refuses in a name.
+WORD = r"[\w$()~'-]{1,60}"
+FILE = r"[\w.$()~+@'-]{1,120}"
+FOLDER = rf"(?:\*{{1,3}}|{WORD}(?: {WORD}){{1,3}}|{FILE})"
+WINDOWS = re.compile(
+    rf"(?P<full>(?:(?:(?<![^\W_])|(?<=\\[nrt]))[A-Za-z]:|(?<!\w)~|(?<!\S)\./|"
+    rf"(?<![\\\w])\\{{2,}}{FILE}\\+{FOLDER}(?=\\))"
+    rf"\\+(?:{FOLDER}\\+)*(?:{FILE})?)"
+    rf"|(?<![\w\\/:.~*-])(?:\w|\*{{1,3}}(?=\\)){FILE}?\\+"
+    rf"(?:(?:{FILE}\\+)+{WORD}\.\w{{1,6}}(?![\w\\])|(?:{FILE}\\+){{2,}}{FILE})"
+)
+WHOLE = re.compile(r"x(?:64|86|32)(?![^\W_])")  # \x64 as a folder
+HEX_RUN = re.compile(f"{H}{{1,6}}")
+MAX_READINGS = 64  # of one path; one with more is left out
+
 # Names every machine has: they say nothing about whose it is.
 COMMON = frozenset(
     [
@@ -211,17 +269,25 @@ def spelling(value):
 
 # CSI (including SGR colours), terminal strings and two-byte ESC commands. The
 # ESC of a CSI can also be written ^[, \e or \E.
-SEEN_THROUGH = re.compile(
-    r"(?=[\x1b^\\\x90-\x9f])(?:"
+CONTROL = (
     r"(?:(?:\x1b|\^\[|\\[eE])\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|(?:\x1b[]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x90\x98\x9c-\x9f]*(?:\x07|\x1b\\|\x9c)"
     r"|\x1b[ -/]*[@-Z\\-_]"
-    r"""|(?<!\\)\\+([/"']))"""
 )
+CONTROLS = re.compile(rf"(?=[\x1b^\\\x90-\x9f])(?:{CONTROL})")
+SEEN_THROUGH = re.compile(rf"""(?=[\x1b^\\\x90-\x9f])(?:{CONTROL}|(?<!\\)\\+([/"']))""")
 
 
 COLOUR = re.compile(r"\[[0-?]*[ -/]*[A-Za-z]")
-SPACE = re.compile(r"\s{2,}|[^\S ]")
+# What stands for one space in a name: white space, or all from the last word of a
+# line to the first one of the next. A single slash before a word stays, since it
+# starts a path. One set of characters in front keeps the search fast.
+NEXT = rf"{LEAD}(?:[\r\n{SOFT}]{LEAD})*(?!(?<=[^/]/)\w)"
+SPACE = re.compile(
+    rf"[\s\"'|+](?:(?<=[\r\n{SOFT}]){NEXT}"
+    rf"|(?<=[{TAIL}])(?<![{TAIL}].)[{TAIL}]*[\r\n{SOFT}]{NEXT}"
+    r"|(?<=\s)\s+|(?<=[^\S ]))"
+)
 
 
 def rewrite(text, layers, edits):
@@ -372,29 +438,125 @@ def unseen(view, layers, seen):
     return rewrite(view, layers, edits)
 
 
-def split_codes(text, masked=True):
-    """(the lines, the line breaks, {index: reason} of the lines not to send)."""
+@lru_cache(maxsize=4096)
+def unseen_char(char):
+    return char not in "\t\r\n" and unicodedata.category(char) in (
+        "Cc",
+        "Cf",
+        "Zl",
+        "Zp",
+    )
+
+
+def seen_line(line):
+    """The line without what no reader sees, with its soft breaks closed."""
+    parts = SOFT_BREAK.split(CONTROLS.sub("", line))
+    parts = ["".join(c for c in part if not unseen_char(c)) for part in parts]
+    if len(parts) == 1:
+        return parts[0]
+    return LINE_LEAD.match(parts[0])[0] + "".join(inner(parts))
+
+
+def inner(lines):
+    """The lines without what stands before and behind their own words. The end
+    of a quote or of a table row goes only when the next line starts like one."""
+    leads = [LINE_LEAD.match(line)[0] for line in lines]
+    found, before = [], ""
+    for line, lead, after in zip(lines, leads, [*leads[1:], ""], strict=True):
+        # In &#46; cut after its &, the # is part of the code.
+        own = line[len(lead) :].rstrip()
+        kept = before.endswith("&") and lead.rstrip().endswith("#")
+        kept = "#" * (kept and own[:1] in "xX0123456789")
+        if own[-1:] in TAIL:
+            short = own.rstrip(TAIL)
+            if any(c in after for c in "\"'|" if c in own[len(short) :]):
+                own = short
+        before = kept + own
+        found.append(before)
+    return found
+
+
+def likely(match):
+    """Is a code that is whole only without the line prefix meant as one? Else
+    a \\ or && at the end of a command line would make one with the next word."""
+    text, start, code = match.string, match.start(), match[0]
+    if code[0] == "\\":
+        word = re.match(
+            rf"\\+(?:[a-fA-F]{H}|[xX]{H}$|u+{H}{{1,3}}$|U(?!{H}{{8}}))", code
+        )
+        return not word or not text[start - 1 : start].isspace()
+    if code[0] == "&" and code[1] != "#":
+        char = html.unescape(code.rstrip(";") + ";")
+    elif re.fullmatch(f"%{H}{{2}}", code):
+        char = chr(int(code[1:], 16))
+    else:
+        return True
+    return all(c in " \xa0%&#;:'\\" or in_a_name(f"{ord(c):x}") for c in char)
+
+
+def cut_codes(lines, rows, masked, meant=None):
+    """The numbers of the lines that only together hold a code that starts in one
+    of `rows`. It can go on over many lines, but not over an empty one."""
+    whole = [line or "\n" for line in lines]
+    text, starts = "".join(whole), [0, *accumulate(map(len, whole))]
+    for i in rows:
+        tail = OPEN_END.search(lines[i])
+        if not tail:
+            continue
+        at, end = starts[i] + tail.start(), starts[i + 1]
+        while at < end:
+            m = CODED.match(text, at)
+            at = m.end() if m else at + 1
+            if m and at > end and coded(m, masked) and (not meant or meant(m)):
+                yield from range(i, bisect_left(starts, at))
+
+
+def split_codes(text, masked=True, hider=None):
+    """(the lines, the line breaks, {index: reason} of the lines not to send).
+
+    With a `hider` the separators of a normal Windows path are no codes, unless
+    reading them as codes gives something it would hide."""
     parts = BREAK.split(text)
     lines, breaks, bad = parts[::2], parts[1::2], {}
     if not CODE_START.search(text) and text.isascii():
         return lines, breaks, bad
-    starts = [0, *accumulate(map(len, parts))][::2]
-    at = 0
-    while m := CODED.search(text, at):
-        at = m.end()
-        if coded(m, masked):
-            i = bisect_right(starts, m.start()) - 1
-            bad[i] = "a coded character"
-            at = starts[i + 1] if i + 1 < len(starts) else len(text)
-    if len(lines) > 1:
-        # A code can go on over many lines, but not over an empty one.
-        whole = [line or "\n" for line in lines]
-        starts = [0, *accumulate(map(len, whole))]
-        for m in CODED.finditer("".join(whole)):
-            first = bisect_right(starts, m.start()) - 1
-            if m.end() > starts[first + 1] and coded(m, masked):
-                last = bisect_left(starts, m.end())
-                bad.update(dict.fromkeys(range(first, last), "a coded character"))
+    views, seen = [text], lines
+    colours = any(esc in text for esc in ("^[[", "\\e[", "\\E["))
+    if colours or any(map(unseen_char, set(text))):
+        seen = [seen_line(line) for line in lines]
+        if seen != lines:
+            views.append("".join(map("".join, zip(seen, [*breaks, ""], strict=True))))
+    paths, cut = {}, set()
+    for view in views:
+        rows = BREAK.split(view)
+        starts = [0, *accumulate(map(len, rows))][::2]
+        ends = OPEN_LINE.finditer(view)
+        cut.update(bisect_right(starts, m.start()) - 1 for m in ends)
+        at, row, spans = 0, -1, []
+        while m := CODED.search(view, at):
+            at = m.end()
+            if hider and m[0][0] == "\\" and (m["css"] or m[0][-1:].isalnum()):
+                i = bisect_right(starts, m.start()) - 1
+                if i != row:
+                    row, line = i, rows[2 * i]
+                    spans = [(p.start(), p) for p in WINDOWS.finditer(line)]
+                k = bisect_right(spans, m.start() - starts[i], key=lambda x: x[0]) - 1
+                path = spans[k][1] if k >= 0 else None
+                if path and path.end() > m.start() - starts[i] and separator(m, path):
+                    paths.setdefault(hider.window(path), set()).add(i)
+                    continue
+            if coded(m, masked):
+                i = bisect_right(starts, m.start()) - 1
+                bad[i] = "a coded character"
+                at = starts[i + 1] if i + 1 < len(starts) else len(view)
+    if paths:
+        for key in hider.misread([p for p, rows in paths.items() if rows - set(bad)]):
+            bad.update(dict.fromkeys(paths[key], "a coded character"))
+    if cut:
+        cut = sorted(cut)
+        found = [*cut_codes(lines, cut, masked)]
+        found += cut_codes(inner(seen), cut, masked, likely)
+        bad.update(dict.fromkeys(found, "a coded character"))
     marks = "".join(c for c in set(text) if unicodedata.combining(c))
     if marks:
         starts = [0, *accumulate(map(len, parts))][::2]
@@ -402,6 +564,87 @@ def split_codes(text, masked=True):
             i = bisect_right(starts, m.start()) - 1
             bad.setdefault(i, "too many combining marks")
     return lines, breaks, bad
+
+
+def separator(match, path):
+    """Can this code be the separator and the first letters of a folder?"""
+    if match["css"]:
+        return True
+    text, at = match.string, match.start()
+    while text[at] == "\\":
+        at += 1
+    number = text[at].isdigit() or WHOLE.match(text, at)
+    return path["full"] and number and has_words(path[0])
+
+
+@lru_cache(maxsize=4096)
+def has_words(path):
+    """A path of nothing but numbers says more as codes."""
+    return re.search(r"[^\W\d_]{2}", CODED.sub("\\\\", path))
+
+
+def readings(path, matters):
+    """Each way to read the separators of a path as codes: (the text, the places
+    of its decoded characters, the layers for `place`); None when too many."""
+    text, start, stop = path
+    near, choices = context(text), []
+    for m in CODED.finditer(text, start, stop):
+        at, head = m.start(), len(m[0]) - len(m[0].lstrip("\\"))
+        run = HEX_RUN.match(text, at + head)
+        digits = run[0] if run else ""
+        ways = {(int(digits[:n], 16), n) for n in range(1, len(digits) + 1)}
+        octal = re.match("[0-7]{0,4}", digits)[0]
+        ways |= {(int(octal[:n], 8), n) for n in range(1, len(octal) + 1)}
+        if whole := WHOLE.match(text, at + head):
+            ways = {(int(whole[0][1:], 16), 3)}
+        found = [None]
+        for number, n in sorted(ways):
+            end = at + head + n
+            if number < 0x250 and chr(number).isprintable() or in_a_name(f"{number:x}"):
+                char = chr(min(number, 0x10FFFF))
+                if not matters(char, text[at - 1 : at], text[end : end + 1], near):
+                    continue
+                # CSS takes a space behind it as its end. Of two backslashes the
+                # first can be the separator.
+                ends = (end, end + 1) if text[end : end + 1] == " " else (end,)
+                heads = (at, at + head - 1) if head > 1 else (at,)
+                found += [(a, b, char) for a, b in product(heads, ends)]
+        choices.append(found)
+    size = 1
+    for found in choices:
+        size *= len(found)
+    if size > MAX_READINGS:
+        return None
+    rows = []
+    for edits in product(*choices):
+        edits = [e for e in edits if e]
+        if edits:
+            row, layers = rewrite(text, (), edits)
+            gone = [0, *accumulate(b - a - 1 for a, b, _ in edits)]
+            spots = [a - g for (a, *_), g in zip(edits, gone, strict=False)]
+            rows.append((row, spots, layers))
+    return rows
+
+
+def in_a_home(char, before, after):
+    """Can this decoded character stand in a login? The \\De of \\Desktop reads
+    as a capital letter in the middle of a word."""
+    if char == " ":
+        return after.isalpha()
+    if char.isupper():
+        return not before.isalnum() or before.isupper()
+    if char.isascii():
+        return char.isalnum() or char in "._-@/\\"
+    return char == "\xad" or ord(char) < 0x180 and char.islower() and char not in "ªº"
+
+
+def context(text):
+    """(a home folder, an address or a token) that can stand around a path."""
+    lower = text.lower()
+    return (
+        any(word in lower for word in ("home", "users", "documents")),
+        "@" in text or SECRET_START.search(text),
+    )
 
 
 def dashed(name):
@@ -412,16 +655,18 @@ def other_homes(text):
     """Infer a foreign home only outside URLs and HTTP request targets."""
     if "/" not in text and "\\" not in text:
         return
-    if not (
-        "home" in text or "users" in text.lower() or "documents" in text.lower()
-    ) or not HOME.search(text):
+    if not ("home" in text or "users" in text.lower() or "documents" in text.lower()):
+        return
+    # As long as the text, so the places are the same.
+    bare = MARKED.sub(lambda m: " " * len(m[0]), text)
+    if not HOME.search(bare):
         return
     start = 0
     web = WEB_WITH_PORT if PORT.search(text) else WEB
     for route in web.finditer(text):
-        yield from HOME.finditer(text, start, route.start())
+        yield from HOME.finditer(bare, start, route.start())
         start = route.end()
-    yield from HOME.finditer(text, start)
+    yield from HOME.finditer(bare, start)
 
 
 def homes():
@@ -466,6 +711,7 @@ class Hider:
             paths.update(("/home/" + login, "/Users/" + login))
         self.plus = any(" " in p for p in paths)
         self.withheld = []  # (field, line, reason) of each line not sent
+        self.read = {}  # what `misread` found for each path
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -500,6 +746,7 @@ class Hider:
 
         self.paths = paths
         self.variants = variants | paths
+        self.letters = set("".join(self.variants).lower())
         self.spaced = any(SPACE.search(n) or " " in n for n in self.variants)
         # Every spelling keeps its longest ASCII alphanumeric run intact.
         # A non-ASCII view may still compose or case-fold into a match.
@@ -523,6 +770,55 @@ class Hider:
         lower = lower.replace("\\", "")
         return any(word in lower for word in self.required)
 
+    def window(self, path):
+        """(text, start, end) of a path with some text around it."""
+        a, b = max(path.start() - 100, 0), path.end() + 100
+        return path.string[a:b], path.start() - a, path.end() - a
+
+    def misread(self, paths):
+        """Those of `paths` that hold something private when their separators
+        are read as codes, and that the marks for the plain path do not cover."""
+        new = [p for p in paths if p not in self.read]
+        rows, text, at = [], [], 0
+
+        def matters(char, before, after, near):
+            """Can this character make a difference? Most readings hold a letter
+            that no name here has, so only few have to be scanned."""
+            if char.isascii() or char.lower() in self.letters or not char.isalnum():
+                return True
+            return near[1] or near[0] and in_a_home(char, before, after)
+
+        for path in new:
+            found = readings(path, matters)
+            self.read[path] = found is None
+            for row, spots, layers in found or ():
+                if any((m := CODED.match(row, i)) and coded(m, True) for i in spots):
+                    self.read[path] = True
+                    break
+                if not (
+                    any(context(row)) or LOCAL_WORD.search(row) or self.possible(row)
+                ):
+                    continue
+                rows.append((at, path, row, spots, layers))
+                text.append(row)
+                at += len(row) + 3
+        starts = [row[0] for row in rows]
+        # No name, address or route goes on over a line of its own.
+        for start, stop, _, what in self.scan("\n=\n".join(text)) if rows else ():
+            at, path, row, spots, layers = rows[bisect_right(starts, start) - 1]
+            start, stop = start - at, stop - at
+            near = [i for i in spots if start - 1 <= i <= stop]
+            if self.read[path] or not near or stop > len(row):
+                continue
+            if what == "a home folder" and not any(
+                in_a_home(row[i], row[i - 1 : i], row[i + 1 : i + 2]) for i in near
+            ):
+                continue
+            a, b = place(layers, start, stop)
+            plain = self.scan(path[0])
+            self.read[path] = not any(x <= a and b <= y for x, y, *_ in plain)
+        return [p for p in paths if self.read[p]]
+
     def hide(self, text, names=True, field="text"):
         """`text` without its coded lines, and with a mark for each private one."""
         text = self.without_codes(text, field, masked=False)
@@ -539,7 +835,7 @@ class Hider:
         return withheld(text)
 
     def without_codes(self, text, field, masked):
-        lines, breaks, bad = split_codes(text, masked)
+        lines, breaks, bad = split_codes(text, masked, self)
         if not bad:
             return text
         for i, reason in sorted(bad.items()):
@@ -607,18 +903,7 @@ class Hider:
 
     def matches(self, view, names, possible):
         for what, pattern, mark in CREDENTIALS + FOLDERS:
-            if pattern is SECRET and not any(
-                p in view
-                for p in (
-                    "gh",
-                    "github_pat_",
-                    "sk-",
-                    "xox",
-                    "AKIA",
-                    "AIza",
-                    "-----BEGIN",
-                )
-            ):
+            if pattern is SECRET and not SECRET_START.search(view):
                 continue
             if pattern is EMAIL and "@" not in view:
                 continue
@@ -742,7 +1027,7 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        for what in split_codes(one)[2].values():
+        for what in split_codes(one, hider=hider)[2].values():
             return f"{what} in {path}"
         for _, _, _, what in hider.scan(one):
             return f"{what} in {path}"
