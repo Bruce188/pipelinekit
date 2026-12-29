@@ -21,8 +21,8 @@ with a `Next:` line that names the step to take (NEXT_STEP).
 The command is read as the shell reads it: quotes, escapes, comments and
 substitutions (`$(...)`, backticks, `<(...)`) are taken apart, and what runs
 inside a substitution, `bash -c`, `eval`, `su -c`, a git alias or a git config
-value that holds a command is checked too. shellwords.py, next to this
-file, does that reading; waitloop.py has the wait group.
+value that holds a command is checked too. shellwords.py and shellrun.py,
+next to this file, do that reading; waitloop.py has the wait group.
 
 Groups:
   git    --no-verify / commit -n (and any prefix git takes of a long option),
@@ -101,13 +101,16 @@ import subprocess  # noqa: E402
 from collections.abc import Callable, Iterator  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from shellrun import inner_command, run_by_git, runs  # noqa: E402
 from shellwords import (  # noqa: E402
     ADD_LONG,
     ADD_SAFE,
+    ARITH,
     ASSIGN,
     COMMIT_LONG,
     COMMIT_VALUE,
     COMMIT_WITH_ARG,
+    DEFAULT_SET,
     GIT_COMMON,
     INTERP,
     PUSH_LONG,
@@ -119,19 +122,18 @@ from shellwords import (  # noqa: E402
     UI_LONG,
     UI_MARK,
     Command,
+    Filled,
     Glob,
     ParseError,
+    bulk_spec,
     expand,
     fed_code,
     globbed_option,
-    inner_command,
     name_of,
     names_set,
     pick,
     pipelines,
     reads_stdin_code,
-    rebase_execs,
-    runs,
     runtime,
     runtime_arg,
     skips_hooks,
@@ -451,7 +453,7 @@ def check_git(
         sub, args, gcwd = gitconfigguard.split_git(argv, cwd, ctx, defs, check_setting)
     if skips_hooks(args):
         raise Block(f"git {sub} --no-verify skips the git hooks", "git.no-verify")
-    if "$" in sub or "`" in sub or isinstance(sub, Glob):
+    if runtime(sub) >= 0 or "$" in sub or "`" in sub or isinstance(sub, Glob):
         raise Block(
             "a git subcommand built at run time cannot be checked",
             "parse.unparsable",
@@ -463,13 +465,23 @@ def check_git(
             "parse.unparsable",
             step="write it without *, ? or [, or quote it.",
         )
-    if sub in RUNTIME_VALUES and runtime_arg(sub, args) is not None:
+    arg = runtime_arg(sub, args) if sub in RUNTIME_VALUES else None
+    if arg is not None:
+        if isinstance(arg, Filled):  # name what the written words break first
+            known = [a for a in args if not isinstance(a, Filled)]
+            check_subcommand(sub, known, gcwd, ctx, defs)
         raise Block(
             f"a git {sub} argument known only at run time cannot be checked",
             "parse.unparsable",
             step="write the argument out literally; only an option's value, "
             "such as that of -m, may be built at run time.",
         )
+    check_subcommand(sub, args, gcwd, ctx, defs)
+
+
+def check_subcommand(
+    sub: str, args: list[str], gcwd: str, ctx: dict, defs: dict[str, str]
+) -> None:
     if sub == "config":
         import gitconfigguard
 
@@ -493,8 +505,8 @@ def check_git(
         check_commit(args, gcwd, ctx)
     elif sub == "update-index":
         check_update_index(args, gcwd, ctx)
-    elif sub == "rebase":
-        for text in rebase_execs(args):
+    elif sub in ("rebase", "bisect", "submodule"):
+        for text in run_by_git(sub, args):
             with deeper(ctx, alias=False):
                 walk(pipelines(text), gcwd, ctx, text)
     elif sub in ("commit-tree", "fast-import"):
@@ -549,17 +561,6 @@ def check_paths(paths: list[str], ctx: dict, how: str, cwd: str) -> None:
                 else f"leave '{p}' out: git add the other files by name, "
                 "then git commit without -a or that path.",
             )
-
-
-BULK_PATHSPECS = set(
-    [".", "./", ":/", ":", "*", "-A", "--all", "-u", "--update", "--no-ignore-removal"]
-)
-
-
-def bulk_spec(spec: str) -> bool:
-    """A pathspec that names many files: `.`, `*`, `:/`, or a wildcard the
-    shell turned into file names."""
-    return spec in BULK_PATHSPECS or getattr(spec, "pattern", "") in BULK_PATHSPECS
 
 
 def check_add(args: list[str], cwd: str, ctx: dict) -> None:
@@ -812,7 +813,7 @@ def check_push(args: list[str], cwd: str) -> None:
             dst = out.strip()
         if dst.startswith(("refs/heads/", "heads/")):
             dst = dst.split("heads/", 1)[1]
-        if dst in PROTECTED_BRANCHES and not spec.startswith(":"):
+        if dst in PROTECTED_BRANCHES:
             raise Block(
                 f"direct push to {dst} is not allowed",
                 "git.push-protected",
@@ -1005,16 +1006,6 @@ def check_sql(pipes: list[list[list[str]]], raw: str) -> None:
 # ---------------------------------------------------------------- main
 
 
-_CONFIG = r"(?:HOME|XDG_CONFIG_HOME|GIT_CONFIG\w*)"
-# An arithmetic assignment to one of those, as in (( HOME = 1 )) or let.
-ARITH = re.compile(
-    rf"(?<![\w$]){_CONFIG}\s*(?:[-+*/%&|^]|<<|>>|\*\*)?=(?!=)"
-    rf"|(?:\+\+|--)\s*{_CONFIG}\b|(?<![\w$]){_CONFIG}\s*(?:\+\+|--)"
-)
-# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
-DEFAULT_SET = re.compile(rf"\$\{{{_CONFIG}:?=")
-
-
 def check_shell_env(
     words: list[str], cmd: Command, cwd: str, ctx: dict, gitrun: bool, keyword: bool
 ) -> bool:
@@ -1115,7 +1106,7 @@ def walk(
     run_cwd = cwd
     for pipe in pipes:
         if "fetch" in groups:
-            check_fetch(pipe, raw if fetched else "")
+            check_fetch(pipe, raw if fetched and pipe is pipes[0] else "")
         if groups & MERGES:
             argvs = [strip_wrappers(s) for s in pipe]
             fed = [

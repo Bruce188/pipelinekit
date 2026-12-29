@@ -767,7 +767,7 @@ old kit. For example, 0.0.1 set <code>env.CLAUDE_CODE_DISABLE_1M_CONTEXT</code> 
 by default. A backup from step 3 is at <code>settings.json.bak-&lt;timestamp&gt;</code>.</p>
 <p><strong>5. Remove the old MCP servers.</strong> At user scope:</p>
 <div class="codehilite"><pre><span></span><code><span class="k">for</span><span class="w"> </span>s<span class="w"> </span><span class="k">in</span><span class="w"> </span>agentmemory<span class="w"> </span>codegraph<span class="w"> </span>graphify<span class="w"> </span>local-rag<span class="w"> </span>sequential-thinking<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">"</span><span class="nv">$s</span><span class="s2">"</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<span class="w">  </span>claude<span class="w"> </span>mcp<span class="w"> </span>remove<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$s</span><span class="s2">&quot;</span><span class="w"> </span>-s<span class="w"> </span>user<span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <span class="k">done</span>
 </code></pre></div>
 

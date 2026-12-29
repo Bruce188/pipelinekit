@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from collections.abc import Callable
 
 from shellwords import (
@@ -20,8 +19,11 @@ from shellwords import (
     CONFIG_WRITES,
     UNCLOSED,
     ParseError,
+    joined,
     pick,
     pipelines,
+    rejoin,
+    runtime,
     skips_hooks,
     split_words,
 )
@@ -94,7 +96,7 @@ def read_setting(
 ) -> tuple[str, str]:
     """A `-c key=value` or `--config-env key=VAR` given to git."""
     key, _, value = setting.partition("=")
-    if "$" in key or "`" in key:
+    if "$" in key or "`" in key or 0 <= runtime(setting) <= len(key):
         raise Block(
             "a git config setting named at run time cannot be checked",
             "parse.unparsable",
@@ -219,8 +221,7 @@ def check_alias(
         value = out.removesuffix("\n")
     with deeper(ctx):
         if value.lstrip().startswith("!"):
-            text = value.lstrip()[1:]
-            text = f"{text} {shlex.join(args)}" if args else text
+            text = joined([value.lstrip()[1:], rejoin(args, quoted=True)])
             walk(pipelines(text), cwd, ctx, text)
             return
         try:

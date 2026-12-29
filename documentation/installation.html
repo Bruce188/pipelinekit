@@ -849,7 +849,7 @@ git<span class="w"> </span>-C<span class="w"> </span>~/path/to/repo<span class="
 </ul>
 <p>Running <code>/kit protect</code> again changes nothing and says so; so does a repository that already has an active ruleset doing the same. It needs <code>gh</code> logged in with admin rights on the repository, and a plan with rulesets (private repositories on a free plan have none). Without it, <code>/kit</code> warns about a GitHub repository whose default branch takes a force push or deletion.</p>
 <p>To take the ruleset off, open the repository on GitHub, go to Settings &gt; Rules &gt; Rulesets, open <code>Protect default branch</code>, and delete it or set its enforcement to Disabled. From your own terminal:</p>
-<div class="codehilite"><pre><span></span><code>gh<span class="w"> </span>api<span class="w"> </span>repos/OWNER/REPO/rulesets<span class="w"> </span>--jq<span class="w"> </span><span class="s1">'.[] | "\(.id) \(.name)"'</span>
+<div class="codehilite"><pre><span></span><code>gh<span class="w"> </span>api<span class="w"> </span>repos/OWNER/REPO/rulesets<span class="w"> </span>--jq<span class="w"> </span><span class="s1">&#39;.[] | &quot;\(.id) \(.name)&quot;&#39;</span>
 gh<span class="w"> </span>api<span class="w"> </span>-X<span class="w"> </span>DELETE<span class="w"> </span>repos/OWNER/REPO/rulesets/ID
 </code></pre></div>
 

@@ -77,7 +77,7 @@ fi
 test ! -e "$T/win"
 
 grep -F 'Set global git core.hooksPath' "$REPO_ROOT/scripts/install.sh" |
-  grep -qF 'pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
+  grep -qF 'commit-msg checks the message, pre-commit and pre-merge-commit check the never-stage list, gitleaks and file size'
 
 # The usage text names the agents.
 help="$(bash "$REPO_ROOT/scripts/install.sh" --help)"
@@ -254,6 +254,7 @@ for f in check_base.py check_core.py check_events.py; do test -f "$CLAUDE_HOME/s
 test -f "$CLAUDE_HOME/hooks/filesize.py"
 test -f "$CLAUDE_HOME/hooks/openwork.py"
 test -f "$CLAUDE_HOME/hooks/shellwords.py"
+test -f "$CLAUDE_HOME/hooks/shellrun.py"
 test -f "$CLAUDE_HOME/hooks/waitloop.py"
 test -f "$CLAUDE_HOME/hooks/pr_merge_guard.py"
 for f in ghguard.py mergeguard.py gitconfigguard.py; do test -f "$CLAUDE_HOME/hooks/$f"; done

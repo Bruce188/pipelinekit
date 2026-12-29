@@ -32,6 +32,7 @@ HELPERS = (
     "kitlog.py",
     "filesize.py",
     "shellwords.py",
+    "shellrun.py",
     "waitloop.py",
     "openwork.py",
     "pr_merge_guard.py",
@@ -49,6 +50,10 @@ HELPER_LOSS = {
         "without the file size limit"
     ),
     "shellwords.py": (
+        "bash-guard.py cannot start, so the commands it checks are refused, "
+        "and commits and merges are not checked against the never-stage list"
+    ),
+    "shellrun.py": (
         "bash-guard.py cannot start, so the commands it checks are refused, "
         "and commits and merges are not checked against the never-stage list"
     ),

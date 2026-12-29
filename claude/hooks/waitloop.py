@@ -16,9 +16,9 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from shellrun import inner_command  # noqa: E402
 from shellwords import (  # noqa: E402
     SHELLS,
-    inner_command,
     name_of,
     reads_stdin_code,
     strip_wrappers,
