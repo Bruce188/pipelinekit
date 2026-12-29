@@ -216,6 +216,44 @@ assert p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout, p.stderr)
 PY
   fail "the hooks in a HOME with a space are wired wrong"
 
+# An upgrade: earlier versions wired bash-guard.py 15 times, 14 of them with an
+# `if` pattern. The next install leaves the one entry that has none, keeps the
+# user's own hook, and the self-check finds the new entry wired.
+python3 -I - "$H/.claude" <<'PY'
+import json, sys
+path = sys.argv[1] + "/settings.json"
+d = json.load(open(path))
+old = [("git", "git"), ("docker", "docker"), ("docker", "podman"), ("fetch", "curl"), ("fetch", "wget")]
+old += [("sql", p) for p in ("psql", "mysql", "mariadb", "sqlite3")] + [("gh", "gh"), ("merge",)]
+old += [("wait", w) for w in ("sleep", "while", "until", "for")]
+entries = [{"type": "command", "command": "echo mine", "if": "Bash(git *)"}]
+for args in old:
+    e = {"type": "command", "command": sys.argv[1] + "/hooks/bash-guard.py", "args": list(args), "timeout": 15}
+    if args != ("merge",):
+        e["if"] = f"Bash({args[1]} *)"
+    entries.append(e)
+(group,) = [g for g in d["hooks"]["PreToolUse"] if g["matcher"] == "Bash"]
+group["hooks"] = entries
+json.dump(d, open(path, "w"))
+PY
+HOME="$H" CLAUDE_HOME="$H/.claude" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" python3 "$H/.claude/skills/kit/check.py" --quick --no-remote >"$H/check" 2>&1 || true
+grep -qF "kit hook no longer wired: PreToolUse Bash -> bash-guard.py" "$H/check" ||
+  fail "the self-check does not name the missing bash-guard.py entry" "$H/check"
+install "space user"
+[ "$RC" -eq 0 ] || fail "the upgrade failed" "$H/err"
+python3 -I - "$H/.claude" <<'PY' || fail "the upgrade left old bash-guard.py entries"
+import json, sys
+d = json.load(open(sys.argv[1] + "/settings.json"))
+hs = [h for g in d["hooks"]["PreToolUse"] if g["matcher"] == "Bash" for h in g["hooks"]]
+mine, guard = hs
+assert mine["command"] == "echo mine" and mine["if"] == "Bash(git *)", mine
+assert guard["command"].endswith("/hooks/bash-guard.py") and guard["args"] == [] and "if" not in guard, guard
+PY
+HOME="$H" CLAUDE_HOME="$H/.claude" GIT_CONFIG_GLOBAL="$H/.gitconfig" XDG_CONFIG_HOME="$H/.config" \
+  PIPELINEKIT_STATE_DIR="$H/state" python3 "$H/.claude/skills/kit/check.py" --no-remote >"$H/check" 2>&1 &&
+  grep -qxF "Result: healthy" "$H/check" || fail "the self-check is not healthy after the upgrade" "$H/check"
+
 # The cases below came from test_install.sh, which installs with this identity.
 export USER_NAME="Test User" USER_EMAIL="test@example.com"
 

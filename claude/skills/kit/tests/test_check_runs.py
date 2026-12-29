@@ -294,12 +294,27 @@ def test_the_session_start_check_is_silent_about_an_edited_entry(kit):
 
 
 def test_many_edited_entries_of_one_script_give_one_line(kit):
+    # Older installs recorded several calls to the same guard. Keep testing
+    # their grouped report now that new installs have one call.
+    calls = [["git", "git"], ["merge"]]
+
+    def split_manifest(data):
+        hooks = data["settings"]["hooks"]
+        guard = next(h for h in hooks if h["command"].endswith("/bash-guard.py"))
+        hooks.remove(guard)
+        hooks.extend(dict(guard, args=args) for args in calls)
+
+    def split_group(group, h):
+        group["hooks"] = [dict(h, args=args) for args in calls]
+
+    edit_json(kit, "pipelinekit/manifest.json", split_manifest)
+    edit_entry(kit, "bash-guard.py", split_group)
     edit_entry(kit, "bash-guard.py", as_shell("python3 ~/.claude/hooks/bash-guard.py"))
     rc, out = check(kit, "--quick")
     assert rc == 0, out
     assert out.count("edited") == 1, out
     assert (
-        "[info] settings.json: 15 kit hook entries were edited and still run the "
+        "[info] settings.json: 2 kit hook entries were edited and still run the "
         "kit's script: PreToolUse Bash -> bash-guard.py"
     ) in out, out
 
@@ -313,9 +328,8 @@ def test_a_matcher_in_another_order_is_the_same_matcher(kit):
 
 def test_an_entry_whose_answer_can_get_lost_is_a_warning(kit):
     def change(_, h):
-        if h["args"] == ["merge"]:
-            h["command"] += " merge || true"
-            del h["args"]
+        h["command"] += " || true"
+        del h["args"]
 
     edit_entry(kit, "bash-guard.py", change)
     rc, out = check(kit, "--quick")

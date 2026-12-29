@@ -22,7 +22,7 @@ from check_fixtures import (
     snapshot,
 )
 
-KIT_HOOK_ENTRIES = 18
+KIT_HOOK_ENTRIES = 4
 
 # ---------------------------------------------------------------- healthy
 
@@ -40,7 +40,7 @@ def test_verbose_lists_every_probe(kit):
     rc, out = check(kit, "--verbose")
     assert rc == 0, out
     for line in (
-        "[pass] bash-guard.py: 8 probes as expected",
+        "[pass] bash-guard.py: 9 probes as expected",
         "[pass] block-bare-repo-markers.py: 2 probes as expected",
         "[pass] post-edit-format.py: 3 probes as expected",
         "[pass] session-check.py: 2 probes as expected",
@@ -52,6 +52,7 @@ def test_verbose_lists_every_probe(kit):
         "[pass] hook helper: kitlog.py",
         "[pass] hook helper: filesize.py",
         "[pass] hook helper: shellwords.py",
+        "[pass] hook helper: shellrun.py",
         "[pass] hook helper: waitloop.py",
         "[pass] hook helper: openwork.py",
         "[pass] hook helper: pr_merge_guard.py",
@@ -241,6 +242,14 @@ def test_a_skill_that_names_another_home_is_measured_as_shipped(kit, tmp_path):
         f"[warn] 1 kit file over the {LIMIT}: "
         "skills/deploy/SKILL.md (1,501 lines, 9,006 bytes)\n"
     ) in out, out
+
+
+def test_a_named_pipe_among_the_kit_files_does_not_stop_the_report(kit):
+    path = kit["home"] / "config" / "never-stage.txt"
+    path.unlink()
+    os.mkfifo(path)  # open() on it would wait for a writer for good
+    rc, out = check(kit)
+    assert "\nResult: " in out, out
 
 
 NOT_CHECKED = "[warn] kit file sizes not checked: hooks/filesize.py "
@@ -816,7 +825,7 @@ def test_hook_entry_removed_from_settings(kit):
                 h
                 for h in g["hooks"]
                 if not h["command"].endswith("block-bare-repo-markers.py")
-                and h.get("args") != ["fetch", "curl"]
+                and not h["command"].endswith("bash-guard.py")
             ]
 
     edit_json(kit, "settings.json", drop)
@@ -824,7 +833,7 @@ def test_hook_entry_removed_from_settings(kit):
     assert rc == 1
     wired = "kit hook no longer wired: PreToolUse"
     assert f"{wired} Edit|Write -> block-bare-repo-markers.py" in out
-    assert f"{wired} Bash -> bash-guard.py fetch curl" in out
+    assert f"{wired} Bash -> bash-guard.py" in out
 
 
 @pytest.mark.parametrize("rule", ["Read(.env.*)", "mcp__serena__serena_repl"])

@@ -2,7 +2,8 @@
 
 A write (`POST`, `PUT`, `PATCH`, `DELETE`) to a branch or tag ref, a ruleset
 or branch protection is refused: those keep a force push or a deletion off the
-default branch, and they are the user's to change. Reads pass. A GraphQL
+default branch, and they are the user's to change. A path counts as GitHub
+reads it, %-encoded or with doubled slashes too. Reads pass. A GraphQL
 mutation that changes the same things is refused too. A call the guard cannot
 read in full is refused as unparsable: a flag before `api`, an endpoint,
 method or GraphQL query known only at run time, and words xargs adds.
@@ -13,7 +14,9 @@ Block class. Stdlib only.
 
 from __future__ import annotations
 
+import posixpath
 import re
+from urllib.parse import unquote
 
 # gh api flags that take a value: the next word, `--flag=value` or `-Xvalue`.
 VALUE_LONG = {
@@ -96,9 +99,15 @@ def read_api(args: list[str]) -> tuple[str, str, list[str], bool]:
 
 
 def path_of(endpoint: str) -> str:
-    """The API path of an endpoint: no host, no leading slash, no query."""
-    path = re.sub(r"(?i)^https?://[^/]+/(api/v3/)?", "", endpoint.strip())
-    return path.lstrip("/").split("?", 1)[0].split("#", 1)[0]
+    """The API path of an endpoint as GitHub reads it: no host, no query, %XX
+    decoded (also when encoded twice), and no `//`, `/./` or `/../`.
+    mergeguard.py reads its endpoints through this too."""
+    path = re.sub(r"(?i)^https?://[^/]+", "", endpoint.strip())
+    path = re.split(r"[?#]", path, maxsplit=1)[0]
+    while (plain := unquote(path)) != path:
+        path = plain
+    path = posixpath.normpath("/" + path).strip("/")
+    return re.sub(r"(?i)^api/v3(/|$)", "", path)
 
 
 def guarded(path: str) -> bool:
