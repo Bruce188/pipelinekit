@@ -656,3 +656,20 @@ def test_status_lists_the_pull_requests_that_wait(sb):
 
 def test_status_is_quiet_when_nothing_waits(sb):
     assert "Waiting for the owner" not in sb.ship("status").stdout
+
+
+def test_budget_build_checks_plural_rows_and_ignores_examples(sb):
+    sb.judged(outcome="budget")
+    notes(sb, "changes.md", "")
+    (sb.work / LOOP_DIR / "changes.md").write_bytes(b"\xfffollowup: retry")
+    found = gate(sb, "judged")
+    assert found["state"] == "fail" and "UTF-8" in found["detail"]
+    row = "- [ ] followups: see (#41) and retry"
+    notes(sb, "changes.md", row)
+    assert gate(sb, "judged")["state"] == "fail"
+    notes(
+        sb,
+        "changes.md",
+        "~~~\nfollowup: example\n~~~\nfollowup: N/A\n" + row + " (#42, #43)",
+    )
+    assert gate(sb, "judged")["state"] == "pass"

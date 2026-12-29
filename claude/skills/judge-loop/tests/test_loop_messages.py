@@ -69,13 +69,18 @@ def test_work_without_an_issue_is_refused_the_same_way_in_both_loops(sb):
     (sb.loopdir() / "changes.md").write_text("- followup: the import\n")
     build = sb.judge({"general": 10}, which=("--kind", "build"))
     form = (
-        "Refused: 1 line of {file} has no issue, so the loop cannot end done. "
-        "Next: open an issue for each (gh issue create) and add (#N) to its line, "
+        "Refused: 1 {unit} of {file} has no issue, so the loop cannot end done. "
+        "Next: open an issue for each (gh issue create or GitHub Issues) "
+        "and add (#N) to the end of its {unit}, "
         "changing nothing else; then loop.py round"
     )
     assert (plan.code, build.code) == (2, 2), (plan, build)
-    assert plan.last.startswith(form.format(file="docs/loops/p1/plan/plan.md")), plan
-    assert build.last.startswith(form.format(file=f"{REL}/changes.md")), build
+    assert plan.last.startswith(
+        form.format(unit="line", file="docs/loops/p1/plan/plan.md")
+    ), plan
+    assert build.last.startswith(form.format(unit="row", file=f"{REL}/changes.md")), (
+        build
+    )
 
 
 # A branch that moved after the brief ------------------------------------------

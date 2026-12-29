@@ -37,9 +37,9 @@ def next_text(loop):
         return "loop.py round."
     if st.get("held"):
         return (
-            f"open an issue for each left-out line named above (gh issue create) "
-            f"and add (#N) to it in {loop.rel}/plan.md, changing nothing else; "
-            "then loop.py round."
+            "open an issue for each left-out line (gh issue create or GitHub Issues) "
+            f"and add (#N) to the end of it in {loop.rel}/plan.md, changing "
+            "nothing else; then loop.py round."
         )
     if waits_for_usage(st):
         return usage_next(st)
@@ -149,8 +149,8 @@ def cmd_status(args):
             say(cost_line(st))
         if st.get("sweep"):
             say(sweep_text(st))
-    for line, rnd in zip(data["scorecard"], st["rounds"], strict=True):
-        say(line)
+    for i, rnd in enumerate(st["rounds"]):
+        say(data["scorecard"][i])
         if labels_line(rnd):
             say(labels_line(rnd))
         say(judged_line(st, rnd))
@@ -173,9 +173,9 @@ def cmd_status(args):
     for note in data["warnings"]:
         say(note)
     say_unfiled(loop, data["unfiled"])
-    say_unbuilt_plans(ctx, data["unbuilt_plans"])
     if stop_now(st):
         say(stop_line(st))
+    say_unbuilt_plans(ctx, data["unbuilt_plans"])
     if st["outcome"] != "open":
         raise Exit(0, closing_line(loop))
     judges = round_judges(st)
@@ -527,7 +527,7 @@ def cmd_leftovers(args):
         raise Exit(0, f"Filed: {count(filed, 'issue')}, listed above. Next: {then}.")
     if unfinished:
         if todo and not args.dir:
-            for entry in todo:
+            for entry in visible_entries(todo):
                 say(f"No issue yet: {entry['what']}")
         raise Exit(
             3 if todo and not args.dir else 0,
@@ -539,7 +539,7 @@ def cmd_leftovers(args):
         for key, item in items:
             say(item_line(key, item))
     listed = {key for key, _ in items}
-    for entry in entries:
+    for entry in visible_entries(entries):
         if entry["issue"]:
             say(f"Filed: #{entry['issue']} {entry['what']}")
         elif not entry["done"] and (

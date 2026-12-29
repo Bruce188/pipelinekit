@@ -238,7 +238,7 @@ elif kind == ["issue", "view"]:
         value = value[min(k, len(value) - 1)]
     # Like gh: only the fields asked for; every issue carries a label, as the
     # parent of a judge loop's follow-ups must.
-    issue = {"state": value, "labels": [{"name": "enhancement"}]}
+    issue = {"number": int(n), "state": value, "labels": [{"name": "enhancement"}]}
     fields = args[args.index("--json") + 1].split(",")
     print(json.dumps({k: issue[k] for k in fields if k in issue}))
 elif kind == ["pr", "list"]:

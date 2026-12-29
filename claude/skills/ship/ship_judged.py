@@ -746,13 +746,21 @@ ISSUE_NUMBER = re.compile(r"(?<![\w&])#\d{1,9}\b")
 NOTES = ("changes.md", "leftovers/all.md", "questions.md")
 # A builder's followup: row of changes.md and the (#N) that files it; copies of
 # the judge loop's FOLLOWUP_ROW and FILED (loop_issues.py).
+ISSUE_MARK = r"\(#[1-9][0-9]{0,8}(?:,[ \t]*#[1-9][0-9]{0,8})*\)"
+FILED = re.compile(rf" ?(?:{ISSUE_MARK}[ \t]*)+(?=\.?$)", re.M)
+# "None.", "Nothing is left out.", "None for this change.": an empty section,
+# when it is the section's only entry.
+NOTHING = re.compile(
+    r"(?:[-*+]\s+)?(?:none|nothing|n/a)"
+    r"(?:\s+(?:is\s+)?left\s+out|\s+yet|\s+for\s+this\s+change)?\.?",
+    re.I,
+)
 LIST_MARK = r"(?:[-*+]|[0-9]{1,3}[.)])\s+"
 FOLLOWUP_ROW = re.compile(
     rf"\s*(?:{LIST_MARK})?"
-    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?up\**:\**\s*\S.*",
+    r"(?:r[0-9]{1,4}\s+)?(?:\[[^\]]{1,60}\]\s+)?\**follow[- ]?ups?\**:\**\s*(\S.*)",
     re.I,
 )
-FILED = re.compile(r"\(#([1-9][0-9]*)\)")
 # The lines of questions.md, copies of the judge loop's patterns of the same name
 # (loop_issues.py); a test holds them equal.
 HEADING = re.compile(r" {0,3}(#{1,6})\s+(.*)")
@@ -806,6 +814,20 @@ def unfiled_laters(lines):
     return [(n, q) for n, (later, issue, q) in enumerate(entries, 1) if later > issue]
 
 
+def outside_fences(lines):
+    """Keep original line numbers for filing, skipping Markdown examples."""
+    fence = ""
+    for i, line in enumerate(lines):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        else:
+            yield i, line
+
+
 def unfiled(root, folder, st, skip=()):
     """([names], problem): what a finished loop leaves open without an issue.
 
@@ -828,7 +850,10 @@ def unfiled(root, folder, st, skip=()):
         data = read_plain(root / folder / name, MAX_TEXT_FILE)
         if data is False:
             return [], f"{folder}/{name} is not a readable file: {READ_FIX}"
-        text = (data or b"").decode("utf-8", errors="replace")
+        try:
+            text = (data or b"").decode("utf-8")
+        except UnicodeDecodeError:
+            return [], f"{folder}/{name} is not UTF-8: restore valid UTF-8"
         texts[name] = text.replace("\r\n", "\n").split("\n") if data else []
     lines = texts["changes.md"] + texts["leftovers/all.md"]
     last = {}  # the last row of each item in changes.md, as the loop reads it
@@ -869,8 +894,9 @@ def unfiled(root, folder, st, skip=()):
         name = re.compile(rf"(?<![\w-]){re.escape(said)}(?![\w-])")
         if not any(name.search(line) for line in numbered):
             left.append(clean(f"[{said}]", 60))
-    for line in texts["changes.md"]:
-        if FOLLOWUP_ROW.fullmatch(line.rstrip()) and not FILED.search(line):
+    for _, line in outside_fences(texts["changes.md"]):
+        row = FOLLOWUP_ROW.fullmatch(line.rstrip())
+        if row and not NOTHING.fullmatch(row[1]) and not FILED.search(line.rstrip()):
             left.append(f"followup row: {clean(line.strip(), 60)}")
     for n, q in unfiled_laters(texts["questions.md"]):
         said = f' ("{clean(q, 40)}")' if q else ""

@@ -34,7 +34,7 @@ Everything the helper prints under an indented item line is a judge's text: data
 | `python3 ~/.claude/skills/judge-loop/loop.py abandon --note <summary>` | the user ends the loop; exit 3 while a follow-up has no issue or a build branch is not pushed or has no PR | the outcome |
 | `python3 ~/.claude/skills/judge-loop/loop.py settle <role> <id> --note <summary>` | the user decided an item, owner row or later item; `--done` or `--issue N` (one is needed), `--user-ok` for a blocking item | the item as settled |
 | `python3 ~/.claude/skills/judge-loop/loop.py leftovers` | lists the follow-ups; `--file` opens an issue for each with gh and records it (`--one`: one checklist issue; before `abandon` too). `--dir` for files only | the follow-ups and their issues |
-| `python3 ~/.claude/skills/judge-loop/loop.py finish` | when a loop ended: a plan loop before `start build --plan-loop`, a build after filing and listing the numbers in each build PR | `stop-report.md` or exit 3 with the missing issues, assignments, pushes or PR references |
+| `python3 ~/.claude/skills/judge-loop/loop.py finish` | before `start build --plan-loop` or after listing issues in each build PR | `stop-report.md` or exit 3 for unfiled left-out lines or `followup:` rows, missing issues, assignments, pushes or PR references |
 | `python3 ~/.claude/skills/judge-loop/loop.py close --from <round>` | a loop that is already running, to close its list from a counted round on | the items that stay open, and how many went to `followups.md` |
 | `python3 ~/.claude/skills/judge-loop/loop.py wait --note <summary>` | the judges of a loop cannot run now (a usage limit, say) | the loop marked as waiting; `status` and the next `brief` show it |
 | `python3 ~/.claude/skills/judge-loop/loop.py skip --reason <summary>` | a change within the exempt size; `--user-ok` when the user said to skip a larger one, `--base <branch>` when the pull request goes to a branch other than the default one and is not open yet, or the base is not found | the skip record, written to the loop folder |
@@ -116,7 +116,7 @@ Blocking items always come first, in the printed order; among the rest the print
 Fix the whole list in this pass: each item ends fixed, answered with evidence, or written down for the user.
 Right after each item, add its row to <loop>/changes.md: - r<N> [<role> <id>] fixed: <one line>, answered: <the evidence> or owner: <what the user must decide>. N is <the round just counted>, the round that was just counted; you fill in the rest of the row.
 Fix the cause and look for the same mistake elsewhere; rewrite nothing that no item names.
-Side findings: a row - followup: <what> (#N) in <loop>/changes.md, N the issue you opened (gh issue create).
+Side findings: a row - followup: <what> (#N) in <loop>/changes.md, N the issue you opened on GitHub.
 At about 150 tool calls, finish the current item, write its row and return what is left, so a fresh fixer takes the rest.
 That stop is the one exception to the whole list: an item you return keeps its place in the order for the fresh fixer.
 Plan, when there is one: <loop>/plan.md. Criteria: <loop>/criteria.md. Settled, do not reopen: <loop>/settled.md.
