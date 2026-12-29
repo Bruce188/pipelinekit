@@ -409,6 +409,26 @@ def test_a_commit_msg_refusal_ends_with_its_next_step(repo, msg, rule, step):
     assert lines[-3] == "commit-msg: subject: " + msg.splitlines()[0], p.stderr
 
 
+@pytest.mark.parametrize("body", ["", "#!/bin/sh\nexit 1\n"], ids=["none", "broken"])
+def test_a_commit_without_a_working_python_says_so(repo, tmp_path, body):
+    """The other hooks go on without python3; the message check cannot."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("bash", "git", "dirname", "realpath", "cat", "env"):
+        (tools / name).symlink_to(shutil.which(name))
+    if body:
+        (tools / "python3").write_text(body)
+        (tools / "python3").chmod(0o755)
+    repo.write("f.txt", "x\n")
+    p = repo.commit("feat: x", PATH=str(tools))
+    assert p.returncode != 0
+    ends_with_next(
+        p.stderr,
+        "commit-msg.check-failed",
+        "put python3 on PATH, or run /kit to see what is broken, and commit again.",
+    )
+
+
 def test_a_secret_refusal_names_the_next_step(repo):
     repo.write("f.txt", "x\n")
     ends_with_next(

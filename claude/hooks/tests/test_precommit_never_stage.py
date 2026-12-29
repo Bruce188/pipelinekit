@@ -233,6 +233,17 @@ def test_a_path_with_a_space_gets_a_quoted_next_command(repo):
     assert "Next: git reset -q -- 'keys/my site.key'" in p.stderr
 
 
+def test_the_next_line_unstages_a_path_with_control_characters(repo):
+    repo.write("it's a\nb\\x\x1b1.pem")
+    repo.add("-A")
+    p = repo.commit()
+    assert p.returncode != 0 and "\x1b" not in p.stderr
+    step = p.stderr.split("Next: ")[1].split(", then commit")[0]
+    assert "\n" not in step
+    subprocess.run(["bash", "-c", step], cwd=repo.root, env=repo.env, check=True)
+    assert repo.git("diff", "--cached", "--name-only").stdout == ""
+
+
 def test_a_refusal_leaves_no_bytecode_cache_beside_the_hooks(tmp_path):
     kit = copied_kit(tmp_path)
     shutil.copytree(KIT / "config", kit / "config")

@@ -92,9 +92,28 @@ SETS = [
     ': "${{{0}=1}}"',
     "trap 'let {0}=1' DEBUG",
 ]
+# The same with the name made at run time.
+MADE = [
+    "n=HOME; let $n=5",
+    'let "${n}_PUSH = 1"',
+    "let $(echo HOME)=1",
+    "(( $n = 1 ))",
+    "(( ${n}_PUSH=1 ))",
+    "(( ++$n ))",
+    ": $(( ${n}_PUSH=1 ))",
+    "[[ ${n}_PUSH=1 -eq 1 ]]",
+    ": ${!n:=/dev/null}",
+    ": ${!n=1}",
+]
 NAMED = [(f"{s.format('HOME')}; git commit -m x", CONFIG) for s in SETS]
 NAMED += [(f"set -a; {s.format('ALLOW_MAIN_PUSH')}; bash r.sh", OVERRIDE) for s in SETS]
 NAMED += [
+    *((f"{s}; git push origin feat", OVERRIDE) for s in MADE),
+    ("while (( $i < 3 )); do git status; i=$((i+1)); done", "allow"),
+    ("(( $n == 3 || $n != 4 && $n <= $m )) && git log -1", "allow"),
+    ("for ((i=$a; i<=$b; i++)); do git log -1; done", "allow"),
+    ("[[ $n -eq 3 && $a == b=c ]] && git log -1", "allow"),
+    ('let i=$n+1; echo "${!n} ${a}=1"; git log -1', "allow"),
     ("exec {XDG_CONFIG_HOME}>f; git commit -m x", CONFIG),
     ("wait -p GIT_CONFIG_GLOBAL; git commit -m x", CONFIG),
     ("wait -p PIPELINEKIT_ALLOW_SECRET; bash release.sh", OVERRIDE),
@@ -251,3 +270,14 @@ def test_pre_commit_refuses_without_a_stderr(env, redirect, tmp_path):
     )
     guard = HOOKS / "bash-guard.py"
     assert run_with(env, redirect, guard, ["pre-commit"], "", tmp_path) == 3
+
+
+@pytest.mark.parametrize(
+    "opener,closer", [("$(echo ", ")"), ("<(cat ", ")"), ("${x:-", "}")]
+)
+def test_text_nested_too_deep_to_check_is_refused_at_once(env, opener, closer):
+    def nested(depth):
+        return "echo " + opener * depth + "ls" + closer * depth + "; git status"
+
+    assert verdict(env, nested(20)) == "allow"
+    assert verdict(env, nested(3000)) == UNREADABLE

@@ -3,7 +3,8 @@
 the code the line writes to the stdin of a shell, what an alias stands for,
 and what git runs itself for `git rebase --exec`, `git bisect run`, `git
 submodule foreach`, `git difftool --extcmd` and the variables in GIT_RUNS. It
-also reads the arguments of `git add` and `git update-index`.
+also reads the arguments of `git add` and `git update-index`, and writes text
+and paths for the messages.
 
 Text in which a runner puts arguments at run time comes back as a Filled, so
 that the words it makes count as run-time arguments. shellwords.py, in the
@@ -33,8 +34,6 @@ from shellwords import (  # noqa: E402
     SETTERS,
     SHELLS,
     SU,
-    UI_LONG,
-    UI_MARK,
     Command,
     Filled,
     ParseError,
@@ -50,6 +49,21 @@ from shellwords import (  # noqa: E402
     shown_by,
     var_name,
 )
+
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def shown(text: str) -> str:
+    """`text` on one printable line."""
+    return CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
+def as_word(path: str) -> str:
+    """`path` as one word of a bash command, on one line."""
+    if not CONTROL.search(path):
+        return shlex.quote(path)
+    return "$'" + shown(path.replace("\\", "\\\\").replace("'", "\\'")) + "'"
+
 
 SU_VALUE = "command session-command user group supp-group shell whitelist-environment"
 SU_LONG = SU_VALUE.split() + ["login", "preserve-environment", "pty", "fast"]
@@ -505,6 +519,59 @@ def keyword_mode(argv: list[str], on: bool) -> bool:
     return on
 
 
+# Long options of git update-index, "add" first.
+UI_LONG = [
+    "add",
+    "again",
+    "assume-unchanged",
+    "cacheinfo",
+    "chmod",
+    "force-remove",
+    "force-untracked-cache",
+    "force-write-index",
+    "fsmonitor",
+    "fsmonitor-valid",
+    "ignore-missing",
+    "ignore-skip-worktree-entries",
+    "ignore-submodules",
+    "index-info",
+    "index-version",
+    "info-only",
+    "no-assume-unchanged",
+    "no-fsmonitor",
+    "no-fsmonitor-valid",
+    "no-ignore-skip-worktree-entries",
+    "no-skip-worktree",
+    "no-split-index",
+    "no-untracked-cache",
+    "really-refresh",
+    "refresh",
+    "remove",
+    "replace",
+    "skip-worktree",
+    "split-index",
+    "stdin",
+    "test-untracked-cache",
+    "unmerged",
+    "unresolve",
+    "untracked-cache",
+    "verbose",
+]
+# After one of these, git update-index only sets a flag on (or drops) the
+# paths that follow: their content is not staged.
+UI_MARK = set(
+    [
+        "assume-unchanged",
+        "no-assume-unchanged",
+        "skip-worktree",
+        "no-skip-worktree",
+        "fsmonitor-valid",
+        "no-fsmonitor-valid",
+        "force-remove",
+    ]
+)
+
+
 def add_words(args: list[str]) -> tuple[list[str], list[str]]:
     """The options, by their full names, and the pathspecs of git add."""
     flags: list[str] = []
@@ -640,9 +707,17 @@ ARITH = re.compile(
     r"(?<![\w$])([A-Za-z_]\w*)(?=(?:\[[^]]*\])?\s*"
     r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--))|(?:\+\+|--)\s*([A-Za-z_]\w*)"
 )
+# The same with a name made at run time: (( $n = 1 )), let ${n}_PUSH=1.
+MADE = r"(?:\$\w+\b|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\([^()]*\)|`[^`]*`)"
+ARITH_MADE = re.compile(
+    rf"(?<!\w)(\w*{MADE}(?:\w|{MADE})*)(?=(?:\[[^]]*\])?\s*"
+    rf"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--))|(?:\+\+|--)\s*(\w*{MADE})"
+)
 COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
 # ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
 DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
+# ${!n:=...} sets the variable that $n names.
+DEFAULT_MADE = re.compile(r"\$\{!(\w+)(?:\[[^]]*\])?:?=")
 
 
 def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
@@ -686,6 +761,7 @@ def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
         if runtime(w) < 0:
             continue
         out.extend(m[1] for m in DEFAULT_SET.finditer(w))
+        out.extend("$" + m[1] for m in DEFAULT_MADE.finditer(w))
         # Also evaluate here, before later commands can overwrite a reference.
         for expr in re.finditer(r"\$\(\((.*?)\)\)|\$\[([^]]*)\]", w, re.S):
             expressions.append(expr[1] or expr[2] or "")
@@ -696,7 +772,8 @@ def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
     seen = set()
     while expressions:
         expr = expressions.pop()
-        out.extend(m[1] or m[2] for m in ARITH.finditer(expr))
+        for sets in (ARITH, ARITH_MADE):
+            out.extend(m[1] or m[2] for m in sets.finditer(expr))
         for ref in re.findall(r"\b[A-Za-z_]\w*", expr):
             if ref not in seen and ref in ctx["vars"]:
                 seen.add(ref)
