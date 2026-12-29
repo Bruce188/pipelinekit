@@ -354,3 +354,103 @@ def test_env_split_comment(env):
 )
 def test_runner_options(env, line):
     assert verdict(env, line) in {PROTECTED, "git.config-environment", UNREADABLE}
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "a[EXPR]=2",
+        'echo "${a[EXPR]}"',
+        "unset 'a[EXPR]'",
+        "read -r 'a[EXPR]'",
+        "printf -v'a[EXPR]' %s y",
+        "[[ -v 'a[EXPR]' ]]",
+        "echo ${x:EXPR}",
+        'echo "${x:0:EXPR}"',
+        "(( EXPR ))",
+        "echo $(( EXPR ))",
+        "echo $[ EXPR ]",
+        "let 'EXPR'",
+        "for (( ; EXPR ; )); do break; done",
+        "declare -ix n=EXPR",
+        "declare -i n; n=EXPR",
+        *(f"[[ EXPR -{op} 1 ]]" for op in ("eq", "ne", "lt", "le", "ge", "gt")),
+        "x=EXPR; echo $((x))",
+        "x=EXPR; y=x; a[y]=2",
+        "a[ EXPR ]=2",
+        "(( a[EXPR]=3 ))",
+        "let 'a[EXPR]+=1'",
+        "a[b[EXPR]]=2",
+        "a=([EXPR]=2)",
+        "declare -a a=([EXPR]=2)",
+        "[[ 1 -eq 1 && 'EXPR' -eq 1 ]]",
+        "[[ 0 -eq 1 || -v 'a[EXPR]' ]]",
+        "echo ${@:EXPR}",
+        "echo ${a[@]:EXPR:1}",
+        "x=EXPR; echo $((x)); x=2",
+        "x=EXPR; declare -i n=x",
+        "x=EXPR; [[ 2 -gt x ]]",
+        "x=EXPR; unset 'arr[x]'",
+        "x=EXPR; echo ${y:1:x}",
+        "echo ${x: EXPR :1}",
+        "echo ${a[ EXPR ]}",
+    ],
+)
+def test_arithmetic_sites(env, expr):
+    for name in ("HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_COUNT", "ALLOW_MAIN_PUSH"):
+        rule = (
+            "git.override-variable"
+            if name.startswith("ALLOW")
+            else "git.config-environment"
+        )
+        assert (
+            verdict(env, expr.replace("EXPR", name + "=1") + "; git commit -m x")
+            == rule
+        )
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        *(
+            "HOME" + op + "2"
+            for op in [
+                "=",
+                "+=",
+                "-=",
+                "*=",
+                "/=",
+                "%=",
+                "<<=",
+                ">>=",
+                "&=",
+                "^=",
+                "|=",
+            ]
+        ),
+        "++HOME",
+        "--HOME",
+        "HOME++",
+        "HOME--",
+    ],
+)
+def test_arithmetic_operators(env, expr):
+    assert verdict(env, f"a[{expr}]=2; git status") == "git.config-environment"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "HOME=/tmp/h npm test",
+        "GIT_PAGER=cat git log -1",
+        "x=HOME=8; git status",
+        "echo 'a[HOME=1]'; git status",
+        "echo ${x:-HOME=1}; git status",
+        "((HOME==1)); git status",
+        "printf -v x %s 'a[HOME=1]'; git status",
+        "x='a[HOME=1]'; git status",
+        "[[ 'a[HOME=1]' == a ]]; git status",
+    ],
+)
+def test_plain_values(env, line):
+    assert verdict(env, line) == "allow"

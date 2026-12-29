@@ -25,6 +25,8 @@ from shellwords import (  # noqa: E402
     ADDED,
     ASSIGN,
     BRACES,
+    NAME_OPTION,
+    SETTERS,
     SHELLS,
     SU,
     UI_LONG,
@@ -36,6 +38,7 @@ from shellwords import (  # noqa: E402
     fill,
     joined,
     name_of,
+    names_set,
     pick,
     pipelines,
     rejoin,
@@ -609,3 +612,72 @@ def env_split(text: str) -> list[str]:
     if quote:
         raise ParseError("unclosed quote in env -S")
     return words
+
+
+# An arithmetic assignment, as in (( HOME = 1 )) or let.
+ARITH = re.compile(
+    r"(?<![\w$])([A-Za-z_]\w*)(?=(?:\[[^]]*\])?\s*"
+    r"(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--))|(?:\+\+|--)\s*([A-Za-z_]\w*)"
+)
+COMPARES = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+# ${HOME:=...} and ${HOME=...} set the variable when it is empty or unset.
+DEFAULT_SET = re.compile(r"\$\{(\w+)(?:\[[^]]*\])?:?=")
+
+
+def names_changed(words: list[str], cmd: Command, ctx: dict) -> list[str]:
+    """Builtin targets, defaults and writes in arithmetic contexts, including
+    expressions stored in variables earlier on this line."""
+    argv = cmd.argv
+    name = name_of(argv)
+    out = names_set(argv) + list(cmd.sets)
+    expressions = []
+    integers = ctx.setdefault("integers", set())
+    if name in ("declare", "local", "typeset"):
+        for option in argv[1:]:
+            if option[:1] not in ("-", "+") or option == "--":
+                break
+            if "i" in option:
+                if option.startswith("-"):
+                    integers.update(out)
+                else:
+                    integers.difference_update(out)
+    if name in ("((", "let"):
+        expressions.extend(argv[1:])
+    if name == "[[":
+        for i, op in enumerate(argv):
+            if op in COMPARES:
+                expressions.extend(argv[i - 1 : i + 2])
+    targets = cmd.prefix.copy()
+    if name in SETTERS or name in NAME_OPTION:
+        targets += [w for w in argv[1:] if var_name(w) in out or w.startswith("-v")]
+    if name == "[[":
+        targets += [arg for i, arg in enumerate(argv) if argv[i - 1] == "-v"]
+    for w in targets:
+        if m := ASSIGN.match(w):
+            value = w[m.end() :]
+            if var_name(w) in integers:
+                expressions.append(value)
+            if value.startswith("("):
+                expressions.extend(re.findall(r"(?:^|\s)\[([^]]*)\]\+?=", value[1:]))
+        if sub := re.match(r"(?:-v)?\w+\[([^]]*)\]", w):
+            expressions.append(sub[1])
+    for w in words:
+        if runtime(w) < 0:
+            continue
+        out.extend(m[1] for m in DEFAULT_SET.finditer(w))
+        # Also evaluate here, before later commands can overwrite a reference.
+        for expr in re.finditer(r"\$\(\((.*?)\)\)|\$\[([^]]*)\]", w, re.S):
+            expressions.append(expr[1] or expr[2] or "")
+        for m in re.finditer(
+            r"\$\{[!#]?(?:\w+|[@*?#$!-])(\[[^]]*\])?(?::(?![-+=?])([^}]*))?", w
+        ):
+            expressions.extend(x for x in m.groups() if x)
+    seen = set()
+    while expressions:
+        expr = expressions.pop()
+        out.extend(m[1] or m[2] for m in ARITH.finditer(expr))
+        for ref in re.findall(r"\b[A-Za-z_]\w*", expr):
+            if ref not in seen and ref in ctx["vars"]:
+                seen.add(ref)
+                expressions.append(ctx["vars"][ref])
+    return out
