@@ -232,3 +232,23 @@ def test_bad_brief_record(sb, bad):
     st["pending"]["named"] = bad
     sb.put_state(st)
     assert sb.run("brief").code == 2
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_part_renamed(sb, reuse):
+    old = second_brief(sb)
+    entries = [dict(old, id="B2", about="other")]
+    if reuse:
+        entries.insert(0, item("B1", evidence="other.py:1"))
+    assert sb.save("general", result(9, blocking=entries, read="part")).code == 0
+    assert sb.run("round").code == 1
+    st = sb.state()
+    assert {k for k, v in st["items"].items() if v["open"]} == {
+        "general:" + v["id"] for v in entries
+    }
+    assert st["items"]["general:B2"]["first"] == 1
+    assert st["items"]["general:B2"]["about"] == "security"
+    assert st["rounds"][0]["serious"] == ["general:B2"]
+    sb.change("app.py", 6, tag="r3")
+    assert sb.judge({"general": result(9.5, blocking=entries)}).code == 1
+    assert sb.briefs[-1].count("- [B2]") == 1
