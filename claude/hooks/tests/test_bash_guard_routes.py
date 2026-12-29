@@ -475,3 +475,77 @@ def test_a_listed_path_in_another_case_is_refused_where_git_ignores_case(env, pa
     assert verdict(env, f"git add -- {path}", cwd=env["folded"]) == "git.never-stage"
     # Where git tells the cases apart, so does the list.
     assert verdict(env, f"git add -- {path}") == "allow"
+
+
+def test_runtime_option_values(env):
+    # Required, attached only, and values the guard must inspect.
+    options = {
+        "commit": (
+            "m F c C t U message file reuse-message reedit-message template author "
+            "date fixup squash trailer cleanup unified inter-hunk-context",
+            "S u gpg-sign untracked-files",
+            "pathspec-from-file",
+        ),
+        "push": (
+            "o push-option recurse-submodules",
+            "signed force-with-lease",
+            "exec receive-pack repo",
+        ),
+        "merge": (
+            "m F s X message file strategy strategy-option into-name cleanup",
+            "S gpg-sign log",
+            "",
+        ),
+        "pull": (
+            "s X o strategy strategy-option cleanup depth deepen shallow-since "
+            "shallow-exclude refmap server-option negotiation-tip "
+            "negotiation-restrict negotiation-include",
+            "S r j gpg-sign rebase jobs recurse-submodules log signoff",
+            "upload-pack",
+        ),
+        "rebase": (
+            "s X C strategy strategy-option onto trailer whitespace empty",
+            "S r gpg-sign rebase-merges",
+            "x exec",
+        ),
+        "am": (
+            "C p patch-format directory exclude include whitespace resolvemsg "
+            "quoted-cr empty",
+            "S gpg-sign show-current-patch",
+            "",
+        ),
+        "cherry-pick": (
+            "m X mainline strategy strategy-option cleanup empty",
+            "S gpg-sign",
+            "",
+        ),
+        "revert": ("m X mainline strategy strategy-option cleanup", "S gpg-sign", ""),
+    }
+    for sub, groups in options.items():
+        for group, names in enumerate(groups):
+            for name in names.split():
+                flag = ("-" if len(name) == 1 else "--") + name
+                for separate in (False, True):
+                    suffix = (
+                        ' "$V"' if separate else ("=" if len(name) > 1 else "") + "$V"
+                    )
+                    cmd = f"git {sub} {flag}{suffix}"
+                    allowed = group == 0 or (group == 1 and not separate)
+                    assert (verdict(env, cmd) == "allow") == allowed, cmd
+    for args in (
+        'push -uo "$O" origin feat',
+        "commit --mess=$M",
+        "pull --jobs=$(nproc)",
+    ):
+        assert verdict(env, "git " + args) == "allow"
+    for args in (
+        "rebase -ixs$X",
+        'rebase -ixs "$X"',
+        "push --rec=$X",
+        "pull --upl=$X",
+        "push --rep=$X",
+        "rebase --exe=$X",
+        "push --repo -o $X",
+        "commit --am=$X",
+    ):
+        assert verdict(env, "git " + args) != "allow"

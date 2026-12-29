@@ -47,7 +47,7 @@ It does not see:
 
 - the content of a script file (`bash deploy.sh`, `npm run release`)
 - code for another interpreter (`python3 -c`, `node -e`)
-- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes: those are refused
+- a value made at run time, except as a command name, a git subcommand, a path of `git add` or `git update-index --add`, or an argument of a git command that runs hooks or pushes. Those are refused unless the value belongs to an option such as `-m`. The guard still needs to see commands, remote destinations and pathspec files
 - an unquoted `$M` after `-m` that splits into more options
 - text that another program runs: `busybox sh -c`, `ssh HOST CMD`, `npx -c`, `tmux`, `at`, `make`
 - the callbacks of `mapfile -C` and `complete -C`
@@ -96,7 +96,7 @@ The log is `~/.local/state/pipelinekit/events.jsonl`. `$XDG_STATE_HOME` moves it
 
 | Rule id | Hook | Kind | When |
 |---------|------|------|------|
-| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (other than an option's value, such as that of `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text |
+| `parse.unparsable` | `bash-guard` | block | The command could not be parsed, for example unbalanced quotes, or it holds a NUL character, or a command name, git subcommand, git setting or argument of a git command that runs hooks or pushes (except for option values the guard need not inspect, such as the message after `-m`) that is only known at run time, also one that `xargs`, `find -exec` or `parallel` adds, or a shell alias set in a way that does not show its text |
 | `git.no-verify` | `bash-guard` | block | `--no-verify` or a prefix git takes of it (`--no-ver`), or `git commit -n`, also inside a git alias |
 | `git.hookspath-option` | `bash-guard` | block | `git -c core.hooksPath=...` |
 | `git.config-hookspath` | `bash-guard` | block | Changing `core.hooksPath`, also through a `GIT_CONFIG_*` variable |
