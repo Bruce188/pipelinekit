@@ -553,6 +553,7 @@ def test_the_stated_limits():
 def test_what_a_judge_reads():
     text = flat(section(skill(), "What a judge reads"))
     for words in (
+        "A final full read keeps `hunks.patch` whole",
         "`brief` writes `<loop>/hunks.patch`",
         "five lines of context, without the lines that only moved",
         "A changed line inside a moved block stays.",
@@ -572,6 +573,7 @@ def test_what_a_judge_reads():
 def test_the_skills_page_names_the_hunks_and_the_cap(rel):
     text = plain(rel)
     for words in (
+        "A final full read keeps hunks.patch whole",
         "reads the change from hunks.patch",
         "without the lines that only moved",
         "stops at about 30 tool calls",
