@@ -36,7 +36,7 @@ UNMASK = {ord(v): k for k, v in MASK.items()} | {ord(c): None for c in QUOTE + D
 PRIVATE = re.compile("[\ue000-\ue0ff]")
 PUNCT = set("();<>|&\n")
 SEPS = set(";&|\n()")
-WORD_END = set(" \t\r\n;&|()<>")
+WORD_END = set(" \t\n;&|()<>")
 # A word the shell may still replace with file names: an unquoted wildcard,
 # bracket expression or extglob. `$*`, `$?` and a lone `[` are not.
 GLOBBED = re.compile(r"(?<!\$)[*?]|\[.*\]|(?<!\$)[@!+]" + MASK["("])
@@ -175,7 +175,7 @@ class Match(str):
 
 def tokenize(cmd: str) -> list[str]:
     lex = shlex.shlex(cmd, posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
+    lex.whitespace = " \t"
     lex.whitespace_split = True
     lex.commenters = ""  # prepare() has dropped what the shell reads as comments
     return list(lex)
@@ -358,7 +358,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and c == "("
             and out
             and out[-1] == "="
-            and re.search(r"(?:^|[\s;|&(])\w+\+?=$", cmd[:i])
+            and re.search(r"(?:^|[ \t\n;|&(])\w+\+?=$", cmd[:i])
             and (end := closing(cmd, i + 1)) < n
         ):
             if not start:
@@ -378,7 +378,7 @@ def read(cmd: str, here: bool, start: int) -> tuple[str, list[str], list[str], i
             and re.search(r"\w$", out[-1])
             and (end := closing(cmd, i + 1, "[]")) < n
             and cmd.startswith(("=", "+="), end + 1)
-            and re.search(r"(?:^|[\s;|&(])[a-zA-Z_]\w*$", cmd[:i])
+            and re.search(r"(?:^|[ \t\n;|&(])[a-zA-Z_]\w*$", cmd[:i])
         ):
             if not start:
                 subs += prepare(cmd[i + 1 : end], here=True)[1]

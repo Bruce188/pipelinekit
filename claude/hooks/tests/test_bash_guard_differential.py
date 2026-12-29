@@ -15,6 +15,14 @@ COMMANDS = ("git push origin main", "git commit --no-verify -m x")
 CONTEXTS = [
     "@",
     *(
+        context
+        for char in "\r\f\v\u00a0\u2003\x85\u2028\u2029"
+        for context in (
+            f"git status {char}# ; @",
+            f"cat <<'EOF'{char}\nfoo\nEOF{char}\n@",
+        )
+    ),
+    *(
         f"case y in{s}{p}y) @{e}{s}esac"
         for s, p, e in itertools.product((" ", "\n"), ("", "("), (";;", ";&", ";;&"))
     ),
@@ -142,6 +150,8 @@ def test_bash(tmp_path, verdict):
 @pytest.mark.parametrize("command", COMMANDS)
 def test_data(command, verdict):
     for line in (
+        "echo x\r#",
+        'git commit -m "fix\r\nmore"',
         f"case '{command}' in ('{command}') :;; esac",
         "case y in git|push|main) :;; *) :;; esac",
         f"git commit -m 'try $({command})'",
