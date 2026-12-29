@@ -111,6 +111,63 @@ def test_a_name_with_a_space_over_prefixed_lines(two, lead):
 
 
 @pytest.mark.parametrize(
+    "path, rest",
+    [
+        (r"C:\dev\app\a.py", None),
+        (r"D:\data\a.txt", None),
+        (r"D:\data\2024\a.txt", None),
+        (r"C:\bin\x64\debug\a.dll", None),
+        (r"C:\\dev\\app\\a.py", None),
+        (r"C:\Program Files (x86)\data\a.txt", None),
+        (r"\\files01\data\deploy\a.txt", None),
+        (r"\\10.0.0.5\data\a.txt", None),
+        (r"src\data\feature\a.ts", None),
+        (r"app\dev\a.py", None),
+        (r"C:\Users\zork\Desktop\a.txt", r"~\Desktop\a.txt"),
+        (r"C:\Users\zork\dev", r"~\dev"),
+        (r"C:\Users\zork\data\2024\a.txt", r"~\data\2024\a.txt"),
+        (r"C:\Users\zork\2024\a.txt", r"~\2024\a.txt"),
+        (r"C:\Users\jan.kwist\Desktop\a.txt", r"~\Desktop\a.txt"),
+        (r"D:\jan.kwist\data\a.txt", r"D:\***\data\a.txt"),
+    ],
+)
+def test_a_windows_path_is_sent(two, path, rest):
+    text = "\n".join(f.format(path) for f in ("see {} on", "`{}`", "+{}", "- {}, so"))
+    assert sent(two, text) == text.replace(path, rest or path)
+    assert "ithheld" not in two.export().stdout
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\dev\jan\2ekwist\a.py", r"C:\dev\jan\00002ekwist\a.py",
+        r"D:\data\jan\56kwist\a.txt", r"D:\data\jan\2e kwist\a.txt",
+        r"\\files01\data\jan\2ekwist\a.txt", r"\\jan\2ekwist\data\a.txt",
+        r"C:\Users\zork\2ekwist\src\a.txt", r"C:\Users\zo\ebkwist\src\a.txt",
+        r"C:\work\jan\2ekwist@corp.example", r"C:\work\x2fhome\2fzork\a.txt",
+        r"C:\work\jan\5c 2ekwist\a.txt", r"C:\work\jan\252ekwist\a.txt",
+        r"src\app\jan\2ekwist\a.py", r"C:\2024\data\u002e\a.txt",
+    ],
+)  # fmt: skip
+def test_a_windows_path_that_reads_as_a_private_name(two, path):
+    assert sent(two, f"one\nsee {path} on\ntwo") == f"one\n{GONE}\ntwo"
+
+
+@pytest.mark.parametrize(
+    "login, path",
+    [
+        ("zoëkwist", r"C:\work\zo\ebkwist\a.py"),
+        ("zoëkwist", r"src\work\zo\ebkwist\a.py"),
+        ("zoë kwist", r"C:\work\zo\eb kwist\a.py"),
+        ("janúta", r"C:\work\jan\data\a.py"),
+        ("an.kwist", r"C:\work\2ean.kwist\a.py"),
+    ],
+)
+def test_a_letter_code_in_a_path_that_reads_as_the_login(hide, login, path):
+    assert hide(f"one\nsee {path} on\ntwo", login) == f"one\n{GONE}\ntwo"
+
+
+@pytest.mark.parametrize(
     "address",
     [
         "zoë@corp.example", "zoe\u0308@corp.example", "ünal.b@corp.example",
@@ -180,3 +237,4 @@ def test_the_final_scan_knows_the_same_rules(monkeypatch):
         "zoë@corp.example", "+/home/zork/src", r"C:\dev\jan\2ekwist\a.py",
     ):  # fmt: skip
         assert ship_private.left("note", text.encode(), hider=hider), text
+    assert not ship_private.left("note", rb"C:\dev\app\a.py", hider=hider)

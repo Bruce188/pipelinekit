@@ -2,7 +2,8 @@
 
 An export can land in a public repository. Every text in it goes through
 `hide`: a line that holds a coded character is left out, whatever it says, so
-nothing here has to read codes. A code or a name
+almost nothing here has to read codes. Only the separators of a Windows path look
+like codes; such a line goes when they read as something private. A code or a name
 cut over lines is found behind what `LEAD` says a line can start with. In the
 other lines home folders, temporary and
 mounted folders, e-mail addresses, tokens, and the login and host name of the
@@ -23,7 +24,7 @@ import socket
 import unicodedata
 from bisect import bisect_left, bisect_right
 from functools import lru_cache
-from itertools import accumulate
+from itertools import accumulate, product
 
 from ship_records import Refused
 
@@ -167,6 +168,7 @@ SECRET = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
 )
 SECRET_START = re.compile(r"gh[pousr]_|github_pat_|sk-|xox|AKIA|AIza|-----BEGIN")
+LOCAL_WORD = re.compile(rf"[\\/](?:root|{LOCAL_NAMES})[\\/]")
 CREDENTIALS = (
     ("a token", SECRET, "[token]"),
     ("an e-mail address", EMAIL, "[mail]"),
@@ -198,6 +200,23 @@ FOLDERS = (
     ("a home folder", ROOT_HOME, "~"),
     ("a local folder", PLACE, "[path]"),
 )
+# A normal Windows path: from a drive, a share, a home folder that is hidden
+# already or the checkout, or relative with several parts. No part holds a line
+# break or a character that Windows refuses in a name.
+WORD = r"[\w$()~'-]{1,60}"
+FILE = r"[\w.$()~+@'-]{1,120}"
+FOLDER = rf"(?:\*{{1,3}}|{WORD}(?: {WORD}){{1,3}}|{FILE})"
+WINDOWS = re.compile(
+    rf"(?P<full>(?:(?:(?<![^\W_])|(?<=\\[nrt]))[A-Za-z]:|(?<!\w)~|(?<!\S)\./|"
+    rf"(?<![\\\w])\\{{2,}}{FILE}\\+{FOLDER}(?=\\))"
+    rf"\\+(?:{FOLDER}\\+)*(?:{FILE})?)"
+    rf"|(?<![\w\\/:.~*-])(?:\w|\*{{1,3}}(?=\\)){FILE}?\\+"
+    rf"(?:(?:{FILE}\\+)+{WORD}\.\w{{1,6}}(?![\w\\])|(?:{FILE}\\+){{2,}}{FILE})"
+)
+WHOLE = re.compile(r"x(?:64|86|32)(?![^\W_])")  # \x64 as a folder
+HEX_RUN = re.compile(f"{H}{{1,6}}")
+MAX_READINGS = 64  # of one path; one with more is left out
+
 # Names every machine has: they say nothing about whose it is.
 COMMON = frozenset(
     [
@@ -491,8 +510,11 @@ def cut_codes(lines, rows, masked, meant=None):
                 yield from range(i, bisect_left(starts, at))
 
 
-def split_codes(text, masked=True):
-    """(the lines, the line breaks, {index: reason} of the lines not to send)."""
+def split_codes(text, masked=True, hider=None):
+    """(the lines, the line breaks, {index: reason} of the lines not to send).
+
+    With a `hider` the separators of a normal Windows path are no codes, unless
+    reading them as codes gives something it would hide."""
     parts = BREAK.split(text)
     lines, breaks, bad = parts[::2], parts[1::2], {}
     if not CODE_START.search(text) and text.isascii():
@@ -503,19 +525,32 @@ def split_codes(text, masked=True):
         seen = [seen_line(line) for line in lines]
         if seen != lines:
             views.append("".join(map("".join, zip(seen, [*breaks, ""], strict=True))))
-    cut = set()
+    paths, cut = {}, set()
     for view in views:
         rows = BREAK.split(view)
         starts = [0, *accumulate(map(len, rows))][::2]
         ends = OPEN_LINE.finditer(view)
         cut.update(bisect_right(starts, m.start()) - 1 for m in ends)
-        at = 0
+        at, row, spans = 0, -1, []
         while m := CODED.search(view, at):
             at = m.end()
+            if hider and m[0][0] == "\\" and (m["css"] or m[0][-1:].isalnum()):
+                i = bisect_right(starts, m.start()) - 1
+                if i != row:
+                    row, line = i, rows[2 * i]
+                    spans = [(p.start(), p) for p in WINDOWS.finditer(line)]
+                k = bisect_right(spans, m.start() - starts[i], key=lambda x: x[0]) - 1
+                path = spans[k][1] if k >= 0 else None
+                if path and path.end() > m.start() - starts[i] and separator(m, path):
+                    paths.setdefault(hider.window(path), set()).add(i)
+                    continue
             if coded(m, masked):
                 i = bisect_right(starts, m.start()) - 1
                 bad[i] = "a coded character"
                 at = starts[i + 1] if i + 1 < len(starts) else len(view)
+    if paths:
+        for key in hider.misread([p for p, rows in paths.items() if rows - set(bad)]):
+            bad.update(dict.fromkeys(paths[key], "a coded character"))
     if cut:
         cut = sorted(cut)
         found = [*cut_codes(lines, cut, masked)]
@@ -528,6 +563,87 @@ def split_codes(text, masked=True):
             i = bisect_right(starts, m.start()) - 1
             bad.setdefault(i, "too many combining marks")
     return lines, breaks, bad
+
+
+def separator(match, path):
+    """Can this code be the separator and the first letters of a folder?"""
+    if match["css"]:
+        return True
+    text, at = match.string, match.start()
+    while text[at] == "\\":
+        at += 1
+    number = text[at].isdigit() or WHOLE.match(text, at)
+    return path["full"] and number and has_words(path[0])
+
+
+@lru_cache(maxsize=4096)
+def has_words(path):
+    """A path of nothing but numbers says more as codes."""
+    return re.search(r"[^\W\d_]{2}", CODED.sub("\\\\", path))
+
+
+def readings(path, matters):
+    """Each way to read the separators of a path as codes: (the text, the places
+    of its decoded characters, the layers for `place`); None when too many."""
+    text, start, stop = path
+    near, choices = context(text), []
+    for m in CODED.finditer(text, start, stop):
+        at, head = m.start(), len(m[0]) - len(m[0].lstrip("\\"))
+        run = HEX_RUN.match(text, at + head)
+        digits = run[0] if run else ""
+        ways = {(int(digits[:n], 16), n) for n in range(1, len(digits) + 1)}
+        octal = re.match("[0-7]{0,4}", digits)[0]
+        ways |= {(int(octal[:n], 8), n) for n in range(1, len(octal) + 1)}
+        if whole := WHOLE.match(text, at + head):
+            ways = {(int(whole[0][1:], 16), 3)}
+        found = [None]
+        for number, n in sorted(ways):
+            end = at + head + n
+            if number < 0x250 and chr(number).isprintable() or in_a_name(f"{number:x}"):
+                char = chr(min(number, 0x10FFFF))
+                if not matters(char, text[at - 1 : at], text[end : end + 1], near):
+                    continue
+                # CSS takes a space behind it as its end. Of two backslashes the
+                # first can be the separator.
+                ends = (end, end + 1) if text[end : end + 1] == " " else (end,)
+                heads = (at, at + head - 1) if head > 1 else (at,)
+                found += [(a, b, char) for a, b in product(heads, ends)]
+        choices.append(found)
+    size = 1
+    for found in choices:
+        size *= len(found)
+    if size > MAX_READINGS:
+        return None
+    rows = []
+    for edits in product(*choices):
+        edits = [e for e in edits if e]
+        if edits:
+            row, layers = rewrite(text, (), edits)
+            gone = [0, *accumulate(b - a - 1 for a, b, _ in edits)]
+            spots = [a - g for (a, *_), g in zip(edits, gone, strict=False)]
+            rows.append((row, spots, layers))
+    return rows
+
+
+def in_a_home(char, before, after):
+    """Can this decoded character stand in a login? The \\De of \\Desktop reads
+    as a capital letter in the middle of a word."""
+    if char == " ":
+        return after.isalpha()
+    if char.isupper():
+        return not before.isalnum() or before.isupper()
+    if char.isascii():
+        return char.isalnum() or char in "._-@/\\"
+    return char == "\xad" or ord(char) < 0x180 and char.islower() and char not in "ªº"
+
+
+def context(text):
+    """(a home folder, an address or a token) that can stand around a path."""
+    lower = text.lower()
+    return (
+        any(word in lower for word in ("home", "users", "documents")),
+        "@" in text or SECRET_START.search(text),
+    )
 
 
 def dashed(name):
@@ -594,6 +710,7 @@ class Hider:
             paths.update(("/home/" + login, "/Users/" + login))
         self.plus = any(" " in p for p in paths)
         self.withheld = []  # (field, line, reason) of each line not sent
+        self.read = {}  # what `misread` found for each path
         # Factor shared parent directories out of the alternatives. Otherwise
         # every slash retries the same parent once per machine identifier.
         folders = {}
@@ -628,6 +745,7 @@ class Hider:
 
         self.paths = paths
         self.variants = variants | paths
+        self.letters = set("".join(self.variants).lower())
         self.spaced = any(SPACE.search(n) or " " in n for n in self.variants)
         # Every spelling keeps its longest ASCII alphanumeric run intact.
         # A non-ASCII view may still compose or case-fold into a match.
@@ -651,6 +769,55 @@ class Hider:
         lower = lower.replace("\\", "")
         return any(word in lower for word in self.required)
 
+    def window(self, path):
+        """(text, start, end) of a path with some text around it."""
+        a, b = max(path.start() - 100, 0), path.end() + 100
+        return path.string[a:b], path.start() - a, path.end() - a
+
+    def misread(self, paths):
+        """Those of `paths` that hold something private when their separators
+        are read as codes, and that the marks for the plain path do not cover."""
+        new = [p for p in paths if p not in self.read]
+        rows, text, at = [], [], 0
+
+        def matters(char, before, after, near):
+            """Can this character make a difference? Most readings hold a letter
+            that no name here has, so only few have to be scanned."""
+            if char.isascii() or char.lower() in self.letters or not char.isalnum():
+                return True
+            return near[1] or near[0] and in_a_home(char, before, after)
+
+        for path in new:
+            found = readings(path, matters)
+            self.read[path] = found is None
+            for row, spots, layers in found or ():
+                if any((m := CODED.match(row, i)) and coded(m, True) for i in spots):
+                    self.read[path] = True
+                    break
+                if not (
+                    any(context(row)) or LOCAL_WORD.search(row) or self.possible(row)
+                ):
+                    continue
+                rows.append((at, path, row, spots, layers))
+                text.append(row)
+                at += len(row) + 3
+        starts = [row[0] for row in rows]
+        # No name, address or route goes on over a line of its own.
+        for start, stop, _, what in self.scan("\n=\n".join(text)) if rows else ():
+            at, path, row, spots, layers = rows[bisect_right(starts, start) - 1]
+            start, stop = start - at, stop - at
+            near = [i for i in spots if start - 1 <= i <= stop]
+            if self.read[path] or not near or stop > len(row):
+                continue
+            if what == "a home folder" and not any(
+                in_a_home(row[i], row[i - 1 : i], row[i + 1 : i + 2]) for i in near
+            ):
+                continue
+            a, b = place(layers, start, stop)
+            plain = self.scan(path[0])
+            self.read[path] = not any(x <= a and b <= y for x, y, *_ in plain)
+        return [p for p in paths if self.read[p]]
+
     def hide(self, text, names=True, field="text"):
         """`text` without its coded lines, and with a mark for each private one."""
         text = self.without_codes(text, field, masked=False)
@@ -667,7 +834,7 @@ class Hider:
         return withheld(text)
 
     def without_codes(self, text, field, masked):
-        lines, breaks, bad = split_codes(text, masked)
+        lines, breaks, bad = split_codes(text, masked, self)
         if not bad:
             return text
         for i, reason in sorted(bad.items()):
@@ -859,7 +1026,7 @@ def left(name, data, public=(), hider=None):
             continue
         if one in public:
             continue
-        for what in split_codes(one)[2].values():
+        for what in split_codes(one, hider=hider)[2].values():
             return f"{what} in {path}"
         for _, _, _, what in hider.scan(one):
             return f"{what} in {path}"
