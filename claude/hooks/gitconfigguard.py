@@ -168,6 +168,30 @@ def check_alias_def(
         )
 
 
+def check_alias_options(value: str, Block: type) -> None:
+    """Refuse an alias being written that sets core.hooksPath in one of git's
+    own options, or takes git's programs from another directory."""
+    try:
+        words = split_words(value)
+    except ParseError:
+        return
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        key, eq, setting = words[i].partition("=")
+        if words[i][:2] == "-c" and len(words[i]) > 2:
+            setting = words[i][2:]
+        elif key in GIT_GLOBAL_WITH_ARG and not eq:
+            i += 1
+            setting = words[i] if i < len(words) else ""
+        if key == "--exec-path" or re.search(r"(?i)core\.hookspath", setting):
+            raise Block(
+                "a git alias that hides core.hooksPath or --exec-path in an "
+                "option bypasses the git hooks",
+                "git.config-indirect",
+            )
+        i += 1
+
+
 BUILTINS: set[str] = set()  # git's builtins, read once
 
 
@@ -232,8 +256,9 @@ def read_config(
                     if j == len(a) - 2:
                         i += 1
                     break
-        else:
-            positional.append(a)
+        else:  # git reads no option after the first word that is none
+            positional += args[i:]
+            break
         i += 1
     if opts & CONFIG_READS:
         return False, None
@@ -265,6 +290,8 @@ def read_config(
         and push_setting_is_risky(positional[0], positional[1], protected)
     ):
         raise Block("this git config setting may push main/master too", "git.push-all")
+    if len(positional) >= 2 and not unset and positional[0].lower()[:6] == "alias.":
+        check_alias_options(positional[1], Block)
     if opts & {"global", "system"}:
         return True, None
     if len(positional) < 2 or unset:

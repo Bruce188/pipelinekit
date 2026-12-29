@@ -787,7 +787,7 @@ Next: run the command without --no-verify or -n, and fix what the hook reports.
 <td><code>git.config-indirect</code></td>
 <td><code>bash-guard</code></td>
 <td>block</td>
-<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
+<td>What git would run cannot be seen: an alias that runs a shell command (<code>!</code>) or is read from a variable, writing one that hides <code>core.hooksPath</code> in a <code>-c</code> or <code>--config-env</code> option or has an <code>--exec-path</code>, an <code>include</code> setting, <code>git config --edit</code> or <code>--rename-section</code>, aliases nested too deeply</td>
 </tr>
 <tr>
 <td><code>git.override-variable</code></td>
