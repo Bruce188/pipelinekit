@@ -542,7 +542,7 @@ def cmd_brief(args):
     stale = bool(pending) and not same
     shifted = moved_lines(st, pending, work) if stale and loop.kind == "build" else []
     if stale:
-        gather(loop)  # before the files of the older work move away
+        gather_now(loop, save=False)  # match while the old brief still names its items
         pending = {}
     if moved:
         say(f"base moved: {short(round_base(st))} -> {short(work['base_sha'])}")

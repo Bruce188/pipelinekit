@@ -677,6 +677,41 @@ def ambiguous_holds(items, groups, shown, n):
     }
 
 
+def refusal_key(items, groups, held, shown, claimed, refusal):
+    """Follow this round's assigned keys, even when the original id was taken."""
+    if "key" in held:
+        return held["key"]
+    owner = held["role"]
+    identity = problem_identity(owner, held)
+    compatible = {}
+    conflicts = set()
+    for key, reports in groups.items():
+        if key in claimed or not any(
+            old["role"] == owner and old["id"] == held["id"] for _, old in reports
+        ):
+            continue
+        for text in item_texts(items[key]):
+            prior = problem_identity(owner, text)
+            if prior[:3] != identity[:3]:
+                continue
+            if prior[3] == identity[3]:
+                return key
+            if prior[3] and identity[3]:
+                conflicts.add(key)
+            else:
+                compatible[key] = text
+    if len(compatible) == 1:
+        key, text = next(iter(compatible.items()))
+        if identity[3]:
+            # Keep the place for the next comparison and cite its answer.
+            text["evidence"] = held["evidence"]
+            if "refused" in text:
+                text["refused"] = refusal["answer"]
+        return key
+    unavailable = claimed | conflicts | compatible.keys()
+    return problem_key(items, owner, held, shown, unavailable)
+
+
 def update_items(st, role, result, n):
     """Merge a judge's round, returning the final destination of each moved key."""
     items = st["items"]
@@ -704,7 +739,7 @@ def update_items(st, role, result, n):
         claimed = set()
         for held in refusal["items"]:
             owner = held["role"]
-            key = problem_key(items, owner, held, shown, claimed)
+            key = refusal_key(items, groups, held, shown, claimed, refusal)
             # New holds take suffixes in report order around counted ids.
             if key not in items and key in entries:
                 candidate = dict(held, open=True, settled={}, refused=refusal["answer"])
