@@ -132,3 +132,34 @@ def test_each_merge_git_call(st, capsys, monkeypatch, answer, checked):
         for branch in STACK:
             assert st.holds(branch, "main")
             assert st.on_origin(branch) == st.sha(branch)
+
+
+@pytest.mark.parametrize("answer", [HANG, HARD, None], ids=["hang", "hard", "unknown"])
+def test_abort_must_be_verified(st, capsys, monkeypatch, answer):
+    st.fix_on_main("b.txt", "different")
+    wt = st.tmp / "wt-b"
+    git(st.work, "worktree", "add", "-q", str(wt), "feat/b")
+    run = ship_stack_read.run
+    aborted = False
+
+    def inject(cmd, **kwargs):
+        nonlocal aborted
+        if cmd == ["git", "merge", "--abort"]:
+            aborted = True
+            if answer:
+                return answer
+        if aborted and not answer and reads("MERGE_HEAD")(cmd[1:]):
+            return HARD
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(ship_stack_read, "run", inject)
+    rc, out = update(capsys, "feat/c", "--push")
+    check_stop(rc, out, 2)
+    assert aborted and "conflicts in b.txt" in out
+    assert "was aborted" not in out and str(wt) in out
+    assert "run git merge feat/a" not in out
+    if answer:
+        assert git(wt, "rev-parse", "MERGE_HEAD") == st.sha("feat/a")
+        assert "merge is still in progress" in out
+    else:
+        assert "could not verify" in out
